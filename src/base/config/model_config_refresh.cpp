@@ -2,6 +2,7 @@
 
 #include "config/vocab/permission_mode.hpp"
 #include "image/image_processor.hpp"
+#include "network_config.hpp"
 #include "saved_models_revision.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
@@ -103,6 +104,15 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
         }
     }
     cfg.inline_visuals = inline_visuals;
+
+    // 网络代理同理:设置页只改了当前 daemon。调用方在 apps 层对比前后，变了再让
+    // 代理解析器重新配置(config 层不依赖 network 层)。写坏的 network 段保持当前值。
+    NetworkConfig network;
+    if (std::string network_error; read_network_config(j, network, network_error)) {
+        cfg.network = std::move(network);
+    } else {
+        LOG_WARN("[config] network section not applied: " + network_error);
+    }
 
     AppConfig next = cfg;
     if (j.contains("saved_models")) {

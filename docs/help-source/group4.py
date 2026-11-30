@@ -46,8 +46,8 @@ PAGES = {
 
 "network": page("分别配置访问模型服务的出站代理，以及让其他设备连接 ACECode 的远程 Web 入口。", [
     section("outbound", "模型请求使用的代理",
-        '''<p>出站代理由 <code>config.json</code> 的 <code>network</code> 配置控制。默认 <code>auto</code> 会尝试读取系统或环境中的代理；Windows 使用系统代理信息，macOS/Linux 使用相关代理环境变量。</p>''',
-        table(["proxy_mode", "含义"], [["auto", "自动选择可用的系统或环境代理。"], ["off", "强制直接连接，忽略代理来源。"], ["manual", "使用 proxy_url 指定的代理。"]]),
+        '''<p>出站代理在<strong>设置 &gt; 配置 &gt; 网络代理</strong>里修改，也可以直接改 <code>config.json</code> 的 <code>network</code> 配置。代理设置全局一份，模型请求、网页搜索和升级检查共用。默认<strong>跟随系统</strong>（<code>auto</code>）：Windows 读取系统代理设置，包括「自动检测设置」和「使用设置脚本」（PAC），macOS/Linux 读取代理环境变量。</p><p>使用 PAC 时按每个目标网址求值，脚本返回 DIRECT 就直连；脚本取不到时改用系统里手填的代理，5 分钟内不再重试。系统代理里只填了 SOCKS 时按 SOCKS4 使用。Windows 不支持 PAC 脚本里的 SOCKS 条目，也不支持 <code>file://</code> 脚本地址；内网只提供 SOCKS5 时，请选<strong>手动</strong>并填写 <code>socks5://主机:端口</code>。</p>''',
+        table(["proxy_mode", "含义"], [["auto", "跟随系统：系统代理、PAC 脚本或环境变量。"], ["off", "不使用代理，强制直接连接。"], ["manual", "使用 proxy_url 指定的代理，支持 http://、https://、socks5:// 等。"]]),
         code('{\n  "network": {\n    "proxy_mode": "manual",\n    "proxy_url": "http://127.0.0.1:7890",\n    "proxy_no_proxy": "localhost,127.0.0.1"\n  }\n}', "JSON · 合并到主配置，端口替换为实际代理端口"),
         '''<p>先确认代理程序已经运行且端口正确。需要直连的主机可加入 <code>proxy_no_proxy</code>，它会与环境中的 NO_PROXY 合并。这里的 7890 只是示例，不是 ACECode 自带的代理服务。</p>'''),
     section("inspect", "检查与临时调整",
@@ -56,7 +56,7 @@ PAGES = {
         '''<p><strong>设置 &gt; 常规 &gt; 远程 Web 模式</strong>用于其他设备访问当前 ACECode。开启后出现连接地址和复制连接入口，本机后台仍监听回环地址。它与上面的模型出站代理是两套配置。</p><p>连接失败时依次检查后台服务、远程模式状态、实际代理端口、主机名解析和防火墙。复制连接包含 Token，服务重启后旧连接可能失效，需要重新复制。</p>''',
         figure("CF-02", "远程 Web 连接设置", "展示远程 Web 开关、主机或网卡选择、实际端口和复制连接按钮；将 Token 完整遮挡。"),
         '''<p>完整连接流程见<a href="web.html#remote">从其他设备连接</a>。跨公网访问使用可信 VPN 或 HTTPS 入口，不直接公开包含 Token 的地址。</p>''')
-], ["src/base/config/config.hpp", "src/base/config/config.cpp", "src/apps/tui/commands/proxy_command.cpp", "web/src/components/SettingsPage.jsx", "docs/user-manual.md"]),
+], ["src/base/config/config.hpp", "src/base/config/network_config.cpp", "src/base/network/proxy_resolver_win.cpp", "src/apps/tui/commands/proxy_command.cpp", "web/src/components/NetworkProxySettings.jsx", "docs/user-manual.md"]),
 
 "appearance": page("根据阅读习惯调整界面外观，选择语言，并设置任务完成后是否接收系统通知。", [
     section("visual", "外观与工作模式",

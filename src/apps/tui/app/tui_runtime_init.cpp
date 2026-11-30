@@ -44,7 +44,8 @@ static void initialize_proxy_runtime(const AppConfig& config) {
     // openspec/changes/proxy-fallback-on-unreachable:启动 TCP probe 检测代理
     // 是否真的在监听,失败时进程级回退直连;所有 cpr 调用站点零变更。
     network::proxy_resolver().probe_and_maybe_fallback();
-    auto resolved = network::proxy_resolver().effective("https://example.com");
+    // 系统用 PAC 时不在启动时求值(脚本下载可能要几秒),横幅显示 per-url。
+    auto resolved = network::proxy_resolver().effective("https://example.com", false);
     std::string banner;
     if (resolved.source == "auto-fallback") {
         auto fb = network::proxy_resolver().fallback_info_snapshot();
@@ -52,7 +53,7 @@ static void initialize_proxy_runtime(const AppConfig& config) {
                  " from " + fb.original_source + " unreachable)";
     } else {
         std::string url_disp = resolved.url.empty()
-                                  ? std::string("direct")
+                                  ? std::string(resolved.source == "pac" ? "per-url" : "direct")
                                   : network::redact_credentials(resolved.url);
         banner = "Proxy: " + url_disp + " (" + resolved.source + ")";
     }

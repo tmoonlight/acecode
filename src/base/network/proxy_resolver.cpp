@@ -96,7 +96,52 @@ std::pair<std::string, std::string> userinfo_of(const std::string& url) {
     return {creds.substr(0, colon), creds.substr(colon + 1)};
 }
 
+std::mutex& system_pac_fn_mu() {
+    static std::mutex m;
+    return m;
+}
+
+AutoDetectFn& auto_detect_override() {
+    static AutoDetectFn fn;
+    return fn;
+}
+
+SystemPacFn& system_pac_fn_override() {
+    static SystemPacFn fn;
+    return fn;
+}
+
+std::string pac_failure_key(const ResolvedProxy& system) {
+    return std::string(system.pac_auto_detect ? "auto|" : "-|") + system.pac_url;
+}
+
+// PAC 求值失败或在失败记忆期内:退回 auto_detect() 找到的系统手填代理。
+// 系统设置里的「不走代理的地址」只作用于手填代理(PAC 自己决定直连)。
+ResolvedProxy manual_fallback_for(const ResolvedProxy& system, const std::string& target_host) {
+    if (system.url.empty()) return {"", system.source.empty() ? "none" : system.source};
+    if (host_matches_no_proxy(target_host, system.bypass)) return {"", "no_proxy"};
+    return {system.url, system.source, system.bypass};
+}
+
 } // anonymous namespace
+
+void set_system_pac_for_testing(SystemPacFn fn) {
+    std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+    system_pac_fn_override() = std::move(fn);
+}
+
+void set_auto_detect_for_testing(AutoDetectFn fn) {
+    std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+    auto_detect_override() = std::move(fn);
+}
+
+SystemPacFn current_system_pac() {
+    std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+    if (system_pac_fn_override()) return system_pac_fn_override();
+    return [](bool auto_detect, const std::string& pac_url, const std::string& target_url) {
+        return evaluate_system_pac(auto_detect, pac_url, target_url);
+    };
+}
 
 std::string redact_credentials(const std::string& url) {
     auto sp = url.find("://");
@@ -208,6 +253,7 @@ void ProxyResolver::init(const NetworkConfig& cfg) {
     fallback_original_url_.clear();
     fallback_original_source_.clear();
     fallback_reason_.clear();
+    clear_pac_state_unlocked();
     rebuild_no_proxy_list_unlocked();
 }
 
@@ -216,9 +262,27 @@ void ProxyResolver::refresh() {
     auto_cache_valid_ = false; // 下次 effective() 时重新探测
     // 清 fallback 状态:refresh 语义是"重判一切",让 probe 重新决定。
     clear_fallback_unlocked();
+    clear_pac_state_unlocked();
     rebuild_no_proxy_list_unlocked();
     // 重跑探测;调用持锁版本避免重入。
     probe_and_maybe_fallback_unlocked();
+}
+
+void ProxyResolver::reconfigure(const NetworkConfig& cfg) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (cfg == cfg_) return;
+    cfg_ = cfg;
+    auto_cache_valid_ = false;
+    clear_fallback_unlocked();
+    clear_pac_state_unlocked();
+    rebuild_no_proxy_list_unlocked();
+    LOG_INFO("[proxy] network settings changed: mode=" + cfg_.proxy_mode);
+}
+
+void ProxyResolver::clear_pac_state_unlocked() {
+    pac_failure_key_.clear();
+    pac_failure_until_ = {};
+    reset_system_pac_state();
 }
 
 void ProxyResolver::clear_fallback_unlocked() {
@@ -252,8 +316,13 @@ bool ProxyResolver::probe_resolved_and_maybe_fallback_unlocked(const ResolvedPro
 bool ProxyResolver::probe_and_maybe_fallback_unlocked() {
     if (!cfg_.proxy_probe_enabled) return false;
 
-    return probe_resolved_and_maybe_fallback_unlocked(
-        effective_unlocked("https://example.com", /*honor_fallback=*/false));
+    bool needs_pac = false;
+    const ResolvedProxy resolved =
+        effective_unlocked("https://example.com", /*honor_fallback=*/false, &needs_pac);
+    // PAC 结果因网址而异,启动时不知道该探哪个;每次使用前的探测照常作用在
+    // PAC 返回的代理上。
+    if (needs_pac) return false;
+    return probe_resolved_and_maybe_fallback_unlocked(resolved);
 }
 
 void ProxyResolver::probe_and_maybe_fallback() {
@@ -305,11 +374,17 @@ ResolvedProxy ProxyResolver::resolve_auto_unlocked(const std::string& target_url
     // auto_detect 是 platform-specific 实现;mu_ 必须已经 lock。
     // 这里不缓存 target_url,因为 host_of(target_url) 已被剥离 + 之后做 NO_PROXY 过滤,
     // detect 自身只看 scheme(有些平台代理是 per-scheme 的)。
-    return auto_detect(cfg_, target_url);
+    AutoDetectFn override_fn;
+    {
+        std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+        override_fn = auto_detect_override();
+    }
+    return override_fn ? override_fn(cfg_, target_url) : auto_detect(cfg_, target_url);
 }
 
 ResolvedProxy ProxyResolver::effective_unlocked(const std::string& target_url,
-                                                bool honor_fallback) const {
+                                                bool honor_fallback,
+                                                bool* needs_pac) const {
     const auto target_host = host_of(target_url);
     if (is_direct_local_host(target_host)) return {"", "local-direct"};
     // 1. session override 最优先(/proxy off / /proxy set)
@@ -360,24 +435,88 @@ ResolvedProxy ProxyResolver::effective_unlocked(const std::string& target_url,
         const_cast<ProxyResolver*>(this)->auto_cache_ = resolve_auto_unlocked(target_url);
         const_cast<ProxyResolver*>(this)->auto_cache_valid_ = true;
     }
-    if (host_matches_no_proxy(target_host, no_proxy_list_) ||
-        host_matches_no_proxy(target_host, auto_cache_.bypass)) {
+    if (host_matches_no_proxy(target_host, no_proxy_list_)) {
+        return {"", "no_proxy"};
+    }
+    // 系统用 PAC / 自动检测:结果因网址而异,交给调用方放锁后求值。
+    if (auto_cache_.uses_pac()) {
+        if (!needs_pac) return {"", "pac"};
+        *needs_pac = true;
+        return auto_cache_;
+    }
+    if (host_matches_no_proxy(target_host, auto_cache_.bypass)) {
         return {"", "no_proxy"};
     }
     return auto_cache_;
 }
 
-ResolvedProxy ProxyResolver::effective(const std::string& target_url) const {
-    std::lock_guard<std::mutex> lk(mu_);
-    return effective_unlocked(target_url, /*honor_fallback=*/true);
+ResolvedProxy ProxyResolver::resolve_pac_outside_lock(const ResolvedProxy& system,
+                                                      const std::string& target_url) const {
+    const std::string key = pac_failure_key(system);
+    const std::string target_host = host_of(target_url);
+    const auto remembered_failure = [this, &key] {
+        std::lock_guard<std::mutex> lk(mu_);
+        return pac_failure_key_ == key &&
+               std::chrono::steady_clock::now() < pac_failure_until_;
+    };
+    if (remembered_failure()) return manual_fallback_for(system, target_host);
+
+    std::optional<ResolvedProxy> evaluated;
+    {
+        std::lock_guard<std::mutex> pac_lock(pac_mu_);
+        // 排队期间前一个请求可能刚记下失败,不再重复等超时。
+        if (remembered_failure()) return manual_fallback_for(system, target_host);
+        evaluated = current_system_pac()(system.pac_auto_detect, system.pac_url, target_url);
+    }
+    if (evaluated) {
+        evaluated->pac_auto_detect = false;
+        evaluated->pac_url.clear();
+        if (evaluated->source.empty()) evaluated->source = "windows-pac";
+        return *evaluated;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        pac_failure_key_ = key;
+        pac_failure_until_ = std::chrono::steady_clock::now() + kPacFailureRetryAfter;
+    }
+    const ResolvedProxy fallback = manual_fallback_for(system, target_host);
+    LOG_INFO("[proxy] PAC unavailable; using " +
+             (fallback.url.empty() ? std::string("direct") : redact_credentials(fallback.url)) +
+             " for " + std::to_string(kPacFailureRetryAfter.count()) + " minutes");
+    return fallback;
+}
+
+ResolvedProxy ProxyResolver::effective(const std::string& target_url, bool evaluate_pac) const {
+    bool needs_pac = false;
+    ResolvedProxy resolved;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        resolved = effective_unlocked(target_url, /*honor_fallback=*/true,
+                                      evaluate_pac ? &needs_pac : nullptr);
+    }
+    if (!needs_pac) return resolved;
+    return resolve_pac_outside_lock(resolved, target_url);
 }
 
 ResolvedProxy ProxyResolver::effective_for_use(const std::string& target_url) {
-    std::lock_guard<std::mutex> lk(mu_);
-    ResolvedProxy resolved = effective_unlocked(target_url, /*honor_fallback=*/true);
-    if (resolved.url.empty()) {
-        return resolved;
+    bool needs_pac = false;
+    ResolvedProxy resolved;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        resolved = effective_unlocked(target_url, /*honor_fallback=*/true, &needs_pac);
+        if (!needs_pac) {
+            if (resolved.url.empty()) return resolved;
+            if (probe_resolved_and_maybe_fallback_unlocked(resolved)) {
+                return {"", "auto-fallback"};
+            }
+            return resolved;
+        }
     }
+    // PAC 求值可能要下载脚本(数秒),期间不占 mu_,其它请求照常解析。
+    resolved = resolve_pac_outside_lock(resolved, target_url);
+    if (resolved.url.empty()) return resolved;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (fallback_active_) return {"", "auto-fallback"};
     if (probe_resolved_and_maybe_fallback_unlocked(resolved)) {
         return {"", "auto-fallback"};
     }
@@ -434,6 +573,7 @@ std::string parse_winhttp_proxy_string(const std::string& raw,
     }
 
     std::string fallback; // 没有匹配 scheme 时用第一个能用的
+    std::string socks;    // socks= 条目:给没有单独条目的 scheme 兜底
     std::stringstream ss(s);
     std::string entry;
     while (std::getline(ss, entry, ';')) {
@@ -449,15 +589,40 @@ std::string parse_winhttp_proxy_string(const std::string& raw,
         std::string key = to_lower(trim(entry.substr(0, eq)));
         std::string val = trim(entry.substr(eq + 1));
         if (val.empty()) continue;
+        if (key == "socks") {
+            // 与 Chromium ProxyRules::ParseFromString 一致:socks= 不写 scheme 时
+            // 是 SOCKS4,只给没有单独条目的 scheme 用。
+            if (socks.empty()) {
+                socks = normalize_proxy_url(val.find("://") == std::string::npos
+                                                ? "socks4://" + val : val);
+            }
+            continue;
+        }
         std::string n = normalize_proxy_url(val);
         if (n.empty()) continue;
         if (key == scheme) return n;
-        // socks key 现阶段忽略(不做隐式 socks5 升级)
         if (key == "http" || key == "https") {
             if (fallback.empty()) fallback = n;
         }
     }
-    return fallback;
+    return socks.empty() ? fallback : socks;
+}
+
+std::string parse_pac_proxy_list(const std::string& raw) {
+    std::string token;
+    const auto take = [&token]() -> std::string {
+        std::string candidate = trim(token);
+        token.clear();
+        return candidate.empty() ? std::string{} : normalize_proxy_url(candidate);
+    };
+    for (char c : raw) {
+        if (c == ';' || std::isspace(static_cast<unsigned char>(c))) {
+            if (auto url = take(); !url.empty()) return url;
+        } else {
+            token.push_back(c);
+        }
+    }
+    return take();
 }
 
 } // namespace acecode::network

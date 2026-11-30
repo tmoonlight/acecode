@@ -151,6 +151,7 @@ void WebServer::Impl::register_routes() {
     register_models();
     register_image_generation();
     register_image_compression();
+    register_network_settings();
     register_inline_visuals();
     register_html_site();
     register_speech_recognition();

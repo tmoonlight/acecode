@@ -69,6 +69,16 @@ ResolvedProxy auto_detect(const NetworkConfig& /*cfg*/, const std::string& targe
     return {"", "none"};
 }
 
+// POSIX 的 auto 只读环境变量,结果里不会有 pac 字段;macOS 系统设置里的代理与
+// PAC 暂未接入(openspec enterprise-system-proxy 的范围外)。
+std::optional<ResolvedProxy> evaluate_system_pac(bool /*auto_detect*/,
+                                                 const std::string& /*pac_url*/,
+                                                 const std::string& /*target_url*/) {
+    return std::nullopt;
+}
+
+void reset_system_pac_state() {}
+
 } // namespace acecode::network
 
 #endif // !_WIN32

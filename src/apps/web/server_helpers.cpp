@@ -19,6 +19,7 @@
 #include "session/session_title_text.hpp"
 #include "session/session_tree_purge.hpp"
 #include "utils/encoding.hpp"
+#include "network/proxy_resolver.hpp"
 
 namespace acecode::web {
 
@@ -3013,6 +3014,8 @@ void WebServer::Impl::sync_model_config_from_disk_locked() {
     if (!deps.app_config) return;
     const auto revision = current_saved_models_revision();
     refresh_model_config_if_changed(*deps.app_config, deps.config_path);
+    // 其它 daemon 的设置页改了代理:相同配置时 reconfigure 什么都不做。
+    network::proxy_resolver().reconfigure(deps.app_config->network);
     // 图片生成可能复用某个模型连接,模型配置变了就同步刷新工具。
     if (current_saved_models_revision() != revision) refresh_image_generation_tool_locked();
 }

@@ -465,6 +465,8 @@ download when nothing changed.
 | PUT | `/api/config/tool-preamble` | set the concrete progress text switch in `config.json`, push to active sessions |
 | GET | `/api/config/image-compression` | read the 压缩图片 switch |
 | PUT | `/api/config/image-compression` | set the 压缩图片 switch in `config.json`; applies to the next model request |
+| GET | `/api/config/network` | read the global network proxy settings (password redacted) and what the system has configured |
+| PUT | `/api/config/network` | patch the global network proxy settings in `config.json`; applies to this daemon immediately |
 | GET | `/api/config/inline-visuals` | read the 可视化图表 switch |
 | PUT | `/api/config/inline-visuals` | set the 可视化图表 switch in `config.json`; applies to the next system prompt |
 | GET | `/api/config/sandbox` | read sandbox switches, filesystem lists, defaults and platform probe |
@@ -5053,6 +5055,37 @@ to the trigger again.
 `image_compression` to `config.json`, applies to the next model request in this
 daemon and returns the GET shape. Other daemons pick the change up before their
 next message send.
+
+### Network proxy
+
+Settings > 配置 > 网络代理 (openspec enterprise-system-proxy). One global
+`network` section serves model requests, web search, upgrade checks and every
+other outbound request.
+
+`GET /api/config/network` returns
+`{mode, proxy_url, no_proxy, detected:{kind, value, ...}, fallback:{active, original_url, reason}}`.
+`proxy_url` has its password replaced by `***`. `detected` describes the system
+settings without evaluating any setup script: `kind` is `pac` (setup script URL in
+`value`, `auto_detect` flag), `auto_detect`, `proxy` (redacted URL and `source`) or
+`none`. On POSIX only environment variables are read.
+
+`PUT /api/config/network` is a patch over `{mode, proxy_url, no_proxy}`; `mode` is
+`auto` / `manual` / `off`. Errors are 400 `BAD_REQUEST` with `code`:
+`invalid_body`, `invalid_mode`, `invalid_proxy_url` (not http/https/socks4/socks4a/
+socks5/socks5h), `manual_requires_url`, `invalid_no_proxy`. Sending back the
+redacted URL unchanged keeps the stored password. Success writes `config.json`,
+reconfigures this daemon's proxy resolver (session overrides kept, caches and
+fallback state cleared) and returns the GET shape. Other daemons apply the new
+section before their next message send.
+
+In `auto` mode on Windows the resolver also honours the system "Automatically
+detect settings" and "Use setup script" options: each target URL is evaluated
+through WinHTTP, `DIRECT` connects directly, a proxy list uses its first entry
+(source `windows-pac`). When evaluation fails the manual system proxy, registry and
+environment variables are used instead and the failure is remembered for five
+minutes. A `socks=` entry in the system proxy string is SOCKS4 for schemes without
+their own entry. WinHTTP ignores SOCKS entries inside a PAC script and does not
+accept `file://` script URLs.
 
 ### Inline visuals
 

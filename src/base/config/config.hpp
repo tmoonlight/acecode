@@ -609,7 +609,7 @@ struct SummaryGenerationConfig {
 };
 
 struct NetworkConfig {
-    // "auto"   = Windows: WinHTTP-IE → registry → env → direct;
+    // "auto"   = Windows: WinHTTP-IE(含 PAC / 自动检测)→ registry → env → direct;
     //            POSIX: env (HTTPS_PROXY/HTTP_PROXY/ALL_PROXY/NO_PROXY).
     // "off"    = force direct, ignore all sources.
     // "manual" = use proxy_url verbatim.
@@ -622,6 +622,14 @@ struct NetworkConfig {
     // `auto-fallback`、所有 cpr 走直连。`/proxy refresh` 重跑探测。
     int  proxy_probe_timeout_ms = 1500;  // load_config 时 clamp 到 [200, 10000]
     bool proxy_probe_enabled = true;     // 总开关:false = 完全跳过探测,等价旧行为
+
+    bool operator==(const NetworkConfig& other) const {
+        return proxy_mode == other.proxy_mode && proxy_url == other.proxy_url &&
+               proxy_no_proxy == other.proxy_no_proxy &&
+               proxy_probe_timeout_ms == other.proxy_probe_timeout_ms &&
+               proxy_probe_enabled == other.proxy_probe_enabled;
+    }
+    bool operator!=(const NetworkConfig& other) const { return !(*this == other); }
 };
 
 // 「压缩图片」(设置 > 常规):发给模型的图片按 grok-build 的上限压缩,请求体逼近

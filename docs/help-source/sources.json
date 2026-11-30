@@ -221,9 +221,10 @@
     "file": "network.html",
     "sources": [
       "src/base/config/config.hpp",
-      "src/base/config/config.cpp",
+      "src/base/config/network_config.cpp",
+      "src/base/network/proxy_resolver_win.cpp",
       "src/apps/tui/commands/proxy_command.cpp",
-      "web/src/components/SettingsPage.jsx",
+      "web/src/components/NetworkProxySettings.jsx",
       "docs/user-manual.md"
     ]
   },

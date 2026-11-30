@@ -8,6 +8,7 @@
 #include "request_headers.hpp"
 #include "image_generation_config.hpp"
 #include "model_config_refresh.hpp"
+#include "network_config.hpp"
 #include "config/vocab/theme_id.hpp"
 #include "utils/constants.hpp"
 #include "utils/atomic_file.hpp"
@@ -1177,44 +1178,9 @@ static AppConfig load_config_from_path_once(
                     }
                 }
             }
-            if (j.contains("network") && j["network"].is_object()) {
-                const auto& nj = j["network"];
-                if (nj.contains("proxy_mode") && nj["proxy_mode"].is_string()) {
-                    std::string m = nj["proxy_mode"].get<std::string>();
-                    if (m != "auto" && m != "off" && m != "manual") {
-                        fatal_config_value(
-                            "network.proxy_mode is invalid; expected one of: "
-                            "auto, off, manual");
-                    }
-                    cfg.network.proxy_mode = std::move(m);
-                }
-                if (nj.contains("proxy_url") && nj["proxy_url"].is_string())
-                    cfg.network.proxy_url = nj["proxy_url"].get<std::string>();
-                if (nj.contains("proxy_no_proxy") && nj["proxy_no_proxy"].is_string())
-                    cfg.network.proxy_no_proxy = nj["proxy_no_proxy"].get<std::string>();
-                if (nj.contains("proxy_probe_enabled") &&
-                    nj["proxy_probe_enabled"].is_boolean())
-                    cfg.network.proxy_probe_enabled =
-                        nj["proxy_probe_enabled"].get<bool>();
-                if (nj.contains("proxy_probe_timeout_ms") &&
-                    nj["proxy_probe_timeout_ms"].is_number_integer()) {
-                    int raw = nj["proxy_probe_timeout_ms"].get<int>();
-                    int clamped = raw;
-                    if (clamped < 200)   clamped = 200;
-                    if (clamped > 10000) clamped = 10000;
-                    if (clamped != raw) {
-                        LOG_WARN("[config] network.proxy_probe_timeout_ms=" +
-                                 std::to_string(raw) + " out of [200, 10000], clamped to " +
-                                 std::to_string(clamped));
-                    }
-                    cfg.network.proxy_probe_timeout_ms = clamped;
-                }
-
-                if (cfg.network.proxy_mode == "manual" && cfg.network.proxy_url.empty()) {
-                    fatal_config_value(
-                        "network.proxy_mode='manual' requires non-empty "
-                        "network.proxy_url");
-                }
+            if (std::string network_error;
+                !read_network_config(j, cfg.network, network_error)) {
+                fatal_config_value(network_error);
             }
             // 默认并发查询 RSS 和区域网页后端。
             // 参见 openspec/changes/integrate-rss-web-search/。
@@ -2599,19 +2565,7 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             stj["timeout_ms"] = cfg.session_title.timeout_ms;
         if (!stj.empty()) j["session_title"] = stj;
 
-        NetworkConfig net_d;
-        nlohmann::json nj = nlohmann::json::object();
-        if (cfg.network.proxy_mode != net_d.proxy_mode)
-            nj["proxy_mode"] = cfg.network.proxy_mode;
-        if (cfg.network.proxy_url != net_d.proxy_url)
-            nj["proxy_url"] = cfg.network.proxy_url;
-        if (cfg.network.proxy_no_proxy != net_d.proxy_no_proxy)
-            nj["proxy_no_proxy"] = cfg.network.proxy_no_proxy;
-        if (cfg.network.proxy_probe_enabled != net_d.proxy_probe_enabled)
-            nj["proxy_probe_enabled"] = cfg.network.proxy_probe_enabled;
-        if (cfg.network.proxy_probe_timeout_ms != net_d.proxy_probe_timeout_ms)
-            nj["proxy_probe_timeout_ms"] = cfg.network.proxy_probe_timeout_ms;
-        if (!nj.empty()) j["network"] = nj;
+        write_network_config(j, cfg.network);
 
         FeaturesConfig features_d;
         nlohmann::json featuresj = nlohmann::json::object();

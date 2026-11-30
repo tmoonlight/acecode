@@ -320,8 +320,8 @@ TEST(ParseWinHttpProxy, EmptyAndWhitespaceReturnEmpty) {
 }
 
 TEST(ParseWinHttpProxy, IgnoresUnknownKeys) {
-    // socks=... 当前实现忽略;ftp=... 一样不做隐式 fallback。
-    EXPECT_EQ(parse_winhttp_proxy_string("socks=p:1080", "https"), "");
+    // ftp=... 不做隐式 fallback。socks= 的兜底规则见 proxy_pac_test.cpp。
+    EXPECT_EQ(parse_winhttp_proxy_string("ftp=p:21", "https"), "");
     EXPECT_EQ(parse_winhttp_proxy_string("ftp=p:21;https=h:443", "https"),
               "http://h:443");
 }

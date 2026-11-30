@@ -233,7 +233,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     network::proxy_resolver().init(cfg.network);
     network::proxy_resolver().probe_and_maybe_fallback();
     {
-        auto resolved = network::proxy_resolver().effective("https://example.com");
+        auto resolved = network::proxy_resolver().effective("https://example.com", false);
         std::ostringstream oss;
         if (resolved.source == "auto-fallback") {
             auto fb = network::proxy_resolver().fallback_info_snapshot();
@@ -241,7 +241,8 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
                 << " from " << fb.original_source << " unreachable; reason=" << fb.reason << ")";
         } else {
             oss << "[proxy] effective="
-                << (resolved.url.empty() ? "direct" : network::redact_credentials(resolved.url))
+                << (resolved.url.empty() ? (resolved.source == "pac" ? "per-url" : "direct")
+                                         : network::redact_credentials(resolved.url))
                 << " source=" << resolved.source
                 << " mode=" << cfg.network.proxy_mode;
         }
@@ -497,6 +498,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     reg_deps.sync_model_config = [&cfg_mut, &app_config_mu, config_path] {
         std::lock_guard<std::shared_mutex> lock(app_config_mu);
         acecode::refresh_model_config_if_changed(cfg_mut, config_path);
+        network::proxy_resolver().reconfigure(cfg_mut.network);
     };
     reg_deps.skill_registry       = &skill_registry;
     reg_deps.expert_registry      = &expert_registry;

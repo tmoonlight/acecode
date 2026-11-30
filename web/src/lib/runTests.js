@@ -17,6 +17,7 @@ import './editingHistoryShortcuts.test.js';
 import './trajectoryInspection.test.js';
 import './automaticUpdates.test.js';
 import './upgradeSettings.test.js';
+import './networkProxySettings.test.js';
 import './officeCharacters.test.js';
 import './htmlPreview.test.js';
 import './htmlSourceMap.test.js';

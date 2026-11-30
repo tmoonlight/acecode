@@ -731,6 +731,7 @@ struct WebServer::Impl {
     void register_routes();
     void register_image_generation();
     void register_image_compression();
+    void register_network_settings();
     void register_inline_visuals();
     // HTML 文件预览的页面资源站点(routes_html_site.cpp)。GET 走静态兜底路由的
     // serve_path:Crow 1.3.2 的 <path> 模板会破坏 bind,任意深度的路径只能从那里进来。

@@ -2,6 +2,9 @@
 //   1) WinHTTP IE config (覆盖 Fiddler/Charles 注入点)
 //   2) HKCU 注册表 ProxyEnable/ProxyServer
 //   3) 环境变量(与 POSIX 行为对齐)
+// IE config 里的「自动检测设置」/「使用设置脚本」记进结果的 pac 字段,由
+// evaluate_system_pac 按目标网址交给 WinHTTP 求值(openspec enterprise-system-proxy);
+// 上面三步找到的手填代理是 PAC 失败时的退回值,与 Chromium 相同。
 //
 // MSVC 与 MinGW 都通过 CMakeLists 链接 winhttp;此处再加一道 `#pragma` 是为了
 // 让 IDE 直接打开本文件 build 时也能解析符号。
@@ -22,6 +25,8 @@
 
 #include <cstdlib>
 #include <algorithm>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,16 +53,24 @@ std::string scheme_of_url(const std::string& url) {
     return s;
 }
 
+// WinHttpGetIEProxyConfigForCurrentUser 的结果:手填代理(可能为空)+ PAC 设置。
+struct IeProxySettings {
+    std::optional<ResolvedProxy> manual;
+    bool auto_detect = false;
+    std::string pac_url;
+};
+
 // (1) WinHTTP — IE 设置(Fiddler/Charles 修改的就是这一处)。
-// 失败 / 未启用 → nullopt。任何 SEH/异常都吞掉避免阻塞启动。
-std::optional<ResolvedProxy> try_winhttp_ie(const std::string& target_scheme) {
+// 失败时返回空设置。任何 SEH/异常都吞掉避免阻塞启动。
+IeProxySettings read_winhttp_ie(const std::string& target_scheme) {
+    IeProxySettings out;
     WINHTTP_CURRENT_USER_IE_PROXY_CONFIG cfg = {};
     BOOL ok = FALSE;
     try {
         ok = ::WinHttpGetIEProxyConfigForCurrentUser(&cfg);
     } catch (...) {
         LOG_WARN("[proxy] WinHttpGetIEProxyConfigForCurrentUser threw; falling back");
-        return std::nullopt;
+        return out;
     }
     if (!ok) {
         DWORD err = ::GetLastError();
@@ -66,28 +79,25 @@ std::optional<ResolvedProxy> try_winhttp_ie(const std::string& target_scheme) {
             LOG_WARN("[proxy] WinHttpGetIEProxyConfigForCurrentUser failed: " +
                      std::to_string(err));
         }
-        return std::nullopt;
+        return out;
     }
 
-    auto cleanup = [&]() {
-        if (cfg.lpszAutoConfigUrl) ::GlobalFree(cfg.lpszAutoConfigUrl);
-        if (cfg.lpszProxy) ::GlobalFree(cfg.lpszProxy);
-        if (cfg.lpszProxyBypass) ::GlobalFree(cfg.lpszProxyBypass);
-    };
-
-    if (!cfg.lpszProxy || !*cfg.lpszProxy) {
-        cleanup();
-        return std::nullopt;
-    }
-
+    out.auto_detect = cfg.fAutoDetect != FALSE;
+    out.pac_url = wide_to_utf8(cfg.lpszAutoConfigUrl);
     std::string raw = wide_to_utf8(cfg.lpszProxy);
     auto bypass = wide_to_utf8(cfg.lpszProxyBypass);
+    if (cfg.lpszAutoConfigUrl) ::GlobalFree(cfg.lpszAutoConfigUrl);
+    if (cfg.lpszProxy) ::GlobalFree(cfg.lpszProxy);
+    if (cfg.lpszProxyBypass) ::GlobalFree(cfg.lpszProxyBypass);
     std::replace(bypass.begin(), bypass.end(), ';', ',');
-    cleanup();
 
-    std::string parsed = parse_winhttp_proxy_string(raw, target_scheme);
-    if (parsed.empty()) return std::nullopt;
-    return ResolvedProxy{parsed, "windows-system", parse_no_proxy(bypass)};
+    if (!raw.empty()) {
+        std::string parsed = parse_winhttp_proxy_string(raw, target_scheme);
+        if (!parsed.empty()) {
+            out.manual = ResolvedProxy{parsed, "windows-system", parse_no_proxy(bypass)};
+        }
+    }
+    return out;
 }
 
 // (2) 注册表回退。WinHTTP API 在某些精简 SKU 上不可用时仍然能拿到。
@@ -161,21 +171,132 @@ std::optional<std::pair<std::string, std::string>> try_env(const std::string& ta
     return std::nullopt;
 }
 
+// PAC 求值用的 WinHTTP 会话。WinHTTP 按会话句柄缓存已下载的脚本,所以整个进程
+// 共用一个;reset_system_pac_state 换新句柄让下次求值重新下载。shared_ptr 让
+// 正在求值的调用持有旧句柄直到返回,换句柄时不会关掉别人手里的句柄。
+using PacSession = std::shared_ptr<void>;
+
+std::mutex& pac_session_mu() {
+    static std::mutex m;
+    return m;
+}
+
+PacSession& pac_session_slot() {
+    static PacSession session;
+    return session;
+}
+
+PacSession open_pac_session() {
+    HINTERNET handle = ::WinHttpOpen(L"ACECode-ProxyResolver", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!handle) {
+        LOG_WARN("[proxy] WinHttpOpen for PAC failed: " + std::to_string(::GetLastError()));
+        return nullptr;
+    }
+    // 下载脚本的超时:解析 / 连接 / 发送 3 秒,接收 5 秒。企业脚本服务器慢时
+    // 首个请求最多等这么久,失败后 5 分钟内不再尝试(ProxyResolver 记着)。
+    ::WinHttpSetTimeouts(handle, 3000, 3000, 3000, 5000);
+    return PacSession(handle, [](void* h) { ::WinHttpCloseHandle(static_cast<HINTERNET>(h)); });
+}
+
+PacSession current_pac_session() {
+    std::lock_guard<std::mutex> lk(pac_session_mu());
+    auto& slot = pac_session_slot();
+    if (!slot) slot = open_pac_session();
+    return slot;
+}
+
+const char* pac_error_name(DWORD err) {
+    switch (err) {
+        case ERROR_WINHTTP_AUTODETECTION_FAILED: return "auto-detect found no script";
+        case ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT: return "script download failed";
+        case ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT: return "script error";
+        case ERROR_WINHTTP_UNRECOGNIZED_SCHEME: return "unsupported script URL";
+        case ERROR_WINHTTP_INVALID_URL: return "invalid URL";
+        case ERROR_WINHTTP_LOGIN_FAILURE: return "script server login failed";
+        default: return "error";
+    }
+}
+
 } // anonymous namespace
 
 ResolvedProxy auto_detect(const NetworkConfig& /*cfg*/, const std::string& target_url) {
     std::string scheme = scheme_of_url(target_url);
 
-    if (auto v = try_winhttp_ie(scheme); v.has_value() && !v->url.empty()) {
-        return *v;
+    const IeProxySettings ie = read_winhttp_ie(scheme);
+    ResolvedProxy out{"", "none"};
+    if (ie.manual.has_value() && !ie.manual->url.empty()) {
+        out = *ie.manual;
+    } else if (auto v = try_registry(scheme); v.has_value() && !v->url.empty()) {
+        out = *v;
+    } else if (auto e = try_env(scheme); e.has_value()) {
+        out = ResolvedProxy{e->first, e->second};
     }
-    if (auto v = try_registry(scheme); v.has_value() && !v->url.empty()) {
-        return *v;
+    out.pac_auto_detect = ie.auto_detect;
+    out.pac_url = ie.pac_url;
+    if (out.uses_pac()) {
+        LOG_INFO(std::string("[proxy] system proxy uses ") +
+                 (ie.auto_detect ? "auto-detect" : "") +
+                 (ie.auto_detect && !ie.pac_url.empty() ? " + " : "") +
+                 (ie.pac_url.empty() ? "" : "setup script " + redact_credentials(ie.pac_url)) +
+                 "; fallback " +
+                 (out.url.empty() ? std::string("direct") : redact_credentials(out.url)));
     }
-    if (auto e = try_env(scheme); e.has_value()) {
-        return {e->first, e->second};
+    return out;
+}
+
+std::optional<ResolvedProxy> evaluate_system_pac(bool auto_detect,
+                                                 const std::string& pac_url,
+                                                 const std::string& target_url) {
+    if (!auto_detect && pac_url.empty()) return std::nullopt;
+    const PacSession session = current_pac_session();
+    if (!session) return std::nullopt;
+
+    const std::wstring wide_target = utf8_to_wide(target_url);
+    const std::wstring wide_pac = utf8_to_wide(pac_url);
+    WINHTTP_AUTOPROXY_OPTIONS options = {};
+    // 两个标志同时给时 WinHTTP 先自动检测,找不到再用脚本地址(MS 文档)。
+    if (auto_detect) {
+        options.dwFlags |= WINHTTP_AUTOPROXY_AUTO_DETECT;
+        options.dwAutoDetectFlags = WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A;
     }
-    return {"", "none"};
+    if (!pac_url.empty()) {
+        options.dwFlags |= WINHTTP_AUTOPROXY_CONFIG_URL;
+        options.lpszAutoConfigUrl = wide_pac.c_str();
+    }
+    // 脚本服务器要域账号认证时用当前登录身份(与 Chromium 更新器相同)。
+    options.fAutoLogonIfChallenged = TRUE;
+
+    WINHTTP_PROXY_INFO info = {};
+    if (!::WinHttpGetProxyForUrl(static_cast<HINTERNET>(session.get()), wide_target.c_str(),
+                                 &options, &info)) {
+        const DWORD err = ::GetLastError();
+        // 只记错误码,不记目标网址(搜索词在网址里)。失败会被记住 5 分钟,
+        // 这条日志不会每个请求都出现。
+        LOG_INFO("[proxy] PAC evaluation failed: " + std::to_string(err) + " (" +
+                 pac_error_name(err) + ")");
+        return std::nullopt;
+    }
+    const std::string list = wide_to_utf8(info.lpszProxy);
+    if (info.lpszProxy) ::GlobalFree(info.lpszProxy);
+    if (info.lpszProxyBypass) ::GlobalFree(info.lpszProxyBypass);
+
+    // NO_PROXY = 脚本返回 DIRECT。注意 WinHTTP 不认 PAC 里的 SOCKS 条目,只给
+    // SOCKS 的脚本也会落到这里(实测 2026-11-30),只能请用户手填 socks5://。
+    if (info.dwAccessType != WINHTTP_ACCESS_TYPE_NAMED_PROXY) {
+        return ResolvedProxy{"", "windows-pac"};
+    }
+    std::string url = parse_pac_proxy_list(list);
+    if (url.empty()) {
+        LOG_WARN("[proxy] PAC returned an unusable proxy list");
+        return std::nullopt;
+    }
+    return ResolvedProxy{std::move(url), "windows-pac"};
+}
+
+void reset_system_pac_state() {
+    std::lock_guard<std::mutex> lk(pac_session_mu());
+    pac_session_slot().reset();
 }
 
 } // namespace acecode::network
