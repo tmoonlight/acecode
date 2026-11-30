@@ -4,6 +4,7 @@
 #include "backend_router.hpp"
 #include "html_utils.hpp"
 #include "llm/tool_icons.hpp"
+#include "network/proxy_auth.hpp"
 #include "utils/logger.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,6 +20,8 @@ namespace {
 
 constexpr const char* kToolName = "web_search";
 constexpr std::size_t kMaxQueryCodepoints = 200;
+// 代理要求登录(407)且登录框已送到页面时,等用户填写的上限。
+constexpr std::chrono::seconds kProxySignInWait{120};
 
 std::size_t utf8_codepoint_count(std::string_view text) {
     std::size_t count = 0;
@@ -113,7 +116,7 @@ ToolResult execute_search(const std::string& arguments_json,
         return r;
     }
 
-    int hard_max = std::max(1, std::min(cfg->max_results, 10));
+    int hard_max = (std::max)(1, (std::min)(cfg->max_results, 10));
     int limit = requested_limit > 0 ? requested_limit : 5;
     if (limit < 1) limit = 1;
     if (limit > hard_max) limit = hard_max;
@@ -123,10 +126,34 @@ ToolResult execute_search(const std::string& arguments_json,
         notify = [&ctx](const std::string& m) { ctx.stream(m + "\n"); };
     }
 
+    const auto proxy_failures_before = network::proxy_auth_failure_count();
+    const auto proxy_sign_ins_before = network::proxy_auth_resolution_count();
     auto out = router->search_with_fallback(query, limit, ctx.abort_flag, notify);
+    bool proxy_sign_in_needed = std::holds_alternative<SearchError>(out) &&
+        network::proxy_auth_failure_count() != proxy_failures_before;
+    if (proxy_sign_in_needed) {
+        // 代理要求登录:页面已弹出登录框时等用户填写,保存后重搜一次。
+        // 没有页面(TUI / headless / 消息通道)时不等,直接把原因交给模型。
+        if (const auto pending = network::pending_proxy_auth(); pending && pending->delivered) {
+            if (notify) notify("Proxy " + pending->key + " requires sign-in; waiting for credentials");
+            const auto previous = network::load_proxy_credential(pending->key);
+            if (network::wait_for_proxy_credential(pending->key, previous, proxy_sign_ins_before,
+                                                   kProxySignInWait, ctx.abort_flag)) {
+                const auto retry_failures_before = network::proxy_auth_failure_count();
+                out = router->search_with_fallback(query, limit, ctx.abort_flag, notify);
+                proxy_sign_in_needed = std::holds_alternative<SearchError>(out) &&
+                    network::proxy_auth_failure_count() != retry_failures_before;
+            }
+        }
+    }
     if (std::holds_alternative<SearchError>(out)) {
         const auto& err = std::get<SearchError>(out);
-        ToolResult r{format_error_text(err, nullptr), false};
+        std::string text = format_error_text(err, nullptr);
+        if (proxy_sign_in_needed) {
+            text += "\nThe network proxy requires sign-in (HTTP 407). ACECode asked the user "
+                    "to sign in to the proxy; search again after they do.";
+        }
+        ToolResult r{std::move(text), false};
         r.summary = make_error_summary(query, err);
         return r;
     }

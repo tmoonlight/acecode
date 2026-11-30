@@ -133,6 +133,7 @@ const ConsoleDock = lazy(() => import('./components/ConsoleDock.jsx')
 const DesktopGuidedTour = lazy(() => import('./components/DesktopGuidedTour.jsx')
   .then((module) => ({ default: module.DesktopGuidedTour })));
 import { DesktopCloseDialog } from './components/DesktopCloseDialog.jsx';
+import { ProxyAuthDialog } from './components/ProxyAuthDialog.jsx';
 import { ConfigRecoveryDialog } from './components/ConfigRecoveryDialog.jsx';
 import { UpdateDialog } from './components/UpdateDialog.jsx';
 import InteractiveHomeLogo from './components/InteractiveHomeLogo.jsx';
@@ -2508,6 +2509,7 @@ export function App() {
       />
       <DesktopContextMenu />
       <WorkspaceCleanupNotice enabled={authState === 'ok' && !!health && !configRecoveryBlocking} />
+      <ProxyAuthDialog enabled={authState === 'ok' && !configRecoveryBlocking} />
       <ConfigRecoveryDialog
         open={configRecoveryDialogOpen}
         notice={configRecoveryNotice}

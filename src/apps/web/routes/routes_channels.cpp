@@ -15,20 +15,23 @@
 namespace acecode::web {
 using nlohmann::json;
 
-void WebServer::Impl::broadcast_local_event(const std::string& type, const json& payload) {
+int WebServer::Impl::broadcast_local_event(const std::string& type, const json& payload) {
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
     const auto text = json{{"type", type}, {"timestamp_ms", now}, {"payload", payload}}.dump(
         -1, ' ', false, json::error_handler_t::replace);
     std::lock_guard<std::mutex> lk(ws_mu);
+    int delivered = 0;
     for (const auto& [conn, state] : ws_connections) {
         if (!state || !state->trusted_local) continue;
         try {
             conn->send_text(text);
+            ++delivered;
         } catch (...) {
         }
     }
+    return delivered;
 }
 
 void WebServer::Impl::register_channels() {

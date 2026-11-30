@@ -1,6 +1,7 @@
 #include "duckduckgo_backend.hpp"
 
 #include "html_utils.hpp"
+#include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/logger.hpp"
 
@@ -98,14 +99,13 @@ HttpProbeResult cpr_http_get(const std::string& url, int timeout_ms) {
         {"Accept", "text/html,application/xhtml+xml"},
         {"Accept-Language", "en-US,en;q=0.9"},
     };
-    cpr::Response resp = cpr::Get(
-        cpr::Url{url},
-        headers,
-        network::build_ssl_options(proxy_opts),
-        proxy_opts.proxies,
-        proxy_opts.auth,
-        cpr::Timeout{timeout_ms}
-    );
+    cpr::Session session;
+    session.SetUrl(cpr::Url{url});
+    session.SetHeader(headers);
+    session.SetTimeout(cpr::Timeout{timeout_ms});
+    network::apply_proxy_options(session, proxy_opts);
+    cpr::Response resp = session.Get();
+    network::note_proxy_auth_result(session, proxy_opts, resp);
     r.status_code = resp.status_code;
     r.body = resp.text;
     if (resp.status_code == 0) {

@@ -17,3 +17,11 @@
 
 - [x] 3.1 `docs/daemon-api.md`、帮助文档网络页、CLAUDE.md 代理一行
 - [ ] 3.2 (静态闸门与非 PAC 单测已过;真实 daemon 接口验收待做) 静态闸门、单测、真实 daemon 接口验收
+
+## 4. 代理登录(407,内网实测后追加)
+
+- [x] 4.1 `proxy_auth`:凭据存 Windows 凭据管理器(其它平台 0600 文件),按代理 host:port 区分;407 识别(含 CONNECT 被拒)
+- [x] 4.2 网页搜索请求统一经 `apply_proxy_options`:有凭据 `CURLAUTH_ANY`,没有时 Windows 先用当前域账号 NTLM / Negotiate
+- [x] 4.3 407 后推 `proxy_auth_required` 给本机页面弹登录框;保存时验证一次;保存的账号被拒立即删除(防锁域账号)
+- [x] 4.4 网页搜索撞到 407 且弹窗已送达时等最多 120 秒,登录后自动重搜一次
+- [ ] 4.5 内网实测(用户)

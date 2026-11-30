@@ -658,7 +658,8 @@ struct WebServer::Impl {
         const std::string& session_id,
         const std::string& workspace_hash_hint = {}) const;
     void broadcast_session_status(const nlohmann::json& payload);
-    void broadcast_local_event(const std::string& type, const nlohmann::json& payload);
+    // 返回送达的本机连接数(代理登录据此判断有没有页面能弹窗)。
+    int broadcast_local_event(const std::string& type, const nlohmann::json& payload);
     void broadcast_remote_control_session_selected(const std::string& session_id,
                                                    const std::string& workspace_hash,
                                                    const std::string& cwd,
@@ -732,6 +733,7 @@ struct WebServer::Impl {
     void register_image_generation();
     void register_image_compression();
     void register_network_settings();
+    void register_proxy_auth();
     void register_inline_visuals();
     // HTML 文件预览的页面资源站点(routes_html_site.cpp)。GET 走静态兜底路由的
     // serve_path:Crow 1.3.2 的 <path> 模板会破坏 bind,任意深度的路径只能从那里进来。

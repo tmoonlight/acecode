@@ -18,6 +18,7 @@ import './trajectoryInspection.test.js';
 import './automaticUpdates.test.js';
 import './upgradeSettings.test.js';
 import './networkProxySettings.test.js';
+import './proxyAuth.test.js';
 import './officeCharacters.test.js';
 import './htmlPreview.test.js';
 import './htmlSourceMap.test.js';

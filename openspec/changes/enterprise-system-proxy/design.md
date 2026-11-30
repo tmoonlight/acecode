@@ -34,3 +34,15 @@
 - 进程级「代理连不上改直连」(proxy-fallback-on-unreachable 的既有行为):daemon / 桌面版里只有改网络设置或重启才会重新判断，没有 `/proxy refresh` 的对应接口，封闭内网里改直连等于不通。已知缺口，本 change 未处理。
 - WPAD 本身有被劫持风险，与 Chromium / Edge 默认行为相同，只在用户系统设置里打开「自动检测设置」时才用。
 - PAC 只给 SOCKS 的内网仍然直连失败。提示用户在设置页手动填 `socks5://`。
+
+## 代理登录(407,2026-11-30 内网实测后追加)
+
+内网实测:PAC 已正确解析出公司代理，但代理要求账号(`CONNECT tunnel failed, response 407`)。决定:
+
+1. **先自动、后弹窗。** 没有保存的凭据时，Windows 上用当前登录账号回应 NTLM / Negotiate(libcurl SSPI,等同 `curl --proxy-ntlm -U :`),与浏览器对公司代理的默认行为一致;代理只接受 Basic 或域账号不对时仍是 407,才弹窗。
+2. **凭据存系统凭据管理器。** 用户明确要求不在设置页输入、永久保存。Windows `CredWriteW`(当前用户，本机),目标名 `ACECode/proxy/<host:port>`;其它平台退到数据目录 0600 文件。不进 config.json、日志、聊天记录(不走 AskUserQuestion,那会进对话)。
+3. **认证方式交给 libcurl 协商。** cpr 不设 `CURLOPT_PROXYAUTH`(libcurl 默认只 Basic),网页搜索的请求改用 `cpr::Session` 并经 `apply_proxy_options` 设置;有凭据时 `CURLAUTH_ANY`。其它 cpr 调用点只经 `options_for` 带上保存的凭据(Basic)，本次不改。
+4. **防锁号。** 保存的账号一旦被代理拒绝立即删除并重新弹窗(预填用户名);保存时只发一次验证请求，被拒同样删除。一次搜索会并发 3~4 个请求，留着错误密码会很快触发 AD 锁定。
+5. **推送与等待。** 407 时经 `broadcast_local_event` 推给本机直连页面(远程 Web 不推，不接受远程提交);同一代理只推一次，取消后 10 分钟内不再推。网页搜索在推送已送达时最多等 120 秒，登录后重搜一次;没有页面时直接把原因告诉模型。
+
+验证:本机起只认 Basic 的代理 + 假模型 + 隔离 daemon 跑通「407 → 推送 → 错误密码被拒并删除 → 正确密码 → 自动重搜成功」;NTLM / Negotiate 与真实公司代理只能内网实测。

@@ -744,6 +744,10 @@ export function createApi(base = null) {
     setImageCompression: (patch)     => request('PUT',    '/api/config/image-compression', patch, base),
     getNetworkSettings:  ()          => request('GET',    '/api/config/network', undefined, base),
     setNetworkSettings:  (patch)     => request('PUT',    '/api/config/network', patch, base),
+    getProxyAuth:        ()          => request('GET',    '/api/network/proxy-auth', undefined, base),
+    // 保存后 daemon 会经代理发一次验证请求,最长约 8 秒。
+    submitProxyAuth:     (body)      => request('POST',   '/api/network/proxy-auth', body, base, { timeoutMs: 20000 }),
+    dismissProxyAuth:    (proxy)     => request('POST',   '/api/network/proxy-auth/dismiss', { proxy }, base),
     getInlineVisuals:    ()          => request('GET',    '/api/config/inline-visuals', undefined, base),
     setInlineVisuals:    (patch)     => request('PUT',    '/api/config/inline-visuals', patch, base),
     setDesktopNotifications: (enabled) => request('PUT',  '/api/config/desktop-notifications', {enabled: !!enabled}, base),

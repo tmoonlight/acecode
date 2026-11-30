@@ -18,12 +18,16 @@
 #include "tool/web_search/region_detector.hpp"
 #include "config/config.hpp"
 #include "utils/state_file.hpp"
+#include "network/proxy_auth.hpp"
 
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
+#include <chrono>
+#include <optional>
 
 namespace fs = std::filesystem;
 
@@ -392,4 +396,96 @@ TEST_F(WebSearchToolTest, ErrorSummaryTruncationKeepsUtf8Validity) {
         std::string dumped = encoded.dump();
         EXPECT_FALSE(dumped.empty());
     });
+}
+
+namespace {
+
+// 第一次搜索时代理回 407(登记等待登录并返回网络错误),之后正常返回结果。
+class ProxyGatedBackend : public WebSearchBackend {
+public:
+    std::string name() const override { return "duckduckgo"; }
+    bool requires_api_key() const override { return false; }
+    std::variant<SearchResponse, SearchError>
+    search(std::string_view, int, const std::atomic<bool>*) override {
+        if (calls.fetch_add(1) == 0) {
+            acecode::network::report_proxy_auth_required(
+                "http://proxy.corp:8080", "https://html.duckduckgo.com/html/?q=x", false);
+            return SearchError{SearchError::Kind::Network,
+                               "CONNECT tunnel failed, response 407", "duckduckgo"};
+        }
+        return make_resp("duckduckgo", 2);
+    }
+    std::atomic<int> calls{0};
+};
+
+// 内存凭据存储 + 「页面在线」的通知桩,避免碰本机 Windows 凭据管理器。
+struct ProxySignInScope {
+    explicit ProxySignInScope(int delivered) {
+        acecode::network::reset_proxy_auth_state_for_testing();
+        acecode::network::ProxyCredentialStore store;
+        store.load = [](const std::string&) { return std::optional<acecode::network::ProxyCredential>{}; };
+        store.save = [](const std::string&, const acecode::network::ProxyCredential&, std::string*) { return true; };
+        store.erase = [](const std::string&) { return true; };
+        acecode::network::set_proxy_credential_store_for_testing(store);
+        acecode::network::set_proxy_auth_listener(
+            [delivered](const acecode::network::ProxyAuthPending&) { return delivered; });
+    }
+    ~ProxySignInScope() {
+        acecode::network::set_proxy_auth_listener(nullptr);
+        acecode::network::set_proxy_credential_store_for_testing(std::nullopt);
+        acecode::network::reset_proxy_auth_state_for_testing();
+    }
+};
+
+} // namespace
+
+// 场景:内网代理要求登录(实测报错 "CONNECT tunnel failed, response 407"),页面弹出登录框,
+// 用户填写后保存。
+// 期望:工具等用户登录,然后自动重搜一次并返回结果,不需要用户再问一遍。
+TEST_F(WebSearchToolTest, ProxySignInRetriesSearchOnceAfterUserSignsIn) {
+    ProxySignInScope scope(/*delivered=*/1);
+    WebSearchConfig cfg;
+    cfg.backend = "duckduckgo";
+    BackendRouter router(cfg);
+    auto backend = std::make_unique<ProxyGatedBackend>();
+    auto* gated = backend.get();
+    router.register_backend(std::move(backend));
+    router.resolve_active(Region::Global);
+    auto tool = create_web_search_tool(router, cfg);
+
+    std::thread user([] {
+        for (int i = 0; i < 50 && !acecode::network::pending_proxy_auth(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        acecode::network::resolve_proxy_auth("proxy.corp:8080");
+    });
+    ToolContext ctx;
+    auto r = tool.execute(R"({"query": "x"})", ctx);
+    user.join();
+
+    EXPECT_TRUE(r.success) << r.output;
+    EXPECT_EQ(gated->calls.load(), 2);
+}
+
+// 场景:同样撞到 407,但没有页面能弹窗(TUI / headless / 消息通道)。
+// 期望:不等待、不重试,错误里告诉模型「代理要求登录」,让它如实转告用户。
+TEST_F(WebSearchToolTest, ProxySignInWithoutUiReportsReasonImmediately) {
+    ProxySignInScope scope(/*delivered=*/0);
+    WebSearchConfig cfg;
+    cfg.backend = "duckduckgo";
+    BackendRouter router(cfg);
+    auto backend = std::make_unique<ProxyGatedBackend>();
+    auto* gated = backend.get();
+    router.register_backend(std::move(backend));
+    router.resolve_active(Region::Global);
+    auto tool = create_web_search_tool(router, cfg);
+
+    const auto started = std::chrono::steady_clock::now();
+    ToolContext ctx;
+    auto r = tool.execute(R"({"query": "x"})", ctx);
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(5));
+    EXPECT_FALSE(r.success);
+    EXPECT_NE(r.output.find("requires sign-in (HTTP 407)"), std::string::npos) << r.output;
+    EXPECT_EQ(gated->calls.load(), 1);
 }

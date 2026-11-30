@@ -1,5 +1,6 @@
 #include "region_detector.hpp"
 
+#include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/logger.hpp"
 #include "region_cache.hpp"
@@ -36,19 +37,15 @@ static ProbeResult cpr_region_probe_owned(const std::string& url,
         {"User-Agent",
          "Mozilla/5.0 (compatible; ACECode-RegionProbe/1.0)"},
     };
-    cpr::Response resp;
-    if (method == "HEAD") {
-        resp = cpr::Head(cpr::Url{url}, headers,
-                         network::build_ssl_options(opts),
-                         opts.proxies, opts.auth,
-                         cpr::Timeout{timeout_ms});
-    } else {
-        // GET fallback — 不读 body 也能拿到 status
-        resp = cpr::Get(cpr::Url{url}, headers,
-                        network::build_ssl_options(opts),
-                        opts.proxies, opts.auth,
-                        cpr::Timeout{timeout_ms});
-    }
+    cpr::Session session;
+    session.SetUrl(cpr::Url{url});
+    session.SetHeader(headers);
+    session.SetTimeout(cpr::Timeout{timeout_ms});
+    network::apply_proxy_options(session, opts);
+    // GET fallback — 不读 body 也能拿到 status
+    cpr::Response resp = method == "HEAD" ? session.Head() : session.Get();
+    // 地区探测只识别 407、不弹窗等待:搜索本身会再撞到同一个代理并处理登录。
+    network::note_proxy_auth_result(session, opts, resp);
     r.status_code = resp.status_code;
     if (resp.status_code == 0) r.error_message = resp.error.message;
     return r;

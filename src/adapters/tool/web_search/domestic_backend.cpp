@@ -1,6 +1,7 @@
 #include "domestic_backend.hpp"
 
 #include "html_utils.hpp"
+#include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "so360_parser.hpp"
 #include "utils/url_encoding.hpp"
@@ -30,9 +31,7 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
     cpr::Session session;
     session.SetUrl(cpr::Url{url});
     session.SetTimeout(cpr::Timeout{timeout_ms});
-    session.SetProxies(proxy.proxies);
-    session.SetProxyAuth(proxy.auth);
-    session.SetSslOptions(network::build_ssl_options(proxy));
+    network::apply_proxy_options(session, proxy);
     cpr::Header headers{{"Accept-Language", "zh-CN,zh;q=0.9"},
                         {"User-Agent", "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)"}};
     if (json_body.empty()) {
@@ -51,7 +50,9 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
         return true;
     }});
     const auto response = json_body.empty() ? session.Get() : session.Post();
+    network::note_proxy_auth_result(session, proxy, response);
     out.status_code = response.error.code == cpr::ErrorCode::OK ? response.status_code : 0;
+    if (out.status_code == 0) out.error_message = response.error.message;
     return out;
 }
 
@@ -61,9 +62,14 @@ std::optional<SearchError> http_error(const HttpProbeResult& response, const cha
         return SearchError{SearchError::Kind::Parse, "response too large", source};
     }
     const bool limited = response.status_code == 402 || response.status_code == 429;
+    std::string message = "HTTP " + std::to_string(response.status_code);
+    if (response.status_code == 0) {
+        message = response.error_message.empty()
+            ? std::string("request failed")
+            : "request failed: " + truncate_with_ellipsis(response.error_message, 120);
+    }
     return SearchError{limited ? SearchError::Kind::RateLimited : SearchError::Kind::Network,
-                       response.status_code == 0 ? "request failed" :
-                           "HTTP " + std::to_string(response.status_code), source};
+                       std::move(message), source};
 }
 
 bool usable_url(const std::string& url, std::string_view normalized, bool from_so360) {

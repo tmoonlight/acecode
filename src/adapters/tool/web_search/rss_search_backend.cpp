@@ -1,6 +1,7 @@
 #include "rss_search_backend.hpp"
 
 #include "html_utils.hpp"
+#include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/http_url_validation.hpp"
 #include "utils/url_encoding.hpp"
@@ -68,7 +69,12 @@ HttpProbeResult rss_http_get(const std::string& url, int timeout_ms) {
         {"User-Agent", kUserAgent},
         {"Accept", "application/json"},
     };
-    cpr::Response response = cpr::Download(
+    cpr::Session session;
+    session.SetUrl(cpr::Url{url});
+    session.SetHeader(headers);
+    session.SetTimeout(cpr::Timeout{timeout_ms});
+    network::apply_proxy_options(session, proxy_opts);
+    cpr::Response response = session.Download(
         cpr::WriteCallback{[&](std::string_view chunk, intptr_t) {
             if (body.size() + chunk.size() > kMaxResponseBytes) {
                 const std::size_t remaining = kMaxResponseBytes - body.size();
@@ -79,13 +85,8 @@ HttpProbeResult rss_http_get(const std::string& url, int timeout_ms) {
             }
             body.append(chunk.data(), chunk.size());
             return true;
-        }},
-        cpr::Url{url},
-        headers,
-        network::build_ssl_options(proxy_opts),
-        proxy_opts.proxies,
-        proxy_opts.auth,
-        cpr::Timeout{timeout_ms});
+        }});
+    network::note_proxy_auth_result(session, proxy_opts, response);
     out.status_code = too_large ? 200 : response.status_code;
     out.body = std::move(body);
     if (response.status_code == 0 && !too_large) {

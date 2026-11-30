@@ -467,6 +467,9 @@ download when nothing changed.
 | PUT | `/api/config/image-compression` | set the 压缩图片 switch in `config.json`; applies to the next model request |
 | GET | `/api/config/network` | read the global network proxy settings (password redacted) and what the system has configured |
 | PUT | `/api/config/network` | patch the global network proxy settings in `config.json`; applies to this daemon immediately |
+| GET | `/api/network/proxy-auth` | the proxy waiting for sign-in after HTTP 407, or `null` (local clients only) |
+| POST | `/api/network/proxy-auth` | save proxy sign-in to the OS credential store and verify it once (local clients only) |
+| POST | `/api/network/proxy-auth/dismiss` | close the sign-in prompt; no new prompt for that proxy for 10 minutes (local clients only) |
 | GET | `/api/config/inline-visuals` | read the 可视化图表 switch |
 | PUT | `/api/config/inline-visuals` | set the 可视化图表 switch in `config.json`; applies to the next system prompt |
 | GET | `/api/config/sandbox` | read sandbox switches, filesystem lists, defaults and platform probe |
@@ -5086,6 +5089,28 @@ environment variables are used instead and the failure is remembered for five
 minutes. A `socks=` entry in the system proxy string is SOCKS4 for schemes without
 their own entry. WinHTTP ignores SOCKS entries inside a PAC script and does not
 accept `file://` script URLs.
+
+#### Proxy sign-in (HTTP 407)
+
+Web search requests attach proxy authentication per request: saved credentials let
+libcurl pick the strongest scheme the proxy offers (`CURLAUTH_ANY`); without saved
+credentials Windows first answers NTLM / Negotiate with the signed-in account.
+When the proxy still answers 407 (HTTP 407, or a refused `CONNECT` for HTTPS), the
+daemon pushes `{"type":"proxy_auth_required","payload":{proxy, username, rejected}}`
+to local WebSocket clients once per proxy. `proxy` is `host:port`; `username` and
+`rejected` are set when a saved sign-in was rejected (it is deleted at once so a
+wrong domain password is not resent until the account locks).
+
+`GET /api/network/proxy-auth` returns `{pending: {proxy, username, rejected} | null}`.
+`POST /api/network/proxy-auth` takes `{proxy, username, password}`; 409 `NO_PENDING`
+when that proxy is no longer waiting, 400 `MISSING_USERNAME`, 500 `SAVE_FAILED`. It
+stores the credential (Windows Credential Manager target `ACECode/proxy/<host:port>`;
+elsewhere `<data_dir>/proxy-credentials.json`, mode 0600), sends one `HEAD` through the
+proxy to the origin that got the 407 and returns `{ok:true}`, or `{ok:false,
+code:"rejected"}` after deleting the credential when the proxy still answers 407.
+`POST /api/network/proxy-auth/dismiss` takes `{proxy}`. A `web_search` call that hit the
+407 waits up to 120 seconds for the sign-in when the prompt reached a page, then
+retries once. Credentials never go to `config.json`, logs or the conversation.
 
 ### Inline visuals
 

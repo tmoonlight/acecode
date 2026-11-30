@@ -223,6 +223,8 @@
       "src/base/config/config.hpp",
       "src/base/config/network_config.cpp",
       "src/base/network/proxy_resolver_win.cpp",
+      "src/base/network/proxy_auth.cpp",
+      "web/src/components/ProxyAuthDialog.jsx",
       "src/apps/tui/commands/proxy_command.cpp",
       "web/src/components/NetworkProxySettings.jsx",
       "docs/user-manual.md"
