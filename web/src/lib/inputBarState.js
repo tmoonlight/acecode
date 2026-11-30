@@ -25,6 +25,8 @@ export function getInputBarActionState({
   canRetryLastUserMessage = false,
   queuePaused = false,
   busySendMode = DEFAULT_BUSY_SEND_MODE,
+  // 侧边对话没有插话:回复中提交一律排队,按钮直接写排队。
+  canSteer = true,
 } = {}) {
   const hasText = String(value || '').trim().length > 0;
   const hasAnnotations = !!hasPendingAnnotations;
@@ -42,7 +44,7 @@ export function getInputBarActionState({
   const isSubmitting = !!submitting;
   // 回复中有内容时 Enter / 发送按钮默认是「插话」:插进当前回合,模型下一步读到(steer);
   // 排到回合结束是 Ctrl+Enter,不占按钮。设置里选了排队时两者对调(见 busySendAction)。
-  const mode = isResume ? 'resume' : isStop ? 'stop' : isBusy ? 'steer' : 'send';
+  const mode = isResume ? 'resume' : isStop ? 'stop' : isBusy ? (canSteer ? 'steer' : 'queue') : 'send';
   return {
     hasText,
     hasExtras: !!hasExtras,
@@ -50,14 +52,16 @@ export function getInputBarActionState({
     canSubmit: (isResume || hasSubmittableContent) && !isDisabled && !isSubmitting,
     submitting: isSubmitting,
     canAbort: isBusy,
-    submitLabel: isResume ? '继续' : isStop ? '停止' : '发送',
+    submitLabel: isResume ? '继续' : isStop ? '停止' : mode === 'queue' ? '排队' : '发送',
     submitTitle: isResume
       ? '继续发送排队的消息 (Enter)'
-      : isStop ? '停止当前任务' : '发送 (Enter)',
+      : isStop ? '停止当前任务' : mode === 'queue' ? '排队下一条 (Enter)' : '发送 (Enter)',
     helperText: isResume
       ? 'Enter 继续发送排队的消息 · Shift+Enter 换行 · 上下键切换历史消息'
       : isStop
         ? '输入消息可排队 · Shift+Enter 换行 · 上下键切换历史消息'
+        : mode === 'queue'
+          ? 'Enter 排队 · Shift+Enter 换行 · 上下键切换历史消息'
         : isBusy
           ? (normalizeBusySendMode(busySendMode) === 'queue'
             ? 'Enter 排到回合结束 · Ctrl+Enter 插话 · Shift+Enter 换行'

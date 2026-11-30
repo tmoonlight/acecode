@@ -1195,6 +1195,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '立即发送失败:': 'Failed to send now:',
   '撤回失败:': 'Failed to withdraw:',
   'Enter 发送 · Ctrl+Enter 排到回合结束 · Shift+Enter 换行': 'Enter to send · Ctrl+Enter to queue for later · Shift+Enter for a new line',
+  'Enter 排队 · Shift+Enter 换行 · 上下键切换历史消息': 'Enter to queue · Shift+Enter for a new line · Up/Down to browse message history',
+  '排队下一条 (Enter)': 'Queue the next message (Enter)',
   '插话失败:': 'Interjection failed:',
   '回答上方问题，或直接输入插话（将取消作答，交给 AI 继续）': 'Answer the question above, or type to interject (cancels the answer and lets the AI continue)',
   '问题已结束，消息已加入排队': 'The question has already ended; your message was queued',

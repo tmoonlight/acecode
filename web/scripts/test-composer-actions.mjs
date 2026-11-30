@@ -35,7 +35,7 @@ function Fixture() {
   window.fixture = {value,events};
   return <main style={{maxWidth:720,margin:'60px auto',padding:16}}>
     <div id="accent-probe" style={{background:'var(--ace-accent)'}} />
-    <InputBar mainComposer busy={busy} stopping={stopping}
+    <InputBar mainComposer canSteer={false} busy={busy} stopping={stopping}
       disabled={flag('disabled')} submitting={flag('submitting')}
       canRetryLastUserMessage={flag('retry')} queuePaused={flag('paused')}
       value={value} onChange={setValue} composerContent={content} onComposerContentChange={setContent}
@@ -174,7 +174,7 @@ try {
     }
     const focus = await button.evaluate(el => ({ focused: el === document.activeElement, width: getComputedStyle(el).outlineWidth }));
     assert.equal(focus.focused, true); assert.equal(focus.width, '2px');
-    await reset({ locale: 'en-US', text: 'next step' }); assert.equal((await state()).label, 'queue');
+    await reset({ locale: 'en-US', text: 'next step' }); assert.equal((await state()).label, 'Queue');
   });
   await run('no browser runtime errors', async () => assert.deepEqual(errors, []));
 } finally {

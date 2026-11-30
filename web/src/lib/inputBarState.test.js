@@ -35,6 +35,24 @@ run('busy 输入使用插话模式并保留中断能力', () => {
   assert.equal(state.canAbort, true);
 });
 
+// 场景:侧边对话(没有插话)的回答还在生成,输入框里写了下一句。
+// 期望:按钮是排队(mode=queue、文案「排队」),附件草稿同样排队;空草稿仍是停止,
+// 空闲时仍是发送。主输入框不传 canSteer,行为不变。
+// 回归:回复中按钮沿用插话模式,显示「发送」、响发送音,实际却排到回答结束才发。
+run('不能插话时回复中的提交显示排队', () => {
+  const state = getInputBarActionState({ value: 'next step', busy: true, canSteer: false });
+  assert.equal(state.mode, 'queue');
+  assert.equal(state.submitLabel, '排队');
+  assert.equal(state.submitTitle, '排队下一条 (Enter)');
+  assert.equal(state.helperText, 'Enter 排队 · Shift+Enter 换行 · 上下键切换历史消息');
+  assert.equal(state.canSubmit, true);
+  assert.equal(state.canAbort, true);
+  assert.equal(getInputBarActionState({ value: '', busy: true, hasExtras: true, canSteer: false }).mode, 'queue');
+  assert.equal(getInputBarActionState({ value: '', busy: true, canSteer: false }).mode, 'stop');
+  assert.equal(getInputBarActionState({ value: 'hello', canSteer: false }).mode, 'send');
+  assert.equal(getInputBarActionState({ value: '', queuePaused: true, canSteer: false }).mode, 'resume');
+});
+
 run('busy 空草稿显示停止,空回车不提交', () => {
   for (const value of ['', '   ', '\n\t', '\u3000']) {
     const state = getInputBarActionState({ value, busy: true });

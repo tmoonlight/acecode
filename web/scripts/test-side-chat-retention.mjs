@@ -233,8 +233,8 @@ try {
   assert.equal(await input.evaluate(el => document.activeElement === el || el.contains(document.activeElement)), true);
   assert.equal(await action.evaluate(el => el.matches(':focus-visible')), false);
   await input.fill('queued follow-up');
-  // 回复中有内容时共享输入框的按钮模式叫 steer(5bfe2a22 起);侧边对话没有插话,点它仍是排队。
-  assert.equal(await action.getAttribute('data-composer-action'), 'steer');
+  assert.equal(await action.getAttribute('data-composer-action'), 'queue');
+  assert.equal(await action.getAttribute('aria-label'), '排队');
   await action.click();
   await windowLocator.getByRole('list', { name: '排队中的待发送消息' }).waitFor();
   assert.equal(await draftText(), '');

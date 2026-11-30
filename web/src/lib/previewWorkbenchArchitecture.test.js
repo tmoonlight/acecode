@@ -232,3 +232,11 @@ run('leaving a session never stops its side chat from an effect cleanup', () => 
   assert.doesNotMatch(chat, /return \(\) => sideChat\.\w+\(/);
   assert.doesNotMatch(chat, /sideChat\.suspend\(/);
 });
+
+// 场景:侧边回答还在生成,用户在侧边输入框里写了下一句。
+// 期望:侧边对话没有插话,它的输入框声明 canSteer={false},按钮显示排队、响排队音。
+// 回归:侧边输入框沿用主输入框的插话模式,显示「发送」,实际却排到回答结束才发。
+run('side chat composer declares that it cannot steer', () => {
+  const side = source('../components/SideChatWindow.jsx');
+  assert.match(side, /<InputBar[\s\S]*?canSteer=\{false\}/);
+});

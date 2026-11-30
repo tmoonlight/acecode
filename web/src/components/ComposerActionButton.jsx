@@ -30,7 +30,7 @@ export function ComposerActionButton({ actionState, stopping = false, mainCompos
         title={showShortcuts ? undefined : (isStop && mainComposer ? withAppShortcutHint(title, 'stop') : title)}
       >
         <VsIcon
-          name={isStop ? 'stopFilled' : actionState.mode === 'resume' ? 'run' : 'send'}
+          name={isStop ? 'stopFilled' : actionState.mode === 'queue' ? 'queue' : actionState.mode === 'resume' ? 'run' : 'send'}
           size={COMPOSER_ACTION_ICON_SIZE}
           mono={false}
           className="ace-icon-on-accent"

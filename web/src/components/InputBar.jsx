@@ -217,6 +217,7 @@ export const InputBar = forwardRef(function InputBar({
   followUpPrompt = null,
   // 回复中 Enter / 发送按钮插话(steer)还是排队(queue);Ctrl+Enter 做另一种。
   busySendMode = 'steer',
+  canSteer = true,
   // 当前会话能否「在分叉会话中发送」(Ctrl+Alt+Enter)。
   forkSendAvailable = false,
   onGoalEdit, onGoalStatusChange, onGoalClear,
@@ -633,7 +634,7 @@ export const InputBar = forwardRef(function InputBar({
     // Recognition publishes editor refs before React necessarily renders the
     // new draft. Gate and send the same current snapshot, not the old button state.
     const currentDraft = serializeComposerGoal(valueRef.current, contentRef.current, goalModeRef.current);
-    const currentAction = getInputBarActionState({ value: currentDraft.text, disabled, busy, hasExtras, hasPendingAnnotations, submitting, canRetryLastUserMessage, queuePaused, busySendMode });
+    const currentAction = getInputBarActionState({ value: currentDraft.text, disabled, busy, hasExtras, hasPendingAnnotations, submitting, canRetryLastUserMessage, queuePaused, busySendMode, canSteer });
     if (!currentAction.canSubmit) return;
     // 队列暂停 + 空输入框:这一下是「继续」,不是发送 —— 空内容本来也没什么可发。
     if (currentAction.mode === 'resume') {
@@ -643,7 +644,8 @@ export const InputBar = forwardRef(function InputBar({
       requestAnimationFrame(() => ta.current?.focus());
       return;
     }
-    playThemeSound(currentAction.mode === 'steer' && busySendAction(sendMode, busySendMode) === 'queue' ? 'queue' : 'send');
+    playThemeSound(currentAction.mode === 'queue'
+      || (currentAction.mode === 'steer' && busySendAction(sendMode, busySendMode) === 'queue') ? 'queue' : 'send');
     onSubmit?.(currentDraft.text, { sendMode });
     if (!isControlled) updateValue('', composerContentFromText(''), undefined, { goalMode: false });
     setHistPtr(-1);
@@ -1449,7 +1451,7 @@ export const InputBar = forwardRef(function InputBar({
     }
   };
 
-  const actionState = getInputBarActionState({ value: draftValue, disabled, busy, hasExtras, hasPendingAnnotations, submitting, canRetryLastUserMessage, queuePaused, busySendMode });
+  const actionState = getInputBarActionState({ value: draftValue, disabled, busy, hasExtras, hasPendingAnnotations, submitting, canRetryLastUserMessage, queuePaused, busySendMode, canSteer });
   const macKeys = isMacShortcutHost();
   const primaryKey = macKeys ? '⌘' : 'Ctrl';
   // 回复中按设置对调:选了排队时 Enter 排到回合结束、Ctrl+Enter 插话。

@@ -574,6 +574,7 @@ export function SideChatWindow({
           onAbort={onStop}
           queuePaused={queuePaused}
           onResumeQueue={onResumeQueue}
+          canSteer={false}
           showAddControl={false}
         />
       </div>
