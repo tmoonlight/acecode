@@ -56,13 +56,11 @@ run('switching and remounting restore open state, draft and follow-up history in
   at(5_000);
   requests[0].onDone({ answer: 'first answer' });
   first.setDraft('unsent draft');
-  first.suspend();
   const second = get('second');
   assert.equal(second.getSnapshot().open, false);
   assert.deepEqual(second.getSnapshot().turns, []);
   second.submit('second question');
   requests[1].onDone({ answer: 'second answer' });
-  second.suspend();
   at(30 * 60_000 + 4_999);
   const restored = get('first');
   assert.equal(restored, first);
@@ -86,11 +84,9 @@ run('expiry starts at completion, stays visible until return and includes the ex
   assert.equal(chat.resume(30), false, 'a generating request must not expire');
   requests[0].onDone({ answer: 'finished after forty minutes' });
   at(70 * 60_000 - 1);
-  chat.suspend();
   assert.equal(get('session').resume(30), false);
   at(70 * 60_000);
   assert.equal(chat.getSnapshot().turns.length, 1, 'no background timeout clears the visible chat');
-  chat.suspend();
   assert.equal(get('session').resume(30), true);
   assert.deepEqual(chat.getSnapshot(), { open: false, turns: [], draft: '', busy: false, stopping: false, queued: [], queuePaused: false, composerContent: null, attachments: [], inputHistory: [], modelName: '', reasoningEffort: null });
   chat.open();
@@ -107,7 +103,6 @@ run('switches, reopening and editing do not extend the end time', () => {
   chat.close();
   chat.open();
   chat.setDraft('new draft');
-  chat.suspend();
   chat.resume(30);
   at(30 * 60_000);
   assert.equal(chat.resume(30), true);
@@ -129,34 +124,40 @@ run('each new completion renews retention and active follow-ups never expire', (
   assert.equal(chat.resume(30), true);
 });
 
-run('leaving a streaming session stops it and retains partial output, suppressing late callbacks', () => {
+// 场景:侧边回答还在生成(已输出一段正文、一个工具在跑),用户切到另一个会话,
+// 过了 40 分钟再切回来。
+// 期望:请求既不停止也不释放;切走期间收到的正文、工具结果和最终答案都记在原会话上,
+// 另一个会话的快照完全不变;还在生成的回答不判过期,存续时间从后台完成那一刻算起;
+// 完成后的追问带上完整回答。
+// 回归:切换会话会把侧边回答停在「已停止」,切回只剩切走前的半截内容。
+run('leaving a streaming session keeps generating in the background', () => {
   const { get, requests, at } = setup();
   const first = get('first');
   first.submit('question');
   requests[0].onDelta('partial answer');
   requests[0].onTool({ callId: 'tool', name: 'grep', status: 'running' });
-  at(40 * 60_000);
-  first.suspend();
-  assert.equal(requests[0].stops, 1);
-  assert.equal(requests[0].disposals, 1);
-  assert.equal(first.getSnapshot().turns[0].status, 'stopped');
-  assert.equal(first.getSnapshot().turns[0].tools[0].status, 'cancelled');
   const second = get('second');
   const before = second.getSnapshot();
-  requests[0].onDelta('late delta');
-  requests[0].onReset();
-  requests[0].onError({ message: 'late failure' });
-  requests[0].onDone({ answer: 'late answer' });
+  requests[0].onTool({ callId: 'tool', name: 'grep', status: 'success' });
+  requests[0].onDelta(' and the rest');
+  at(40 * 60_000);
+  assert.equal(second.getSnapshot(), before, 'background callbacks stay in their own session');
+  assert.equal(get('first'), first);
+  assert.equal(first.resume(30), false, 'a generating request must not expire');
+  assert.equal(requests[0].stops, 0);
+  assert.equal(requests[0].disposals, 0);
+  assert.equal(first.getSnapshot().busy, true);
+  assert.equal(first.getSnapshot().turns[0].status, 'streaming');
+  assert.equal(first.getSnapshot().turns[0].answer, 'partial answer and the rest');
+  assert.equal(first.getSnapshot().turns[0].tools[0].status, 'success');
+  requests[0].onDone({ answer: 'partial answer and the rest' });
   assert.equal(second.getSnapshot(), before);
+  assert.equal(first.getSnapshot().busy, false);
+  assert.equal(first.getSnapshot().turns[0].status, 'success');
   at(41 * 60_000);
-  assert.equal(first.resume(30), false);
-  assert.equal(first.getSnapshot().open, true);
-  assert.equal(first.getSnapshot().turns[0].answer, 'partial answer');
+  assert.equal(first.resume(30), false, 'retention starts when the background answer ends');
   first.submit('follow-up');
-  assert.equal(requests[1].history[1].content, 'partial answer');
-  const fresh = first.getSnapshot();
-  requests[0].onDone({ answer: 'late old result' });
-  assert.equal(first.getSnapshot(), fresh);
+  assert.equal(requests[1].history[1].content, 'partial answer and the rest');
 });
 
 for (const ending of ['success', 'error', 'stop']) {
@@ -203,7 +204,6 @@ run('minimized windows stay minimized and drafts without a completed chat have n
   chat.open();
   chat.setDraft('not sent');
   chat.close();
-  chat.suspend();
   at(100 * 60_000);
   assert.equal(get('draft').resume(1), false);
   assert.equal(chat.getSnapshot().open, false);
@@ -236,26 +236,33 @@ run('restoring a controller refreshes the transport delegate', () => {
   assert.equal(newCalls, 1);
 });
 
-await runAsync('queued follow-ups remain isolated and paused across session switches', async () => {
+// 场景:会话 A 的侧边回答进行中又排了一条追问,用户切到会话 B,也发了侧边提问并排队。
+// 期望:A 的回答在后台结束后,A 的追问自动发出并带上 A 的历史;B 的追问等 B 的回答结束
+// 才发,带的是 B 的历史;两边的队列互不串,也不会被暂停。
+// 回归:切换会话会暂停 A 的队列,切回去才发现追问一直没发。
+await runAsync('queued follow-ups keep sending in the background and stay isolated per session', async () => {
   const { get, requests } = setup();
   const a = get('a');
-  const b = get('b');
   a.submit('a first');
   a.setDraft('a queued');
   a.submitDraft();
-  a.suspend();
+  const b = get('b');
   b.submit('b first');
   b.setDraft('b queued');
   b.submitDraft();
+  requests[0].onDone({ answer: 'a answer' });
+  await Promise.resolve();
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].question, 'a queued');
+  assert.deepEqual(requests[2].history.map((message) => message.content), ['a first', 'a answer']);
+  assert.equal(a.getSnapshot().queued.length, 0);
+  assert.equal(a.getSnapshot().queuePaused, false);
+  assert.equal(b.getSnapshot().queued[0].text, 'b queued');
   requests[1].onDone({ answer: 'b answer' });
   await Promise.resolve();
-  assert.equal(requests[2].question, 'b queued');
-  assert.equal(a.getSnapshot().queued[0].text, 'a queued');
-  assert.equal(a.getSnapshot().queuePaused, true);
-  assert.equal(get('a'), a);
-  a.resume(30);
-  await Promise.resolve();
-  assert.equal(requests.length, 3, 'returning does not send paused messages');
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].question, 'b queued');
+  assert.deepEqual(requests[3].history.map((message) => message.content), ['b first', 'b answer']);
 });
 
 // 场景:同一会话的侧边对话在 API 地址 / 凭据变化后被重新取出,然后用户把回答

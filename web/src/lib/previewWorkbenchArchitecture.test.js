@@ -222,3 +222,13 @@ run('side chat entries share an isolated floating conversation controller', () =
   assert.doesNotMatch(chat, /<SideQuestion(?:Composer|Card)/);
   assert.match(chat, /onOpenSideChat=\{openSideQuestionComposer\}/);
 });
+
+// 场景:侧边回答生成中,用户切到别的会话或离开会话页。
+// 期望:ChatView 的 effect 清理函数不碰侧边控制器,回答在后台继续生成;
+// 只有用户点最小化 / 清空 / 停止才结束请求。
+// 回归:切换会话时清理函数调用 sideChat.suspend(),把侧边回答停在「已停止」。
+run('leaving a session never stops its side chat from an effect cleanup', () => {
+  const chat = source('../components/ChatView.jsx');
+  assert.doesNotMatch(chat, /return \(\) => sideChat\.\w+\(/);
+  assert.doesNotMatch(chat, /sideChat\.suspend\(/);
+});

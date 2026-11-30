@@ -486,7 +486,7 @@ await runAsync('queued follow-ups run serially with completed history and preser
   assert.equal(state().queued.length, 0);
 });
 
-for (const action of ['stop', 'close', 'suspend', 'error']) {
+for (const action of ['stop', 'close', 'error']) {
   await runAsync(`${action} pauses queued messages until explicit resume`, async () => {
     const { controller, requests, state } = setup();
     controller.submit('first');
@@ -510,8 +510,8 @@ for (const action of ['stop', 'close', 'suspend', 'error']) {
   });
 }
 
-await runAsync('queue cancellation, clear and suspend invalidate scheduled dispatch', async () => {
-  for (const action of ['cancel', 'clear', 'reset', 'dispose', 'suspend']) {
+await runAsync('queue cancellation, clear and reset invalidate scheduled dispatch', async () => {
+  for (const action of ['cancel', 'clear', 'reset', 'dispose']) {
     const { controller, requests, state } = setup();
     controller.submit('first');
     controller.setDraft('queued');
@@ -522,7 +522,7 @@ await runAsync('queue cancellation, clear and suspend invalidate scheduled dispa
     else controller[action]();
     await Promise.resolve();
     assert.equal(requests.length, 1, action);
-    assert.equal(state().queued.length, action === 'suspend' ? 1 : 0);
+    assert.equal(state().queued.length, 0);
   }
 });
 

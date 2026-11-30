@@ -122,7 +122,7 @@ The UI SHALL show loading and actual streamed output, with a stop control that c
 - **THEN** the UI reports the failure, preserves readable partial output, and pauses queued messages and keeps the input available for another attempt
 
 ### Requirement: Conversation lifecycle and compatibility
-Minimizing SHALL hide the window, cancel any active side request and preserve the temporary transcript and draft while the same main session remains selected. Switching sessions or leaving the view SHALL cancel the old side request and retain its temporary state separately for that main session under the retention policy. Late callbacks SHALL NOT affect another request or session. Existing synchronous side-question HTTP and TUI callers SHALL retain their single-turn behavior.
+Minimizing SHALL hide the window, cancel any active side request and preserve the temporary transcript and draft while the same main session remains selected. Switching sessions or leaving the view SHALL NOT cancel the side request; it keeps generating in the background and its state is retained per main session under the retention policy. Late callbacks SHALL NOT affect another request or session. Existing synchronous side-question HTTP and TUI callers SHALL retain their single-turn behavior.
 
 #### Scenario: Minimize and reopen
 - **WHEN** the user minimizes and reopens side chat in the same session
@@ -136,7 +136,8 @@ Minimizing SHALL hide the window, cancel any active side request and preserve th
 
 #### Scenario: Switch sessions during streaming
 - **WHEN** the user switches the main session during a side answer
-- **THEN** the old side request is cancelled and its subsequent events cannot change the new session's side chat
+- **THEN** the old side request keeps its private connection and continues generating, and its events cannot change the new session's side chat
+- **AND** switching back shows the answer as far as it has progressed, including any send-to-main card still awaiting confirmation
 
 ### Requirement: 可配置的侧边聊天存续时间
 设置「常规」SHALL 提供「侧边聊天存续时间」正整数配置，单位分钟、默认 30，并持久化用户选择。每个主会话的侧聊 SHALL 从最后一个回合完成、停止或失败开始计时。切回主会话时 SHALL 使用最新配置检查到期，未到期恢复临时记录、草稿及窗口开闭状态，到期清空该会话侧聊。当前正在查看的侧聊 SHALL NOT 因时间到期自动消失；仅切换、打开、最小化或修改草稿 SHALL NOT 延长最后聊天结束时间。
@@ -154,7 +155,7 @@ Minimizing SHALL hide the window, cancel any active side request and preserve th
 #### Scenario: 长回答及续聊
 - **WHEN** 侧聊回答生成耗时超过存续时间，随后结束并开始新的侧聊回合
 - **THEN** 生成期间不判断过期，并从最新回合结束重新计时
-- **AND** 切走中断生成时保留部分回答，从停止时开始计时，迟到事件不能更新其他会话
+- **AND** 切走后回答在后台继续生成，从后台结束时开始计时，其事件不能更新其他会话
 
 #### Scenario: 修改配置与重新挂载
 - **WHEN** 用户修改存续时间并切回之前的主会话，或聊天视图重新挂载
@@ -168,7 +169,7 @@ The streaming side interface SHALL require the existing daemon authentication, v
 - **THEN** the daemon returns a structured error without starting another provider call
 
 ### Requirement: Side composer queue and keyboard focus
-Side chat SHALL send queued questions serially after success, using current history and preserving newer drafts. Stop, failure, minimizing or session switching SHALL pause the queue. Reopening alone SHALL NOT resume it. Explicit continuation or a new submission SHALL resume it; a new idle submission SHALL run before older queued items. Users SHALL be able to cancel items. Queues SHALL stay isolated per main session and be discarded on clear or expiry.
+Side chat SHALL send queued questions serially after success, using current history and preserving newer drafts. Stop, failure or minimizing SHALL pause the queue; session switching SHALL NOT. Reopening alone SHALL NOT resume it. Explicit continuation or a new submission SHALL resume it; a new idle submission SHALL run before older queued items. Users SHALL be able to cancel items. Queues SHALL stay isolated per main session and be discarded on clear or expiry.
 
 #### Scenario: Continue writing while an answer streams
 - **WHEN** a user submits a follow-up while a side answer is running
@@ -176,9 +177,13 @@ Side chat SHALL send queued questions serially after success, using current hist
 - **AND** successful completion starts the queued question with the preceding answer in history without clearing a newer draft
 
 #### Scenario: Stop with pending questions
-- **WHEN** the user stops, minimizes or leaves a side conversation with queued questions
+- **WHEN** the user stops or minimizes a side conversation with queued questions
 - **THEN** pending questions remain paused and are not sent by reopening the window alone
 - **AND** with an empty idle draft the primary button offers continuation, while each queued item can be cancelled
+
+#### Scenario: Switch sessions with pending questions
+- **WHEN** the user switches to another main session while a side answer runs with queued questions
+- **THEN** the queued questions keep sending in order in the background with that session's history
 
 #### Scenario: Send from the multiline input
 - **WHEN** the user presses the configured newline shortcut or confirms IME composition

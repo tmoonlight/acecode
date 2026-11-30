@@ -62,6 +62,6 @@ Initialize the window at 600 by 620 CSS pixels, contracting only when the viewpo
 
 输入区取消固定 60px 总高度，至少可见三行并随内容增长，到上限后内部滚动；Enter 与 Shift+Enter 沿用主会话快捷键配置并保留 IME 保护。提取主会话发送按钮为共享组件，统一圆形强调色、图标、停止中的禁用状态及无障碍名称。自动焦点不再移到停止按钮，键盘主动导航仍有可见焦点。
 
-生成和等待停止时继续编辑；主按钮按 getInputBarActionState 切换发送、停止、排队和继续。队列由侧聊控制器按主会话持有，通过微任务在成功结束后启动下一条，重新校验历史大小并保留新草稿。停止、失败、收起和切换会话暂停队列，主动继续或发送新消息才恢复；空闲时新消息先发，再恢复旧队列；取消条目、清空、到期和迟到回调都不能意外启动请求。此修订替代旧的生成中禁用输入要求。
+生成和等待停止时继续编辑；主按钮按 getInputBarActionState 切换发送、停止、排队和继续。队列由侧聊控制器按主会话持有，通过微任务在成功结束后启动下一条，重新校验历史大小并保留新草稿。停止、失败和收起暂停队列，切换会话不暂停、在后台照常逐条发出；主动继续或发送新消息才恢复；空闲时新消息先发，再恢复旧队列；取消条目、清空、到期和迟到回调都不能意外启动请求。此修订替代旧的生成中禁用输入要求。
 
 Ship frontend and daemon together. Retire the two inline Web components when all entries use the float; retain the synchronous HTTP endpoint for existing clients. Validate focused backend/controller/API cases, the full Web test suite and production build, OpenSpec strict validation, and browser checks across desktop/narrow viewports and light/dark themes.

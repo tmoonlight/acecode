@@ -54,14 +54,21 @@ const SEND_STATUS_LABELS = {
 // 「发到主会话」确认卡片:可编辑内容,确认后才送达;主会话运行中时按钮写明会插入当前回合。
 function SideChatSendCard({ send, mainBusy, onEdit, onConfirm, onCancel }) {
   const editable = send.status === 'pending';
+  const textRef = useRef(null);
+  // 卡片出现时把光标放进去。不用 autoFocus(提交阶段同步抢焦点):切回一个侧边回答
+  // 在后台等确认的会话时,它会让 Slate 的 onBlur 抛「Cannot resolve a DOM node」;
+  // 改到 effect 里聚焦后不再出现(test-side-chat-retention.mjs 覆盖)。
+  useEffect(() => {
+    if (editable) textRef.current?.focus();
+  }, [editable]);
   return (
     <section className="ace-side-chat-send" data-send-status={send.status} aria-label="发到主会话">
       {editable ? (
         <textarea
+          ref={textRef}
           className="ace-scrollbar"
           value={send.text}
           rows={3}
-          autoFocus
           aria-label="发到主会话的内容"
           onChange={(event) => onEdit?.(send.id, event.target.value)}
         />

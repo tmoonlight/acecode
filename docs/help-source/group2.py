@@ -85,7 +85,7 @@ PAGES = {
     section("side-chat", "侧边栏对话",
         '''<p>从会话右上角的气泡按钮、详情栏<strong>打开工具 &gt; 侧边聊天</strong>，或提交 <code>/side</code>、<code>/btw</code> 打开浮窗。窗口可拖动和调整大小，保留独立输入草稿，支持连续追问与流式回答，不改写主输入草稿。</p>''',
         code("/side 刚才为什么选择这个实现？\n/btw 这个报错中的术语是什么意思？", "示例 · 两个命令分别发送"),
-        '''<p>每次旁问使用主任务当前的安全上下文快照和已有有效旁问记录，可调用已注册且允许的 <code>file_read</code>、<code>grep</code>、<code>glob</code>、<code>lsp</code> 只读工具，工具结果显示在浮窗中。需要权限确认的读取会被拒绝；不能写文件、执行 Shell、调用 MCP 或派生子代理。需要实际修改时回到主对话。</p><p>浮窗中的停止只停止旁问。最小化会停止生成并保留当前会话的临时记录；清空会停止并移除记录，切换主会话也会清空。旁问不会写入主任务历史，不应当成永久保存的第二个任务。TUI 的同名命令仍为单次旁问，也支持这些受限只读工具。</p>''',
+        '''<p>每次旁问使用主任务当前的安全上下文快照和已有有效旁问记录，可调用已注册且允许的 <code>file_read</code>、<code>grep</code>、<code>glob</code>、<code>lsp</code> 只读工具，工具结果显示在浮窗中。需要权限确认的读取会被拒绝；不能写文件、执行 Shell、调用 MCP 或派生子代理。需要实际修改时回到主对话。</p><p>浮窗中的停止只停止旁问。最小化会停止生成并保留当前会话的临时记录；清空会停止并移除记录。切换主会话时旁问在后台继续生成，各主会话的记录分开保留，切回后接着查看；桌面端切到其他工作区的任务会重新加载页面，旁问随之结束。旁问不会写入主任务历史，不应当成永久保存的第二个任务。TUI 的同名命令仍为单次旁问，也支持这些受限只读工具。</p>''',
         figure("UI-07", "侧边聊天与主输入草稿", "同时展示主输入区中未发送的草稿和侧边聊天的问题、回答，强调二者独立，旁支问答不会中断主任务。"))
 ], ["docs/user-manual.md", "web/src/components/QueueCardList.jsx", "web/src/lib/inputBarState.js", "web/src/components/SideChatWindow.jsx", "web/src/components/ChatView.jsx", "src/engine/agent/side_question/side_chat_tools.cpp", "web/src/components/ComposerSessionControls.jsx", "docs/daemon-api.md"]),
 

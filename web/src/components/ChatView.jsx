@@ -1078,12 +1078,12 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
   const sideChatState = useSyncExternalStore(
     sideChat.subscribe, sideChat.getSnapshot, sideChat.getSnapshot,
   );
-  // Expiry is checked on return, before paint; leaving stops only generation.
+  // 切回会话时在绘制前检查到期。离开会话不停止侧边回答:控制器在页面级
+  // store 里,请求走它自己的连接,在后台继续生成,排队的追问也照常发出。
   useLayoutEffect(() => {
     sideChat.resume(readWithFallback(
       SIDE_CHAT_RETENTION_KEY, DEFAULT_SIDE_CHAT_RETENTION_MINUTES, isSideChatRetentionMinutes,
     ));
-    return () => sideChat.suspend();
   }, [sideChat]);
   const turnInterruptInFlightRef = useRef(new Set());
   // GitSessionPill 的待生效意图(worktree 勾选 + 基线分支)。ref 不入 dep:

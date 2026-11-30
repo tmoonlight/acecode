@@ -483,10 +483,7 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
       cancelImmediately();
       publish({ open: false });
     },
-    suspend() {
-      pauseQueue();
-      cancelImmediately();
-    },
+    // 切回会话时检查到期。离开会话不调用任何方法:回答和排队追问在后台照常进行。
     resume(retentionMinutes) {
       if (!active && lastFinishedAt !== null
           && now() - lastFinishedAt >= sideChatRetentionMilliseconds(retentionMinutes)) {

@@ -113,16 +113,22 @@ try {
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.routeWebSocket('**/ws/**', ws => {
+    let request = null;
+    ws.onClose(() => { if (request) request.closed = true; });
     ws.onMessage(data => {
       const message = JSON.parse(data);
       if (message.type === 'side_chat_start') {
         const payload = message.payload;
-        sockets.push({ payload, stops: 0, send(type, extra) {
+        request = { payload, stops: 0, closed: false, decisions: [], send(type, extra) {
           ws.send(JSON.stringify({ type, payload: { request_id: payload.request_id, ...extra } }));
-        } });
+        } };
+        sockets.push(request);
       } else if (message.type === 'side_chat_stop') {
-        const request = sockets.find(item => item.payload.request_id === message.payload.request_id);
-        if (request) request.stops++;
+        const target = sockets.find(item => item.payload.request_id === message.payload.request_id);
+        if (target) target.stops++;
+      } else if (message.type === 'side_chat_send_decision') {
+        const target = sockets.find(item => item.payload.request_id === message.payload.request_id);
+        if (target) target.decisions.push(message.payload);
       }
     });
   });
@@ -227,7 +233,8 @@ try {
   assert.equal(await input.evaluate(el => document.activeElement === el || el.contains(document.activeElement)), true);
   assert.equal(await action.evaluate(el => el.matches(':focus-visible')), false);
   await input.fill('queued follow-up');
-  assert.equal(await action.getAttribute('data-composer-action'), 'queue');
+  // 回复中有内容时共享输入框的按钮模式叫 steer(5bfe2a22 起);侧边对话没有插话,点它仍是排队。
+  assert.equal(await action.getAttribute('data-composer-action'), 'steer');
   await action.click();
   await windowLocator.getByRole('list', { name: '排队中的待发送消息' }).waitFor();
   assert.equal(await draftText(), '');
@@ -389,13 +396,44 @@ try {
   assert.equal(await draftText(), '');
   const fresh = await submit('过期后的新聊天');
   assert.deepEqual(fresh.payload.history, []);
-  fresh.send('side_chat_delta', { delta: '停止前的部分回答' });
-  await until(() => windowLocator.innerText().then(text => text.includes('停止前的部分回答')));
+  fresh.send('side_chat_delta', { delta: '切走前的部分回答' });
+  await until(() => windowLocator.innerText().then(text => text.includes('切走前的部分回答')));
+  // 切到另一个会话期间,侧边回答在后台继续:正文、工具行和「发到主会话」请求都记在原会话上。
   await switchTo('retention-b');
+  fresh.send('side_chat_delta', { delta: '，切走后继续生成' });
+  fresh.send('side_chat_tool', { call_id: 'bg-send-call', name: 'send_to_main_session', target: '', status: 'running' });
+  fresh.send('side_chat_send_request', { send_id: 'bg-send', call_id: 'bg-send-call', message: '后台请求发到主会话' });
+  await page.waitForTimeout(200);
+  assert.equal(await windowLocator.filter({ hasText: '切走后继续生成' }).count(), 0, 'background output stays in its own session');
   await switchTo('retention-a');
-  await until(() => input.isEnabled());
-  assert.match(await windowLocator.innerText(), /停止前的部分回答/);
-  assert.equal(await windowLocator.locator('[data-side-chat-status="stopped"]').count(), 1);
+  await windowLocator.waitFor();
+  await until(() => windowLocator.innerText().then(text => text.includes('切走前的部分回答，切走后继续生成')));
+  assert.equal(fresh.stops, 0, 'switching sessions sends no side_chat_stop');
+  assert.equal(fresh.closed, false, 'switching sessions keeps the private socket open');
+  const sendCard = windowLocator.locator('.ace-side-chat-send[data-send-status="pending"]');
+  const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName || '');
+  await sendCard.waitFor();
+  await page.waitForTimeout(100);
+  // 切回会话时光标留在主输入框,不被后台等确认的卡片抢走。
+  assert.equal(await focusedLabel(), '输入消息或 / 命令…', 'returning keeps the cursor in the main composer');
+  await sendCard.getByRole('button', { name: '发送', exact: true }).click();
+  await until(() => fresh.decisions.length === 1);
+  assert.deepEqual(fresh.decisions[0], { request_id: fresh.payload.request_id, send_id: 'bg-send', decision: 'send', message: '后台请求发到主会话' });
+  fresh.send('side_chat_send_result', { send_id: 'bg-send', status: 'started' });
+  fresh.send('side_chat_tool', { call_id: 'bg-send-call', name: 'send_to_main_session', target: '', status: 'success' });
+  // 窗口开着时模型再发来一次「发到主会话」请求:新卡片出现后光标进入卡片。
+  await input.focus();
+  fresh.send('side_chat_tool', { call_id: 'fg-send-call', name: 'send_to_main_session', target: '', status: 'running' });
+  fresh.send('side_chat_send_request', { send_id: 'fg-send', call_id: 'fg-send-call', message: '前台请求发到主会话' });
+  await sendCard.waitFor();
+  await until(() => focusedLabel().then(label => label === '发到主会话的内容'));
+  await sendCard.getByRole('button', { name: '取消', exact: true }).click();
+  await until(() => fresh.decisions.length === 2);
+  assert.equal(fresh.decisions[1].decision, 'cancel');
+  fresh.send('side_chat_tool', { call_id: 'fg-send-call', name: 'send_to_main_session', target: '', status: 'success' });
+  fresh.send('side_chat_done', { answer: '切走前的部分回答，切走后继续生成', cancelled: false });
+  await until(() => windowLocator.locator('[data-side-chat-status="success"]').count().then(count => count === 1));
+  assert.equal(await windowLocator.locator('[data-side-chat-status="stopped"]').count(), 0);
   await page.getByRole('button', { name: '最小化侧边聊天', exact: true }).click();
   await switchTo('retention-b');
   await switchTo('retention-a');
