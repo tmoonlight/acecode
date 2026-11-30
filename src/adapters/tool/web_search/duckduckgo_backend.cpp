@@ -89,6 +89,12 @@ bool extract_inner_text_until(std::string_view html, std::size_t pos,
     return true;
 }
 
+// cpr::Header 按名字不区分大小写比较;没有该头返回空。
+std::string header_value(const cpr::Header& header, const char* name) {
+    const auto found = header.find(name);
+    return found == header.end() ? std::string{} : found->second;
+}
+
 } // namespace
 
 HttpProbeResult cpr_http_get(const std::string& url, int timeout_ms) {
@@ -107,6 +113,7 @@ HttpProbeResult cpr_http_get(const std::string& url, int timeout_ms) {
     cpr::Response resp = session.Get();
     network::note_proxy_auth_result(session, proxy_opts, resp);
     r.status_code = resp.status_code;
+    r.server = server_note(header_value(resp.header, "Server"), header_value(resp.header, "Via"));
     r.body = resp.text;
     if (resp.status_code == 0) {
         r.error_message = resp.error.message;

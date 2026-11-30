@@ -196,3 +196,19 @@ TEST(RssSearchBackendLive, HostedEndpointReturnsSearchableResults) {
     ASSERT_FALSE(response.hits.empty());
     EXPECT_TRUE(response.hits.front().url.rfind("http", 0) == 0);
 }
+
+// 场景:内网实测 RSS 服务一直回 403(很可能是公司网关拦截新域名)。
+// 期望:错误里带上页面标题与 Server / Via,一张照片就能看出是网关还是服务本身。
+TEST(RssSearchBackend, Non200ReportsPageTitleAndServer) {
+    RssSearchBackend backend("https://search.example/", 4321, [](const std::string&, int) {
+        HttpProbeResult r{403, "<html><title>URL Blocked</title></html>", ""};
+        r.server = "McAfee Web Gateway";
+        return r;
+    });
+    auto outcome = backend.search("query", 3, nullptr);
+    ASSERT_TRUE(std::holds_alternative<SearchError>(outcome));
+    const auto message = std::get<SearchError>(outcome).message;
+    EXPECT_NE(message.find("HTTP 403"), std::string::npos) << message;
+    EXPECT_NE(message.find("URL Blocked"), std::string::npos) << message;
+    EXPECT_NE(message.find("McAfee Web Gateway"), std::string::npos) << message;
+}

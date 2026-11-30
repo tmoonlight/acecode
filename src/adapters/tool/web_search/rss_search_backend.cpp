@@ -4,6 +4,7 @@
 #include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/http_url_validation.hpp"
+#include "utils/logger.hpp"
 #include "utils/url_encoding.hpp"
 
 #include <cpr/cpr.h>
@@ -87,6 +88,12 @@ HttpProbeResult rss_http_get(const std::string& url, int timeout_ms) {
             return true;
         }});
     network::note_proxy_auth_result(session, proxy_opts, response);
+    {
+        const auto server = response.header.find("Server");
+        const auto via = response.header.find("Via");
+        out.server = server_note(server == response.header.end() ? std::string{} : server->second,
+                                 via == response.header.end() ? std::string{} : via->second);
+    }
     out.status_code = too_large ? 200 : response.status_code;
     out.body = std::move(body);
     if (response.status_code == 0 && !too_large) {
@@ -181,10 +188,11 @@ RssSearchBackend::search(std::string_view query,
                            "RSS search service returned HTTP 429", name()};
     }
     if (response.status_code != 200) {
+        // 带上标题与 Server / Via:公司网关拦截新域名时回 403,页面标题会写明是网关。
+        const auto page = describe_http_page(response.status_code, response.body, response.server);
+        LOG_INFO("[web_search] rss unexpected response: " + page);
         return SearchError{SearchError::Kind::Network,
-                           "RSS search service returned HTTP " +
-                               std::to_string(response.status_code),
-                           name()};
+                           "RSS search service returned " + page, name()};
     }
     if (response.body.size() > kMaxResponseBytes) {
         return parse_error("response too large");

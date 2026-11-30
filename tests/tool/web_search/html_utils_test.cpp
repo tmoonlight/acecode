@@ -107,3 +107,27 @@ TEST(TruncateWithEllipsis, Utf8MultibyteBoundary) {
 TEST(TruncateWithEllipsis, ZeroMax) {
     EXPECT_EQ(truncate_with_ellipsis("anything", 0), "");
 }
+
+// 场景:搜索来源拿到意外页面(公司网关的拦截页、反爬页),要在失败文本与日志里说明是谁的页面。
+// 期望:取 <title> 纯文本(大小写不敏感、解码实体、折叠空白、截断);诊断片段只含状态码、大小、
+// 标题与 Server / Via,不含正文。
+TEST(HttpPageDiagnostics, TitleAndDescription) {
+    EXPECT_EQ(html_title("<HTML><Title>\n URL &amp; Blocked \n</TITLE>"), "URL & Blocked");
+    EXPECT_EQ(html_title("<html>no title</html>"), "");
+    EXPECT_EQ(server_note("McAfee Web Gateway", ""), "McAfee Web Gateway");
+    EXPECT_EQ(server_note("", "1.1 proxy.corp"), "via 1.1 proxy.corp");
+    EXPECT_EQ(describe_http_page(403, "<title>URL Blocked</title><p>secret body</p>", "Web Gateway"),
+              "HTTP 403, 44 bytes, title \"URL Blocked\", server Web Gateway");
+    EXPECT_EQ(describe_http_page(200, "", ""), "HTTP 200, 0 bytes");
+}
+
+// 场景:网络层失败(status 0)时给模型和用户一个能看懂、又不带内部诊断原文的原因。
+// 期望:CONNECT 被拒带上代理回的状态码(407 单独说明要登录),常见失败换成固定说法;
+// 认不出的返回空(调用方只写 request failed),原文绝不透出。
+TEST(HttpPageDiagnostics, NetworkFailureNotes) {
+    EXPECT_EQ(network_failure_note("CONNECT tunnel failed, response 407"), "proxy requires sign-in (HTTP 407)");
+    EXPECT_EQ(network_failure_note("CONNECT tunnel failed, response 403"), "proxy refused the connection (HTTP 403)");
+    EXPECT_EQ(network_failure_note("Could not resolve host: x"), "DNS lookup failed");
+    EXPECT_EQ(network_failure_note("Operation timed out after 5000 ms"), "timed out");
+    EXPECT_EQ(network_failure_note("secret-diagnostic"), "");
+}

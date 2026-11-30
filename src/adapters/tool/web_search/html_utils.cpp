@@ -155,6 +155,65 @@ std::string collapse_whitespace(std::string_view in) {
     return out;
 }
 
+std::string network_failure_note(std::string_view error_message) {
+    const auto has = [error_message](std::string_view needle) {
+        return error_message.find(needle) != std::string_view::npos;
+    };
+    constexpr std::string_view kConnect = "CONNECT tunnel failed, response ";
+    if (const auto at = error_message.find(kConnect); at != std::string_view::npos) {
+        std::string code;
+        for (std::size_t i = at + kConnect.size(); i < error_message.size() && code.size() < 3 &&
+             std::isdigit(static_cast<unsigned char>(error_message[i])); ++i) {
+            code.push_back(error_message[i]);
+        }
+        if (code == "407") return "proxy requires sign-in (HTTP 407)";
+        return code.empty() ? "proxy refused the connection" : "proxy refused the connection (HTTP " + code + ")";
+    }
+    if (has("Could not resolve")) return "DNS lookup failed";
+    if (has("timed out") || has("Timeout")) return "timed out";
+    if (has("Couldn't connect") || has("Failed to connect")) return "connection failed";
+    if (has("SSL") || has("certificate") || has("schannel")) return "TLS error";
+    return {};
+}
+
+std::string server_note(std::string_view server, std::string_view via) {
+    std::string note(server);
+    if (!via.empty()) {
+        if (!note.empty()) note += "; ";
+        note += "via " + std::string(via);
+    }
+    return truncate_with_ellipsis(collapse_whitespace(note), 120);
+}
+
+std::string html_title(std::string_view html) {
+    auto lower_find = [html](std::string_view needle, std::size_t from) {
+        for (std::size_t i = from; i + needle.size() <= html.size(); ++i) {
+            bool match = true;
+            for (std::size_t j = 0; j < needle.size(); ++j) {
+                const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(html[i + j])));
+                if (a != needle[j]) { match = false; break; }
+            }
+            if (match) return i;
+        }
+        return std::string_view::npos;
+    };
+    const auto open = lower_find("<title", 0);
+    if (open == std::string_view::npos) return {};
+    const auto start = html.find('>', open);
+    if (start == std::string_view::npos) return {};
+    const auto close = lower_find("</title", start + 1);
+    if (close == std::string_view::npos) return {};
+    return truncate_with_ellipsis(
+        collapse_whitespace(html_decode_entities(html.substr(start + 1, close - start - 1))), 80);
+}
+
+std::string describe_http_page(long status_code, std::string_view body, std::string_view server) {
+    std::string out = "HTTP " + std::to_string(status_code) + ", " + std::to_string(body.size()) + " bytes";
+    if (const auto title = html_title(body); !title.empty()) out += ", title \"" + title + "\"";
+    if (!server.empty()) out += ", server " + std::string(server);
+    return out;
+}
+
 std::string truncate_with_ellipsis(std::string_view in, std::size_t max_codepoints) {
     if (max_codepoints == 0) return std::string();
     std::size_t i = 0;

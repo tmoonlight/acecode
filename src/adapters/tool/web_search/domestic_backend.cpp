@@ -4,6 +4,7 @@
 #include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "so360_parser.hpp"
+#include "utils/logger.hpp"
 #include "utils/url_encoding.hpp"
 
 #include <cpr/cpr.h>
@@ -51,6 +52,12 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
     }});
     const auto response = json_body.empty() ? session.Get() : session.Post();
     network::note_proxy_auth_result(session, proxy, response);
+    {
+        const auto server = response.header.find("Server");
+        const auto via = response.header.find("Via");
+        out.server = server_note(server == response.header.end() ? std::string{} : server->second,
+                                 via == response.header.end() ? std::string{} : via->second);
+    }
     out.status_code = response.error.code == cpr::ErrorCode::OK ? response.status_code : 0;
     if (out.status_code == 0) out.error_message = response.error.message;
     return out;
@@ -62,11 +69,11 @@ std::optional<SearchError> http_error(const HttpProbeResult& response, const cha
         return SearchError{SearchError::Kind::Parse, "response too large", source};
     }
     const bool limited = response.status_code == 402 || response.status_code == 429;
-    std::string message = "HTTP " + std::to_string(response.status_code);
+    std::string message = describe_http_page(response.status_code, response.body, response.server);
+    if (response.status_code != 0) LOG_INFO(std::string("[web_search] ") + source + " unexpected response: " + message);
     if (response.status_code == 0) {
-        message = response.error_message.empty()
-            ? std::string("request failed")
-            : "request failed: " + truncate_with_ellipsis(response.error_message, 120);
+        const auto note = network_failure_note(response.error_message);
+        message = note.empty() ? std::string("request failed") : "request failed: " + note;
     }
     return SearchError{limited ? SearchError::Kind::RateLimited : SearchError::Kind::Network,
                        std::move(message), source};
@@ -129,11 +136,22 @@ std::optional<SearchError> read_so360(const HttpProbeResult& response, const Vis
         return visit(std::move(hit));
     });
     if (!saw_result) {
+        const auto title = html_title(response.body);
+        const auto page = describe_http_page(response.status_code, response.body, response.server);
         if (response.body.find("wappass.so.com") != std::string::npos ||
-            response.body.find("360搜索_访问验证") != std::string::npos) {
-            return SearchError{SearchError::Kind::RateLimited, "verification required", "so360"};
+            title.find("访问验证") != std::string::npos) {
+            LOG_INFO("[web_search] so360 verification page: " + page);
+            return SearchError{SearchError::Kind::RateLimited, "verification required (" + page + ")", "so360"};
         }
-        return SearchError{SearchError::Kind::Parse, "no organic results found", "so360"};
+        // 360 自己的结果页标题是「<搜索词>_360搜索」:真的没结果,或页面结构变了。
+        constexpr std::string_view kResultsTitleSuffix = "_360搜索";
+        if (title.size() >= kResultsTitleSuffix.size() &&
+            std::string_view(title).substr(title.size() - kResultsTitleSuffix.size()) == kResultsTitleSuffix) {
+            return SearchError{SearchError::Kind::Parse, "no organic results found", "so360"};
+        }
+        // 其它页面(网关提示页、反爬页)按原样报出标题与 Server / Via,方便判断是谁拦的。
+        LOG_INFO("[web_search] so360 unexpected page: " + page);
+        return SearchError{SearchError::Kind::Network, "unexpected page (" + page + ")", "so360"};
     }
     return {};
 }

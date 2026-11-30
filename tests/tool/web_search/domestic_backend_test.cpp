@@ -150,3 +150,31 @@ TEST(DomesticSearch, CancellationStopsNewRequests) {
     EXPECT_EQ(requests, 1);
 }
 } // namespace
+
+// 场景:内网实测 360 第一轮有结果,之后返回 200 但没有结果(日志只写了 "no organic results
+// found",看不出是谁的页面)。
+// 期望:不是 360 结果页的页面按 "unexpected page" 报出标题与 Server / Via;360 自己的结果页
+// (标题以 _360搜索 结尾)才算「没结果」;403 也带上页面标题,便于判断是不是公司网关拦截。
+TEST(DomesticSearch, UnexpectedPagesNameTheirSource) {
+    DomesticBackend gateway(8000, [](const auto&, const auto& body, int, auto) {
+        return body.empty()
+            ? HttpProbeResult{200, "<title>McAfee Web Gateway - Notification</title>", "", "McAfee Web Gateway"}
+            : HttpProbeResult{403, "<title>URL Blocked</title>", "", "McAfee Web Gateway"};
+    });
+    auto outcome = gateway.search("query", 2, nullptr);
+    ASSERT_TRUE(std::holds_alternative<SearchError>(outcome));
+    const auto message = std::get<SearchError>(outcome).message;
+    EXPECT_NE(message.find("anysearch: HTTP 403"), std::string::npos) << message;
+    EXPECT_NE(message.find("URL Blocked"), std::string::npos) << message;
+    EXPECT_NE(message.find("so360: unexpected page"), std::string::npos) << message;
+    EXPECT_NE(message.find("McAfee Web Gateway - Notification"), std::string::npos) << message;
+
+    DomesticBackend empty_results(8000, [](const auto&, const auto& body, int, auto) {
+        return body.empty() ? HttpProbeResult{200, "<title>query_360搜索</title>"}
+                            : HttpProbeResult{200, results({})};
+    });
+    auto empty = empty_results.search("query", 2, nullptr);
+    ASSERT_TRUE(std::holds_alternative<SearchError>(empty));
+    EXPECT_NE(std::get<SearchError>(empty).message.find("so360: no organic results found"),
+              std::string::npos) << std::get<SearchError>(empty).message;
+}
