@@ -9,6 +9,8 @@
 #include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 
+#include <curl/curl.h>
+
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -89,26 +91,38 @@ TEST(ProxyAuthFailure, RecognizesHttpAndConnect407) {
     EXPECT_FALSE(is_proxy_auth_failure(0, 0, "Couldn't connect to server"));
 }
 
-// 场景:用户在登录弹窗里为代理保存了账号,之后的请求走同一个代理。
-// 期望:代理地址里没写账号时,options_for 自动带上保存的凭据并标记 stored_credential;
-// 地址里已写账号的不被覆盖。
-TEST_F(ProxyAuthFixture, OptionsForAttachesSavedCredential) {
+// 场景:用户在登录弹窗里为代理保存了账号,之后网页搜索与模型请求等都走同一个代理。
+// 期望:只有 proxy_options_with_sign_in(网页搜索、保存时的验证)带上保存的凭据并标记
+// stored_credential;普通的 options_for 不带 —— 其它调用点不识别 407,域密码改了之后会被
+// 反复发送锁住账号,而且只走 Basic(明文发给代理)。地址里已写账号的不被覆盖。
+TEST_F(ProxyAuthFixture, OnlySignInPathAttachesSavedCredential) {
     saved["proxy.corp:8080"] = {"alice", "secret"};
     acecode::NetworkConfig cfg;
     cfg.proxy_mode = "manual";
     cfg.proxy_url = "http://proxy.corp:8080";
     cfg.proxy_probe_enabled = false;
-    ProxyResolver r;
-    r.init(cfg);
-    const auto opts = r.options_for("https://www.so.com/");
-    EXPECT_TRUE(opts.stored_credential);
-    EXPECT_TRUE(opts.auth.has("https"));
+    proxy_resolver().init(cfg);
+    const auto plain = proxy_options_for("https://www.so.com/");
+    EXPECT_FALSE(plain.stored_credential);
+    EXPECT_FALSE(plain.auth.has("https"));
+    const auto signed_in = proxy_options_with_sign_in("https://www.so.com/");
+    EXPECT_TRUE(signed_in.stored_credential);
+    EXPECT_TRUE(signed_in.auth.has("https"));
 
     cfg.proxy_url = "http://bob:pw@proxy.corp:8080";
-    r.init(cfg);
-    const auto explicit_opts = r.options_for("https://www.so.com/");
+    proxy_resolver().init(cfg);
+    const auto explicit_opts = proxy_options_with_sign_in("https://www.so.com/");
     EXPECT_FALSE(explicit_opts.stored_credential);
     EXPECT_TRUE(explicit_opts.auth.has("https"));
+    proxy_resolver().init(acecode::NetworkConfig{});
+}
+
+// 场景:407 时把代理给出的认证方式写进日志和失败文本(内网排查只能拍照)。
+// 期望:位掩码按安全程度从高到低列出名字;没有已知方式时为空。
+TEST(ProxyAuthSchemes, NamesOfferedSchemes) {
+    EXPECT_EQ(proxy_auth_scheme_names(CURLAUTH_BASIC | CURLAUTH_NTLM), "NTLM, Basic");
+    EXPECT_EQ(proxy_auth_scheme_names(CURLAUTH_NEGOTIATE), "Negotiate");
+    EXPECT_EQ(proxy_auth_scheme_names(0), "");
 }
 
 // 场景:一次搜索并发几个请求,全都撞到同一个代理的 407。

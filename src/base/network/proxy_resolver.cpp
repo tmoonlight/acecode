@@ -5,7 +5,6 @@
 
 #include "proxy_resolver.hpp"
 
-#include "proxy_auth.hpp"
 #include "tcp_probe.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
@@ -540,14 +539,6 @@ ProxyOptions ProxyResolver::options_for(const std::string& target_url) const {
     };
 
     auto [user, pass] = userinfo_of(norm);
-    if (user.empty()) {
-        // 地址里没写账号:用登录弹窗为这个代理保存的凭据(Windows 凭据管理器)。
-        if (auto saved = load_proxy_credential(proxy_credential_key(norm))) {
-            user = std::move(saved->username);
-            pass = std::move(saved->password);
-            opts.stored_credential = true;
-        }
-    }
     if (!user.empty()) {
         opts.auth = cpr::ProxyAuthentication{
             {"http", cpr::EncodedAuthentication{user, pass}},

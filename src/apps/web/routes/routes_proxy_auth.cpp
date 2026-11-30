@@ -15,14 +15,15 @@ namespace {
 json pending_json(const network::ProxyAuthPending& pending) {
     return {{"proxy", pending.key},
             {"username", pending.username_hint},
-            {"rejected", pending.rejected_saved}};
+            {"rejected", pending.rejected_saved},
+            {"offered", pending.offered}};
 }
 
 // 保存后发一次验证请求:只看代理是否仍回 407。其它失败(超时、目标站点不通)
 // 不代表账号错,按通过处理,真正的请求会再报。
 bool sign_in_rejected(const std::string& probe_url) {
     if (probe_url.empty()) return false;
-    const auto options = network::proxy_options_for(probe_url);
+    const auto options = network::proxy_options_with_sign_in(probe_url);
     if (options.resolved.url.empty()) return false;
     cpr::Session session;
     session.SetUrl(cpr::Url{probe_url});
@@ -73,7 +74,13 @@ void WebServer::Impl::register_proxy_auth() {
     CROW_ROUTE(app, "/api/network/proxy-auth").methods(crow::HTTPMethod::GET)
     ([gate, respond](const crow::request& req) {
         if (auto rejected = gate(req)) return std::move(*rejected);
-        const auto pending = network::pending_proxy_auth();
+        auto pending = network::pending_proxy_auth();
+        // 桌面版每个工作区一个 daemon,各自在启动探测时记下「等待登录」。在一个窗口里
+        // 登录后,别的工作区打开时存储里已有凭据,不再弹窗(被拒的那种除外)。
+        if (pending && !pending->rejected_saved && network::load_proxy_credential(pending->key)) {
+            network::resolve_proxy_auth(pending->key);
+            pending.reset();
+        }
         return respond(req, 200, {{"pending", pending ? pending_json(*pending) : json(nullptr)}});
     });
 

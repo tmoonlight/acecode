@@ -150,8 +150,12 @@ ToolResult execute_search(const std::string& arguments_json,
         const auto& err = std::get<SearchError>(out);
         std::string text = format_error_text(err, nullptr);
         if (proxy_sign_in_needed) {
-            text += "\nThe network proxy requires sign-in (HTTP 407). ACECode asked the user "
-                    "to sign in to the proxy; search again after they do.";
+            const auto pending = network::pending_proxy_auth();
+            text += "\nThe network proxy";
+            if (pending) text += " " + pending->key;
+            text += " requires sign-in (HTTP 407";
+            if (pending && !pending->offered.empty()) text += "; offers " + pending->offered;
+            text += "). ACECode asked the user to sign in to the proxy; search again after they do.";
         }
         ToolResult r{std::move(text), false};
         r.summary = make_error_summary(query, err);

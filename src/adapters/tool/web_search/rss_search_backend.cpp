@@ -64,7 +64,7 @@ HttpProbeResult rss_http_get(const std::string& url, int timeout_ms) {
     bool too_large = false;
     std::string body;
     body.reserve(64 * 1024);
-    auto proxy_opts = network::proxy_options_for(url);
+    auto proxy_opts = network::proxy_options_with_sign_in(url);
     cpr::Header headers = {
         {"User-Agent", kUserAgent},
         {"Accept", "application/json"},

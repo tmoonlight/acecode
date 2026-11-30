@@ -47,8 +47,8 @@ struct ProxyOptions {
     cpr::Proxies proxies;             // 空 = 直连
     cpr::ProxyAuthentication auth;    // 空 = 无 user:pass
     ResolvedProxy resolved;            // 调试用:实际生效的代理
-    // auth 来自登录弹窗保存的凭据(代理地址里没写用户名时按 host:port 取,
-    // 见 proxy_auth.hpp)。被 407 拒时据此提示「保存的账号被拒」。
+    // auth 来自登录弹窗保存的凭据。只有 proxy_options_with_sign_in(proxy_auth.hpp)
+    // 会填,options_for 不带:其它调用点不识别 407,带上会让错误密码被反复发送。
     bool stored_credential = false;
 };
 

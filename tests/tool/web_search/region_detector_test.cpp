@@ -111,6 +111,17 @@ TEST_F(RegionDetectorTest, TimeoutYieldsCn) {
     EXPECT_EQ(cache->region, "cn");
 }
 
+// 场景:内网代理要求登录,地区探测的 CONNECT 被拒(407)。
+// 期望:返回 Unknown 且不写缓存。回归:缓存没有过期时间,记成 cn 会让台湾、美国的内网
+// 在登录之后也一直走国内线路;不写缓存时下次启动会带着保存的账号重新探测。
+TEST_F(RegionDetectorTest, ProxySignInRequiredLeavesRegionUndetected) {
+    std::vector<ProbeCall> calls;
+    RegionDetector d(2000, make_scripted_probe(
+        {{0, "CONNECT tunnel failed, response 407", true}}, calls));
+    EXPECT_EQ(d.detect_now(), Region::Unknown);
+    EXPECT_FALSE(read_web_search_region_cache().has_value());
+}
+
 // 场景:DNS 失败(status=0 + 错误信息)同样视为 Cn
 TEST_F(RegionDetectorTest, DnsFailureYieldsCn) {
     std::vector<ProbeCall> calls;

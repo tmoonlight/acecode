@@ -5111,6 +5111,12 @@ code:"rejected"}` after deleting the credential when the proxy still answers 407
 `POST /api/network/proxy-auth/dismiss` takes `{proxy}`. A `web_search` call that hit the
 407 waits up to 120 seconds for the sign-in when the prompt reached a page, then
 retries once. Credentials never go to `config.json`, logs or the conversation.
+Only web search and the verification request attach the saved credential; other
+outbound requests (models, upgrade checks, channels) do not, because they neither
+detect 407 nor negotiate a scheme other than Basic. The `[proxy] … requires
+authentication` log line and the tool error name the schemes the proxy offered
+(`offered` in the payload) and what was tried. A region probe that gets 407 leaves
+the web search region undetected instead of caching it.
 
 ### Inline visuals
 

@@ -36,7 +36,8 @@ void Runtime::detect_region_async() {
     spawn_owned_detached("web-search-region", [probe = std::move(probe), ref] {
         const auto region = probe(); // No runtime/cache/process configuration access here.
         ref.with([region](Runtime& runtime) {
-            runtime.detector().publish_region(region);
+            // Unknown = 代理要求登录、这次看不出地区:不写缓存,下次启动再测。
+            if (region != Region::Unknown) runtime.detector().publish_region(region);
             runtime.router().resolve_active(region);
         });
     });

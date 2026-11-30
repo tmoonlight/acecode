@@ -36,6 +36,7 @@ inline const char* region_str(Region r) {
 struct ProbeResult {
     long status_code = 0;
     std::string error_message;
+    bool proxy_auth_required = false; // 代理回 407:看不出地区,不写缓存
 };
 using RegionProbeFn = std::function<ProbeResult(const std::string& url,
                                                  const std::string& method,

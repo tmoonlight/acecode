@@ -45,7 +45,7 @@ static ProbeResult cpr_region_probe_owned(const std::string& url,
     // GET fallback — 不读 body 也能拿到 status
     cpr::Response resp = method == "HEAD" ? session.Head() : session.Get();
     // 地区探测只识别 407、不弹窗等待:搜索本身会再撞到同一个代理并处理登录。
-    network::note_proxy_auth_result(session, opts, resp);
+    r.proxy_auth_required = network::note_proxy_auth_result(session, opts, resp);
     r.status_code = resp.status_code;
     if (resp.status_code == 0) r.error_message = resp.error.message;
     return r;
@@ -53,7 +53,7 @@ static ProbeResult cpr_region_probe_owned(const std::string& url,
 
 ProbeResult cpr_region_probe(const std::string& url,
                              const std::string& method, int timeout_ms) {
-    return cpr_region_probe_owned(url, method, timeout_ms, network::proxy_options_for(url));
+    return cpr_region_probe_owned(url, method, timeout_ms, network::proxy_options_with_sign_in(url));
 }
 
 RegionDetector::RegionDetector(int timeout_ms, RegionProbeFn probe)
@@ -72,6 +72,12 @@ Region RegionDetector::detect_now(const std::atomic<bool>* abort) {
         r = probe(kProbeUrl, "GET", timeout_ms_);
         if (abort && abort->load()) return Region::Unknown;
     }
+    // 代理要求登录:这次看不出地区。不写缓存(缓存不会过期,记成 cn 会让台湾、美国
+    // 的内网登录后也一直走国内线路),下次启动带着保存的账号再测。
+    if (r.proxy_auth_required) {
+        LOG_INFO("[web_search] region probe needs proxy sign-in; region left undetected");
+        return Region::Unknown;
+    }
 
     Region region = is_reachable(r.status_code) ? Region::Global : Region::Cn;
     LOG_INFO(std::string("[web_search] region detected: ") + region_str(region) +
@@ -88,7 +94,7 @@ Region RegionDetector::detect_now(const std::atomic<bool>* abort) {
 std::function<Region()> RegionDetector::make_probe_task() const {
     auto probe = probe_;
     if (!probe) {
-        auto opts = network::proxy_options_for(kProbeUrl);
+        auto opts = network::proxy_options_with_sign_in(kProbeUrl);
         probe = [opts = std::move(opts)](const std::string& url,
                                         const std::string& method, int timeout) {
             return cpr_region_probe_owned(url, method, timeout, opts);
@@ -97,6 +103,7 @@ std::function<Region()> RegionDetector::make_probe_task() const {
     return [probe = std::move(probe), timeout = timeout_ms_] {
         auto result = probe(kProbeUrl, "HEAD", timeout);
         if (result.status_code == 405) result = probe(kProbeUrl, "GET", timeout);
+        if (result.proxy_auth_required) return Region::Unknown;
         return is_reachable(result.status_code) ? Region::Global : Region::Cn;
     };
 }

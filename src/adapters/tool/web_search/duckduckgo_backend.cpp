@@ -93,7 +93,7 @@ bool extract_inner_text_until(std::string_view html, std::size_t pos,
 
 HttpProbeResult cpr_http_get(const std::string& url, int timeout_ms) {
     HttpProbeResult r;
-    auto proxy_opts = network::proxy_options_for(url);
+    auto proxy_opts = network::proxy_options_with_sign_in(url);
     cpr::Header headers = {
         {"User-Agent", kUserAgent},
         {"Accept", "text/html,application/xhtml+xml"},

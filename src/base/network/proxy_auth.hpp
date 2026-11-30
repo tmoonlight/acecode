@@ -54,6 +54,14 @@ bool platform_save_proxy_credential(const std::string& key, const ProxyCredentia
                                     std::string* error);
 bool platform_erase_proxy_credential(const std::string& key);
 
+// 只给会识别 407 的请求用(网页搜索、保存时的验证):在 proxy_options_for 的基础上,
+// 代理地址里没写账号时带上为这个代理保存的凭据。其它调用点继续用 proxy_options_for,
+// 不带保存的凭据 —— 它们不识别 407,域密码改了之后会被反复发送、锁住账号,而且只走 Basic。
+ProxyOptions proxy_options_with_sign_in(const std::string& target_url);
+
+// CURLINFO_PROXYAUTH_AVAIL 位掩码 → "NTLM, Negotiate, Basic"(写日志与失败文本)。
+std::string proxy_auth_scheme_names(long mask);
+
 // --- 407 识别 ---
 // HTTP 目标是响应码 407;HTTPS 目标是 CONNECT 被拒(libcurl 的响应码为 0,
 // CURLINFO_HTTP_CONNECTCODE = 407,错误文本 "CONNECT tunnel failed, response 407")。
@@ -73,14 +81,17 @@ struct ProxyAuthPending {
     std::string username_hint;  // 已保存但被拒的用户名(没有为空)
     bool rejected_saved = false; // true = 用了保存的凭据仍被拒
     bool delivered = false;      // 已送达至少一个界面(调用方据此决定要不要等)
+    std::string offered;         // 代理在 407 里给出的认证方式,如 "NTLM, Basic"
 };
 
 // 登记 proxy_url 要求认证。同一代理已在等待时不再通知;用户在 10 分钟内取消过的
 // 不再通知。通知到至少一个界面时返回 true。target_url 只取 scheme://host/ 用于
 // 保存后的验证请求,不记路径与查询(搜索词在里面)。used_saved_credential 为 true
 // (保存的账号被拒)时删除保存的凭据,避免错误密码被反复发送锁住域账号。
+// offered / tried 只用于日志与界面说明:代理给出的认证方式、这次用了什么去应答。
 bool report_proxy_auth_required(const std::string& proxy_url, const std::string& target_url,
-                                bool used_saved_credential);
+                                bool used_saved_credential, const std::string& offered = {},
+                                const std::string& tried = {});
 std::optional<ProxyAuthPending> pending_proxy_auth();
 // 验证请求用的地址(最近一次 407 的 scheme://host/),没有为空。
 std::string proxy_auth_probe_url(const std::string& key);

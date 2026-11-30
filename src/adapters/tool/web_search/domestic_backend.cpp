@@ -27,7 +27,7 @@ constexpr std::size_t kMaxBytes = 2 * 1024 * 1024;
 HttpProbeResult request(const std::string& url, const std::string& json_body,
                         int timeout_ms, const std::atomic<bool>* abort) {
     HttpProbeResult out;
-    auto proxy = network::proxy_options_for(url);
+    auto proxy = network::proxy_options_with_sign_in(url);
     cpr::Session session;
     session.SetUrl(cpr::Url{url});
     session.SetTimeout(cpr::Timeout{timeout_ms});

@@ -127,6 +127,37 @@ void set_proxy_credential_store_for_testing(std::optional<ProxyCredentialStore> 
     state().store_override = std::move(store);
 }
 
+ProxyOptions proxy_options_with_sign_in(const std::string& target_url) {
+    ProxyOptions options = proxy_options_for(target_url);
+    if (options.resolved.url.empty() || options.auth.has("https") || options.auth.has("http")) {
+        return options;
+    }
+    if (auto saved = load_proxy_credential(proxy_credential_key(options.resolved.url))) {
+        options.auth = cpr::ProxyAuthentication{
+            {"http", cpr::EncodedAuthentication{saved->username, saved->password}},
+            {"https", cpr::EncodedAuthentication{saved->username, saved->password}},
+        };
+        options.stored_credential = true;
+    }
+    return options;
+}
+
+std::string proxy_auth_scheme_names(long mask) {
+    static const std::pair<long, const char*> kSchemes[] = {
+        {static_cast<long>(CURLAUTH_NEGOTIATE), "Negotiate"},
+        {static_cast<long>(CURLAUTH_NTLM), "NTLM"},
+        {static_cast<long>(CURLAUTH_DIGEST), "Digest"},
+        {static_cast<long>(CURLAUTH_BASIC), "Basic"},
+    };
+    std::string names;
+    for (const auto& [bit, name] : kSchemes) {
+        if (!(mask & bit)) continue;
+        if (!names.empty()) names += ", ";
+        names += name;
+    }
+    return names;
+}
+
 bool is_proxy_auth_failure(long status_code, long connect_code, const std::string& error_message) {
     if (status_code == 407 || connect_code == 407) return true;
     return error_message.find("response 407") != std::string::npos;
@@ -163,12 +194,26 @@ bool note_proxy_auth_result(cpr::Session& session, const ProxyOptions& options,
     if (!is_proxy_auth_failure(response.status_code, connect_code, response.error.message)) {
         return false;
     }
-    report_proxy_auth_required(options.resolved.url, response.url.str(), options.stored_credential);
+    long offered = 0;
+    curl_easy_getinfo(session.GetCurlHolder()->handle, CURLINFO_PROXYAUTH_AVAIL, &offered);
+    std::string tried = "nothing";
+    if (options.stored_credential) {
+        tried = "saved sign-in";
+    } else if (options.auth.has("https") || options.auth.has("http")) {
+        tried = "credentials in the proxy address";
+    } else {
+#ifdef _WIN32
+        tried = "Windows account";
+#endif
+    }
+    report_proxy_auth_required(options.resolved.url, response.url.str(), options.stored_credential,
+                               proxy_auth_scheme_names(offered), tried);
     return true;
 }
 
 bool report_proxy_auth_required(const std::string& proxy_url, const std::string& target_url,
-                                bool used_saved_credential) {
+                                bool used_saved_credential, const std::string& offered,
+                                const std::string& tried) {
     const std::string key = proxy_credential_key(proxy_url);
     if (key.empty()) return false;
     auto& s = state();
@@ -190,6 +235,7 @@ bool report_proxy_auth_required(const std::string& proxy_url, const std::string&
         } else {
             pending.key = key;
             pending.rejected_saved = used_saved_credential;
+            pending.offered = offered;
             s.pending[key] = pending;
         }
         listener = s.listener;
@@ -208,7 +254,10 @@ bool report_proxy_auth_required(const std::string& proxy_url, const std::string&
         // 发送会把账号锁住。弹窗预填用户名,让用户重新输入。
         if (used_saved_credential) erase_proxy_credential(key);
     }
-    LOG_INFO("[proxy] " + key + " requires authentication (HTTP 407)" +
+    // 内网排查只能拍照:一行写清代理给了哪些方式、这次用什么应答的。
+    LOG_INFO("[proxy] " + key + " requires authentication (HTTP 407); proxy offers: " +
+             (offered.empty() ? std::string("unknown") : offered) +
+             "; tried: " + (tried.empty() ? std::string("unknown") : tried) +
              (used_saved_credential ? "; saved sign-in was rejected and removed" : ""));
     const int delivered = listener ? listener(pending) : 0;
     std::lock_guard<std::mutex> lk(s.mu);
