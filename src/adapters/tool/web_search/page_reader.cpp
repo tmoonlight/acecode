@@ -330,36 +330,82 @@ bool parse_ipv4(const std::string& host, std::array<int, 4>& parts) {
     return true;
 }
 
+// 跳转地址(可能是相对地址)按当前地址解析成绝对地址;解析不了返回空。
+std::string resolve_location(const std::string& base, const std::string& location) {
+    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> parsed(curl_url(), curl_url_cleanup);
+    if (!parsed || curl_url_set(parsed.get(), CURLUPART_URL, base.c_str(), 0) != CURLUE_OK ||
+        curl_url_set(parsed.get(), CURLUPART_URL, location.c_str(), 0) != CURLUE_OK) {
+        return {};
+    }
+    char* value = nullptr;
+    if (curl_url_get(parsed.get(), CURLUPART_URL, &value, 0) != CURLUE_OK || !value) return {};
+    std::string out(value);
+    curl_free(value);
+    return out;
+}
+
 FetchedPage http_fetch(const std::string& url, int timeout_ms, const std::atomic<bool>* abort) {
     FetchedPage page;
     page.url = url;
     page.via = "http";
-    auto proxy = network::proxy_options_with_sign_in(url);
-    cpr::Session session;
-    session.SetUrl(cpr::Url{url});
-    session.SetTimeout(cpr::Timeout{timeout_ms});
-    network::apply_proxy_options(session, proxy);
-    session.SetHeader(cpr::Header{
-        {"Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"},
-        {"Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"},
-        {"User-Agent", "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)"}});
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::string current = url;
     std::string body;
-    session.SetProgressCallback(cpr::ProgressCallback{
-        [abort](auto, auto, auto, auto, intptr_t) { return !abort || !abort->load(); }});
-    session.SetWriteCallback(cpr::WriteCallback{[&body](std::string_view chunk, intptr_t) {
-        if (chunk.size() > kMaxBodyBytes - body.size()) return false;
-        body.append(chunk);
-        return true;
-    }});
-    const auto response = session.Get();
-    network::note_proxy_auth_result(session, proxy, response);
-    if (response.error.code != cpr::ErrorCode::OK) {
-        const auto note = network_failure_note(response.error.message);
-        page.error = note.empty() ? "request failed" : "request failed: " + note;
-        return page;
+    cpr::Response response;
+    // 不让 curl 自动跟随跳转:每一跳先确认还是公网地址再发请求(公网结果可能跳到本机 daemon)。
+    for (int hop = 0;; ++hop) {
+        if (!readable_result_url(current)) {
+            page.error = "redirected to a non-public address";
+            page.browser_may_help = false;
+            return page;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - Clock::now()).count();
+        if (remaining <= 0) {
+            page.error = "request failed: timed out";
+            return page;
+        }
+        auto proxy = network::proxy_options_with_sign_in(current);
+        cpr::Session session;
+        session.SetUrl(cpr::Url{current});
+        session.SetTimeout(cpr::Timeout{static_cast<int>(remaining)});
+        session.SetRedirect(cpr::Redirect{false});
+        network::apply_proxy_options(session, proxy);
+        session.SetHeader(cpr::Header{
+            {"Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"},
+            {"Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"},
+            {"User-Agent", "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)"}});
+        body.clear();
+        session.SetProgressCallback(cpr::ProgressCallback{
+            [abort](auto, auto, auto, auto, intptr_t) { return !abort || !abort->load(); }});
+        session.SetWriteCallback(cpr::WriteCallback{[&body](std::string_view chunk, intptr_t) {
+            if (chunk.size() > kMaxBodyBytes - body.size()) return false;
+            body.append(chunk);
+            return true;
+        }});
+        response = session.Get();
+        network::note_proxy_auth_result(session, proxy, response);
+        if (response.error.code != cpr::ErrorCode::OK) {
+            const auto note = network_failure_note(response.error.message);
+            page.error = note.empty() ? "request failed" : "request failed: " + note;
+            return page;
+        }
+        const long status = response.status_code;
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) break;
+        const auto location = response.header.find("Location");
+        current = location == response.header.end() || hop >= 5
+            ? std::string{} : resolve_location(current, location->second);
+        if (current.empty()) {
+            page.error = hop >= 5 ? "too many redirects" : "HTTP " + std::to_string(status);
+            page.browser_may_help = false;
+            return page;
+        }
     }
     if (response.status_code != 200) {
-        page.error = "HTTP " + std::to_string(response.status_code);
+        const long status = response.status_code;
+        page.error = "HTTP " + std::to_string(status);
+        // 被拦(403 / 429)或服务端出错时浏览器也许能过;404 之类浏览器读到的也只是错误页。
+        page.browser_may_help = status == 403 || status == 429 || status >= 500;
         return page;
     }
     const auto type_header = response.header.find("Content-Type");
@@ -367,7 +413,9 @@ FetchedPage http_fetch(const std::string& url, int timeout_ms, const std::atomic
     const std::string lower_type = lower_ascii(type);
     if (!lower_type.empty() && lower_type.find("html") == std::string::npos &&
         lower_type.find("text/") == std::string::npos) {
+        // PDF、压缩包之类:浏览器打开会当成下载,不交给它。
         page.error = "not a web page (" + type.substr(0, type.find(';')) + ")";
+        page.browser_may_help = false;
         return page;
     }
     const std::string decoded = decode_page_body(body, type);
@@ -411,7 +459,8 @@ constexpr const char* kBrowserTextScript =
     " if (!best || n.innerText.length > best.innerText.length) best = n; } return best; };"
     " let root = pick('article') || pick('main') || pick('[role=main]');"
     " if (!root || root.innerText.length < 200) root = document.body;"
-    " return {ready: true, title: document.title, text: root ? root.innerText : ''}; })()";
+    " return {ready: true, href: location.href, title: document.title,"
+    " text: root ? root.innerText : ''}; })()";
 
 FetchedPage browser_read_one(agent_browser::AgentBrowserCdpClient& client, const std::string& url,
                              const ToolContext& context) {
@@ -437,6 +486,12 @@ FetchedPage browser_read_one(agent_browser::AgentBrowserCdpClient& client, const
         const json state = evaluate(client, kBrowserTextScript, context, error);
         if (!error.empty() || !state.is_object() || !state.value("ready", false)) continue;
         if (!loaded) loaded = Clock::now();
+        // 公网结果在浏览器里跳到了本机 / 内网地址:内容不用。
+        if (!readable_result_url(state.value("href", std::string{}))) {
+            page.error = "redirected to a non-public address";
+            page.text.clear();
+            return page;
+        }
         page.title = state.value("title", std::string{});
         page.text = tidy_page_text(state.value("text", std::string{}), kPageTextCodepoints);
         if (codepoints(page.text) >= kUsefulTextCodepoints ||
@@ -450,7 +505,7 @@ FetchedPage browser_read_one(agent_browser::AgentBrowserCdpClient& client, const
 
 std::vector<FetchedPage> browser_read(const std::vector<std::string>& urls,
                                       const ToolContext& context) {
-    if (headless::active() || urls.empty()) return {};
+    if (!agent_browser::kAgentBrowserBackgroundPages || headless::active() || urls.empty()) return {};
     agent_browser::AgentBrowserCdpClient client;
     std::string error;
     if (!client.connect(kBrowserConnectTimeout, context.abort_flag, error)) return {};
@@ -648,7 +703,10 @@ std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, i
         FetchedPage page;
         page.url = hit.url;
         page.title = hit.title;
-        if (!readable_result_url(hit.url)) page.error = "skipped (not a public web address)";
+        if (!readable_result_url(hit.url)) {
+            page.error = "skipped (not a public web address)";
+            page.browser_may_help = false;
+        }
         pages.push_back(std::move(page));
     }
     const PageHttpFetchFn fetch = http ? http : PageHttpFetchFn(http_fetch);
@@ -673,7 +731,9 @@ std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, i
         FetchedPage fetched = futures[i].get();
         if (fetched.title.empty()) fetched.title = pages[i].title;
         pages[i] = std::move(fetched);
-        if (codepoints(pages[i].text) < kUsefulTextCodepoints) retry.push_back(i);
+        if (pages[i].browser_may_help && codepoints(pages[i].text) < kUsefulTextCodepoints) {
+            retry.push_back(i);
+        }
     }
     if (retry.empty() || aborted(context)) return pages;
 

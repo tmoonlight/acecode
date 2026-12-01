@@ -238,9 +238,9 @@ TEST(So360BrowserLive, ReadsResultsSilentlyThroughDesktopBrowser) {
 }
 
 // 场景:后台页也被拦(用 360 首页模拟:加载完了却不是结果页),会话没人在看。
-// 期望:另开一页显示给用户(shown=true、有提示),页面加载完 10 秒没人看到就放弃并关掉它,
-// 不会对着没人看的页面等 3 分钟。
-TEST(So360BrowserLive, BlockedPageIsShownAndAbandonedWhenNobodyWatches) {
+// 期望:另开一页显示给用户(shown=true、有提示),页面加载完 10 秒没人看到就不再等(不会对着
+// 没人看的页面等 3 分钟),页面留着给用户回来时处理,并告诉模型。
+TEST(So360BrowserLive, BlockedPageIsLeftOpenWhenNobodyWatches) {
     if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
     PageUrlScope url("https://www.so.com/");
     std::string progress;
@@ -249,7 +249,7 @@ TEST(So360BrowserLive, BlockedPageIsShownAndAbandonedWhenNobodyWatches) {
         [&progress](const std::string& message) { progress = message; });
     EXPECT_TRUE(out.shown) << out.error;
     EXPECT_FALSE(progress.empty());
-    EXPECT_NE(out.error.find("not shown to the user"), std::string::npos) << out.error;
+    EXPECT_NE(out.error.find("nobody has looked at it"), std::string::npos) << out.error;
     EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(70));
 }
 
