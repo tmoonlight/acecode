@@ -45,7 +45,7 @@ cmake -S . -B build\devkit -G Ninja -DCMAKE_MAKE_PROGRAM=D:\acecode-devkit\tools
 cmake --build build\devkit --target acecode
 ```
 
-不加 `-G` 和 `-DCMAKE_MAKE_PROGRAM` 时用 CMake 默认的 Visual Studio 生成器,也能编,编译时加 `--config RelWithDebInfo`。设了环境变量 `ACECODE_DEVKIT_DIR` 之后也可以用 preset `windows-x64-devkit` / `windows-x64-devkit-debug`(需要 PATH 里有 ninja)。
+不加 `-G` 和 `-DCMAKE_MAKE_PROGRAM` 时 CMake 用默认的 Visual Studio 生成器,编译时加 `--config RelWithDebInfo`;这条路只验证过配置和小目标的 Debug / Release 构建,整个工程没有用它编过。设了环境变量 `ACECODE_DEVKIT_DIR` 之后也可以用 preset `windows-x64-devkit` / `windows-x64-devkit-debug`(需要 PATH 里有 ninja)。
 
 不要同时传 `CMAKE_TOOLCHAIN_FILE`,依赖包自己带着。
 
@@ -70,6 +70,7 @@ Debug 也用发布版运行库,是因为调试版运行库不允许随包分发,
 | `This build directory was configured without this dependency kit` | 这个构建目录以前用别的方式(或另一份包)配置过,工具链文件定了就不能换。换一个新目录,或者在脚本里选「清理」 |
 | `The dependency kit is x64 but the compiler targets X86` | 开错了命令行,用 x64 的那个 |
 | `The dependency kit holds MSVC binaries` | 包里是 MSVC 编的库,MinGW / clang 用不了 |
+| `error STL1011: The /await compiler option, <experimental/coroutine> ... are deprecated` | 和依赖包无关。Visual Studio 2026 的 14.5x 工具集不再接受 ACECode 一处源码用到的旧协程头,平时的构建换这个编译器也一样失败。换 14.4x 或更早的工具集(Visual Studio 2022) |
 
 ## 制作依赖包
 
@@ -99,7 +100,7 @@ scripts\devkit\build_windows_devkit.bat D:\out\acecode-devkit-x64
 
 使用方在配置时会核对下面几项,对不上直接报错,不会等到编译时才出莫名其妙的错:
 
-- `vcpkg.json` 里的依赖和特性(版本号那一行不算)
+- `vcpkg.json` 里依赖和特性的名字(ACECode 自己的版本号、描述文字、书写顺序都不算)
 - `vcpkg-configuration.json` 的 baseline
 - `ports/ftxui/vcpkg.json` 的版本和 port-version(ftxui 子模块每次变更都要求同步升 port-version,所以它能代表子模块的提交)
 - winpty、webview、WebView2 SDK 的版本(写在 `cmake/acecode_winpty.cmake` 和 `cmake/acecode_desktop.cmake` 开头)
@@ -128,4 +129,19 @@ acecode-devkit-x64/
 - **DLL 用 `cmake -E copy_if_different` 拷。** vcpkg 自带的做法是 PowerShell 脚本,组策略限制脚本执行的机器上每次链接都会失败。新加一个定义可执行目标的目录时,在它的 CMakeLists.txt 结尾调一次 `acecode_devkit_deploy_runtime()`。
 - **VC 运行库只在使用方更旧时才拷。** 使用方更新时拷过去,exe 旁的旧运行库会盖住系统里更新的那份。
 - **工具集版本以产物为准。** 清单里的版本读自 DLL 的 PE 头,不是配置时的编译器。vcpkg 默认自己挑最新的 VS,制作脚本靠在 triplet 副本里写 `VCPKG_PLATFORM_TOOLSET_VERSION` 把它钉到当前命令行;`VCPKG_VISUAL_STUDIO_PATH` 在 VS 装在小写盘符路径的机器上匹配不上,别换回去。
+- **一键脚本只用包里的 Ninja。** 有了它,CMake 不必认识那台机器上的 Visual Studio 版本,只要命令行里有编译器;脚本因此只有一条构建路径,制作时找不到 ninja 直接报错。
+- **依赖比对不拿 CMake 输出的 JSON 文本去比。** 不同版本的 CMake 排版不一样,所以逐项取名字自己拼成 `cpr,curl+websockets,...`,报错时也能直接看出差在哪。
 - **一键脚本必须是纯 ASCII。** cmd 按块读批处理,UTF-8 的中文跨块时会被读坏,`goto` 之后会把半句话当命令执行。界面文字在 [scripts/devkit/ace.zh.txt](../scripts/devkit/ace.zh.txt),脚本启动时读进变量。脚本里的变量一律 `ACE_` 开头:`CD`、`CC` 这类短名字会盖掉 cmd 的当前目录变量和 CMake 认的编译器环境变量。
+
+## 验证过什么(2026-12-01)
+
+都在不带 `.git`、`web/dist`、ftxui 子模块的干净源码副本上做,PATH 只留系统目录和 CMake。
+
+| 组合 | 做到哪一步 |
+|---|---|
+| 包用 14.51 编,使用方 14.39(更旧,要拷运行库) | 一键脚本全量编译 RelWithDebInfo 与 Debug(终端版 + 桌面版),两种构建都跑过 `--version` 和 daemon 取网页界面;单元测试全量 7394 个:源码带着 `.git` 时 7380 个通过、14 个按设计跳过;不带时另有 35 个靠它找仓库根的用例失败 |
+| 包用 14.39 编,使用方 14.44(更新,不拷运行库) | 一键脚本全量编译 RelWithDebInfo,跑过 `--version` 和 daemon 取网页界面 |
+| CMake | 4.1.1 全程;3.28 与 3.29 只做配置 |
+| 没有 Python | 配置,以及 Visual Studio 生成器下小目标的 Debug / Release 构建;包里预先生成的两份源文件与有 Python 时生成的逐字节相同 |
+
+没有验证的:比 14.39 更旧的编译器(手头没有);整个工程用 Visual Studio 生成器编;ARM64。

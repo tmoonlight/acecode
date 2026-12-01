@@ -216,14 +216,57 @@ endfunction()
 # 包里的库是按制作时的依赖版本编的。源码这边升了依赖而包没换,症状是编译报某个
 # 成员不存在而头文件里明明有,很难看出原因,所以配置期直接比对。
 
+# 把 vcpkg 的依赖数组写成 "cpr,curl+websockets,zlib" 这种固定形式。只取名字和特性,
+# 自己拼:不同版本的 CMake 把 JSON 排版成什么样不一样,不能拿它的输出去比;
+# 改描述文字、调顺序、升 ACECode 自己的版本号也都不算依赖变了。
+function(_acecode_devkit_dependency_names json out_var)
+    set(_names)
+    string(JSON _count LENGTH "${json}")
+    if(_count GREATER 0)
+        math(EXPR _last "${_count} - 1")
+        foreach(_index RANGE ${_last})
+            string(JSON _type TYPE "${json}" ${_index})
+            if(_type STREQUAL "STRING")
+                string(JSON _name GET "${json}" ${_index})
+            else()
+                string(JSON _name GET "${json}" ${_index} name)
+                string(JSON _features ERROR_VARIABLE _error GET "${json}" ${_index} features)
+                if(_error STREQUAL "NOTFOUND")
+                    _acecode_devkit_dependency_names("${_features}" _features)
+                    string(REPLACE "," "+" _features "${_features}")
+                    string(APPEND _name "+${_features}")
+                endif()
+            endif()
+            list(APPEND _names "${_name}")
+        endforeach()
+    endif()
+    list(SORT _names)
+    string(REPLACE ";" "," _names "${_names}")
+    set(${out_var} "${_names}" PARENT_SCOPE)
+endfunction()
+
 function(_acecode_devkit_vcpkg_inputs out_var)
     file(READ "${CMAKE_SOURCE_DIR}/vcpkg.json" _manifest)
     string(JSON _dependencies GET "${_manifest}" dependencies)
-    string(JSON _features GET "${_manifest}" features)
-    # 只认内容:版本号每次发版都变,不同 CMake 输出的 JSON 缩进也不一样。
-    string(REGEX REPLACE "[ \t\r\n]" "" _dependencies "${_dependencies}${_features}")
-    string(SHA256 _dependencies "${_dependencies}")
-    string(SUBSTRING "${_dependencies}" 0 16 _dependencies)
+    _acecode_devkit_dependency_names("${_dependencies}" _names)
+    set(_inputs "vcpkg-dependencies=${_names}")
+    string(JSON _features ERROR_VARIABLE _error GET "${_manifest}" features)
+    if(_error STREQUAL "NOTFOUND")
+        string(JSON _count LENGTH "${_features}")
+        if(_count GREATER 0)
+            math(EXPR _last "${_count} - 1")
+            foreach(_index RANGE ${_last})
+                string(JSON _feature MEMBER "${_features}" ${_index})
+                set(_names "")
+                string(JSON _dependencies ERROR_VARIABLE _error
+                    GET "${_features}" "${_feature}" dependencies)
+                if(_error STREQUAL "NOTFOUND")
+                    _acecode_devkit_dependency_names("${_dependencies}" _names)
+                endif()
+                list(APPEND _inputs "vcpkg-feature-${_feature}=${_names}")
+            endforeach()
+        endif()
+    endif()
     file(READ "${CMAKE_SOURCE_DIR}/vcpkg-configuration.json" _configuration)
     string(JSON _baseline GET "${_configuration}" default-registry baseline)
     # ftxui 子模块每次变更都要求同步升 port-version,所以它能代表子模块的提交。
@@ -231,7 +274,7 @@ function(_acecode_devkit_vcpkg_inputs out_var)
     string(JSON _ftxui_version GET "${_ftxui}" version-semver)
     string(JSON _ftxui_port GET "${_ftxui}" port-version)
     set(${out_var}
-        "vcpkg-manifest=${_dependencies}"
+        ${_inputs}
         "vcpkg-baseline=${_baseline}"
         "ftxui-port=${_ftxui_version}-${_ftxui_port}"
         PARENT_SCOPE)
@@ -366,24 +409,25 @@ function(_acecode_devkit_export)
     set(_kit_crt "${CMAKE_MATCH_1}")
     file(COPY ${_crt_files} DESTINATION "${_out}/redist")
 
-    # Ninja 一并带上:有了它,使用方的 CMake 不必认识那台机器上的 VS 版本,
+    # Ninja 一并带上,一键脚本只用它:使用方的 CMake 不必认识那台机器上的 VS 版本,
     # 只要命令行里有编译器。
     find_program(ACECODE_DEVKIT_NINJA ninja)
-    if(ACECODE_DEVKIT_NINJA)
-        file(COPY "${ACECODE_DEVKIT_NINJA}" DESTINATION "${_out}/tools")
-        # 再分发要附许可证正文。仓库里那份 Apache-2.0 开头带着别的项目的版权行,只取正文。
-        file(READ "${CMAKE_SOURCE_DIR}/LICENSES/Apache-2.0.txt" _license)
-        string(FIND "${_license}" "Apache License" _position)
-        if(_position EQUAL -1)
-            message(FATAL_ERROR "LICENSES/Apache-2.0.txt no longer holds the license text")
-        endif()
-        string(SUBSTRING "${_license}" ${_position} -1 _license)
-        file(WRITE "${_out}/tools/ninja-LICENSE.txt"
-            "ninja.exe is the Ninja build system, https://ninja-build.org,\n"
-            "distributed under the Apache License 2.0:\n\n${_license}")
-    else()
-        message(WARNING "ninja was not found, so the kit will not bring one.")
+    if(NOT ACECODE_DEVKIT_NINJA)
+        message(FATAL_ERROR
+            "ninja was not found. The kit must bring one; install the Visual Studio "
+            "component \"C++ CMake tools for Windows\" or put ninja on PATH.")
     endif()
+    file(COPY "${ACECODE_DEVKIT_NINJA}" DESTINATION "${_out}/tools")
+    # 再分发要附许可证正文。仓库里那份 Apache-2.0 开头带着别的项目的版权行,只取正文。
+    file(READ "${CMAKE_SOURCE_DIR}/LICENSES/Apache-2.0.txt" _license)
+    string(FIND "${_license}" "Apache License" _position)
+    if(_position EQUAL -1)
+        message(FATAL_ERROR "LICENSES/Apache-2.0.txt no longer holds the license text")
+    endif()
+    string(SUBSTRING "${_license}" ${_position} -1 _license)
+    file(WRITE "${_out}/tools/ninja-LICENSE.txt"
+        "ninja.exe is the Ninja build system, https://ninja-build.org,\n"
+        "distributed under the Apache License 2.0:\n\n${_license}")
 
     # 包由哪个工具集编出,以产物为准:vcpkg 自己挑 VS,可能不是当前命令行这一个。
     file(GLOB _dlls "${_kit_installed}/bin/*.dll")

@@ -252,9 +252,10 @@ if not exist "%ACE_ROOT%\build" mkdir "%ACE_ROOT%\build"
 >"%ACE_KIT_FILE%" echo %ACE_KIT%
 echo      %ACE_G%%ACE_T_ok%%ACE_0% %ACE_T_kit% %ACE_KIT%
 
-REM Ninja from the kit first: with it CMake needs nothing but a compiler on PATH.
-if exist "%ACE_KIT%\tools\ninja.exe" set "ACE_NINJA=%ACE_KIT%\tools\ninja.exe"
-if not defined ACE_NINJA for /f "delims=" %%N in ('where ninja 2^>nul') do if not defined ACE_NINJA set "ACE_NINJA=%%N"
+REM Every kit brings Ninja: with it CMake needs nothing but a compiler on PATH,
+REM whatever Visual Studio version this machine has.
+set "ACE_NINJA=%ACE_KIT%\tools\ninja.exe"
+if not exist "%ACE_NINJA%" goto :no_ninja
 set "ACE_READY=1"
 exit /b 0
 
@@ -282,18 +283,17 @@ echo      %ACE_R%%ACE_T_bad%%ACE_0% %ACE_T_kit_none%
 echo        %ACE_T_kit_env%
 exit /b 1
 
+:no_ninja
+echo      %ACE_R%%ACE_T_bad%%ACE_0% %ACE_T_ninja_missing%
+echo        %ACE_T_ninja_how%
+exit /b 1
+
 REM ------------------------------------------------- configure and build
 REM call :build <target>...   Sets ACE_BIN and ACE_TEST_BIN on success.
 :build
 set "ACE_BUILD=%ACE_ROOT%\build\devkit-%ACE_CONFIG%"
 set "ACE_BIN=%ACE_BUILD%"
 set "ACE_TEST_BIN=%ACE_BUILD%\tests"
-if defined ACE_NINJA goto :layout_ready
-REM No Ninja: CMake's default generator, one tree for every configuration.
-set "ACE_BUILD=%ACE_ROOT%\build\devkit-msbuild"
-set "ACE_BIN=%ACE_BUILD%\%ACE_CONFIG%"
-set "ACE_TEST_BIN=%ACE_BUILD%\tests\%ACE_CONFIG%"
-:layout_ready
 set "ACE_STAMP=%ACE_BUILD%\ace-configured.txt"
 if not exist "%ACE_STAMP%" goto :configure
 set "ACE_STAMP_KIT="
@@ -306,18 +306,13 @@ exit /b 1
 
 :configure
 call :step 3 "%ACE_T_step3% %ACE_CONFIG%"
-if defined ACE_NINJA goto :configure_ninja
-cmake -S "%ACE_ROOT%" -B "%ACE_BUILD%" "-DACECODE_DEVKIT_DIR:PATH=%ACE_KIT%" -DACECODE_BUILD_DESKTOP=ON
-goto :configure_check
-:configure_ninja
 cmake -S "%ACE_ROOT%" -B "%ACE_BUILD%" -G Ninja "-DCMAKE_MAKE_PROGRAM:FILEPATH=%ACE_NINJA%" -DCMAKE_BUILD_TYPE=%ACE_CONFIG% "-DACECODE_DEVKIT_DIR:PATH=%ACE_KIT%" -DACECODE_BUILD_DESKTOP=ON
-:configure_check
 if errorlevel 1 goto :configure_failed
 >"%ACE_STAMP%" echo %ACE_KIT%
 
 :compile
 call :step 4 "%ACE_T_step4% %*"
-cmake --build "%ACE_BUILD%" --config %ACE_CONFIG% --parallel --target %*
+cmake --build "%ACE_BUILD%" --target %*
 if errorlevel 1 goto :build_failed
 exit /b 0
 
