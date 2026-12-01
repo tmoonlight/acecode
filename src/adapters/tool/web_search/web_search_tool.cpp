@@ -6,6 +6,7 @@
 #include "html_utils.hpp"
 #include "llm/tool_icons.hpp"
 #include "network/proxy_auth.hpp"
+#include "page_reader.hpp"
 #include "so360_browser.hpp"
 #include "utils/logger.hpp"
 
@@ -88,6 +89,7 @@ ToolResult execute_search(const std::string& arguments_json,
                           const WebSearchConfig* cfg) {
     std::string query;
     int requested_limit = 0;
+    int fetch_pages = 0;
 
     try {
         auto args = nlohmann::json::parse(arguments_json);
@@ -96,6 +98,9 @@ ToolResult execute_search(const std::string& arguments_json,
         }
         if (args.contains("limit") && args["limit"].is_number_integer()) {
             requested_limit = args["limit"].get<int>();
+        }
+        if (args.contains("fetch_pages") && args["fetch_pages"].is_number_integer()) {
+            fetch_pages = std::clamp(args["fetch_pages"].get<int>(), 0, 5);
         }
     } catch (const std::exception& e) {
         return ToolResult{std::string("Web search failed: invalid JSON arguments: ") +
@@ -190,8 +195,19 @@ ToolResult execute_search(const std::string& arguments_json,
         return r;
     }
     const auto& resp = std::get<SearchResponse>(out);
-    ToolResult r{format_results_markdown(query, resp), true};
-    r.summary = make_success_summary(query, resp);
+    std::string text = format_results_markdown(query, resp);
+    ToolSummary summary = make_success_summary(query, resp);
+    // fetch_pages:顺手把前几条结果页的正文读下来,模型不用再开浏览器一页页点。
+    if (fetch_pages > 0 && !resp.hits.empty() && !(ctx.abort_flag && ctx.abort_flag->load())) {
+        if (notify) notify("Reading the top " + std::to_string((std::min)(fetch_pages, static_cast<int>(resp.hits.size()))) + " result pages");
+        const auto pages = current_result_page_reader()(resp.hits, fetch_pages, ctx);
+        const auto read = std::count_if(pages.begin(), pages.end(),
+                                        [](const FetchedPage& page) { return !page.text.empty(); });
+        text += format_fetched_pages(pages);
+        summary.metrics.push_back({"pages", std::to_string(read) + "/" + std::to_string(pages.size())});
+    }
+    ToolResult r{std::move(text), true};
+    r.summary = std::move(summary);
     return r;
 }
 
@@ -267,6 +283,15 @@ ToolImpl create_web_search_tool(BackendRouter& router,
                 {"description", "Maximum number of results (1..10, default 5)"},
                 {"minimum", 1},
                 {"maximum", 10}
+            }},
+            {"fetch_pages", {
+                {"type", "integer"},
+                {"description", "Also read the top N result pages (0..5, default 0) and return "
+                                "their main text with scripts, navigation, headers and footers "
+                                "removed. Use it when you need page content rather than links, "
+                                "instead of opening the pages in a browser."},
+                {"minimum", 0},
+                {"maximum", 5}
             }}
         }},
         {"required", nlohmann::json::array({"query"})}
