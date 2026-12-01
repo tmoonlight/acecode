@@ -2,9 +2,11 @@
 
 #include "backend.hpp"
 #include "backend_router.hpp"
+#include "domestic_backend.hpp"
 #include "html_utils.hpp"
 #include "llm/tool_icons.hpp"
 #include "network/proxy_auth.hpp"
+#include "so360_browser.hpp"
 #include "utils/logger.hpp"
 
 #include <nlohmann/json.hpp>
@@ -126,8 +128,10 @@ ToolResult execute_search(const std::string& arguments_json,
         notify = [&ctx](const std::string& m) { ctx.stream(m + "\n"); };
     }
 
+    const auto started = std::chrono::steady_clock::now();
     const auto proxy_failures_before = network::proxy_auth_failure_count();
     const auto proxy_sign_ins_before = network::proxy_auth_resolution_count();
+    const auto so360_challenges_before = so360_challenge_count();
     auto out = router->search_with_fallback(query, limit, ctx.abort_flag, notify);
     bool proxy_sign_in_needed = std::holds_alternative<SearchError>(out) &&
         network::proxy_auth_failure_count() != proxy_failures_before;
@@ -146,9 +150,31 @@ ToolResult execute_search(const std::string& arguments_json,
             }
         }
     }
+    // 360 返回了访问异常 / 人机验证页、这次又没有任何结果:在桌面版内置浏览器里打开同一个
+    // 360 搜索页,让用户完成验证后读回结果。其它来源有结果时不打扰用户。
+    std::string so360_note;
+    if (std::holds_alternative<SearchError>(out) && !(ctx.abort_flag && ctx.abort_flag->load()) &&
+        so360_challenge_count() != so360_challenges_before) {
+        const auto browser = current_so360_browser_search()(query, limit, ctx, notify);
+        if (!browser.hits.empty()) {
+            SearchResponse resp;
+            resp.backend_name = "so360-browser";
+            resp.hits = browser.hits;
+            resp.duration_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started).count());
+            out = std::move(resp);
+        } else if (browser.attempted) {
+            so360_note = "360 asked for a human check in the ACECode Desktop browser: " +
+                         browser.error + ".";
+        } else {
+            so360_note = "360 asked for a human check. It can only be completed in ACECode "
+                         "Desktop, which opens the page in its built-in browser.";
+        }
+    }
     if (std::holds_alternative<SearchError>(out)) {
         const auto& err = std::get<SearchError>(out);
         std::string text = format_error_text(err, nullptr);
+        if (!so360_note.empty()) text += "\n" + so360_note;
         if (proxy_sign_in_needed) {
             const auto pending = network::pending_proxy_auth();
             text += "\nThe network proxy";

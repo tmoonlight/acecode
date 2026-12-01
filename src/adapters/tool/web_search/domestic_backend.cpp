@@ -98,6 +98,17 @@ bool usable_url(const std::string& url, std::string_view normalized, bool from_s
              rest.substr(path, 5) == "/link");
 }
 
+std::atomic<std::uint64_t> g_so360_challenges{0};
+
+// 360 的人机验证 / 访问异常页。标题与正文里的标记都认;认不出的非结果页另按「意外页面」算。
+bool looks_like_so360_challenge(const HttpProbeResult& response, const std::string& title) {
+    for (const char* marker : {"访问验证", "访问异常", "人机验证", "安全验证", "验证码"}) {
+        if (title.find(marker) != std::string::npos) return true;
+    }
+    return response.body.find("wappass.so.com") != std::string::npos ||
+           response.body.find("qcaptcha") != std::string::npos;
+}
+
 using VisitHit = std::function<bool(SearchHit)>;
 
 std::string field(const Json& obj, const char* key) {
@@ -138,8 +149,8 @@ std::optional<SearchError> read_so360(const HttpProbeResult& response, const Vis
     if (!saw_result) {
         const auto title = html_title(response.body);
         const auto page = describe_http_page(response.status_code, response.body, response.server);
-        if (response.body.find("wappass.so.com") != std::string::npos ||
-            title.find("访问验证") != std::string::npos) {
+        if (looks_like_so360_challenge(response, title)) {
+            g_so360_challenges.fetch_add(1);
             LOG_INFO("[web_search] so360 verification page: " + page);
             return SearchError{SearchError::Kind::RateLimited, "verification required (" + page + ")", "so360"};
         }
@@ -150,13 +161,47 @@ std::optional<SearchError> read_so360(const HttpProbeResult& response, const Vis
             return SearchError{SearchError::Kind::Parse, "no organic results found", "so360"};
         }
         // 其它页面(网关提示页、反爬页)按原样报出标题与 Server / Via,方便判断是谁拦的。
+        // 也算一次被拦:浏览器里打开后,是验证页用户就能过,是网关页用户也能看到原因。
+        g_so360_challenges.fetch_add(1);
         LOG_INFO("[web_search] so360 unexpected page: " + page);
         return SearchError{SearchError::Kind::Network, "unexpected page (" + page + ")", "so360"};
     }
     return {};
 }
 
+// 结果条目的统一整形(HTTP 路径与浏览器路径共用):标题折叠截断、去掉不可用与重复地址。
+bool accept_hit(SearchHit& hit, std::unordered_set<std::string>& seen) {
+    hit.title = truncate_with_ellipsis(collapse_whitespace(hit.title), 512);
+    if (hit.url.size() > 4096 || hit.title.empty()) return false;
+    auto normalized = normalize_url_for_dedup(hit.url);
+    if (!usable_url(hit.url, normalized, hit.backend_name == "so360") ||
+        !seen.insert(std::move(normalized)).second) {
+        return false;
+    }
+    hit.snippet = truncate_with_ellipsis(collapse_whitespace(hit.snippet), 2000);
+    return true;
+}
+
 } // namespace
+
+std::uint64_t so360_challenge_count() {
+    return g_so360_challenges.load();
+}
+
+std::string so360_search_url(std::string_view query) {
+    return "https://www.so.com/s?q=" + utils::percent_encode_query_component(query);
+}
+
+std::vector<SearchHit> so360_hits_from_html(std::string_view html, int limit) {
+    std::vector<SearchHit> hits;
+    std::unordered_set<std::string> seen;
+    const auto max_hits = static_cast<std::size_t>(std::clamp(limit, 1, 10));
+    visit_so360_results(html, [&hits, &seen, max_hits](SearchHit hit) {
+        if (accept_hit(hit, seen)) hits.push_back(std::move(hit));
+        return hits.size() < max_hits;
+    });
+    return hits;
+}
 
 DomesticBackend::DomesticBackend(int timeout_ms, DomesticFetchFn fetch)
     : timeout_ms_(timeout_ms), fetch_(fetch ? std::move(fetch) : request) {}
@@ -174,15 +219,7 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
     out.backend_name = name();
     std::unordered_set<std::string> seen;
     const auto visit = [&seen, &out, cancelled, limit](SearchHit hit) {
-        hit.title = truncate_with_ellipsis(collapse_whitespace(hit.title), 512);
-        if (hit.url.size() <= 4096 && !hit.title.empty()) {
-            auto normalized = normalize_url_for_dedup(hit.url);
-            if (usable_url(hit.url, normalized, hit.backend_name == "so360") &&
-                seen.insert(std::move(normalized)).second) {
-                hit.snippet = truncate_with_ellipsis(collapse_whitespace(hit.snippet), 2000);
-                out.hits.push_back(std::move(hit));
-            }
-        }
+        if (accept_hit(hit, seen)) out.hits.push_back(std::move(hit));
         return !cancelled() && out.hits.size() < static_cast<std::size_t>(limit);
     };
     auto record = [&out](const std::optional<SearchError>& error) {
@@ -199,7 +236,7 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - Clock::now()).count();
         if (remaining > 0) {
-            const auto url = "https://www.so.com/s?q=" + utils::percent_encode_query_component(query);
+            const auto url = so360_search_url(query);
             const auto secondary = fetch_(url, {}, static_cast<int>(remaining), abort);
             if (cancelled()) return aborted;
             record(read_so360(secondary, visit));
