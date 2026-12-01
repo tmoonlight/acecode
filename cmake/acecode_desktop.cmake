@@ -11,6 +11,11 @@
 # 终端用户运行时仍需 WebView2 Runtime(Win11 默认装,Win10 1803+ 可装 Edge
 # Evergreen Bootstrapper)。
 
+# 两个第三方版本只在这里写一次,放在开关判断之前:预编译依赖包
+# (docs/windows-devkit.md)不管本次是否编桌面壳,都靠它们判断包里那份源码是否过期。
+set(ACECODE_WEBVIEW_VERSION 0.12.0)
+set(ACECODE_WEBVIEW2_SDK_VERSION 1.0.4078.44)
+
 if(NOT ACECODE_BUILD_DESKTOP)
     return()
 endif()
@@ -31,7 +36,7 @@ endif()
 # host starting with newer WebView2 SDKs. Keep this explicit and reproducible:
 # webview/webview 0.12.0 otherwise defaults to the much older 1.0.1150.38 SDK.
 if(WIN32)
-    set(_acecode_webview2_sdk_version "1.0.4078.44")
+    set(_acecode_webview2_sdk_version "${ACECODE_WEBVIEW2_SDK_VERSION}")
     set(WEBVIEW_MSWEBVIEW2_VERSION "${_acecode_webview2_sdk_version}" CACHE STRING
         "Microsoft WebView2 SDK version used by ACECode Desktop" FORCE)
     # FindMSWebView2 caches only the include directory. In an existing build
@@ -58,7 +63,7 @@ endif()
 FetchContent_Declare(
     webview
     GIT_REPOSITORY https://github.com/webview/webview.git
-    GIT_TAG        0.12.0
+    GIT_TAG        ${ACECODE_WEBVIEW_VERSION}
     GIT_SHALLOW    TRUE
 )
 
@@ -187,33 +192,38 @@ if(WIN32 OR APPLE)
     )
     target_sources(acecode-desktop PRIVATE ${ACECODE_MINI_PET_CPP})
 
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_package(Python3 ${ACECODE_PYTHON_REQUIRED} COMPONENTS Interpreter)
     set(ACECODE_CLASSIC_PET_CPP "${CMAKE_BINARY_DIR}/generated/classic_pet_embedded.cpp")
-    # HD frame tables and animation sheets (scripts/desktop_pet/hd_assemble.py output).
-    file(GLOB ACECODE_CLASSIC_PET_HD CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/hd/*"
-        "${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/hd/*"
-        "${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/hd/*")
-    add_custom_command(
-        OUTPUT ${ACECODE_CLASSIC_PET_CPP}
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/embed_desktop_pet.py"
-            --root "${CMAKE_SOURCE_DIR}/assets/desktop_pet" --output "${ACECODE_CLASSIC_PET_CPP}"
-        DEPENDS ${CMAKE_SOURCE_DIR}/scripts/embed_desktop_pet.py
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic_pet.html
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic_pet.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/crystal_pet.html
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/crystal_pet.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/pet_cards.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/agent.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/peek.png
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/agent.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/peek.png
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/agent.js
-            ${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/peek.png
-            ${ACECODE_CLASSIC_PET_HD}
-        COMMENT "Embedding Clippy, Rover, Whale Girl and the crystal ball desktop pets"
-        VERBATIM
-    )
+    if(NOT Python3_Interpreter_FOUND)
+        # 只有预编译依赖包会走到这里:没有 Python 时用包里预先生成的那份。
+        acecode_devkit_use_pregenerated(classic_pet_embedded.cpp "${ACECODE_CLASSIC_PET_CPP}")
+    else()
+        # HD frame tables and animation sheets (scripts/desktop_pet/hd_assemble.py output).
+        file(GLOB ACECODE_CLASSIC_PET_HD CONFIGURE_DEPENDS
+            "${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/hd/*"
+            "${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/hd/*"
+            "${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/hd/*")
+        add_custom_command(
+            OUTPUT ${ACECODE_CLASSIC_PET_CPP}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/embed_desktop_pet.py"
+                --root "${CMAKE_SOURCE_DIR}/assets/desktop_pet" --output "${ACECODE_CLASSIC_PET_CPP}"
+            DEPENDS ${CMAKE_SOURCE_DIR}/scripts/embed_desktop_pet.py
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic_pet.html
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic_pet.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/crystal_pet.html
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/crystal_pet.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/pet_cards.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/agent.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/clippy/peek.png
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/agent.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/classic/rover/peek.png
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/agent.js
+                ${CMAKE_SOURCE_DIR}/assets/desktop_pet/whale/peek.png
+                ${ACECODE_CLASSIC_PET_HD}
+            COMMENT "Embedding Clippy, Rover, Whale Girl and the crystal ball desktop pets"
+            VERBATIM
+        )
+    endif()
     target_sources(acecode-desktop PRIVATE ${ACECODE_CLASSIC_PET_CPP})
     if(WIN32)
         add_executable(mini_pet_input_smoke EXCLUDE_FROM_ALL
@@ -224,7 +234,7 @@ if(WIN32 OR APPLE)
             nlohmann_json::nlohmann_json ole32 shell32 user32 gdi32 dwmapi)
         if(MSVC)
             set_target_properties(mini_pet_input_smoke PROPERTIES
-                MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+                MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
         endif()
     endif()
 endif()
@@ -354,8 +364,8 @@ if(APPLE)
 endif()
 
 if(MSVC)
-    # MultiThreaded 与 vcpkg static triplet 运行时一致(MT/MTd)。
+    # 运行库与依赖一致,取值见根 CMakeLists.txt 的 ACECODE_MSVC_RUNTIME_LIBRARY。
     set_target_properties(acecode-desktop PROPERTIES
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+        MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}"
     )
 endif()

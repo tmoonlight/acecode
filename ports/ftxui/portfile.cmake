@@ -12,7 +12,11 @@
 #   —— 输入追踪日志使用 tui_input_trace_YYYY_MM_DD.log。
 #   —— hover-motion 补丁(link-hover-tooltip 依赖无按键 Mouse::Moved 上报,
 #   DEC mode 1003),提供 ftxui::App::EnableMouseHoverMotion()。
-vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
+# 默认只出静态库。预编译依赖包的 triplet(cmake/vcpkg-triplets)会放开动态库,
+# 其余 triplet 不定义这个变量,行为不变。
+if(NOT ACECODE_FTXUI_ALLOW_SHARED)
+    vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
+endif()
 
 get_filename_component(SOURCE_PATH "${CMAKE_CURRENT_LIST_DIR}/../../external/ftxui" ABSOLUTE)
 
@@ -47,6 +51,7 @@ vcpkg_cmake_configure(
 )
 
 vcpkg_cmake_install()
+vcpkg_copy_pdbs()
 
 # The independent-process log fixture exercises the exact production writer.
 file(INSTALL "${ACECODE_TRACE_HEADER}" DESTINATION "${CURRENT_PACKAGES_DIR}/include/ftxui/component")
