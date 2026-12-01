@@ -21,6 +21,7 @@
 #include <thread>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <iostream>
 #include <string>
 
@@ -208,29 +209,62 @@ TEST(So360BrowserLive, ReadsResultsThroughDesktopBrowser) {
     std::cout << "first hit: " << out.hits[0].url << " progress=" << progress << std::endl;
 }
 
-// 场景:同一个桌面版里,给一个没人在看的会话建页(用户没打开这个会话)。
-// 期望:页面报告 hidden —— 浏览器路径据此在 10 秒后放弃等待,不会对着没人看的页面等 3 分钟。
-TEST(So360BrowserLive, UnwatchedPageReportsHidden) {
-    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
+namespace {
+
+// 按会话身份建页、导航到真实的 360 搜索页,看页面加载完后 seconds 秒内是否出现过 visible。
+// about:blank 在桌面版里本来就不显示,必须导航到真实页面才说明问题。
+bool page_seen_after_load(const std::string& owner, int seconds) {
     acecode::agent_browser::AgentBrowserCdpClient client;
     std::string error;
-    ASSERT_TRUE(client.connect(std::chrono::seconds(3), nullptr, error)) << error;
-    client.set_owner({{"session_id", "nobody-watching"}, {"root_session_id", "nobody-watching"}});
-    ASSERT_TRUE(client.create_page(std::chrono::seconds(15), nullptr, error)) << error;
-    // 建页后桌面版要先摆放一次页面才会把它设成不可见;等待循环本来就是 10 秒后才判,
-    // 这里看 3 秒内是否变成 hidden。
-    std::string state;
-    for (int i = 0; i < 30 && state != "hidden"; ++i) {
-        if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_TRUE(client.connect(std::chrono::seconds(3), nullptr, error)) << error;
+    client.set_owner({{"session_id", owner}, {"root_session_id", owner}});
+    EXPECT_TRUE(client.create_page(std::chrono::seconds(15), nullptr, error)) << error;
+    client.command("Page.navigate", {{"url", so360_search_url("ACECode")}},
+                   std::chrono::seconds(15), nullptr, error);
+    EXPECT_TRUE(error.empty()) << error;
+    std::optional<std::chrono::steady_clock::time_point> loaded;
+    std::string last;
+    bool seen = false;
+    const auto started = std::chrono::steady_clock::now();
+    while (!seen && std::chrono::steady_clock::now() - started < std::chrono::seconds(60) &&
+           (!loaded || std::chrono::steady_clock::now() - *loaded < std::chrono::seconds(seconds))) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
         error.clear();
         const auto response = client.command("Runtime.evaluate",
-            {{"expression", "document.visibilityState"}, {"returnByValue", true}},
+            {{"expression", "JSON.stringify([document.readyState, location.href, document.visibilityState])"},
+             {"returnByValue", true}},
             std::chrono::seconds(15), nullptr, error);
-        ASSERT_TRUE(error.empty()) << error;
-        const auto next = response.value("result", nlohmann::json::object()).value("value", std::string{});
-        if (next != state) std::cout << "t=" << i * 100 << "ms visibilityState=" << next << std::endl;
-        state = next;
+        if (!error.empty()) continue;
+        const auto text = response.value("result", nlohmann::json::object()).value("value", std::string{});
+        const auto state = nlohmann::json::parse(text, nullptr, false);
+        if (!state.is_array() || state.size() != 3) continue;
+        if (!loaded && state[0] == "complete" && state[1] != "about:blank") loaded = std::chrono::steady_clock::now();
+        seen = loaded && state[2] == "visible";
+        if (text != last) std::cout << owner << ": " << text << std::endl;
+        last = text;
     }
-    EXPECT_EQ(state, "hidden");
+    EXPECT_TRUE(loaded.has_value()) << "page never loaded";
     client.close_page(std::chrono::seconds(15), nullptr, error);
+    return seen;
+}
+
+} // namespace
+
+// 场景:同一个桌面版里,给一个没人在看的会话建页(用户没打开这个会话)。
+// 期望:页面加载完后一直是 hidden —— 浏览器路径据此在 10 秒后放弃等待,
+// 不会对着没人看的页面等 3 分钟。
+TEST(So360BrowserLive, UnwatchedPageStaysHidden) {
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
+    EXPECT_FALSE(page_seen_after_load("nobody-watching", 3));
+}
+
+// 场景:用户正开着这个会话(ACECODE_SO360_WATCHED_SESSION 指向桌面版里打开着的会话 id)。
+// 期望:页面加载完后在右侧浏览器里显示、报 visible —— 否则用户看着页面时也会被
+// 判成「没人看」而放弃,这是这个功能要服务的场景。
+TEST(So360BrowserLive, WatchedPageBecomesVisible) {
+    const char* session = std::getenv("ACECODE_SO360_WATCHED_SESSION");
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE") || !session) {
+        GTEST_SKIP() << "needs a running ACECode Desktop with that session open";
+    }
+    EXPECT_TRUE(page_seen_after_load(session, 10));
 }

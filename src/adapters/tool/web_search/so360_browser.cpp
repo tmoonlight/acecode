@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <string_view>
 #include <thread>
@@ -28,10 +29,12 @@ constexpr auto kPollInterval = std::chrono::milliseconds(1000);
 // 页面 3 秒还没出结果才提示用户,正常加载慢一点时不打扰。
 constexpr auto kPromptAfter = std::chrono::seconds(3);
 constexpr std::string_view kResultsTitleSuffix = "_360搜索";
-// 页面一次都没被看到(没人在看这个会话:消息通道、定时任务、用户在别的会话)就不再等。
+// 页面加载完后一次都没被看到(没人在看这个会话:消息通道、定时任务、用户在别的会话)
+// 就不再等。桌面版只把加载完、且所属会话正开着的页面设为可见;加载中一律是 hidden,
+// 经代理加载可能很慢,所以从页面第一次加载完才开始数。
 constexpr auto kUnseenGiveUp = std::chrono::seconds(10);
-// 等待超时 / 页面被关 / 没人看之后,同一会话这么久不再弹页面:模型一个回合会连发好几次
-// 搜索,不能每次都再等 3 分钟、再弹一页。
+// 等待超时 / 页面被关之后,同一会话这么久不再弹页面:模型一个回合会连发好几次搜索,
+// 不能每次都再等 3 分钟、再弹一页。没人看的放弃不冷却:误判的代价只是十来秒。
 constexpr auto kCooldown = std::chrono::minutes(10);
 
 // 串行化:并发的搜索共用同一页面,第一次让用户验证,后面的直接读。等锁期间能被中止。
@@ -103,6 +106,7 @@ std::string page_state_script(const std::string& query) {
            "; let match = false; try { match = new URL(location.href).searchParams.get('q') === q; }"
            " catch (e) {} return {ready: document.readyState, title: document.title,"
            " results: document.querySelectorAll('li.res-list').length, match,"
+           " blank: location.href === 'about:blank',"
            " visible: document.visibilityState === 'visible'}; })()";
 }
 
@@ -194,6 +198,7 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
     const auto script = page_state_script(query);
     bool prompted = false;
     bool ever_visible = false;
+    std::optional<Clock::time_point> loaded_since;
     bool saw_challenge = false;
     bool renavigated = false;
     int failures = 0;
@@ -214,9 +219,16 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             continue;
         }
         failures = 0;
+        // 新建页刚出来那一下会短暂报 visible(桌面版还没摆放它),首次检查在 1 秒后,不受影响。
         ever_visible = ever_visible || page.value("visible", false);
-        if (!ever_visible && Clock::now() - started >= kUnseenGiveUp) {
-            return give_up("nobody is viewing this conversation in ACECode Desktop");
+        if (!loaded_since && page.value("ready", std::string{}) == "complete" &&
+            !page.value("blank", false)) {
+            loaded_since = Clock::now();
+        }
+        if (!ever_visible && loaded_since && Clock::now() - *loaded_since >= kUnseenGiveUp) {
+            out.error = "the 360 page was not shown to the user in ACECode Desktop (this "
+                        "conversation is not open there, or the page did not load)";
+            return out;
         }
         const auto title = page.value("title", std::string{});
         if (so360_title_looks_like_challenge(title)) saw_challenge = true;
