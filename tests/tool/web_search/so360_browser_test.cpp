@@ -13,9 +13,12 @@
 #include "tool/web_search/region_detector.hpp"
 #include "tool/web_search/so360_browser.hpp"
 #include "tool/web_search/web_search_tool.hpp"
+#include "tool/agent_browser/cdp_client.hpp"
 #include "config/config.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <thread>
 #include <cstdlib>
 #include <memory>
 #include <iostream>
@@ -63,7 +66,8 @@ ToolResult run_domestic_tool(const std::string& so360_page) {
 // 期望:三种都计入 so360_challenge_count(工具据此弹出浏览器);真正的结果页不计。
 TEST(So360Challenge, AnomalyVerificationAndUnexpectedPagesAreCounted) {
     for (const char* page : {"<title>360搜索_访问异常</title>", "<title>安全验证</title>",
-                             "<title>URL Blocked</title>"}) {
+                             "<title>URL Blocked</title>",
+                             "<title>query_360搜索</title><div>您的访问出现异常,请完成验证</div>"}) {
         SCOPED_TRACE(page);
         const auto before = so360_challenge_count();
         DomesticBackend backend(8000, intranet_fetch(page));
@@ -91,6 +95,9 @@ TEST(So360Browser, PageStepDecisions) {
                                {"title", "query_360搜索"}}), So360PageStep::NoResults);
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 0},
                                {"title", "360搜索_访问异常"}}), So360PageStep::Wait);
+    EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 0},
+                               {"title", "访问异常_360搜索"}}), So360PageStep::Wait)
+        << "验证页标题也可能以 _360搜索 结尾,不能当成没结果提前放弃";
     EXPECT_EQ(so360_page_step(Json(nullptr)), So360PageStep::Wait);
 }
 
@@ -153,6 +160,22 @@ TEST(So360Browser, ToolExplainsWhenHumanCheckCannotHappen) {
     }
 }
 
+// 场景:没有能回答问题的用户(headless、没有提问通道、goal 无人值守、提问策略为拒绝)。
+// 期望:不连桌面版、不建页,立即返回原因 —— 以前这种情况 1 秒就失败,不能变成白等 3 分钟。
+TEST(So360Browser, NoInteractiveUserSkipsBrowser) {
+    ToolContext ctx;
+    ctx.session_id = "unattended";
+    const auto started = std::chrono::steady_clock::now();
+    const auto out = so360_search_in_browser("query", 3, ctx, nullptr);
+    EXPECT_FALSE(out.attempted);
+    EXPECT_NE(out.error.find("no interactive user"), std::string::npos) << out.error;
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
+
+    ctx.ask_user_questions = [](const nlohmann::json&) { return nlohmann::json::object(); };
+    ctx.goal_unattended_active = [] { return true; };
+    EXPECT_FALSE(so360_search_in_browser("query", 3, ctx, nullptr).attempted);
+}
+
 // 场景:360 没被拦,只是别的来源失败(结果页里没有条目)。
 // 期望:不弹浏览器(不打扰用户)。
 TEST(So360Browser, NoBrowserWithoutChallenge) {
@@ -175,6 +198,7 @@ TEST(So360BrowserLive, ReadsResultsThroughDesktopBrowser) {
     if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
     ToolContext ctx;
     ctx.session_id = "so360-live-test";
+    ctx.ask_user_questions = [](const nlohmann::json&) { return nlohmann::json::object(); };
     std::string progress;
     const auto out = so360_search_in_browser("python asyncio", 3, ctx,
         [&progress](const std::string& message) { progress = message; });
@@ -182,4 +206,31 @@ TEST(So360BrowserLive, ReadsResultsThroughDesktopBrowser) {
     ASSERT_FALSE(out.hits.empty()) << out.error;
     EXPECT_EQ(out.hits[0].backend_name, "so360");
     std::cout << "first hit: " << out.hits[0].url << " progress=" << progress << std::endl;
+}
+
+// 场景:同一个桌面版里,给一个没人在看的会话建页(用户没打开这个会话)。
+// 期望:页面报告 hidden —— 浏览器路径据此在 10 秒后放弃等待,不会对着没人看的页面等 3 分钟。
+TEST(So360BrowserLive, UnwatchedPageReportsHidden) {
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
+    acecode::agent_browser::AgentBrowserCdpClient client;
+    std::string error;
+    ASSERT_TRUE(client.connect(std::chrono::seconds(3), nullptr, error)) << error;
+    client.set_owner({{"session_id", "nobody-watching"}, {"root_session_id", "nobody-watching"}});
+    ASSERT_TRUE(client.create_page(std::chrono::seconds(15), nullptr, error)) << error;
+    // 建页后桌面版要先摆放一次页面才会把它设成不可见;等待循环本来就是 10 秒后才判,
+    // 这里看 3 秒内是否变成 hidden。
+    std::string state;
+    for (int i = 0; i < 30 && state != "hidden"; ++i) {
+        if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        error.clear();
+        const auto response = client.command("Runtime.evaluate",
+            {{"expression", "document.visibilityState"}, {"returnByValue", true}},
+            std::chrono::seconds(15), nullptr, error);
+        ASSERT_TRUE(error.empty()) << error;
+        const auto next = response.value("result", nlohmann::json::object()).value("value", std::string{});
+        if (next != state) std::cout << "t=" << i * 100 << "ms visibilityState=" << next << std::endl;
+        state = next;
+    }
+    EXPECT_EQ(state, "hidden");
+    client.close_page(std::chrono::seconds(15), nullptr, error);
 }

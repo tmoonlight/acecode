@@ -100,13 +100,15 @@ bool usable_url(const std::string& url, std::string_view normalized, bool from_s
 
 std::atomic<std::uint64_t> g_so360_challenges{0};
 
-// 360 的人机验证 / 访问异常页。标题与正文里的标记都认;认不出的非结果页另按「意外页面」算。
+// 360 的人机验证 / 访问异常页。只在没有结果条目时调用,所以正文里的字样也能认
+// (异常页的标题可能就是「搜索词_360搜索」,只看标题会漏)。
 bool looks_like_so360_challenge(const HttpProbeResult& response, const std::string& title) {
-    for (const char* marker : {"访问验证", "访问异常", "人机验证", "安全验证", "验证码"}) {
-        if (title.find(marker) != std::string::npos) return true;
+    if (so360_title_looks_like_challenge(title)) return true;
+    for (const char* marker : {"wappass.so.com", "qcaptcha", "访问异常", "异常访问",
+                           "访问出现异常", "人机验证", "完成验证"}) {
+        if (response.body.find(marker) != std::string::npos) return true;
     }
-    return response.body.find("wappass.so.com") != std::string::npos ||
-           response.body.find("qcaptcha") != std::string::npos;
+    return false;
 }
 
 using VisitHit = std::function<bool(SearchHit)>;
@@ -183,6 +185,13 @@ bool accept_hit(SearchHit& hit, std::unordered_set<std::string>& seen) {
 }
 
 } // namespace
+
+bool so360_title_looks_like_challenge(std::string_view title) {
+    for (const char* marker : {"访问验证", "访问异常", "异常访问", "人机验证", "安全验证", "验证码"}) {
+        if (title.find(marker) != std::string_view::npos) return true;
+    }
+    return false;
+}
 
 std::uint64_t so360_challenge_count() {
     return g_so360_challenges.load();

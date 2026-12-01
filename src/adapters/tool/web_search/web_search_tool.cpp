@@ -163,9 +163,10 @@ ToolResult execute_search(const std::string& arguments_json,
             resp.duration_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started).count());
             out = std::move(resp);
-        } else if (browser.attempted) {
-            so360_note = "360 asked for a human check in the ACECode Desktop browser: " +
-                         browser.error + ".";
+        } else if (browser.attempted || !browser.error.empty()) {
+            so360_note = "360 asked for a human check (" + browser.error +
+                         "). Only the user can complete it in the ACECode Desktop browser; do not "
+                         "operate the 360 page with browser tools.";
         } else {
             so360_note = "360 asked for a human check. It can only be completed in ACECode "
                          "Desktop, which opens the page in its built-in browser.";

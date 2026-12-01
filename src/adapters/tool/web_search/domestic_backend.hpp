@@ -12,6 +12,9 @@ namespace acecode::web_search {
 // 前后比较,变了且没拿到结果时,在内置浏览器里打开同一个 360 搜索页让用户验证。
 std::uint64_t so360_challenge_count();
 
+// 页面标题像 360 的访问异常 / 人机验证页(浏览器路径与 HTTP 路径共用这组字样)。
+bool so360_title_looks_like_challenge(std::string_view title);
+
 // 我们自己拼的 360 搜索地址。给用户打开的只能是它,不用响应正文里解析出的地址。
 std::string so360_search_url(std::string_view query);
 
