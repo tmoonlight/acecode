@@ -20,6 +20,14 @@ struct AgentBrowserElementRef {
 std::optional<AgentBrowserElementRef> parse_agent_browser_element_ref(
     const std::string& value);
 
+// create_page 的 background 只有 Windows 桌面版认;macOS 桌面版会把它当普通页显示出来,
+// 调用方在那里跳过「后台读」这一步。
+#ifdef _WIN32
+inline constexpr bool kAgentBrowserBackgroundPages = true;
+#else
+inline constexpr bool kAgentBrowserBackgroundPages = false;
+#endif
+
 class AgentBrowserCdpClient {
 public:
     explicit AgentBrowserCdpClient(std::string acecode_dir = {});

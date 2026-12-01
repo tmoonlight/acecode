@@ -30,6 +30,9 @@ struct FetchedPage {
     std::string text;   // 整理后的正文;空 = 没读到,error 说明原因
     std::string error;
     std::string via;    // http / browser
+    // 正文太短时值不值得再用浏览器读:被拦、网络失败、要脚本渲染、字符集转不了值得;
+    // 404 之类、不是网页(PDF、压缩包,浏览器会当下载)、非公网地址不值得。
+    bool browser_may_help = true;
 };
 
 // HTML → 标题 + 正文纯文本(纯函数)。正文优先取最长的 <article>,其次 <main>,再次

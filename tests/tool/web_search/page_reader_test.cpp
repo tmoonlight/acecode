@@ -193,8 +193,9 @@ TEST(PageReader, OnlyReadsPublicWebAddresses) {
 
 // 场景:要读 5 条以上、其中一条是内网地址;HTTP 读到的正文有的够长、有的太短(要脚本渲染)、
 // 有的失败。
-// 期望:最多读 5 条且保持结果顺序;内网地址不发请求;正文太短或失败的才交给浏览器,浏览器
-// 读到更长的正文就替换;浏览器不可用(返回空)时保留 HTTP 的结果与错误。
+// 期望:最多读 5 条且保持结果顺序;内网地址不发请求;正文太短或被拦的才交给浏览器,浏览器
+// 读到更长的正文就替换;PDF 之类不是网页的不交给浏览器(浏览器会当下载);浏览器不可用
+// (返回空)时保留 HTTP 的结果与错误。
 TEST(PageReader, ReadsOverHttpAndRetriesShortPagesInTheBrowser) {
     std::vector<SearchHit> hits;
     for (const char* url : {"https://a.example/", "http://192.168.0.9/", "https://b.example/",
@@ -215,6 +216,12 @@ TEST(PageReader, ReadsOverHttpAndRetriesShortPagesInTheBrowser) {
             failed.error = "HTTP 403";
             return failed;
         }
+        if (url == "https://d.example/") {
+            FetchedPage pdf = page_with(url, "", "http");
+            pdf.error = "not a web page (application/pdf)";
+            pdf.browser_may_help = false;
+            return pdf;
+        }
         return page_with(url, std::string(300, 'a'), "http");
     };
     std::vector<std::string> browser_urls;
@@ -233,6 +240,7 @@ TEST(PageReader, ReadsOverHttpAndRetriesShortPagesInTheBrowser) {
     EXPECT_EQ(pages[0].via, "http");
     EXPECT_EQ(pages[2].via, "browser");
     EXPECT_EQ(pages[3].via, "browser");
+    EXPECT_EQ(pages[4].error, "not a web page (application/pdf)");
     EXPECT_EQ(pages[2].title, "title https://b.example/") << "浏览器没取到标题时沿用结果标题";
 
     const auto without_browser = read_result_pages(hits, 5, ctx, http,
@@ -320,4 +328,23 @@ TEST(PageReaderLive, ReadsRealResultPages) {
                   << "\n" << page.text.substr(0, 300) << "\n";
     }
     EXPECT_GE(read, 3);
+}
+
+// 场景:真实网络(默认跳过;设 ACECODE_PAGE_READER_LIVE=1)。公网结果用 302 跳到本机地址。
+// 期望:不跟到本机地址去,报「跳到了非公网地址」,也不交给浏览器重试。
+TEST(PageReaderLive, RedirectToLocalAddressIsNotFollowed) {
+    if (!std::getenv("ACECODE_PAGE_READER_LIVE")) GTEST_SKIP() << "needs network access";
+    bool browser_called = false;
+    ToolContext ctx;
+    const auto pages = read_result_pages(
+        {hit("https://postman-echo.com/redirect-to?url=http%3A%2F%2F127.0.0.1%3A9%2F&status_code=302")},
+        1, ctx, nullptr,
+        [&browser_called](const std::vector<std::string>&, const ToolContext&) {
+            browser_called = true;
+            return std::vector<FetchedPage>{};
+        });
+    ASSERT_EQ(pages.size(), 1u);
+    std::cout << "error: " << pages[0].error << std::endl;
+    EXPECT_EQ(pages[0].error, "redirected to a non-public address");
+    EXPECT_FALSE(browser_called);
 }

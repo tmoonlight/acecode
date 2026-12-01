@@ -36,9 +36,9 @@ constexpr std::string_view kResultsTitleSuffix = "_360搜索";
 // 别的会话)就不再等。桌面版只把加载完、且所属会话正开着的页面设为可见;加载中一律是
 // hidden,经代理加载可能很慢,所以从页面第一次加载完才开始数。
 constexpr auto kUnseenGiveUp = std::chrono::seconds(10);
-// 等待超时 / 页面被关之后,同一会话这么久不再弹页面:模型一个回合会连发好几次搜索,
-// 不能每次都再等 3 分钟、再弹一页。没人看的放弃不冷却:误判的代价只是十来秒。
-// 冷却期间后台页照样静默读(用户事后完成了验证,后台页就能读到)。
+// 没人看 / 等待超时 / 页面被关之后,同一会话这么久不再弹页面:模型一个回合会连发好几次
+// 搜索,不能每次都再等、再开一页。冷却期间后台页照样静默读(用户事后在留着的页面里完成了
+// 验证,后台页就能读到)。
 constexpr auto kCooldown = std::chrono::minutes(10);
 // 显示给用户的提示(进度行)。
 constexpr const char* kHumanCheckPrompt = "360 搜索需要人机验证：已在右侧浏览器打开 360 页面，请在页面里完成验证";
@@ -247,38 +247,41 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
                                               : std::string{};
 
     // 1. 后台页:用户看不到(不进页签、不当默认目标)。浏览器带着 Cookie,360 常常直接给
-    //    结果;没被拦就在这里读完,不打扰用户。
-    if (!client.create_page(kCommandTimeout, context.abort_flag, error, true)) {
-        LOG_WARN("[web_search] so360: could not open a background browser page");
-        return out;
-    }
+    //    结果;没被拦就在这里读完,不打扰用户。不支持后台页的桌面版(macOS)跳过这一步。
     out.attempted = true;
-    client.command("Page.navigate", {{"url", page_url(query)}}, kCommandTimeout,
-                   context.abort_flag, error);
-    BackgroundRead read;
-    if (error.empty()) {
-        read = watch_background_page(client, query, limit, context);
-    } else {
-        read.error = "could not open the 360 page in the built-in browser";
-    }
-    close_page(client);
-    if (!read.hits.empty()) {
-        LOG_INFO("[web_search] so360 results read in a background browser page");
-        out.hits = std::move(read.hits);
-        return out;
-    }
-    if (read.step == So360PageStep::NoResults) {
-        out.error = "360 returned no results";
-        return out;
-    }
-    if (read.step != So360PageStep::Challenge) {
-        out.error = read.error;
-        return out;
+    if constexpr (agent_browser::kAgentBrowserBackgroundPages) {
+        if (!client.create_page(kCommandTimeout, context.abort_flag, error, true)) {
+            LOG_WARN("[web_search] so360: could not open a background browser page");
+            out.attempted = false;
+            return out;
+        }
+        client.command("Page.navigate", {{"url", page_url(query)}}, kCommandTimeout,
+                       context.abort_flag, error);
+        BackgroundRead read;
+        if (error.empty()) {
+            read = watch_background_page(client, query, limit, context);
+        } else {
+            read.error = "could not open the 360 page in the built-in browser";
+        }
+        close_page(client);
+        if (!read.hits.empty()) {
+            LOG_INFO("[web_search] so360 results read in a background browser page");
+            out.hits = std::move(read.hits);
+            return out;
+        }
+        if (read.step == So360PageStep::NoResults) {
+            out.error = "360 returned no results";
+            return out;
+        }
+        if (read.step != So360PageStep::Challenge) {
+            out.error = read.error;
+            return out;
+        }
+        LOG_INFO("[web_search] so360 background page was blocked: title \"" + read.title +
+                 "\" at " + read.where);
     }
 
     // 2. 后台页也被拦:另开一页显示给用户,让用户完成验证。
-    LOG_INFO("[web_search] so360 background page was blocked: title \"" + read.title +
-             "\" at " + read.where);
     auto& cooldowns = cooldown_by_session();
     if (const auto until = cooldowns.find(key); until != cooldowns.end()) {
         if (Clock::now() < until->second) {
@@ -338,11 +341,13 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             !page.value("blank", false)) {
             loaded_since = Clock::now();
         }
+        // 页面留着不关:用户回到这个会话(或把窗口还原)时就能看到并完成验证,之后的后台页
+        // 直接读得到结果。冷却防止没人看时每次搜索都再开一页。
         if (!ever_visible && loaded_since && Clock::now() - *loaded_since >= kUnseenGiveUp) {
-            close_page(client);
-            out.error = "the 360 page was not shown to the user in ACECode Desktop (this "
-                        "conversation is not open there, or the page did not load)";
-            return out;
+            return give_up("the 360 page was opened in the ACECode Desktop browser but nobody "
+                           "has looked at it (this conversation is not open there, or the window "
+                           "is minimized); it stays open, and searching again after the user "
+                           "completes it will work");
         }
         const auto title = page.value("title", std::string{});
         if (so360_title_looks_like_challenge(title)) saw_challenge = true;
