@@ -525,7 +525,7 @@ struct AgentBrowserHost::Impl
 
     std::string create_page_on_ui(bool shared_with_agent,
                                   const AgentBrowserPageOwner& owner = {},
-                                  bool agent_created = false) {
+                                  bool agent_created = false, bool background = false) {
         auto page = std::make_shared<Page>();
         page->id = "browser-" + std::to_string(desktop_pid) + "-" +
                    std::to_string(++next_page_sequence);
@@ -533,6 +533,7 @@ struct AgentBrowserHost::Impl
         page->state.supported = true;
         page->state.shared_with_agent = shared_with_agent;
         page->state.owner = owner;
+        page->state.background = background;
         // 同会话所有页签共享一个记录容器；页签关掉后记录仍在，转 orphan 继续可发。
         page->annotations.share_store(annotation_store_registry.for_session(owner.session_id));
         std::vector<AgentBrowserState> changed;
@@ -540,7 +541,7 @@ struct AgentBrowserHost::Impl
         {
             std::lock_guard<std::mutex> lock(state_mutex);
             pages.emplace(page->id, page);
-            directory.add_page(page->id, owner, agent_created);
+            directory.add_page(page->id, owner, agent_created && !background);
             changed = sync_agent_target_flags_locked();
             created = page->state;
         }
@@ -550,8 +551,8 @@ struct AgentBrowserHost::Impl
         }
         // 有归属的 Agent 建页不抢显示:显示页由 Web UI 按当前会话决定,否则
         // 后台会话的 browser_open 会把用户正在看的页面挤掉。旧协议(无 owner)
-        // 与 UI 自建页沿用「新页即显示」。
-        if (!agent_created || owner.empty()) {
+        // 与 UI 自建页沿用「新页即显示」。后台页一律不显示。
+        if (!background && (!agent_created || owner.empty())) {
             std::string ignored;
             select_page_on_ui(page->id, &ignored);
         }
@@ -2302,7 +2303,8 @@ struct AgentBrowserHost::Impl
             return;
         }
         if (operation == "create_page") {
-            const std::string page_id = create_page_on_ui(true, owner, true);
+            const std::string page_id =
+                create_page_on_ui(true, owner, true, browser_proxy_background_page(request));
             finish_proxy_call(pending,
                               {{"ok", true},
                                {"page_id", page_id},

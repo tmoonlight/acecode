@@ -33,6 +33,7 @@ const RECORD_FIELDS = [
   'active',
   'sharedWithAgent',
   'contentState',
+  'background',
 ];
 
 function stringField(value) {
@@ -72,6 +73,7 @@ export function normalizeAgentBrowserPageRecord(detail = {}, previous = null) {
     active: detail?.active === true,
     sharedWithAgent: detail?.shared_with_agent === true,
     contentState: stringField(detail?.content_state),
+    background: detail?.background === true,
   };
 }
 
@@ -164,7 +166,7 @@ export function claimUnownedAgentBrowserPage(state, pageId, sessionId, workspace
 }
 
 // 会话拥有的页面(按登记顺序)。子代理开的页面 root_session_id 指向父会话,
-// 因此父会话的页签里也能看到它们。
+// 因此父会话的页签里也能看到它们。后台页(网页搜索静默读 360 用)不算,不开页签。
 export function agentBrowserPagesForSession(state, sessionId) {
   const source = state && typeof state === 'object' ? state : EMPTY_AGENT_BROWSER_PAGES;
   const sid = stringField(sessionId).trim();
@@ -172,7 +174,7 @@ export function agentBrowserPagesForSession(state, sessionId) {
   const result = [];
   for (const pageId of source.order || []) {
     const record = source.pages?.[pageId];
-    if (!record) continue;
+    if (!record || record.background) continue;
     if (record.sessionId === sid || record.rootSessionId === sid) result.push(record);
   }
   return result;

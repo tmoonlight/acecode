@@ -23,30 +23,31 @@ using Clock = std::chrono::steady_clock;
 // 没有桌面版时 connect 很快失败;有桌面版但卡住时也不能让搜索久等。
 constexpr auto kConnectTimeout = std::chrono::seconds(3);
 constexpr auto kCommandTimeout = std::chrono::seconds(15);
+// 后台页从导航到得出结论(读到结果 / 没结果 / 被拦)最多等这么久,经代理加载可能慢。
+constexpr auto kBackgroundWait = std::chrono::seconds(25);
+// 加载完但认不出的页面(跳转中间页、脚本页)连续这么多次不变才算被拦,没结果也一样;
+// 标题带验证字样的立即算。
+constexpr int kSettledChecks = 3;
 // 人机验证通常十几秒到一分钟;3 分钟没完成多半是用户没注意到,交给模型说明。
 constexpr auto kHumanCheckWait = std::chrono::minutes(3);
 constexpr auto kPollInterval = std::chrono::milliseconds(1000);
-// 页面 3 秒还没出结果才提示用户,正常加载慢一点时不打扰。
-constexpr auto kPromptAfter = std::chrono::seconds(3);
 constexpr std::string_view kResultsTitleSuffix = "_360搜索";
-// 页面加载完后一次都没被看到(没人在看这个会话:消息通道、定时任务、用户在别的会话)
-// 就不再等。桌面版只把加载完、且所属会话正开着的页面设为可见;加载中一律是 hidden,
-// 经代理加载可能很慢,所以从页面第一次加载完才开始数。
+// 显示给用户的页面加载完后一次都没被看到(没人在看这个会话:消息通道、定时任务、用户在
+// 别的会话)就不再等。桌面版只把加载完、且所属会话正开着的页面设为可见;加载中一律是
+// hidden,经代理加载可能很慢,所以从页面第一次加载完才开始数。
 constexpr auto kUnseenGiveUp = std::chrono::seconds(10);
 // 等待超时 / 页面被关之后,同一会话这么久不再弹页面:模型一个回合会连发好几次搜索,
 // 不能每次都再等 3 分钟、再弹一页。没人看的放弃不冷却:误判的代价只是十来秒。
+// 冷却期间后台页照样静默读(用户事后完成了验证,后台页就能读到)。
 constexpr auto kCooldown = std::chrono::minutes(10);
+// 显示给用户的提示(进度行)。
+constexpr const char* kHumanCheckPrompt = "360 搜索需要人机验证：已在右侧浏览器打开 360 页面，请在页面里完成验证";
 
-// 串行化:并发的搜索共用同一页面,第一次让用户验证,后面的直接读。等锁期间能被中止。
+// 串行化:并发的搜索排队,第一次让用户验证,后面的后台页直接读(验证结果在 Cookie 里)。
+// 等锁期间能被中止。
 std::timed_mutex& browser_mu() {
     static std::timed_mutex m;
     return m;
-}
-
-// 会话(子代理归父) → 上次打开的 360 页面。只在持有 browser_mu 时访问。
-std::map<std::string, std::string>& pages_by_session() {
-    static std::map<std::string, std::string> pages;
-    return pages;
 }
 
 // 会话 → 冷却到期时间。只在持有 browser_mu 时访问。
@@ -70,6 +71,16 @@ std::mutex& override_mu() {
 So360BrowserSearchFn& override_fn() {
     static So360BrowserSearchFn fn;
     return fn;
+}
+
+std::function<std::string(const std::string&)>& url_override() {
+    static std::function<std::string(const std::string&)> fn;
+    return fn;
+}
+
+std::string page_url(const std::string& query) {
+    std::lock_guard<std::mutex> lk(override_mu());
+    return url_override() ? url_override()(query) : so360_search_url(query);
 }
 
 bool aborted(const ToolContext& context) {
@@ -99,35 +110,113 @@ json evaluate(agent_browser::AgentBrowserCdpClient& client, const std::string& e
     return response.value("result", json::object()).value("value", json(nullptr));
 }
 
-// 页面状态求值脚本。搜索词以 JSON 字面量嵌入;地址里的 q 参数等于它才算这次搜索的
-// 页面 —— 导航还没完成时读到的是上一次的结果页,不能当成这次的。
+// 页面状态求值脚本。搜索词以 JSON 字面量嵌入;match = 地址里的 q 参数等于它(验证通过后
+// 360 跳回别的地址时据此重开搜索页)。where 只取域名与路径,用于日志。
 std::string page_state_script(const std::string& query) {
     return "(() => { const q = " + json(query).dump(-1, ' ', false, json::error_handler_t::replace) +
            "; let match = false; try { match = new URL(location.href).searchParams.get('q') === q; }"
            " catch (e) {} return {ready: document.readyState, title: document.title,"
            " results: document.querySelectorAll('li.res-list').length, match,"
-           " blank: location.href === 'about:blank',"
+           " blank: location.href === 'about:blank', where: location.host + location.pathname,"
            " visible: document.visibilityState === 'visible'}; })()";
+}
+
+std::vector<SearchHit> read_hits(agent_browser::AgentBrowserCdpClient& client, int limit,
+                                 const ToolContext& context) {
+    std::string error;
+    const json html = evaluate(client, "document.documentElement.outerHTML", context, error);
+    if (!error.empty() || !html.is_string()) return {};
+    return so360_hits_from_html(html.get<std::string>(), limit);
+}
+
+// 后台页得出的结论。step 为 Wait 表示没得出结论(error 说明原因)。
+struct BackgroundRead {
+    So360PageStep step = So360PageStep::Wait;
+    std::vector<SearchHit> hits;
+    std::string title;
+    std::string where;
+    std::string error;
+};
+
+BackgroundRead watch_background_page(agent_browser::AgentBrowserCdpClient& client,
+                                     const std::string& query, int limit,
+                                     const ToolContext& context) {
+    BackgroundRead read;
+    const auto script = page_state_script(query);
+    const auto started = Clock::now();
+    So360PageStep last = So360PageStep::Wait;
+    int same = 0;
+    int failures = 0;
+    while (Clock::now() - started < kBackgroundWait) {
+        if (!sleep_unless_aborted(context, kPollInterval)) {
+            read.error = "aborted";
+            return read;
+        }
+        std::string error;
+        const json page = evaluate(client, script, context, error);
+        if (!error.empty()) {
+            if (++failures >= 3) {
+                read.error = "the built-in browser page stopped responding";
+                return read;
+            }
+            continue;
+        }
+        failures = 0;
+        const auto step = so360_page_step(page);
+        same = step == last ? same + 1 : 1;
+        last = step;
+        read.title = page.value("title", std::string{});
+        read.where = page.value("where", std::string{});
+        if (step == So360PageStep::Read) {
+            read.hits = read_hits(client, limit, context);
+            if (read.hits.empty()) {
+                read.error = "the 360 results page in the built-in browser could not be read";
+            } else {
+                read.step = step;
+            }
+            return read;
+        }
+        const bool settled = same >= kSettledChecks ||
+            (step == So360PageStep::Challenge && so360_title_looks_like_challenge(read.title));
+        if (step != So360PageStep::Wait && settled) {
+            read.step = step;
+            return read;
+        }
+    }
+    // 一直停在认不出的页面上(不是结果页、也不像在加载):按被拦处理。
+    if (last == So360PageStep::Challenge) {
+        read.step = last;
+        return read;
+    }
+    read.error = "the 360 page did not load in the built-in browser";
+    return read;
+}
+
+void close_page(agent_browser::AgentBrowserCdpClient& client) {
+    std::string ignored;
+    // 不传中止标志:回合被中止时也要把页面关掉。
+    client.close_page(kCommandTimeout, nullptr, ignored);
 }
 
 } // namespace
 
 So360PageStep so360_page_step(const json& page) {
-    if (!page.is_object() || !page.value("match", false)) return So360PageStep::Wait;
+    if (!page.is_object() || page.value("blank", false)) return So360PageStep::Wait;
     if (page.value("ready", std::string{}) != "complete") return So360PageStep::Wait;
     const auto results = page.find("results");
     if (results != page.end() && results->is_number_integer() && results->get<long long>() > 0) {
         return So360PageStep::Read;
     }
     const auto title = page.value("title", std::string{});
-    // 验证页的标题也可能以「_360搜索」结尾:先认验证字样,别当成「没结果」提前放弃。
-    if (so360_title_looks_like_challenge(title)) return So360PageStep::Wait;
+    // 验证页的标题也可能以「_360搜索」结尾:先认验证字样,别当成「没结果」。
+    if (so360_title_looks_like_challenge(title)) return So360PageStep::Challenge;
     if (title.size() >= kResultsTitleSuffix.size() &&
         std::string_view(title).substr(title.size() - kResultsTitleSuffix.size()) ==
             kResultsTitleSuffix) {
         return So360PageStep::NoResults;
     }
-    return So360PageStep::Wait;
+    // 加载完了,既不是结果页也认不出:网关页、反爬页、跳到别处。
+    return So360PageStep::Challenge;
 }
 
 So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
@@ -149,13 +238,47 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
     agent_browser::AgentBrowserCdpClient client;
     std::string error;
     if (!client.connect(kConnectTimeout, context.abort_flag, error)) {
-        LOG_INFO("[web_search] so360 human check: desktop browser unavailable");
+        LOG_INFO("[web_search] so360: desktop browser unavailable");
         return out;
     }
     const json owner = agent_browser::agent_browser_owner_from_context(context);
     client.set_owner(owner);
     const std::string key = owner.is_object() ? owner.value("root_session_id", std::string{})
                                               : std::string{};
+
+    // 1. 后台页:用户看不到(不进页签、不当默认目标)。浏览器带着 Cookie,360 常常直接给
+    //    结果;没被拦就在这里读完,不打扰用户。
+    if (!client.create_page(kCommandTimeout, context.abort_flag, error, true)) {
+        LOG_WARN("[web_search] so360: could not open a background browser page");
+        return out;
+    }
+    out.attempted = true;
+    client.command("Page.navigate", {{"url", page_url(query)}}, kCommandTimeout,
+                   context.abort_flag, error);
+    BackgroundRead read;
+    if (error.empty()) {
+        read = watch_background_page(client, query, limit, context);
+    } else {
+        read.error = "could not open the 360 page in the built-in browser";
+    }
+    close_page(client);
+    if (!read.hits.empty()) {
+        LOG_INFO("[web_search] so360 results read in a background browser page");
+        out.hits = std::move(read.hits);
+        return out;
+    }
+    if (read.step == So360PageStep::NoResults) {
+        out.error = "360 returned no results";
+        return out;
+    }
+    if (read.step != So360PageStep::Challenge) {
+        out.error = read.error;
+        return out;
+    }
+
+    // 2. 后台页也被拦:另开一页显示给用户,让用户完成验证。
+    LOG_INFO("[web_search] so360 background page was blocked: title \"" + read.title +
+             "\" at " + read.where);
     auto& cooldowns = cooldown_by_session();
     if (const auto until = cooldowns.find(key); until != cooldowns.end()) {
         if (Clock::now() < until->second) {
@@ -170,33 +293,25 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
         out.error = std::move(reason);
         return out;
     };
-    auto& pages = pages_by_session();
-    bool selected = false;
-    if (const auto found = pages.find(key); found != pages.end()) {
-        std::string select_error;
-        selected = client.select_page(found->second, kCommandTimeout, context.abort_flag,
-                                      select_error);
-        if (!selected) pages.erase(found);
-    }
-    if (!selected) {
-        // 按会话身份建页:前端会把它在右侧打开并切到前台,用户直接看到 360 页面。
-        if (!client.create_page(kCommandTimeout, context.abort_flag, error)) {
-            LOG_WARN("[web_search] so360 human check: could not open a browser page");
-            return out;
-        }
-        pages[key] = client.page_id();
-    }
-    out.attempted = true;
-    client.command("Page.navigate", {{"url", so360_search_url(query)}}, kCommandTimeout,
-                   context.abort_flag, error);
-    if (!error.empty()) {
+    error.clear();
+    // 按会话身份建普通页:前端会把它在右侧打开并切到前台,用户直接看到 360 页面。
+    if (!client.create_page(kCommandTimeout, context.abort_flag, error)) {
         out.error = "could not open the 360 page in the built-in browser";
         return out;
     }
+    client.command("Page.navigate", {{"url", page_url(query)}}, kCommandTimeout,
+                   context.abort_flag, error);
+    if (!error.empty()) {
+        close_page(client);
+        out.error = "could not open the 360 page in the built-in browser";
+        return out;
+    }
+    out.shown = true;
+    LOG_INFO("[web_search] so360 human check: waiting for the user in the built-in browser");
+    if (progress) progress(kHumanCheckPrompt);
 
     const auto started = Clock::now();
     const auto script = page_state_script(query);
-    bool prompted = false;
     bool ever_visible = false;
     std::optional<Clock::time_point> loaded_since;
     bool saw_challenge = false;
@@ -205,6 +320,7 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
     int empty_checks = 0;
     while (Clock::now() - started < kHumanCheckWait) {
         if (!sleep_unless_aborted(context, kPollInterval)) {
+            close_page(client);
             out.error = "aborted";
             return out;
         }
@@ -212,10 +328,7 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
         const json page = evaluate(client, script, context, error);
         if (!error.empty()) {
             // 用户关掉了页面(或页面进程重启):连续失败就不再等。
-            if (++failures >= 3) {
-                pages.erase(key);
-                return give_up("the 360 page in the built-in browser was closed");
-            }
+            if (++failures >= 3) return give_up("the 360 page in the built-in browser was closed");
             continue;
         }
         failures = 0;
@@ -226,6 +339,7 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             loaded_since = Clock::now();
         }
         if (!ever_visible && loaded_since && Clock::now() - *loaded_since >= kUnseenGiveUp) {
+            close_page(client);
             out.error = "the 360 page was not shown to the user in ACECode Desktop (this "
                         "conversation is not open there, or the page did not load)";
             return out;
@@ -238,37 +352,27 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             !so360_title_looks_like_challenge(title)) {
             renavigated = true;
             error.clear();
-            client.command("Page.navigate", {{"url", so360_search_url(query)}}, kCommandTimeout,
+            client.command("Page.navigate", {{"url", page_url(query)}}, kCommandTimeout,
                            context.abort_flag, error);
             continue;
         }
         const auto step = so360_page_step(page);
         if (step == So360PageStep::Read) {
-            error.clear();
-            const json html = evaluate(client, "document.documentElement.outerHTML", context, error);
-            if (error.empty() && html.is_string()) {
-                out.hits = so360_hits_from_html(html.get<std::string>(), limit);
-                if (!out.hits.empty()) {
-                    LOG_INFO("[web_search] so360 results read from the built-in browser" +
-                             std::string(prompted ? " after a human check" : ""));
-                    return out;
-                }
+            out.hits = read_hits(client, limit, context);
+            if (!out.hits.empty()) {
+                close_page(client);
+                LOG_INFO("[web_search] so360 results read after a human check");
+                return out;
             }
         } else if (step == So360PageStep::NoResults) {
-            if (++empty_checks >= 3) {
+            if (++empty_checks >= kSettledChecks) {
+                close_page(client);
                 out.error = "360 returned no results";
                 return out;
             }
             continue;
         }
         empty_checks = 0;
-        if (!prompted && Clock::now() - started >= kPromptAfter) {
-            prompted = true;
-            LOG_INFO("[web_search] so360 human check: waiting for the user in the built-in browser");
-            if (progress) {
-                progress("360 搜索需要人机验证：已在右侧浏览器打开 360 页面，请在页面里完成验证");
-            }
-        }
     }
     return give_up("the 360 human check was not completed within 3 minutes");
 }
@@ -276,6 +380,11 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
 void set_so360_browser_search_for_testing(So360BrowserSearchFn fn) {
     std::lock_guard<std::mutex> lk(override_mu());
     override_fn() = std::move(fn);
+}
+
+void set_so360_page_url_for_testing(std::function<std::string(const std::string&)> fn) {
+    std::lock_guard<std::mutex> lk(override_mu());
+    url_override() = std::move(fn);
 }
 
 So360BrowserSearchFn current_so360_browser_search() {

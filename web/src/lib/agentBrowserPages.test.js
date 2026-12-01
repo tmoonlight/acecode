@@ -7,6 +7,7 @@
 // 4. 旧版 Desktop 无 owner 事件的本地认领,以及本地认领不被后续无 owner 事件冲掉。
 // 5. Agent 默认目标页按会话隔离。
 // 6. App 级监听器把 window 事件写进 store;reconcile 走 bridge 并按 ok 门控。
+// 7. 后台页(网页搜索静默读 360)不进会话页签。
 import assert from 'node:assert/strict';
 import {
   EMPTY_AGENT_BROWSER_PAGES,
@@ -92,6 +93,20 @@ await run('pages resolve to their session and sub-agent pages surface under the 
   assert.deepEqual(agentBrowserPagesForSession(state, 'sess-b').map((p) => p.pageId), ['p2']);
   assert.deepEqual(agentBrowserPagesForSession(state, 'child-of-a').map((p) => p.pageId), ['p3']);
   assert.deepEqual(agentBrowserPagesForSession(state, ''), []);
+});
+
+// 触发场景:网页搜索被 360 拦下后,daemon 在会话名下建后台页静默读结果。
+// 期望:这页不出现在会话页签里(不弹浏览器);状态变化(标题变了)也照常进登记表。
+// 回归:以前每次走到这一步右侧浏览器都会被打开,用户说「每次都出浏览器」。
+await run('background pages never surface as session tabs', () => {
+  let state = reduceAgentBrowserPageState(EMPTY_AGENT_BROWSER_PAGES, pageEvent('p1'));
+  state = reduceAgentBrowserPageState(state, pageEvent('bg', { background: true }));
+  assert.equal(state.pages.bg.background, true);
+  assert.deepEqual(agentBrowserPagesForSession(state, 'sess-a').map((p) => p.pageId), ['p1']);
+  const retitled = reduceAgentBrowserPageState(state, pageEvent('bg', { background: true, title: '360' }));
+  assert.notEqual(retitled, state);
+  assert.equal(retitled.pages.bg.title, '360');
+  assert.deepEqual(agentBrowserPagesForSession(retitled, 'sess-a').map((p) => p.pageId), ['p1']);
 });
 
 await run('reconciling with a native listing drops vanished pages only within the requested scope', () => {

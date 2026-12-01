@@ -150,8 +150,8 @@ ToolResult execute_search(const std::string& arguments_json,
             }
         }
     }
-    // 360 返回了访问异常 / 人机验证页、这次又没有任何结果:在桌面版内置浏览器里打开同一个
-    // 360 搜索页,让用户完成验证后读回结果。其它来源有结果时不打扰用户。
+    // 360 返回了访问异常 / 人机验证页、这次又没有任何结果:在桌面版内置浏览器的后台页里
+    // 打开同一个 360 搜索页静默读;后台页也被拦才显示给用户验证。其它来源有结果时不用浏览器。
     std::string so360_note;
     if (std::holds_alternative<SearchError>(out) && !(ctx.abort_flag && ctx.abort_flag->load()) &&
         so360_challenge_count() != so360_challenges_before) {
@@ -164,9 +164,10 @@ ToolResult execute_search(const std::string& arguments_json,
                 std::chrono::steady_clock::now() - started).count());
             out = std::move(resp);
         } else if (browser.attempted || !browser.error.empty()) {
-            so360_note = "360 asked for a human check (" + browser.error +
-                         "). Only the user can complete it in the ACECode Desktop browser; do not "
-                         "operate the 360 page with browser tools.";
+            so360_note = "360 blocked the request, and reading it in the ACECode Desktop browser "
+                         "did not work either (" + browser.error + "). A 360 human check can "
+                         "only be completed by the user there; do not operate the 360 page with "
+                         "browser tools.";
         } else {
             so360_note = "360 asked for a human check. It can only be completed in ACECode "
                          "Desktop, which opens the page in its built-in browser.";
