@@ -25,6 +25,7 @@ nlohmann::json agent_browser_state_json(const AgentBrowserState& state) {
         {"page_id", state.page_id},
         {"owner", agent_browser_page_owner_json(state.owner)},
         {"agent_target", state.agent_target},
+        {"background", state.background},
     };
     if (!state.selected_element_json.empty()) {
         const auto selected = nlohmann::json::parse(

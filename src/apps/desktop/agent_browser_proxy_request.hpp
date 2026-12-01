@@ -31,6 +31,14 @@ inline std::string browser_proxy_request_error(const nlohmann::json& request,
     return {};
 }
 
+// create_page 带 params.background = true:建成后台页(见 AgentBrowserState::background)。
+inline bool browser_proxy_background_page(const nlohmann::json& request) {
+    const auto params = request.find("params");
+    if (params == request.end() || !params->is_object()) return false;
+    const auto background = params->find("background");
+    return background != params->end() && background->is_boolean() && background->get<bool>();
+}
+
 inline std::chrono::steady_clock::time_point browser_proxy_deadline(const nlohmann::json& request) {
     const int requested_timeout = request.contains("timeout_ms") && request["timeout_ms"].is_number_integer()
         ? request["timeout_ms"].get<int>() : 15000;

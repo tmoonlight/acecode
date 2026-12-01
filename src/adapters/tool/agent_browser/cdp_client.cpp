@@ -477,9 +477,11 @@ nlohmann::json build_agent_browser_proxy_request(
 bool AgentBrowserCdpClient::create_page(
     std::chrono::milliseconds timeout,
     const std::atomic<bool>* abort_flag,
-    std::string& error) {
-    request("create_page", "", nlohmann::json::object(), timeout,
-            abort_flag, error);
+    std::string& error,
+    bool background) {
+    request("create_page", "",
+            background ? nlohmann::json{{"background", true}} : nlohmann::json::object(),
+            timeout, abort_flag, error);
     return error.empty() && !page_id().empty();
 }
 

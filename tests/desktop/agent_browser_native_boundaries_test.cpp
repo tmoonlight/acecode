@@ -176,11 +176,22 @@ TEST(AgentBrowserNativeBoundaries, ProxyValidationPreservesAuthenticationAndPlat
         "Agent Browser proxy operation is invalid");
 }
 
+// 触发场景:网页搜索建后台页读 360(create_page 带 params.background = true)。
+// 期望:只有布尔 true 才建后台页;没有 params、字段缺失或类型不对一律按普通页处理,不抛异常。
+TEST(AgentBrowserNativeBoundaries, BackgroundCreatePageNeedsAnExplicitTrue) {
+    EXPECT_TRUE(browser_proxy_background_page(json{{"params", {{"background", true}}}}));
+    EXPECT_FALSE(browser_proxy_background_page(json{{"params", {{"background", false}}}}));
+    EXPECT_FALSE(browser_proxy_background_page(json{{"params", {{"background", "true"}}}}));
+    EXPECT_FALSE(browser_proxy_background_page(json{{"params", json::array()}}));
+    EXPECT_FALSE(browser_proxy_background_page(json{{"operation", "create_page"}}));
+}
+
 TEST(AgentBrowserNativeBoundaries, SerializationPreservesOptionalPayloadSemantics) {
     AgentBrowserState state;
     state.page_id = "page";
     const auto empty = agent_browser_state_json(state);
-    EXPECT_EQ(empty.size(), 21u);
+    EXPECT_EQ(empty.size(), 22u);
+    EXPECT_EQ(empty["background"], false);
     EXPECT_EQ(empty["page_id"], "page");
     EXPECT_TRUE(empty["owner"].is_null());
     EXPECT_FALSE(empty.contains("selected_element"));

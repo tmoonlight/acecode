@@ -1,7 +1,7 @@
 // 覆盖 360 人机验证交给用户(src/adapters/tool/web_search/so360_browser.cpp 与
 // domestic_backend 里的识别、web_search 工具的接线):
 //   1. 360 访问异常 / 验证页与其它非结果页都计为「被拦」;
-//   2. 浏览器页面状态 → 读结果 / 无结果 / 继续等;
+//   2. 浏览器页面状态 → 读结果 / 无结果 / 被拦 / 继续等;
 //   3. 浏览器读回的结果页与 HTTP 路径同一套过滤;
 //   4. 工具:没结果且 360 被拦时走浏览器路径,读回结果就当本次结果;没有桌面版时告诉模型原因。
 // 浏览器路径本身(连接桌面版、建页、导航、轮询)用注入的桩函数替代,不依赖真实桌面版。
@@ -82,23 +82,28 @@ TEST(So360Challenge, AnomalyVerificationAndUnexpectedPagesAreCounted) {
     EXPECT_EQ(so360_challenge_count(), before);
 }
 
-// 场景:浏览器里打开 360 页后每秒看一次状态。
-// 期望:只有地址里的 q 等于这次搜索词、页面加载完、有结果条目时才读(导航没完成时读到的是
-// 上一次的页面);结果页标题但没有条目 → 无结果;验证页 / 加载中 → 继续等。
+// 场景:浏览器里(后台页或显示给用户的页)打开 360 页后每秒看一次状态。页面每次都是新建的。
+// 期望:加载完且有结果条目 → 读(360 改写了地址里的搜索词也照读,不能因此当成被拦弹给用户);
+// 结果页标题但没有条目 → 无结果;验证页、网关页、跳到别处 → 被拦;加载中 / 空白页 → 继续等。
 TEST(So360Browser, PageStepDecisions) {
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 5},
                                {"title", "query_360搜索"}}), So360PageStep::Read);
-    EXPECT_EQ(so360_page_step({{"match", false}, {"ready", "complete"}, {"results", 5}}),
-              So360PageStep::Wait) << "上一次搜索的页面不能当成这次的结果";
+    EXPECT_EQ(so360_page_step({{"match", false}, {"ready", "complete"}, {"results", 5},
+                               {"title", "Query_360搜索"}}), So360PageStep::Read);
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "loading"}, {"results", 3}}),
               So360PageStep::Wait);
+    EXPECT_EQ(so360_page_step({{"blank", true}, {"ready", "complete"}, {"results", 0}}),
+              So360PageStep::Wait) << "导航还没开始时是空白页,不能当成被拦";
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 0},
                                {"title", "query_360搜索"}}), So360PageStep::NoResults);
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 0},
-                               {"title", "360搜索_访问异常"}}), So360PageStep::Wait);
+                               {"title", "360搜索_访问异常"}}), So360PageStep::Challenge);
     EXPECT_EQ(so360_page_step({{"match", true}, {"ready", "complete"}, {"results", 0},
-                               {"title", "访问异常_360搜索"}}), So360PageStep::Wait)
+                               {"title", "访问异常_360搜索"}}), So360PageStep::Challenge)
         << "验证页标题也可能以 _360搜索 结尾,不能当成没结果提前放弃";
+    EXPECT_EQ(so360_page_step({{"match", false}, {"ready", "complete"}, {"results", 0},
+                               {"title", "URL Blocked"}}), So360PageStep::Challenge)
+        << "认不出的页面(网关页、跳到首页)也算被拦,交给用户看";
     EXPECT_EQ(so360_page_step(Json(nullptr)), So360PageStep::Wait);
 }
 
@@ -191,34 +196,95 @@ TEST(So360Browser, NoBrowserWithoutChallenge) {
     EXPECT_EQ(calls.load(), 0);
 }
 
-// 场景:真实的桌面版内置浏览器(默认跳过;设 ACECODE_SO360_BROWSER_LIVE=1 并让 USERPROFILE
-// 指向正在运行的桌面版所用的配置目录)。
-// 期望:连上桌面版、按会话身份建页、导航到 360 搜索页、读回结果。验证码那一步依赖出口被
-// 360 拦截,这里覆盖不到,只验证真实链路本身。
-TEST(So360BrowserLive, ReadsResultsThroughDesktopBrowser) {
-    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
+namespace {
+
+ToolContext live_context(const std::string& session) {
     ToolContext ctx;
-    ctx.session_id = "so360-live-test";
+    ctx.session_id = session;
     ctx.ask_user_questions = [](const nlohmann::json&) { return nlohmann::json::object(); };
+    return ctx;
+}
+
+std::string watched_or(const char* fallback) {
+    const char* session = std::getenv("ACECODE_SO360_WATCHED_SESSION");
+    return session ? session : fallback;
+}
+
+struct PageUrlScope {
+    explicit PageUrlScope(std::string url) {
+        set_so360_page_url_for_testing([url](const std::string&) { return url; });
+    }
+    ~PageUrlScope() { set_so360_page_url_for_testing(nullptr); }
+};
+
+} // namespace
+
+// 场景:真实的桌面版内置浏览器(默认跳过;设 ACECODE_SO360_BROWSER_LIVE=1 并让 USERPROFILE
+// 指向正在运行的桌面版所用的配置目录;设了 ACECODE_SO360_WATCHED_SESSION 就用那个正开着的会话)。
+// 期望:在后台页导航到 360 搜索页、读回结果,全程不显示给用户(shown=false、没有提示)。
+// 回归:以前每次走到这一步右侧浏览器都会弹出来。
+TEST(So360BrowserLive, ReadsResultsSilentlyThroughDesktopBrowser) {
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
     std::string progress;
-    const auto out = so360_search_in_browser("python asyncio", 3, ctx,
+    const auto out = so360_search_in_browser("python asyncio", 3,
+        live_context(watched_or("so360-live-test")),
         [&progress](const std::string& message) { progress = message; });
     EXPECT_TRUE(out.attempted) << out.error;
     ASSERT_FALSE(out.hits.empty()) << out.error;
     EXPECT_EQ(out.hits[0].backend_name, "so360");
-    std::cout << "first hit: " << out.hits[0].url << " progress=" << progress << std::endl;
+    EXPECT_FALSE(out.shown);
+    EXPECT_TRUE(progress.empty()) << progress;
+    std::cout << "first hit: " << out.hits[0].url << std::endl;
+}
+
+// 场景:后台页也被拦(用 360 首页模拟:加载完了却不是结果页),会话没人在看。
+// 期望:另开一页显示给用户(shown=true、有提示),页面加载完 10 秒没人看到就放弃并关掉它,
+// 不会对着没人看的页面等 3 分钟。
+TEST(So360BrowserLive, BlockedPageIsShownAndAbandonedWhenNobodyWatches) {
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE")) GTEST_SKIP() << "needs a running ACECode Desktop";
+    PageUrlScope url("https://www.so.com/");
+    std::string progress;
+    const auto started = std::chrono::steady_clock::now();
+    const auto out = so360_search_in_browser("python asyncio", 3, live_context("nobody-watching"),
+        [&progress](const std::string& message) { progress = message; });
+    EXPECT_TRUE(out.shown) << out.error;
+    EXPECT_FALSE(progress.empty());
+    EXPECT_NE(out.error.find("not shown to the user"), std::string::npos) << out.error;
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(70));
+}
+
+// 场景:后台页被拦,用户正开着这个会话(ACECODE_SO360_WATCHED_SESSION)。
+// 期望:页面显示在右侧浏览器、被看到,于是一直等用户;45 秒后中止回合,结果是 aborted
+// 而不是「没人看到」。
+TEST(So360BrowserLive, BlockedPageWaitsForTheWatchingUser) {
+    const char* session = std::getenv("ACECODE_SO360_WATCHED_SESSION");
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE") || !session) {
+        GTEST_SKIP() << "needs a running ACECode Desktop with that session open";
+    }
+    PageUrlScope url("https://www.so.com/");
+    std::atomic<bool> abort{false};
+    auto ctx = live_context(session);
+    ctx.abort_flag = &abort;
+    std::thread stopper([&abort] {
+        std::this_thread::sleep_for(std::chrono::seconds(45));
+        abort = true;
+    });
+    const auto out = so360_search_in_browser("python asyncio", 3, ctx, nullptr);
+    stopper.join();
+    EXPECT_TRUE(out.shown) << out.error;
+    EXPECT_EQ(out.error, "aborted");
 }
 
 namespace {
 
 // 按会话身份建页、导航到真实的 360 搜索页,看页面加载完后 seconds 秒内是否出现过 visible。
 // about:blank 在桌面版里本来就不显示,必须导航到真实页面才说明问题。
-bool page_seen_after_load(const std::string& owner, int seconds) {
+bool page_seen_after_load(const std::string& owner, int seconds, bool background = false) {
     acecode::agent_browser::AgentBrowserCdpClient client;
     std::string error;
     EXPECT_TRUE(client.connect(std::chrono::seconds(3), nullptr, error)) << error;
     client.set_owner({{"session_id", owner}, {"root_session_id", owner}});
-    EXPECT_TRUE(client.create_page(std::chrono::seconds(15), nullptr, error)) << error;
+    EXPECT_TRUE(client.create_page(std::chrono::seconds(15), nullptr, error, background)) << error;
     client.command("Page.navigate", {{"url", so360_search_url("ACECode")}},
                    std::chrono::seconds(15), nullptr, error);
     EXPECT_TRUE(error.empty()) << error;
@@ -267,4 +333,14 @@ TEST(So360BrowserLive, WatchedPageBecomesVisible) {
         GTEST_SKIP() << "needs a running ACECode Desktop with that session open";
     }
     EXPECT_TRUE(page_seen_after_load(session, 10));
+}
+
+// 场景:用户正开着这个会话,网页搜索在这个会话名下建后台页。
+// 期望:后台页加载完后一直是 hidden(不进页签、不切到前台)—— 静默读的前提。
+TEST(So360BrowserLive, BackgroundPageStaysHiddenInTheWatchedSession) {
+    const char* session = std::getenv("ACECODE_SO360_WATCHED_SESSION");
+    if (!std::getenv("ACECODE_SO360_BROWSER_LIVE") || !session) {
+        GTEST_SKIP() << "needs a running ACECode Desktop with that session open";
+    }
+    EXPECT_FALSE(page_seen_after_load(session, 5, true));
 }

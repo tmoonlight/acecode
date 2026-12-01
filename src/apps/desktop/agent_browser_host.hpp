@@ -66,6 +66,8 @@ struct AgentBrowserState {
     // 工具省略 page_id 时的默认目标(每个会话至多一页为 true)。
     AgentBrowserPageOwner owner;
     bool agent_target = false;
+    // 后台页(网页搜索静默读 360 用):不进会话页签、不当默认目标、从不显示。
+    bool background = false;
     bool element_selection_active = false;
     std::uint64_t element_selection_serial = 0;
     std::string url = "about:blank";

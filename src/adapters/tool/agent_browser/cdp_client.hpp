@@ -41,9 +41,12 @@ public:
     void set_owner(nlohmann::json owner);
     const nlohmann::json& owner() const;
 
+    // background = true:后台页,不进会话页签、不当默认目标、从不显示(旧版 Desktop
+    // 忽略这个参数,照常建成普通页)。
     bool create_page(std::chrono::milliseconds timeout,
                      const std::atomic<bool>* abort_flag,
-                     std::string& error);
+                     std::string& error,
+                     bool background = false);
     bool claim_page(std::chrono::milliseconds timeout,
                     const std::atomic<bool>* abort_flag,
                     std::string& error);
