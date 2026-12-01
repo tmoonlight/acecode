@@ -1,7 +1,9 @@
 #include "so360_browser.hpp"
 
 #include "domestic_backend.hpp"
+#include "permissions/interaction_mode.hpp"
 #include "tool/agent_browser/browser_tools.hpp"
+#include "tool/question_policy.hpp"
 #include "tool/agent_browser/cdp_client.hpp"
 #include "utils/logger.hpp"
 
@@ -26,6 +28,11 @@ constexpr auto kPollInterval = std::chrono::milliseconds(1000);
 // 页面 3 秒还没出结果才提示用户,正常加载慢一点时不打扰。
 constexpr auto kPromptAfter = std::chrono::seconds(3);
 constexpr std::string_view kResultsTitleSuffix = "_360搜索";
+// 页面一次都没被看到(没人在看这个会话:消息通道、定时任务、用户在别的会话)就不再等。
+constexpr auto kUnseenGiveUp = std::chrono::seconds(10);
+// 等待超时 / 页面被关 / 没人看之后,同一会话这么久不再弹页面:模型一个回合会连发好几次
+// 搜索,不能每次都再等 3 分钟、再弹一页。
+constexpr auto kCooldown = std::chrono::minutes(10);
 
 // 串行化:并发的搜索共用同一页面,第一次让用户验证,后面的直接读。等锁期间能被中止。
 std::timed_mutex& browser_mu() {
@@ -37,6 +44,19 @@ std::timed_mutex& browser_mu() {
 std::map<std::string, std::string>& pages_by_session() {
     static std::map<std::string, std::string> pages;
     return pages;
+}
+
+// 会话 → 冷却到期时间。只在持有 browser_mu 时访问。
+std::map<std::string, Clock::time_point>& cooldown_by_session() {
+    static std::map<std::string, Clock::time_point> cooldowns;
+    return cooldowns;
+}
+
+// 与主题工具同一条件:能问用户、不是 headless / goal 无人值守 / 提问策略为拒绝。
+bool interactive_user_possible(const ToolContext& context) {
+    if (headless::active() || !context.ask_user_questions) return false;
+    if (context.goal_unattended_active && context.goal_unattended_active()) return false;
+    return !(context.question_policy && context.question_policy().policy == QuestionPolicy::Deny);
 }
 
 std::mutex& override_mu() {
@@ -82,7 +102,8 @@ std::string page_state_script(const std::string& query) {
     return "(() => { const q = " + json(query).dump(-1, ' ', false, json::error_handler_t::replace) +
            "; let match = false; try { match = new URL(location.href).searchParams.get('q') === q; }"
            " catch (e) {} return {ready: document.readyState, title: document.title,"
-           " results: document.querySelectorAll('li.res-list').length, match}; })()";
+           " results: document.querySelectorAll('li.res-list').length, match,"
+           " visible: document.visibilityState === 'visible'}; })()";
 }
 
 } // namespace
@@ -95,6 +116,8 @@ So360PageStep so360_page_step(const json& page) {
         return So360PageStep::Read;
     }
     const auto title = page.value("title", std::string{});
+    // 验证页的标题也可能以「_360搜索」结尾:先认验证字样,别当成「没结果」提前放弃。
+    if (so360_title_looks_like_challenge(title)) return So360PageStep::Wait;
     if (title.size() >= kResultsTitleSuffix.size() &&
         std::string_view(title).substr(title.size() - kResultsTitleSuffix.size()) ==
             kResultsTitleSuffix) {
@@ -107,6 +130,10 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
                                             const ToolContext& context,
                                             const So360BrowserProgressFn& progress) {
     So360BrowserOutcome out;
+    if (!interactive_user_possible(context)) {
+        out.error = "no interactive user is available to complete it";
+        return out;
+    }
     std::unique_lock<std::timed_mutex> lock(browser_mu(), std::defer_lock);
     while (!lock.try_lock_for(std::chrono::milliseconds(200))) {
         if (aborted(context)) {
@@ -125,6 +152,20 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
     client.set_owner(owner);
     const std::string key = owner.is_object() ? owner.value("root_session_id", std::string{})
                                               : std::string{};
+    auto& cooldowns = cooldown_by_session();
+    if (const auto until = cooldowns.find(key); until != cooldowns.end()) {
+        if (Clock::now() < until->second) {
+            out.error = "the last 360 human check in this conversation was not completed, so it "
+                        "is not asked again for 10 minutes";
+            return out;
+        }
+        cooldowns.erase(until);
+    }
+    const auto give_up = [&cooldowns, &key, &out](std::string reason) {
+        cooldowns[key] = Clock::now() + kCooldown;
+        out.error = std::move(reason);
+        return out;
+    };
     auto& pages = pages_by_session();
     bool selected = false;
     if (const auto found = pages.find(key); found != pages.end()) {
@@ -152,6 +193,9 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
     const auto started = Clock::now();
     const auto script = page_state_script(query);
     bool prompted = false;
+    bool ever_visible = false;
+    bool saw_challenge = false;
+    bool renavigated = false;
     int failures = 0;
     int empty_checks = 0;
     while (Clock::now() - started < kHumanCheckWait) {
@@ -165,12 +209,27 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             // 用户关掉了页面(或页面进程重启):连续失败就不再等。
             if (++failures >= 3) {
                 pages.erase(key);
-                out.error = "the 360 page in the built-in browser was closed";
-                return out;
+                return give_up("the 360 page in the built-in browser was closed");
             }
             continue;
         }
         failures = 0;
+        ever_visible = ever_visible || page.value("visible", false);
+        if (!ever_visible && Clock::now() - started >= kUnseenGiveUp) {
+            return give_up("nobody is viewing this conversation in ACECode Desktop");
+        }
+        const auto title = page.value("title", std::string{});
+        if (so360_title_looks_like_challenge(title)) saw_challenge = true;
+        // 验证通过后 360 若跳回不带原搜索词的地址,重新打开一次这次的搜索页。
+        if (saw_challenge && !renavigated && !page.value("match", false) &&
+            page.value("ready", std::string{}) == "complete" &&
+            !so360_title_looks_like_challenge(title)) {
+            renavigated = true;
+            error.clear();
+            client.command("Page.navigate", {{"url", so360_search_url(query)}}, kCommandTimeout,
+                           context.abort_flag, error);
+            continue;
+        }
         const auto step = so360_page_step(page);
         if (step == So360PageStep::Read) {
             error.clear();
@@ -199,8 +258,7 @@ So360BrowserOutcome so360_search_in_browser(const std::string& query, int limit,
             }
         }
     }
-    out.error = "the 360 human check was not completed within 3 minutes";
-    return out;
+    return give_up("the 360 human check was not completed within 3 minutes");
 }
 
 void set_so360_browser_search_for_testing(So360BrowserSearchFn fn) {
