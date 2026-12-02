@@ -156,14 +156,19 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                 unread = unread || status.value("state", std::string{}) == "unread";
                 members.push_back(std::move(status));
             }
+            // Opening a collapsed parent opens its newest member, so ship that
+            // member's complete row: the header alone lacks title, model, worktree
+            // and the real active flag that navigation needs.
+            auto latest = std::move(body);
             body = {{"id", "sidebar-group:" + node.key}, {"title", loop_names[node.loop_id]},
                 {"sidebar_group", true}, {"sidebar_group_name", loop_names[node.loop_id]},
                 {"sidebar_members", std::move(members)}, {"sidebar_latest_session_id", node.session_id},
-                {"created_at", body.value("created_at", std::string{})}, {"updated_at", body.value("updated_at", std::string{})},
-                {"cwd", body.value("cwd", std::string{})}, {"workspace_hash", no_workspace ? std::string{} : ws.hash},
+                {"created_at", latest.value("created_at", std::string{})}, {"updated_at", latest.value("updated_at", std::string{})},
+                {"cwd", latest.value("cwd", std::string{})}, {"workspace_hash", no_workspace ? std::string{} : ws.hash},
                 {"no_workspace", no_workspace}, {"active", false}, {"busy", false}, {"status", "idle"},
                 {"attention_state", unread ? "unread" : "read"}, {"read_state", unread ? "unread" : "read"},
                 {"loop_execution", {{"loop_id", node.loop_id}}}};
+            body["sidebar_latest_session"] = std::move(latest);
         }
         body["sidebar_key"] = node.key;
         body["sidebar_parent_key"] = node.parent;

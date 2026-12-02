@@ -896,11 +896,15 @@ scheduled session use `group:<anchor-session-id>`. Real session keys always use
 `session:<session-id>`. Every execution, including the newest, is a child.
 Group headers are presentation nodes with `sidebar_group:true` and the stable
 synthetic `id` `sidebar-group:<sidebar_key>`; never navigate to, subscribe to,
-mark read, pin, or archive that ID as a session. Clicking a header only toggles it.
+mark read, pin, or archive that ID as a session.
 `sidebar_group_name` and `title` contain the task name when available (clients
 use a localized scheduled-task fallback otherwise). `sidebar_latest_session_id`
 identifies the member selected by newest creation time; its timestamps supply
-the header time. A rename or navigation to older history never replaces the
+the header time, and `sidebar_latest_session` carries that member's complete
+session row (the same shape as an ordinary row, never a group). Clicking a
+collapsed header expands it and opens that member; clicking an expanded header
+only collapses it. Any future parent node uses the same two fields for the same
+behavior; clients without `sidebar_latest_session` only toggle. A rename or navigation to older history never replaces the
 task name. `sidebar_members` contains compact attention snapshots for all members,
 including hidden ones, so clients can aggregate subsequent status events while
 collapsed. Headers are never busy: unread members produce `unread`, otherwise

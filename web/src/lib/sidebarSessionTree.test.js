@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { sidebarSessionProjection, sidebarSessionRevealLimit } from './sidebarSessions.js';
 import { normalizeWorkspaceSessionListResponse } from './sidebarWorkspaceSessions.js';
-import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, validSidebarTreeDrop } from './sidebarSessionTree.js';
+import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarParentContains, sidebarParentOpenTarget, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from './sidebarSessionTree.js';
 import { applyStatusUpdate } from './sessionStatus.js';
 
 const group = { id: 'new', workspace_hash: 'w', sidebar_key: 'loop:daily', sidebar_rank: 0, sidebar_child_count: 12 };
@@ -72,4 +72,42 @@ status = applyStatusUpdate(status, { id: 'latest', state: 'unread' });
 assert.equal(mergeSidebarSessionStatuses([taskGroup], status)[0].attention_state, 'unread', 'collapsed groups update directly from member events');
 status = applyStatusUpdate(status, { id: 'latest', state: 'read' });
 assert.equal(mergeSidebarSessionStatuses([taskGroup], status)[0].attention_state, 'read');
+// 场景:点击折叠的定时任务分组头。期望:展开,并打开服务端给的最新一次执行(完整行,
+// 带标题 / 模型等字段),而不是用组头自己的合成 id 去导航。
+const latestRow = { id: 'latest', workspace_hash: 'w', title: '最新执行', model: 'm', active: true };
+const collapsedGroup = {
+  ...taskGroup, sidebar_child_count: 2,
+  sidebar_latest_session_id: 'latest', sidebar_latest_session: latestRow,
+};
+assert.deepEqual(sidebarTreeRowClick(collapsedGroup, { expanded: false }), { toggle: true, open: latestRow });
+assert.equal(sidebarParentOpenTarget(collapsedGroup), latestRow);
+// 场景:分组已展开、子行已经加载。期望:再点只收起,不导航。
+assert.deepEqual(sidebarTreeRowClick(collapsedGroup, { expanded: true }), { toggle: true, open: null });
+// 场景:子行已加载(合并过实时状态)。期望:打开时用子行,不用组头里那份可能过时的快照。
+const loadedLatest = { id: 'latest', workspace_hash: 'w', attention_state: 'in_progress' };
+assert.equal(sidebarParentOpenTarget({ ...collapsedGroup, sidebar_children: [{ id: 'older' }, loadedLatest] }), loadedLatest);
+// 场景:旧 daemon 只给 id 不给完整行,或给的行与 id 对不上 / 指向合成的组头 id。
+// 期望:不打开任何会话,退回只展开(绝不拿组头字段拼一个半截会话)。
+const idOnly = { ...collapsedGroup, sidebar_latest_session: undefined };
+assert.deepEqual(sidebarTreeRowClick(idOnly, { expanded: false }), { toggle: true, open: null });
+assert.equal(sidebarParentOpenTarget({ ...collapsedGroup, sidebar_latest_session: { id: 'older' } }), null);
+assert.equal(sidebarParentOpenTarget({
+  ...collapsedGroup, sidebar_latest_session_id: 'sidebar-group:loop:x', sidebar_latest_session: { id: 'sidebar-group:loop:x' },
+}), null);
+// 场景:普通会话行、置顶行。期望:只打开自己,不切换展开。
+const plain = { id: 'n-1', workspace_hash: 'w' };
+assert.deepEqual(sidebarTreeRowClick(plain), { toggle: false, open: plain });
+assert.deepEqual(sidebarTreeRowClick({ ...plain, sidebar_child_count: 3 }, { pinned: true }).toggle, false);
+// 场景:以后若有真实会话当父节点。期望:同一规则——折叠时打开服务端指定的最新子会话,
+// 没指定就打开自己;展开时收起并照旧打开自己。
+const sessionParent = { id: 'p', sidebar_child_count: 2, sidebar_latest_session_id: 'c2', sidebar_latest_session: { id: 'c2' } };
+assert.equal(sidebarTreeRowClick(sessionParent).open.id, 'c2');
+const unnamedParent = { ...sessionParent, sidebar_latest_session_id: '' };
+assert.equal(sidebarTreeRowClick(unnamedParent).open, unnamedParent);
+assert.equal(sidebarTreeRowClick(sessionParent, { expanded: true }).open, sessionParent);
+// 场景:收起分组时判断当前打开的会话是否在组里,折叠时没加载的成员也要算。
+assert.equal(sidebarParentContains(collapsedGroup, 'older'), true);
+assert.equal(sidebarParentContains(collapsedGroup, 'latest'), true);
+assert.equal(sidebarParentContains(collapsedGroup, 'n-1'), false);
+assert.equal(sidebarParentContains(collapsedGroup, ''), false);
 console.log('[pass] sidebar tree counts roots, reveals history and only accepts children under scheduled roots');

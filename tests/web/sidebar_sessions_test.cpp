@@ -132,6 +132,13 @@ TEST_F(SidebarSessionsHttp, PagesGroupsAndReturnsAllExpandedHistory) {
     EXPECT_EQ(page["sessions"][0]["id"], "sidebar-group:loop:daily");
     EXPECT_EQ(page["sessions"][0]["sidebar_latest_session_id"], "run-22");
     EXPECT_EQ(page["sessions"][0]["sidebar_members"].size(), 13u);
+    // 场景:分组折叠时点组头,前端要直接打开最新一次执行,而子行这时并未下发。
+    // 期望:组头带上那次执行的完整行(真实 id、标题、所属工作区),不是组头的合成字段。
+    const auto& latest = page["sessions"][0]["sidebar_latest_session"];
+    EXPECT_EQ(latest["id"], "run-22");
+    EXPECT_EQ(latest["title"], "run-22");
+    EXPECT_EQ(latest["workspace_hash"], compute_cwd_hash(cwd));
+    EXPECT_FALSE(latest.contains("sidebar_group"));
     page = get({{"limit", "5"}, {"expanded", "[\"loop:daily\"]"}});
     EXPECT_EQ(page["sessions"].size(), 18u);
     EXPECT_EQ(page["visible_roots"], 5);
@@ -226,6 +233,14 @@ TEST_F(SidebarSessionsHttp, NoWorkspaceIsIsolatedAndLiveOriginsArePreserved) {
     ASSERT_EQ(collapsed.status_code, 200);
     const auto group = json::parse(collapsed.text)["sessions"][0];
     EXPECT_EQ(group["attention_state"], "unread");
+    // 场景:最新一次执行正在运行(已在注册表里)且不属于任何工作区。期望:组头带的
+    // 完整行如实标 active 和 no_workspace,前端据此直接接实时连接,不必再走恢复。
+    const auto& latest = group["sidebar_latest_session"];
+    EXPECT_EQ(latest["id"], group["sidebar_latest_session_id"]);
+    EXPECT_TRUE(latest["id"] == first || latest["id"] == second);
+    EXPECT_TRUE(latest["active"].get<bool>());
+    EXPECT_TRUE(latest["no_workspace"].get<bool>());
+    EXPECT_FALSE(group["active"].get<bool>());
     for (const auto& member : group["sidebar_members"]) {
         if (member.value("id", std::string{}) == first) EXPECT_EQ(member["manual_unread"], true);
     }

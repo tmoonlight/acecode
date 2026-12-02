@@ -60,7 +60,7 @@ import { SharedSessionBadge } from './SharedSessionBadge.jsx';
 import { pushTrayMenu } from '../lib/desktopTrayMenu.js';
 import { desktopTaskbarBadge } from '../lib/desktopTaskbarBadge.js';
 import { usePreference } from '../lib/usePreference.js';
-import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarNodeKey, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, validSidebarTreeDrop } from '../lib/sidebarSessionTree.js';
+import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarNodeKey, sidebarParentContains, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from '../lib/sidebarSessionTree.js';
 import { reorderSidebarSelection, sidebarSelectionKey } from '../lib/sidebarSessionSelection.js';
 import { sessionBatchItems, sessionBatchOutcome, sessionBatchScopes } from '../lib/sidebarSessionBatch.js';
 import {
@@ -916,11 +916,13 @@ function SessionRow({
   const archiveMarkerIcon = sessionMarker === 'loop' ? 'alarm' : sessionMarker === 'worktree' ? 'worktree' : null;
   const hasTreeChildren = !pinned && Number(s.sidebar_child_count) > 0;
   const showTreeArrow = hasTreeChildren && attention !== 'in_progress' && attention !== 'unread';
+  // 父节点收起时点开 = 展开并打开最新的子会话,展开时只收起(规则在 sidebarTreeRowClick)。
+  // 展开被拒(拖动保存中)时这一下什么都不做,不会出现「会话开了、分组没展开」。
   const selectRow = (event) => {
     if (selection && !selection.click(event, s)) return;
-    if (isGroup) { onToggleTree?.(s); return; }
-    onSelect?.(s);
-    if (hasTreeChildren) onToggleTree?.(s);
+    const click = sidebarTreeRowClick(s, { expanded: treeExpanded, pinned });
+    if (click.toggle && onToggleTree?.(s) === false) return;
+    if (click.open) onSelect?.(click.open);
   };
   const remoteControlBound = Boolean(s.remote_control_bound ?? s.remoteControlBound);
   // 被 QQ / Telegram 会话绑定的会话显示同一个电脑图标;/rc 的专属行为(换绑动画等)仍只看
@@ -2121,11 +2123,17 @@ export function Sidebar({
     }
   }, []);
   const toggleSessionGroup = useCallback((session) => {
-    if (suppressSessionClickRef.current || treeSavingRef.current) return;
+    if (suppressSessionClickRef.current || treeSavingRef.current) return false;
     const scope = sessionPinScope(session);
     const key = `${scope}\u0000${sidebarNodeKey(session)}`;
     const previous = expandedSessionGroupsRef.current;
     const open = previous.has(key) ? previous.get(key) : session.sidebar_expanded === true;
+    // 用户收起了当前会话所在的分组:就当它已经定位过。否则刚点开分组(会打开最新子会话)
+    // 又马上收起时,子行还没画出来,下一次刷新仍带 reveal,服务端会把分组强制展开回去。
+    const target = treeNavigationRef.current;
+    if (open && sidebarParentContains(session, target?.sessionId)) {
+      revealedSessionTargetRef.current = sidebarRevealTargetKey(target);
+    }
     const next = new Map(previous).set(key, !open);
     expandedSessionGroupsRef.current = next;
     setExpandedSessionGroups(next);

@@ -56,6 +56,9 @@ const payload=(opts={})=>{
   attention_state:node.state||'read',manual_unread:!!node.manual_unread,busy:node.state==='in_progress',
   ...(node.worktree?{worktree:node.worktree}:{}),
   ...(node.group?{sidebar_group:true,sidebar_group_name:node.title,sidebar_latest_session_id:latest.id,
+   sidebar_latest_session:{id:latest.id,title:latest.title,workspace_hash:'w',cwd:'/fixture',active:true,
+    created_at:latest.created||'2026-10-13T09:00:00Z',updated_at:latest.created||'2026-10-13T09:00:00Z',
+    attention_state:latest.state||'read',...(latest.loopId?{loop_execution:{loop_id:latest.loopId}}:{})},
    sidebar_members:node.children.map(child=>({id:child.id,state:child.state||'read',busy:child.state==='in_progress',workspace_hash:'w',cwd:'/fixture'}))}:{}),
   sidebar_key:node.key,sidebar_parent_key:parent,sidebar_child_count:node.children.length,sidebar_rank:rank,sidebar_expanded:expanded.has(node.key),
   ...(node.loopId?{loop_execution:{loop_id:node.loopId}}:{})});}
@@ -113,8 +116,10 @@ for(const name of ['reconfigure','retainSession','releaseSession','subscribeWork
 connection.markSessionRead=payload=>{
  window.reads.push(payload);
  const found=locate('session:'+payload.sessionId);
- if(found){found.node.state='read';found.node.manual_unread=false;persist();}
- connection.dispatchEvent(new CustomEvent('message',{detail:{type:'mark_session_read_ack',payload:{session_id:payload.sessionId,state:'read',manual_unread:false,timestamp_ms:Date.now()}}}));
+ // Like the daemon, reading a running execution moves its cursor but keeps it in progress.
+ const state=found?.node.state==='in_progress'?'in_progress':'read';
+ if(found){found.node.state=state;found.node.manual_unread=false;persist();}
+ connection.dispatchEvent(new CustomEvent('message',{detail:{type:'mark_session_read_ack',payload:{session_id:payload.sessionId,state,manual_unread:false,timestamp_ms:Date.now()}}}));
  return true;
 };
 connection.markSessionUnread=payload=>{window.unreads.push(payload);return true;};
@@ -160,6 +165,7 @@ window.fetch=async(input,options={})=>{
   const opts={limit:Number(url.searchParams.get('limit'))||undefined,
     expanded:JSON.parse(url.searchParams.get('expanded')||'[]'),reveal:url.searchParams.get('reveal')||undefined};
   window.calls.push({hash,opts,url:url.pathname+url.search});
+  if(window.treeDelay)await new Promise(resolve=>setTimeout(resolve,window.treeDelay));
   body=hash?payload(opts):{sidebar_tree:true,sessions:[],total:0,has_more:false,visible_roots:0};
  }
  return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}});
@@ -244,8 +250,9 @@ try {
   await select('loop:daily');await row('old-7').waitFor();
   await row('run-new').waitFor();
   assert.equal(await row('loop:daily').locator('.ace-sidebar-session-title-button').textContent(),'每日简报');
-  assert.equal(await page.locator('[data-selected]').textContent(),'选择会话');
-  assert.equal(await page.evaluate(()=>window.reads.length),0,'opening a group must not mark any execution as read');
+  assert.equal(await page.locator('[data-selected]').textContent(),'run-new','opening a collapsed group opens its newest execution');
+  assert.deepEqual(await page.evaluate(()=>window.reads.map(item=>item.sessionId)),['run-new'],
+    'opening a group reads only the execution it opened');
   assert.equal(await row('loop:daily').getAttribute('data-desktop-session-id'),null);
   assert.ok(await page.evaluate(()=>window.calls.some(call=>call.opts.expanded?.includes('loop:daily'))),
     'expansion must reach the server through the production request URL');
@@ -257,6 +264,21 @@ try {
   assert.equal(await page.locator('[data-selected]').textContent(),'old-3');
   assert.equal(await row('run-new').count(),1);
   await select('loop:daily');await row('old-7').waitFor({state:'hidden'});
+  await assertParentIcons('loop:daily',false);
+  assert.equal(await page.locator('[data-selected]').textContent(),'old-3','collapsing a group never navigates');
+  await row('loop:daily').locator('.ace-sidebar-session-title-button').click({modifiers:['Control']});
+  await page.waitForTimeout(100);
+  assert.equal(await row('old-7').count(),0,'a modified click on a header does not toggle it');
+  assert.equal(await page.locator('[data-selected]').textContent(),'old-3','a modified click on a header does not navigate');
+  // Open, then collapse again before the tree request returns: the pending reveal of the
+  // opened execution must not force the group open again.
+  await page.evaluate(()=>{window.treeDelay=150;});
+  await row('loop:daily').locator('.ace-sidebar-session-title-button').click();
+  await row('loop:daily').locator('.ace-sidebar-session-title-button').click();
+  await page.waitForTimeout(800);
+  await page.evaluate(()=>{window.treeDelay=0;});
+  assert.equal(await page.locator('[data-selected]').textContent(),'run-new');
+  assert.equal(await row('old-7').count(),0,'a quick collapse after opening stays collapsed');
   await assertParentIcons('loop:daily',false);
   await page.evaluate(()=>window.fixture.attention('old-6','unread'));
   await row('loop:daily').locator('[title="未读"]').waitFor();
@@ -364,6 +386,9 @@ try {
     await select('loop:check');
     await page.evaluate(()=>window.fixture.attention('check','read'));
     await assertParentIcons('loop:check',false);
+    // Opening loop:check opened its newest execution; restore the history target the
+    // next theme's selected-row appearance checks rely on.
+    await page.evaluate(()=>window.fixture.select('old-7'));await row('old-7').waitFor();
   }
   await page.mouse.move(950,750);
   await row('run-next').locator('.ace-sidebar-session-title-button').focus();
