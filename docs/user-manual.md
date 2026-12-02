@@ -278,7 +278,7 @@ Desktop 文件树中也可以右键文件或文件夹并选择“添加到会话
 | `/connectors` | 打开能力中心并选中 Connectors 页签 |
 | `/tools` | 打开能力中心并选中 Tools 页签 |
 | `/websearch` | 查看搜索后端和探测到的网络地区 |
-| `/websearch use domestic` | 本会话使用 AnySearch 匿名搜索，结果不足时自动用 360 补齐 |
+| `/websearch use domestic` | 本会话使用国内混合搜索：同时查 AnySearch、百度、搜狗、360，必应国际版补位 |
 | `/websearch reset` | 恢复配置指定的搜索方式 |
 | `/hooks` | 打开能力中心并选中 Hooks 页签 |
 | `/init` | 让 LLM 分析当前仓库，自动生成或改进 `AGENTS.md`（详见下方小节） |
