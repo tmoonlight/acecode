@@ -12,7 +12,7 @@
 | 360 | `https://www.so.com/s?q=<词>` | `res-list`(`src/adapters/tool/web_search/so360_parser.cpp`) |
 | 必应国际版 | `https://cn.bing.com/search?q=<词>&ensearch=1` | `b_algo`,`bing.com/ck/a` 跳转链解出真实地址 |
 
-百度、搜狗的解析在 `src/adapters/tool/web_search/engine_parsers.cpp`,与 360 共用 `src/adapters/tool/web_search/html_scan.cpp` 的标签扫描。各家网页一律用普通浏览器的 UA:百度对不像浏览器的请求只回一段把地址改成 http 的脚本。
+百度、搜狗的解析在 `src/adapters/tool/web_search/engine_parsers.cpp`,与 360 共用 `src/adapters/tool/web_search/html_scan.cpp` 的标签扫描。百度、搜狗、必应用普通浏览器的 UA(百度对不像浏览器的请求只回一段把地址改成 http 的脚本);360 仍用 ACECode 自己的 UA,内网正在按它测 360 的拦截情况。
 
 不接的:
 
@@ -22,7 +22,7 @@
 ## 合并
 
 1. 五家同时发出,共用一个截止时间(`web_search.timeout_ms`)。
-2. 前四家合起来凑够条数后最多再等 1 秒,没回来的不再等(请求收到中止标志后结束)。内网里被防火墙丢包的那家要等到超时,不能拖住每次搜索。
+2. 前四家合起来凑够条数后最多再等 1 秒,没回来的不再等(请求收到中止标志后结束);只有加上必应才凑够时等 3 秒,给慢一点的主要来源留机会。内网里被防火墙丢包的那家要等到超时,不能拖住每次搜索。
 3. 按 AnySearch → 百度 → 搜狗 → 360 轮流各取一条,按地址去重;不够再从必应补。每条结果记来源(`Backend:`)。
 4. 只有全部来源都没结果才报错,错误里逐个列出每家的原因;有结果时各家的问题不进结果文本,只写日志。
 
@@ -42,7 +42,7 @@
 
 ## 代理登录
 
-代理带着用户保存的登录账号时(`proxy_options_with_sign_in(...).stored_credential`),先只发一个请求,回来后才并发其余几家;这一个请求被代理 407 拒绝时其余几家不再发。错误的密码同时发出五遍会被连续拒绝,可能锁住域账号。没有保存的账号时(Windows 用当前登录的域账号)直接并发。
+代理带着用户保存的登录账号时(`proxy_options_with_sign_in(...).stored_credential`),先只发一个请求,回来后才并发其余几家;这一个请求被代理 407 拒绝时其余几家不再发。它最多用一半时间,卡住(不是被拒)时其余几家用剩下的时间照常发。错误的密码同时发出五遍会被连续拒绝,可能锁住域账号。没有保存的账号时(Windows 用当前登录的域账号)直接并发。
 
 ## 测试
 
