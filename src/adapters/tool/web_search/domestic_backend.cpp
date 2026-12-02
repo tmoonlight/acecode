@@ -29,7 +29,9 @@ using Json = nlohmann::json;
 constexpr std::size_t kMaxBytes = 2 * 1024 * 1024;
 constexpr std::size_t kPerEngine = 10;
 // 凑够条数后再等多久:百度、搜狗一般 1 秒左右回来,卡住的那家不拖住整次搜索。
+// 只靠补位的必应凑够时多等一会儿,给主要来源留机会。
 constexpr auto kSettle = std::chrono::milliseconds(1000);
+constexpr auto kSettleOnFiller = std::chrono::milliseconds(3000);
 constexpr auto kPoll = std::chrono::milliseconds(50);
 // 百度对不像浏览器的请求只回一段把地址改成 http 的脚本;各家网页一律用普通浏览器的 UA。
 constexpr const char* kBrowserAgent =
@@ -45,11 +47,13 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
     session.SetTimeout(cpr::Timeout{timeout_ms});
     network::apply_proxy_options(session, proxy);
     cpr::Header headers{{"Accept-Language", "zh-CN,zh;q=0.9"}};
+    constexpr const char* kOwnAgent = "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)";
     if (json_body.empty()) {
-        headers["User-Agent"] = kBrowserAgent;
+        // 360 一直用自己的 UA:内网正在按它测 360 的拦截情况,不和这次一起改。
+        headers["User-Agent"] = url.rfind("https://www.so.com/", 0) == 0 ? kOwnAgent : kBrowserAgent;
         headers["Accept"] = "text/html,application/xhtml+xml";
     } else {
-        headers["User-Agent"] = "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)";
+        headers["User-Agent"] = kOwnAgent;
         headers["Content-Type"] = "application/json";
         headers["Accept"] = "application/json";
         session.SetBody(cpr::Body{json_body});
@@ -316,11 +320,11 @@ std::vector<SearchHit> merge_hits(const std::vector<Engine>& engines,
     return merged;
 }
 
-std::size_t primary_hits(const std::vector<Engine>& engines,
-                         const std::vector<EngineOutcome>& outcomes) {
+std::size_t unique_hits(const std::vector<Engine>& engines,
+                        const std::vector<EngineOutcome>& outcomes, bool with_filler) {
     std::unordered_set<std::string> seen;
     for (std::size_t i = 0; i < engines.size(); ++i) {
-        if (engines[i].filler) continue;
+        if (engines[i].filler && !with_filler) continue;
         for (const auto& hit : outcomes[i].hits) seen.insert(normalize_url_for_dedup(hit.url));
     }
     return seen.size();
@@ -407,8 +411,10 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
     }
     if (lead < engines.size()) {
         const auto failures = network::proxy_auth_failure_count();
+        // 最多用一半时间:它卡住(不是被代理拒绝)时,其余几家还有时间。
+        const int lead_budget = (std::max)(1, timeout_ms_ / 2);
         outcomes[lead] = read_engine(engines[lead], fetch_(engines[lead].url, engines[lead].body,
-                                                           timeout_ms_, abort));
+                                                           lead_budget, abort));
         if (cancelled()) return aborted;
         if (network::proxy_auth_failure_count() != failures) {
             LOG_INFO("[web_search] domestic: proxy rejected the saved sign-in; other sources not tried");
@@ -454,11 +460,16 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
             }
         }
         if (!waiting) break;
-        if (cancelled() || Clock::now() >= deadline) break;
-        if (!settle_at && primary_hits(engines, outcomes) >= static_cast<std::size_t>(limit)) {
-            settle_at = Clock::now() + kSettle;
+        const auto now = Clock::now();
+        if (cancelled() || now >= deadline) break;
+        const auto enough = static_cast<std::size_t>(limit);
+        for (const auto& [with_filler, wait] : {std::pair{false, kSettle}, std::pair{true, kSettleOnFiller}}) {
+            if (unique_hits(engines, outcomes, with_filler) >= enough &&
+                (!settle_at || now + wait < *settle_at)) {
+                settle_at = now + wait;
+            }
         }
-        if (settle_at && Clock::now() >= *settle_at) break;
+        if (settle_at && now >= *settle_at) break;
         waiting->wait_for(kPoll);
     }
     stop.store(true);

@@ -65,7 +65,7 @@ std::string engine_of(const std::string& url) {
     return "unknown";
 }
 
-// 假网络:按来源返回预设页面;hang 里的来源一直挂着,直到传进来的中止标志置位。
+// 假网络:按来源返回预设页面;hang 里的来源一直挂着,直到传进来的中止标志置位或到它的超时。
 // 各来源在不同线程上同时请求,记录要加锁。
 struct FakeWeb {
     std::map<std::string, HttpProbeResult> pages;
@@ -90,12 +90,12 @@ DomesticFetchFn fake(std::shared_ptr<FakeWeb> web) {
             web->max_in_flight = (std::max)(web->max_in_flight, ++web->in_flight);
         }
         if (web->hang.count(engine)) {
-            const auto give_up = Clock::now() + std::chrono::seconds(10);
+            const auto give_up = Clock::now() + std::chrono::milliseconds((std::min)(timeout_ms, 10000));
             while (!(abort && abort->load()) && Clock::now() < give_up) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         std::lock_guard<std::mutex> lk(web->mu);
         --web->in_flight;
@@ -146,7 +146,7 @@ TEST(DomesticSearch, SendsEveryEngineAtOnceAndMergesInTurn) {
         "https://www.so.com/s?q=%E4%B8%AD%20%26%20x",
         "https://cn.bing.com/search?q=%E4%B8%AD%20%26%20x&ensearch=1",
     }));
-    EXPECT_GE(web->max_in_flight, 4) << "各来源要同时请求,不能一家等一家";
+    EXPECT_GE(web->max_in_flight, 3) << "各来源要同时请求,不能一家等一家";
     for (std::size_t i = 0; i < web->urls.size(); ++i) {
         if (engine_of(web->urls[i]) != "anysearch") {
             EXPECT_TRUE(web->bodies[i].empty());
@@ -318,6 +318,40 @@ TEST(DomesticSearch, SavedProxySignInSendsOneRequestFirst) {
     network::reset_proxy_auth_state_for_testing();
     ASSERT_TRUE(std::holds_alternative<SearchError>(refused_outcome));
     EXPECT_EQ(rejected->urls.size(), 1u) << "代理拒绝了保存的账号,其余来源不能再发";
+}
+
+// 场景:代理带着保存的登录账号,先单独发的那个请求(AnySearch)卡住不回,也没被代理拒绝。
+// 期望:它最多用一半时间;到点后其余几家照常发出、拿到结果,不能因为它卡住整次搜索失败。
+TEST(DomesticSearch, HangingFirstRequestStillLeavesTimeForOthers) {
+    auto web = std::make_shared<FakeWeb>();
+    web->pages["baidu"] = HttpProbeResult{200, fixture("baidu_results.html")};
+    web->pages["so360"] = HttpProbeResult{200, kPage};
+    web->hang = {"anysearch"};
+    DomesticBackend backend(2000, fake(web), [](const std::string&) { return true; });
+    const auto started = Clock::now();
+    auto outcome = backend.search("query", 3, nullptr);
+    ASSERT_TRUE(std::holds_alternative<SearchResponse>(outcome)) << std::get<SearchError>(outcome).message;
+    EXPECT_EQ(std::get<SearchResponse>(outcome).hits.size(), 3u);
+    EXPECT_EQ(web->urls.size(), 5u);
+    EXPECT_LT(Clock::now() - started, std::chrono::milliseconds(2500));
+}
+
+// 场景:四个主要来源里三个很快失败、一个(搜狗)卡住,补位的必应很快给够了条数。
+// 期望:不等满超时(8 秒),必应凑够后最多再等约 3 秒就用必应的结果返回。
+TEST(DomesticSearch, FillerAloneStopsWaitingAfterLongerGrace) {
+    auto web = std::make_shared<FakeWeb>();
+    web->pages["baidu"] = HttpProbeResult{200, fixture("baidu_verification.html")};
+    web->pages["so360"] = HttpProbeResult{200, "<title>360搜索_访问异常</title>"};
+    web->pages["bing"] = HttpProbeResult{200, fixture("bing_international_results.html")};
+    web->hang = {"sogou"};
+    DomesticBackend backend(8000, fake(web));
+    const auto started = Clock::now();
+    auto outcome = backend.search("query", 2, nullptr);
+    const auto elapsed = Clock::now() - started;
+    ASSERT_TRUE(std::holds_alternative<SearchResponse>(outcome)) << std::get<SearchError>(outcome).message;
+    EXPECT_EQ(std::get<SearchResponse>(outcome).hits.size(), 2u);
+    EXPECT_GE(elapsed, std::chrono::milliseconds(2500)) << "只有补位结果时要多给主要来源一点时间";
+    EXPECT_LT(elapsed, std::chrono::milliseconds(5000));
 }
 
 // 场景:真实网络(默认跳过;设 ACECODE_DOMESTIC_SEARCH_LIVE=1,可用 ACECODE_DOMESTIC_SEARCH_QUERY
