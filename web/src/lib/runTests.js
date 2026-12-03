@@ -415,6 +415,7 @@ import './pathPicker.test.js';
 import './pathPickerHost.test.js';
 import './connectors.test.js';
 import './plugins.test.js';
+import './pluginsPage.test.js';
 import './pluginEffects.test.js';
 import './settingsNavigation.test.js';
 import './sessionSharing.test.js';

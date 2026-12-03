@@ -1,6 +1,7 @@
 export const SIDEBAR_NAV_ITEMS = Object.freeze([
   Object.freeze({ id: 'new-task', label: '新建任务', icon: 'newSession', callback: 'onNewTask' }),
   Object.freeze({ id: 'new-loop', label: '定时任务', icon: 'alarm', callback: 'onNewLoop' }),
+  Object.freeze({ id: 'plugins', label: '插件', icon: 'plug', callback: 'onOpenPlugins' }),
   Object.freeze({ id: 'extensions', label: '扩展', icon: 'extension', action: 'extensions' }),
 ]);
 

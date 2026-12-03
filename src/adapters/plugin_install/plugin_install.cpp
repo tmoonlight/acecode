@@ -356,7 +356,9 @@ bool uninstall_plugin(const std::string& data_dir,
         if (error) *error = "plugin is not installed: " + name;
         return false;
     }
-    if (!erase_installed_plugin(data_dir, name, existing->source_type == "bundled", error)) {
+    // 预装插件从官方目录更新后来源变成 official;卸载时同样记下,否则下次启动的预装同步会把它装回来。
+    const bool dismiss = existing->source_type == "bundled" || existing->source_type == "official";
+    if (!erase_installed_plugin(data_dir, name, dismiss, error)) {
         return false;
     }
     remove_tree_quietly(path_from_utf8(plugin_cache_root(data_dir)) / path_from_utf8(name));

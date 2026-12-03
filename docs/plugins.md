@@ -126,11 +126,15 @@ fireworks/
 
 ## 管理
 
+插件有两个入口，布局照 Claude 桌面版：侧栏「插件」打开主页面，上面是「你的插件」的前几行（「显示全部」看完整列表），下面是可以一键安装的官方插件；右上角「添加」菜单可以上传本地文件夹或 .zip、用对话创建（新任务里预填一句，模型按 plugin-creator 技能走）、从 Claude Code 导入。设置 > 集成 > 插件 只列已安装的插件，按「需要处理 / 本工作区 / 已启用 / 未启用」分组，工作区分层也在这里设。点任意一项打开详情：概览、内容、设置三个页签。插件统一用插头图标。
+
+官方插件来自主题工坊站点的 `/api/plugins`（工坊地址由更新源推出，端口加 10000）。安装时 daemon 只接受目录里出现过的条目 key（插件包 SHA-256），自己拼下载地址、核对哈希后安装，来源记为 `official`；带钩子或 MCP 服务器的插件安装前先确认。目录拿不到时主页面显示「无法连接官方插件目录」，已安装的插件照常显示。预装插件从官方目录更新后来源变成 `official`，卸载时同样记为不再自动装回。
+
 | 操作 | 命令行 | 设置页 | TUI |
 |---|---|---|---|
 | 列表 / 详情 | `acecode plugin list` / `show <名字>` | 集成 > 插件 | `/plugins`、`/plugins show <名字>` |
-| 检查（不安装） | `acecode plugin validate <文件夹或 zip>` | 添加插件 > 检查 | |
-| 安装 / 更新 | `acecode plugin add <文件夹或 zip> [--sha256 <值>] [--trust-hooks]` | 添加插件 | |
+| 检查（不安装） | `acecode plugin validate <文件夹或 zip>` | 上传插件 > 检查 | |
+| 安装 / 更新 | `acecode plugin add <文件夹或 zip> [--sha256 <值>] [--trust-hooks]` | 插件页 > 添加 > 上传插件（可浏览文件夹或 .zip） | |
 | 启用 / 停用 | `acecode plugin enable\|disable <名字> [--scope project\|local]` | 卡片开关（配置范围选工作区时写本机层） | `/plugins enable\|disable <名字> [project\|local]` |
 | 撤销工作区设置 | `acecode plugin reset <名字> --scope project\|local` | 插件详情 > 启用 > 跟随上一级 | `/plugins reset <名字> project\|local` |
 | 改选项 | `acecode plugin set <名字> key=value` | 插件详情 | |
@@ -144,7 +148,7 @@ fireworks/
 
 改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP。
 
-插件市场在主题工坊网站的「插件市场」页签（设置页右上角「插件市场」直达），下载的 zip 用「添加插件」或 `acecode plugin add <zip> --sha256 <值>` 安装。
+主题工坊网站的「插件市场」页签与插件页的「官方插件」是同一份目录；网站下载的 zip 也可以用「上传插件」或 `acecode plugin add <zip> --sha256 <值>` 安装。
 
 ## 工作区级启用
 

@@ -33,6 +33,7 @@ test('sidebar fixed navigation keeps the confirmed order and callbacks', () => {
   assert.deepEqual(SIDEBAR_NAV_ITEMS, [
     { id: 'new-task', label: '新建任务', icon: 'newSession', callback: 'onNewTask' },
     { id: 'new-loop', label: '定时任务', icon: 'alarm', callback: 'onNewLoop' },
+    { id: 'plugins', label: '插件', icon: 'plug', callback: 'onOpenPlugins' },
     { id: 'extensions', label: '扩展', icon: 'extension', action: 'extensions' },
   ]);
 });

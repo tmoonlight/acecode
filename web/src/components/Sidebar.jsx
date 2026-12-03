@@ -300,6 +300,7 @@ function sidebarNavigationIdentity(ref = {}) {
   const workspaceHash = String(ref?.workspaceHash || ref?.workspace_hash || ref?.hash || '').trim();
   if (ref?.loop) return `loop\u0000${workspaceHash}`;
   if (ref?.expertComponents) return `experts\u0000${workspaceHash}`;
+  if (ref?.plugins) return `plugins\u0000${workspaceHash}`;
   return [
     'home',
     isNoWorkspaceSession(ref) ? 'no-workspace' : 'workspace',
@@ -1914,6 +1915,7 @@ export function Sidebar({
   onOpenSettingsSection,
   office,
   onOpenExpertComponents,
+  onOpenPlugins,
   onOpenFeedback,
   onOpenSearch,
   onAbout,
@@ -4255,6 +4257,10 @@ export function Sidebar({
     onNewLoop: () => {
       cancelSessionSelection();
       onNewLoop?.();
+    },
+    onOpenPlugins: () => {
+      cancelSessionSelection();
+      onOpenPlugins?.();
     },
   };
   const appVersionLabel = typeof appVersion === 'string' && appVersion.trim()

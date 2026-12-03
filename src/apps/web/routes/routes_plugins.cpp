@@ -5,6 +5,7 @@
 #include "hooks/hook_manager.hpp"
 #include "hooks/hook_registry.hpp"
 #include "plugin_install/claude_import.hpp"
+#include "plugin_install/official_plugins.hpp"
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_report.hpp"
@@ -102,6 +103,8 @@ void WebServer::Impl::register_plugins() {
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/claude/import").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
 
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::GET)
     ([this, workspace_cwd](const crow::request& req) {
@@ -250,6 +253,36 @@ void WebServer::Impl::register_plugins() {
             refresh_runtime();
         }
         return with_cors(req, plugins_reply(200, {{"results", std::move(results)}}));
+    });
+
+    // 官方插件目录(主题工坊上架的插件)。拿不到目录时仍回 200,plugins 为空并带 error,
+    // 页面照常显示已安装的插件。?refresh=1 跳过缓存。
+    const auto official = std::make_shared<plugins::OfficialPluginCatalog>();
+    const auto update_base = [this]() {
+        std::shared_lock<std::shared_mutex> lock(app_config_mu);
+        return deps.app_config ? deps.app_config->upgrade.base_url : UpgradeConfig{}.base_url;
+    };
+    CROW_ROUTE(app, "/api/plugins/catalog").methods(crow::HTTPMethod::GET)
+    ([this, official, update_base](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const char* refresh = req.url_params.get("refresh");
+        const auto catalog = official->list(data_dir(), update_base(), refresh && std::string(refresh) == "1");
+        if (!catalog.ok) LOG_WARN("[plugins] official catalog unavailable: " + catalog.error);
+        json body = {{"plugins", catalog.plugins}};
+        if (!catalog.ok) body["error"] = {{"code", "PLUGIN_CATALOG_UNAVAILABLE"}, {"message", ensure_utf8(catalog.error)}};
+        return with_cors(req, plugins_reply(200, body));
+    });
+
+    // 下载不占 plugins_mu,只有落盘安装那一步加锁。
+    CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::POST)
+    ([this, official, update_base, refresh_runtime](const crow::request& req, const std::string& key) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto outcome = official->install(data_dir(), update_base(), key, &plugins_mu);
+        if (!outcome.ok) {
+            return with_cors(req, plugins_error(422, "PLUGIN_INSTALL_FAILED", outcome.error));
+        }
+        refresh_runtime();
+        return with_cors(req, plugins_reply(200, {{"plugin", outcome.report}, {"updated", outcome.updated}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::GET)

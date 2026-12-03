@@ -23,7 +23,7 @@ struct InstalledPlugin {
     std::string install_path;   // UTF-8 绝对路径
     bool enabled = true;
     nlohmann::json options = nlohmann::json::object();
-    std::string source_type;    // local | zip | claude | bundled
+    std::string source_type;    // local | zip | claude | bundled | official(主题工坊官方目录)
     std::string source_ref;     // 来源路径或 Claude 的 name@marketplace
     std::string installed_at;
     std::string updated_at;

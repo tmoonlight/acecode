@@ -185,6 +185,7 @@ export function SettingsPage({
   onDesktopNotificationsChanged,
   onCheckUpdates,
   onReplayGuidedTour,
+  onOpenPluginsPage = null,
   initialNavKey = 'general',
   navigationRequest = 0,
   // 全局搜索面板带来的搜索种子 {query, resultId, section, label, nonce};
@@ -547,7 +548,7 @@ export function SettingsPage({
             setSkillPathsFocusRequest((value) => value + 1);
           }} />}
           {activeNavKey === 'mcp' && <SectionMCP />}
-          {activeNavKey === 'connectors' && <SectionConnectors />}
+          {activeNavKey === 'connectors' && <SectionConnectors onBrowsePlugins={onOpenPluginsPage} />}
           {activeNavKey === 'channels' && <ChannelsSettings />}
           {activeNavKey === 'models' && (
             <SectionModel onModelProfileUpdated={onModelProfileUpdated} />
@@ -2629,8 +2630,8 @@ function SectionMCP() {
   );
 }
 
-function SectionConnectors() {
-  return <PluginsSettings />;
+function SectionConnectors({ onBrowsePlugins }) {
+  return <PluginsSettings onBrowsePlugins={onBrowsePlugins} />;
 }
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────

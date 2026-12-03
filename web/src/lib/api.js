@@ -882,6 +882,10 @@ export function createApi(base = null) {
     inspectPlugin: (path)            => request('POST', '/api/plugins/inspect', { path }, base, { timeoutMs: 120000 }),
     installPlugin: (path, options = {}) =>
       request('POST', '/api/plugins/install', { path, ...options }, base, { timeoutMs: 300000 }),
+    getPluginCatalog: (refresh = false) =>
+      request('GET', `/api/plugins/catalog${refresh ? '?refresh=1' : ''}`, undefined, base, { timeoutMs: 30000 }),
+    installCatalogPlugin: (key) =>
+      request('POST', `/api/plugins/catalog/${encodeURIComponent(key)}/install`, {}, base, { timeoutMs: 300000 }),
     listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
     importClaudePlugins: (ids, options = {}) =>
       request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),

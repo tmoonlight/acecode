@@ -14,7 +14,7 @@ import {
 
 export function lastSessionRecordFromRef(ref) {
   if (!ref || typeof ref !== 'object') return null;
-  if (ref.home || ref.loop || ref.expertComponents) return null;
+  if (ref.home || ref.loop || ref.expertComponents || ref.plugins) return null;
   const sessionId = sessionJumpId(ref);
   if (!sessionId) return null;
   const record = { session_id: sessionId };

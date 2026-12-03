@@ -76,7 +76,7 @@ export function createSessionWorkbench({ storage, newId = () => globalThis.crypt
       if (sid) return `session:${sid}`;
       const homeKey = JSON.stringify([
         ref?.workspaceHash || ref?.workspace_hash || ref?.hash || '',
-        ref?.composerDraftScope || (ref?.loop ? 'loops' : ref?.expertComponents ? 'experts' : 'home'),
+        ref?.composerDraftScope || (ref?.loop ? 'loops' : ref?.expertComponents ? 'experts' : ref?.plugins ? 'plugins' : 'home'),
       ]);
       if (!drafts.has(homeKey)) {
         drafts.set(homeKey, `draft:${newId()}`);

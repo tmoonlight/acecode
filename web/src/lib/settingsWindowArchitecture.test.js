@@ -111,7 +111,7 @@ run('upgrade URL and personalization editors save on blur without save buttons',
 
 run('MCP editor saves on blur and flushes before runtime actions', () => {
   const settings = source('components/SettingsPage.jsx');
-  const mcp = between(settings, 'function SectionMCP()', 'function SectionConnectors()');
+  const mcp = between(settings, 'function SectionMCP()', 'function SectionConnectors(');
 
   assert.match(mcp, /onBlur=\{\(\) => \{ void save\(\); \}\}/);
   assert.match(mcp, /await api\.putMcp\(parsed, workspace\);/);

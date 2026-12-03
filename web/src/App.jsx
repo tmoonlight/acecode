@@ -142,6 +142,7 @@ import InteractiveHomeLogo from './components/InteractiveHomeLogo.jsx';
 import { LoopPage } from './components/LoopPage.jsx';
 import { scheduledTaskCreationRef } from './lib/scheduledTaskCreation.js';
 import { ExpertComponentsPage } from './components/ExpertComponentsPage.jsx';
+import { PluginsPage } from './components/PluginsPage.jsx';
 import {
   CONSOLE_DOCK_DEFAULT_HEIGHT,
   clampDockHeight,
@@ -1691,7 +1692,7 @@ export function App() {
   const openHomeForWorkspace = useStableCallback((workspace = null, { composerFeedback = false } = {}) => {
     const current = activeRefRef.current || {};
     if (composerFeedback && view === 'single' && !sessionJumpId(current)
-        && !current?.loop && !current?.expertComponents) {
+        && !current?.loop && !current?.expertComponents && !current?.plugins) {
       setHomeComposerAttentionRequest((request) => request + 1);
     }
     const target = workspace == null ? noHomeWorkspaceOption() : workspace;
@@ -1729,6 +1730,20 @@ export function App() {
     const next = aiThemeCreationRef(activeRefRef.current || {}, health);
     setShowSettings(false);
     navigateToRef(next);
+  });
+
+  const openPluginsPage = useStableCallback(() => {
+    const current = activeRefRef.current || {};
+    const base = homeRefFromWorkspace(current, current, health);
+    navigateToRef({ ...base, home: false, plugins: true });
+  });
+
+  // 插件页「添加 > 用对话创建」:新任务输入框预填一句,模型会按 plugin-creator 技能走。
+  const startPluginCreation = useStableCallback(() => {
+    const current = activeRefRef.current || {};
+    const base = homeRefFromWorkspace(current, current, health);
+    void refreshWorkspaceGitInfo(createApi(base), base).catch(() => {});
+    navigateToRef({ ...base, initialDraftText: '帮我创建一个新插件' });
   });
 
   const startScheduledTaskCreation = useStableCallback(() => {
@@ -2254,7 +2269,7 @@ export function App() {
   };
   const autoFocusChatOnDesktopWindowFocus = shouldAutoFocusDesktopComposer({
     desktopMode: desktopModeRef.current,
-    chatVisible: view === 'single' && !activeRef?.loop && !activeRef?.expertComponents,
+    chatVisible: view === 'single' && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins,
     blockingSurfaceOpen: showSettings || showFeedback || searchOpen || updateDialogOpen
       || desktopCloseDialogOpen || configRecoveryBlocking
       || !!visibleQuestionReq || guidedTourPreparing || guidedTourRun,
@@ -2279,7 +2294,7 @@ export function App() {
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',
       ].join(' ')}
-      data-home-wallpaper={view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents && !showSettings && !showFeedback ? 'true' : undefined}
+      data-home-wallpaper={view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !showSettings && !showFeedback ? 'true' : undefined}
       style={{ '--ace-home-sidebar-width': sidebarCollapsed ? '0px' : `${singleLayout.sidebar || 0}px` }}
     >
       <SharingHost />
@@ -2340,6 +2355,7 @@ export function App() {
           office={office}
           onOpenFeedback={() => setShowFeedback(true)}
           onOpenExpertComponents={openExpertComponents}
+          onOpenPlugins={openPluginsPage}
           onOpenSearch={() => setSearchOpen(true)}
           onAbout={showAboutAceCode}
           onCheckUpdates={checkForUpdates}
@@ -2446,6 +2462,8 @@ export function App() {
               >
                 {activeRef?.loop ? (
                   <LoopPage onOpenSession={openLoopRun} onSmartAdd={startScheduledTaskCreation} />
+                ) : activeRef?.plugins ? (
+                  <PluginsPage onCreateWithChat={startPluginCreation} />
                 ) : activeRef?.expertComponents ? (
                   <ExpertComponentsPage
                     workspaceHash={activeRef?.workspaceHash || ''}
@@ -2485,6 +2503,10 @@ export function App() {
             onCheckUpdates={() => {
               setShowSettings(false);
               void checkForUpdates();
+            }}
+            onOpenPluginsPage={() => {
+              setShowSettings(false);
+              openPluginsPage();
             }}
             initialNavKey={settingsNavKey}
             navigationRequest={settingsNavRequest}
