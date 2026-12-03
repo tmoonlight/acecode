@@ -299,6 +299,9 @@ void reset_system_pac_state() {
     pac_session_slot().reset();
 }
 
+// Windows 不监听系统代理变化:改了系统设置要 /proxy refresh 或重启。
+bool consume_system_proxy_change() { return false; }
+
 } // namespace acecode::network
 
 #endif // _WIN32

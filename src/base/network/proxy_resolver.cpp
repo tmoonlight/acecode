@@ -1,11 +1,12 @@
 // 系统代理解析器 —— 平台无关核心。平台特定的 auto_detect 实现在
-// proxy_resolver_posix.cpp 或 proxy_resolver_win.cpp。
+// proxy_resolver_posix.cpp(Linux)、proxy_resolver_mac.cpp 或 proxy_resolver_win.cpp。
 //
 // 设计要点见 openspec/changes/respect-system-proxy/design.md。
 
 #include "proxy_resolver.hpp"
 
 #include "tcp_probe.hpp"
+#include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -111,6 +112,42 @@ SystemPacFn& system_pac_fn_override() {
     return fn;
 }
 
+SystemProxyChangeFn& system_proxy_change_override() {
+    static SystemProxyChangeFn fn;
+    return fn;
+}
+
+bool system_proxy_changed() {
+    SystemProxyChangeFn override_fn;
+    {
+        std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+        override_fn = system_proxy_change_override();
+    }
+    return override_fn ? override_fn() : consume_system_proxy_change();
+}
+
+// 只含 `*` 的通配匹配(`*` 匹配任意长度,含空)。两侧都已转小写。
+bool wildcard_match(const std::string& pattern, const std::string& text) {
+    std::size_t p = 0, t = 0;
+    std::size_t star = std::string::npos, resume = 0;
+    while (t < text.size()) {
+        if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            resume = t;
+        } else if (p < pattern.size() && pattern[p] == text[t]) {
+            ++p;
+            ++t;
+        } else if (star != std::string::npos) {
+            p = star + 1;
+            t = ++resume;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+
 std::string pac_failure_key(const ResolvedProxy& system) {
     return std::string(system.pac_auto_detect ? "auto|" : "-|") + system.pac_url;
 }
@@ -133,6 +170,29 @@ void set_system_pac_for_testing(SystemPacFn fn) {
 void set_auto_detect_for_testing(AutoDetectFn fn) {
     std::lock_guard<std::mutex> lk(system_pac_fn_mu());
     auto_detect_override() = std::move(fn);
+}
+
+void set_system_proxy_change_for_testing(SystemProxyChangeFn fn) {
+    std::lock_guard<std::mutex> lk(system_pac_fn_mu());
+    system_proxy_change_override() = std::move(fn);
+}
+
+std::optional<ResolvedProxy> proxy_from_environment(const std::string& target_scheme) {
+    // HTTPS 目标优先走 HTTPS_PROXY,然后 ALL_PROXY,再退到 HTTP_PROXY;
+    // 其它目标走 HTTP_PROXY → ALL_PROXY → HTTPS_PROXY(libcurl 风格)。
+    const bool secure = to_lower(target_scheme) == "https";
+    const std::vector<const char*> ordered =
+        secure ? std::vector<const char*>{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
+                                          "HTTP_PROXY", "http_proxy"}
+               : std::vector<const char*>{"HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+                                          "HTTPS_PROXY", "https_proxy"};
+    for (const char* name : ordered) {
+        const std::string value = getenv_utf8(name);
+        if (value.empty()) continue;
+        std::string norm = normalize_proxy_url(value);
+        if (!norm.empty()) return ResolvedProxy{std::move(norm), std::string("env:") + name};
+    }
+    return std::nullopt;
 }
 
 SystemPacFn current_system_pac() {
@@ -209,6 +269,16 @@ bool host_matches_no_proxy(const std::string& host,
         if (raw.rfind("*.", 0) == 0 && h.size() > raw.size() - 1 &&
             h.compare(h.size() - raw.size() + 1, raw.size() - 1, raw.substr(1)) == 0) return true;
         if (raw == h) return true;
+        // 网段(`10.0.0.0/8`、`169.254/16`):只对 IP 字面量生效,不参与下面的后缀规则。
+        if (raw.find('/') != std::string::npos) {
+            if (host_matches_cidr(h, raw)) return true;
+            continue;
+        }
+        // 其它位置带 `*`(`192.168.*`、`*corp.com`):按通配匹配整个主机名。
+        if (raw.find('*') != std::string::npos) {
+            if (wildcard_match(raw, h)) return true;
+            continue;
+        }
         // `.foo.com` → 后缀匹配 `bar.foo.com`,但不匹配 `foo.com`
         if (!raw.empty() && raw.front() == '.') {
             if (h.size() > raw.size() && h.compare(h.size() - raw.size(), raw.size(), raw) == 0) {
@@ -290,6 +360,17 @@ void ProxyResolver::clear_fallback_unlocked() {
     fallback_original_url_.clear();
     fallback_original_source_.clear();
     fallback_reason_.clear();
+}
+
+void ProxyResolver::adopt_system_proxy_change_unlocked() {
+    if (cfg_.proxy_mode != "auto" || session_override_ != SessionOverride::None) return;
+    if (!system_proxy_changed()) return;
+    // 还没探测过:接下来的探测本来就会读到新设置。
+    if (!auto_cache_valid_) return;
+    auto_cache_valid_ = false;
+    clear_fallback_unlocked();
+    clear_pac_state_unlocked();
+    LOG_INFO("[proxy] system proxy settings changed; detecting again");
 }
 
 bool ProxyResolver::probe_resolved_and_maybe_fallback_unlocked(const ResolvedProxy& resolved) {
@@ -387,6 +468,9 @@ ResolvedProxy ProxyResolver::effective_unlocked(const std::string& target_url,
                                                 bool* needs_pac) const {
     const auto target_host = host_of(target_url);
     if (is_direct_local_host(target_host)) return {"", "local-direct"};
+    // 系统代理设置变了要先处理:它会清掉下面第 2 步的回退状态。与探测缓存一样,
+    // 逻辑上是 const,物理上改的是 mutex 保护的缓存。
+    const_cast<ProxyResolver*>(this)->adopt_system_proxy_change_unlocked();
     // 1. session override 最优先(/proxy off / /proxy set)
     if (session_override_ == SessionOverride::ForceOff) {
         return {"", "session-override:off"};
