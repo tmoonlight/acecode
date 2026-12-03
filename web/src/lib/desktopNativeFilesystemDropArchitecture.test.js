@@ -24,7 +24,10 @@ assert.match(webHost, /ICoreWebView2WebMessageReceivedEventArgs2/);
 assert.match(webHost, /get_AdditionalObjects/);
 assert.match(webHost, /ICoreWebView2File/);
 assert.match(webHost, /g_file_drop_handler\(std::move\(paths\), WebHost::FileDropContext\{\}\)/);
-assert.match(desktopCmake, /set\(_acecode_webview2_sdk_version "1\.0\.4078\.44"\)/);
+// The pin lives in ACECODE_WEBVIEW2_SDK_VERSION so the Windows devkit can compare
+// its bundled SDK with the source tree; the desktop build must still consume it.
+assert.match(desktopCmake, /set\(ACECODE_WEBVIEW2_SDK_VERSION 1\.0\.4078\.44\)/);
+assert.match(desktopCmake, /set\(_acecode_webview2_sdk_version "\$\{ACECODE_WEBVIEW2_SDK_VERSION\}"\)/);
 assert.match(
   desktopCmake,
   /set\(WEBVIEW_MSWEBVIEW2_VERSION "\$\{_acecode_webview2_sdk_version\}"/,

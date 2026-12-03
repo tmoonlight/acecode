@@ -1,4 +1,4 @@
-export const LIGHTBOX_MIN_SCALE = 1;
+export const LIGHTBOX_MIN_SCALE = 0.5;
 export const LIGHTBOX_MAX_SCALE = 8;
 
 function finiteNumber(value, fallback = 0) {

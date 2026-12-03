@@ -23,7 +23,8 @@ function run(name, fn) {
 
 run('lightbox scale is finite and bounded', () => {
   assert.equal(clampLightboxScale(Number.NaN), LIGHTBOX_MIN_SCALE);
-  assert.equal(clampLightboxScale(0.25), LIGHTBOX_MIN_SCALE);
+  assert.equal(clampLightboxScale(0.25), 0.5);
+  assert.equal(clampLightboxScale(0.8), 0.8);
   assert.equal(clampLightboxScale(3.5), 3.5);
   assert.equal(clampLightboxScale(20), LIGHTBOX_MAX_SCALE);
 });
