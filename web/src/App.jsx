@@ -1533,6 +1533,25 @@ export function App() {
     setUiPrefs(revealRightPanelDetails);
   });
 
+  // 顶栏按钮与快捷键用的开合:右侧收着、当前视图又一个页签都没有时,打开的是「新标签页」
+  // (ChatView 登记的回调接手并返回 true,只露出详情);其余情况照旧开合。ChatView 内部
+  // 拿 toggleSidePanel 当「展开」用的那些调用点不走这里,否则会多出一个空白页签。
+  const rightPanelEmptyOpenerRef = useRef(null);
+  const registerRightPanelEmptyOpener = useCallback((opener) => {
+    rightPanelEmptyOpenerRef.current = opener;
+    return () => {
+      if (rightPanelEmptyOpenerRef.current === opener) rightPanelEmptyOpenerRef.current = null;
+    };
+  }, []);
+  const toggleRightPanelFromChrome = useStableCallback(() => {
+    const popupMode = !responsiveSidebars.canDockRight || responsiveSidebars.popup === 'right';
+    const closed = popupMode
+      ? responsiveSidebars.popup !== 'right'
+      : rightPanelHidden(uiPrefs, previewPanelVisible);
+    if (closed && rightPanelEmptyOpenerRef.current?.()) return undefined;
+    return toggleSidePanel();
+  });
+
   const toggleSidePanelList = useStableCallback(() => {
     setUiPrefs((prev) => ({
       ...prev,
@@ -1981,7 +2000,7 @@ export function App() {
       requestAnimationFrame(() => document.querySelector('[data-shortcut-search]')?.focus());
     },
     toggleSidebar: toggleProjectSidebar,
-    toggleRightPanel: () => { void toggleSidePanel(); },
+    toggleRightPanel: () => { void toggleRightPanelFromChrome(); },
     previewPresentation: togglePreviewPresentation,
     forward: () => { if (navHistoryRef.current.forward.length) void goForwardActiveRef(); },
     back: () => { if (navHistoryRef.current.back.length) void goBackActiveRef(); },
@@ -2265,7 +2284,7 @@ export function App() {
         consoleAvailable={consoleAvailable}
         consoleOpen={consoleDock.open}
         rightPanelCollapsed={!rightSidebarPopup && (responsiveSidebars.rightAutoCollapsed || rightPanelHidden(uiPrefs, previewPanelVisible))}
-        onToggleRightPanel={toggleSidePanel}
+        onToggleRightPanel={toggleRightPanelFromChrome}
         sidebarCollapsed={sidebarCollapsed && !sidebarPopup}
         sidebarWidth={sidebarPopup ? 0 : singleLayout.sidebar}
         onToggleSidebar={toggleProjectSidebar}
@@ -2393,6 +2412,7 @@ export function App() {
                 sidePanelCollapsed={rightSidebarPopup ? false : sidePanelCollapsed}
                 sidePanelListCollapsed={rightSidebarPopup && rightPanelHidden(uiPrefs, previewPanelVisible) ? false : sidePanelListCollapsed}
                 onToggleSidePanel={toggleSidePanel}
+                onRegisterRightPanelEmptyOpener={registerRightPanelEmptyOpener}
                 onRevealPreviewPanel={revealPreviewPanel}
                 onToggleSidePanelList={toggleSidePanelList}
                 onRevealSidePanelList={revealSidePanelList}

@@ -5363,15 +5363,17 @@ a.ace-thread-link:focus-visible {
   .ace-preview-details-tab-scrollbar,
   .ace-preview-details-tab-scrollbar-thumb { transition: none; }
 }
+/* 页签多了先压窄、压到下限才横向滚动(做法照 Codex 桌面版的页签栏):
+   没露出来的关闭按钮不占位,标题截断处渐隐。下限是图标加两三个字;当前页签和
+   有未保存修改的页签一直露着关闭按钮(圆点),下限留宽一些,标题不至于被挤没。 */
 .ace-preview-details-tab {
   flex: 0 1 180px;
-  min-width: 104px;
+  min-width: 72px;
   max-width: 240px;
   height: 32px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   padding: 0 5px 0 8px;
   border: 0;
   border-right: 1px solid rgba(var(--ace-border-rgb), 0.70);
@@ -5380,6 +5382,10 @@ a.ace-thread-link:focus-visible {
   color: var(--ace-fg-2);
   cursor: pointer;
   user-select: none;
+}
+.ace-preview-details-tab.is-active,
+.ace-preview-details-tab[data-preview-tab-dirty="true"] {
+  min-width: 90px;
 }
 .ace-preview-tab-reordering .ace-preview-details-tab {
   cursor: grabbing;
@@ -5394,7 +5400,6 @@ a.ace-thread-link:focus-visible {
   height: 32px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   min-width: 104px;
   max-width: 240px;
   padding: 0 8px;
@@ -5426,6 +5431,7 @@ a.ace-thread-link:focus-visible {
 }
 .ace-preview-details-tab-icon {
   flex: 0 0 auto;
+  margin-right: 5px;
 }
 .ace-preview-details-tab-favicon {
   width: 16px;
@@ -5442,14 +5448,19 @@ a.ace-thread-link:focus-visible {
   border-bottom-color: var(--ace-accent);
   color: var(--ace-fg);
 }
+/* 标题截断处渐隐,不用省略号。右边多出的内边距就是渐隐区:没被截断的标题落不到
+   里面,不会被弄淡;被截断的文字从这一段里淡出去。 */
 .ace-preview-details-tab-label {
   flex: 1 1 auto;
   min-width: 0;
+  padding-right: 10px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
   text-align: left;
   font-size: 12px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
 }
 .ace-preview-details-tab-close,
 .ace-preview-details-action {
@@ -5463,15 +5474,23 @@ a.ace-thread-link:focus-visible {
   cursor: pointer;
   flex: 0 0 auto;
 }
+/* 没露出来的关闭按钮不占位:页签被压窄时它先把宽度让给标题(收缩系数远大于标题),
+   露出来时(悬停 / 当前页签 / 未保存)才固定占 24px。左边的负外边距抵掉标题的渐隐区,
+   页签不压窄时的宽度与原来一样。 */
 .ace-preview-details-tab-close {
   width: 24px;
   height: 24px;
+  flex: 0 1000 24px;
+  min-width: 0;
+  margin-left: -5px;
+  overflow: hidden;
   color: #444444;
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 .ace-preview-details-tab-close.is-dirty {
+  flex-shrink: 0;
   opacity: 1;
   pointer-events: auto;
 }
@@ -5488,8 +5507,10 @@ a.ace-thread-link:focus-visible {
   opacity: 0;
   transition: opacity 100ms ease;
 }
+.ace-preview-details-tab.is-active .ace-preview-details-tab-close,
 .ace-preview-details-tab:hover .ace-preview-details-tab-close,
 .ace-preview-details-tab:focus-visible .ace-preview-details-tab-close {
+  flex-shrink: 0;
   opacity: 1;
   pointer-events: auto;
 }

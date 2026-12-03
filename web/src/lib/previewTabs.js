@@ -722,6 +722,12 @@ export function openNewTab(state, { scopeKey = '', sessionId = '' } = {}) {
   };
 }
 
+// 顶栏的右侧面板按钮把收着的面板打开时用:当前视图一个页签都没有,就开一个空白页签
+// (打开看到的是「新标签页」,不是空面板);已经有页签时原样返回同一个对象。
+export function openNewTabWhenEmpty(state, context = {}) {
+  return visiblePreviewTabs(state, context).length > 0 ? state : openNewTab(state, context);
+}
+
 export function openTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = '', title = '' } = {}) {
   if (!ptyId) return state || {};
   const source = state && typeof state === 'object' ? state : {};
