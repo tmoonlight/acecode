@@ -93,6 +93,7 @@ import {
   effectiveMessageAutoCollapse,
   effectiveSidebarSessionTime,
   effectiveSidePanelListCollapsed,
+  expandRightPanel,
   revealRightPanelDetails,
   rightPanelHidden,
   toggleRightPanel,
@@ -1533,22 +1534,28 @@ export function App() {
     setUiPrefs(revealRightPanelDetails);
   });
 
-  // 顶栏按钮与快捷键用的开合:右侧收着、当前视图又一个页签都没有时,打开的是「新标签页」
-  // (ChatView 登记的回调接手并返回 true,只露出详情);其余情况照旧开合。ChatView 内部
-  // 拿 toggleSidePanel 当「展开」用的那些调用点不走这里,否则会多出一个空白页签。
-  const rightPanelEmptyOpenerRef = useRef(null);
-  const registerRightPanelEmptyOpener = useCallback((opener) => {
-    rightPanelEmptyOpenerRef.current = opener;
+  // 顶栏按钮与快捷键用的开合。右侧收着时「打开」先交给 ChatView 登记的回调(它知道页签数
+  // 和详情是否被隐藏),回调接手就返回 true:没有页签时开一个「新标签页」只露出详情;有页签
+  // 时只展开、列表保持收起前的样子。其余情况(收起、没有 ChatView 的页面)照旧开合。
+  // ChatView 内部拿 toggleSidePanel 当「展开」用的那些调用点不走这里,否则会多出一个空白页签。
+  const rightPanelOpenerRef = useRef(null);
+  const registerRightPanelOpener = useCallback((opener) => {
+    rightPanelOpenerRef.current = opener;
     return () => {
-      if (rightPanelEmptyOpenerRef.current === opener) rightPanelEmptyOpenerRef.current = null;
+      if (rightPanelOpenerRef.current === opener) rightPanelOpenerRef.current = null;
     };
   }, []);
+  const expandRightPanelKeepingList = useStableCallback(() => setUiPrefs(expandRightPanel));
   const toggleRightPanelFromChrome = useStableCallback(() => {
     const popupMode = !responsiveSidebars.canDockRight || responsiveSidebars.popup === 'right';
     const closed = popupMode
       ? responsiveSidebars.popup !== 'right'
       : rightPanelHidden(uiPrefs, previewPanelVisible);
-    if (closed && rightPanelEmptyOpenerRef.current?.()) return undefined;
+    if (closed) {
+      // 停靠模式下原来的开合会先收掉别的弹出层(悬浮的摘要面板),回调接手时也要收。
+      if (!popupMode) responsiveSidebars.closePopup();
+      if (rightPanelOpenerRef.current?.({ popup: popupMode })) return undefined;
+    }
     return toggleSidePanel();
   });
 
@@ -2412,7 +2419,8 @@ export function App() {
                 sidePanelCollapsed={rightSidebarPopup ? false : sidePanelCollapsed}
                 sidePanelListCollapsed={rightSidebarPopup && rightPanelHidden(uiPrefs, previewPanelVisible) ? false : sidePanelListCollapsed}
                 onToggleSidePanel={toggleSidePanel}
-                onRegisterRightPanelEmptyOpener={registerRightPanelEmptyOpener}
+                onRegisterRightPanelOpener={registerRightPanelOpener}
+                onExpandRightPanel={expandRightPanelKeepingList}
                 onRevealPreviewPanel={revealPreviewPanel}
                 onToggleSidePanelList={toggleSidePanelList}
                 onRevealSidePanelList={revealSidePanelList}

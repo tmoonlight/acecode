@@ -63,6 +63,12 @@ export function toggleRightPanel(uiPrefs, previewPanelVisible = false) {
     : { ...uiPrefs, sidePanelCollapsed: true };
 }
 
+// 顶栏按钮把收着的右侧面板重新打开:只展开总开关,列表保持收起前的样子(之前开着就开着,
+// 收着就收着),不强制带出列表。调用方要保证展开后有东西可看(列表收着时详情得露出来)。
+export function expandRightPanel(uiPrefs) {
+  return uiPrefs?.sidePanelCollapsed === true ? { ...uiPrefs, sidePanelCollapsed: false } : uiPrefs;
+}
+
 // 打开详情时保留列表的实际可见状态；总折叠下的列表也继续收起。
 export function revealRightPanelDetails(uiPrefs) {
   if (!uiPrefs?.sidePanelCollapsed) return uiPrefs;

@@ -6,6 +6,7 @@ import {
   effectiveMessageAutoCollapse,
   effectiveSidePanelListCollapsed,
   effectiveShowAceCodeAvatar,
+  expandRightPanel,
   revealRightPanelDetails,
   rightPanelHidden,
   summaryPanelHidden,
@@ -87,6 +88,24 @@ run('right panel closes visible details and restores navigation on reopening', (
   assert.equal(closed.sidePanelListCollapsed, true);
   assert.equal(rightPanelHidden(closed, true), true);
   assert.deepEqual(toggleRightPanel(closed, false), { ...DEFAULT_UI_PREFS, sidePanelCollapsed: false });
+});
+
+// 触发场景:右侧面板里有页签,用户用顶栏按钮把整个右侧收起,再点一次打开。
+// 期望行为:只展开总开关,列表保持收起前的样子(收着就还收着,用户自己展开过的就跟着回来),
+//       其它布局偏好不动;本来就没收起时原样返回同一个对象。
+// 回归表现:每次重新打开都把列表强制带出来(只看详情的用户每次都得再收一遍)。
+run('reopening the right panel from the top bar keeps the list as it was', () => {
+  for (const sidePanelListCollapsed of [true, false]) {
+    const closed = { ...DEFAULT_UI_PREFS, sidePanelCollapsed: true, sidePanelListCollapsed, sidePanelMaximized: true };
+    const opened = expandRightPanel(closed);
+    assert.deepEqual(opened, { ...closed, sidePanelCollapsed: false });
+    assert.equal(closed.sidePanelCollapsed, true);
+    assert.strictEqual(expandRightPanel(opened), opened);
+  }
+  // 列表收着、详情可见:展开后右侧不算隐藏;详情不可见时仍算隐藏,要由调用方把详情露出来。
+  const detailsOnly = expandRightPanel({ ...DEFAULT_UI_PREFS, sidePanelCollapsed: true, sidePanelListCollapsed: true });
+  assert.equal(rightPanelHidden(detailsOnly, true), false);
+  assert.equal(rightPanelHidden(detailsOnly, false), true);
 });
 
 run('opening details from a fully hidden right panel keeps the list hidden', () => {

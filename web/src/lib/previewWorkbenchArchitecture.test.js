@@ -128,31 +128,41 @@ run('preview tabs compress before they scroll and hidden close buttons yield to 
   assert.match(styles, /\.ace-preview-details-tab-close\.is-dirty\s*\{\s*flex-shrink: 0;/);
 });
 
-// 场景:右侧面板收着、当前视图一个页签都没有,用户点顶栏的右侧面板按钮或按快捷键。
-// 期望:打开的是「新标签页」(ChatView 登记的回调接手,只露出详情);有页签时照旧开合。
-//       ChatView 内部拿 onToggleSidePanel 当「展开」用的调用点不走这条规则。
-// 回归:面板收着时点对话里的文件链接,除了文件页签还多出一个空白页签。
-run('top bar right-panel toggle opens a new tab when the view has none', () => {
+// 场景:右侧面板收着,用户点顶栏的右侧面板按钮或按快捷键把它打开。
+// 期望:「打开」交给 ChatView 登记的回调。当前视图一个页签都没有时开一个「新标签页」,只露出
+//       详情;有页签时只展开,列表保持收起前的样子,列表收着时把被隐藏的详情恢复出来。
+//       触屏窄窗口的弹出层、没有 ChatView 的页面照旧开合。ChatView 内部拿 onToggleSidePanel
+//       当「展开」用的调用点不走这条规则。
+// 回归:面板收着时点对话里的文件链接,除了文件页签还多出一个空白页签;或每次重新打开都把
+//       列表强制带出来;或详情被隐藏、列表又收着时按钮点了什么都不出现。
+run('top bar right-panel toggle opens details without forcing the list out', () => {
   const app = source('../App.jsx');
   const chat = source('../components/ChatView.jsx');
   const tabs = source('./previewTabs.js');
+  const prefs = source('./uiPrefs.js');
   const toggle = between(app, 'const toggleRightPanelFromChrome = useStableCallback', '\n  });');
-  const opener = between(chat, 'const openRightPanelWithNewTab = useStableCallback', '\n  });');
+  const opener = between(chat, 'const openRightPanelFromChrome = useStableCallback', '\n  });');
 
   assert.match(tabs, /export function openNewTabWhenEmpty\(state, context = \{\}\)/);
-  assert.match(toggle, /if \(closed && rightPanelEmptyOpenerRef\.current\?\.\(\)\) return undefined;/);
+  assert.match(prefs, /export function expandRightPanel\(uiPrefs\)/);
+  // 停靠模式下回调接手之前先收掉别的弹出层(悬浮的摘要面板),与原来的开合一致。
+  assert.match(toggle, /if \(!popupMode\) responsiveSidebars\.closePopup\(\);/);
+  assert.match(toggle, /if \(rightPanelOpenerRef\.current\?\.\(\{ popup: popupMode \}\)\) return undefined;/);
   assert.match(toggle, /return toggleSidePanel\(\);/);
+  assert.match(app, /const expandRightPanelKeepingList = useStableCallback\(\(\) => setUiPrefs\(expandRightPanel\)\)/);
   assert.match(app, /onToggleRightPanel=\{toggleRightPanelFromChrome\}/);
   assert.match(app, /toggleRightPanel: \(\) => \{ void toggleRightPanelFromChrome\(\); \}/);
   assert.match(app, /onToggleSidePanel=\{toggleSidePanel\}/);
-  assert.match(app, /onRegisterRightPanelEmptyOpener=\{registerRightPanelEmptyOpener\}/);
+  assert.match(app, /onRegisterRightPanelOpener=\{registerRightPanelOpener\}/);
+  assert.match(app, /onExpandRightPanel=\{expandRightPanelKeepingList\}/);
 
-  assert.match(opener, /if \(openNewTabWhenEmpty\(state, context\) === state\) return false;/);
-  assert.match(opener, /onRevealPreviewPanel\?\.\(\);/);
-  assert.match(opener, /setPreviewPanelHidden\(false\);/);
-  assert.doesNotMatch(opener, /onToggleSidePanel/);
+  // 没有页签:开空白页签,只露出详情。
+  assert.match(opener, /if \(openNewTabWhenEmpty\(state, context\) !== state\) \{[\s\S]*?onRevealPreviewPanel\?\.\(\);[\s\S]*?setPreviewPanelHidden\(false\);\s*return true;\s*\}/);
+  // 有页签:弹出层不接手;停靠时只展开,列表收着才把详情恢复出来。
+  assert.match(opener, /if \(popup \|\| !onExpandRightPanel\) return false;\s*onExpandRightPanel\(\);\s*if \(sidePanelListCollapsed\) setPreviewPanelHidden\(false\);\s*return true;/);
+  assert.doesNotMatch(opener, /onToggleSidePanel|onRevealSidePanelList/);
   // 宫格视图里的 ChatView 没有右侧面板,不登记。
-  assert.match(chat, /showSidePanel \? onRegisterRightPanelEmptyOpener\?\.\(openRightPanelWithNewTab\) : undefined/);
+  assert.match(chat, /showSidePanel \? onRegisterRightPanelOpener\?\.\(openRightPanelFromChrome\) : undefined/);
 });
 
 run('preview file action uses the native single-file picker when present and the web picker otherwise', () => {
