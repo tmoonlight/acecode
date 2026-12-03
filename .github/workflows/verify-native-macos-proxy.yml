@@ -1,0 +1,51 @@
+name: Verify native macOS proxy
+on:
+  push:
+    branches: [codex/verify-native-macos-proxy-1.0.39]
+permissions:
+  contents: read
+jobs:
+  proxy:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      VCPKG_BINARY_SOURCES: clear;default,readwrite
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: vcpkg.json
+          vcpkgConfigurationJsonGlob: vcpkg-configuration.json
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-v2-macos-15-intel-x64-osx-${{ hashFiles('vcpkg.json','vcpkg-configuration.json','ports/**') }}
+          restore-keys: |
+            vcpkg-v2-macos-15-intel-x64-osx-
+      - name: Build the real network libraries and proxy tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> tests/CMakeLists.txt <<'CMAKE'
+
+          add_executable(ace_proxy_verify network/mac_proxy_settings_test.cpp network/proxy_resolver_mac_test.cpp network/proxy_mac_probe_test.cpp)
+          target_include_directories(ace_proxy_verify PRIVATE "${CMAKE_SOURCE_DIR}/external/cpp-mcp/common")
+          target_link_libraries(ace_proxy_verify PRIVATE acecode_base_host acecode_include_roots GTest::gtest_main)
+          CMAKE
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-osx -DVCPKG_MANIFEST_FEATURES=tests -DBUILD_TESTING=ON -DACECODE_BUILD_DESKTOP=OFF
+          cmake --build build --target ace_proxy_verify
+      - name: Run CFNetwork, system settings, and PAC probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          build/tests/ace_proxy_verify --gtest_output=xml:proxy-results.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          result=ET.parse('proxy-results.xml').getroot()
+          names={s.get('name') for s in result.findall('testsuite') if int(s.get('tests','0'))}
+          assert {'ProxyMacSystem','ProxyMacPac','ProxyMacProbe'} <= names, names
+          assert not list(result.iter('skipped')) and not list(result.iter('failure'))
+          print(result.get('tests'), 'native tests passed')
+          PY
