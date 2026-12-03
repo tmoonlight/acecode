@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
-  <rect x="2" y="8" width="3" height="8" rx="1"/>
-  <rect x="6.25" y="3" width="3" height="18" rx="1"/>
-  <rect x="10.5" y="6" width="3" height="12" rx="1"/>
-  <rect x="14.75" y="1" width="3" height="22" rx="1"/>
-  <rect x="19" y="7" width="3" height="10" rx="1"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><rect width="3" height="8" x="2" y="8" rx="1"/><rect width="3" height="18" x="6.25" y="3" rx="1"/><rect width="3" height="12" x="10.5" y="6" rx="1"/><rect width="3" height="22" x="14.75" y="1" rx="1"/><rect width="3" height="10" x="19" y="7" rx="1"/></svg>

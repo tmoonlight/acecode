@@ -8,6 +8,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { optimize } from 'svgo';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(scriptDir, '..');
@@ -47,7 +48,9 @@ function sanitizeSvg(raw, providerId) {
   if (bytes.length === 0 || bytes.length > maxLogoBytes) {
     throw new Error(`${providerId}: SVG size ${bytes.length} exceeds the per-logo budget`);
   }
-  return bytes;
+  const optimized = optimize(svg, { multipass: true }).data;
+  const compact = Buffer.from(`${optimized}\n`, 'utf8');
+  return compact.length < bytes.length ? compact : bytes;
 }
 
 async function fetchLogo(providerId) {
