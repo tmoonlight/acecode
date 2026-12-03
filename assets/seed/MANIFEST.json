@@ -1,5 +1,5 @@
 {
-  "bundle_version": "2026-12-04.1",
+  "bundle_version": "2026-12-04.2",
   "description": "Versioned default ACECode global Skill, expert, and managed hook seed bundle reconciled at startup.",
   "skills": [
     {
@@ -78,7 +78,7 @@
       "name": "plugin-creator",
       "source_id": "acecode:plugin-creator@2026-12-03",
       "relative_path": "acecode/plugin-creator",
-      "skill_md_sha256": "cac09edb6c56f8450a607305ffd79143fcaa384af727831d606b453b2e4f3ece"
+      "skill_md_sha256": "1058743e1fefd2a21cdb44b3603f460fa847faea00cd04459e9fcb4fc765c824"
     }
   ],
   "experts": [

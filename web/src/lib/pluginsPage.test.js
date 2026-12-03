@@ -102,12 +102,12 @@ function plugin(overrides = {}) {
 }
 
 // 场景:在页面里装上 / 卸载一个官方插件后,目录卡片要立即变成「已添加」/ 可添加,不重新拉目录。
-// 期望:只改同名条目;装的版本与目录版本不同仍标「有更新」。
+// 期望:只改同名条目;「有更新」清掉(只由服务端判断,本地装的同名旧版不能被当成可更新)。
 {
   const { entries } = normalizeCatalog({ plugins: [{ key: 'k', name: 'fw', version: '1.1.0' }, { key: 'j', name: 'x' }] });
   const installed = markCatalogInstalled(entries, { name: 'fw', version: '1.0.0' });
   assert.equal(installed[0].installed, true);
-  assert.equal(installed[0].updateAvailable, true);
+  assert.equal(installed[0].updateAvailable, false);
   assert.equal(installed[1].installed, false);
   assert.equal(catalogEntryFor({ name: 'fw' }, installed).key, 'k');
   const removed = markCatalogUninstalled(installed, 'fw');

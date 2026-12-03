@@ -19,7 +19,7 @@ ACECode 的插件目录约定与 Claude Code 相同：Claude Code 插件大多�
 
 ## 示例：烟花
 
-ACECode 预装一个示例插件「烟花」（源文件在 `assets/seed/plugins/fireworks/`）。打开 设置 > 集成 > 插件 > 烟花 > 每轮结束放烟花，之后你发起的每一轮对话结束时，窗口上会放一场烟花。
+ACECode 预装一个示例插件「烟花」（源文件在 `assets/seed/plugins/fireworks/`）。打开 侧栏「插件」（或 设置 > 集成 > 插件） > 烟花 > 设置 > 每轮结束放烟花，之后你发起的每一轮对话结束时，窗口上会放一场烟花。
 
 ```
 fireworks/
@@ -130,17 +130,17 @@ fireworks/
 
 官方插件来自主题工坊站点的 `/api/plugins`（工坊地址由更新源推出，端口加 10000）。安装时 daemon 只接受目录里出现过的条目 key（插件包 SHA-256），自己拼下载地址、核对哈希后安装，来源记为 `official`；带钩子或 MCP 服务器的插件安装前先确认。目录拿不到时主页面显示「无法连接官方插件目录」，已安装的插件照常显示。预装插件从官方目录更新后来源变成 `official`，卸载时同样记为不再自动装回。
 
-| 操作 | 命令行 | 设置页 | TUI |
+| 操作 | 命令行 | 界面 | TUI |
 |---|---|---|---|
-| 列表 / 详情 | `acecode plugin list` / `show <名字>` | 集成 > 插件 | `/plugins`、`/plugins show <名字>` |
+| 列表 / 详情 | `acecode plugin list` / `show <名字>` | 侧栏「插件」、设置 > 集成 > 插件 | `/plugins`、`/plugins show <名字>` |
 | 检查（不安装） | `acecode plugin validate <文件夹或 zip>` | 上传插件 > 检查 | |
 | 安装 / 更新 | `acecode plugin add <文件夹或 zip> [--sha256 <值>] [--trust-hooks]` | 插件页 > 添加 > 上传插件（可浏览文件夹或 .zip） | |
-| 启用 / 停用 | `acecode plugin enable\|disable <名字> [--scope project\|local]` | 卡片开关（配置范围选工作区时写本机层） | `/plugins enable\|disable <名字> [project\|local]` |
-| 撤销工作区设置 | `acecode plugin reset <名字> --scope project\|local` | 插件详情 > 启用 > 跟随上一级 | `/plugins reset <名字> project\|local` |
-| 改选项 | `acecode plugin set <名字> key=value` | 插件详情 | |
-| 卸载 | `acecode plugin remove <名字> [--purge]` | 插件详情 > 卸载 | |
+| 启用 / 停用 | `acecode plugin enable\|disable <名字> [--scope project\|local]` | 插件行的启用 / 停用、详情右上角开关（设置页选了工作区时写本机层） | `/plugins enable\|disable <名字> [project\|local]` |
+| 撤销工作区设置 | `acecode plugin reset <名字> --scope project\|local` | 设置页插件详情 > 设置 > 跟随上一级 | `/plugins reset <名字> project\|local` |
+| 改选项 | `acecode plugin set <名字> key=value` | 插件详情 > 设置 | |
+| 卸载 | `acecode plugin remove <名字> [--purge]` | 插件行或详情的「⋯ > 卸载」 | |
 | 信任钩子 | `acecode plugin trust <名字>` | 设置 > 钩子 | |
-| 从 Claude Code 迁移 | `acecode plugin import claude [--list] [<id>...]` | 从 Claude Code 导入 | |
+| 从 Claude Code 迁移 | `acecode plugin import claude [--list] [<id>...]` | 插件页 > 添加 > 从 Claude Code 导入 | |
 
 在会话里让模型安装：内置技能 `plugin-creator` 带两个工具，加载这个技能后才出现在工具表里。`inspect_plugin` 只读检查一个插件文件夹（不收 zip，免得只读工具往数据目录解压）；`install_plugin` 安装文件夹或 zip，要走权限确认，由正在运行的 ACECode 自己执行，装完立即生效（daemon 当场重建钩子注册表与 MCP 运行时，TUI 当场更新 MCP；新钩子反正要先审核）。相对路径按会话目录解析。工具从不信任钩子；无人值守的 goal 回合里装上但停用；定时任务里不开放。技能不让模型在终端里跑 `acecode plugin`：终端找到的 acecode 可能是另一个版本，装进的位置也可能不同。
 
@@ -179,7 +179,7 @@ TUI 和 headless 只服务一个工作区，启动时就按当前目录分层。
 
 `acecode plugin import claude` 读 `~/.claude/plugins/installed_plugins.json`（或 `CLAUDE_CONFIG_DIR`）。同一插件有多条记录时取用户级、其次最近更新的。导入是复制，之后与 Claude Code 互不影响；ACECode 不会自动读取 Claude Code 已装的插件。
 
-在 Claude Code 里被停用的插件，导入后也是停用。设置页的导入不会信任任何钩子，导入的钩子到 设置 > 钩子 里逐条审核；命令行要一并信任时加 `--trust-hooks`。只提供 LSP 服务器或输出风格的插件（比如 clangd-lsp）没有 ACECode 能加载的组件，导入会失败并说明原因。
+在 Claude Code 里被停用的插件，导入后也是停用。插件页的导入不会信任任何钩子，导入的钩子到 设置 > 钩子 里逐条审核；命令行要一并信任时加 `--trust-hooks`。只提供 LSP 服务器或输出风格的插件（比如 clangd-lsp）没有 ACECode 能加载的组件，导入会失败并说明原因。
 
 打包与安装可以兼容，内容不一定。`validate` 与导入共用一份兼容性报告：
 

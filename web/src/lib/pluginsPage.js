@@ -166,10 +166,11 @@ export function catalogEntryFor(plugin, entries) {
   return (entries || []).find((entry) => entry.name === plugin?.name) || null;
 }
 
-// 安装或更新之后,把目录里对应条目标成已安装的这个版本(不必重新拉目录)。
+// 安装或更新之后,把目录里对应条目标成已安装(不必重新拉目录)。「有更新」只由服务端判断
+// (目录版本更新、且本机那份来自官方),这里一律清掉,下次拉目录时再以服务端为准。
 export function markCatalogInstalled(entries, plugin) {
   return (entries || []).map((entry) => (entry.name === plugin?.name
-    ? { ...entry, installed: true, installedVersion: plugin.version, updateAvailable: entry.version !== plugin.version }
+    ? { ...entry, installed: true, installedVersion: plugin.version, updateAvailable: false }
     : entry));
 }
 

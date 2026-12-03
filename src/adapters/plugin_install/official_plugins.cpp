@@ -4,6 +4,7 @@
 #include "plugins/plugin_store.hpp"
 #include "themes/theme_store.hpp"
 #include "utils/logger.hpp"
+#include "utils/semver.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -110,6 +111,16 @@ void fetch_catalog_into(const std::string& update_base,
     }
 }
 
+// 「有更新」只在目录版本严格更新、且本机那份本来就来自官方(预装或官方目录)时成立:
+// 预装版本比工坊新时不能「更新」成旧版;同名但从 Claude Code 导入或本地装的插件不是同一个来源,
+// 不能被官方包覆盖。版本号解析不了的一律不算更新。
+bool catalog_update_available(const InstalledPlugin& installed, const std::string& catalog_version) {
+    if (installed.source_type != "official" && installed.source_type != "bundled") return false;
+    const auto current = upgrade::parse_sem_version(installed.version);
+    const auto offered = upgrade::parse_sem_version(catalog_version);
+    return current && offered && upgrade::sem_version_less(*current, *offered);
+}
+
 void remove_quietly(const fs::path& path) {
     std::error_code ec;
     fs::remove(path, ec);
@@ -167,7 +178,7 @@ OfficialCatalog OfficialPluginCatalog::list(const std::string& data_dir,
         const bool installed = it != store.plugins.end();
         entry["installed"] = installed;
         entry["installedVersion"] = installed ? it->version : std::string{};
-        entry["updateAvailable"] = installed && it->version != entry["version"].get<std::string>();
+        entry["updateAvailable"] = installed && catalog_update_available(*it, entry["version"].get<std::string>());
         catalog.plugins.push_back(std::move(entry));
     }
     catalog.ok = true;

@@ -108,7 +108,7 @@ export function PluginsPage({ onCreateWithChat }) {
   };
 
   const install = (entry) => {
-    if (!entry.installed && catalogEntryRunsCode(entry)) setDialog({ kind: 'install', entry });
+    if (catalogEntryRunsCode(entry)) setDialog({ kind: 'install', entry });
     else data.installEntry(entry);
   };
   const openEntry = (entry) => {
@@ -163,7 +163,7 @@ export function PluginsPage({ onCreateWithChat }) {
         onOption={data.setOption}
         onRemove={(plugin) => setDialog({ kind: 'remove', plugin })}
         onInstall={async (entry) => {
-          if (!entry.installed && catalogEntryRunsCode(entry)) { setDialog({ kind: 'install', entry }); return; }
+          if (catalogEntryRunsCode(entry)) { setDialog({ kind: 'install', entry }); return; }
           const plugin = await data.installEntry(entry);
           if (plugin) setSelected({ name: plugin.name });
         }} />

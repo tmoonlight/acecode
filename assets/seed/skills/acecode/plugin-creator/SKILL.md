@@ -60,7 +60,7 @@ description: 创建、检查和迁移 ACECode 插件。用户要做一个插件�
 
 ## 迁移 Claude Code 插件
 
-1. Claude Code 装过的插件在 `~/.claude/plugins/installed_plugins.json` 里，每条的 `installPath` 是插件目录。用户也可以在 设置 > 集成 > 插件 里点「从 Claude Code 导入」，在列表里勾选。
+1. Claude Code 装过的插件在 `~/.claude/plugins/installed_plugins.json` 里，每条的 `installPath` 是插件目录。用户也可以在侧栏「插件」页右上角点「添加 > 从 Claude Code 导入」，在列表里勾选（较早的版本在 设置 > 集成 > 插件）。
 2. 先用 `inspect_plugin` 检查 `installPath`，向用户说明兼容性分类里每一项意味着什么。
 3. 用户同意后用 `install_plugin` 安装那个目录。安装是复制，之后与 Claude Code 互不影响。
 4. 有 `needs a fix` 时，把插件复制到用户指定的位置，在副本上按 `references/claude-migration.md` 修改，再用 `install_plugin` 装上改好的版本。

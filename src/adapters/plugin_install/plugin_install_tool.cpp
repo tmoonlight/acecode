@@ -150,7 +150,7 @@ ToolImpl create_install_plugin_tool(PluginToolOptions options) {
     tool.activation_hint = kActivationHint;
     tool.loop_execution_refusal =
         "Installing plugins is not available while a scheduled task is running. Tell the user to install "
-        "the plugin from Settings > Integrations > Plugins instead.";
+        "the plugin from the Plugins page instead (sidebar > Plugins > Add > Upload plugin).";
     tool.requires_serial_execution = true;
     tool.execute = [options](const std::string& arguments, const ToolContext& ctx) {
         std::string error;

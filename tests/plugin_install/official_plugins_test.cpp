@@ -109,6 +109,7 @@ TEST(OfficialPlugins, CatalogDropsBadEntriesAndMergesInstalledState) {
     installed.name = "fireworks";
     installed.version = "1.0.0";
     installed.install_path = acecode::path_to_utf8(dir.root() / "fw");
+    installed.source_type = "bundled";
     ASSERT_TRUE(put_installed_plugin(dir.data_dir(), installed));
 
     OfficialPluginCatalog official(workshop.transport());
@@ -240,4 +241,40 @@ TEST(OfficialPlugins, UninstallAfterCatalogUpdateStaysUninstalled) {
     const auto again = reconcile_bundled_plugins(dir.data_dir(), bundled_dir);
     EXPECT_TRUE(again.installed.empty());
     EXPECT_FALSE(find_installed_plugin(dir.data_dir(), "hello-kit").has_value());
+}
+
+// 场景:本机已装的版本与目录不同,但不该提示「更新」的几种情况。
+// 期望:只有来源是预装 / 官方、且目录版本严格更新时才标「有更新」:
+// 预装版本比工坊新(点更新等于降级)、同名插件是从 Claude Code 导入的(会被官方包覆盖)、
+// 版本号解析不了,都不算更新。
+TEST(OfficialPlugins, UpdateOnlyForNewerVersionOfOfficialCopy) {
+    PluginTempDir dir("official-update");
+    FakeWorkshop workshop;
+    workshop.catalog["plugins"] = json::array({
+        record(std::string(64, 'a'), "newer", "1.2.0"),
+        record(std::string(64, 'b'), "older", "1.0.0"),
+        record(std::string(64, 'c'), "imported", "2.0.0"),
+        record(std::string(64, 'd'), "odd", "nightly"),
+    });
+    const auto put = [&dir](const std::string& name, const std::string& version, const std::string& source) {
+        InstalledPlugin p;
+        p.name = name;
+        p.version = version;
+        p.source_type = source;
+        p.install_path = acecode::path_to_utf8(dir.root() / name);
+        ASSERT_TRUE(put_installed_plugin(dir.data_dir(), p));
+    };
+    put("newer", "1.1.9", "official");
+    put("older", "1.1.0", "bundled");
+    put("imported", "1.0.0", "claude");
+    put("odd", "1.0.0", "official");
+    OfficialPluginCatalog official(workshop.transport());
+    const auto catalog = official.list(dir.data_dir(), kUpdateBase);
+    ASSERT_TRUE(catalog.ok) << catalog.error;
+    std::map<std::string, bool> update;
+    for (const auto& entry : catalog.plugins) update[entry["name"]] = entry["updateAvailable"].get<bool>();
+    EXPECT_TRUE(update["newer"]);
+    EXPECT_FALSE(update["older"]);
+    EXPECT_FALSE(update["imported"]);
+    EXPECT_FALSE(update["odd"]);
 }
