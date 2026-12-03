@@ -16,6 +16,7 @@
 | Themes | [themes.md](themes.md) | AI 主题创建、图标与标题配色、背景通顶、自定义主题导出与删除、EVA 资源包 |
 | Localization | [localization.md](localization.md) | Web/Desktop 文案来源和本地化流程 |
 | User Manual | [user-manual.md](user-manual.md) | 面向用户的功能说明 |
+| Windows 离线开发 | [windows-devkit.md](windows-devkit.md) | 预编译依赖包的制作与使用、一键脚本、与平时构建的差别 |
 
 ## Desktop Shell 专题备忘
 

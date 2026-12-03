@@ -1,3 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="currentColor">
-	<path fill-rule="evenodd" clip-rule="evenodd" d="M8 0H24C28.4183 0 32 3.58172 32 8V24C32 28.4183 28.4183 32 24 32H8C3.58172 32 0 28.4183 0 24V8C0 3.58172 3.58172 0 8 0ZM16 4 Q17.8 13.2 28 16 Q17.8 18.8 16 28 Q14.2 18.8 4 16 Q14.2 13.2 16 4 Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M8 0h16a8 8 0 0 1 8 8v16a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8m8 4q1.8 9.2 12 12-10.2 2.8-12 12-1.8-9.2-12-12 10.2-2.8 12-12" clip-rule="evenodd"/></svg>

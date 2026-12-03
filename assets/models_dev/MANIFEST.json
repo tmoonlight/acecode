@@ -1,8 +1,8 @@
 {
+  "model_count": 9812,
+  "content_sha256": "fcf85ccf73c0b251e02d723b21c7e4dd8ff975fc6039ba1fbad694a2e352f9f0",
+  "generated_at": "2026-12-03T05:00:33Z",
   "acecode_sync_script_version": 2,
-  "upstream_remote": "https://models.dev/api.json",
-  "generated_at": "2026-11-01T11:31:44Z",
-  "provider_count": 235,
-  "content_sha256": "0e9583eb69482f067f07e957572a8567f11feeb6f5886e7a637e0e222c6da996",
-  "model_count": 8940
+  "provider_count": 326,
+  "upstream_remote": "https://models.dev/api.json"
 }

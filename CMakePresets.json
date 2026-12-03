@@ -128,6 +128,27 @@
       }
     },
     {
+      "name": "windows-x64-devkit",
+      "displayName": "Windows x64 (prebuilt dependency kit)",
+      "description": "Offline build against a prebuilt dependency kit. Set ACECODE_DEVKIT_DIR to the unpacked kit. See docs/windows-devkit.md.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ACECODE_DEVKIT_REQUIRED": "ON",
+        "ACECODE_BUILD_DESKTOP": "ON",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-devkit-debug",
+      "displayName": "Windows x64 Debug (prebuilt dependency kit)",
+      "inherits": "windows-x64-devkit",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
       "name": "linux-x64-release",
       "displayName": "Linux x64 Release",
       "inherits": "release-base",
@@ -357,6 +378,22 @@
       "configuration": "Debug",
       "targets": [
         "acecode-desktop"
+      ]
+    },
+    {
+      "name": "windows-x64-devkit",
+      "displayName": "Build Windows x64 (prebuilt dependency kit)",
+      "configurePreset": "windows-x64-devkit",
+      "targets": [
+        "acecode"
+      ]
+    },
+    {
+      "name": "windows-x64-devkit-debug",
+      "displayName": "Build Windows x64 Debug (prebuilt dependency kit)",
+      "configurePreset": "windows-x64-devkit-debug",
+      "targets": [
+        "acecode"
       ]
     },
     {

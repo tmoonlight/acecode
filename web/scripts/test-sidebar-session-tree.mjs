@@ -492,8 +492,13 @@ try {
   await row('old-1').click({button:'right'});
   await page.getByRole('menuitem',{name:'置顶 (4)',exact:true}).click();
   await page.locator('[data-desktop-session-id="old-1"]').click({button:'right'});
-  assert.equal(await page.getByRole('menuitem').evaluateAll(items=>items.length>0&&items.every(item=>item.disabled)),true,
-    'batch commands cannot reenter while the first batch is saving');
+  // 右键委托走原生事件,菜单在下一次渲染才出现;先等它出现再读,并确认读的时候第一批还在保存。
+  await page.getByRole('menuitem').first().waitFor();
+  const reentryMenu=await page.getByRole('menuitem').evaluateAll(items=>({
+    saving:document.querySelectorAll('[data-sidebar-pinned-key]').length===0,
+    disabled:items.length>0&&items.every(item=>item.disabled)}));
+  assert.equal(reentryMenu.saving,true,'the menu must be read while the first batch is still saving');
+  assert.equal(reentryMenu.disabled,true,'batch commands cannot reenter while the first batch is saving');
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>document.querySelectorAll('[data-sidebar-pinned-key]').length===4);
   await page.waitForFunction(()=>window.pinWrites===2);

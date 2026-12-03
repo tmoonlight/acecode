@@ -119,11 +119,13 @@ run('Agent Browser pages are owned by sessions across daemon, desktop host and W
     assert.match(nativeHost, /AgentBrowserPageDirectory directory;/);
     assert.match(nativeHost, /resolve_agent_page_id\(requested_page, owner, true\)/);
     assert.match(nativeHost, /parse_agent_browser_page_owner\(/);
-    // daemon 为某个会话建页不改变显示页;旧协议与 UI 自建页沿用「新页即显示」。
-    assert.match(nativeHost, /if \(!agent_created \|\| owner\.empty\(\)\) \{/);
     assert.doesNotMatch(nativeHost, /std::vector<std::string> page_order;/);
     assert.doesNotMatch(nativeHost, /std::string active_page;/);
   }
+  // daemon 为某个会话建页不改变显示页;旧协议与 UI 自建页沿用「新页即显示」。
+  // Windows 另有网页搜索静默读 360 的后台页,一律不显示;macOS 不认 background。
+  assert.match(host, /if \(!background && \(!agent_created \|\| owner\.empty\(\)\)\) \{/);
+  assert.match(macHost, /if \(!agent_created \|\| owner\.empty\(\)\) \{/);
   // 协议版本随 owner 字段一起升级,daemon 与 Desktop 不一致时 manifest 校验直接拒绝。
   assert.match(runtime, /kAgentBrowserRuntimeProtocolVersion = 5;/);
   // daemon 侧:会话身份从 ToolContext 进代理请求。

@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 0 100 100" fill="currentColor">
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M64.4991 37.5006L85.9991 25.0006L64.4991 12.5006V37.5006Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M21.4996 62.4996L42.9996 75.0005L21.4996 87.4996V62.4996Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M42.9996 50.0004L21.4996 62.5004L42.9996 75.0004V50.0004Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M21.4995 87.5005L42.9986 99.9996H42.9995V75.0005L21.4995 87.5005Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M0 74.9996V75.0005L21.4991 87.4996V62.4996L0 74.9996Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M64.4991 62.5005L85.9991 75.0005V50.0005L64.4991 62.5005Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M42.9996 25.0004L64.4996 37.5004L42.9996 50.0004V25.0004Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M0 49.9997V50.0006L21.4991 62.5006V37.5006L0 49.9997Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M42.9998 100H43.0015L64.4989 87.5009L42.9998 75V100Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M64.4991 87.5004L85.9991 75.0004L64.4991 62.5004V87.5004Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M42.9998 0.000358582L21.4998 12.5004L42.9998 25.0004V0.000358582Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M64.4996 37.5004L42.9996 50.0004L64.4996 62.5004V37.5004Z"/>
-  <path fill-rule="evenodd" clip-rule="evenodd" d="M64.4996 62.4996L42.9996 75.0005L64.4996 87.4996V62.4996Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="-7 0 100 100"><path fill-rule="evenodd" d="M64.5 37.5 86 25 64.5 12.5zm-43 25L43 75 21.5 87.5z" clip-rule="evenodd"/><path fill-rule="evenodd" d="M43 50 21.5 62.5 43 75zM21.5 87.5 42.999 100V75zM0 75l21.5 12.5v-25zm64.5-12.5L86 75V50zM43 25l21.5 12.5L43 50zM0 50l21.5 12.5v-25z" clip-rule="evenodd"/><path fill-rule="evenodd" d="M43 100h.002l21.497-12.5-21.5-12.5zm21.5-12.5L86 75 64.5 62.5zM43 0 21.5 12.5 43 25zm21.5 37.5L43 50l21.5 12.5zm0 25L43 75l21.5 12.5z" clip-rule="evenodd"/></svg>

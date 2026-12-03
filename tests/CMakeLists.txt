@@ -1,5 +1,5 @@
 find_package(GTest CONFIG REQUIRED)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Python3 ${ACECODE_PYTHON_REQUIRED} COMPONENTS Interpreter)
 
 if(Python3_Interpreter_FOUND)
     add_test(
@@ -83,7 +83,7 @@ add_executable(acecode_runtime_log_fixture
 target_link_libraries(acecode_runtime_log_fixture PRIVATE acecode_include_roots ftxui::component)
 if(MSVC)
     set_target_properties(acecode_runtime_log_fixture PROPERTIES
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
 elseif(MINGW)
     target_link_options(acecode_runtime_log_fixture PRIVATE -municode)
 endif()
@@ -100,7 +100,7 @@ add_executable(acecode_upgrade_version_fixture
     ${CMAKE_CURRENT_SOURCE_DIR}/upgrade/helpers/version_fixture.cpp)
 if(MSVC)
     set_target_properties(acecode_upgrade_version_fixture PROPERTIES
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
 endif()
 add_dependencies(acecode_unit_tests acecode_upgrade_version_fixture)
 acecode_set_source_define(${CMAKE_CURRENT_SOURCE_DIR}/upgrade/executable_version_test.cpp
@@ -112,7 +112,7 @@ target_link_libraries(acecode_upgrade_restart_smoke PRIVATE
     acecode_desktop_support acecode_base_core cpr::cpr nlohmann_json::nlohmann_json)
 if(MSVC)
     set_target_properties(acecode_upgrade_restart_smoke PROPERTIES
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
 endif()
 
 target_link_libraries(acecode_unit_tests PRIVATE
@@ -183,7 +183,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
         acecode_include_roots acecode_base_core webview::core ole32 shell32 user32)
     if(MSVC)
         set_target_properties(windows_file_drop_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     endif()
 
     add_executable(microphone_permission_smoke EXCLUDE_FROM_ALL
@@ -194,7 +194,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
         ole32 shell32 user32 gdi32 dwmapi)
     if(MSVC)
         set_target_properties(microphone_permission_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     endif()
 
     # Opt-in: tests/desktop/renderer_recovery_smoke.py drives it with a tiny
@@ -207,7 +207,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
         ole32 shell32 user32 gdi32 dwmapi)
     if(MSVC)
         set_target_properties(renderer_recovery_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     endif()
 
     # Opt-in: tests/desktop/webview_health_smoke.py drives it through the page
@@ -220,7 +220,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
         ole32 shell32 user32 gdi32 dwmapi)
     if(MSVC)
         set_target_properties(webview_health_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     endif()
 
     add_executable(agent_browser_host_smoke EXCLUDE_FROM_ALL
@@ -238,7 +238,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
     )
     if(MSVC)
         set_target_properties(agent_browser_host_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}"
         )
     endif()
 
@@ -258,7 +258,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
     )
     if(MSVC)
         set_target_properties(agent_browser_cookie_smoke PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}"
         )
     endif()
 
@@ -280,7 +280,7 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
     )
     if(MSVC)
         set_target_properties(agent_browser_pointer_demo PROPERTIES
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}"
         )
     endif()
 endif()
@@ -480,3 +480,6 @@ gtest_discover_tests(acecode_unit_tests
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 300
 )
+
+# 预编译依赖包:测试程序和它拉起的各个辅助进程旁边都要有依赖的 DLL。
+acecode_devkit_deploy_runtime()

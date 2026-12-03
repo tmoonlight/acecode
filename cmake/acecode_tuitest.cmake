@@ -21,6 +21,6 @@ add_executable(tuitest
 
 if(MSVC)
     set_target_properties(tuitest PROPERTIES
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+        MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}"
     )
 endif()

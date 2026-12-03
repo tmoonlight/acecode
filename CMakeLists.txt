@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
+# Windows 预编译依赖包(离线构建,见 docs/windows-devkit.md)。工具链文件和 triplet
+# 必须在 project() 之前定下来;没传 ACECODE_DEVKIT_DIR 时这一步什么都不做。
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/acecode_windows_devkit.cmake)
+acecode_devkit_preconfigure()
+
 # Keep MSVC runtime mode consistent with vcpkg dependencies. If the user
 # didn't specify a triplet explicitly, default Windows builds to the static
 # triplet so dependencies are built with MT/MTd as well.
@@ -8,6 +13,13 @@ if(CMAKE_HOST_WIN32 AND DEFINED CMAKE_TOOLCHAIN_FILE AND CMAKE_TOOLCHAIN_FILE MA
 endif()
 
 project(acecode VERSION 1.0.37 LANGUAGES C CXX)
+
+# vcpkg 静态 triplet 对应静态运行库(MT/MTd),各目标一律引用这个变量,不要再写死。
+set(ACECODE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# 嵌入网页资源、桌宠和一部分测试要用 Python。
+set(ACECODE_PYTHON_REQUIRED REQUIRED)
+# 预编译依赖包里是用动态运行库的 DLL,并带着预先生成的嵌入资源:会改掉上面两项。
+acecode_devkit_configure()
 
 include(${CMAKE_SOURCE_DIR}/cmake/acecode_source_guards.cmake)
 
@@ -39,7 +51,7 @@ endif()
 
 # MSVC: static runtime (MT/MTd), UTF-8, PDB in Release
 if(MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     # The codebase intentionally uses exceptions for JSON parsing, filesystem
     # adapters, provider recovery, and daemon route validation. Without /EHsc,
     # MSVC skips standard stack-unwind semantics and those guarded paths abort
@@ -104,7 +116,19 @@ include(${CMAKE_SOURCE_DIR}/cmake/acecode_embed_assets.cmake)
 acecode_compute_build_version(ACECODE_BUILD_VERSION)
 set(ACECODE_WEB_DIST "${CMAKE_SOURCE_DIR}/web/dist")
 set(ACECODE_WEB_EMBED_DIR "${ACECODE_WEB_DIST}")
-if(NOT EXISTS "${ACECODE_WEB_DIST}")
+# 离线环境通常没有 pnpm 或 Python:预编译依赖包里带着制作时生成的那份完整界面,
+# 两样缺一样就直接用它。
+set(ACECODE_WEB_ASSETS_PREGENERATED OFF)
+if(ACECODE_DEVKIT_ROOT)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(NOT Python3_Interpreter_FOUND OR NOT EXISTS "${ACECODE_WEB_DIST}")
+        set(ACECODE_WEB_ASSETS_PREGENERATED ON)
+    endif()
+endif()
+if(ACECODE_WEB_ASSETS_PREGENERATED)
+    acecode_devkit_use_pregenerated(static_assets_data.cpp
+        ${CMAKE_BINARY_DIR}/generated/static_assets_data.cpp)
+elseif(NOT EXISTS "${ACECODE_WEB_DIST}")
     message(WARNING
         "[acecode] web/dist/ not found — embedding a minimal fallback page. "
         "Run `pnpm install && pnpm build` inside web/ before re-configuring for the full UI.")
@@ -117,11 +141,13 @@ if(NOT EXISTS "${ACECODE_WEB_DIST}")
         "<p>Run <code>pnpm install && pnpm build</code> inside <code>web/</code>, then reconfigure CMake.</p>"
         "</main></body></html>")
 endif()
-acecode_generate_embedded_assets(
-    ${ACECODE_WEB_EMBED_DIR}
-    ${CMAKE_BINARY_DIR}/generated/static_assets_data.cpp
-    ${ACECODE_BUILD_VERSION}
-)
+if(NOT ACECODE_WEB_ASSETS_PREGENERATED)
+    acecode_generate_embedded_assets(
+        ${ACECODE_WEB_EMBED_DIR}
+        ${CMAKE_BINARY_DIR}/generated/static_assets_data.cpp
+        ${ACECODE_BUILD_VERSION}
+    )
+endif()
 
 find_package(cpr CONFIG REQUIRED)
 find_package(ftxui CONFIG REQUIRED)
@@ -315,6 +341,9 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/acecode_tuitest.cmake)
 
 include(${CMAKE_SOURCE_DIR}/cmake/acecode_layer_contract.cmake)
+
+# 预编译依赖包:核对包与源码的依赖版本、给本目录的可执行目标拷 DLL;制作包时在这里导出。
+acecode_devkit_finalize()
 
 # Bundled models.dev snapshot. Installed alongside the executable so
 # find_models_dev_dir() can resolve <exe_dir>/../share/acecode/models_dev.
