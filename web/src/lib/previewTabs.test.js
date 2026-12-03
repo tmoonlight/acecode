@@ -18,6 +18,7 @@ import {
   openBrowserTab,
   openGitChangesTab,
   openNewTab,
+  openNewTabWhenEmpty,
   openSessionChangesTab,
   openSideChatTab,
   openSimulatorTab,
@@ -1158,6 +1159,30 @@ run('加号:每点一次开一个新的空白页签并激活', () => {
   const all = closeVisiblePreviewTabs(state, context);
   assert.deepEqual(visiblePreviewTabs(all, context), []);
   assert.deepEqual(all.toolTabsByView, {});
+});
+
+// 触发场景:右侧面板收着,用户点顶栏的右侧面板按钮把它打开。
+// 期望行为:当前视图一个页签都没有时,打开的是一个激活的空白页签(只影响这个视图);
+// 已经有页签(哪怕只是一个空白页签)时状态原样返回,不再多开。
+// 回归表现:每开合一次右侧面板就多出一个空白页签。
+run('右侧面板打开时:没有页签才开一个空白页签', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  const opened = openNewTabWhenEmpty({}, context);
+  const tabs = visiblePreviewTabs(opened, context);
+  assert.equal(tabs.length, 1);
+  assert.equal(tabs[0].type, PREVIEW_TAB_TYPES.NEW_TAB);
+  assert.equal(activePreviewTab(opened, context).key, tabs[0].key);
+  assert.deepEqual(visiblePreviewTabs(opened, { scopeKey: 'workspace-a', sessionId: 's2' }), []);
+
+  assert.strictEqual(openNewTabWhenEmpty(opened, context), opened);
+  const withFile = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
+  assert.strictEqual(openNewTabWhenEmpty(withFile, context), withFile);
+
+  // 别的视图有页签不算数:这个视图自己是空的,照样开。
+  const other = { scopeKey: 'workspace-a', sessionId: 's2' };
+  const both = openNewTabWhenEmpty(withFile, other);
+  assert.equal(visiblePreviewTabs(both, other).length, 1);
+  assert.equal(visiblePreviewTabs(both, context).length, 1);
 });
 
 // 触发场景:页签顺序是 [文件 a, 空白页, 文件 b],在空白页里点卡片打开了一个目标页签。

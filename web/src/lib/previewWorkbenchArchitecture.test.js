@@ -100,6 +100,61 @@ run('preview plus button follows the last tab until measured overflow pins it', 
   );
 });
 
+// 场景:详情面板里页签开得很多。
+// 期望:页签先压窄再横向滚动。下限 72px(图标加两三个字),当前页签与有未保存修改的
+//       页签一直露着关闭按钮,下限 90px;没露出来的关闭按钮不占位(收缩系数远大于标题,
+//       压窄时先把宽度让给标题),标题截断处渐隐,不用省略号。
+// 回归:页签最窄 104px 就开始滚动,8 个页签只看得见不到 4 个;或没被截断的标题被渐隐弄淡。
+run('preview tabs compress before they scroll and hidden close buttons yield to the title', () => {
+  const styles = source('../styles/globals.css');
+  const tab = between(styles, '\n.ace-preview-details-tab {', '}');
+  const label = between(styles, '\n.ace-preview-details-tab-label {', '}');
+  const close = between(styles, '\n.ace-preview-details-tab-close {', '}');
+
+  assert.match(tab, /flex: 0 1 180px;\s*min-width: 72px;\s*max-width: 240px;/);
+  assert.match(
+    styles,
+    /\.ace-preview-details-tab\.is-active,\s*\.ace-preview-details-tab\[data-preview-tab-dirty="true"\]\s*\{\s*min-width: 90px;/,
+  );
+  // 渐隐区就是标题右边多出的内边距,两个数必须相等。
+  assert.match(label, /padding-right: 10px;/);
+  assert.match(label, /text-overflow: clip;/);
+  assert.match(label, /mask-image: linear-gradient\(to right, #000 calc\(100% - 10px\), transparent\);/);
+  assert.match(close, /flex: 0 1000 24px;\s*min-width: 0;/);
+  assert.match(
+    styles,
+    /\.ace-preview-details-tab\.is-active \.ace-preview-details-tab-close,\s*\.ace-preview-details-tab:hover \.ace-preview-details-tab-close,\s*\.ace-preview-details-tab:focus-visible \.ace-preview-details-tab-close\s*\{\s*flex-shrink: 0;\s*opacity: 1;\s*pointer-events: auto;/,
+  );
+  assert.match(styles, /\.ace-preview-details-tab-close\.is-dirty\s*\{\s*flex-shrink: 0;/);
+});
+
+// 场景:右侧面板收着、当前视图一个页签都没有,用户点顶栏的右侧面板按钮或按快捷键。
+// 期望:打开的是「新标签页」(ChatView 登记的回调接手,只露出详情);有页签时照旧开合。
+//       ChatView 内部拿 onToggleSidePanel 当「展开」用的调用点不走这条规则。
+// 回归:面板收着时点对话里的文件链接,除了文件页签还多出一个空白页签。
+run('top bar right-panel toggle opens a new tab when the view has none', () => {
+  const app = source('../App.jsx');
+  const chat = source('../components/ChatView.jsx');
+  const tabs = source('./previewTabs.js');
+  const toggle = between(app, 'const toggleRightPanelFromChrome = useStableCallback', '\n  });');
+  const opener = between(chat, 'const openRightPanelWithNewTab = useStableCallback', '\n  });');
+
+  assert.match(tabs, /export function openNewTabWhenEmpty\(state, context = \{\}\)/);
+  assert.match(toggle, /if \(closed && rightPanelEmptyOpenerRef\.current\?\.\(\)\) return undefined;/);
+  assert.match(toggle, /return toggleSidePanel\(\);/);
+  assert.match(app, /onToggleRightPanel=\{toggleRightPanelFromChrome\}/);
+  assert.match(app, /toggleRightPanel: \(\) => \{ void toggleRightPanelFromChrome\(\); \}/);
+  assert.match(app, /onToggleSidePanel=\{toggleSidePanel\}/);
+  assert.match(app, /onRegisterRightPanelEmptyOpener=\{registerRightPanelEmptyOpener\}/);
+
+  assert.match(opener, /if \(openNewTabWhenEmpty\(state, context\) === state\) return false;/);
+  assert.match(opener, /onRevealPreviewPanel\?\.\(\);/);
+  assert.match(opener, /setPreviewPanelHidden\(false\);/);
+  assert.doesNotMatch(opener, /onToggleSidePanel/);
+  // 宫格视图里的 ChatView 没有右侧面板,不登记。
+  assert.match(chat, /showSidePanel \? onRegisterRightPanelEmptyOpener\?\.\(openRightPanelWithNewTab\) : undefined/);
+});
+
 run('preview file action uses the native single-file picker when present and the web picker otherwise', () => {
   const picker = source('./desktopPreviewFilePicker.js');
   const chat = source('../components/ChatView.jsx');

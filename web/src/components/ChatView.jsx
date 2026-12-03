@@ -308,6 +308,7 @@ import {
   openSimulatorTab,
   openBackgroundTasksTab,
   openNewTab,
+  openNewTabWhenEmpty,
   openSideChatTab,
   openTerminalTab,
   updateBackgroundTasksTab,
@@ -683,7 +684,7 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onRegisterPreviewLeaveGuard, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true }) {
+export function ChatView({ titleTarget, actionsTarget, children, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelEmptyOpener, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   const workbenchOwner = sessionWorkbench.ownerFor(ref);
@@ -6130,6 +6131,24 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
   const openNewPreviewTab = useStableCallback(() => (
     selectPreview((prev) => openNewTab(prev, previewContext))
   ));
+
+  // 顶栏的右侧面板按钮(和快捷键)把收着的面板打开时先问这里:当前视图一个页签都没有,
+  // 就开一个空白页签并只露出详情(列表不带出来),返回 true 表示已经接手;有页签时返回
+  // false,由 App 照旧开合。页签数在调用时现取,不用渲染时的快照。
+  const openRightPanelWithNewTab = useStableCallback(() => {
+    const context = previewContextRef.current;
+    const state = getPreviewTabState();
+    if (openNewTabWhenEmpty(state, context) === state) return false;
+    setPreviewTabState((prev) => openNewTabWhenEmpty(prev, context));
+    onRevealPreviewPanel?.();
+    setPopupNavigationCollapsed(null);
+    setPreviewPanelHidden(false);
+    return true;
+  });
+  // 宫格视图里的 ChatView 没有右侧面板,不登记。
+  useLayoutEffect(() => (
+    showSidePanel ? onRegisterRightPanelEmptyOpener?.(openRightPanelWithNewTab) : undefined
+  ), [onRegisterRightPanelEmptyOpener, openRightPanelWithNewTab, showSidePanel]);
 
   // 「终端」卡片:在这个页签里开一个终端。shellId 为空用默认终端;从下拉里选了类型
   // 就用它,并记为默认(与底部控制台加号旁的下拉相同)。终端与底部控制台共用归属,
