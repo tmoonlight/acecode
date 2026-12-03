@@ -138,6 +138,8 @@ fireworks/
 | 信任钩子 | `acecode plugin trust <名字>` | 设置 > 钩子 | |
 | 从 Claude Code 迁移 | `acecode plugin import claude [--list] [<id>...]` | 从 Claude Code 导入 | |
 
+在会话里让模型安装：内置技能 `plugin-creator` 带两个工具，加载这个技能后才出现在工具表里。`inspect_plugin` 只读检查一个插件文件夹（不收 zip，免得只读工具往数据目录解压）；`install_plugin` 安装文件夹或 zip，要走权限确认，由正在运行的 ACECode 自己执行，装完立即生效（daemon 当场重建钩子注册表与 MCP 运行时，TUI 当场更新 MCP；新钩子反正要先审核）。相对路径按会话目录解析。工具从不信任钩子；无人值守的 goal 回合里装上但停用；定时任务里不开放。技能不让模型在终端里跑 `acecode plugin`：终端找到的 acecode 可能是另一个版本，装进的位置也可能不同。
+
 覆盖安装保留启用状态和选项。不想安装、只试一次：`acecode -p --plugin-dir <文件夹> --enable-skills <插件名>:<技能名> "..."`。
 
 改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP。
@@ -189,6 +191,7 @@ TUI 和 headless 只服务一个工作区，启动时就按当前目录分层。
 
 - 读取（base 层，技能 / 钩子 / MCP 都从这里取已启用插件）：`src/base/plugins/`。进程级快照默认关闭，daemon、TUI、headless 启动时各自开启（`initialize_process_plugins`）。
 - 安装、卸载、Claude 导入、预装同步：`src/adapters/plugin_install/`。
+- 会话工具：`src/adapters/plugin_install/plugin_install_tool.cpp`；装完后的运行时刷新（设置页接口与工具共用）在 `src/apps/web/plugin_runtime_refresh.cpp`。
 - 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`。
 - 命令行 `src/apps/cli/plugins_cli.cpp`，TUI `src/apps/tui/commands/plugins_command.cpp`，HTTP `src/apps/web/routes/routes_plugins.cpp`。
 - 前端：`web/src/components/PluginsSettings.jsx`、`web/src/components/PluginEffectsLayer.jsx`、`web/src/lib/plugins.js`、`web/src/lib/pluginEffects.js`。

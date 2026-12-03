@@ -1,6 +1,6 @@
 # 把 Claude Code 插件改到能在 ACECode 用
 
-`acecode plugin validate` 会把问题分到 `needs a fix` 和 `ignored` 里。逐条按下面改。
+`inspect_plugin` 工具会把问题分到 `needs a fix` 和 `ignored` 里。逐条按下面改。
 
 ## 钩子需要 POSIX shell（posix_hook）
 
@@ -49,9 +49,6 @@ command = event.get("tool_input", {}).get("command", "")
 
 ## 改完之后
 
-```bash
-acecode plugin validate <改好的插件文件夹>
-acecode plugin add <改好的插件文件夹>
-```
+先用 `inspect_plugin` 检查改好的插件文件夹，没有 `needs a fix` 和 `error` 了再用 `install_plugin` 安装它。
 
 导入过的同名插件会被覆盖安装，选项和启用状态保留。

@@ -1,5 +1,6 @@
 // routes_plugins.cpp — 插件的列表、详情、启停、选项、安装、卸载、Claude Code 导入与特效页面。
 #include "web/server_impl.hpp"
+#include "web/plugin_runtime_refresh.hpp"
 
 #include "hooks/hook_manager.hpp"
 #include "hooks/hook_registry.hpp"
@@ -80,25 +81,15 @@ void WebServer::Impl::register_plugins() {
     // 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表与 MCP 运行时立即跟上。
     // 技能与命令每次读取都看进程快照,不需要额外动作。
     const auto refresh_runtime = [this]() {
-        plugins::invalidate_process_plugin_catalog();
-        if (deps.hook_manager) {
-            std::string trust_error;
-            const auto store = load_hook_trust_store_from_path(default_hook_trust_state_path(), &trust_error);
-            HookLoadOptions options;
-            options.feature_enabled = deps.app_config ? deps.app_config->features.hooks : true;
-            options.cwd = deps.cwd;
-            options.project_trusted = true;
-            deps.hook_manager->refresh_registry(load_hook_registry(options, &store));
-        }
-        if (deps.mcp_manager && deps.tools && deps.app_config) {
-            AppConfig snapshot;
-            {
-                std::shared_lock<std::shared_mutex> lock(app_config_mu);
-                snapshot = *deps.app_config;
-            }
-            deps.mcp_manager->reconcile_scope("", snapshot.mcp_servers, *deps.tools);
-            if (deps.session_registry) deps.session_registry->refresh_mcp_policy(snapshot);
-        }
+        PluginRuntimeTargets targets;
+        targets.hook_manager = deps.hook_manager;
+        targets.mcp_manager = deps.mcp_manager;
+        targets.tools = deps.tools;
+        targets.session_registry = deps.session_registry;
+        targets.app_config = deps.app_config;
+        targets.app_config_mutex = &app_config_mu;
+        targets.cwd = deps.cwd;
+        refresh_plugin_runtime(targets);
     };
 
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::Options)

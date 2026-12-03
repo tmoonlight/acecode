@@ -23,6 +23,7 @@ const names = {
   get_goal: ['查看目标', 'Read Goal'], create_goal: ['创建目标', 'Create Goal'], update_goal: ['更新目标', 'Update Goal'],
   create_scheduled_task: ['创建定时任务', 'Create Scheduled Task'], suggest_task: ['建议任务', 'Suggest Task'],
   dismiss_task_suggestion: ['忽略任务建议', 'Dismiss Task Suggestion'], theme_create: ['创建主题', 'Create Theme'],
+  inspect_plugin: ['检查插件', 'Inspect Plugin'], install_plugin: ['安装插件', 'Install Plugin'],
   show_image: ['显示图片', 'Show Image'], vision_analyze: ['分析图片', 'Analyze Image'],
   image_generate: ['生成图片', 'Generate Image'], web_search: ['搜索网页', 'Search Web'],
   lsp: ['分析代码', 'Analyze Code'], ios_simulator: ['操作模拟器', 'Use Simulator'],

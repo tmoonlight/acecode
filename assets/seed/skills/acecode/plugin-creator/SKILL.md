@@ -41,42 +41,28 @@ description: 创建、检查和迁移 ACECode 插件。用户要做一个插件�
 
 ## 检查与安装
 
-先检查，再问用户要不要安装：
+用本技能带的两个工具，不要在终端里跑 `acecode plugin ...`：终端里找到的 acecode 不一定是正在运行的这一个，装进去的位置和版本都可能对不上。工具表里没有 `inspect_plugin` 和 `install_plugin` 时（较早的 ACECode），请用户在 设置 > 集成 > 插件 里点「添加插件」，选这个插件文件夹。
 
-```bash
-acecode plugin validate <插件文件夹>
-```
-
-输出会列出组件、会运行的程序，以及兼容性分类：
+先检查，再问用户要不要安装。调用 `inspect_plugin` 工具，`path` 填插件文件夹（相对路径按会话目录算）。输出会列出组件、会运行的程序，以及兼容性分类：
 
 - `converted`：ACECode 自动转换后可用，不用改。
 - `ignored`：ACECode 不支持，已忽略。告诉用户哪些功能不会生效。
 - `needs a fix`：需要改插件。按 `references/claude-migration.md` 修改后重新检查。
 - `error`：说明文件有错，必须改。
 
-用户同意后安装：
+用户同意后调用 `install_plugin` 工具，`path` 填同一个文件夹，也可以是 `.zip`。装完立即生效，不用重启：技能马上能用，命令可以直接输入 `/插件名:命令`。把输出里列出的命令告诉用户。
 
-```bash
-acecode plugin add <插件文件夹>
-```
+插件带钩子时，钩子默认待审核，工具不会替用户信任。请用户到 设置 > 钩子（终端界面用 `/hooks`）看过要运行的命令后自己信任。
 
-插件带钩子时，钩子默认待审核。用户看过要运行的命令并同意后，才运行：
+改完插件文件后再调用一次 `install_plugin` 覆盖安装，选项和启用状态会保留。
 
-```bash
-acecode plugin trust <插件名>
-```
-
-改完插件文件后重新运行 `acecode plugin add` 覆盖安装，选项和启用状态会保留。想不安装就试用，用一次性运行：
-
-```bash
-acecode -p --plugin-dir <插件文件夹> --enable-skills <插件名>:<技能名> "试一下"
-```
+用户在终端里自己操作时，对应的命令是 `acecode plugin validate <文件夹>`、`acecode plugin add <文件夹>`、`acecode plugin trust <插件名>`；不安装就试用可以 `acecode -p --plugin-dir <文件夹> --enable-skills <插件名>:<技能名> "试一下"`。这些只在用户自己的终端里用，命令行装上的插件要重启正在运行的 ACECode 才会更新钩子和 MCP。
 
 ## 迁移 Claude Code 插件
 
-1. 列出 Claude Code 里装了哪些插件：`acecode plugin import claude --list`。
-2. 先检查目标插件的安装目录：`acecode plugin validate <installPath>`，向用户说明兼容性分类里每一项意味着什么。
-3. 用户同意后导入：`acecode plugin import claude <name@marketplace>`。导入是复制，之后与 Claude Code 互不影响。
-4. 有 `needs a fix` 时，在插件副本上按 `references/claude-migration.md` 修改，再用 `acecode plugin add` 装上改好的版本。
+1. Claude Code 装过的插件在 `~/.claude/plugins/installed_plugins.json` 里，每条的 `installPath` 是插件目录。用户也可以在 设置 > 集成 > 插件 里点「从 Claude Code 导入」，在列表里勾选。
+2. 先用 `inspect_plugin` 检查 `installPath`，向用户说明兼容性分类里每一项意味着什么。
+3. 用户同意后用 `install_plugin` 安装那个目录。安装是复制，之后与 Claude Code 互不影响。
+4. 有 `needs a fix` 时，把插件复制到用户指定的位置，在副本上按 `references/claude-migration.md` 修改，再用 `install_plugin` 装上改好的版本。
 
 不要修改用户 `~/.claude` 下的任何文件。

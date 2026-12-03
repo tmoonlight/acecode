@@ -84,6 +84,7 @@ function primaryObject(tool, args, entry, t) {
   else if (tool === 'ios_simulator_build') keys = ['scheme', 'project', 'workspace'];
   else if (tool === 'skill_view' || tool.startsWith('memory_')) keys = ['name', 'query'];
   else if (tool === 'create_workspace') keys = ['path', 'cwd', 'name'];
+  else if (tool === 'inspect_plugin' || tool === 'install_plugin') keys = ['path'];
   else if (tool === 'create_goal') keys = ['objective'];
   else if (tool === 'update_goal') keys = ['status'];
   else if (tool === 'create_thread' || tool === 'set_thread_title') keys = ['title'];

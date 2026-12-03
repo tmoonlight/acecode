@@ -43,6 +43,7 @@
 #include "session_host/mesh/mesh_agent_service.hpp"
 #include "utils/scope_exit.hpp"
 #include "plugin_install/bundled_plugins.hpp"
+#include "plugin_install/plugin_install_tool.hpp"
 #include "tool/workspace_tools.hpp"
 #include "tool/web_search/backend_router.hpp"
 #include "tool/web_search/region_detector.hpp"
@@ -229,6 +230,8 @@ std::shared_ptr<peers::PeerStore> register_headless_tools(
         !cfg.skills.allowed->empty()) {
         tools.register_tool(create_skills_list_tool(*skill_registry, &cfg));
         tools.register_tool(create_skill_view_tool(*skill_registry, &cfg));
+        tools.register_tool(acecode::plugins::create_inspect_plugin_tool());
+        tools.register_tool(acecode::plugins::create_install_plugin_tool());
     }
     tools.register_tool(create_spawn_subagent_tool(subagent_deps));
     tools.register_tool(create_wait_subagent_tool(subagent_deps));
