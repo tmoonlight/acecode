@@ -3,7 +3,7 @@
 // 系统代理解析器(openspec/changes/respect-system-proxy)。
 //
 // 职责:把 NetworkConfig + 平台代理来源(Windows: WinHTTP/注册表/env;
-// POSIX: env)折叠成 cpr::Proxies / cpr::ProxyAuthentication / SslOptions,
+// macOS: env → 系统设置;Linux: env)折叠成 cpr::Proxies / cpr::ProxyAuthentication / SslOptions,
 // 让所有 cpr 调用站点统一继承当前代理策略。证书信任策略不在这里配置。
 //
 // 调用约定:
@@ -28,13 +28,15 @@
 namespace acecode::network {
 
 // 一次解析的结果。url 为空 = 直连。source 描述来源(用于 /proxy 命令显示):
-//   "windows-system" / "windows-registry" / "windows-pac" / "env:HTTPS_PROXY" /
-//   "manual" / "mode=off" / "session-override" / "none" / "none-after-error"
+//   "windows-system" / "windows-registry" / "windows-pac" / "macos-system" /
+//   "macos-pac" / "env:HTTPS_PROXY" / "manual" / "mode=off" / "session-override" /
+//   "none" / "none-after-error"
 struct ResolvedProxy {
     std::string url;
     std::string source;
     std::vector<std::string> bypass;
-    // Windows「自动检测设置」/「使用设置脚本」(openspec enterprise-system-proxy)。
+    // Windows「自动检测设置」/「使用设置脚本」(openspec enterprise-system-proxy),
+    // macOS「自动发现代理」/「自动代理配置」(openspec macos-system-proxy)。
     // 只出现在 auto_detect() 的结果里:任一项有值时实际代理按目标网址求值,
     // url / source / bypass 是求值失败后退回的系统手填代理(→ 注册表 → 环境变量)。
     bool pac_auto_detect = false;
@@ -67,10 +69,17 @@ std::vector<std::string> parse_no_proxy(const std::string& csv);
 //   - 完全匹配:`foo.com`  匹配 `foo.com`
 //   - 后缀匹配:`.foo.com` 匹配 `bar.foo.com`(不匹配 `foo.com` 自身)
 //   - 裸名后缀:`foo.com`  也匹配 `bar.foo.com`(libcurl 行为)
-//   - 通配符  :`*` 单独存在 = 全部 host 都绕过代理
+//   - 通配符  :`*` 单独存在 = 全部 host 都绕过代理;条目里带 `*` 时按通配匹配
+//               整个主机名(`*.corp.com`、`192.168.*`,系统例外列表常见写法)
+//   - 网段    :`10.0.0.0/8`、`169.254/16`、`fd00::/8`,只在 host 本身是 IP 字面量
+//               时匹配(见 host_matches_cidr)
+//   - `<local>`:不带点的主机名
 bool host_matches_no_proxy(const std::string& host,
                            const std::vector<std::string>& list);
 bool is_direct_local_host(const std::string& host);
+// host 是 IP 字面量且落在 cidr(`地址/前缀长度`)内。IPv4 的地址部分可以省略后面的
+// 段(`169.254/16` = `169.254.0.0/16`)。不做 DNS 解析;写法不合法返回 false。
+bool host_matches_cidr(const std::string& host, const std::string& cidr);
 
 class ProxyResolver {
 public:
@@ -153,6 +162,9 @@ private:
 
     void rebuild_no_proxy_list_unlocked();
     void clear_pac_state_unlocked();
+    // auto 模式下系统代理设置变了:丢掉探测缓存、回退状态与 PAC 失败记忆,
+    // 这次解析就按新设置来。会话级 override 生效期间不处理(留到 override 解除)。
+    void adopt_system_proxy_change_unlocked();
     ResolvedProxy resolve_auto_unlocked(const std::string& target_url) const;
     // needs_pac 非空且系统代理要按网址求值 PAC 时,置 true 并返回 auto_detect()
     // 的原始结果(带 pac 字段),由调用方放锁后交给 resolve_pac_outside_lock。
@@ -203,8 +215,10 @@ std::string parse_pac_proxy_list(const std::string& raw);
 
 // --- PAC / 自动检测求值(openspec enterprise-system-proxy)---
 // nullopt = 求值失败(调用方退回手填代理);成功时 url 为空表示脚本返回 DIRECT。
-// Windows 走 WinHTTP(WinHttpGetProxyForUrl);其它平台恒为 nullopt。
-// 线程安全;慢(首个请求要下载脚本),调用方不要持锁调用。
+// Windows 走 WinHTTP(WinHttpGetProxyForUrl),macOS 走 CFNetwork
+// (CFNetworkExecuteProxyAutoConfigurationURL);Linux 恒为 nullopt。
+// 慢(首个请求要下载脚本),调用方不要持锁调用。macOS 版在调用线程上跑一个私有
+// 模式的 run loop,同一时刻只能有一个求值(ProxyResolver 用 pac_mu_ 保证)。
 std::optional<ResolvedProxy> evaluate_system_pac(bool auto_detect,
                                                  const std::string& pac_url,
                                                  const std::string& target_url);
@@ -218,10 +232,25 @@ void set_system_pac_for_testing(SystemPacFn fn);
 SystemPacFn current_system_pac();
 
 // --- 平台特定 auto 探测 ---
-// posix 实现走 env;windows 实现走 winhttp → registry → env,并带上系统的
-// 自动检测 / 设置脚本地址(pac 字段)。两个函数都只读全局状态(env 变量 /
-// 注册表),不写,也不求值 PAC。失败 → ResolvedProxy{"", "none"}。
+// linux 实现走 env;windows 实现走 winhttp → registry → env,并带上系统的
+// 自动检测 / 设置脚本地址(pac 字段);macos 实现走 env → 系统设置 > 网络 > 代理
+// (同样带 pac 字段)。都只读全局状态,不写,也不求值 PAC。
+// 失败 → ResolvedProxy{"", "none"}。
 ResolvedProxy auto_detect(const NetworkConfig& cfg, const std::string& target_url);
+
+// 按目标 scheme 读代理环境变量(HTTPS_PROXY / HTTP_PROXY / ALL_PROXY 及小写形式),
+// 返回第一个能规范化的,来源是 "env:<变量名>"。都没有 → nullopt。
+std::optional<ResolvedProxy> proxy_from_environment(const std::string& target_scheme);
+
+// 系统代理设置自上次 auto_detect() 以来是否变过;读取即清除。macOS 靠系统通知
+// 得知(用户开关代理软件的「系统代理」、换网络),其它平台恒为 false。
+// ProxyResolver 持锁调用,实现必须很快。
+bool consume_system_proxy_change();
+
+// 测试注入:set 后 ProxyResolver 用桩函数代替 consume_system_proxy_change;传
+// nullptr 恢复。
+using SystemProxyChangeFn = std::function<bool()>;
+void set_system_proxy_change_for_testing(SystemProxyChangeFn fn);
 
 // 测试注入:set 后 ProxyResolver 的 auto 模式用桩函数代替 auto_detect(伪造「系统
 // 里配了 PAC / 手填代理」);传 nullptr 恢复。

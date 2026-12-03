@@ -80,6 +80,10 @@ target_link_libraries(acecode_base_host PUBLIC acecode_base_core cpr::cpr CURL::
     PRIVATE unofficial::sqlite3::sqlite3)
 if(WIN32)
     target_link_libraries(acecode_base_host PRIVATE winhttp iphlpapi winpty_static)
+elseif(APPLE)
+    # network/proxy_resolver_mac 读系统代理设置并用系统求值器跑 PAC。
+    target_link_libraries(acecode_base_host PRIVATE
+        "-framework CoreFoundation" "-framework SystemConfiguration" "-framework CFNetwork")
 elseif(UNIX AND NOT APPLE)
     # Older glibc/musl and ARMv7 cross sysroots still require libutil.
     find_library(ACECODE_LIBUTIL util)
