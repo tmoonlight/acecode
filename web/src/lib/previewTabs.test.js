@@ -17,9 +17,20 @@ import {
   openBackgroundTasksTab,
   openBrowserTab,
   openGitChangesTab,
+  openNewTab,
   openSessionChangesTab,
+  openSideChatTab,
   openSimulatorTab,
+  openTerminalTab,
   previewAbsolutePath,
+  previewBrowserTabKey,
+  previewSideChatTabKey,
+  previewTerminalPtyIds,
+  previewTerminalTabKey,
+  replacePreviewTab,
+  sideChatPreviewTab,
+  terminalTabLabel,
+  updateTerminalTab,
   previewFileLocation,
   previewScopeKey,
   previewTabContext,
@@ -1124,4 +1135,146 @@ run('后台任务页签:每会话一个,记住正在看的任务,关闭行为同
   const all = closeVisiblePreviewTabs(state, context);
   assert.deepEqual(visiblePreviewTabs(all, context), []);
   assert.equal(all.taskTabsBySession.s1, undefined);
+});
+
+// 触发场景:详情面板里已有一个文件页签,连点两次加号。
+// 期望行为:每点一次多一个空白页签(键不重复),新开的那个被激活;别的视图看不到它们。
+run('加号:每点一次开一个新的空白页签并激活', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
+  const fileKey = activePreviewTab(state, context).key;
+  state = openNewTab(state, context);
+  const first = activePreviewTab(state, context);
+  assert.equal(first.type, PREVIEW_TAB_TYPES.NEW_TAB);
+  state = openNewTab(state, context);
+  const second = activePreviewTab(state, context);
+  assert.notEqual(second.key, first.key);
+  assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.key), [fileKey, first.key, second.key]);
+  assert.deepEqual(visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's2' }), []);
+
+  // 关掉激活的空白页签,激活态回到相邻页签;关掉全部后不留残余。
+  const closed = closePreviewTab(state, { ...context, tabKey: second.key });
+  assert.equal(activePreviewTab(closed, context).key, first.key);
+  const all = closeVisiblePreviewTabs(state, context);
+  assert.deepEqual(visiblePreviewTabs(all, context), []);
+  assert.deepEqual(all.toolTabsByView, {});
+});
+
+// 触发场景:页签顺序是 [文件 a, 空白页, 文件 b],在空白页里点卡片打开了一个目标页签。
+// 期望行为:目标页签接替空白页的位置(排在 a 与 b 之间)并激活,空白页消失。
+// 回归表现:目标页签追加在最右边,空白页还留着。
+run('空白页签里点卡片:目标页签接替空白页签的位置', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
+  const a = activePreviewTab(state, context).key;
+  state = openFileTab(state, { ...context, cwd: '/repo', path: 'b.js' });
+  const b = activePreviewTab(state, context).key;
+  state = openNewTab(state, context);
+  const blank = activePreviewTab(state, context).key;
+  // 没拖过顺序时文件页签排在前面,这里把空白页拖到 a 与 b 之间。
+  state = reorderPreviewTab(state, { ...context, sourceKey: blank, targetKey: b, placement: 'before' });
+  assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.key), [a, blank, b]);
+
+  // 终端
+  const terminalKey = previewTerminalTabKey('pty-1');
+  const withTerminal = replacePreviewTab(
+    openTerminalTab(state, { ...context, ptyId: 'pty-1', title: 'PowerShell' }),
+    { ...context, fromKey: blank, toKey: terminalKey },
+  );
+  assert.deepEqual(visiblePreviewTabs(withTerminal, context).map((tab) => tab.key), [a, terminalKey, b]);
+  assert.equal(activePreviewTab(withTerminal, context).key, terminalKey);
+  assert.equal(activePreviewTab(withTerminal, context).ptyId, 'pty-1');
+
+  // 浏览器(存在另一个槽位里的页签类型同样适用)
+  const browserKey = previewBrowserTabKey('page-1');
+  const withBrowser = replacePreviewTab(
+    openBrowserTab(state, { ...context, pageId: 'page-1' }),
+    { ...context, fromKey: blank, toKey: browserKey },
+  );
+  assert.deepEqual(visiblePreviewTabs(withBrowser, context).map((tab) => tab.key), [a, browserKey, b]);
+  assert.equal(activePreviewTab(withBrowser, context).key, browserKey);
+
+  // 目标没开成(键不存在)或空白页已被关掉:状态原样返回,空白页不丢。
+  assert.equal(replacePreviewTab(state, { ...context, fromKey: blank, toKey: 'terminal:missing' }), state);
+  assert.equal(replacePreviewTab(state, { ...context, fromKey: 'new-tab:999', toKey: a }), state);
+  assert.equal(replacePreviewTab(state, { ...context, fromKey: blank, toKey: blank }), state);
+});
+
+// 触发场景:终端页签里的程序改了标题,随后进程退出;另一个视图里也开着终端页签。
+// 期望行为:标题与退出标记落在对应页签上,内容没变时返回原状态;
+//           previewTerminalPtyIds 汇总所有视图的终端(控制台停靠区恢复时据此跳过)。
+run('终端页签:标题与退出状态可更新,并能汇总被页签占用的终端', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  const other = { scopeKey: 'workspace-a', sessionId: 's2' };
+  let state = openTerminalTab({}, { ...context, ptyId: 'pty-1', title: 'cmd' });
+  state = openTerminalTab(state, { ...other, ptyId: 'pty-2' });
+  assert.equal(openTerminalTab(state, { ...context, ptyId: '' }), state);
+  assert.deepEqual([...previewTerminalPtyIds(state)].sort(), ['pty-1', 'pty-2']);
+
+  const renamed = updateTerminalTab(state, { ...context, ptyId: 'pty-1', title: '  vim  ' });
+  assert.equal(activePreviewTab(renamed, context).title, 'vim');
+  assert.equal(updateTerminalTab(renamed, { ...context, ptyId: 'pty-1', title: 'vim' }), renamed);
+  assert.equal(updateTerminalTab(renamed, { ...context, ptyId: 'pty-1', title: '   ' }), renamed, '空白标题保留原标题');
+  const exited = updateTerminalTab(renamed, { ...context, ptyId: 'pty-1', exited: true });
+  assert.equal(activePreviewTab(exited, context).exited, true);
+  assert.equal(activePreviewTab(exited, context).title, 'vim');
+  assert.equal(updateTerminalTab(exited, { ...context, ptyId: 'missing', title: 'x' }), exited);
+
+  const closed = closePreviewTab(exited, { ...context, tabKey: previewTerminalTabKey('pty-1') });
+  assert.deepEqual([...previewTerminalPtyIds(closed)], ['pty-2']);
+});
+
+// 触发场景:PowerShell / cmd 启动后把终端标题设成自己的完整路径。
+// 期望行为:页签上只显示程序名;不是可执行文件路径的标题(目录、TUI 程序自己起的名字)原样显示。
+// 回归表现:页签上显示被截断的 "C:\Progra…",看不出是哪个终端。
+run('终端页签名:可执行文件的完整路径只留程序名', () => {
+  assert.equal(terminalTabLabel('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), 'pwsh');
+  assert.equal(terminalTabLabel('C:\\WINDOWS\\system32\\cmd.exe'), 'cmd');
+  assert.equal(terminalTabLabel('C:/Program Files/Git/bin/bash.EXE'), 'bash');
+  assert.equal(terminalTabLabel('MINGW64:/n/Users/shao/acecode'), 'MINGW64:/n/Users/shao/acecode');
+  assert.equal(terminalTabLabel('npm run dev'), 'npm run dev');
+  assert.equal(terminalTabLabel('  vim  '), 'vim');
+  assert.equal(terminalTabLabel(''), '');
+});
+
+// 触发场景:在空白页签里点「侧边聊天」卡片,之后又点了一次(另一个空白页签)。
+// 期望行为:每个会话视图只有一个侧边聊天页签;再次打开只是激活它。
+//           sideChatPreviewTab 用来判断侧边聊天是否停靠在页签里(与悬浮窗口互斥)。
+run('侧边聊天页签:每个视图只有一个,存在即表示停靠在详情面板里', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  assert.equal(sideChatPreviewTab({}, context), null);
+  assert.deepEqual(openSideChatTab({}, { scopeKey: 'workspace-a', sessionId: '' }), {});
+  let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
+  const fileKey = activePreviewTab(state, context).key;
+  state = openSideChatTab(state, context);
+  const key = previewSideChatTabKey('s1');
+  assert.equal(sideChatPreviewTab(state, context).key, key);
+  assert.equal(activePreviewTab(state, context).key, key);
+  state = activatePreviewTab(state, { ...context, tabKey: fileKey });
+  state = openSideChatTab(state, context);
+  assert.equal(visiblePreviewTabs(state, context).filter((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT).length, 1);
+  assert.equal(activePreviewTab(state, context).key, key);
+  assert.equal(sideChatPreviewTab(state, { scopeKey: 'workspace-a', sessionId: 's2' }), null);
+
+  // 弹出成窗口 = 关掉页签:激活态回到文件页签。
+  const undocked = closePreviewTab(state, { ...context, tabKey: key });
+  assert.equal(sideChatPreviewTab(undocked, context), null);
+  assert.equal(activePreviewTab(undocked, context).key, fileKey);
+});
+
+// 触发场景:新建任务页(草稿视图)开着一个空白页签和一个终端页签,发出首条消息后
+//           草稿视图移交给刚创建的会话。
+// 期望行为:两个页签原样跟到新会话(终端 id 不变,终端归属由调用方另行移交),
+//           顺序与激活态保留,草稿视图清空。
+run('草稿视图移交给新会话时空白页签与终端页签跟着走', () => {
+  const draft = { scopeKey: 'workspace-a', sessionId: 'draft:1' };
+  const session = { scopeKey: 'workspace-a', sessionId: 's-new' };
+  let state = openNewTab({}, draft);
+  const blank = activePreviewTab(state, draft).key;
+  state = openTerminalTab(state, { ...draft, ptyId: 'pty-9', title: 'bash' });
+  const moved = transferPreviewTabs(state, draft, session);
+  assert.deepEqual(visiblePreviewTabs(moved, draft), []);
+  assert.deepEqual(visiblePreviewTabs(moved, session).map((tab) => tab.key), [blank, previewTerminalTabKey('pty-9')]);
+  assert.equal(activePreviewTab(moved, session).ptyId, 'pty-9');
+  assert.deepEqual([...previewTerminalPtyIds(moved)], ['pty-9']);
 });

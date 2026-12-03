@@ -7,6 +7,11 @@ export const PREVIEW_TAB_TYPES = Object.freeze({
   BROWSER: 'browser',
   SIMULATOR: 'ios-simulator',
   BACKGROUND_TASKS: 'background-tasks',
+  // 加号打开的空白页签,以及由它变成的终端 / 侧边聊天页签。三者按视图存在
+  // toolTabsByView 里,和文件页签一样只跟着当前视图走。
+  NEW_TAB: 'new-tab',
+  TERMINAL: 'terminal',
+  SIDE_CHAT: 'side-chat',
 });
 
 export function defaultBrowserTabTitle() {
@@ -132,12 +137,25 @@ export function visiblePreviewTabs(state, { scopeKey = '', sessionId = '' } = {}
     ...(taskTab ? [taskTab] : []),
     ...browserTabs,
     ...simulatorTabs,
+    ...toolTabsForView(source, scopeKey, sessionId),
   ];
   return applyVisibleTabOrder(naturalTabs, source.tabOrderByView?.[viewKey(scopeKey, sessionId)]);
 }
 
 function viewKey(scopeKey, sessionId) {
   return JSON.stringify([scopeKey || '', sessionId || '']);
+}
+
+function toolTabsForView(source, scopeKey, sessionId) {
+  const stored = source?.toolTabsByView?.[viewKey(scopeKey, sessionId)];
+  return Array.isArray(stored) ? stored : [];
+}
+
+function withToolTabs(source, scopeKey, sessionId, tabs) {
+  const next = { ...(source.toolTabsByView || {}) };
+  if (tabs.length > 0) next[viewKey(scopeKey, sessionId)] = tabs;
+  else delete next[viewKey(scopeKey, sessionId)];
+  return next;
 }
 
 function applyVisibleTabOrder(tabs, order) {
@@ -207,6 +225,14 @@ export function transferPreviewTabs(state, from, to, { browserPages = false } = 
     } else if (tab.type === PREVIEW_TAB_TYPES.GIT_CHANGES) {
       next = openGitChangesTab(next, { ...tab, ...to });
       keys.set(tab.key, gitChangesTabKey(to.sessionId));
+    } else if (tab.type === PREVIEW_TAB_TYPES.NEW_TAB || tab.type === PREVIEW_TAB_TYPES.TERMINAL) {
+      // 空白页与终端页签原样跟过去(终端的归属由调用方一并移交)。
+      next = {
+        ...next,
+        toolTabsByView: withToolTabs(next, to.scopeKey, to.sessionId,
+          [...toolTabsForView(next, to.scopeKey, to.sessionId), tab]),
+      };
+      keys.set(tab.key, tab.key);
     }
   }
   next = closeVisiblePreviewTabs(next, from);
@@ -264,6 +290,24 @@ function isSimulatorTabKey(tabKey) {
 
 function backgroundTasksTabKey(sessionId) {
   return `background-tasks:${sessionId}`;
+}
+
+export function previewBrowserTabKey(pageId) {
+  return browserTabKey(pageId);
+}
+
+export function previewTerminalTabKey(ptyId) {
+  return `terminal:${ptyId}`;
+}
+
+// 侧边聊天每个会话只有一份,页签也只有一个。
+export function previewSideChatTabKey(sessionId) {
+  return `side-chat:${sessionId}`;
+}
+
+function isToolTabKey(tabKey) {
+  return typeof tabKey === 'string'
+    && (tabKey.startsWith('new-tab:') || tabKey.startsWith('terminal:') || tabKey.startsWith('side-chat:'));
 }
 
 function isBackgroundTasksTabKey(tabKey) {
@@ -659,6 +703,127 @@ export function updateBrowserTabFavicon(state, options = {}) {
   });
 }
 
+// 加号:每点一次开一个新的空白页签并激活。序号记在状态里,键不会重复。
+export function openNewTab(state, { scopeKey = '', sessionId = '' } = {}) {
+  const source = state && typeof state === 'object' ? state : {};
+  const seq = (Number(source.toolTabSeq) || 0) + 1;
+  const key = `new-tab:${seq}`;
+  return {
+    ...source,
+    toolTabSeq: seq,
+    toolTabsByView: withToolTabs(source, scopeKey, sessionId, [
+      ...toolTabsForView(source, scopeKey, sessionId),
+      { key, type: PREVIEW_TAB_TYPES.NEW_TAB },
+    ]),
+    activeTabByView: {
+      ...(source.activeTabByView || {}),
+      [viewKey(scopeKey, sessionId)]: key,
+    },
+  };
+}
+
+export function openTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = '', title = '' } = {}) {
+  if (!ptyId) return state || {};
+  const source = state && typeof state === 'object' ? state : {};
+  const key = previewTerminalTabKey(ptyId);
+  const tabs = toolTabsForView(source, scopeKey, sessionId);
+  const nextTabs = tabs.some((tab) => tab.key === key) ? tabs : [...tabs, {
+    key,
+    type: PREVIEW_TAB_TYPES.TERMINAL,
+    ptyId: String(ptyId),
+    title: String(title || '').trim(),
+    exited: false,
+  }];
+  return {
+    ...source,
+    toolTabsByView: withToolTabs(source, scopeKey, sessionId, nextTabs),
+    activeTabByView: {
+      ...(source.activeTabByView || {}),
+      [viewKey(scopeKey, sessionId)]: key,
+    },
+  };
+}
+
+// 终端页签上显示的名字。Windows 的 shell 默认把窗口标题设成自己的完整路径
+// (C:\Program Files\PowerShell\7\pwsh.exe),页签上只留程序名;其它标题原样显示。
+export function terminalTabLabel(title) {
+  const value = String(title || '').trim();
+  const match = /^(?:[A-Za-z]:)?[\\/](?:.*[\\/])?([^\\/]+)\.exe$/i.exec(value);
+  return match ? match[1] : value;
+}
+
+// 终端里的程序改了标题、或进程退出时更新页签;内容没变返回原状态。
+export function updateTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = '', title, exited } = {}) {
+  const source = state && typeof state === 'object' ? state : {};
+  const key = previewTerminalTabKey(ptyId);
+  const tabs = toolTabsForView(source, scopeKey, sessionId);
+  const current = tabs.find((tab) => tab.key === key);
+  if (!current) return source;
+  const nextTitle = title === undefined ? current.title : (String(title || '').trim().slice(0, 200) || current.title);
+  const nextExited = exited === undefined ? current.exited === true : exited === true;
+  if (nextTitle === current.title && nextExited === (current.exited === true)) return source;
+  return {
+    ...source,
+    toolTabsByView: withToolTabs(source, scopeKey, sessionId, tabs.map((tab) => (
+      tab === current ? { ...tab, title: nextTitle, exited: nextExited } : tab
+    ))),
+  };
+}
+
+// 所有视图里终端页签占着的终端 id。控制台停靠区恢复终端时要跳过它们,
+// 否则同一个终端会在两处各连一次。
+export function previewTerminalPtyIds(state) {
+  const ids = new Set();
+  for (const tabs of Object.values(state?.toolTabsByView || {})) {
+    if (!Array.isArray(tabs)) continue;
+    for (const tab of tabs) {
+      if (tab?.type === PREVIEW_TAB_TYPES.TERMINAL && tab.ptyId) ids.add(tab.ptyId);
+    }
+  }
+  return ids;
+}
+
+export function sideChatPreviewTab(state, { scopeKey = '', sessionId = '' } = {}) {
+  return toolTabsForView(state, scopeKey, sessionId)
+    .find((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT) || null;
+}
+
+export function openSideChatTab(state, { scopeKey = '', sessionId = '' } = {}) {
+  if (!sessionId) return state || {};
+  const source = state && typeof state === 'object' ? state : {};
+  const key = previewSideChatTabKey(sessionId);
+  const tabs = toolTabsForView(source, scopeKey, sessionId);
+  const nextTabs = tabs.some((tab) => tab.key === key)
+    ? tabs
+    : [...tabs, { key, type: PREVIEW_TAB_TYPES.SIDE_CHAT }];
+  return {
+    ...source,
+    toolTabsByView: withToolTabs(source, scopeKey, sessionId, nextTabs),
+    activeTabByView: {
+      ...(source.activeTabByView || {}),
+      [viewKey(scopeKey, sessionId)]: key,
+    },
+  };
+}
+
+// 空白页签里点了卡片:目标页签接替空白页签的位置并激活,空白页签关掉。
+// 两个页签有一个不在当前视图里就原样返回(目标没开成时空白页签要留着)。
+export function replacePreviewTab(state, { scopeKey = '', sessionId = '', fromKey = '', toKey = '' } = {}) {
+  const source = state && typeof state === 'object' ? state : {};
+  if (!fromKey || !toKey || fromKey === toKey) return source;
+  const keys = visiblePreviewTabs(source, { scopeKey, sessionId }).map((tab) => tab.key);
+  if (!keys.includes(fromKey) || !keys.includes(toKey)) return source;
+  const order = keys.filter((key) => key !== toKey).map((key) => (key === fromKey ? toKey : key));
+  const closed = closePreviewTab(source, { scopeKey, sessionId, tabKey: fromKey });
+  return activatePreviewTab({
+    ...closed,
+    tabOrderByView: {
+      ...(closed.tabOrderByView || {}),
+      [viewKey(scopeKey, sessionId)]: order,
+    },
+  }, { scopeKey, sessionId, tabKey: toKey });
+}
+
 export function simulatorTabsForSession(state, sessionId = '') {
   const stored = sessionId ? state?.simulatorTabsBySession?.[sessionId] : null;
   return Array.isArray(stored) ? stored : [];
@@ -1032,6 +1197,25 @@ export function closePreviewTab(state, { scopeKey = '', sessionId = '', tabKey =
       tabOrderByView: removeKeysFromOrders(source.tabOrderByView, [tabKey]),
     };
   }
+  if (isToolTabKey(tabKey)) {
+    const remaining = toolTabsForView(source, scopeKey, sessionId).filter((tab) => tab.key !== tabKey);
+    const nextVisibleActive = nextActiveAfterClose(visibleBeforeClose, tabKey, activeKey);
+    const nextActive = { ...(source.activeTabBySession || {}) };
+    if (sessionId) {
+      if (isSessionScopedTabKey(nextVisibleActive)) nextActive[sessionId] = nextVisibleActive;
+      else delete nextActive[sessionId];
+    }
+    return {
+      ...source,
+      toolTabsByView: withToolTabs(source, scopeKey, sessionId, remaining),
+      activeTabBySession: nextActive,
+      activeTabByView: {
+        ...(source.activeTabByView || {}),
+        [viewKey(scopeKey, sessionId)]: nextVisibleActive,
+      },
+      tabOrderByView: removeKeysFromOrders(source.tabOrderByView, [tabKey]),
+    };
+  }
   if (isSimulatorTabKey(tabKey) && sessionId) {
     const remaining = simulatorTabsForSession(source, sessionId).filter((tab) => tab.key !== tabKey);
     const nextActive = { ...(source.activeTabBySession || {}) };
@@ -1059,6 +1243,7 @@ export function closeVisiblePreviewTabs(state, { scopeKey = '', sessionId = '' }
   const nextActiveByView = { ...(source.activeTabByView || {}) };
   delete nextFileTabs[viewKey(scopeKey, sessionId)];
   delete nextActiveByView[viewKey(scopeKey, sessionId)];
+  const nextToolTabs = withToolTabs(source, scopeKey, sessionId, []);
 
   const nextChangeTabs = { ...(source.changeTabsBySession || {}) };
   const nextBrowserTabs = { ...(source.browserTabsBySession || {}) };
@@ -1076,6 +1261,7 @@ export function closeVisiblePreviewTabs(state, { scopeKey = '', sessionId = '' }
   return {
     ...source,
     fileTabsByView: nextFileTabs,
+    toolTabsByView: nextToolTabs,
     changeTabsBySession: nextChangeTabs,
     browserTabsBySession: nextBrowserTabs,
     simulatorTabsBySession: nextSimulatorTabs,
@@ -1143,7 +1329,7 @@ export function activatePreviewTab(state, { scopeKey = '', sessionId = '', tabKe
       },
     };
   }
-  if (scopeKey) {
+  if (scopeKey || isToolTabKey(tabKey)) {
     return {
       ...source,
       activeTabByView: {

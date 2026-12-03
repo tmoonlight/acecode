@@ -24,19 +24,63 @@ function run(name, fn) {
   }
 }
 
-run('preview plus menu exposes exactly file, browser and side chat actions', () => {
+// 场景:点详情面板页签栏的加号。
+// 期望:不弹菜单,直接开一个空白页签;页签里是「打开」区的五张卡片,顺序固定。
+// 回归:加号又变回下拉菜单,或卡片在别处另开页签而不是接替这个空白页签。
+run('preview plus button opens a blank tab whose cards replace that tab', () => {
   const preview = source('../components/PreviewDetailsPanel.jsx');
-  const menu = between(preview, 'const items = useMemo(() => [', '], [onOpenBrowser');
+  const newTab = source('../components/PreviewNewTab.jsx');
+  const chat = source('../components/ChatView.jsx');
+  const addButton = between(preview, 'const addButton = (', '</button>');
+
+  assert.match(addButton, /onClick=\{\(\) => onOpenNewTab\?\.\(\)\}/);
+  assert.doesNotMatch(addButton, /aria-haspopup|aria-expanded/);
+  assert.doesNotMatch(preview, /PreviewAddMenu|ace-preview-add-menu/);
+  assert.match(chat, /const openNewPreviewTab = useStableCallback\(\(\) => \(\s*selectPreview\(\(prev\) => openNewTab\(prev, previewContext\)\)/);
+  assert.match(chat, /onOpenNewTab=\{openNewPreviewTab\}/);
+
+  const grid = between(newTab, '<div className="ace-preview-newtab-grid">', '</div>');
   assert.deepEqual(
-    [...menu.matchAll(/label: '([^']+)'/g)].map((match) => match[1]),
-    ['文件', '浏览器', '侧边聊天'],
+    [...grid.matchAll(/<TerminalCard\b|<ToolCard icon="[^"]+" label="([^"]+)"/g)]
+      .map((match) => match[1] || '终端'),
+    ['文件', '终端', '侧边聊天', '变更', '浏览器'],
   );
-  assert.equal((menu.match(/key:/g) || []).length, 3);
-  assert.match(menu, /action: onOpenFile/);
-  assert.doesNotMatch(menu, /终端|onOpenTerminal/);
-  assert.match(preview, /aria-haspopup="menu"/);
-  assert.match(preview, /data-ace-native-overlay="overlap"/);
-  assert.match(preview, /isDismissShortcut\(event\)/);
+  // 浏览器卡片只在宿主有内嵌浏览器时出现;页面不带搜索栏。
+  assert.match(grid, /\{browserAvailable && \(/);
+  assert.doesNotMatch(newTab, /<input\b/);
+  // 卡片回调都带上空白页签自己的 key,目标内容接替它的位置。
+  for (const action of ['File', 'Terminal', 'SideChat', 'Changes', 'Browser']) {
+    assert.match(preview, new RegExp(`onNewTab${action}\\(tabKey`));
+  }
+  assert.match(chat, /replacePreviewTab\(/);
+});
+
+// 场景:空白页签里的终端卡片。
+// 期望:卡片本身用默认终端打开;右侧是并排的另一个按钮,弹出终端类型菜单
+//       (不把按钮嵌在按钮里);终端页签带着 xterm,只在第一次打开终端时才加载。
+run('terminal card is a split button and the terminal tab loads xterm on demand', () => {
+  const preview = source('../components/PreviewDetailsPanel.jsx');
+  const newTab = source('../components/PreviewNewTab.jsx');
+  const chat = source('../components/ChatView.jsx');
+  const terminal = source('../components/PreviewTerminal.jsx');
+  const card = between(newTab, 'function TerminalCard', 'export function PreviewNewTab');
+
+  assert.match(card, /className="ace-preview-newtab-split-main"[\s\S]*?onClick=\{\(\) => open\(\)\}/);
+  assert.match(card, /className="ace-preview-newtab-split-caret"[\s\S]*?aria-haspopup="menu"/);
+  assert.match(card, /<AnchoredMenu/);
+  assert.match(card, /buildShellMenuItems\(shells\.shells, shells\.defaultId\)/);
+  assert.match(card, /<GitBashPathDialog/);
+
+  assert.match(preview, /const PreviewTerminal = lazy\(\(\) => import\('\.\/PreviewTerminal\.jsx'\)/);
+  for (const file of [preview, newTab, chat]) {
+    assert.doesNotMatch(file, /from '@xterm|from '\.\/ptyTerminal\.js'|from '\.\/PreviewTerminal\.jsx'/);
+  }
+  // 终端实例存在组件之外,组件卸载只摘承载元素;关页签才销毁并结束终端。
+  assert.match(terminal, /registerPreviewTerminal\(ptyId, terminal\)/);
+  assert.doesNotMatch(terminal, /\.dispose\(\)/);
+  assert.match(chat, /disposePreviewTerminal\(tab\.ptyId\);\s*api\.deletePty\(tab\.ptyId\)/);
+  // 右键沿用底部控制台的复制 / 粘贴(DesktopContextMenu 按这个类名放行)。
+  assert.match(terminal, /className="ace-console-term ace-preview-terminal"/);
 });
 
 run('preview plus button follows the last tab until measured overflow pins it', () => {
@@ -74,7 +118,7 @@ run('preview file action uses the native single-file picker when present and the
   assert.match(chat, /const openPreviewFilePicker = useStableCallback\(async/);
   assert.match(chat, /pickPreviewFile\(sidePanelCwd, \{ api \}\)/);
   assert.match(chat, /openFilePreview\(picked\.path\)/);
-  assert.match(chat, /onOpenFile=\{sidePanelCwd \? openPreviewFilePicker : null\}/);
+  assert.match(chat, /onNewTabFile=\{sidePanelCwd \? openPreviewFilePicker : null\}/);
   assert.doesNotMatch(chat, /hasNativePreviewFilePicker\(\)/);
   assert.match(desktop, /host\.bind\("aceDesktop_pickPreviewFile"/);
   assert.match(desktop, /acecode::desktop::pick_single_file/);
@@ -218,9 +262,44 @@ run('side chat entries share an isolated floating conversation controller', () =
   const chat = source('../components/ChatView.jsx');
   assert.match(chat, /sideChatSessions\.get\([\s\S]*?api\.streamSideChat\(sid, options\)/);
   assert.match(chat, /sideChat\.submit\(question\)/);
-  assert.match(chat, /<SideChatWindow[\s\S]*?onDraftChange=\{sideChat\.setDraft\}/);
+  assert.match(chat, /onDraftChange: sideChat\.setDraft,/);
+  assert.match(chat, /<SideChatWindow\s+\{\.\.\.sideChatViewProps\}/);
+  assert.match(chat, /<SideChatPanel \{\.\.\.sideChatViewProps\} \/>/);
   assert.doesNotMatch(chat, /<SideQuestion(?:Composer|Card)/);
-  assert.match(chat, /onOpenSideChat=\{openSideQuestionComposer\}/);
+});
+
+// 场景:侧边聊天有两种展示 —— 顶栏按钮下的悬浮窗口,和详情面板里的页签。
+// 期望:两者互斥(页签存在时不显示窗口,顶栏按钮也不算按下);点空白页签的卡片把它
+//       停靠进页签,点顶栏按钮把它弹出成窗口。
+// 回归:停靠 / 弹出经过 sideChat.close(),把正在生成的回答停掉;或者窗口与页签同时出现。
+run('side chat docks into a preview tab and pops back out without stopping the answer', () => {
+  const chat = source('../components/ChatView.jsx');
+  const side = source('../components/SideChatWindow.jsx');
+  const dock = between(chat, 'const openNewTabSideChat = useStableCallback', 'const openNewTabChanges');
+  const toggle = between(chat, 'const toggleSideChatWindow = useStableCallback', 'const sendSelectionToSideChat');
+  const undock = between(toggle, 'if (docked) {', 'return;');
+  const show = between(chat, 'const showSideChat = useStableCallback', 'const openSideQuestionComposer');
+
+  assert.match(chat, /const sideChatDocked = previewTabs\.some\(\(tab\) => tab\.type === PREVIEW_TAB_TYPES\.SIDE_CHAT\)/);
+  assert.match(chat, /open=\{sideChatState\.open && !sideChatDocked\}/);
+  assert.match(chat, /sideChatOpen=\{sideChatState\.open && !sideChatDocked\}/);
+  assert.match(chat, /onToggleSideChat=\{toggleSideChatWindow\}/);
+
+  assert.match(dock, /openSideChatTab\(prev, previewContext\)/);
+  assert.match(dock, /sideChat\.open\(\)/);
+  assert.doesNotMatch(dock, /sideChat\.close\(/);
+  assert.match(undock, /closePreviewTab\(prev, \{ \.\.\.previewContext, tabKey: docked\.key \}\)/);
+  assert.match(undock, /sideChat\.open\(\)/);
+  assert.doesNotMatch(undock, /sideChat\.close\(/);
+  // /btw、/side、「发到侧边对话」:停靠着就激活页签,不另开窗口。
+  assert.match(show, /activatePreviewTab\(prev, \{ \.\.\.previewContext, tabKey: docked\.key \}\)/);
+  assert.equal((chat.match(/showSideChat\(\);/g) || []).length, 3);
+  // 只有关掉页签才等同最小化。
+  assert.match(chat, /tab\.type === PREVIEW_TAB_TYPES\.SIDE_CHAT\)\) sideChat\.close\(\);/);
+  // 页签外壳保留窗口的按键隔离,但没有 Esc 关闭,卸载时也不碰控制器。
+  const panel = between(side, 'export function SideChatPanel', 'export default SideChatWindow');
+  assert.match(panel, /onKeyDown=\{\(event\) => \{[\s\S]*?event\.stopPropagation\(\);/);
+  assert.doesNotMatch(panel, /isDismissShortcut|onClose/);
 });
 
 // 场景:侧边回答生成中,用户切到别的会话或离开会话页。

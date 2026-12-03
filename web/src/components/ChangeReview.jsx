@@ -241,7 +241,7 @@ export function ChangeCompactList({
         data-desktop-review-file-count={String(changeSummary.fileCount || 0)}
       >
         <div className="ace-review-title">
-          <VsIcon name="editWindow" size={15} />
+          <VsIcon name="diff" size={15} />
           <span>变更</span>
         </div>
         <ChangeTotals summary={changeSummary} compact />
@@ -284,7 +284,7 @@ export function ChangeConversationCard({
     <div className="ace-change-card" data-change-region="conversation">
       <div className="ace-change-card-header">
         <div className="ace-change-card-title">
-          <VsIcon name="edit" size={14} />
+          <VsIcon name="diff" size={14} />
           <div className="ace-change-card-title-stack">
             <ChangeTotals summary={changeSummary} />
             {title && <span className="ace-change-card-subtitle">{title}</span>}

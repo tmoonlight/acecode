@@ -508,7 +508,7 @@ export function SummaryPanel({
         <>
           <div className="h-px bg-border mx-2 my-2" />
           <Section title="变更">
-            <Row icon="edit" onClick={onOpenChanges}>
+            <Row icon="diff" onClick={onOpenChanges}>
               <span className="ace-change-add">+{formatChangeCount(changes.additions)}</span>{' '}
               <span className="ace-change-del">−{formatChangeCount(changes.deletions)}</span>
             </Row>

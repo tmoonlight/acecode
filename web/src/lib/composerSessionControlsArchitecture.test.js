@@ -341,7 +341,8 @@ run('main and side composer variants deep-link model settings through the app ca
   const callbackProps = chatView.match(/^\s+onOpenModelSettings,$/gm) || [];
 
   assert.equal(callbackProps.length, 2);
-  assert.match(chatView, /onOpenModelSettings: onOpenModelSettings \? \(\) => \{\s+sideChat\.close\(\);\s+onOpenModelSettings\(\);/);
+  // 悬浮窗口会挡住设置页,先收起再打开;停靠在详情面板页签里时不挡,不收。
+  assert.match(chatView, /onOpenModelSettings: onOpenModelSettings \? \(\) => \{[\s\S]{0,120}?if \(!sideChatDocked\) sideChat\.close\(\);\s+onOpenModelSettings\(\);/);
   assert.match(app, /onOpenModelSettings=\{\(\) => openSettingsSection\('models'\)\}/);
 });
 

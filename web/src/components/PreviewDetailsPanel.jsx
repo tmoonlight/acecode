@@ -1,5 +1,4 @@
-import { isDismissShortcut } from '../lib/shortcutBindings.js';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkbenchState } from '../lib/useWorkbenchState.js';
 import { useWorkbenchScroll } from '../lib/useWorkbenchScroll.js';
@@ -12,6 +11,7 @@ import {
   previewAbsolutePath,
   previewTabHasUnsavedDraft,
   resolveSessionChangesTabContent,
+  terminalTabLabel,
 } from '../lib/previewTabs.js';
 import {
   previewTabListOverflows,
@@ -25,6 +25,11 @@ import { IosSimulatorIcon, IosSimulatorPanel } from './IosSimulatorPanel.jsx';
 import { SessionChangeDetails } from './ChangeReview.jsx';
 import { GitChangeDetails } from './GitChangeReview.jsx';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
+import { PreviewNewTab } from './PreviewNewTab.jsx';
+
+// 终端页签带着 xterm,第一次打开终端时才加载。
+const PreviewTerminal = lazy(() => import('./PreviewTerminal.jsx')
+  .then((module) => ({ default: module.PreviewTerminal })));
 
 function fileName(path) {
   const name = String(path || '').split(/[\\/]/).filter(Boolean).pop();
@@ -42,8 +47,23 @@ function tabLabel(tab) {
     return count > 0 ? `变更(${count} 文件)` : '变更';
   }
   if (tab.type === PREVIEW_TAB_TYPES.BACKGROUND_TASKS) return '后台任务';
+  if (tab.type === PREVIEW_TAB_TYPES.NEW_TAB) return '新标签页';
+  if (tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT) return '侧边聊天';
+  if (tab.type === PREVIEW_TAB_TYPES.TERMINAL) {
+    return (terminalTabLabel(tab.title) || '终端') + (tab.exited ? ' (已退出)' : '');
+  }
   return tab.title || fileName(tab.path);
 }
+
+// 页签标题前的图标。文件 / 浏览器 / 模拟器各有自己的图标组件,其余按类型取。
+const TAB_TYPE_ICONS = {
+  [PREVIEW_TAB_TYPES.SESSION_CHANGES]: 'diff',
+  [PREVIEW_TAB_TYPES.GIT_CHANGES]: 'diff',
+  [PREVIEW_TAB_TYPES.BACKGROUND_TASKS]: 'embedding',
+  [PREVIEW_TAB_TYPES.NEW_TAB]: 'add',
+  [PREVIEW_TAB_TYPES.TERMINAL]: 'terminal',
+  [PREVIEW_TAB_TYPES.SIDE_CHAT]: 'chat',
+};
 
 function BrowserTabIcon({ favicon }) {
   const [failed, setFailed] = useState(false);
@@ -65,108 +85,6 @@ function BrowserTabIcon({ favicon }) {
       className="ace-preview-details-tab-icon ace-preview-details-tab-favicon"
       onError={() => setFailed(true)}
     />
-  );
-}
-
-function PreviewAddMenu({
-  anchorRef,
-  onClose,
-  onOpenFile,
-  onOpenBrowser,
-  onOpenSideChat,
-}) {
-  const menuRef = useRef(null);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
-  const items = useMemo(() => [
-    { key: 'file', label: '文件', icon: 'openFile', action: onOpenFile },
-    { key: 'browser', label: '浏览器', icon: 'globe', action: onOpenBrowser },
-    { key: 'side-chat', label: '侧边聊天', icon: 'brain', action: onOpenSideChat },
-  ], [onOpenBrowser, onOpenFile, onOpenSideChat]);
-
-  useLayoutEffect(() => {
-    const anchor = anchorRef.current;
-    if (!anchor) return;
-    const rect = anchor.getBoundingClientRect();
-    const width = 190;
-    setPosition({
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-      top: Math.min(rect.bottom + 6, window.innerHeight - 146),
-    });
-  }, [anchorRef]);
-
-  useEffect(() => {
-    const menu = menuRef.current;
-    menu?.querySelector('button:not(:disabled)')?.focus();
-    const handlePointerDown = (event) => {
-      if (menu?.contains(event.target) || anchorRef.current?.contains(event.target)) return;
-      onClose?.();
-    };
-    const handleKeyDown = (event) => {
-      if (isDismissShortcut(event)) {
-        event.preventDefault();
-        onClose?.();
-        anchorRef.current?.focus();
-      }
-    };
-    const handleViewportChange = () => onClose?.();
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
-    };
-  }, [anchorRef, onClose]);
-
-  const moveFocus = (event, direction) => {
-    const buttons = Array.from(menuRef.current?.querySelectorAll('button:not(:disabled)') || []);
-    if (buttons.length === 0) return;
-    const current = buttons.indexOf(document.activeElement);
-    const next = direction === 'first'
-      ? 0
-      : direction === 'last'
-        ? buttons.length - 1
-        : (current + direction + buttons.length) % buttons.length;
-    event.preventDefault();
-    buttons[next]?.focus();
-  };
-
-  return createPortal(
-    <div
-      ref={menuRef}
-      className="ace-preview-add-menu"
-      role="menu"
-      aria-label="打开工具"
-      data-ace-native-overlay="overlap"
-      style={{ left: position.left, top: position.top }}
-      onKeyDown={(event) => {
-        if (event.key === 'ArrowDown') moveFocus(event, 1);
-        else if (event.key === 'ArrowUp') moveFocus(event, -1);
-        else if (event.key === 'Home') moveFocus(event, 'first');
-        else if (event.key === 'End') moveFocus(event, 'last');
-      }}
-    >
-      {items.map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          role="menuitem"
-          className="ace-preview-add-menu-item"
-          disabled={!item.action}
-          onClick={() => {
-            onClose?.();
-            item.action?.();
-          }}
-        >
-          <VsIcon name={item.icon} size={16} />
-          <span>{item.label}</span>
-        </button>
-      ))}
-    </div>,
-    document.body,
   );
 }
 
@@ -335,11 +253,21 @@ export function PreviewDetailsPanel({
   onToggleMaximize,
   onTogglePresentation,
   onToggleSidePanelList,
-  onOpenFile,
   onOpenBrowser,
   onRetargetSimulatorTab,
-  onOpenSideChat,
   onHide,
+  // 加号:开一个空白页签。空白页签里的卡片回调都带上该页签的 key,目标内容接替它;
+  // 传 null 的卡片禁用。
+  onOpenNewTab,
+  onNewTabFile = null,
+  onNewTabTerminal = null,
+  onNewTabSideChat = null,
+  onNewTabChanges = null,
+  onNewTabBrowser = null,
+  newTabBrowserAvailable = false,
+  onTerminalTabChange,
+  // 侧边聊天页签的内容由 ChatView 渲染好传进来(只在该页签激活时非空)。
+  sideChatContent = null,
   agentBrowserActive = false,
   nativeSurfacesVisible = true,
   onAddBrowserContext,
@@ -358,10 +286,8 @@ export function PreviewDetailsPanel({
   const tabDragRef = useRef(null);
   const tabAutoScrollFrameRef = useRef(null);
   const suppressTabClickRef = useRef(false);
-  const addButtonRef = useRef(null);
   const [tabDragState, setTabDragState] = useState(null);
   const [tabDragGhost, setTabDragGhost] = useState(null);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [tabsOverflow, setTabsOverflow] = useState(false);
   const [wrapPreview, setWrapPreview] = useWorkbenchState(owner, 'fileWrap', false);
   useWorkbenchScroll(owner, 'previewTabScroll', tabListRef, tabs.length);
@@ -440,6 +366,37 @@ export function PreviewDetailsPanel({
     }
     if (active.type === PREVIEW_TAB_TYPES.BACKGROUND_TASKS) {
       return backgroundTasksContent;
+    }
+    if (active.type === PREVIEW_TAB_TYPES.SIDE_CHAT) {
+      return sideChatContent;
+    }
+    if (active.type === PREVIEW_TAB_TYPES.NEW_TAB) {
+      const tabKey = active.key;
+      return (
+        <PreviewNewTab
+          key={tabKey}
+          api={api}
+          browserAvailable={newTabBrowserAvailable}
+          onOpenFile={onNewTabFile && (() => onNewTabFile(tabKey))}
+          onOpenTerminal={onNewTabTerminal && ((shellId) => onNewTabTerminal(tabKey, shellId))}
+          onOpenSideChat={onNewTabSideChat && (() => onNewTabSideChat(tabKey))}
+          onOpenChanges={onNewTabChanges && (() => onNewTabChanges(tabKey))}
+          onOpenBrowser={onNewTabBrowser && (() => onNewTabBrowser(tabKey))}
+        />
+      );
+    }
+    if (active.type === PREVIEW_TAB_TYPES.TERMINAL) {
+      const ptyId = active.ptyId;
+      return (
+        <Suspense fallback={null}>
+          <PreviewTerminal
+            key={ptyId}
+            ptyId={ptyId}
+            onTitle={(title) => onTerminalTabChange?.(ptyId, { title })}
+            onExit={() => onTerminalTabChange?.(ptyId, { exited: true })}
+          />
+        </Suspense>
+      );
     }
     if (active.type === PREVIEW_TAB_TYPES.SIMULATOR) {
       return (
@@ -521,7 +478,7 @@ export function PreviewDetailsPanel({
         onRefresh={() => onRefreshTab?.(active.key)}
       />
     );
-  }, [active, agentBrowserActive, api, backgroundTasksContent, browserRecentFiles, busy, changeGroups, changeSummary, cwd, fileActionsHost, nativeSurfacesVisible, onAddBrowserContext, onEditFileTab, onOpenBrowser, onOpenFilePreview, onRefreshTab, onReplaceBrowserTabWithFile, onRetargetSimulatorTab, onSelectChangeFile, onSelectGitChangeFile, owner, selectionContexts, sessionChangesReady, sessionId, setWrapPreview, textZoom, turnChangeSets, wrapPreview]);
+  }, [active, agentBrowserActive, api, backgroundTasksContent, browserRecentFiles, busy, changeGroups, changeSummary, cwd, fileActionsHost, nativeSurfacesVisible, newTabBrowserAvailable, onAddBrowserContext, onEditFileTab, onNewTabBrowser, onNewTabChanges, onNewTabFile, onNewTabSideChat, onNewTabTerminal, onOpenBrowser, onOpenFilePreview, onRefreshTab, onReplaceBrowserTabWithFile, onRetargetSimulatorTab, onSelectChangeFile, onSelectGitChangeFile, onTerminalTabChange, owner, selectionContexts, sessionChangesReady, sessionId, setWrapPreview, sideChatContent, textZoom, turnChangeSets, wrapPreview]);
 
   const handleTabWheel = useCallback((event) => {
     const el = tabListRef.current;
@@ -874,22 +831,16 @@ export function PreviewDetailsPanel({
     if (next !== el.scrollLeft) el.scrollLeft = next;
   }, [active?.key, tabs]);
 
-  useEffect(() => {
-    setAddMenuOpen(false);
-  }, [tabsOverflow]);
-
   if (!active || tabs.length === 0) return null;
 
+  // 加号不弹菜单:直接开一个空白页签,由页签里的卡片选要打开什么。
   const addButton = (
     <button
-      ref={addButtonRef}
       type="button"
       className="ace-preview-details-add"
-      title="打开工具"
-      aria-label="打开工具"
-      aria-haspopup="menu"
-      aria-expanded={addMenuOpen}
-      onClick={() => setAddMenuOpen((open) => !open)}
+      title="新标签页"
+      aria-label="新标签页"
+      onClick={() => onOpenNewTab?.()}
     >
       <VsIcon name="add" size={15} />
     </button>
@@ -914,7 +865,7 @@ export function PreviewDetailsPanel({
               const isFileTab = tab.type === PREVIEW_TAB_TYPES.FILE;
               const isBrowserTab = tab.type === PREVIEW_TAB_TYPES.BROWSER;
               const isSimulatorTab = tab.type === PREVIEW_TAB_TYPES.SIMULATOR;
-              const isTaskTab = tab.type === PREVIEW_TAB_TYPES.BACKGROUND_TASKS;
+              const typeIcon = TAB_TYPE_ICONS[tab.type];
               const dirty = previewTabHasUnsavedDraft(tab);
               const tabAbsolutePath = isFileTab
                 ? previewAbsolutePath({ cwd: tab.cwd || cwd || '', path: tab.path || '' })
@@ -975,8 +926,8 @@ export function PreviewDetailsPanel({
                   {isSimulatorTab && (
                     <IosSimulatorIcon size={16} className="ace-preview-details-tab-icon" />
                   )}
-                  {isTaskTab && (
-                    <VsIcon name="embedding" size={16} className="ace-preview-details-tab-icon" />
+                  {typeIcon && (
+                    <VsIcon name={typeIcon} size={16} className="ace-preview-details-tab-icon" />
                   )}
                   <span className="ace-preview-details-tab-label">{label}</span>
                   <span
@@ -1077,15 +1028,6 @@ export function PreviewDetailsPanel({
           <span className="ace-preview-details-tab-label">{tabDragGhost.label}</span>
         </div>,
         document.body,
-      )}
-      {addMenuOpen && (
-        <PreviewAddMenu
-          anchorRef={addButtonRef}
-          onClose={() => setAddMenuOpen(false)}
-          onOpenFile={onOpenFile}
-          onOpenBrowser={onOpenBrowser}
-          onOpenSideChat={onOpenSideChat}
-        />
       )}
     </div>
   );

@@ -139,7 +139,7 @@ export function GitChangesPanel({
     <div className="ace-change-compact-panel" data-change-region="side-panel-git">
       <div className="ace-change-compact-summary" data-desktop-review-kind="summary">
         <div className="ace-review-title min-w-0">
-          <VsIcon name="editWindow" size={15} className="shrink-0" />
+          <VsIcon name="diff" size={15} className="shrink-0" />
           <span className="shrink-0">变更</span>
           <span className="text-fg-mute font-normal min-w-0 basis-[72px] truncate max-w-[72px]" title={list?.branch || gitInfo.branch}>
             {list?.branch || gitInfo.branch}

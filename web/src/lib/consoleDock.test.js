@@ -50,6 +50,20 @@ run('terminal restore filters owners and preserves the selected tab and ordering
   assert.equal(ptyCreateOptions({ owner: 'draft:new' }).owner_id, 'draft:new');
 });
 
+// 触发场景:右侧详情面板里开着一个终端页签(终端 a2),随后第一次展开底部控制台。
+// 期望行为:控制台恢复时跳过 a2,只认领 a1;原来记着 a2 的停靠区页签也一并丢掉。
+// 回归表现:不排除的话同一个终端在停靠区和页签里各连一次,两边互相抢窗口尺寸。
+run('terminal restore skips terminals held by preview tabs', () => {
+  const state = addTab(addTab(createDockTabs(), { id: 'a2' }), { id: 'a1' });
+  const sessions = [
+    { id: 'a1', owner_id: 'session:a' },
+    { id: 'a2', owner_id: 'session:a' },
+  ];
+  const restored = restoreDockTabs(state, sessions, 'session:a', new Set(['a2']));
+  assert.deepEqual(restored.tabs.map((tab) => tab.id), ['a1']);
+  assert.equal(restored.activeId, 'a1');
+});
+
 // 触发场景:连续新建两个 tab。期望:后建者成为激活 tab,顺序保留。
 run('addTab appends and activates the new tab', () => {
   let s = createDockTabs();

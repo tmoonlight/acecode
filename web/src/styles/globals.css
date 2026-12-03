@@ -5531,8 +5531,7 @@ a.ace-thread-link:focus-visible {
   border-left: 0;
   border-right: 1px solid var(--ace-border);
 }
-.ace-preview-details-add:hover,
-.ace-preview-details-add[aria-expanded="true"] {
+.ace-preview-details-add:hover {
   background: var(--ace-surface-alt);
   color: var(--ace-fg);
 }
@@ -5540,46 +5539,6 @@ a.ace-thread-link:focus-visible {
 .ace-preview-details-action:focus-visible {
   outline: 2px solid var(--ace-accent);
   outline-offset: -2px;
-}
-.ace-preview-add-menu {
-  position: fixed;
-  z-index: 95;
-  width: 190px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 5px;
-  border: 1px solid var(--ace-border);
-  border-radius: 10px;
-  background: var(--ace-surface);
-  color: var(--ace-fg);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
-}
-.ace-preview-add-menu-item {
-  width: 100%;
-  min-height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.ace-preview-add-menu-item:hover,
-.ace-preview-add-menu-item:focus-visible {
-  outline: none;
-  background: var(--ace-surface-hi);
-}
-.ace-preview-add-menu-item:disabled {
-  color: var(--ace-fg-mute);
-  opacity: 0.45;
-  cursor: default;
 }
 .ace-preview-details-action {
   width: 28px;
@@ -5593,6 +5552,125 @@ a.ace-thread-link:focus-visible {
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+
+/* 加号打开的空白页签(版式照 Codex 的 New Tab「打开」区):一排工具卡片,
+   点一张,对应内容接替这个页签。 */
+.ace-preview-newtab {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: clamp(32px, 24vh, 240px) 20px 32px;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  user-select: none;
+}
+.ace-preview-newtab-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+}
+.ace-preview-newtab-heading {
+  margin: 0;
+  color: var(--ace-fg-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ace-preview-newtab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 10px;
+}
+.ace-preview-newtab-card,
+.ace-preview-newtab-split-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 22px;
+  min-width: 0;
+  padding: 18px;
+  border: 0;
+  color: var(--ace-fg);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+.ace-preview-newtab-card {
+  position: relative;
+  min-height: 104px;
+  border-radius: 16px;
+  background: var(--ace-surface-alt);
+}
+.ace-preview-newtab-card:hover:not(:disabled) {
+  background: var(--ace-surface-hi);
+}
+.ace-preview-newtab-card:disabled,
+.ace-preview-newtab-split-main:disabled,
+.ace-preview-newtab-split-caret:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ace-preview-newtab-card:focus-visible,
+.ace-preview-newtab-split-main:focus-visible,
+.ace-preview-newtab-split-caret:focus-visible {
+  outline: 2px solid var(--ace-accent);
+  outline-offset: -2px;
+}
+/* 终端卡片分两段:卡片本身用默认终端打开,右侧箭头选终端类型。悬停各亮各的。 */
+.ace-preview-newtab-card.ace-preview-newtab-split {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  cursor: default;
+}
+.ace-preview-newtab-card.ace-preview-newtab-split:hover {
+  background: var(--ace-surface-alt);
+}
+.ace-preview-newtab-split-main {
+  flex: 1 1 auto;
+  background: transparent;
+}
+.ace-preview-newtab-split-caret {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ace-border);
+  background: transparent;
+  color: var(--ace-fg-mute);
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
+}
+.ace-preview-newtab-split-main:hover:not(:disabled),
+.ace-preview-newtab-split-caret:hover:not(:disabled),
+.ace-preview-newtab-split-caret[aria-expanded="true"] {
+  background: var(--ace-surface-hi);
+  color: var(--ace-fg);
+}
+
+/* 终端页签:终端占满页签内容区,底色与底部控制台一致。xterm 的承载元素由
+   PreviewTerminal 命令式接上 / 摘下。 */
+.ace-preview-terminal {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 4px 4px 10px;
+  background: var(--ace-bg);
+}
+.ace-preview-terminal-host {
+  width: 100%;
+  height: 100%;
 }
 
 /* Agent Browser: React owns the chrome, while the native WebView2 controller
@@ -6917,7 +6995,7 @@ a.ace-thread-link:focus-visible {
   margin-top: 7px;
 }
 /* Agent Browser 新标签页(版式照 Codex 的 New Tab):推荐 = 常访问网站,
-   最近 = 本会话改过的文件。Codex 的「工具」区不做。 */
+   最近 = 本会话改过的文件。Codex 的「工具」区在 .ace-preview-newtab。 */
 .ace-agent-browser-newtab {
   position: absolute;
   inset: 0;

@@ -4,21 +4,15 @@
 // 容器(display 切换)。xterm/WS/重连等命令式资源全放 ref Map,不进 React
 // state — 折叠只把高度归 0,实例与连接全部保活,重开即续(SidePanel 同模式)。
 //
-// 协议(lib/consoleDock.js::parsePtyFrame):服务端 binary 帧首字节 0x00 为
-// JSON 控制帧({cursor}/{exit_code}),其余为原始 VT 字节直喂 xterm;键入
-// 字节原样 ws.send。断线(非 1000)按 nextReconnectDelay 退避,携带本地
-// cursor 续传,刷新页面后 listPty 恢复 running 会话并从 cursor=0 回放。
+// 单个终端的 xterm 与连接协议在 components/ptyTerminal.js(与右侧详情面板的
+// 终端页签共用);刷新页面后 listPty 恢复 running 会话并从 cursor=0 回放。
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { sessionWorkbench } from '../lib/sessionWorkbench.js';
 import { useWorkbenchState } from '../lib/useWorkbenchState.js';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import { matchAppShortcut, withAppShortcutHint } from '../lib/appShortcuts.js';
-import '@xterm/xterm/css/xterm.css';
+import { withAppShortcutHint } from '../lib/appShortcuts.js';
 
 import { createApi } from '../lib/api.js';
-import { getToken } from '../lib/auth.js';
 import {
   CONSOLE_DOCK_MIN_HEIGHT,
   activateTab,
@@ -27,39 +21,25 @@ import {
   createDockTabs,
   fitDockHeight,
   markTabExited,
-  nextReconnectDelay,
-  parsePtyFrame,
   ptyCreateOptions,
-  ptyWsUrl,
   removeTab,
   renameTab,
   restoreDockTabs,
 } from '../lib/consoleDock.js';
+import { previewTerminalPtyIds } from '../lib/previewTabs.js';
 import { formatDroppedPaths, parseUriList } from '../lib/consoleDropPaths.js';
 import { FILE_TREE_DROP_EVENT, fileTreeTerminalText } from '../lib/fileTreeDrop.js';
 import { postWindowsNativeFilesystemDrop } from '../lib/desktopNativeFilesystemDrop.js';
 import { fileDropDiagnostic } from '../lib/macNativeFileDrag.js';
-import { copyTextToSystemClipboard, readTextFromSystemClipboard } from '../lib/systemClipboard.js';
 import { normalizeShells, buildShellMenuItems } from '../lib/consoleShells.js';
-import { CONSOLE_FONT_SIZE, resolveConsoleFont } from '../lib/consoleFont.js';
 import { useTheme } from '../theme.jsx';
 import { VsIcon } from './Icon.jsx';
-import { Modal } from './Modal.jsx';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
+import { GitBashPathDialog } from './GitBashPathDialog.jsx';
+import { createPtyTerminal, ptyTerminalCopyOrPaste, ptyTerminalTheme } from './ptyTerminal.js';
 import { toast } from './Toast.jsx';
 
 const api = createApi();
-
-const THEMES = {
-  dark: {
-    background: '#181818', foreground: '#cccccc',
-    cursor: '#cccccc', selectionBackground: 'rgba(204,204,204,0.25)',
-  },
-  light: {
-    background: '#fbfbfb', foreground: '#3b3b3b',
-    cursor: '#3b3b3b', selectionBackground: 'rgba(59,59,59,0.18)',
-  },
-};
 
 // 宿主 OS:desktop 壳由 init_script 注入 window.__ACECODE_OS__;浏览器直连兜底
 // 从 userAgent 推断(直连模式拖放拿不到完整路径,功能基本只对 desktop 有意义)。
@@ -123,8 +103,6 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
   const [shellMenuOpen, setShellMenuOpen] = useState(false);
   const shellGroupRef = useRef(null);
   const [bashPrompt, setBashPrompt] = useState(null); // null 或 {} 表示模态打开
-  const [bashPathInput, setBashPathInput] = useState('');
-  const [bashError, setBashError] = useState('');
   const entriesRef = useRef(new Map()); // id → {term, fit, ws, container, cursor, tries, timers, disposed}
   const bodyRef = useRef(null);
   const tabsStateRef = useRef(tabsState);
@@ -157,147 +135,44 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
   const teardownEntry = useCallback((id) => {
     const entry = entriesRef.current.get(id);
     if (!entry) return;
-    entry.disposed = true;
-    if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
-    if (entry.resizeTimer) clearTimeout(entry.resizeTimer);
-    if (entry.ws) {
-      try { entry.ws.onclose = entry.ws.onmessage = null; entry.ws.close(1000); } catch {}
-    }
-    try { entry.term?.dispose(); } catch {}
+    entry.dispose();
     entriesRef.current.delete(id);
   }, []);
-
-  const scheduleResize = useCallback((id, cols, rows) => {
-    const entry = entriesRef.current.get(id);
-    if (!entry || entry.disposed) return;
-    if (entry.resizeTimer) clearTimeout(entry.resizeTimer);
-    // 100ms 防抖(opencode 同款):拖拽中不打爆 resize 端点。
-    entry.resizeTimer = setTimeout(() => {
-      entry.resizeTimer = null;
-      api.resizePty(id, cols, rows).catch(() => {});
-    }, 100);
-  }, []);
-
-  const connectWs = useCallback((id) => {
-    const entry = entriesRef.current.get(id);
-    if (!entry || entry.disposed) return;
-    const url = ptyWsUrl({
-      id,
-      cursor: entry.cursor,
-      token: getToken() || '',
-      pageProtocol: location.protocol,
-      pageHost: location.host,
-    });
-    const ws = new WebSocket(url);
-    ws.binaryType = 'arraybuffer';
-    entry.ws = ws;
-
-    ws.onopen = () => {
-      if (entry.disposed || entry.ws !== ws) return;
-      entry.tries = 0;
-      // 重连后把当前尺寸推给后端(连接断开期间可能拖过大小)。
-      if (entry.term) scheduleResize(id, entry.term.cols, entry.term.rows);
-    };
-    ws.onmessage = (ev) => {
-      if (entry.disposed || entry.ws !== ws) return;
-      if (typeof ev.data === 'string') {
-        entry.term?.write(ev.data);
-        entry.cursor += ev.data.length;
-        return;
-      }
-      const frame = parsePtyFrame(ev.data);
-      if (frame.kind === 'data') {
-        entry.term?.write(frame.bytes);
-        entry.cursor += frame.bytes.length;
-        return;
-      }
-      const payload = frame.payload;
-      if (!payload) return;
-      if (typeof payload.cursor === 'number') entry.cursor = payload.cursor;
-      if (typeof payload.exit_code === 'number') {
-        sessionWorkbench.set(entry.owner, 'consoleTabs', (s) => markTabExited(s, id, payload.exit_code), createDockTabs);
-        if (entry.term) {
-          entry.term.options.disableStdin = true;
-          entry.term.write(
-            `\r\n\x1b[90m[process exited with code ${payload.exit_code}]\x1b[0m\r\n`);
-        }
-      }
-    };
-    ws.onclose = (ev) => {
-      if (entry.ws === ws) entry.ws = null;
-      if (entry.disposed || ev.code === 1000) return;
-      const tab = sessionWorkbench.get(entry.owner, 'consoleTabs', createDockTabs).tabs.find((t) => t.id === id);
-      if (!tab || tab.status === 'exited') return;
-      entry.reconnectTimer = setTimeout(() => {
-        entry.reconnectTimer = null;
-        entry.tries += 1;
-        connectWs(id);
-      }, nextReconnectDelay(entry.tries));
-    };
-  }, [scheduleResize]);
 
   // tab 容器挂载回调:首次拿到 DOM 时创建 xterm 并连 WS。
   const mountContainer = useCallback((id, tabOwner, el) => {
     if (!el) return;
-    let entry = entriesRef.current.get(id);
-    if (entry && entry.container === el) return;
-    if (entry) return; // 容器被 React 重建的极端情况:保持原实例(display 切换不触发)
-    entry = {
-      owner: tabOwner,
-      term: null, fit: null, ws: null, container: el,
-      cursor: 0, tries: 0, reconnectTimer: null, resizeTimer: null,
-      disposed: false,
-    };
+    // 容器被 React 重建的极端情况:保持原实例(display 切换不触发)。
+    if (entriesRef.current.has(id)) return;
+    const tabsOf = () => sessionWorkbench.get(tabOwner, 'consoleTabs', createDockTabs).tabs;
+    const entry = createPtyTerminal({
+      id,
+      container: el,
+      mode,
+      onExit: (exitCode) => {
+        sessionWorkbench.set(tabOwner, 'consoleTabs', (s) => markTabExited(s, id, exitCode), createDockTabs);
+      },
+      onTitle: (title) => {
+        sessionWorkbench.set(tabOwner, 'consoleTabs', (s) => renameTab(s, id, title), createDockTabs);
+      },
+      shouldReconnect: () => {
+        const tab = tabsOf().find((t) => t.id === id);
+        return !!tab && tab.status !== 'exited';
+      },
+    });
+    entry.owner = tabOwner;
     entriesRef.current.set(id, entry);
-
-    const term = new Terminal({
-      fontSize: CONSOLE_FONT_SIZE,
-      fontFamily: resolveConsoleFont(el.ownerDocument, CONSOLE_FONT_SIZE),
-      scrollback: 10000,
-      cursorBlink: true,
-      theme: THEMES[mode === 'dark' ? 'dark' : 'light'],
-      convertEol: false,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    // Ctrl+` 必须放行冒泡到 window(useGlobalShortcut),否则终端聚焦时
-    // toggle 失灵 — opencode 同款处理,最易踩的坑。
-    // Ctrl+K(搜索面板)同理:xterm 处理过的键会 stopPropagation,不放行的话
-    // 终端聚焦时快捷键静默失效;代价是 shell 里的 Ctrl+K(bash kill-line)
-    // 让位给应用快捷键,与 VS Code 集成终端默认行为一致。
-    term.attachCustomKeyEventHandler((ev) => {
-      const shortcut = matchAppShortcut(ev);
-      if (shortcut && !['stop', 'reasoningUp', 'reasoningDown', 'dictation'].includes(shortcut)) return false;
-      return true;
-    });
-    term.onData((data) => {
-      const e = entriesRef.current.get(id);
-      if (e?.ws && e.ws.readyState === WebSocket.OPEN) e.ws.send(data);
-    });
-    term.onResize(({ cols, rows }) => scheduleResize(id, cols, rows));
-    // 终端内程序经 OSC 0/2 设置标题(cmd 的 title 命令 / TUI 应用) →
-    // tab 标题跟随,并同步回 daemon(刷新恢复会话时标题不丢)。
-    term.onTitleChange((title) => {
-      sessionWorkbench.set(entry.owner, 'consoleTabs', (s) => renameTab(s, id, title), createDockTabs);
-      const trimmed = String(title || '').trim();
-      if (trimmed) api.setPtyTitle(id, trimmed).catch(() => {});
-    });
-    entry.term = term;
-    entry.fit = fit;
     requestAnimationFrame(() => {
-      try { fit.fit(); } catch {}
+      entry.refit();
       // 新建 tab 挂载完成时它已是 activeId(addTab 切激活)→ 焦点直接进终端,
       // 用户敲键即生效,无需先点一下。
       if (tabsStateRef.current.activeId === id) focusTab(id);
     });
-
-    connectWs(id);
-  }, [connectWs, focusTab, mode, scheduleResize]);
+  }, [focusTab, mode]);
 
   // 主题切换:更新所有存活实例的配色。
   useEffect(() => {
-    const theme = THEMES[mode === 'dark' ? 'dark' : 'light'];
+    const theme = ptyTerminalTheme(mode);
     for (const entry of entriesRef.current.values()) {
       if (entry.term) entry.term.options.theme = theme;
     }
@@ -337,8 +212,6 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
       setTabsState((s) => addTab(s, info));
     } catch (err) {
       if (err?.body?.needs_path || err?.body?.shell === 'git-bash') {
-        setBashError('');
-        setBashPathInput('');
         setBashPrompt({ shellId: 'git-bash' });
       } else {
         console.warn('[console] create pty failed', err);
@@ -367,8 +240,6 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
     setShellMenuOpen(false);
     if (!item) return;
     if (item.needsPath || !item.available) {
-      setBashError('');
-      setBashPathInput('');
       setBashPrompt({ shellId: item.id });
       return;
     }
@@ -381,22 +252,14 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
     } catch { /* 默认持久化失败不致命:本次仍以该 shell 打开 */ }
   }, [createTab]);
 
-  // 提交用户指定的 Git Bash 路径:后端校验 + 持久化 → 刷新列表 → 用 git-bash 新建。
-  const submitBashPath = useCallback(async () => {
-    const path = bashPathInput.trim();
-    if (!path) { setBashError('请输入 bash.exe 完整路径'); return; }
-    try {
-      const { shells: ns, defaultId } = normalizeShells(
-        await api.setConsoleShellConfig({ git_bash_path: path, default_shell: 'git-bash' }));
-      setShells(ns);
-      setDefaultShellId(defaultId);
-      setBashPrompt(null);
-      toast({ kind: 'ok', text: '已记住 Git Bash 路径' });
-      await createTab('git-bash');
-    } catch (err) {
-      setBashError(err?.body?.error || err?.message || '保存失败');
-    }
-  }, [bashPathInput, createTab]);
+  // 用户指定的 Git Bash 路径已保存:刷新列表 → 用 git-bash 新建。
+  const onBashPathSaved = useCallback(async (config) => {
+    const { shells: ns, defaultId } = normalizeShells(config);
+    setShells(ns);
+    setDefaultShellId(defaultId);
+    setBashPrompt(null);
+    await createTab('git-bash');
+  }, [createTab]);
 
   const closeTab = useCallback((id) => {
     teardownEntry(id);
@@ -420,7 +283,10 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
     (async () => {
       try {
         const out = await api.listPty(owner);
-        const restored = setTabsState((prev) => restoreDockTabs(prev, out?.sessions || [], sessionWorkbench.resolve(owner)));
+        const heldByPreviewTabs = previewTerminalPtyIds(sessionWorkbench.get(owner, 'previews', () => ({})));
+        const restored = setTabsState((prev) => restoreDockTabs(
+          prev, out?.sessions || [], sessionWorkbench.resolve(owner), heldByPreviewTabs,
+        ));
         sessionWorkbench.set(owner, '$consoleRestored', true);
         if (restored.tabs.length === 0) await createTab();
       } catch (error) {
@@ -541,32 +407,14 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
     if (uris.length) injectTextToTab(tabId, formatDroppedPaths(uris, HOST_OS));
   }, [injectTextToTab, clearDropHover]);
 
-  // VS Code 式终端右键(rightClickBehavior=copyPaste):有选区 → 复制并清选区;
-  // 无选区 → 把剪贴板文本粘进该终端。不弹通用右键菜单(外层 DesktopContextMenu
-  // 已对 .ace-console-term 放行)。粘贴走 term.paste —— 它按 bracketed-paste 模式
-  // 正确包装后经 onData → ws.send,多行粘贴不会被 shell 逐行抢跑(同 xterm Ctrl+V)。
+  // VS Code 式终端右键:有选区 → 复制;无选区 → 粘贴(ptyTerminalCopyOrPaste)。
+  // 不弹通用右键菜单(外层 DesktopContextMenu 已对 .ace-console-term 放行)。
   const handleTermContextMenu = useCallback((tabId, event) => {
     event.preventDefault();
     event.stopPropagation();
     const term = entriesRef.current.get(tabId)?.term;
     if (!term) return;
-    (async () => {
-      try {
-        if (typeof term.hasSelection === 'function' && term.hasSelection()) {
-          const sel = term.getSelection?.() || '';
-          if (sel) {
-            await copyTextToSystemClipboard(sel);
-            term.clearSelection?.();
-            return;
-          }
-        }
-        const result = await readTextFromSystemClipboard();
-        if (result?.ok && result.text) {
-          term.paste(result.text);
-          focusTab(tabId);
-        }
-      } catch { /* 剪贴板读写失败静默忽略 */ }
-    })();
+    ptyTerminalCopyOrPaste(term).then((pasted) => { if (pasted) focusTab(tabId); });
   }, [focusTab]);
 
   // 右侧文件树里的行拖到终端上:贴入加好引号的绝对路径,与从系统拖文件进来相同。
@@ -756,43 +604,7 @@ export function ConsoleDock({ owner, open, height: preferredHeight, onHeightChan
         )}
       </div>
       {bashPrompt && (
-        <Modal onClose={() => setBashPrompt(null)} width={460}>
-          {({ close }) => (
-            <div className="p-4 flex flex-col gap-3">
-              <div className="text-sm font-medium text-fg">指定 Git Bash 路径</div>
-              <div className="text-[12px] text-fg-mute leading-relaxed">
-                未自动找到 Git Bash。请输入 <code>bash.exe</code> 的完整路径
-                (例如 <code>C:\Program Files\Git\bin\bash.exe</code>)。保存后会永久记住。
-              </div>
-              <input
-                type="text"
-                autoFocus
-                className="w-full h-9 px-2.5 rounded-md bg-surface-alt border border-border text-fg text-[13px] outline-none focus:border-accent"
-                placeholder="C:\Program Files\Git\bin\bash.exe"
-                value={bashPathInput}
-                onChange={(e) => { setBashPathInput(e.target.value); setBashError(''); }}
-              />
-              {bashError && <div className="text-[12px] text-danger">{bashError}</div>}
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  className="h-8 px-3 rounded-md border border-border text-fg text-[12px] hover:bg-surface-hi"
-                  onClick={close}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  data-ace-dialog-primary="true"
-                  className="h-8 px-3 rounded-md bg-accent text-white text-[12px] font-medium hover:opacity-90"
-                  onClick={submitBashPath}
-                >
-                  保存并打开
-                </button>
-              </div>
-            </div>
-          )}
-        </Modal>
+        <GitBashPathDialog api={api} onClose={() => setBashPrompt(null)} onSaved={onBashPathSaved} />
       )}
     </div>
   );

@@ -74,8 +74,10 @@ export function addTab(state, info) {
   return { tabs: [...tabs, tab], activeId: tab.id };
 }
 
-export function restoreDockTabs(state, sessions, owner) {
-  const owned = sessions.filter((info) => info.owner_id === owner);
+// excludedIds:右侧详情面板的终端页签占着的终端。它们和停靠区共用同一个归属,
+// 这里不认领,否则同一个终端会在两处各开一个 xterm、各连一次。
+export function restoreDockTabs(state, sessions, owner, excludedIds = null) {
+  const owned = sessions.filter((info) => info.owner_id === owner && !excludedIds?.has(info.id));
   const byId = new Map(owned.map((info) => [info.id, info]));
   let next = createDockTabs();
   for (const tab of state.tabs) {

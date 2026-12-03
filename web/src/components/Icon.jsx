@@ -30,6 +30,7 @@ const ICONS = {
   copy: 'Copy',
   darkTheme: 'DarkTheme',
   delete: 'Delete',
+  diff: 'Diff',
   document: 'Document',
   edit: 'Edit',
   editWindow: 'EditWindow',
