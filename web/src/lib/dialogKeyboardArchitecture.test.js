@@ -139,9 +139,11 @@ run('loop form and opencode import dialogs are shared Modal dialogs', () => {
 //          叠加会提交两次。
 // 期望行为:输入框不再自己处理 Enter,由 primary 按钮承接。
 run('console bash prompt relies on the dialog primary instead of its own Enter handler', () => {
-  const prompt = between(source('components/ConsoleDock.jsx'), '{bashPrompt && (', '</Modal>');
+  // 对话框由底部控制台和新标签页的终端卡片共用,单独成一个组件。
+  const prompt = between(source('components/GitBashPathDialog.jsx'), '<Modal', '</Modal>');
   assert.ok(!prompt.includes('onKeyDown'));
-  assertPrimaryBefore(prompt, 'onClick={submitBashPath}', 'bash prompt save', 200);
+  assertPrimaryBefore(prompt, 'onClick={submit}', 'bash prompt save', 200);
+  assert.ok(source('components/ConsoleDock.jsx').includes('<GitBashPathDialog'));
 });
 
 // 触发场景:Tab 切换选中项时要看得见焦点落在哪个按钮上。

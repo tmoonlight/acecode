@@ -1,5 +1,5 @@
 import { isDismissShortcut } from '../lib/shortcutBindings.js';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   nativeSurfaceViewportRect,
@@ -201,6 +201,149 @@ const SideChatTurn = memo(function SideChatTurn({
   );
 });
 
+// 侧边聊天的主体:记录、排队中的追问、输入框。悬浮窗口(SideChatWindow)和详情面板里的
+// 页签(SideChatPanel)共用这一份,两者只是外壳不同。ref 暴露 focusInput / scrollToTop。
+const SideChatConversation = forwardRef(function SideChatConversation({
+  active = true,
+  layoutKey = '',
+  turns = [],
+  draft = '',
+  busy = false,
+  stopping = false,
+  queued = [],
+  queuePaused = false,
+  composerProps = {},
+  onResumeQueue,
+  onDraftChange,
+  onSubmit,
+  onStop,
+  onCancelQueued,
+  onFileLink,
+  fileLinkCwd = '',
+  mainBusy = false,
+  onSendEdit,
+  onSendConfirm,
+  onSendCancel,
+  onStartSend,
+}, ref) {
+  const textareaRef = useRef(null);
+  const transcriptRef = useRef(null);
+  const followingRef = useRef(true);
+  const previousTurnCountRef = useRef(turns.length);
+
+  useImperativeHandle(ref, () => ({
+    focusInput() {
+      const input = textareaRef.current;
+      if (!input || input.disabled) return false;
+      input.focus({ preventScroll: true });
+      return true;
+    },
+    scrollToTop() {
+      followingRef.current = true;
+      if (transcriptRef.current) transcriptRef.current.scrollTop = 0;
+    },
+  }), []);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const transcript = transcriptRef.current;
+    if (turns.length > previousTurnCountRef.current) followingRef.current = true;
+    previousTurnCountRef.current = turns.length;
+    if (followingRef.current && transcript) transcript.scrollTop = transcript.scrollHeight;
+  }, [active, turns, layoutKey]);
+
+  const handleMarkdownInteraction = useCallback(async (event) => {
+    if (event.type === 'keydown' && (isComposing(event) || (event.key !== 'Enter' && event.key !== ' '))) return;
+    if (event.target?.closest?.('a[data-file-path]') && onFileLink) {
+      event.preventDefault();
+      event.stopPropagation();
+      onFileLink(event);
+      return;
+    }
+    // Keyboard activation of a copy button emits its own click; do not copy twice.
+    if (event.type !== 'click') return;
+    const text = codeTextFromCopyButtonTarget(event.target);
+    if (text == null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      await copyTextToClipboard(text);
+      toast({ kind: 'ok', text: '已复制代码' });
+    } catch (error) {
+      toast({ kind: 'err', text: '复制失败:' + (error?.message || '') });
+    }
+  }, [onFileLink]);
+
+  return (
+    <>
+      <div
+        ref={transcriptRef}
+        className="ace-side-chat-transcript ace-scrollbar"
+        // 文件链接右键可复制路径、在资源管理器中显示;不提供「添加到会话」,
+        // 那会把文件塞进主会话的输入框。
+        data-file-link-root="true"
+        data-file-link-cwd={fileLinkCwd}
+        aria-label="侧边聊天记录"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          followingRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+        }}
+      >
+        {turns.length === 0 ? (
+          <div className="ace-side-chat-empty">围绕当前会话继续聊，不会打断主任务，也不会加入主会话。</div>
+        ) : turns.map((turn) => (
+          <SideChatTurn
+            key={turn.id}
+            turn={turn}
+            onMarkdownInteraction={handleMarkdownInteraction}
+            mainBusy={mainBusy}
+            onSendEdit={onSendEdit}
+            onSendConfirm={onSendConfirm}
+            onSendCancel={onSendCancel}
+            onStartSend={onStartSend}
+          />
+        ))}
+      </div>
+      {queued.length > 0 && (
+        <div className="ace-side-chat-queue ace-scrollbar" role="list" aria-label="排队中的待发送消息">
+          {queued.map((item) => (
+            <div key={item.id} role="listitem" className="ace-queue-card flex items-center gap-2 px-3 py-2 text-[13px]">
+              <span className="min-w-0 flex-1 truncate" title={item.text}>{item.text}</span>
+              <span className="shrink-0 text-[11px] text-fg-mute">{queuePaused ? '已暂停' : '排队中'}</span>
+              <button
+                type="button"
+                className="ace-queue-card-close shrink-0 w-6 h-6 rounded flex items-center justify-center"
+                aria-label="取消排队"
+                onClick={() => onCancelQueued?.(item.id)}
+              >
+                <VsIcon name="close" size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="ace-side-chat-composer">
+        <InputBar
+          {...composerProps}
+          ref={textareaRef}
+          aria-label="侧边聊天问题"
+          placeholder="问一个不打断当前任务的问题…"
+          value={draft}
+          onChange={onDraftChange}
+          onSubmit={onSubmit}
+          busy={busy}
+          stopping={stopping}
+          onAbort={onStop}
+          queuePaused={queuePaused}
+          onResumeQueue={onResumeQueue}
+          canSteer={false}
+          showAddControl={false}
+        />
+      </div>
+    </>
+  );
+});
+
 export function SideChatWindow({
   open,
   anchor = null,
@@ -233,12 +376,9 @@ export function SideChatWindow({
 }) {
   const titleId = useId();
   const dialogRef = useRef(null);
-  const textareaRef = useRef(null);
+  const conversationRef = useRef(null);
   const closeRef = useRef(null);
-  const transcriptRef = useRef(null);
   const pointerRef = useRef(null);
-  const followingRef = useRef(true);
-  const previousTurnCountRef = useRef(turns.length);
   const focusWithinRef = useRef(false);
   const [geometry, setGeometry] = useState(() => createSideChatGeometry(nativeSurfaceViewportRect()));
   const [interacting, setInteracting] = useState(false);
@@ -366,8 +506,7 @@ export function SideChatWindow({
     if (!open) return undefined;
     const previousFocus = document.activeElement;
     const frame = window.requestAnimationFrame(() => {
-      const input = textareaRef.current;
-      (input && !input.disabled ? input : closeRef.current)?.focus({ preventScroll: true });
+      if (!conversationRef.current?.focusInput()) closeRef.current?.focus({ preventScroll: true });
     });
     return () => {
       window.cancelAnimationFrame(frame);
@@ -379,42 +518,10 @@ export function SideChatWindow({
   useEffect(() => {
     if (!open || !focusRequest) return undefined;
     const frame = window.requestAnimationFrame(() => {
-      const input = textareaRef.current;
-      if (!input || input.disabled) return;
-      input.focus({ preventScroll: true });
+      conversationRef.current?.focusInput();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open, focusRequest]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const transcript = transcriptRef.current;
-    if (turns.length > previousTurnCountRef.current) followingRef.current = true;
-    previousTurnCountRef.current = turns.length;
-    if (followingRef.current && transcript) transcript.scrollTop = transcript.scrollHeight;
-  }, [open, turns, geometry.height, geometry.width]);
-
-  const handleMarkdownInteraction = useCallback(async (event) => {
-    if (event.type === 'keydown' && (isComposing(event) || (event.key !== 'Enter' && event.key !== ' '))) return;
-    if (event.target?.closest?.('a[data-file-path]') && onFileLink) {
-      event.preventDefault();
-      event.stopPropagation();
-      onFileLink(event);
-      return;
-    }
-    // Keyboard activation of a copy button emits its own click; do not copy twice.
-    if (event.type !== 'click') return;
-    const text = codeTextFromCopyButtonTarget(event.target);
-    if (text == null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      await copyTextToClipboard(text);
-      toast({ kind: 'ok', text: '已复制代码' });
-    } catch (error) {
-      toast({ kind: 'err', text: '复制失败:' + (error?.message || '') });
-    }
-  }, [onFileLink]);
 
   const startPointer = (event, direction = '') => {
     if (event.button !== 0 || pointerRef.current) return;
@@ -495,9 +602,8 @@ export function SideChatWindow({
             title="清空侧边聊天"
             onClick={() => {
               onClear?.();
-              followingRef.current = true;
-              if (transcriptRef.current) transcriptRef.current.scrollTop = 0;
-              textareaRef.current?.focus({ preventScroll: true });
+              conversationRef.current?.scrollToTop();
+              conversationRef.current?.focusInput();
             }}
           >
             <VsIcon name="delete" size={16} />
@@ -514,70 +620,30 @@ export function SideChatWindow({
           </button>
         </div>
       </header>
-      <div
-        ref={transcriptRef}
-        className="ace-side-chat-transcript ace-scrollbar"
-        // 文件链接右键可复制路径、在资源管理器中显示;不提供「添加到会话」,
-        // 那会把文件塞进主会话的输入框。
-        data-file-link-root="true"
-        data-file-link-cwd={fileLinkCwd}
-        aria-label="侧边聊天记录"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          followingRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-        }}
-      >
-        {turns.length === 0 ? (
-          <div className="ace-side-chat-empty">围绕当前会话继续聊，不会打断主任务，也不会加入主会话。</div>
-        ) : turns.map((turn) => (
-          <SideChatTurn
-            key={turn.id}
-            turn={turn}
-            onMarkdownInteraction={handleMarkdownInteraction}
-            mainBusy={mainBusy}
-            onSendEdit={onSendEdit}
-            onSendConfirm={onSendConfirm}
-            onSendCancel={onSendCancel}
-            onStartSend={onStartSend}
-          />
-        ))}
-      </div>
-      {queued.length > 0 && (
-        <div className="ace-side-chat-queue ace-scrollbar" role="list" aria-label="排队中的待发送消息">
-          {queued.map((item) => (
-            <div key={item.id} role="listitem" className="ace-queue-card flex items-center gap-2 px-3 py-2 text-[13px]">
-              <span className="min-w-0 flex-1 truncate" title={item.text}>{item.text}</span>
-              <span className="shrink-0 text-[11px] text-fg-mute">{queuePaused ? '已暂停' : '排队中'}</span>
-              <button
-                type="button"
-                className="ace-queue-card-close shrink-0 w-6 h-6 rounded flex items-center justify-center"
-                aria-label="取消排队"
-                onClick={() => onCancelQueued?.(item.id)}
-              >
-                <VsIcon name="close" size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="ace-side-chat-composer">
-        <InputBar
-          {...composerProps}
-          ref={textareaRef}
-          aria-label="侧边聊天问题"
-          placeholder="问一个不打断当前任务的问题…"
-          value={draft}
-          onChange={onDraftChange}
-          onSubmit={onSubmit}
-          busy={busy}
-          stopping={stopping}
-          onAbort={onStop}
-          queuePaused={queuePaused}
-          onResumeQueue={onResumeQueue}
-          canSteer={false}
-          showAddControl={false}
-        />
-      </div>
+      <SideChatConversation
+        ref={conversationRef}
+        active={open}
+        layoutKey={`${geometry.width}x${geometry.height}`}
+        turns={turns}
+        draft={draft}
+        busy={busy}
+        stopping={stopping}
+        queued={queued}
+        queuePaused={queuePaused}
+        composerProps={composerProps}
+        onResumeQueue={onResumeQueue}
+        onDraftChange={onDraftChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+        onCancelQueued={onCancelQueued}
+        onFileLink={onFileLink}
+        fileLinkCwd={fileLinkCwd}
+        mainBusy={mainBusy}
+        onSendEdit={onSendEdit}
+        onSendConfirm={onSendConfirm}
+        onSendCancel={onSendCancel}
+        onStartSend={onStartSend}
+      />
       {RESIZE_DIRECTIONS.map((direction) => (
         <div
           key={direction}
@@ -592,6 +658,54 @@ export function SideChatWindow({
   );
   const content = <OverlayLayerContext.Provider value={2147483100}>{windowElement}</OverlayLayerContext.Provider>;
   return typeof document === 'undefined' ? content : createPortal(content, document.body);
+}
+
+// 详情面板页签里的侧边聊天:与悬浮窗口是同一份对话(同一个控制器),只是换了外壳。
+// 停靠 / 弹出只换展示,不结束正在生成的回答;这里的 effect 清理也不碰控制器。
+export function SideChatPanel({ focusRequest = 0, onClear, ...conversationProps }) {
+  const conversationRef = useRef(null);
+
+  // 页签显示出来、或主会话「发到侧边对话」之后,光标进输入框。
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      conversationRef.current?.focusInput();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRequest]);
+
+  return (
+    <section
+      className="ace-side-chat-panel"
+      data-side-chat-panel="true"
+      aria-label="侧边聊天"
+      // 与悬浮窗口相同的按键隔离:这里的 Esc / 回车不该落到主会话的处理上。
+      // 页签没有「最小化」,Esc 不关闭。
+      onKeyDown={(event) => {
+        if (!event.currentTarget.contains(event.target) || event.defaultPrevented) return;
+        event.stopPropagation();
+      }}
+      onKeyUp={(event) => event.stopPropagation()}
+      onKeyPress={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="ace-side-chat-panel-actions">
+        <button
+          type="button"
+          className="ace-side-chat-clear"
+          aria-label="清空侧边聊天"
+          title="清空侧边聊天"
+          onClick={() => {
+            onClear?.();
+            conversationRef.current?.scrollToTop();
+            conversationRef.current?.focusInput();
+          }}
+        >
+          <VsIcon name="delete" size={16} />
+        </button>
+      </div>
+      <SideChatConversation ref={conversationRef} {...conversationProps} />
+    </section>
+  );
 }
 
 export default SideChatWindow;

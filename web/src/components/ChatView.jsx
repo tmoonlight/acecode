@@ -79,7 +79,7 @@ import { ExpertPickerDialog } from './ExpertCatalog.jsx';
 import { QueueCardList } from './QueueCardList.jsx';
 import { SteeredMessages } from './SteeredMessages.jsx';
 import { TaskSuggestionCards } from './TaskSuggestionCards.jsx';
-import { SideChatWindow } from './SideChatWindow.jsx';
+import { SideChatPanel, SideChatWindow } from './SideChatWindow.jsx';
 import { sideChatSessionKey, sideChatSessions } from '../lib/sideChatSessions.js';
 import { readWithFallback } from '../lib/usePreference.js';
 import {
@@ -196,7 +196,8 @@ import {
 } from '../lib/transcriptSelfHeal.js';
 import { usePreference } from '../lib/usePreference.js';
 import { pickExistingWorkspace } from '../lib/workspacePicker.js';
-import { refreshWorkspaceGitInfo } from '../lib/gitInfoCache.js';
+import { gitInfoCache, refreshWorkspaceGitInfo } from '../lib/gitInfoCache.js';
+import { buildBaseCandidates } from '../lib/gitChanges.js';
 import { createPendingActionGuard } from '../lib/pendingActionGuard.js';
 import { homeComposerDraft } from '../lib/homeComposerDrafts.js';
 import {
@@ -262,7 +263,8 @@ import { normalizePermissionMode, permissionModeOption } from '../lib/permission
 import { VsIcon } from './Icon.jsx';
 import { HomeIntentPromptCards } from './HomeIntentPromptCards.jsx';
 import { commandWorkspaceHashForInput } from '../lib/slashCommandWorkspace.js';
-import { consoleCwdForContext } from '../lib/consoleDock.js';
+import { consoleCwdForContext, ptyCreateOptions } from '../lib/consoleDock.js';
+import { disposePreviewTerminal } from '../lib/previewTerminalRegistry.js';
 import {
   inputRouteForPayload,
   remoteControlSessionRefreshForCommand,
@@ -305,8 +307,17 @@ import {
   openSessionChangesTab,
   openSimulatorTab,
   openBackgroundTasksTab,
+  openNewTab,
+  openSideChatTab,
+  openTerminalTab,
   updateBackgroundTasksTab,
+  updateTerminalTab,
+  previewBrowserTabKey,
   previewFileLocation,
+  previewSideChatTabKey,
+  previewTerminalTabKey,
+  replacePreviewTab,
+  sideChatPreviewTab,
   previewScopeKey,
   previewTabContext,
   refreshPreviewTab,
@@ -3531,8 +3542,7 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
       toast({ kind: 'err', text: '请先在已有会话中使用 /btw 或 /side' });
       return null;
     }
-    setSideChatAnchor(null);
-    sideChat.open();
+    showSideChat();
     if (!question) return true;
     if (sideChat.getSnapshot().busy) {
       toast({ kind: 'err', text: '已有旁路提问正在回答，请稍候' });
@@ -3548,13 +3558,47 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     return started;
   });
 
+  // 把侧边聊天显示出来。它有两种互斥的展示:顶栏按钮下的悬浮窗口,和详情面板里的
+  // 页签(页签存在即停靠)。停靠着就激活那个页签,不再另开窗口。
+  const showSideChat = useStableCallback(() => {
+    const docked = sideChatPreviewTab(getPreviewTabState(), previewContext);
+    setSideChatAnchor(null);
+    if (docked) {
+      selectPreview(
+        (prev) => activatePreviewTab(prev, { ...previewContext, tabKey: docked.key }),
+        revealPreviewPanel,
+      );
+    }
+    sideChat.open();
+  });
+
   const openSideQuestionComposer = useStableCallback(() => {
     if (!sidRef.current) {
       toast({ kind: 'err', text: '请先在已有会话中使用 /btw 或 /side' });
       return;
     }
-    setSideChatAnchor(null);
-    sideChat.open();
+    showSideChat();
+  });
+
+  // 顶栏按钮只管悬浮窗口。停靠在页签里时点它 = 弹出成窗口(页签关掉);弹出只换展示,
+  // 不经过 sideChat.close()(那会停掉正在生成的回答)。
+  const toggleSideChatWindow = useStableCallback((event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const anchor = { left: rect.left, top: rect.bottom + 8 };
+    const docked = sideChatPreviewTab(getPreviewTabState(), previewContext);
+    if (docked) {
+      setPreviewTabState((prev) => closePreviewTab(prev, { ...previewContext, tabKey: docked.key }));
+      if (previewTabs.length <= 1 && sidePanelMaximized) onToggleSidePanelMaximized?.();
+      sideChat.open();
+      setSideChatAnchor(anchor);
+      return;
+    }
+    if (sideChat.getSnapshot().open) {
+      sideChat.close();
+      return;
+    }
+    openSideQuestionComposer();
+    setSideChatAnchor(anchor);
   });
 
   // 选中主会话里的文字 →「发到侧边对话」:以引用块放进侧边输入框,接着写问题
@@ -3566,7 +3610,7 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
       toast({ kind: 'err', text: '没有可发送的选中文本' });
       return;
     }
-    setSideChatAnchor(null);
+    showSideChat();
     sideChat.insertQuote(text);
     setSideChatFocusRequest((value) => value + 1);
     dismissSelectionAction();
@@ -5868,6 +5912,8 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     () => activePreviewTab(previewTabState, previewContext),
     [previewContext, previewTabState],
   );
+  // 侧边聊天页签存在 = 停靠在详情面板里,此时不显示悬浮窗口。
+  const sideChatDocked = previewTabs.some((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT);
   const requestPreviewApproval = useStableCallback((getTabs, kind = 'switch') => (
     previewFileGuardRef.current.request({
       kind,
@@ -6054,14 +6100,114 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
   });
 
   // 有专用原生文件选择器(Desktop 壳)走原生,否则走 web 路径选择器(add-web-path-picker)。
-  const openPreviewFilePicker = useStableCallback(async () => {
+  // replaceKey:从空白页签的「文件」卡片进来时是那个页签的 key,文件页签接替它的位置;
+  // 取消选择或没开成时空白页签留着。
+  const openPreviewFilePicker = useStableCallback(async (replaceKey = '') => {
     if (!sidePanelCwd) return;
     try {
       const picked = await pickPreviewFile(sidePanelCwd, { api });
-      if (!picked.cancelled && picked.path) openFilePreview(picked.path);
+      if (picked.cancelled || !picked.path) return;
+      const opened = await openFilePreview(picked.path);
+      if (opened && replaceKey) {
+        setPreviewTabState((prev) => replacePreviewTab(prev, {
+          ...previewContext,
+          fromKey: replaceKey,
+          toKey: activePreviewTab(prev, previewContext)?.key,
+        }));
+      }
     } catch (error) {
       toast({ kind: 'err', text: error?.message || '选择器不可用' });
     }
+  });
+
+  const revealPreviewPanel = useStableCallback(() => {
+    if (!responsiveSidebars?.requestRightPopup(true) && sidePanelCollapsed) onToggleSidePanel?.();
+    setPopupNavigationCollapsed(null);
+    setPreviewPanelHidden(false);
+  });
+
+  // 详情面板的加号:每点一次开一个空白页签,由页签里的卡片选要打开什么。
+  const openNewPreviewTab = useStableCallback(() => (
+    selectPreview((prev) => openNewTab(prev, previewContext))
+  ));
+
+  // 「终端」卡片:在这个页签里开一个终端。shellId 为空用默认终端;从下拉里选了类型
+  // 就用它,并记为默认(与底部控制台加号旁的下拉相同)。终端与底部控制台共用归属,
+  // 新建会话时随现有的归属移交一起走。
+  const openNewTabTerminal = useStableCallback(async (tabKey, shellId = '') => {
+    const viewOwner = workbenchOwner;
+    let info;
+    try {
+      info = await api.createPty(ptyCreateOptions({ shellId, cwd: sidePanelCwd || consoleCwd, owner: viewOwner }));
+    } catch (error) {
+      if (error?.body?.needs_path || error?.body?.shell === 'git-bash') return { needsPath: true };
+      toast({ kind: 'err', text: error?.message || '启动终端失败' });
+      return { ok: false };
+    }
+    // 等的时候视图换了(切会话)或页签切不过去:刚建的终端收掉,不留在后台。
+    const shown = workbenchOwnerRef.current === viewOwner && await selectPreview((prev) => replacePreviewTab(
+      openTerminalTab(prev, { ...previewContext, ptyId: info.id, title: info.title }),
+      { ...previewContext, fromKey: tabKey, toKey: previewTerminalTabKey(info.id) },
+    ));
+    if (!shown) {
+      api.deletePty(info.id).catch(() => {});
+      return { ok: false };
+    }
+    if (shellId) {
+      api.setConsoleShellConfig({ default_shell: shellId })
+        .then(() => window.dispatchEvent(new Event('ace-console-config-changed')))
+        .catch(() => { /* 默认持久化失败不致命:本次仍以该终端打开 */ });
+    }
+    return { ok: true };
+  });
+
+  const updateTerminalPreviewTab = useStableCallback((ptyId, patch) => {
+    setPreviewTabState((prev) => updateTerminalTab(prev, { ...previewContext, ptyId, ...patch }));
+  });
+
+  // 「侧边聊天」卡片:把侧边聊天停靠进这个页签。顶栏下开着的悬浮窗口随之收起,
+  // 对话与正在生成的回答原样保留(同一个控制器,只换展示)。
+  const openNewTabSideChat = useStableCallback((tabKey) => {
+    if (!sidRef.current) {
+      toast({ kind: 'err', text: '请先在已有会话中使用 /btw 或 /side' });
+      return false;
+    }
+    setSideChatAnchor(null);
+    sideChat.open();
+    return selectPreview((prev) => replacePreviewTab(
+      openSideChatTab(prev, previewContext),
+      { ...previewContext, fromKey: tabKey, toKey: previewSideChatTabKey(previewContext.sessionId) },
+    ));
+  });
+
+  // 「变更」卡片:Git 仓库开 Git 变更页签(比较基线与右侧「变更」页一致:那里选过
+  // 就用选过的,否则取默认基线);不是仓库时开本会话的变更页签。
+  const openNewTabChanges = useStableCallback(async (tabKey) => {
+    const viewOwner = workbenchOwner;
+    const cwd = sidePanelCwd;
+    let gitInfo = null;
+    if (cwd) {
+      try { gitInfo = await gitInfoCache.get(api, cwd, viewOwner); } catch { gitInfo = null; }
+    }
+    if (workbenchOwnerRef.current !== viewOwner) return false;
+    const replaceWithActive = (opened) => replacePreviewTab(opened, {
+      ...previewContext,
+      fromKey: tabKey,
+      toKey: activePreviewTab(opened, previewContext)?.key,
+    });
+    if (gitInfo?.is_repo) {
+      const base = sessionWorkbench.get(viewOwner, `gitBase:${cwd}`, buildBaseCandidates(gitInfo).initial);
+      return selectPreview((prev) => replaceWithActive(openGitChangesTab(prev, { ...previewContext, cwd, base })));
+    }
+    if (!sid) {
+      toast({ kind: 'info', text: '当前目录不是 Git 仓库' });
+      return false;
+    }
+    return selectPreview((prev) => replaceWithActive(openSessionChangesTab(prev, {
+      scopeKey: previewScope,
+      sessionId: sid,
+      fileCount: changeSummary.fileCount,
+    })));
   });
 
   // 浏览器页签挂在预览视图的会话键上:会话页是会话 id,新建任务页是草稿身份;
@@ -6083,8 +6229,10 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
   }, [browserTabSessionId, onRevealPreviewPanel, previewScope, selectPreview]);
 
   const browserOpenPendingRef = useRef(false);
-  const openBrowserPreview = useStableCallback(async (url = '') => {
+  // options.replaceKey:从空白页签的「浏览器」卡片进来时是那个页签的 key,浏览器页签接替它的位置。
+  const openBrowserPreview = useStableCallback(async (url = '', options = null) => {
     if (!(sid || homeBrowserAvailable) || !hasNativeAgentBrowser() || browserOpenPendingRef.current) return;
+    const replaceKey = typeof options?.replaceKey === 'string' ? options.replaceKey : '';
     // 视图换了(切会话、新建页已发出首条消息)就不再往原视图开页。
     const viewOwner = workbenchOwner;
     const isCurrentView = () => workbenchOwnerRef.current === viewOwner;
@@ -6116,6 +6264,13 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
         await closeAgentBrowserPage(created.page_id);
         return;
       }
+      if (replaceKey) {
+        setPreviewTabState((prev) => replacePreviewTab(prev, {
+          ...previewContext,
+          fromKey: replaceKey,
+          toKey: previewBrowserTabKey(created.page_id),
+        }));
+      }
       if (typeof url === 'string' && url) {
         const ready = await waitForAgentBrowserPageReady(created.page_id, {
           isCurrent: isCurrentView,
@@ -6136,6 +6291,8 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
       browserOpenPendingRef.current = false;
     }
   });
+
+  const openNewTabBrowser = useStableCallback((tabKey) => openBrowserPreview('', { replaceKey: tabKey }));
 
   // 切会话时向 Desktop 对账一次 native 页面池;事件流已经在 App 级持续镜像。
   useEffect(() => {
@@ -6397,6 +6554,10 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     affected.forEach((tab) => {
       if (tab.type === PREVIEW_TAB_TYPES.BROWSER && tab.pageId) {
         void closeAgentBrowserPage(tab.pageId);
+      } else if (tab.type === PREVIEW_TAB_TYPES.TERMINAL && tab.ptyId) {
+        // 关终端页签 = 结束这个终端(与底部控制台关 tab 相同)。
+        disposePreviewTerminal(tab.ptyId);
+        api.deletePty(tab.ptyId).catch(() => {});
       }
     });
     setPreviewTabState((prev) => {
@@ -6406,6 +6567,8 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
       if (kind === 'right') return closePreviewTabsToRight(prev, options);
       return closeVisiblePreviewTabs(prev, options);
     });
+    // 关掉侧边聊天页签等同把悬浮窗口最小化:结束正在生成的回答。停靠 / 弹出不走这里。
+    if (affected.some((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT)) sideChat.close();
     if (affected.length >= previewTabs.length && sidePanelMaximized) {
       onToggleSidePanelMaximized?.();
     }
@@ -6671,6 +6834,68 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
       : Math.max(0, effectiveSidePanelWidth)),
   };
 
+  // 侧边聊天的对话部分:悬浮窗口与详情面板页签共用同一份(同一个控制器)。
+  const sideChatViewProps = {
+    turns: sideChatState.turns,
+    draft: sideChatState.draft,
+    busy: sideChatState.busy,
+    stopping: sideChatState.stopping,
+    queued: sideChatState.queued,
+    queuePaused: sideChatState.queuePaused,
+    onDraftChange: sideChat.setDraft,
+    onSubmit: sideChat.submitDraft,
+    onStop: sideChat.stop,
+    onCancelQueued: sideChat.cancelQueued,
+    onResumeQueue: sideChat.resumeQueue,
+    composerProps: {
+      pathReferenceApi: api,
+      cwd: sidePanelCwd,
+      currentSessionId: sid,
+      composerContent: sideChatState.composerContent,
+      attachments: sideChatState.attachments,
+      history: sideChatState.inputHistory.map((entry) => entry.text),
+      historyEntries: sideChatState.inputHistory,
+      onMediaFiles: sideChat.addFiles,
+      onRemoveAttachment: sideChat.removeAttachment,
+      onLargeTextPaste: (text) => sideChat.paste(text),
+      onReplacePasteBlock: (id, text) => sideChat.paste(text, id),
+      onRetryPasteUpload: sideChat.retryUpload,
+      onRetryAttachment: sideChat.retryUpload,
+      attachmentTextLoader: api.readAttachmentText,
+      submitting: composerContentAttachments(sideChatState.composerContent, sideChatState.attachments)
+        .some((item) => item.uploading || item.upload_error || !item.id),
+      sessionControls: {
+        showPermission: false,
+        model: sideChatState.modelName || currentModelLabel,
+        modelOptions: displayedModelOptions,
+        selectedModelName: sideChatState.modelName || currentModelName,
+        modelRefreshing,
+        onRefreshModels: refreshSessionModels,
+        onOpenModelSettings: onOpenModelSettings ? () => {
+          // 悬浮窗口会挡住设置页,先收起;停靠在页签里不挡,留着。
+          if (!sideChatDocked) sideChat.close();
+          onOpenModelSettings();
+        } : undefined,
+        onModelChange: (name) => sideChat.setModel(name),
+        reasoningOptions: composerReasoningOptions(sideChatModel, sideChatState.reasoningEffort),
+        onReasoningChange: (effort) => sideChat.setModel(sideChatState.modelName || currentModelName, effort),
+      },
+    },
+    onClear: sideChat.clear,
+    onFileLink: handleTranscriptFileLink,
+    fileLinkCwd: sidePanelCwd,
+    mainBusy: busy,
+    onSendEdit: sideChat.editSend,
+    onSendConfirm: sideChat.confirmSend,
+    onSendCancel: sideChat.cancelSend,
+    onStartSend: sideChat.startSendToMain,
+    focusRequest: sideChatFocusRequest,
+  };
+  // 侧边聊天页签的内容(只在该页签激活时渲染,PreviewDetailsPanel 原样放进页签内容区)。
+  const sideChatContent = activePreview?.type === PREVIEW_TAB_TYPES.SIDE_CHAT
+    ? <SideChatPanel {...sideChatViewProps} />
+    : null;
+
   // 顶栏右侧按钮组在每个页面都是同一份:新建任务首页、定时任务页、专家组件页也渲染它,
   // 只是没有会话可作用时按钮禁用、不显示标题。
   const titleActionStates = sessionTitleActionStates({
@@ -6705,17 +6930,9 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
             refreshKey={`${turns}:${busy ? 1 : 0}`}
           />
         )}
-        sideChatOpen={sideChatState.open}
+        sideChatOpen={sideChatState.open && !sideChatDocked}
         sideChatButtonRef={sideChatToggleRef}
-        onToggleSideChat={(event) => {
-          if (sideChat.getSnapshot().open) {
-            sideChat.close();
-          } else {
-            const rect = event.currentTarget.getBoundingClientRect();
-            openSideQuestionComposer();
-            setSideChatAnchor({ left: rect.left, top: rect.bottom + 8 });
-          }
-        }}
+        onToggleSideChat={toggleSideChatWindow}
         onOpenBrowser={openBrowserPreview}
         onOpenIosSimulator={openIosSimulatorPreview}
         sessionMenuButtonRef={sessionMenuButtonRef}
@@ -6968,58 +7185,13 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
 
 
       <SideChatWindow
-        {...sideChatState}
+        {...sideChatViewProps}
+        // 停靠在详情面板页签里时不显示窗口;motionKey 跟着换,停靠 / 弹出不播缩放动画。
+        open={sideChatState.open && !sideChatDocked}
         anchor={sideChatAnchor}
-        onDraftChange={sideChat.setDraft}
-        onSubmit={sideChat.submitDraft}
-        onStop={sideChat.stop}
-        onCancelQueued={sideChat.cancelQueued}
-        onResumeQueue={sideChat.resumeQueue}
-        composerProps={{
-          pathReferenceApi: api,
-          cwd: sidePanelCwd,
-          currentSessionId: sid,
-          composerContent: sideChatState.composerContent,
-          attachments: sideChatState.attachments,
-          history: sideChatState.inputHistory.map((entry) => entry.text),
-          historyEntries: sideChatState.inputHistory,
-          onMediaFiles: sideChat.addFiles,
-          onRemoveAttachment: sideChat.removeAttachment,
-          onLargeTextPaste: (text) => sideChat.paste(text),
-          onReplacePasteBlock: (id, text) => sideChat.paste(text, id),
-          onRetryPasteUpload: sideChat.retryUpload,
-          onRetryAttachment: sideChat.retryUpload,
-          attachmentTextLoader: api.readAttachmentText,
-          submitting: composerContentAttachments(sideChatState.composerContent, sideChatState.attachments)
-            .some((item) => item.uploading || item.upload_error || !item.id),
-          sessionControls: {
-            showPermission: false,
-            model: sideChatState.modelName || currentModelLabel,
-            modelOptions: displayedModelOptions,
-            selectedModelName: sideChatState.modelName || currentModelName,
-            modelRefreshing,
-            onRefreshModels: refreshSessionModels,
-            onOpenModelSettings: onOpenModelSettings ? () => {
-              sideChat.close();
-              onOpenModelSettings();
-            } : undefined,
-            onModelChange: (name) => sideChat.setModel(name),
-            reasoningOptions: composerReasoningOptions(sideChatModel, sideChatState.reasoningEffort),
-            onReasoningChange: (effort) => sideChat.setModel(sideChatState.modelName || currentModelName, effort),
-          },
-        }}
-        onClear={sideChat.clear}
         onClose={sideChat.close}
-        onFileLink={handleTranscriptFileLink}
-        fileLinkCwd={sidePanelCwd}
-        mainBusy={busy}
-        onSendEdit={sideChat.editSend}
-        onSendConfirm={sideChat.confirmSend}
-        onSendCancel={sideChat.cancelSend}
-        onStartSend={sideChat.startSendToMain}
-        focusRequest={sideChatFocusRequest}
         launcherRef={sideChatToggleRef}
-        motionKey={sideChatKey}
+        motionKey={`${sideChatKey}:${sideChatDocked ? 'tab' : 'window'}`}
       />
       <QueueCardList
         items={visibleQueuedItems}
@@ -7248,11 +7420,18 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
             onReorderTab={reorderPreview}
             onToggleMaximize={onToggleSidePanelMaximized}
             onToggleSidePanelList={toggleVisibleSidePanelList}
-            onOpenFile={sidePanelCwd ? openPreviewFilePicker : null}
             onOpenBrowser={(sid || homeBrowserAvailable) && hasNativeAgentBrowser() ? openBrowserPreview : null}
             onRetargetSimulatorTab={retargetSimulatorPreview}
-            onOpenSideChat={openSideQuestionComposer}
             onHide={hidePreviewPanel}
+            onOpenNewTab={openNewPreviewTab}
+            onNewTabFile={sidePanelCwd ? openPreviewFilePicker : null}
+            onNewTabTerminal={health?.console?.available ? openNewTabTerminal : null}
+            onNewTabSideChat={titleActionStates.sideChat.enabled ? openNewTabSideChat : null}
+            onNewTabChanges={sid || sidePanelCwd ? openNewTabChanges : null}
+            onNewTabBrowser={(sid || homeBrowserAvailable) && hasNativeAgentBrowser() ? openNewTabBrowser : null}
+            newTabBrowserAvailable={hasNativeAgentBrowser()}
+            onTerminalTabChange={updateTerminalPreviewTab}
+            sideChatContent={sideChatContent}
             agentBrowserActive={agentBrowserActivePageId}
             nativeSurfacesVisible={nativeSurfacesVisible && (rightDocked || rightPopup)}
             onAddBrowserContext={addBrowserContext}

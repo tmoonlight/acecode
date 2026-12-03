@@ -207,7 +207,8 @@ test('运行环境过滤会递归到二级菜单', () => {
 test('转录区与侧边对话声明文件链接区域,菜单渲染二级菜单', () => {
   const chat = source('components/ChatView.jsx');
   assert.match(chat, /data-file-link-root="true"\s+data-file-link-cwd=\{sidePanelCwd\}\s+data-file-link-attach="true"\s+className="ace-chat-transcript-scroll/);
-  assert.match(chat, /fileLinkCwd=\{sidePanelCwd\}/);
+  // 侧边聊天的窗口与页签共用一份属性,文件链接目录在那里声明。
+  assert.match(chat, /fileLinkCwd: sidePanelCwd,/);
   const sideChat = source('components/SideChatWindow.jsx');
   assert.match(sideChat, /data-file-link-root="true"\s+data-file-link-cwd=\{fileLinkCwd\}/);
   assert.doesNotMatch(sideChat, /data-file-link-attach/);

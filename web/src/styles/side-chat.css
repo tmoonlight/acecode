@@ -15,6 +15,37 @@
   isolation: isolate;
 }
 
+/* 停靠在详情面板页签里的侧边聊天:与悬浮窗口同一份对话,占满页签内容区。 */
+.ace-side-chat-panel {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ace-side-chat-panel-actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  padding: 4px 8px 0;
+}
+
+.ace-side-chat-panel-actions button {
+  width: 28px;
+  height: 28px;
+}
+
+.ace-side-chat-panel .ace-side-chat-composer {
+  border-radius: 0;
+}
+
 .ace-side-chat-header {
   display: flex;
   flex: 0 0 auto;

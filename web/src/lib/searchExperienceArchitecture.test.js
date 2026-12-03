@@ -102,7 +102,8 @@ run('the search palette shortcut has a single definition shared by every surface
   // 快捷菜单 kbd、控制台(xterm)放行都引用它,不能各自再写一遍 e.key === 'k'。
   const app = source('App.jsx');
   const topBar = source('components/TopBar.jsx');
-  const consoleDock = source('components/ConsoleDock.jsx');
+  // xterm 的按键放行在共用的终端模块里(底部控制台与终端页签都走它)。
+  const consoleDock = source('components/ptyTerminal.js');
   const quickActions = source('lib/topBarQuickActions.js');
   const quickMenu = source('components/SidebarQuickMenu.jsx');
   assert.match(app, /useAppShortcuts\(/);
