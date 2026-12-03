@@ -123,3 +123,36 @@ TEST(PluginHooks, ExecutionSubstitutesVariablesAndInjectsEnvironment) {
     manager.dispatch_codex(request);
     EXPECT_EQ(commands.size(), 1u);
 }
+
+// 场景:已信任的插件钩子(插件全局启用);工作区 A 的本机设置停用这个插件。
+// 期望:会话目录在 A 里时钩子不执行(计入跳过);同一个管理器给 A 以外的目录派发时照常执行。
+TEST(PluginHooks, WorkspaceDisableSkipsExecutionForThatWorkspace) {
+    PluginTempDir dir("hooks-workspace");
+    install_hook_plugin(dir, "v1", "run ${CLAUDE_PLUGIN_ROOT}/h.py");
+    std::filesystem::create_directories(dir.root() / "a" / ".git");
+    std::filesystem::create_directories(dir.root() / "b" / ".git");
+    dir.write("a/.acecode/settings.local.json", R"({"enabledPlugins":{"hooky":false}})");
+    plugins::ScopedProcessPluginCatalog scope({dir.data_dir(), {}, std::nullopt});
+    HookTrustStore store;
+    auto snapshot = load_hook_registry(isolated_options(dir), &store);
+    trust_hook_definition(store, *plugin_hook(snapshot));
+    snapshot = load_hook_registry(isolated_options(dir), &store);
+
+    int runs = 0;
+    HookManager manager(snapshot, HookProcessRunner{},
+        [&runs](const std::string&, const std::string&, int, const std::string&, const HookEnvironment&) {
+            ++runs;
+            HookProcessResult result;
+            result.started = true;
+            result.exit_code = 0;
+            return result;
+        });
+    HookDispatchRequest request;
+    request.event_name = "Stop";
+    request.cwd = path_to_utf8(dir.root() / "a");
+    manager.dispatch_codex(request);
+    EXPECT_EQ(runs, 0);
+    request.cwd = path_to_utf8(dir.root() / "b");
+    manager.dispatch_codex(request);
+    EXPECT_EQ(runs, 1);
+}

@@ -4,6 +4,7 @@
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_report.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
@@ -29,6 +30,7 @@ struct Parsed {
     bool purge = false;
     bool list = false;
     std::string sha256;
+    std::string scope = "user";
     std::string error;
 };
 
@@ -44,6 +46,11 @@ Parsed parse(const std::vector<std::string>& args) {
         else if (a == "--sha256") {
             if (i + 1 >= args.size()) p.error = "--sha256 requires a value";
             else p.sha256 = args[++i];
+        } else if (a == "--scope" || a == "-s") {
+            if (i + 1 >= args.size()) p.error = "--scope requires user, project or local";
+            else p.scope = args[++i];
+        } else if (a.rfind("--scope=", 0) == 0) {
+            p.scope = a.substr(8);
         } else if (!a.empty() && a.front() == '-' && a != "-h" && a != "--help") {
             p.error = "unknown option: " + a;
         } else if (p.command.empty()) {
@@ -150,7 +157,11 @@ std::string command_help() {
         "  add <folder|zip> [--sha256 <hex>] [--trust-hooks] [--disabled]\n"
         "                                    Install or update a plugin\n"
         "  remove <name> [--purge]           Uninstall (--purge also deletes its data)\n"
-        "  enable <name> | disable <name>    Turn a plugin on or off\n"
+        "  enable <name> | disable <name> [--scope user|project|local]\n"
+        "                                    Turn a plugin on or off; project writes\n"
+        "                                    .acecode/settings.json, local writes\n"
+        "                                    .acecode/settings.local.json of this workspace\n"
+        "  reset <name> --scope project|local Drop this workspace's override\n"
         "  set <name> <key>=<value>...       Change plugin options\n"
         "  trust <name>                      Trust the plugin's current hook commands\n"
         "  import claude [--list] [<id>...] [--trust-hooks]\n"
@@ -171,6 +182,12 @@ int run_cli(const std::vector<std::string>& arguments,
         return kUsageError;
     }
     const std::string data_dir = data_dir_override.empty() ? get_acecode_dir() : data_dir_override;
+    const std::string cwd = current_path_utf8();
+    const auto scope = plugins::parse_plugin_scope(p.scope);
+    if (!scope) {
+        error << "acecode plugin: --scope must be user, project or local\n";
+        return kUsageError;
+    }
     const auto need = [&p, &error](std::size_t count) {
         if (p.positional.size() >= count) return true;
         error << "acecode plugin " << p.command << ": missing argument\n" << command_help();
@@ -182,14 +199,14 @@ int run_cli(const std::vector<std::string>& arguments,
         return p.command.empty() ? kUsageError : 0;
     }
     if (p.command == "list") {
-        const json reports = plugins::list_installed_plugin_reports(data_dir);
+        const json reports = plugins::list_installed_plugin_reports(data_dir, cwd);
         out << (p.json_output ? json{{"plugins", reports}}.dump(2) + "\n"
                               : plugins::format_plugin_list_text(reports));
         return 0;
     }
     if (p.command == "show") {
         if (!need(1)) return kUsageError;
-        auto report = plugins::installed_plugin_report(data_dir, p.positional[0]);
+        auto report = plugins::installed_plugin_report(data_dir, p.positional[0], cwd);
         if (!report) {
             error << "acecode plugin: plugin is not installed: " << p.positional[0] << "\n";
             return 1;
@@ -232,14 +249,32 @@ int run_cli(const std::vector<std::string>& arguments,
         out << "Removed " << p.positional[0] << ".\n";
         return 0;
     }
-    if (p.command == "enable" || p.command == "disable") {
+    if (p.command == "enable" || p.command == "disable" || p.command == "reset") {
         if (!need(1)) return kUsageError;
+        const std::string& name = p.positional[0];
+        if (!plugins::find_installed_plugin(data_dir, name)) {
+            error << "acecode plugin: plugin is not installed: " << name << "\n";
+            return 1;
+        }
         std::string message;
-        if (!plugins::set_plugin_enabled(data_dir, p.positional[0], p.command == "enable", &message)) {
+        bool ok = false;
+        if (*scope == plugins::PluginScope::User) {
+            if (p.command == "reset") {
+                error << "acecode plugin reset: needs --scope project or --scope local\n";
+                return kUsageError;
+            }
+            ok = plugins::set_plugin_enabled(data_dir, name, p.command == "enable", &message);
+        } else {
+            const std::optional<bool> value = p.command == "reset" ? std::nullopt
+                : std::optional<bool>(p.command == "enable");
+            ok = plugins::write_workspace_plugin_setting(cwd, data_dir, *scope, name, value, &message);
+        }
+        if (!ok) {
             error << "acecode plugin: " << message << "\n";
             return 1;
         }
-        out << (p.command == "enable" ? "Enabled " : "Disabled ") << p.positional[0] << ".\n";
+        const char* verb = p.command == "enable" ? "Enabled " : p.command == "disable" ? "Disabled " : "Reset ";
+        out << verb << name << " (" << plugins::to_string(*scope) << ").\n";
         return 0;
     }
     if (p.command == "set") {

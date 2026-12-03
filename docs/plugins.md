@@ -131,7 +131,8 @@ fireworks/
 | 列表 / 详情 | `acecode plugin list` / `show <名字>` | 集成 > 插件 | `/plugins`、`/plugins show <名字>` |
 | 检查（不安装） | `acecode plugin validate <文件夹或 zip>` | 添加插件 > 检查 | |
 | 安装 / 更新 | `acecode plugin add <文件夹或 zip> [--sha256 <值>] [--trust-hooks]` | 添加插件 | |
-| 启用 / 停用 | `acecode plugin enable\|disable <名字>` | 卡片开关 | `/plugins enable\|disable <名字>` |
+| 启用 / 停用 | `acecode plugin enable\|disable <名字> [--scope project\|local]` | 卡片开关（配置范围选工作区时写本机层） | `/plugins enable\|disable <名字> [project\|local]` |
+| 撤销工作区设置 | `acecode plugin reset <名字> --scope project\|local` | 插件详情 > 启用 > 跟随上一级 | `/plugins reset <名字> project\|local` |
 | 改选项 | `acecode plugin set <名字> key=value` | 插件详情 | |
 | 卸载 | `acecode plugin remove <名字> [--purge]` | 插件详情 > 卸载 | |
 | 信任钩子 | `acecode plugin trust <名字>` | 设置 > 钩子 | |
@@ -140,6 +141,33 @@ fireworks/
 覆盖安装保留启用状态和选项。不想安装、只试一次：`acecode -p --plugin-dir <文件夹> --enable-skills <插件名>:<技能名> "..."`。
 
 改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP。
+
+插件市场在主题工坊网站的「插件市场」页签（设置页右上角「插件市场」直达），下载的 zip 用「添加插件」或 `acecode plugin add <zip> --sha256 <值>` 安装。
+
+## 工作区级启用
+
+照 Claude Code 的分层，后面的覆盖前面的：
+
+| 层 | 位置 | 用途 |
+|---|---|---|
+| 全局 | 安装记录 `installed.json` 的启用状态 | 所有项目的默认 |
+| 项目 | `<项目根>/.acecode/settings.json` | 随仓库提交，团队共享 |
+| 本机 | `<项目根>/.acecode/settings.local.json` | 只影响自己，应加进 `.gitignore` |
+
+后两个文件里写 `{"enabledPlugins": {"fireworks": false}}`，键也接受 Claude 的 `名字@市场` 写法；文件里其它内容 ACECode 不动。项目根与 `.acecode/mcp.json` 同一规则：从当前目录往上找第一个带 `.acecode/mcp.json` 或 `.git` 的目录，找不到就用当前目录。`.acecode` 正好是数据目录的那一层（在用户目录里开会话）不算工作区。
+
+工作区层只能启停已经安装的插件，不会安装任何东西；设置里写了但本机没装的插件，设置页在选中该工作区时列出来。ACECode 没有「工作区信任」：克隆下来的仓库里的项目设置立即生效，钩子照常逐条审核。
+
+各组件按会话所在目录取分层结果：
+
+- 技能、命令、特效：按会话目录。
+- MCP：只在这个工作区启用的插件服务器按项目级服务器接入；全局启用、这个工作区停用的从会话白名单去掉。
+- 钩子：执行前按会话目录判断，停用的不执行。daemon 的钩子注册表按 daemon 启动目录建，所以只在别的工作区启用的插件，钩子在这个 daemon 里不出现；桌面版每个工作区一个 daemon，不受影响。
+- worktree 会话的项目根是 worktree 自己：提交过的 `settings.json` 跟着走，没提交的 `settings.local.json` 不在里面。
+
+TUI 和 headless 只服务一个工作区，启动时就按当前目录分层。改动何时生效：经设置页、命令行或 TUI 写入后下次读取即生效；手改文件约 1 秒内被技能、命令、钩子执行与特效看到，已打开会话的 MCP 要新开会话或在设置页操作一次才更新。
+
+还没做：Claude 的托管层（managed）、读取 `.claude/settings.json`、按工作区设置插件选项（选项只有全局一份）。
 
 ## 从 Claude Code 迁移
 
@@ -164,4 +192,5 @@ fireworks/
 - 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`。
 - 命令行 `src/apps/cli/plugins_cli.cpp`，TUI `src/apps/tui/commands/plugins_command.cpp`，HTTP `src/apps/web/routes/routes_plugins.cpp`。
 - 前端：`web/src/components/PluginsSettings.jsx`、`web/src/components/PluginEffectsLayer.jsx`、`web/src/lib/plugins.js`、`web/src/lib/pluginEffects.js`。
+- 工作区分层：`src/base/plugins/plugin_settings.cpp`，项目根规则 `src/base/utils/project_root.cpp`。
 - 测试：`tests/plugins/`、`tests/plugin_install/`、`tests/skills/plugin_skill_integration_test.cpp`、`tests/hooks/plugin_hook_source_test.cpp`、`tests/config/plugin_mcp_config_test.cpp`。

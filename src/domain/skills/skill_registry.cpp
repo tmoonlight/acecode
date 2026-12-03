@@ -39,8 +39,14 @@ std::shared_ptr<const SkillRegistry> SkillRegistry::snapshot() const {
     copy->roots_ = roots_;
     copy->disabled_ = disabled_;
     copy->allowed_ = allowed_;
+    copy->working_dir_ = working_dir_;
     copy->skills_ = skills_;
     return copy;
+}
+
+void SkillRegistry::set_working_dir(std::string working_dir) {
+    std::lock_guard<std::mutex> lk(mu_);
+    working_dir_ = std::move(working_dir);
 }
 
 void SkillRegistry::set_scan_roots(std::vector<fs::path> roots) {
@@ -73,11 +79,13 @@ void SkillRegistry::refresh_from_disk() const {
     std::vector<fs::path> roots;
     std::unordered_set<std::string> disabled;
     std::optional<std::unordered_set<std::string>> allowed;
+    std::string working_dir;
     {
         std::lock_guard<std::mutex> lk(mu_);
         roots = roots_;
         disabled = disabled_;
         allowed = allowed_;
+        working_dir = working_dir_;
     }
 
     std::vector<SkillMetadata> found;
@@ -125,8 +133,8 @@ void SkillRegistry::refresh_from_disk() const {
         }
     }
 
-    // 已启用插件的技能:每次刷新都从进程快照取,启停不需要重新 configure。
-    if (auto catalog = plugins::process_plugin_catalog()) {
+    // 已启用插件的技能:每次刷新都从进程快照取(按工作区分层),启停不需要重新 configure。
+    if (auto catalog = plugins::process_plugin_catalog(working_dir)) {
         for (const auto& plugin : catalog->plugins) {
             for (const auto& skill : plugin.components.skills) {
                 auto meta = load_skill_from_dir(skill.dir, plugin.root);

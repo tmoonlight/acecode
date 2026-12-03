@@ -435,9 +435,9 @@ std::vector<OpencodeCommandInfo> load_opencode_commands_from_config_roots(
     return out;
 }
 
-std::vector<OpencodeCommandInfo> load_plugin_commands() {
+std::vector<OpencodeCommandInfo> load_plugin_commands(const std::string& working_dir) {
     std::vector<OpencodeCommandInfo> out;
-    auto catalog = plugins::process_plugin_catalog();
+    auto catalog = plugins::process_plugin_catalog(working_dir);
     if (!catalog) return out;
     for (const auto& plugin : catalog->plugins) {
         for (const auto& command : plugin.components.commands) {
@@ -460,7 +460,7 @@ std::vector<OpencodeCommandInfo> load_opencode_commands(
     const std::string& working_dir) {
     auto commands = load_opencode_commands_from_config_roots(
         opencode_command_config_roots(config, working_dir));
-    for (auto& command : load_plugin_commands()) {
+    for (auto& command : load_plugin_commands(working_dir)) {
         const bool exists = std::any_of(
             commands.begin(), commands.end(),
             [&command](const OpencodeCommandInfo& c) { return c.name == command.name; });

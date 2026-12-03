@@ -100,15 +100,22 @@ std::string registry_fingerprint(const std::string& data_dir) {
            std::to_string(ec ? 0 : size);
 }
 
+struct CachedCatalog {
+    std::shared_ptr<const PluginCatalog> snapshot;
+    std::string fingerprint;
+    Clock::time_point checked_at{};
+    Clock::time_point built_at{};
+};
+
+constexpr std::size_t kMaxCachedWorkspaces = 32;
+
 struct ProcessState {
     std::mutex mu;
     bool enabled = false;
     ProcessPluginCatalogOptions options;
-    std::shared_ptr<const PluginCatalog> snapshot;
-    std::string fingerprint;
+    // 键是请求的目录,"" = 只看全局层。检查间隔内命中直接返回,不碰磁盘;dirty 时整张表作废。
+    std::map<std::string, CachedCatalog> cache;
     bool dirty = true;
-    Clock::time_point checked_at{};
-    Clock::time_point built_at{};
 };
 
 ProcessState& process_state() {
@@ -153,12 +160,17 @@ std::optional<LoadedPlugin> load_plugin_at(const std::string& data_dir,
 }
 
 PluginCatalog load_plugin_catalog(const std::string& data_dir,
-                                  const std::vector<std::string>& dev_dirs) {
+                                  const std::vector<std::string>& dev_dirs,
+                                  const std::string& cwd) {
     PluginCatalog catalog;
     catalog.data_dir = data_dir;
     if (data_dir.empty()) return catalog;
+    const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
+                                       : read_workspace_plugin_settings(cwd, data_dir);
+    catalog.project_root = workspace.project_root;
     for (const auto& record : read_plugin_store(data_dir).plugins) {
-        if (!record.enabled) continue;
+        const auto enabled = effective_plugin_enabled(record.enabled, workspace, record.name);
+        if (!enabled.enabled) continue;
         const fs::path root = path_from_utf8(record.install_path);
         std::error_code ec;
         if (!fs::is_directory(root, ec)) {
@@ -171,6 +183,7 @@ PluginCatalog load_plugin_catalog(const std::string& data_dir,
             LOG_WARN("[plugins] cannot load installed plugin: " + record.name);
             continue;
         }
+        plugin->enabled_source = enabled.source;
         catalog.plugins.push_back(std::move(*plugin));
     }
     for (const auto& dir : dev_dirs) {
@@ -278,8 +291,7 @@ void enable_process_plugin_catalog(ProcessPluginCatalogOptions options) {
     std::lock_guard<std::mutex> lock(state.mu);
     state.enabled = true;
     state.options = std::move(options);
-    state.snapshot.reset();
-    state.fingerprint.clear();
+    state.cache.clear();
     state.dirty = true;
 }
 
@@ -288,8 +300,7 @@ void disable_process_plugin_catalog() {
     std::lock_guard<std::mutex> lock(state.mu);
     state.enabled = false;
     state.options = {};
-    state.snapshot.reset();
-    state.fingerprint.clear();
+    state.cache.clear();
     state.dirty = true;
 }
 
@@ -305,41 +316,47 @@ void invalidate_process_plugin_catalog() {
     state.dirty = true;
 }
 
-std::shared_ptr<const PluginCatalog> process_plugin_catalog() {
+std::shared_ptr<const PluginCatalog> process_plugin_catalog(const std::string& requested_cwd) {
     auto& state = process_state();
     std::lock_guard<std::mutex> lock(state.mu);
     if (!state.enabled) return nullptr;
+    const std::string& cwd = requested_cwd.empty() ? state.options.default_cwd : requested_cwd;
+    if (state.dirty) {
+        state.cache.clear();
+        state.dirty = false;
+    }
     const auto now = Clock::now();
-    if (state.snapshot && !state.dirty && now - state.checked_at < kRegistryCheckInterval) {
-        return state.snapshot;
+    auto found = state.cache.find(cwd);
+    if (found != state.cache.end() && found->second.snapshot &&
+        now - found->second.checked_at < kRegistryCheckInterval) {
+        return found->second.snapshot;
     }
-    const std::string fingerprint = registry_fingerprint(state.options.data_dir);
-    const bool dev_stale = !state.options.dev_dirs.empty() &&
-                           now - state.built_at >= kDevRescanInterval;
-    if (state.snapshot && !state.dirty && fingerprint == state.fingerprint && !dev_stale) {
-        state.checked_at = now;
-        return state.snapshot;
+    const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
+                                       : read_workspace_plugin_settings(cwd, state.options.data_dir);
+    const std::string fingerprint =
+        registry_fingerprint(state.options.data_dir) + "|" + workspace.fingerprint;
+    if (found != state.cache.end() && found->second.snapshot &&
+        found->second.fingerprint == fingerprint &&
+        !(!state.options.dev_dirs.empty() && now - found->second.built_at >= kDevRescanInterval)) {
+        found->second.checked_at = now;
+        return found->second.snapshot;
     }
-    state.snapshot = std::make_shared<const PluginCatalog>(
-        load_plugin_catalog(state.options.data_dir, state.options.dev_dirs));
-    state.fingerprint = fingerprint;
-    state.dirty = false;
-    state.checked_at = now;
-    state.built_at = now;
-    return state.snapshot;
+    if (found == state.cache.end() && state.cache.size() >= kMaxCachedWorkspaces) state.cache.clear();
+    auto& entry = state.cache[cwd];
+    entry.snapshot = std::make_shared<const PluginCatalog>(load_plugin_catalog(
+        state.options.data_dir, state.options.dev_dirs, workspace.project_root.empty() ? std::string{} : cwd));
+    entry.fingerprint = fingerprint;
+    entry.checked_at = now;
+    entry.built_at = now;
+    return entry.snapshot;
 }
 
-json process_plugin_mcp_servers() {
+namespace {
+
+json catalog_mcp_servers(const PluginCatalog& catalog,
+                         const std::optional<std::set<std::string>>& allow) {
     json out = json::object();
-    auto catalog = process_plugin_catalog();
-    if (!catalog) return out;
-    std::optional<std::set<std::string>> allow;
-    {
-        auto& state = process_state();
-        std::lock_guard<std::mutex> lock(state.mu);
-        allow = state.options.mcp_allow;
-    }
-    for (const auto& plugin : catalog->plugins) {
+    for (const auto& plugin : catalog.plugins) {
         const json servers = plugin_runtime_mcp_servers(plugin);
         for (auto it = servers.begin(); it != servers.end(); ++it) {
             if (allow && !allow->count(it.key())) continue;
@@ -347,6 +364,38 @@ json process_plugin_mcp_servers() {
         }
     }
     return out;
+}
+
+std::optional<std::set<std::string>> current_mcp_allow() {
+    auto& state = process_state();
+    std::lock_guard<std::mutex> lock(state.mu);
+    return state.options.mcp_allow;
+}
+
+} // namespace
+
+json process_plugin_mcp_servers() {
+    auto catalog = process_plugin_catalog();
+    if (!catalog) return json::object();
+    return catalog_mcp_servers(*catalog, current_mcp_allow());
+}
+
+WorkspacePluginMcpDelta workspace_plugin_mcp_delta(const std::string& cwd) {
+    WorkspacePluginMcpDelta delta;
+    if (cwd.empty()) return delta;
+    auto base = process_plugin_catalog();
+    auto workspace = process_plugin_catalog(cwd);
+    if (!base || !workspace || workspace->project_root.empty()) return delta;
+    const auto allow = current_mcp_allow();
+    const json global_servers = catalog_mcp_servers(*base, allow);
+    const json workspace_servers = catalog_mcp_servers(*workspace, allow);
+    for (auto it = workspace_servers.begin(); it != workspace_servers.end(); ++it) {
+        if (!global_servers.contains(it.key())) delta.added[it.key()] = it.value();
+    }
+    for (auto it = global_servers.begin(); it != global_servers.end(); ++it) {
+        if (!workspace_servers.contains(it.key())) delta.removed.insert(it.key());
+    }
+    return delta;
 }
 
 ScopedProcessPluginCatalog::ScopedProcessPluginCatalog(ProcessPluginCatalogOptions options) {

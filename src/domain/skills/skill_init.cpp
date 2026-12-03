@@ -202,6 +202,7 @@ void initialize_skill_registry(SkillRegistry& skill_registry,
                                  const std::optional<std::vector<std::string>>&
                                      expert_allowed) {
     std::error_code ec;
+    skill_registry.set_working_dir(working_dir);
 
     std::vector<std::filesystem::path> roots = prepended_roots;
     for (auto& root : skill_scan_roots(config, working_dir)) {

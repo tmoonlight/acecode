@@ -33,6 +33,8 @@ struct ProcessPluginStartup {
     std::vector<std::string> dev_dirs;
     // nullopt = 插件 MCP 全部可用;有值时只放行这些服务器(headless 的 --enable-mcp)。
     std::optional<std::set<std::string>> mcp_allow;
+    // TUI / headless 填当前目录(按它分层);daemon 留空。
+    std::string cwd;
 };
 
 // daemon / TUI / headless 三个入口各调一次:同步预装插件(可选),再开启进程级插件快照。

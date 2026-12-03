@@ -2,6 +2,7 @@
 
 #include "config/config.hpp"
 #include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
 #include "skills/opencode_command.hpp"
 #include "skills/skill_loader.hpp"
@@ -82,4 +83,30 @@ TEST(PluginCommands, LoadedWithClaudeArgumentRules) {
     ASSERT_TRUE(plain.has_value());
     EXPECT_EQ(expand_opencode_command_template(*plain, "x y"), "Just do it\n\nARGUMENTS: x y");
     EXPECT_EQ(expand_opencode_command_template(*plain, ""), "Just do it");
+}
+
+// 场景:插件全局启用;工作区 A 的本机设置停用它,工作区 B 没有设置。daemon 给每个会话建
+// 自己的技能注册表,工作目录就是会话目录。
+// 期望:A 的注册表里没有插件技能,命令表也没有插件命令;B 的注册表与命令表都有。
+TEST(PluginSkills, WorkspaceDisableHidesSkillsAndCommands) {
+    PluginTempDir dir("skills-workspace");
+    install_demo(dir);
+    std::filesystem::create_directories(dir.root() / "a" / ".git");
+    std::filesystem::create_directories(dir.root() / "b" / ".git");
+    dir.write("a/.acecode/settings.local.json", R"({"enabledPlugins":{"demo":false}})");
+    const auto ws_a = path_to_utf8(dir.root() / "a");
+    const auto ws_b = path_to_utf8(dir.root() / "b");
+    plugins::ScopedProcessPluginCatalog scope({dir.data_dir(), {}, std::nullopt});
+    SkillRegistry a;
+    a.set_working_dir(ws_a);
+    a.configure({}, {}, std::nullopt);
+    SkillRegistry b;
+    b.set_working_dir(ws_b);
+    b.configure({}, {}, std::nullopt);
+    EXPECT_FALSE(a.find("demo:review").has_value());
+    EXPECT_TRUE(b.find("demo:review").has_value());
+    AppConfig config;
+    config.skills.reuse_opencode = false;
+    EXPECT_FALSE(find_opencode_command(config, ws_a, "demo:fix").has_value());
+    EXPECT_TRUE(find_opencode_command(config, ws_b, "demo:fix").has_value());
 }

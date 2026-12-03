@@ -153,3 +153,32 @@ TEST(ClaudeImport, ListsAndImportsInstalledClaudePlugins) {
     EXPECT_FALSE(imported.record.enabled) << "Claude Code 里停用的插件导入后也应停用";
     EXPECT_TRUE(list_claude_plugins(dir.data_dir(), claude_home)[1].imported);
 }
+
+// 场景:插件全局启用;工作区项目设置停用它,本机设置没写;项目设置还启用了一个本机没装的插件。
+// 期望:带工作区的列表里 enabled 是这个工作区的实际状态,并给出各层的值与决定来源(没写的层为 null);
+// 不带工作区时只看全局层;工作区报告列出设置文件位置和缺失的插件。
+TEST(PluginInstall, ReportsCarryWorkspaceLayers) {
+    PluginTempDir dir("install-layers");
+    write_plugin(dir, "v1", "demo", "1.0.0");
+    ASSERT_TRUE(install_plugin_from_directory(dir.data_dir(), dir.root() / "v1", {}).ok);
+    std::filesystem::create_directories(dir.root() / "ws" / ".git");
+    dir.write("ws/.acecode/settings.json", R"({"enabledPlugins":{"demo":false,"ghost@market":true}})");
+    const auto ws = acecode::path_to_utf8(dir.root() / "ws");
+
+    const auto in_workspace = installed_plugin_report(dir.data_dir(), "demo", ws);
+    ASSERT_TRUE(in_workspace.has_value());
+    EXPECT_EQ((*in_workspace)["enabled"], false);
+    EXPECT_EQ((*in_workspace)["userEnabled"], true);
+    EXPECT_EQ((*in_workspace)["projectEnabled"], false);
+    EXPECT_TRUE((*in_workspace)["localEnabled"].is_null());
+    EXPECT_EQ((*in_workspace)["enabledSource"], "project");
+
+    const auto global = installed_plugin_report(dir.data_dir(), "demo");
+    ASSERT_TRUE(global.has_value());
+    EXPECT_EQ((*global)["enabled"], true);
+    EXPECT_EQ((*global)["enabledSource"], "user");
+
+    const auto workspace = workspace_plugin_settings_report(dir.data_dir(), ws);
+    ASSERT_TRUE(workspace.is_object());
+    EXPECT_EQ(workspace["missing"], json::array({"ghost"}));
+}

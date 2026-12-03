@@ -275,7 +275,11 @@ void append_names(std::string& out, const char* label, const json& items) {
 
 std::string format_plugin_report_text(const json& report) {
     std::string out = report.value("name", std::string{}) + " " + report.value("version", std::string{});
-    if (report.contains("enabled")) out += report.value("enabled", true) ? "  [enabled]" : "  [disabled]";
+    if (report.contains("enabled")) {
+        out += report.value("enabled", true) ? "  [enabled" : "  [disabled";
+        const std::string source = report.value("enabledSource", std::string("user"));
+        out += source == "user" ? "]" : " by " + source + " settings]";
+    }
     out += "\n";
     const std::string description = report.value("description", std::string{});
     if (!description.empty()) out += "  " + description + "\n";
@@ -332,6 +336,8 @@ std::string format_plugin_list_text(const json& reports) {
         const std::string version = report.value("version", std::string{});
         if (!version.empty()) out += " " + version;
         if (report.value("broken", false)) out += "  (cannot be loaded)";
+        const std::string source = report.value("enabledSource", std::string("user"));
+        if (source != "user") out += "  [" + source + "]";
         const std::string description = report.value("description", std::string{});
         if (!description.empty()) out += "  - " + description;
         out += "\n";

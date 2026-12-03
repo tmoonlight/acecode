@@ -1,5 +1,5 @@
 // 插件特效层:用户发起的一轮对话结束时,按已启用插件声明的特效盖一层全窗口、点击穿透的
-// 隔离框播放插件页面,到时间移除。启用状态与选项每次触发时现取。
+// 隔离框播放插件页面,到时间移除。启用状态与选项每次触发时按会话所在目录现取。
 
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
@@ -32,16 +32,17 @@ export function PluginEffectsLayer() {
     const timers = new Set();
     const play = async (event) => {
       const eventName = event?.detail?.event || 'Stop';
+      const scope = { session: event?.detail?.sessionId || '', workspace: event?.detail?.workspace || '' };
       let effects = [];
       try {
-        effects = effectsForEvent(normalizeEffectList(await api.listPluginEffects()), eventName);
+        effects = effectsForEvent(normalizeEffectList(await api.listPluginEffects(scope)), eventName);
       } catch {
         return;
       }
       for (const effect of effects) {
         let html = '';
         try {
-          html = await api.getPluginEffectPage(effect.plugin, effect.name);
+          html = await api.getPluginEffectPage(effect.plugin, effect.name, scope);
         } catch {
           continue;
         }

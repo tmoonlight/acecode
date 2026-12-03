@@ -2,6 +2,10 @@
 
 #include "config/config.hpp"
 #include "config/mcp_config.hpp"
+#include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_settings.hpp"
+#include "plugins/plugin_store.hpp"
+#include "test_support/plugins/plugin_fixture.hpp"
 #include "tool/mcp_manager.hpp"
 #include "tool/mcp_scope.hpp"
 #include "tool/tool_executor.hpp"
@@ -97,6 +101,48 @@ TEST(McpManagerAsync, ConnectAllOnlyRecordsConfiguration) {
     EXPECT_EQ(manager.discovered_tool_count(), 0u);
     EXPECT_FALSE(manager.has_starting_servers());
     EXPECT_FALSE(tools.has_tool("mcp_alpha_echo"));
+}
+
+// 场景:插件 alpha 全局启用、beta 全局停用,两个都带 MCP 服务器;工作区 A 的本机设置停用 alpha、
+// 启用 beta,工作区 B 没有设置。全局 MCP 配置里只有 alpha 的服务器(daemon 启动时这样合并)。
+// 期望:A 的会话只看到 beta 的工具(按项目级服务器接入),看不到 alpha 的;B 的会话照旧只有 alpha。
+TEST(McpManagerAsync, WorkspacePluginEnablementAddsAndRemovesServers) {
+    acecode_test::PluginTempDir dir("mcp-workspace");
+    for (const std::string name : {"alpha", "beta"}) {
+        dir.write("src/" + name + "/.claude-plugin/plugin.json", nlohmann::json{{"name", name}}.dump());
+        dir.write("src/" + name + "/.mcp.json",
+                  nlohmann::json{{"db", {{"command", ACECODE_MCP_STDIO_TEST_SERVER_PATH},
+                                         {"args", {"--tool", name}}}}}.dump());
+        acecode::plugins::InstalledPlugin record;
+        record.name = name;
+        record.install_path = acecode::path_to_utf8(dir.root() / "src" / name);
+        record.enabled = name == "alpha";
+        ASSERT_TRUE(acecode::plugins::put_installed_plugin(dir.data_dir(), record));
+    }
+    fs::create_directories(dir.root() / "a" / ".git");
+    fs::create_directories(dir.root() / "b" / ".git");
+    const auto ws_a = acecode::path_to_utf8(dir.root() / "a");
+    const auto ws_b = acecode::path_to_utf8(dir.root() / "b");
+    dir.write("a/.acecode/settings.local.json", R"({"enabledPlugins":{"alpha":false,"beta":true}})");
+    acecode::plugins::ScopedProcessPluginCatalog scope({dir.data_dir(), {}, std::nullopt});
+
+    acecode::AppConfig global;
+    global.mcp_servers = acecode::parse_mcp_config(acecode::plugins::process_plugin_mcp_servers());
+    ASSERT_EQ(global.mcp_servers.count("alpha:db"), 1u);
+    acecode::ToolExecutor tools;
+    acecode::McpManager manager;
+    manager.connect_all(global);
+    manager.start_async(tools);
+    const auto policy_a = acecode::mcp_scope_policy(&global, ws_a, std::nullopt, &manager, &tools);
+    const auto policy_b = acecode::mcp_scope_policy(&global, ws_b, std::nullopt, &manager, &tools);
+    ASSERT_TRUE(manager.wait_for_startup_settled(std::chrono::seconds(5)));
+    const auto tools_a = tools.get_tool_definitions(&policy_a);
+    const auto tools_b = tools.get_tool_definitions(&policy_b);
+    ASSERT_EQ(tools_a.size(), 1u);
+    ASSERT_EQ(tools_b.size(), 1u);
+    EXPECT_NE(tools_a[0].name.find("beta"), std::string::npos);
+    EXPECT_NE(tools_b[0].name.find("alpha"), std::string::npos);
+    manager.shutdown();
 }
 
 TEST(McpManagerAsync, ProjectOverridesHaveIsolatedToolDiscoveryAndDispatch) {

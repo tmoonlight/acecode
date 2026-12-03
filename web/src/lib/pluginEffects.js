@@ -52,14 +52,29 @@ export function cancelUserTurn(sessionId) {
   defaultTracker.cancel(sessionId);
 }
 
-// 回合结束时调用:是用户发起的回合才广播一次特效事件。
-export function announceTurnCompleted(sessionId, target = globalThis.window) {
+// 回合结束时调用:是用户发起的回合才广播一次特效事件。workspace 是会话所在工作区的 hash,
+// 特效按这个工作区的分层启用状态取(没有工作区时只看全局)。
+export function announceTurnCompleted(sessionId, workspace = '', target = globalThis.window) {
   if (!defaultTracker.consumeCompleted(sessionId)) return false;
   if (typeof target?.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return false;
   target.dispatchEvent(new CustomEvent(PLUGIN_TURN_END_EVENT, {
-    detail: { sessionId: String(sessionId || ''), event: 'Stop' },
+    detail: { sessionId: String(sessionId || ''), workspace: String(workspace || ''), event: 'Stop' },
   }));
   return true;
+}
+
+// 会话引用里的工作区 hash;'__local__' 是没有注册工作区时的占位,不当工作区用。
+export function pluginEffectWorkspace(ref) {
+  const hash = String(ref?.workspaceHash || ref?.workspace_hash || '');
+  return hash && hash !== '__local__' ? hash : '';
+}
+
+export function pluginEffectQuery({ session = '', workspace = '' } = {}) {
+  const params = new URLSearchParams();
+  if (session) params.set('session', String(session));
+  if (workspace) params.set('workspace', String(workspace));
+  const text = params.toString();
+  return text ? '?' + text : '';
 }
 
 export function normalizeEffectList(data) {

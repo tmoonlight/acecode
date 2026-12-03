@@ -3,6 +3,7 @@
 #include "hooks/hook_registry.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_report.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "upgrade/package.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
@@ -14,6 +15,7 @@
 #include <cctype>
 #include <chrono>
 #include <random>
+#include <set>
 #include <system_error>
 
 namespace acecode::plugins {
@@ -364,34 +366,81 @@ bool uninstall_plugin(const std::string& data_dir,
     return true;
 }
 
-json list_installed_plugin_reports(const std::string& data_dir) {
+namespace {
+
+json optional_bool(const std::map<std::string, bool>& values, const std::string& name) {
+    auto it = values.find(name);
+    return it == values.end() ? json() : json(it->second);
+}
+
+void add_layer_fields(json& report, const InstalledPlugin& record,
+                      const WorkspacePluginSettings& workspace) {
+    const auto effective = effective_plugin_enabled(record.enabled, workspace, record.name);
+    report["enabled"] = effective.enabled;
+    report["userEnabled"] = record.enabled;
+    report["projectEnabled"] = optional_bool(workspace.project, record.name);
+    report["localEnabled"] = optional_bool(workspace.local, record.name);
+    report["enabledSource"] = to_string(effective.source);
+}
+
+} // namespace
+
+json list_installed_plugin_reports(const std::string& data_dir, const std::string& cwd) {
     json out = json::array();
+    const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
+                                       : read_workspace_plugin_settings(cwd, data_dir);
     for (const auto& record : read_plugin_store(data_dir).plugins) {
         const fs::path root = path_from_utf8(record.install_path);
         std::vector<ManifestDiagnostic> diagnostics;
         auto plugin = load_plugin_at(data_dir, root, &record, &diagnostics);
+        json report;
         if (plugin) {
-            out.push_back(report_with_record(*plugin, record));
-            continue;
+            report = report_with_record(*plugin, record);
+        } else {
+            report = {
+                {"name", record.name},
+                {"displayName", record.name},
+                {"version", record.version},
+                {"source", {{"type", record.source_type}, {"ref", record.source_ref}}},
+                {"broken", true},
+                {"diagnostics", manifest_diagnostics_to_json(diagnostics)},
+            };
         }
-        out.push_back({
-            {"name", record.name},
-            {"displayName", record.name},
-            {"version", record.version},
-            {"enabled", record.enabled},
-            {"source", {{"type", record.source_type}, {"ref", record.source_ref}}},
-            {"broken", true},
-            {"diagnostics", manifest_diagnostics_to_json(diagnostics)},
-        });
+        add_layer_fields(report, record, workspace);
+        out.push_back(std::move(report));
     }
     return out;
 }
 
-std::optional<json> installed_plugin_report(const std::string& data_dir, const std::string& name) {
-    for (auto& report : list_installed_plugin_reports(data_dir)) {
+std::optional<json> installed_plugin_report(const std::string& data_dir,
+                                            const std::string& name,
+                                            const std::string& cwd) {
+    for (auto& report : list_installed_plugin_reports(data_dir, cwd)) {
         if (report.value("name", std::string{}) == name) return report;
     }
     return std::nullopt;
+}
+
+json workspace_plugin_settings_report(const std::string& data_dir, const std::string& cwd) {
+    if (cwd.empty()) return nullptr;
+    const auto workspace = read_workspace_plugin_settings(cwd, data_dir);
+    if (workspace.project_root.empty()) return nullptr;
+    const auto state = read_plugin_store(data_dir);
+    std::set<std::string> missing;
+    for (const auto* layer : {&workspace.project, &workspace.local}) {
+        for (const auto& [name, enabled] : *layer) {
+            if (!enabled) continue;
+            const bool installed = std::any_of(state.plugins.begin(), state.plugins.end(),
+                [&name](const InstalledPlugin& p) { return p.name == name; });
+            if (!installed) missing.insert(name);
+        }
+    }
+    return json{
+        {"projectRoot", path_to_utf8_generic(path_from_utf8(workspace.project_root))},
+        {"projectSettings", path_to_utf8_generic(path_from_utf8(workspace.project_settings_path))},
+        {"localSettings", path_to_utf8_generic(path_from_utf8(workspace.local_settings_path))},
+        {"missing", std::vector<std::string>(missing.begin(), missing.end())},
+    };
 }
 
 int trust_installed_plugin_hooks(const std::string& plugin_name, std::string* error) {

@@ -3,9 +3,11 @@ import {
   compatItemText,
   importableClaudePlugins,
   normalizePluginList,
+  normalizeWorkspacePluginSettings,
   pluginOptionPatch,
   pluginRunsAndUrls,
   replacePlugin,
+  workspaceTogglePatch,
 } from './plugins.js';
 
 // 场景:服务端返回两个插件,其中一个缺字段、一个带钩子和 MCP。
@@ -66,3 +68,39 @@ import {
 }
 
 console.log('plugins tests passed');
+
+// 场景:带工作区读取时服务端给出各层的值;不带工作区的旧响应没有这些字段。
+// 期望:各层值原样保留(没写的层为 null),来源不认识时退回 user;旧响应的全局层等于 enabled。
+{
+  const [layered] = normalizePluginList({
+    plugins: [{ name: 'a', enabled: false, userEnabled: true, projectEnabled: false, localEnabled: null, enabledSource: 'project' }],
+  });
+  assert.equal(layered.enabled, false);
+  assert.equal(layered.userEnabled, true);
+  assert.equal(layered.projectEnabled, false);
+  assert.equal(layered.localEnabled, null);
+  assert.equal(layered.enabledSource, 'project');
+  const [legacy] = normalizePluginList({ plugins: [{ name: 'b', enabled: false, enabledSource: 'weird' }] });
+  assert.equal(legacy.userEnabled, false);
+  assert.equal(legacy.projectEnabled, null);
+  assert.equal(legacy.enabledSource, 'user');
+}
+
+// 场景:选了工作区后在卡片上切换开关。
+// 期望:写本机层;新值等于上一级(项目层优先,没有项目层看全局)时写 null 删掉覆盖,不等时写明确的值。
+{
+  const plugin = { userEnabled: true, projectEnabled: null };
+  assert.deepEqual(workspaceTogglePatch(plugin, false), { scope: 'local', enabled: false });
+  assert.deepEqual(workspaceTogglePatch(plugin, true), { scope: 'local', enabled: null });
+  const projectOff = { userEnabled: true, projectEnabled: false };
+  assert.deepEqual(workspaceTogglePatch(projectOff, false), { scope: 'local', enabled: null });
+  assert.deepEqual(workspaceTogglePatch(projectOff, true), { scope: 'local', enabled: true });
+}
+
+// 场景:列表响应里的工作区段。期望:有工作区时给出文件位置与缺失插件;没有时为 null。
+{
+  const w = normalizeWorkspacePluginSettings({ workspace: { projectRoot: '/r', localSettings: '/r/.acecode/settings.local.json', missing: ['ghost', ''] } });
+  assert.equal(w.projectRoot, '/r');
+  assert.deepEqual(w.missing, ['ghost']);
+  assert.equal(normalizeWorkspacePluginSettings({ workspace: null }), null);
+}

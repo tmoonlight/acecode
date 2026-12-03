@@ -329,7 +329,8 @@ int run_print_mode(const HeadlessCliOptions& opts) {
     const bool discovery = opts.list_tools || opts.list_skills || opts.list_mcp_servers;
     acecode::plugins::initialize_process_plugins({"", false, opts.plugin_dirs,
         discovery ? std::nullopt : std::optional<std::set<std::string>>(std::set<std::string>(
-            opts.enabled_mcp_servers.begin(), opts.enabled_mcp_servers.end()))});
+            opts.enabled_mcp_servers.begin(), opts.enabled_mcp_servers.end())),
+        acecode::current_path_utf8()});
     if (discovery) {
         return print_available_capabilities(opts);
     }

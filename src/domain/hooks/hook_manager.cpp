@@ -179,7 +179,8 @@ HookAggregateOutcome HookManager::dispatch_codex(const HookDispatchRequest& requ
         if (!hook.plugin_name.empty()) {
             // 插件钩子:插件在注册表重建前被停用或卸载时不再执行。cmd.exe 不会展开
             // ${...},所以命令里的插件变量在这里替换(定义哈希只覆盖原文)。
-            auto catalog = plugins::process_plugin_catalog();
+            // 按会话所在工作区判断:这个工作区停用了该插件,它的钩子就不执行。
+            auto catalog = plugins::process_plugin_catalog(request.cwd);
             const plugins::LoadedPlugin* plugin =
                 catalog ? catalog->find(hook.plugin_name) : nullptr;
             if (!plugin) {

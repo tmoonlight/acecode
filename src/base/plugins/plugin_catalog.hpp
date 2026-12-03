@@ -9,6 +9,7 @@
 
 #include "plugins/plugin_components.hpp"
 #include "plugins/plugin_manifest.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
 
 #include <nlohmann/json.hpp>
@@ -32,19 +33,22 @@ struct LoadedPlugin {
     nlohmann::json options = nlohmann::json::object(); // 已补齐默认值
     bool dev = false;          // 来自 --plugin-dir,只在本次进程里生效
     InstalledPlugin record;    // dev 插件为空
+    PluginScope enabled_source = PluginScope::User; // 由哪一层决定启用
 };
 
 struct PluginCatalog {
     std::string data_dir;
+    std::string project_root;          // 空 = 只看全局层
     std::vector<LoadedPlugin> plugins; // 只含已启用的插件
 
     const LoadedPlugin* find(const std::string& name) const;
 };
 
-// 读一次磁盘,组出已启用插件。dev_dirs 里的目录直接当作已启用插件加载,
-// 名字和已安装插件冲突时以 dev 为准。
+// 读一次磁盘,组出已启用插件。cwd 非空时按工作区分层(项目 / 本机设置)计算启用;
+// dev_dirs 里的目录直接当作已启用插件加载,名字和已安装插件冲突时以 dev 为准。
 PluginCatalog load_plugin_catalog(const std::string& data_dir,
-                                  const std::vector<std::string>& dev_dirs = {});
+                                  const std::vector<std::string>& dev_dirs = {},
+                                  const std::string& cwd = {});
 
 // 加载单个插件(不看是否启用),供详情、校验、安装预览使用。
 std::optional<LoadedPlugin> load_plugin_at(const std::string& data_dir,
@@ -78,6 +82,9 @@ struct ProcessPluginCatalogOptions {
     std::vector<std::string> dev_dirs;
     // nullopt = 插件 MCP 全部可用;有值时只放行列出的服务器 id(headless 的 --enable-mcp)。
     std::optional<std::set<std::string>> mcp_allow;
+    // 不带 cwd 的读取按这个目录分层。TUI / headless 只服务一个工作区,填当前目录;
+    // daemon 服务多个工作区,留空(全局层),各会话再按自己的目录分层。
+    std::string default_cwd;
 };
 
 void enable_process_plugin_catalog(ProcessPluginCatalogOptions options);
@@ -85,10 +92,19 @@ void disable_process_plugin_catalog();
 bool process_plugin_catalog_enabled();
 // 安装记录变化后(安装 / 卸载 / 启停 / 改选项)调用,下次读取立即重建。
 void invalidate_process_plugin_catalog();
-// 未开启时返回空指针。按安装记录的修改时间自动刷新,dev 目录最多每 2 秒重扫一次。
-std::shared_ptr<const PluginCatalog> process_plugin_catalog();
-// 进程级快照里应当接入 MCP 运行时的服务器(已按 mcp_allow 过滤)。
+// 未开启时返回空指针。按安装记录与工作区设置文件的修改时间自动刷新,dev 目录最多每
+// 2 秒重扫一次。cwd 为空 = 只看全局层(MCP 全局作用域、daemon 共用的技能注册表用它)。
+std::shared_ptr<const PluginCatalog> process_plugin_catalog(const std::string& cwd = {});
+// 全局层里应当接入 MCP 运行时的服务器(已按 mcp_allow 过滤)。
 nlohmann::json process_plugin_mcp_servers();
+
+// 某个工作区相对全局层的 MCP 差异:added = 只在这个工作区启用的插件服务器(按项目级
+// 服务器接入),removed = 全局启用、这个工作区停用的服务器 id(从会话白名单里去掉)。
+struct WorkspacePluginMcpDelta {
+    nlohmann::json added = nlohmann::json::object();
+    std::set<std::string> removed;
+};
+WorkspacePluginMcpDelta workspace_plugin_mcp_delta(const std::string& cwd);
 
 class ScopedProcessPluginCatalog {
 public:

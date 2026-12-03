@@ -1,5 +1,11 @@
 // 插件设置页的数据整形。服务端 /api/plugins 返回 build_plugin_report 的 JSON。
 
+export const PLUGIN_SCOPES = ['user', 'project', 'local'];
+
+function optionalBool(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
 export function normalizePlugin(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const list = (value) => (Array.isArray(value) ? value : []);
@@ -12,6 +18,12 @@ export function normalizePlugin(raw) {
     description: String(p.description || ''),
     author: String(p.author || ''),
     enabled: p.enabled !== false,
+    // 分层启用:全局(安装记录)< 项目 .acecode/settings.json < 本机 .acecode/settings.local.json。
+    // 只有带工作区读取时服务端才给后两层,没写的层是 null。
+    userEnabled: typeof p.userEnabled === 'boolean' ? p.userEnabled : p.enabled !== false,
+    projectEnabled: optionalBool(p.projectEnabled),
+    localEnabled: optionalBool(p.localEnabled),
+    enabledSource: PLUGIN_SCOPES.includes(p.enabledSource) ? p.enabledSource : 'user',
     broken: p.broken === true,
     format: String(p.format || ''),
     source: {
@@ -45,6 +57,25 @@ export function normalizePlugin(raw) {
       needsFix: list(compat.needs_fix),
     },
   };
+}
+
+// GET /api/plugins?workspace= 的 workspace 段:工作区设置文件的位置与缺失的插件;没选工作区时为 null。
+export function normalizeWorkspacePluginSettings(data) {
+  const w = data?.workspace;
+  if (!w || typeof w !== 'object') return null;
+  return {
+    projectRoot: String(w.projectRoot || ''),
+    projectSettings: String(w.projectSettings || ''),
+    localSettings: String(w.localSettings || ''),
+    missing: Array.isArray(w.missing) ? w.missing.map(String).filter(Boolean) : [],
+  };
+}
+
+// 选了工作区时卡片开关写本机层(只影响自己)。新值与上一级(项目层,没有则全局)一致时
+// 删掉本机覆盖而不是重复写一遍,设置文件保持干净。
+export function workspaceTogglePatch(plugin, enabled) {
+  const inherited = plugin.projectEnabled ?? plugin.userEnabled;
+  return { scope: 'local', enabled: enabled === inherited ? null : enabled };
 }
 
 export function normalizePluginList(data) {

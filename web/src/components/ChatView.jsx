@@ -46,7 +46,7 @@ import {
   workspaceDraftPasteRefs,
 } from '../lib/pastedText.js';
 import { createApi } from '../lib/api.js';
-import { announceTurnCompleted, cancelUserTurn } from '../lib/pluginEffects.js';
+import { announceTurnCompleted, cancelUserTurn, pluginEffectWorkspace } from '../lib/pluginEffects.js';
 import { connection } from '../lib/connection.js';
 import { tr } from '../i18n/index.js';
 import {
@@ -722,7 +722,7 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     },
     onTurnCompleted: (payload) => {
       completedTurnSelfHealScheduleRef.current?.schedule();
-      announceTurnCompleted(payload?.session_id);
+      announceTurnCompleted(payload?.session_id, pluginEffectWorkspace(ref));
     },
     onError: (reason) => toast({
       kind: 'err',

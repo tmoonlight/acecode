@@ -7,6 +7,7 @@
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
+#include "utils/project_root.hpp"
 #include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -287,20 +288,12 @@ json serialize_mcp_config(const McpServerMap& servers, bool include_auth_token) 
 
 std::string mcp_project_root(const std::string& cwd) {
     if (cwd.empty()) throw std::invalid_argument("project MCP requires a workspace");
-    std::error_code ec;
-    fs::path start = fs::weakly_canonical(fs::absolute(path_from_utf8(cwd)), ec);
-    if (ec) throw std::runtime_error("cannot resolve project MCP workspace");
-#ifdef _WIN32
-    start = path_from_utf8(normalize_cwd_for_hash(path_to_utf8(start)));
-#endif
     // Match project instructions/skills: the user's home is the global
     // boundary even when it is itself a Git repository (e.g. dotfiles).
-    for (const auto& directory : get_project_dirs_up_to_home(path_to_utf8(start))) {
-        const auto current = path_from_utf8(directory);
-        if (fs::exists(current / ".acecode" / "mcp.json") || fs::exists(current / ".git"))
-            return path_to_utf8(current);
-    }
-    return path_to_utf8(start);
+    // Plugin workspace settings share this exact rule (utils/project_root).
+    auto root = resolve_project_root(cwd);
+    if (!root) throw std::runtime_error("cannot resolve project MCP workspace");
+    return *root;
 }
 
 std::string mcp_project_config_path(const std::string& cwd) {

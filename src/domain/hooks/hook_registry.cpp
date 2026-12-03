@@ -725,8 +725,8 @@ namespace {
 
 // 已启用插件的钩子。来源 id 用稳定的「plugin:<插件名>」而不是带版本号的安装路径,
 // 升级后定义没变就不用重新审核;定义一变,内容哈希不同,照常回到待审核。
-void append_plugin_hook_sources(HookRegistrySnapshot& snapshot) {
-    auto catalog = plugins::process_plugin_catalog();
+void append_plugin_hook_sources(HookRegistrySnapshot& snapshot, const std::string& cwd) {
+    auto catalog = plugins::process_plugin_catalog(cwd);
     if (!catalog) return;
     for (const auto& plugin : catalog->plugins) {
         if (!plugin.components.hooks.is_object()) continue;
@@ -885,7 +885,7 @@ HookRegistrySnapshot load_hook_registry(const HookLoadOptions& options,
             *root, candidate.source, options.auto_trust_user_legacy_hooks));
     }
 
-    append_plugin_hook_sources(snapshot);
+    append_plugin_hook_sources(snapshot, options.cwd);
 
     HookTrustStore empty_store;
     apply_hook_trust_state(snapshot,

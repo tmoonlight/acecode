@@ -7,7 +7,9 @@
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_report.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
+#include "session_host/session_registry.hpp"
 #include "tool/mcp_manager.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
@@ -54,6 +56,27 @@ bool option_enabled(const plugins::LoadedPlugin& plugin, const std::string& opti
 } // namespace
 
 void WebServer::Impl::register_plugins() {
+    // ?workspace=<hash>:由服务端解析成工作区目录,不接受客户端传来的路径。
+    // 没带参数 = 全局层;带了但不认识 = nullopt(404)。
+    const auto workspace_cwd = [this](const crow::request& req) -> std::optional<std::string> {
+        const char* hash = req.url_params.get("workspace");
+        if (!hash || !*hash) return std::string{};
+        const auto workspace = resolve_workspace(hash);
+        if (!workspace) return std::nullopt;
+        return workspace->cwd;
+    };
+    // 特效按触发它的会话自己的目录分层(网页模式下会话不一定挂在注册过的工作区上);
+    // 会话不在内存里时退回 ?workspace=。
+    const auto effect_cwd = [this, workspace_cwd](const crow::request& req) -> std::optional<std::string> {
+        const char* session = req.url_params.get("session");
+        if (session && *session && deps.session_registry) {
+            if (auto entry = deps.session_registry->acquire(session)) {
+                return entry->no_workspace ? std::string{} : entry->cwd;
+            }
+        }
+        return workspace_cwd(req);
+    };
+
     // 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表与 MCP 运行时立即跟上。
     // 技能与命令每次读取都看进程快照,不需要额外动作。
     const auto refresh_runtime = [this]() {
@@ -90,10 +113,15 @@ void WebServer::Impl::register_plugins() {
     ([this](const crow::request& req) { return cors_preflight(req); });
 
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::GET)
-    ([this](const crow::request& req) {
+    ([this, workspace_cwd](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto cwd = workspace_cwd(req);
+        if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
         try {
-            return with_cors(req, plugins_reply(200, {{"plugins", plugins::list_installed_plugin_reports(data_dir())}}));
+            return with_cors(req, plugins_reply(200, {
+                {"plugins", plugins::list_installed_plugin_reports(data_dir(), *cwd)},
+                {"workspace", plugins::workspace_plugin_settings_report(data_dir(), *cwd)},
+            }));
         } catch (const std::exception& e) {
             return with_cors(req, plugins_error(500, "PLUGINS_READ_FAILED", e.what()));
         }
@@ -101,10 +129,12 @@ void WebServer::Impl::register_plugins() {
 
     // 当前该播放的特效:插件已启用、且控制它的选项是开着的。每次触发前现取,不缓存。
     CROW_ROUTE(app, "/api/plugins/effects").methods(crow::HTTPMethod::GET)
-    ([this](const crow::request& req) {
+    ([this, effect_cwd](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto cwd = effect_cwd(req);
+        if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
         json effects = json::array();
-        if (auto catalog = plugins::process_plugin_catalog()) {
+        if (auto catalog = plugins::process_plugin_catalog(*cwd)) {
             for (const auto& plugin : catalog->plugins) {
                 for (const auto& effect : plugin.components.effects) {
                     if (!option_enabled(plugin, effect.spec.option)) continue;
@@ -123,9 +153,11 @@ void WebServer::Impl::register_plugins() {
     // 特效页面按「插件名 + 特效名」取,不接受路径。以纯文本返回(nosniff),
     // 浏览器直接打开这个地址也不会在 daemon 源下执行脚本;前端放进隔离框播放。
     CROW_ROUTE(app, "/api/plugins/<string>/effects/<string>").methods(crow::HTTPMethod::GET)
-    ([this](const crow::request& req, const std::string& name, const std::string& effect_name) {
+    ([this, effect_cwd](const crow::request& req, const std::string& name, const std::string& effect_name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        auto catalog = plugins::process_plugin_catalog();
+        const auto cwd = effect_cwd(req);
+        if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
+        auto catalog = plugins::process_plugin_catalog(*cwd);
         const auto* plugin = catalog ? catalog->find(name) : nullptr;
         if (!plugin) return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not enabled"));
         for (const auto& effect : plugin->components.effects) {
@@ -230,18 +262,24 @@ void WebServer::Impl::register_plugins() {
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::GET)
-    ([this](const crow::request& req, const std::string& name) {
+    ([this, workspace_cwd](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        auto report = plugins::installed_plugin_report(data_dir(), name);
+        const auto cwd = workspace_cwd(req);
+        if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
+        auto report = plugins::installed_plugin_report(data_dir(), name, *cwd);
         if (!report) return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not installed"));
         return with_cors(req, plugins_reply(200, {{"plugin", *report}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::PUT)
-    ([this, refresh_runtime](const crow::request& req, const std::string& name) {
+    ([this, refresh_runtime, workspace_cwd](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         auto body = parse_body(req);
         if (!body) return with_cors(req, plugins_error(400, "BAD_JSON", "invalid JSON"));
+        const auto cwd = workspace_cwd(req);
+        if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
+        const auto scope = plugins::parse_plugin_scope(body->value("scope", std::string{}));
+        if (!scope) return with_cors(req, plugins_error(400, "BAD_SCOPE", "scope must be user, project or local"));
         std::lock_guard<std::mutex> lock(plugins_mu);
         const auto record = plugins::find_installed_plugin(data_dir(), name);
         if (!record) return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not installed"));
@@ -257,13 +295,29 @@ void WebServer::Impl::register_plugins() {
                 return with_cors(req, plugins_error(500, "PLUGIN_SAVE_FAILED", error));
             }
         }
-        if (body->contains("enabled") && (*body)["enabled"].is_boolean()) {
+        if (body->contains("enabled") && *scope == plugins::PluginScope::User) {
+            if (!(*body)["enabled"].is_boolean()) {
+                return with_cors(req, plugins_error(400, "BAD_ENABLED", "enabled must be true or false"));
+            }
             if (!plugins::set_plugin_enabled(data_dir(), name, (*body)["enabled"].get<bool>(), &error)) {
                 return with_cors(req, plugins_error(500, "PLUGIN_SAVE_FAILED", error));
             }
+        } else if (body->contains("enabled")) {
+            // 项目 / 本机层:true / false 覆盖,null 删除覆盖(跟随上一级)。
+            const json& value = (*body)["enabled"];
+            if (!value.is_boolean() && !value.is_null()) {
+                return with_cors(req, plugins_error(400, "BAD_ENABLED", "enabled must be true, false or null"));
+            }
+            if (cwd->empty()) {
+                return with_cors(req, plugins_error(400, "WORKSPACE_REQUIRED", "project and local scopes need a workspace"));
+            }
+            const std::optional<bool> enabled = value.is_null() ? std::nullopt : std::optional<bool>(value.get<bool>());
+            if (!plugins::write_workspace_plugin_setting(*cwd, data_dir(), *scope, name, enabled, &error)) {
+                return with_cors(req, plugins_error(409, "PLUGIN_SETTINGS_FAILED", error));
+            }
         }
         refresh_runtime();
-        auto report = plugins::installed_plugin_report(data_dir(), name);
+        auto report = plugins::installed_plugin_report(data_dir(), name, *cwd);
         return with_cors(req, plugins_reply(200, {{"plugin", report ? *report : json::object()}}));
     });
 

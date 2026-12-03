@@ -4,6 +4,7 @@
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_report.hpp"
+#include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
 #include "skill_commands.hpp"
 #include "skills/skill_registry.hpp"
@@ -30,8 +31,10 @@ std::string usage() {
     return "/plugins usage:\n"
            "  /plugins                 - List installed plugins\n"
            "  /plugins show <name>     - Show components and compatibility\n"
-           "  /plugins enable <name>   - Turn a plugin on\n"
-           "  /plugins disable <name>  - Turn a plugin off\n"
+           "  /plugins enable <name> [project|local]   - Turn a plugin on\n"
+           "  /plugins disable <name> [project|local]  - Turn a plugin off\n"
+           "  /plugins reset <name> project|local      - Drop this workspace's override\n"
+           "  (project = .acecode/settings.json, local = .acecode/settings.local.json)\n"
            "Install, remove and import with `acecode plugin help`.";
 }
 
@@ -50,7 +53,7 @@ void cmd_plugins(CommandContext& ctx, const std::string& args) {
     in >> sub >> name;
     const std::string data_dir = get_acecode_dir();
     if (sub.empty() || sub == "list") {
-        emit(ctx, "Plugins:\n" + plugins::format_plugin_list_text(plugins::list_installed_plugin_reports(data_dir)));
+        emit(ctx, "Plugins:\n" + plugins::format_plugin_list_text(plugins::list_installed_plugin_reports(data_dir, ctx.cwd)));
         return;
     }
     if (sub == "help") {
@@ -62,19 +65,35 @@ void cmd_plugins(CommandContext& ctx, const std::string& args) {
         return;
     }
     if (sub == "show") {
-        auto report = plugins::installed_plugin_report(data_dir, name);
+        auto report = plugins::installed_plugin_report(data_dir, name, ctx.cwd);
         emit(ctx, report ? plugins::format_plugin_report_text(*report) : "Plugin is not installed: " + name);
         return;
     }
-    if (sub == "enable" || sub == "disable") {
+    if (sub == "enable" || sub == "disable" || sub == "reset") {
+        std::string scope_text;
+        in >> scope_text;
+        const auto scope = plugins::parse_plugin_scope(scope_text);
+        if (!scope || (sub == "reset" && *scope == plugins::PluginScope::User)) {
+            emit(ctx, usage());
+            return;
+        }
         std::string error;
-        if (!plugins::set_plugin_enabled(data_dir, name, sub == "enable", &error)) {
+        bool ok = false;
+        if (*scope == plugins::PluginScope::User) {
+            ok = plugins::set_plugin_enabled(data_dir, name, sub == "enable", &error);
+        } else {
+            const std::optional<bool> value =
+                sub == "reset" ? std::nullopt : std::optional<bool>(sub == "enable");
+            ok = plugins::write_workspace_plugin_setting(ctx.cwd, data_dir, *scope, name, value, &error);
+        }
+        if (!ok) {
             emit(ctx, error);
             return;
         }
         refresh_runtime(ctx);
-        emit(ctx, std::string(sub == "enable" ? "Enabled " : "Disabled ") + name +
-                      ". Hook changes apply after restart.");
+        const char* verb = sub == "enable" ? "Enabled " : sub == "disable" ? "Disabled " : "Reset ";
+        emit(ctx, std::string(verb) + name + " (" + plugins::to_string(*scope) +
+                      "). Hook changes apply after restart.");
         return;
     }
     emit(ctx, usage());

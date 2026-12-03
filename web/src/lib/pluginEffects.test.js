@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import {
+  announceTurnCompleted,
   buildPluginEffectSrcdoc,
   createUserTurnTracker,
   effectsForEvent,
+  noteUserTurnStarted,
   normalizeEffectList,
   PLUGIN_EFFECT_CSP,
+  pluginEffectQuery,
+  pluginEffectWorkspace,
 } from './pluginEffects.js';
 
 // 场景:用户发送后回合结束,两个 ChatView 实例都收到结束信号。
@@ -70,3 +74,25 @@ import {
 }
 
 console.log('pluginEffects tests passed');
+
+// 场景:用户在某个工作区的会话里发完一轮;会话引用带工作区 hash,或只是没有注册工作区的占位。
+// 期望:特效事件带上工作区 hash(特效按该工作区的分层启用状态取);占位 '__local__' 当作没有工作区。
+{
+  const seen = [];
+  const target = { dispatchEvent: (event) => seen.push(event.detail) };
+  noteUserTurnStarted('ws-session');
+  assert.equal(announceTurnCompleted('ws-session', pluginEffectWorkspace({ workspaceHash: 'abc123' }), target), true);
+  assert.deepEqual(seen[0], { sessionId: 'ws-session', workspace: 'abc123', event: 'Stop' });
+  assert.equal(pluginEffectWorkspace({ workspaceHash: '__local__' }), '');
+  assert.equal(pluginEffectWorkspace({ workspace_hash: 'def' }), 'def');
+  assert.equal(pluginEffectWorkspace(null), '');
+}
+
+// 场景:取特效时带上会话 id 与工作区 hash(两者可能缺一)。
+// 期望:只拼有值的参数并做 URL 编码;都没有时不带问号(全局层)。
+{
+  assert.equal(pluginEffectQuery({ session: 's 1', workspace: 'abc' }), '?session=s+1&workspace=abc');
+  assert.equal(pluginEffectQuery({ session: 's1' }), '?session=s1');
+  assert.equal(pluginEffectQuery({}), '');
+  assert.equal(pluginEffectQuery(), '');
+}

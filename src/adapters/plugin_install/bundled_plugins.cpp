@@ -92,6 +92,7 @@ void initialize_process_plugins(const ProcessPluginStartup& startup) {
     options.data_dir = get_acecode_dir();
     options.dev_dirs = startup.dev_dirs;
     options.mcp_allow = startup.mcp_allow;
+    options.default_cwd = startup.cwd;
     enable_process_plugin_catalog(std::move(options));
 }
 

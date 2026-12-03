@@ -58,10 +58,17 @@ bool uninstall_plugin(const std::string& data_dir,
                       bool purge_data,
                       std::string* error = nullptr);
 
-// 所有已安装插件(含停用的)的报告,附 enabled / source / installed_at。
-nlohmann::json list_installed_plugin_reports(const std::string& data_dir);
+// 所有已安装插件(含停用的)的报告,附 enabled / source / installed_at。cwd 非空时
+// enabled 是该工作区的实际状态,另附 userEnabled / projectEnabled / localEnabled /
+// enabledSource(各层的值,未设置为 null)。
+nlohmann::json list_installed_plugin_reports(const std::string& data_dir,
+                                             const std::string& cwd = {});
 std::optional<nlohmann::json> installed_plugin_report(const std::string& data_dir,
-                                                      const std::string& name);
+                                                      const std::string& name,
+                                                      const std::string& cwd = {});
+// 工作区设置文件的位置,以及设置里启用了、但本机没安装的插件名。cwd 不是工作区时返回 null。
+nlohmann::json workspace_plugin_settings_report(const std::string& data_dir,
+                                                const std::string& cwd);
 
 // 把某个插件当前的钩子定义记为已信任(用户在安装确认里看过命令之后调用)。
 // 需要进程级插件快照已开启。返回新信任的条数。

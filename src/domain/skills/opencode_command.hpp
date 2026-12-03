@@ -59,8 +59,9 @@ std::string expand_opencode_command_template(
     const OpencodeCommandInfo& command,
     const std::string& raw_args);
 
-// 已启用插件提供的命令(名字带「插件名:」前缀),进程快照未开启时为空。
-std::vector<OpencodeCommandInfo> load_plugin_commands();
+// 已启用插件提供的命令(名字带「插件名:」前缀),按 working_dir 所在工作区的分层计算启用;
+// 进程快照未开启时为空。
+std::vector<OpencodeCommandInfo> load_plugin_commands(const std::string& working_dir = {});
 
 // Claude Code 的参数替换规则:$ARGUMENTS[N] 与 $N 从 0 开始,$ARGUMENTS 是整串参数;
 // 模板里一个占位符都没有时,在末尾追加 "ARGUMENTS: <参数>"。

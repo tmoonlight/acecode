@@ -1,7 +1,9 @@
 // Settings > 集成 > 插件:插件卡片、详情(选项 / 组成 / 兼容性 / 卸载)、添加与从 Claude Code 导入。
 // 旧版 config.json 的 connectors 条目仍在页面底部显示并可开关。
+// 「配置范围」选了工作区时,卡片显示该工作区的实际启用状态,开关写本机层
+// (.acecode/settings.local.json);详情里可以分别设置全局 / 项目 / 本机三层。
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { clsx } from '../lib/format.js';
 import { normalizeConnectorList, applyConnectorToggle } from '../lib/connectors.js';
@@ -10,10 +12,14 @@ import {
   importableClaudePlugins,
   normalizePlugin,
   normalizePluginList,
+  normalizeWorkspacePluginSettings,
   pluginOptionPatch,
   pluginRunsAndUrls,
   replacePlugin,
+  workspaceTogglePatch,
 } from '../lib/plugins.js';
+import { normalizeWorkspaceList } from '../lib/skillsSettings.js';
+import { observeThemeWorkshopUrl } from '../lib/themeImports.js';
 import { Modal, Toggle } from './Modal.jsx';
 import { RefreshIcon, VsIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
@@ -23,6 +29,8 @@ const secondaryButtonClass = 'px-3 py-1 text-[12px] rounded border border-border
 const dangerButtonClass = 'px-3 py-1 text-[12px] bg-danger text-white rounded disabled:opacity-60 shrink-0';
 const iconButtonClass = 'h-8 w-8 inline-flex items-center justify-center rounded-md border border-border bg-surface text-fg-2 hover:bg-surface-hi transition disabled:opacity-50';
 const inputClass = 'w-full h-8 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition';
+const selectClass = 'min-w-0 max-w-full h-8 px-2 rounded-md border border-border bg-surface-alt text-fg text-[12px] outline-none focus:border-accent';
+const SOURCE_LABEL = { project: '项目设置', local: '本机设置' };
 
 function errorText(e) {
   return e?.body?.message || e?.message || String(e);
@@ -118,7 +126,39 @@ function OptionRow({ option, disabled, onChange }) {
   );
 }
 
-function PluginDetail({ plugin, busy, onBack, onToggle, onOption, onUninstall }) {
+function LayerSelect({ label, value, disabled, onChange }) {
+  const current = value === true ? 'on' : value === false ? 'off' : 'inherit';
+  return (
+    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+      <div className="text-[13px] font-medium min-w-0">{label}</div>
+      <select aria-label={label} value={current} disabled={disabled} className={selectClass}
+        onChange={(e) => onChange(e.target.value === 'on' ? true : e.target.value === 'off' ? false : null)}>
+        <option value="inherit">跟随上一级</option>
+        <option value="on">启用</option>
+        <option value="off">停用</option>
+      </select>
+    </div>
+  );
+}
+
+function EnableLayers({ plugin, busy, onLayer }) {
+  return (
+    <>
+      <div className="text-[14px] font-semibold mt-6 mb-2">启用</div>
+      <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div className="text-[13px] font-medium">全局</div>
+        <Toggle on={plugin.userEnabled} disabled={!!busy} ariaLabel="全局"
+          onChange={(next) => onLayer(plugin, 'user', next)} />
+      </div>
+      <LayerSelect label="本工作区（团队共享）" value={plugin.projectEnabled} disabled={!!busy}
+        onChange={(value) => onLayer(plugin, 'project', value)} />
+      <LayerSelect label="本工作区（仅自己）" value={plugin.localEnabled} disabled={!!busy}
+        onChange={(value) => onLayer(plugin, 'local', value)} />
+    </>
+  );
+}
+
+function PluginDetail({ plugin, busy, workspace, onBack, onToggle, onLayer, onOption, onUninstall }) {
   const { runs, urls } = pluginRunsAndUrls(plugin);
   return (
     <>
@@ -140,11 +180,12 @@ function PluginDetail({ plugin, busy, onBack, onToggle, onOption, onUninstall })
           onChange={(next) => onToggle(plugin, next)} />
       </div>
       <div className="max-w-3xl">
+        {workspace && <EnableLayers plugin={plugin} busy={busy} onLayer={onLayer} />}
         {plugin.options.length > 0 && (
           <>
             <div className="text-[14px] font-semibold mt-6 mb-2">选项</div>
             {plugin.options.map((option) => (
-              <OptionRow key={option.key} option={option} disabled={!!busy || !plugin.enabled}
+              <OptionRow key={option.key} option={option} disabled={!!busy || !(plugin.enabled || plugin.userEnabled)}
                 onChange={(opt, value) => onOption(plugin, opt, value)} />
             ))}
           </>
@@ -381,6 +422,9 @@ function LegacyConnectors({ connectors, savingId, onToggle }) {
 }
 
 export function PluginsSettings() {
+  const [workspace, setWorkspace] = useState('');
+  const [workspaces, setWorkspaces] = useState([]);
+  const [workspaceSettings, setWorkspaceSettings] = useState(null);
   const [plugins, setPlugins] = useState([]);
   const [connectors, setConnectors] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -388,30 +432,51 @@ export function PluginsSettings() {
   const [error, setError] = useState('');
   const [selectedName, setSelectedName] = useState('');
   const [dialog, setDialog] = useState(null);
+  const [marketUrl, setMarketUrl] = useState('');
+  const loadRevision = useRef(0);
 
+  // 切换配置范围时旧请求可能晚到,只采用最后一次的结果。
   const load = async () => {
+    const revision = ++loadRevision.current;
     setLoading(true);
     setError('');
     try {
       const [pluginData, connectorData] = await Promise.all([
-        api.listPlugins(),
+        api.listPlugins(workspace),
         api.getConnectors().catch(() => ({ connectors: [] })),
       ]);
+      if (revision !== loadRevision.current) return;
       setPlugins(normalizePluginList(pluginData));
+      setWorkspaceSettings(normalizeWorkspacePluginSettings(pluginData));
       setConnectors(normalizeConnectorList(connectorData));
     } catch (e) {
-      setError(errorText(e));
+      if (revision === loadRevision.current) setError(errorText(e));
     } finally {
-      setLoading(false);
+      if (revision === loadRevision.current) setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [workspace]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listWorkspaces().then((rows) => {
+      if (!cancelled) setWorkspaces(normalizeWorkspaceList(rows));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // 插件市场是主题工坊网站的一个页签,地址跟着更新源走。
+  useEffect(() => observeThemeWorkshopUrl({
+    loadConfig: () => api.getUpgradeConfig(),
+    onUrl: (url) => setMarketUrl(url ? url + '#plugins' : ''),
+    onError: () => setMarketUrl(''),
+  }), []);
 
   const updatePlugin = async (plugin, patch, okText) => {
     setBusy(plugin.name);
     try {
-      const result = await api.updatePlugin(plugin.name, patch);
+      const result = await api.updatePlugin(plugin.name, patch, workspace);
       if (result?.plugin) setPlugins((prev) => replacePlugin(prev, result.plugin));
       if (okText) toast({ kind: 'ok', text: okText });
     } catch (e) {
@@ -422,7 +487,10 @@ export function PluginsSettings() {
   };
 
   const togglePlugin = (plugin, enabled) =>
-    updatePlugin(plugin, { enabled }, enabled ? '插件已启用' : '插件已停用');
+    updatePlugin(plugin, workspace ? workspaceTogglePatch(plugin, enabled) : { enabled },
+      enabled ? '插件已启用' : '插件已停用');
+
+  const setLayer = (plugin, scope, enabled) => updatePlugin(plugin, { scope, enabled });
 
   const setOption = (plugin, option, value) => {
     const patch = pluginOptionPatch(option, value);
@@ -467,9 +535,10 @@ export function PluginsSettings() {
   if (selected) {
     return (
       <>
-        <PluginDetail plugin={selected} busy={busy}
+        <PluginDetail plugin={selected} busy={busy} workspace={workspace}
           onBack={() => setSelectedName('')}
           onToggle={togglePlugin}
+          onLayer={setLayer}
           onOption={setOption}
           onUninstall={(plugin) => setDialog({ kind: 'uninstall', plugin })} />
         {dialog?.kind === 'uninstall' && (
@@ -484,6 +553,9 @@ export function PluginsSettings() {
       <div className="flex items-start justify-between gap-4 mb-5">
         <h2 className="text-xl font-bold">插件</h2>
         <div className="flex items-center gap-2">
+          {marketUrl && (
+            <a className={secondaryButtonClass} href={marketUrl} target="_blank" rel="noopener noreferrer">插件市场</a>
+          )}
           <button type="button" className={secondaryButtonClass} onClick={() => setDialog({ kind: 'claude' })}>
             从 Claude Code 导入
           </button>
@@ -495,6 +567,25 @@ export function PluginsSettings() {
           </button>
         </div>
       </div>
+
+      <label className="flex flex-wrap items-center gap-3 mb-3 text-[13px]">
+        <span>配置范围</span>
+        <select
+          aria-label="插件配置范围"
+          value={workspace}
+          disabled={loading || !!busy}
+          onChange={(event) => setWorkspace(event.target.value)}
+          className={selectClass}
+        >
+          <option value="">全局（所有项目）</option>
+          {workspaces.map((ws) => <option key={ws.hash} value={ws.hash}>{ws.name || ws.cwd}</option>)}
+        </select>
+      </label>
+      {workspace && workspaceSettings?.missing.length > 0 && (
+        <div className="mb-3 text-[12px] text-fg-mute break-words">
+          {`这个工作区启用了未安装的插件：${workspaceSettings.missing.join('、')}`}
+        </div>
+      )}
 
       {error && (
         <div className="mb-3 px-3 py-2 rounded-md border border-danger bg-surface text-danger text-[12px]">{error}</div>
@@ -525,6 +616,9 @@ export function PluginsSettings() {
                 <div className="flex items-baseline gap-2 min-w-0">
                   <span className="text-[13px] font-medium truncate">{plugin.displayName}</span>
                   {plugin.version && <span className="text-[11px] text-fg-mute shrink-0">{plugin.version}</span>}
+                  {workspace && SOURCE_LABEL[plugin.enabledSource] && (
+                    <span className="text-[11px] text-fg-mute shrink-0">{SOURCE_LABEL[plugin.enabledSource]}</span>
+                  )}
                 </div>
                 {plugin.description && (
                   <div className="mt-1 text-[11px] text-fg-mute line-clamp-2">{plugin.description}</div>

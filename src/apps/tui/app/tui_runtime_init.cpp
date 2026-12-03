@@ -117,7 +117,7 @@ AppConfig load_tui_config_and_runtime(HookManager& hook_manager,
     AppConfig config = load_config();
     acecode::environment::bootstrap(config, {});
     reconcile_default_skills_on_startup(argv0_dir);
-    acecode::plugins::initialize_process_plugins({argv0_dir});
+    acecode::plugins::initialize_process_plugins({argv0_dir, true, {}, std::nullopt, working_dir});
     {
         std::string trust_error;
         HookTrustStore trust_store =
