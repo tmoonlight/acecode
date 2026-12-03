@@ -40,12 +40,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build/tests/ace_proxy_verify --gtest_output=xml:proxy-results.xml
+          build/tests/ace_proxy_verify --gtest_filter=-ProxyMacProbe.* --gtest_output=xml:proxy-results.xml
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           result=ET.parse('proxy-results.xml').getroot()
           names={s.get('name') for s in result.findall('testsuite') if int(s.get('tests','0'))}
-          assert {'ProxyMacSystem','ProxyMacPac','ProxyMacProbe'} <= names, names
+          assert {'ProxyMacSystem','ProxyMacPac'} <= names, names
           assert not list(result.iter('skipped')) and not list(result.iter('failure'))
           print(result.get('tests'), 'native tests passed')
+          PY
+
+          # The observation-only probe deliberately calls ADD_FAILURE so the original
+          # matrix runner prints captured output. Check the expected diagnostic.
+          set +e
+          build/tests/ace_proxy_verify --gtest_filter=ProxyMacProbe.ReportFacts --gtest_output=xml:probe.xml
+          probe_status=$?
+          set -e
+          test "$probe_status" -eq 1
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('probe.xml').getroot()
+          failures=list(root.iter('failure'))
+          assert root.get('tests')=='1' and root.get('failures')=='1' and len(failures)==1
+          assert 'probe output (expected failure)' in failures[0].get('message','')
           PY
