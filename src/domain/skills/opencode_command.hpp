@@ -20,6 +20,11 @@ struct OpencodeCommandInfo {
     bool has_subtask = false;
     std::string template_text;
     std::filesystem::path source_path;
+    // 插件命令:按 Claude Code 的规则展开参数($ARGUMENTS / $ARGUMENTS[0] / $0,
+    // 没有占位符时在末尾追加 "ARGUMENTS: ...")。
+    bool claude_arguments = false;
+    std::string plugin;
+    std::string argument_hint;
 };
 
 struct ParsedSlashCommand {
@@ -53,6 +58,14 @@ std::optional<ParsedSlashCommand> parse_opencode_slash_command(
 std::string expand_opencode_command_template(
     const OpencodeCommandInfo& command,
     const std::string& raw_args);
+
+// 已启用插件提供的命令(名字带「插件名:」前缀),进程快照未开启时为空。
+std::vector<OpencodeCommandInfo> load_plugin_commands();
+
+// Claude Code 的参数替换规则:$ARGUMENTS[N] 与 $N 从 0 开始,$ARGUMENTS 是整串参数;
+// 模板里一个占位符都没有时,在末尾追加 "ARGUMENTS: <参数>"。
+std::string expand_claude_command_template(const std::string& templ,
+                                           const std::string& raw_args);
 
 std::string build_opencode_subtask_prompt(
     const OpencodeCommandInfo& command,

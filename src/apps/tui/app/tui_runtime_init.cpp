@@ -15,6 +15,7 @@
 #include "session_host/apply_model_to_session.hpp"
 #include "image/image_processor.hpp"
 #include "network/proxy_resolver.hpp"
+#include "plugin_install/bundled_plugins.hpp"
 #include "skills/default_skill_startup.hpp"
 #include "skills/skill_init.hpp"
 #include "skills/skill_registry.hpp"
@@ -90,7 +91,8 @@ static void initialize_web_search_runtime(const AppConfig& config) {
 
 static void initialize_mcp_servers(McpManager& mcp_manager,
                                    const AppConfig& config) {
-    const size_t configured = config.mcp_servers.size();
+    // 插件提供的 MCP 服务器只在运行时合并(host_mcp_config),配置为空时也要连接。
+    const size_t configured = host_mcp_config(config.mcp_servers).size();
     if (configured == 0) {
         return;
     }
@@ -115,6 +117,7 @@ AppConfig load_tui_config_and_runtime(HookManager& hook_manager,
     AppConfig config = load_config();
     acecode::environment::bootstrap(config, {});
     reconcile_default_skills_on_startup(argv0_dir);
+    acecode::plugins::initialize_process_plugins({argv0_dir});
     {
         std::string trust_error;
         HookTrustStore trust_store =

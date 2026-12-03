@@ -1,0 +1,124 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<script>
+// ACECode 把这个页面放进一个盖满窗口、点击穿透、只允许脚本的隔离框里播放，
+// 播放 durationMs 毫秒后移除。页面不能联网，也拿不到 ACECode 的任何数据。
+(function () {
+  var canvas = document.getElementById('sky');
+  var ctx = canvas.getContext('2d');
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var width = 0;
+  var height = 0;
+
+  function resize() {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  var palette = ['#ff5d73', '#ffd166', '#06d6a0', '#4cc9f0', '#b388ff', '#ff9f1c', '#f8f9fa'];
+  var rockets = [];
+  var sparks = [];
+  var launchUntil = performance.now() + 3000;
+  var nextLaunch = 0;
+  var last = 0;
+
+  function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
+
+  function launch() {
+    rockets.push({
+      x: width * (0.15 + Math.random() * 0.7),
+      y: height + 10,
+      vx: (Math.random() - 0.5) * 1.6,
+      vy: -(height * 0.011 + Math.random() * height * 0.004),
+      color: pick(palette),
+      fuse: height * (0.18 + Math.random() * 0.32)
+    });
+  }
+
+  function explode(rocket) {
+    var count = 70 + Math.floor(Math.random() * 50);
+    var speed = 2.2 + Math.random() * 2.4;
+    var second = Math.random() < 0.4 ? pick(palette) : rocket.color;
+    for (var i = 0; i < count; i++) {
+      var angle = (Math.PI * 2 * i) / count + Math.random() * 0.08;
+      var velocity = speed * (0.55 + Math.random() * 0.45);
+      sparks.push({
+        x: rocket.x,
+        y: rocket.y,
+        vx: Math.cos(angle) * velocity,
+        vy: Math.sin(angle) * velocity,
+        life: 1,
+        decay: 0.011 + Math.random() * 0.012,
+        color: i % 3 === 0 ? second : rocket.color
+      });
+    }
+  }
+
+  // 速度按「每 16.7 毫秒一帧」写;dt 把它换算成实际经过的时间,高刷屏不会更快,
+  // 窗口被切到后台再回来也不会一下子跳很远。
+  function frame(now) {
+    var dt = last ? Math.min((now - last) / 16.67, 4) : 1;
+    last = now;
+    ctx.clearRect(0, 0, width, height);
+    if (now < launchUntil && now >= nextLaunch) {
+      launch();
+      if (Math.random() < 0.35) launch();
+      nextLaunch = now + 260 + Math.random() * 320;
+    }
+
+    for (var r = rockets.length - 1; r >= 0; r--) {
+      var rocket = rockets[r];
+      rocket.x += rocket.vx * dt;
+      rocket.y += rocket.vy * dt;
+      rocket.vy += 0.12 * dt;
+      ctx.fillStyle = rocket.color;
+      ctx.beginPath();
+      ctx.arc(rocket.x, rocket.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (rocket.y <= rocket.fuse || rocket.vy >= 0) {
+        explode(rocket);
+        rockets.splice(r, 1);
+      }
+    }
+
+    for (var s = sparks.length - 1; s >= 0; s--) {
+      var spark = sparks[s];
+      var drag = Math.pow(0.985, dt);
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vx *= drag;
+      spark.vy = spark.vy * drag + 0.045 * dt;
+      spark.life -= spark.decay * dt;
+      if (spark.life <= 0) {
+        sparks.splice(s, 1);
+        continue;
+      }
+      ctx.globalAlpha = Math.max(0, spark.life);
+      ctx.fillStyle = spark.color;
+      ctx.fillRect(spark.x, spark.y, 2.4, 2.4);
+    }
+    ctx.globalAlpha = 1;
+
+    if (now < launchUntil || rockets.length || sparks.length) {
+      requestAnimationFrame(frame);
+    }
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

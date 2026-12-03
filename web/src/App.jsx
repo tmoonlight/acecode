@@ -120,6 +120,7 @@ import { useResponsiveSidebars } from './lib/useResponsiveSidebars.js';
 import { clampPopupWidth, popupWidthRange } from './lib/responsiveSidebars.js';
 import { ResponsiveSidebar } from './components/ResponsiveSidebar.jsx';
 import { Toaster, toast } from './components/Toast.jsx';
+import { PluginEffectsLayer } from './components/PluginEffectsLayer.jsx';
 import { SlashCommandsProvider } from './components/SlashCommandsContext.jsx';
 import { SubagentAvatarStyleProvider } from './components/GeometricAvatar.jsx';
 import { FramelessResizeHandles } from './components/FramelessResizeHandles.jsx';
@@ -2590,6 +2591,7 @@ export function App() {
         open={sessionNavigationPending}
         onCancel={cancelSessionNavigation}
       />
+      <PluginEffectsLayer />
       <Toaster />
     </div>
     </SubagentAvatarStyleProvider>

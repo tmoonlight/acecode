@@ -8,6 +8,7 @@
 #include "tool/question_policy.hpp"
 #include "config/config.hpp"
 #include "hooks/hook_manager.hpp"
+#include "plugin_install/bundled_plugins.hpp"
 #include "skills/default_skill_seeder.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
@@ -275,6 +276,7 @@ static int do_foreground(const Args& a, const std::string& exe_path) {
     append_startup_diagnostic("[daemon] stage=config_load_end");
     append_startup_diagnostic("[daemon] stage=default_skills_sync_begin");
     reconcile_default_skills_on_startup(exe_path);
+    acecode::plugins::initialize_process_plugins({executable_dir_from_path(exe_path)});
     append_startup_diagnostic("[daemon] stage=default_skills_sync_end");
     auto errs = validate_config(cfg);
     if (!errs.empty()) {

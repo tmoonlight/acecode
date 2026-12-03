@@ -64,6 +64,7 @@ struct HeadlessCliOptions {
     std::vector<std::string> disabled_system_tools; // --disable-tools 精确名称
     std::vector<std::string> enabled_skills;        // --enable-skills 精确名称
     std::vector<std::string> enabled_mcp_servers;   // --enable-mcp 精确 server 名
+    std::vector<std::string> plugin_dirs;           // --plugin-dir,只在本次运行加载的插件目录
     std::string prompt;            // 位置参数(第一个非 flag token)
     std::string error;             // 非空 = 用法错误,调用方打印后 exit 64
 };

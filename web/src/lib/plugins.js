@@ -1,0 +1,112 @@
+// 插件设置页的数据整形。服务端 /api/plugins 返回 build_plugin_report 的 JSON。
+
+export function normalizePlugin(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const hooks = p.hooks && typeof p.hooks === 'object' ? p.hooks : {};
+  const compat = p.compat && typeof p.compat === 'object' ? p.compat : {};
+  return {
+    name: String(p.name || ''),
+    displayName: String(p.displayName || p.name || ''),
+    version: String(p.version || ''),
+    description: String(p.description || ''),
+    author: String(p.author || ''),
+    enabled: p.enabled !== false,
+    broken: p.broken === true,
+    format: String(p.format || ''),
+    source: {
+      type: String(p.source?.type || ''),
+      ref: String(p.source?.ref || ''),
+    },
+    skills: list(p.skills).map((s) => String(s?.name || '')).filter(Boolean),
+    commands: list(p.commands).map((c) => String(c?.name || '')).filter(Boolean),
+    agents: list(p.agents).map((a) => String(a?.name || '')).filter(Boolean),
+    hookEvents: list(hooks.events).map(String),
+    hookCommands: list(hooks.commands).map(String),
+    mcp: list(p.mcp).map((m) => ({
+      id: String(m?.id || ''),
+      command: String(m?.command || ''),
+      url: String(m?.url || ''),
+    })).filter((m) => m.id),
+    effects: list(p.effects).map((e) => String(e?.name || '')).filter(Boolean),
+    options: list(p.options).map((o) => ({
+      key: String(o?.key || ''),
+      type: String(o?.type || 'string'),
+      title: String(o?.title || o?.key || ''),
+      description: String(o?.description || ''),
+      sensitive: o?.sensitive === true,
+      value: o?.value === undefined ? null : o.value,
+      min: typeof o?.min === 'number' ? o.min : undefined,
+      max: typeof o?.max === 'number' ? o.max : undefined,
+    })).filter((o) => o.key),
+    compat: {
+      converted: list(compat.converted),
+      ignored: list(compat.ignored),
+      needsFix: list(compat.needs_fix),
+    },
+  };
+}
+
+export function normalizePluginList(data) {
+  const raw = Array.isArray(data?.plugins) ? data.plugins : [];
+  return raw.map(normalizePlugin).filter((p) => p.name)
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+export function replacePlugin(list, plugin) {
+  const next = normalizePlugin(plugin);
+  if (!next.name) return list;
+  const found = list.some((p) => p.name === next.name);
+  const out = found ? list.map((p) => (p.name === next.name ? next : p)) : [...list, next];
+  return out.sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+// 会运行的程序与会访问的地址:安装确认与详情里都要让用户看到。
+export function pluginRunsAndUrls(plugin) {
+  const runs = [...plugin.hookCommands];
+  const urls = [];
+  for (const server of plugin.mcp) {
+    if (server.command) runs.push(server.command);
+    if (server.url) urls.push(server.url);
+  }
+  return { runs, urls };
+}
+
+export function compatItemText(item) {
+  const code = String(item?.code || '');
+  const detail = String(item?.detail || '');
+  switch (code) {
+    case 'manifest_format': return `插件说明文件来自 ${detail}`;
+    case 'plugin_root_variable': return '插件目录变量已自动替换';
+    case 'agents': return `${detail} 个子代理定义暂不加载`;
+    case 'manifest_field': return `不支持的字段：${detail}`;
+    case 'hook_event': return `ACECode 不会触发的钩子事件：${detail}`;
+    case 'hook_handler_type': return `只运行命令型钩子，已跳过：${detail}`;
+    case 'hook_async': return `异步钩子已跳过：${detail}`;
+    case 'sensitive_option': return `暂不支持敏感选项：${detail}`;
+    case 'mcp_server': return detail;
+    case 'posix_hook': return `${detail} 钩子需要 POSIX shell，在 Windows 上会失败`;
+    case 'hook_tool_input_env': return `${detail} 钩子读取 $TOOL_INPUT，应改为读取标准输入的 JSON`;
+    default: return detail ? `${code}: ${detail}` : code;
+  }
+}
+
+export function pluginOptionPatch(option, rawValue) {
+  if (option.type === 'boolean') return { [option.key]: rawValue === true };
+  if (option.type === 'number') {
+    const value = Number(rawValue);
+    return Number.isFinite(value) ? { [option.key]: value } : null;
+  }
+  return { [option.key]: String(rawValue ?? '') };
+}
+
+export function importableClaudePlugins(data) {
+  const raw = Array.isArray(data?.plugins) ? data.plugins : [];
+  return raw.map((p) => ({
+    id: String(p?.id || ''),
+    name: String(p?.name || ''),
+    version: String(p?.version || ''),
+    exists: p?.exists === true,
+    imported: p?.imported === true,
+  })).filter((p) => p.id);
+}

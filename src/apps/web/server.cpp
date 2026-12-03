@@ -179,6 +179,7 @@ void WebServer::Impl::register_routes() {
     register_commands();
     register_mcp();
     register_hooks();
+    register_plugins();
     register_feedback();
     register_pty();
     register_channels();

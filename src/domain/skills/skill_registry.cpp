@@ -1,5 +1,6 @@
 #include "skill_registry.hpp"
 
+#include "plugins/plugin_catalog.hpp"
 #include "utils/frontmatter.hpp"
 #include "skill_loader.hpp"
 #include "utils/encoding.hpp"
@@ -124,6 +125,28 @@ void SkillRegistry::refresh_from_disk() const {
         }
     }
 
+    // 已启用插件的技能:每次刷新都从进程快照取,启停不需要重新 configure。
+    if (auto catalog = plugins::process_plugin_catalog()) {
+        for (const auto& plugin : catalog->plugins) {
+            for (const auto& skill : plugin.components.skills) {
+                auto meta = load_skill_from_dir(skill.dir, plugin.root);
+                if (!meta) continue;
+                meta->name = plugins::plugin_qualified_name(plugin.name, skill.name);
+                meta->command_key = plugin_skill_command_key(plugin.name, skill.name);
+                meta->category = plugin.name;
+                meta->plugin = plugin.name;
+                meta->text_substitutions = plugins::plugin_text_substitutions(plugin, skill.dir);
+                if (meta->command_key.empty()) continue;
+                if (!skill_matches_platform(meta->platforms)) continue;
+                if (disabled.count(meta->name)) continue;
+                if (allowed && allowed->count(meta->name) == 0) continue;
+                if (seen_names.count(meta->name)) continue;
+                seen_names.insert(meta->name);
+                found.push_back(std::move(*meta));
+            }
+        }
+    }
+
     std::sort(found.begin(), found.end(), [](const SkillMetadata& a, const SkillMetadata& b) {
         if (a.category != b.category) return a.category < b.category;
         return a.name < b.name;
@@ -176,7 +199,7 @@ std::optional<std::string> SkillRegistry::read_skill_text(
     std::ostringstream oss;
     oss << ifs.rdbuf();
     if (ifs.bad()) return std::nullopt;
-    return ensure_utf8(oss.str());
+    return apply_skill_text_substitutions(*meta, ensure_utf8(oss.str()));
 }
 
 std::vector<std::string> SkillRegistry::list_supporting_files(const std::string& name) const {

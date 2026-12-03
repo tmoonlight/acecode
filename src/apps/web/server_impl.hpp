@@ -779,6 +779,8 @@ struct WebServer::Impl {
     std::mutex mcp_config_mu;
     void register_mcp();
     void register_hooks();
+    std::mutex plugins_mu;
+    void register_plugins();
     void register_feedback();
     void register_pty();
     void register_channels();

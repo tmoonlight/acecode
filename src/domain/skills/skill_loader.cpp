@@ -129,6 +129,25 @@ std::string normalize_skill_command_key(const std::string& name) {
     return collapsed;
 }
 
+std::string plugin_skill_command_key(const std::string& plugin, const std::string& skill) {
+    const std::string plugin_key = normalize_skill_command_key(plugin);
+    const std::string skill_key = normalize_skill_command_key(skill);
+    if (plugin_key.empty() || skill_key.empty()) return {};
+    return plugin_key + ":" + skill_key;
+}
+
+std::string apply_skill_text_substitutions(const SkillMetadata& meta, std::string text) {
+    if (meta.text_substitutions.empty() || text.find("${") == std::string::npos) return text;
+    for (const auto& [from, to] : meta.text_substitutions) {
+        std::size_t pos = 0;
+        while ((pos = text.find(from, pos)) != std::string::npos) {
+            text.replace(pos, from.size(), to);
+            pos += to.size();
+        }
+    }
+    return text;
+}
+
 std::optional<SkillMetadata> load_skill_from_dir(const fs::path& dir,
                                                  const fs::path& scan_root) {
     fs::path skill_md = dir / "SKILL.md";

@@ -28,4 +28,11 @@ bool skill_matches_platform(const std::vector<std::string>& platforms);
 // remains.
 std::string normalize_skill_command_key(const std::string& name);
 
+// 插件技能的命令键:规整后的插件名 + ':' + 规整后的技能名。普通技能的命令键
+// 不经过这里,保持原样。
+std::string plugin_skill_command_key(const std::string& plugin, const std::string& skill);
+
+// 把 SKILL.md 正文里的插件变量替换掉(普通技能原样返回)。
+std::string apply_skill_text_substitutions(const SkillMetadata& meta, std::string text);
+
 } // namespace acecode

@@ -1278,6 +1278,10 @@ const std::vector<DefaultSkillSeed>& default_skill_seeds() {
         {"inline-visuals",
          "acecode:inline-visuals@2026-11-04",
          fs::path("acecode") / "inline-visuals"},
+        // 生成、检查与迁移插件(含 Claude Code 插件),配合 `acecode plugin` 命令行。
+        {"plugin-creator",
+         "acecode:plugin-creator@2026-12-03",
+         fs::path("acecode") / "plugin-creator"},
     };
     return seeds;
 }

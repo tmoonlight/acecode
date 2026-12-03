@@ -8,6 +8,7 @@ import { recordSessionHistoryBytes, trackSessionHistoryRequest } from './session
 import { createSideChatStream } from './sideChatStream.js';
 import { mcpScopeQuery } from './mcpServers.js';
 import { memoryEntryPath, memoryOverviewPath, memoryResetBody } from './memorySettings.js';
+import { cancelUserTurn, noteUserTurnStarted } from './pluginEffects.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -533,13 +534,18 @@ export function createApi(base = null) {
       const requestOptions = body.worktree?.create
         ? { timeoutMs: WORKTREE_CREATE_TIMEOUT_MS }
         : {};
+      // 插件特效只在用户自己发起的回合结束时播放:发送前记下,失败撤销。
+      noteUserTurnStarted(id);
       return request(
         'POST',
         `/api/sessions/${encodeURIComponent(id)}/messages`,
         body,
         base,
         requestOptions,
-      );
+      ).catch((error) => {
+        cancelUserTurn(id);
+        throw error;
+      });
     },
     retryLastUserMessage: (id, expectedUserMessageId) => request(
       'POST',
@@ -865,6 +871,26 @@ export function createApi(base = null) {
     exportAudit: (query = '')        => request('GET', '/api/security/audit/export' + query, undefined, base),
     clearAudit: ()                   => request('DELETE', '/api/security/audit', undefined, base),
     setConnectors: (cfg)             => request('PUT',    '/api/config/connectors', cfg, base),
+    // 插件(Settings > 集成 > 插件)。
+    listPlugins: ()                  => request('GET', '/api/plugins', undefined, base),
+    getPlugin: (name)                => request('GET', `/api/plugins/${encodeURIComponent(name)}`, undefined, base),
+    updatePlugin: (name, patch)      => request('PUT', `/api/plugins/${encodeURIComponent(name)}`, patch, base),
+    uninstallPlugin: (name, purge = false) =>
+      request('DELETE', `/api/plugins/${encodeURIComponent(name)}${purge ? '?purge=1' : ''}`, undefined, base),
+    inspectPlugin: (path)            => request('POST', '/api/plugins/inspect', { path }, base, { timeoutMs: 120000 }),
+    installPlugin: (path, options = {}) =>
+      request('POST', '/api/plugins/install', { path, ...options }, base, { timeoutMs: 300000 }),
+    listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
+    importClaudePlugins: (ids, options = {}) =>
+      request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),
+    listPluginEffects: ()            => request('GET', '/api/plugins/effects', undefined, base),
+    getPluginEffectPage: (plugin, effect) => request(
+      'GET',
+      `/api/plugins/${encodeURIComponent(plugin)}/effects/${encodeURIComponent(effect)}`,
+      undefined,
+      base,
+      { responseType: 'text' },
+    ),
     // 消息通道(Settings > 集成 > 消息通道,openspec add-desktop-im-channels)。只接受本机直连。
     getChannels: ()                  => request('GET', '/api/channels', undefined, base),
     setChannelEnabled: (platform, enabled) =>

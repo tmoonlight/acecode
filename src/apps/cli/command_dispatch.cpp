@@ -8,6 +8,7 @@
 #include "headless/headless_options.hpp"
 #include "headless/headless_runner.hpp"
 #include "channels_cli.hpp"
+#include "plugins_cli.hpp"
 #include "config/config.hpp"
 #include "daemon/cli.hpp"
 #include "web/remote_web_proxy.hpp"
@@ -49,6 +50,7 @@ static void print_top_level_help() {
         "  acecode diagnose sessions          Read-only session size/composition report\n"
         "  acecode daemon <subcommand>        Background daemon + Web UI (acecode daemon help)\n"
         "  acecode channels <command>         WhatsApp channel management (acecode channels help)\n"
+        "  acecode plugin <command>           Install and manage plugins (acecode plugin help)\n"
 #ifdef _WIN32
         "  acecode service <subcommand>       Windows service management (acecode service help)\n"
 #endif
@@ -166,6 +168,10 @@ std::optional<int> dispatch_non_tui_command(int argc, char* argv[]) {
         auto tokens = platform::utf8_command_line_tail(argc, argv);
         if (!tokens.empty() && tokens.front() == "channels") {
             return acecode::channels::run_cli(
+                std::vector<std::string>(tokens.begin() + 1, tokens.end()), std::cout, std::cerr);
+        }
+        if (!tokens.empty() && (tokens.front() == "plugin" || tokens.front() == "plugins")) {
+            return acecode::plugins_cli::run_cli(
                 std::vector<std::string>(tokens.begin() + 1, tokens.end()), std::cout, std::cerr);
         }
         if (acecode::headless::should_enter_print_mode(tokens)) {

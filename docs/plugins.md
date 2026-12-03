@@ -1,0 +1,167 @@
+# 插件
+
+插件是一个文件夹：一份说明文件，加上按约定放置的组件。插件本身不提供新能力，它把 ACECode 已有的几种组件打包在一起，让别人一次装好、一次删干净，也能整体升级。
+
+ACECode 的插件目录约定与 Claude Code 相同：Claude Code 插件大多可以直接装进来，写给 ACECode 的插件放进 `.claude-plugin/` 后 Claude Code 也能读到。
+
+## 该用哪种组件
+
+| 想要 | 组件 | 位置 |
+|---|---|---|
+| 让模型学会一套做事流程 | 技能 | `skills/<名字>/SKILL.md` |
+| 用户输入 `/插件名:命令` 触发一段固定提示 | 命令 | `commands/<名字>.md` |
+| 在某个时机自动检查、补上下文或拦截 | 钩子 | `hooks/hooks.json` |
+| 让模型调用外部系统 | MCP 服务器 | `.mcp.json` |
+| 一轮对话结束时在窗口上播放动画 | 特效（ACECode 独有） | `effects/*.html` |
+| 让用户能开关或填写的设置 | 选项 | 说明文件的 `userConfig` |
+
+一条原则：ACECode 不把第三方代码加载进自己的进程。插件里要运行的东西都作为子进程运行（钩子、stdio MCP 服务器），或者放进隔离的网页框里（特效）。
+
+## 示例：烟花
+
+ACECode 预装一个示例插件「烟花」（源文件在 `assets/seed/plugins/fireworks/`）。打开 设置 > 集成 > 插件 > 烟花 > 每轮结束放烟花，之后你发起的每一轮对话结束时，窗口上会放一场烟花。
+
+```
+fireworks/
+├── .acecode-plugin/plugin.json   说明文件：选项 celebrate + 特效 fireworks
+├── effects/fireworks.html        特效页面
+└── README.md
+```
+
+用户卸载预装插件后，ACECode 不会再把它装回来。
+
+## 说明文件
+
+查找顺序，找到第一份就停，不合并：
+
+1. `.acecode-plugin/plugin.json`
+2. `.claude-plugin/plugin.json`
+3. `.codex-plugin/plugin.json`
+4. 根目录 `plugin.json`，必须带 Agent Plugins 的 `$schema`
+
+都没有时，只要有 `skills/`、`commands/`、`agents/`、`hooks/hooks.json` 或 `.mcp.json`，也当作插件，名字取文件夹名。
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 必填。小写字母、数字、连字符，字母开头，最长 64。大小写或下划线会被规整并给出警告。`btw`、`side`、`turn`、`acecode`、`inline` 是保留名 |
+| `version` / `description` / `author` / `homepage` / `repository` / `license` / `keywords` | 元数据 |
+| `skills` / `commands` / `agents` | 在约定目录之外追加的路径。必须在插件目录内，`..`、绝对路径、经链接跳出都会被拒绝 |
+| `hooks` / `mcpServers` | 追加的文件路径，或直接内联 |
+| `userConfig` | 选项，写法同 Claude Code |
+| `displayName` | ACECode 扩展：设置页显示的名字 |
+| `effects` | ACECode 扩展：特效，见下 |
+
+`displayName` 和 `effects` 只在 `.acecode-plugin/plugin.json` 里生效。`lspServers`、`outputStyles`、`channels`、`apps`、`dependencies` 会被忽略，并在兼容性报告里列出。
+
+## 组件
+
+### 技能
+
+格式与普通技能相同。插件技能的名字和命令都带前缀：`<插件名>:<技能名>`。普通技能的命令名规则不变。
+
+技能正文里的 `${CLAUDE_PLUGIN_ROOT}`、`${CLAUDE_PLUGIN_DATA}`、`${CLAUDE_SKILL_DIR}`、`${user_config.KEY}` 在读取时替换成实际值（`skill_view` 与显式注入都会替换）。
+
+### 命令
+
+`commands/**/*.md` 进入与 opencode 命令相同的命令表，子目录用冒号连接：`commands/git/commit.md` 是 `/<插件名>:git:commit`。参数按 Claude Code 的规则展开：
+
+- `$ARGUMENTS`：整串参数。
+- `$ARGUMENTS[0]`、`$0`：第一个参数，从 0 开始计。
+- 正文里没有任何占位符时，在末尾追加 `ARGUMENTS: <参数>`。
+
+### 钩子
+
+插件钩子以 `plugin` 来源出现在 设置 > 钩子 里，和其它钩子一样要审核后才运行。来源标识是 `plugin:<插件名>`，与安装目录无关：升级后定义原文没变，原来的信任继续有效；定义变了回到待审核。安装、导入时可以勾选「信任这些钩子命令」，或运行 `acecode plugin trust <插件名>`。
+
+执行时：
+
+- 命令里的 `${CLAUDE_PLUGIN_ROOT}` 等变量先替换（Windows 的 `cmd.exe` 不会展开它们）。
+- 环境变量：`ACECODE_PLUGIN_ROOT`、`ACECODE_PLUGIN_DATA`、`ACECODE_PLUGIN_NAME`，别名 `CLAUDE_PLUGIN_ROOT`、`CLAUDE_PLUGIN_DATA`、`PLUGIN_ROOT`、`PLUGIN_DATA`，每个选项的 `ACECODE_PLUGIN_OPTION_<KEY>` 与 `CLAUDE_PLUGIN_OPTION_<KEY>`，以及 `CLAUDE_PROJECT_DIR`（会话目录）。
+- 插件在注册表重建前被停用或卸载的，钩子不再执行。
+
+其余规则与普通钩子相同，见 [hooks.md](hooks.md)。注意钩子输入里的 `tool_name` 是 ACECode 原生名（`bash`、`file_edit`），不是 Claude 的 `Bash`。
+
+### MCP 服务器
+
+`.mcp.json` 接受 Claude 的两种写法（`{"mcpServers": {...}}` 或服务器直接放顶层）和 ACECode 自己的写法。加载时翻译：`type` 转 `transport`，`http` / `sse` 的 URL 拆成地址和路径，`${CLAUDE_PLUGIN_ROOT}` 等变量直接替换进 `command` / `args` / `env` / `url`。
+
+插件服务器只在运行时合并（`host_mcp_config`），不写回 `config.json`。名字是 `<插件名>:<服务器名>`；用户自己配置了同名服务器时，用户的优先。headless 默认不接入插件服务器，要用 `--enable-mcp <插件名>:<服务器名>` 点名。
+
+### 特效
+
+```json
+"effects": [
+  { "name": "fireworks", "page": "./effects/fireworks.html", "on": "Stop", "durationMs": 4500, "option": "celebrate" }
+]
+```
+
+- `on` 目前只支持 `Stop`：你在某个会话里发出消息，这一轮正常完成且有回复，结束时你还开着这个会话。切到别的会话后才结束的回合、子代理与后台任务唤醒的回合、刷新或加载历史，都不会播放。
+- `durationMs` 500 到 15000 毫秒。
+- `option` 指向一个布尔选项，关着时不播放；不写就每次都播放。
+- 页面放在盖满窗口、点击穿透、只允许脚本的隔离框里（`sandbox="allow-scripts"`），宿主把禁止一切网络请求的 CSP 作为文档第一个元素注入。页面必须是单个 HTML 文件，背景保持透明。daemon 以纯文本返回页面内容，浏览器直接打开那个地址也不会在 daemon 源下执行。
+- TUI 没有特效。
+
+### 选项
+
+`userConfig` 的值保存在安装记录里（不在 `config.json`），在 设置 > 集成 > 插件 的插件详情里改，或运行 `acecode plugin set <插件名> <key>=<value>`。`sensitive: true` 的选项暂不支持，不会保存。
+
+### 暂不支持
+
+- `agents/*.md`（子代理定义）：列出但不加载。
+- 插件里的 LSP 配置、输出风格、Claude 的 `channels`。
+- 插件市场（`marketplace.json`、从 git 安装）。
+- 插件里的消息平台。
+
+这些都会出现在兼容性报告的「已忽略」里。
+
+## 目录与安装记录
+
+| 位置 | 内容 |
+|---|---|
+| `<数据目录>/plugins/installed.json` | 安装记录：版本、安装目录、启用状态、选项、来源。跨进程加锁读写 |
+| `<数据目录>/plugins/cache/<名字>/<版本>-<后缀>/` | 安装副本，只读。每次安装都用新目录，旧目录没人用时删除；删不掉的（Windows 上正在运行）启动时再清理 |
+| `<数据目录>/plugins/data/<名字>/` | 插件数据，升级保留；卸载时默认保留，`--purge` 才删 |
+
+插件要保存东西时写 `${CLAUDE_PLUGIN_DATA}`，不要写自己的安装目录。
+
+## 管理
+
+| 操作 | 命令行 | 设置页 | TUI |
+|---|---|---|---|
+| 列表 / 详情 | `acecode plugin list` / `show <名字>` | 集成 > 插件 | `/plugins`、`/plugins show <名字>` |
+| 检查（不安装） | `acecode plugin validate <文件夹或 zip>` | 添加插件 > 检查 | |
+| 安装 / 更新 | `acecode plugin add <文件夹或 zip> [--sha256 <值>] [--trust-hooks]` | 添加插件 | |
+| 启用 / 停用 | `acecode plugin enable\|disable <名字>` | 卡片开关 | `/plugins enable\|disable <名字>` |
+| 改选项 | `acecode plugin set <名字> key=value` | 插件详情 | |
+| 卸载 | `acecode plugin remove <名字> [--purge]` | 插件详情 > 卸载 | |
+| 信任钩子 | `acecode plugin trust <名字>` | 设置 > 钩子 | |
+| 从 Claude Code 迁移 | `acecode plugin import claude [--list] [<id>...]` | 从 Claude Code 导入 | |
+
+覆盖安装保留启用状态和选项。不想安装、只试一次：`acecode -p --plugin-dir <文件夹> --enable-skills <插件名>:<技能名> "..."`。
+
+改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP。
+
+## 从 Claude Code 迁移
+
+`acecode plugin import claude` 读 `~/.claude/plugins/installed_plugins.json`（或 `CLAUDE_CONFIG_DIR`）。同一插件有多条记录时取用户级、其次最近更新的。导入是复制，之后与 Claude Code 互不影响；ACECode 不会自动读取 Claude Code 已装的插件。
+
+在 Claude Code 里被停用的插件，导入后也是停用。设置页的导入不会信任任何钩子，导入的钩子到 设置 > 钩子 里逐条审核；命令行要一并信任时加 `--trust-hooks`。只提供 LSP 服务器或输出风格的插件（比如 clangd-lsp）没有 ACECode 能加载的组件，导入会失败并说明原因。
+
+打包与安装可以兼容，内容不一定。`validate` 与导入共用一份兼容性报告：
+
+| 分类 | 含义 | 例子 |
+|---|---|---|
+| 已自动转换 | ACECode 处理后可用 | Claude 写法的说明文件与 `.mcp.json`、`${CLAUDE_PLUGIN_ROOT}` |
+| 已忽略 | ACECode 不支持 | `agents/`、`SubagentStop` 等不会触发的钩子事件、`prompt` 型钩子、敏感选项 |
+| 需要作者修改 | 不改就不能正常工作 | Windows 上只能在 POSIX shell 里跑的钩子命令、读 `$TOOL_INPUT` 的钩子 |
+
+内置技能 `plugin-creator` 会按这份报告指导生成和迁移插件。
+
+## 代码位置
+
+- 读取（base 层，技能 / 钩子 / MCP 都从这里取已启用插件）：`src/base/plugins/`。进程级快照默认关闭，daemon、TUI、headless 启动时各自开启（`initialize_process_plugins`）。
+- 安装、卸载、Claude 导入、预装同步：`src/adapters/plugin_install/`。
+- 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`。
+- 命令行 `src/apps/cli/plugins_cli.cpp`，TUI `src/apps/tui/commands/plugins_command.cpp`，HTTP `src/apps/web/routes/routes_plugins.cpp`。
+- 前端：`web/src/components/PluginsSettings.jsx`、`web/src/components/PluginEffectsLayer.jsx`、`web/src/lib/plugins.js`、`web/src/lib/pluginEffects.js`。
+- 测试：`tests/plugins/`、`tests/plugin_install/`、`tests/skills/plugin_skill_integration_test.cpp`、`tests/hooks/plugin_hook_source_test.cpp`、`tests/config/plugin_mcp_config_test.cpp`。

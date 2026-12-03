@@ -5,6 +5,7 @@
 #include "tool/mtime_tracker.hpp"
 #include "tool/text_file_errors.hpp"
 #include "tool/safe_text_write.hpp"
+#include "utils/url_encoding.hpp"
 
 namespace acecode::web {
 
@@ -584,9 +585,12 @@ void WebServer::Impl::register_skills() {
         // 的项目链,其它 workspace 的项目 skill 需要按该 workspace cwd 临时扫描
         // 才能 find 到,否则误报 404。
         CROW_ROUTE(app, "/api/skills/<string>").methods(crow::HTTPMethod::PUT)
-        ([this](const crow::request& req, const std::string& name) {
+        ([this](const crow::request& req, const std::string& raw_name) {
             if (auto rej = require_auth(req)) return std::move(*rej);
             if (!deps.app_config || !deps.skill_registry) return crow::response(503);
+            // 前端用 encodeURIComponent 拼路径;插件技能名带冒号(%3A),必须先解码。
+            const std::string name =
+                acecode::utils::percent_decode_path_segment(raw_name).value_or(raw_name);
 
             bool enabled;
             try {
@@ -641,9 +645,11 @@ void WebServer::Impl::register_skills() {
 
         // GET /api/skills/<name>/body: 返回 SKILL.md 全文(含 frontmatter)
         CROW_ROUTE(app, "/api/skills/<string>/body").methods(crow::HTTPMethod::GET)
-        ([this](const crow::request& req, const std::string& name) {
+        ([this](const crow::request& req, const std::string& raw_name) {
             if (auto rej = require_auth(req)) return std::move(*rej);
             if (!deps.skill_registry) return crow::response(503);
+            const std::string name =
+                acecode::utils::percent_decode_path_segment(raw_name).value_or(raw_name);
             auto body = get_skill_body(name, *deps.skill_registry);
             if (!body.has_value()) {
                 crow::response r(404);
