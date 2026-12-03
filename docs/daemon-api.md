@@ -355,8 +355,8 @@ download when nothing changed.
 | POST | `/api/plugins/install` | `{path, sha256?, trustHooks?}`; install or update, optionally trusting its current hook commands |
 | GET | `/api/plugins/claude` | plugins installed in Claude Code (`~/.claude/plugins/installed_plugins.json`) |
 | POST | `/api/plugins/claude/import` | `{ids, trustHooks?}`; copy Claude Code plugins into ACECode |
-| GET | `/api/plugins/effects?workspace=<hash>` | effects to play now (plugins enabled in that workspace whose controlling option is on) |
-| GET | `/api/plugins/:name/effects/:effect?workspace=<hash>` | effect page source as `text/plain` + `nosniff`; the Web UI plays it in a sandboxed frame |
+| GET | `/api/plugins/effects?session=<id>&workspace=<hash>` | effects to play now (plugins enabled for that session whose controlling option is on). `session` layers by the in-memory session's own folder (a no-workspace session sees only the global layer); without a live session it falls back to `workspace`, then to the global layer |
+| GET | `/api/plugins/:name/effects/:effect?session=<id>&workspace=<hash>` | effect page source as `text/plain` + `nosniff`, resolved the same way; the Web UI plays it in a sandboxed frame |
 | GET | `/api/sessions/:id/permissions` | read session permission mode |
 | PUT | `/api/sessions/:id/permissions` | set session permission mode |
 | GET | `/api/sessions/:id/model` | read session model state |
