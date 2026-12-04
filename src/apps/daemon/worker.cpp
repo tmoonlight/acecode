@@ -40,6 +40,8 @@
 #include "provider/provider_factory.hpp"
 #include "hooks/hook_config.hpp"
 #include "hooks/hook_manager.hpp"
+#include "plugin_install/plugin_install_tool.hpp"
+#include "web/plugin_runtime_refresh.hpp"
 #include "agent/hook_bridge/hook_events.hpp"
 #include "platform/process/process_runner.hpp"
 #include "loop/loop_scheduler.hpp"
@@ -590,6 +592,13 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     if (loop_store_ready && loop_scheduler.running()) {
         tools.register_tool(acecode::loop::create_scheduled_task_tool(scheduled_task_service));
     }
+    // 会话里的插件工具(加载 plugin-creator 后开放):装完立即刷新本 daemon 的钩子与 MCP。
+    tools.register_tool(acecode::plugins::create_inspect_plugin_tool());
+    tools.register_tool(acecode::plugins::create_install_plugin_tool({{}, [&hook_manager, &mcp_runtime, &tools,
+        &registry, &cfg_mut, &app_config_mu, cwd] {
+        acecode::web::refresh_plugin_runtime({&hook_manager, &mcp_runtime.manager(), &tools, &registry,
+                                              &cfg_mut, &app_config_mu, cwd});
+    }}));
 
     // 控制台 PTY 注册表(add-console-dock):启动期探测一次 backend,
     // 析构时 stop_all 杀掉全部 shell(栈对象,server.run() 返回后回收)。

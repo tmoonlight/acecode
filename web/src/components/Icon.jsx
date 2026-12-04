@@ -71,6 +71,8 @@ const ICONS = {
   panelBottom: 'PanelBottom',
   panelBottomFilled: 'PanelBottomFilled',
   palette: 'Palette',
+  plug: 'Plug',
+  upload: 'Upload',
   pin: 'Pin',
   properties: 'Properties',
   pinOff: 'PinOff',

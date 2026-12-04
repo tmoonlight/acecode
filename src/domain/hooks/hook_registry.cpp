@@ -1,6 +1,7 @@
 #include "hook_registry.hpp"
 
 #include "hooks/hook_seeds.hpp"
+#include "plugins/plugin_catalog.hpp"
 #include "utils/atomic_file.hpp"
 #include "utils/encoding.hpp"
 #include "utils/paths.hpp"
@@ -720,6 +721,35 @@ void apply_hook_trust_state(HookRegistrySnapshot& snapshot,
     }
 }
 
+namespace {
+
+// 已启用插件的钩子。来源 id 用稳定的「plugin:<插件名>」而不是带版本号的安装路径,
+// 升级后定义没变就不用重新审核;定义一变,内容哈希不同,照常回到待审核。
+void append_plugin_hook_sources(HookRegistrySnapshot& snapshot, const std::string& cwd) {
+    auto catalog = plugins::process_plugin_catalog(cwd);
+    if (!catalog) return;
+    for (const auto& plugin : catalog->plugins) {
+        if (!plugin.components.hooks.is_object()) continue;
+        HookSource source = make_source(HookSourceScope::Plugin, HookSourceFormat::CodexJson,
+                                        "plugin:" + plugin.name);
+        auto parsed = parse_codex_hooks_json_source(plugin.components.hooks, source);
+        const std::string display_path = plugin.components.hook_files.empty()
+            ? path_to_utf8_generic(plugin.root / ".acecode-plugin" / "plugin.json")
+            : path_to_utf8_generic(plugin.components.hook_files.front());
+        for (auto& parsed_source : parsed.sources) {
+            parsed_source.path = display_path;
+            parsed_source.label = plugin.name;
+        }
+        for (auto& hook : parsed.hooks) {
+            hook.source_path = display_path;
+            hook.plugin_name = plugin.name;
+        }
+        merge_snapshot(snapshot, std::move(parsed));
+    }
+}
+
+} // namespace
+
 HookRegistrySnapshot load_hook_registry(const HookLoadOptions& options,
                                         const HookTrustStore* trust_store) {
     HookRegistrySnapshot snapshot;
@@ -855,6 +885,8 @@ HookRegistrySnapshot load_hook_registry(const HookLoadOptions& options,
             *root, candidate.source, options.auto_trust_user_legacy_hooks));
     }
 
+    append_plugin_hook_sources(snapshot, options.cwd);
+
     HookTrustStore empty_store;
     apply_hook_trust_state(snapshot,
                            trust_store ? *trust_store : empty_store,
@@ -892,6 +924,7 @@ nlohmann::json normalized_hook_to_json(const NormalizedHook& hook) {
     j["source_scope"] = hook_source_scope_name(hook.source_scope);
     j["source_format"] = hook_source_format_name(hook.source_format);
     j["source_path"] = hook.source_path;
+    if (!hook.plugin_name.empty()) j["plugin"] = hook.plugin_name;
     j["event_name"] = hook.event_name;
     j["matcher"] = hook.matcher;
     j["matcher_group_index"] = hook.matcher_group_index;

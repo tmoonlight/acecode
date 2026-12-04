@@ -1,4 +1,5 @@
 #include "opencode_command.hpp"
+#include "plugins/plugin_catalog.hpp"
 
 #include "utils/encoding.hpp"
 #include "utils/paths.hpp"
@@ -434,11 +435,38 @@ std::vector<OpencodeCommandInfo> load_opencode_commands_from_config_roots(
     return out;
 }
 
+std::vector<OpencodeCommandInfo> load_plugin_commands(const std::string& working_dir) {
+    std::vector<OpencodeCommandInfo> out;
+    auto catalog = plugins::process_plugin_catalog(working_dir);
+    if (!catalog) return out;
+    for (const auto& plugin : catalog->plugins) {
+        for (const auto& command : plugin.components.commands) {
+            OpencodeCommandInfo info;
+            info.name = plugins::plugin_qualified_name(plugin.name, command.name);
+            info.description = command.description;
+            info.template_text = plugins::substitute_plugin_variables(command.body, plugin);
+            info.source_path = command.file;
+            info.claude_arguments = true;
+            info.plugin = plugin.name;
+            info.argument_hint = command.argument_hint;
+            out.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
 std::vector<OpencodeCommandInfo> load_opencode_commands(
     const AppConfig& config,
     const std::string& working_dir) {
-    return load_opencode_commands_from_config_roots(
+    auto commands = load_opencode_commands_from_config_roots(
         opencode_command_config_roots(config, working_dir));
+    for (auto& command : load_plugin_commands(working_dir)) {
+        const bool exists = std::any_of(
+            commands.begin(), commands.end(),
+            [&command](const OpencodeCommandInfo& c) { return c.name == command.name; });
+        if (!exists) commands.push_back(std::move(command));
+    }
+    return commands;
 }
 
 std::optional<OpencodeCommandInfo> find_opencode_command(
@@ -466,9 +494,50 @@ std::optional<ParsedSlashCommand> parse_opencode_slash_command(
     return parsed;
 }
 
+std::string expand_claude_command_template(const std::string& templ,
+                                           const std::string& raw_args) {
+    const std::vector<std::string> args = split_args(raw_args);
+    static const std::regex indexed_re(R"(\$ARGUMENTS\[(\d+)\])");
+    static const std::regex shorthand_re(R"(\$(\d+)(?![A-Za-z0-9_]))");
+    auto replace_indexed = [&args](const std::string& text, const std::regex& re) {
+        std::string out;
+        std::size_t last = 0;
+        for (std::sregex_iterator it(text.begin(), text.end(), re), end; it != end; ++it) {
+            const auto& match = *it;
+            out.append(text, last, static_cast<std::size_t>(match.position()) - last);
+            const std::size_t index = static_cast<std::size_t>(std::stoul(match[1].str()));
+            if (index < args.size()) out += args[index];
+            last = static_cast<std::size_t>(match.position() + match.length());
+        }
+        out.append(text, last, std::string::npos);
+        return out;
+    };
+    std::string content = replace_indexed(templ, indexed_re);
+    content = replace_indexed(content, shorthand_re);
+    std::string with_arguments;
+    std::size_t pos = 0;
+    while (true) {
+        const std::size_t found = content.find("$ARGUMENTS", pos);
+        if (found == std::string::npos) {
+            with_arguments.append(content, pos, std::string::npos);
+            break;
+        }
+        with_arguments.append(content, pos, found - pos);
+        with_arguments += raw_args;
+        pos = found + std::string("$ARGUMENTS").size();
+    }
+    if (with_arguments == templ && !trim_ascii(raw_args).empty()) {
+        with_arguments = trim_ascii(std::move(with_arguments)) + "\n\nARGUMENTS: " + raw_args;
+    }
+    return trim_ascii(std::move(with_arguments));
+}
+
 std::string expand_opencode_command_template(
     const OpencodeCommandInfo& command,
     const std::string& raw_args) {
+    if (command.claude_arguments) {
+        return expand_claude_command_template(command.template_text, raw_args);
+    }
     std::string templ = command.template_text;
     const std::vector<std::string> args = split_args(raw_args);
 

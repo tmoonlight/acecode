@@ -42,6 +42,10 @@ public:
         std::unordered_set<std::string> disabled,
         std::optional<std::unordered_set<std::string>> allowed);
 
+    // Workspace used to decide which plugins are enabled (project / local plugin
+    // settings). Empty = global plugin state only. configure() leaves it as is.
+    void set_working_dir(std::string working_dir);
+
     // Recursively scan every root for SKILL.md, deduplicate by skill name
     // (first-seen wins, local roots first), drop platform-incompatible or
     // disabled skills, and populate the internal list.
@@ -82,6 +86,7 @@ private:
     std::vector<std::filesystem::path> roots_;
     std::unordered_set<std::string> disabled_;
     std::optional<std::unordered_set<std::string>> allowed_;
+    std::string working_dir_;
     mutable std::vector<SkillMetadata> skills_;
 };
 

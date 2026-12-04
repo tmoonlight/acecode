@@ -4,6 +4,7 @@
 #include "opencode_command_registry.hpp"
 #include "skill_commands.hpp"
 #include "swarm_mode_command.hpp"
+#include "plugins_command.hpp"
 #include "utils/logger.hpp"
 
 namespace acecode::tui {
@@ -15,6 +16,7 @@ void register_slash_commands(CommandRegistry& cmd_registry,
     register_builtin_commands(cmd_registry);
     // builtin_commands.cpp 已到行数基线,新内置命令从这里注册。
     register_swarm_mode_command(cmd_registry);
+    register_plugins_command(cmd_registry);
     auto command_keys = register_opencode_commands_tracked(
         cmd_registry, config, working_dir);
     if (!command_keys.empty()) {

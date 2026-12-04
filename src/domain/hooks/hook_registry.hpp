@@ -101,6 +101,9 @@ struct NormalizedHook {
     std::string definition_hash;
     HookTrustStatus trust_status = HookTrustStatus::PendingReview;
     std::vector<HookDiagnostic> diagnostics;
+    // 来自插件的钩子:插件名。执行时据此注入 ACECODE_PLUGIN_ROOT 等环境变量并替换
+    // 命令里的 ${CLAUDE_PLUGIN_ROOT};不参与定义哈希。
+    std::string plugin_name;
 };
 
 struct HookRegistrySnapshot {

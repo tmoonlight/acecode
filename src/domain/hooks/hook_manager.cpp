@@ -1,6 +1,7 @@
 #include "hook_manager.hpp"
 
 #include "hook_payload.hpp"
+#include "plugins/plugin_catalog.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/abandonable_call.hpp"
@@ -173,7 +174,26 @@ HookAggregateOutcome HookManager::dispatch_codex(const HookDispatchRequest& requ
             continue;
         }
 
-        const std::string command = command_for_current_platform(hook);
+        std::string command = command_for_current_platform(hook);
+        HookEnvironment plugin_environment;
+        if (!hook.plugin_name.empty()) {
+            // 插件钩子:插件在注册表重建前被停用或卸载时不再执行。cmd.exe 不会展开
+            // ${...},所以命令里的插件变量在这里替换(定义哈希只覆盖原文)。
+            // 按会话所在工作区判断:这个工作区停用了该插件,它的钩子就不执行。
+            auto catalog = plugins::process_plugin_catalog(request.cwd);
+            const plugins::LoadedPlugin* plugin =
+                catalog ? catalog->find(hook.plugin_name) : nullptr;
+            if (!plugin) {
+                ++aggregate.skipped_count;
+                continue;
+            }
+            command = plugins::substitute_plugin_variables(command, *plugin);
+            for (const auto& [key, value] : plugins::plugin_hook_environment(*plugin)) {
+                plugin_environment[key] = value;
+            }
+            plugin_environment["CLAUDE_PROJECT_DIR"] = request.cwd;
+            plugin_environment["ACECODE_PROJECT_DIR"] = request.cwd;
+        }
         if (command.empty()) {
             ++aggregate.skipped_count;
             continue;
@@ -197,7 +217,7 @@ HookAggregateOutcome HookManager::dispatch_codex(const HookDispatchRequest& requ
                         nlohmann::json::error_handler_t::replace)
                     : "{}";
             }
-            HookEnvironment environment;
+            HookEnvironment environment = plugin_environment;
             if (request.event_name == kCodexHookEventSessionTitleChanged) {
                 environment["ACECODE_HOOK_SESSION_TITLE"] =
                     request.payload.value("title", std::string{});

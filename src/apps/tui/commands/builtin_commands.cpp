@@ -403,6 +403,7 @@ static void cmd_help(CommandContext& ctx, const std::string& /*args*/) {
         {"fork", "Fork from a previous user turn"},
         {"mcp", "Manage MCP servers"},
         {"skills", "List, invoke, or reload installed skills"},
+        {"plugins", "List, show, enable or disable plugins"},
         {"memory", "List, view, edit, forget, or reload persistent user memory"},
         {"init", "Generate an AGENTS.md skeleton in the current directory"},
         {"history", "List or clear the per-working-directory input history"},

@@ -49,6 +49,7 @@ function transferableRef(ref) {
     ['homeWorkspaceExplicit', ['homeWorkspaceExplicit', 'home_workspace_explicit']],
     ['loop', ['loop']],
     ['expertComponents', ['expertComponents', 'expert_components']],
+    ['plugins', ['plugins']],
     ['noWorkspace', ['noWorkspace', 'no_workspace']],
     ['readOnly', ['readOnly', 'read_only']],
   ]) {
@@ -70,7 +71,7 @@ function transferableRef(ref) {
     out.searchMatch = { ...out.searchMatch, kind: 'user_message', messagePosition: String(position), message_position: String(position) };
   }
 
-  if (!out.home && !out.loop && !out.sessionId && !out.expertComponents && !out.expertId) {
+  if (!out.home && !out.loop && !out.sessionId && !out.expertComponents && !out.plugins && !out.expertId) {
     return null;
   }
   return out;

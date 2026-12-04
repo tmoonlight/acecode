@@ -147,6 +147,10 @@ export const systemIcons = {
     ['circle', { cx: 12.8, cy: 6.8, r: 0.85, fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: 5.9, cy: 12.1, r: 0.85, fill: 'currentColor', stroke: 'none' }],
   ],
+  Plug: [
+    ['path', { d: 'M7.5 2.8V6.2M12.5 2.8V6.2M5.2 6.2H14.8V9.4C14.8 12 12.7 14.1 10 14.1C7.3 14.1 5.2 12 5.2 9.4Z' }],
+    ['path', { d: 'M10 14.1V17.2' }],
+  ],
   Pin: pin,
   PinOff: [...pin, ['path', { d: 'M3 3L17 17' }]],
   SearchSparkle: [

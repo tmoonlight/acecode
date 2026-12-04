@@ -1,11 +1,13 @@
 #include "mcp_config.hpp"
 
 #include "config_recovery.hpp"
+#include "plugins/plugin_catalog.hpp"
 #include "utils/atomic_file.hpp"
 #include "utils/cwd_hash.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
+#include "utils/project_root.hpp"
 #include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -286,20 +288,12 @@ json serialize_mcp_config(const McpServerMap& servers, bool include_auth_token) 
 
 std::string mcp_project_root(const std::string& cwd) {
     if (cwd.empty()) throw std::invalid_argument("project MCP requires a workspace");
-    std::error_code ec;
-    fs::path start = fs::weakly_canonical(fs::absolute(path_from_utf8(cwd)), ec);
-    if (ec) throw std::runtime_error("cannot resolve project MCP workspace");
-#ifdef _WIN32
-    start = path_from_utf8(normalize_cwd_for_hash(path_to_utf8(start)));
-#endif
     // Match project instructions/skills: the user's home is the global
     // boundary even when it is itself a Git repository (e.g. dotfiles).
-    for (const auto& directory : get_project_dirs_up_to_home(path_to_utf8(start))) {
-        const auto current = path_from_utf8(directory);
-        if (fs::exists(current / ".acecode" / "mcp.json") || fs::exists(current / ".git"))
-            return path_to_utf8(current);
-    }
-    return path_to_utf8(start);
+    // Plugin workspace settings share this exact rule (utils/project_root).
+    auto root = resolve_project_root(cwd);
+    if (!root) throw std::runtime_error("cannot resolve project MCP workspace");
+    return *root;
 }
 
 std::string mcp_project_config_path(const std::string& cwd) {
@@ -402,6 +396,18 @@ McpServerMap host_mcp_config(const McpServerMap& configured) {
         phone.command = "/usr/bin/python3";
         phone.args = {"/opt/acecode/android/phone_mcp.py"};
         servers.emplace("phone", std::move(phone));
+    }
+    // 已启用插件的 MCP 服务器:只在运行时合并、不写回 config.json;用户自己配置的
+    // 同名服务器优先。单个服务器定义不合法时只跳过它。
+    const json plugin_servers = plugins::process_plugin_mcp_servers();
+    for (auto it = plugin_servers.begin(); it != plugin_servers.end(); ++it) {
+        if (servers.count(it.key())) continue;
+        try {
+            auto parsed = parse_mcp_config(json{{it.key(), it.value()}});
+            for (auto& [name, cfg] : parsed) servers.emplace(name, std::move(cfg));
+        } catch (const std::exception& e) {
+            LOG_WARN("[plugins] skipped MCP server " + it.key() + ": " + e.what());
+        }
     }
     return servers;
 }

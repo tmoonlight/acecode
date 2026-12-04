@@ -42,6 +42,8 @@
 #include "session_host/tools/mesh_agent_tools.hpp"
 #include "session_host/mesh/mesh_agent_service.hpp"
 #include "utils/scope_exit.hpp"
+#include "plugin_install/bundled_plugins.hpp"
+#include "plugin_install/plugin_install_tool.hpp"
 #include "tool/workspace_tools.hpp"
 #include "tool/web_search/backend_router.hpp"
 #include "tool/web_search/region_detector.hpp"
@@ -228,6 +230,8 @@ std::shared_ptr<peers::PeerStore> register_headless_tools(
         !cfg.skills.allowed->empty()) {
         tools.register_tool(create_skills_list_tool(*skill_registry, &cfg));
         tools.register_tool(create_skill_view_tool(*skill_registry, &cfg));
+        tools.register_tool(acecode::plugins::create_inspect_plugin_tool());
+        tools.register_tool(acecode::plugins::create_install_plugin_tool());
     }
     tools.register_tool(create_spawn_subagent_tool(subagent_deps));
     tools.register_tool(create_wait_subagent_tool(subagent_deps));
@@ -323,7 +327,14 @@ int run_print_mode(const HeadlessCliOptions& opts) {
     // Discovery is a terminal local-config action. Keep it before prompt
     // assembly so redirected stdin is neither awaited nor consumed, and before
     // hooks/model/session/MCP initialization so listing has no runtime effects.
-    if (opts.list_tools || opts.list_skills || opts.list_mcp_servers) {
+    // 插件:不同步预装插件(headless 不改数据目录);MCP 只放行 --enable-mcp 点名的服务器,
+    // 查清单(--list-mcp)时全部列出。
+    const bool discovery = opts.list_tools || opts.list_skills || opts.list_mcp_servers;
+    acecode::plugins::initialize_process_plugins({"", false, opts.plugin_dirs,
+        discovery ? std::nullopt : std::optional<std::set<std::string>>(std::set<std::string>(
+            opts.enabled_mcp_servers.begin(), opts.enabled_mcp_servers.end())),
+        acecode::current_path_utf8()});
+    if (discovery) {
         return print_available_capabilities(opts);
     }
 

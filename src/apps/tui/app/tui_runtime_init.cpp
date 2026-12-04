@@ -15,6 +15,9 @@
 #include "session_host/apply_model_to_session.hpp"
 #include "image/image_processor.hpp"
 #include "network/proxy_resolver.hpp"
+#include "plugin_install/bundled_plugins.hpp"
+#include "plugin_install/plugin_install_tool.hpp"
+#include "plugins/plugin_catalog.hpp"
 #include "skills/default_skill_startup.hpp"
 #include "skills/skill_init.hpp"
 #include "skills/skill_registry.hpp"
@@ -90,7 +93,8 @@ static void initialize_web_search_runtime(const AppConfig& config) {
 
 static void initialize_mcp_servers(McpManager& mcp_manager,
                                    const AppConfig& config) {
-    const size_t configured = config.mcp_servers.size();
+    // 插件提供的 MCP 服务器只在运行时合并(host_mcp_config),配置为空时也要连接。
+    const size_t configured = host_mcp_config(config.mcp_servers).size();
     if (configured == 0) {
         return;
     }
@@ -115,6 +119,7 @@ AppConfig load_tui_config_and_runtime(HookManager& hook_manager,
     AppConfig config = load_config();
     acecode::environment::bootstrap(config, {});
     reconcile_default_skills_on_startup(argv0_dir);
+    acecode::plugins::initialize_process_plugins({argv0_dir, true, {}, std::nullopt, working_dir});
     {
         std::string trust_error;
         HookTrustStore trust_store =
@@ -198,6 +203,12 @@ void initialize_tui_tools_and_registries(
     initialize_skill_registry(skill_registry, config, working_dir);
     tools.register_tool(create_skills_list_tool(skill_registry, &config));
     tools.register_tool(create_skill_view_tool(skill_registry, &config));
+    // 插件工具:插件命令在 TUI 第一次输入时自动重扫,这里只让 MCP 跟上;钩子下次启动生效。
+    tools.register_tool(acecode::plugins::create_inspect_plugin_tool());
+    tools.register_tool(acecode::plugins::create_install_plugin_tool({{}, [&mcp_manager, &tools, &config] {
+        acecode::plugins::invalidate_process_plugin_catalog();
+        mcp_manager.reconcile_scope("", config.mcp_servers, tools);
+    }}));
 
     // 记忆工具与 daemon / headless 同一份注册(create_memory_runtime 已建好目录)。
     memory.register_tools(tools);

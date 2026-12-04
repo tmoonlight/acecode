@@ -101,7 +101,7 @@ bool should_enter_print_mode(const std::vector<std::string>& tokens) {
     // 处理;configure 在 TUI 前置命令路径处理)。
     const std::string& first = tokens.front();
     if (first == "configure" || first == "daemon" || first == "service" ||
-        first == "upgrade" || first == "update") {
+        first == "upgrade" || first == "update" || first == "plugin" || first == "plugins") {
         return false;
     }
     for (const auto& t : tokens) {
@@ -229,6 +229,12 @@ HeadlessCliOptions parse_headless_cli_options(const std::vector<std::string>& to
             if (!parse_name_list(t, tokens[++i], o.enabled_mcp_servers)) return o;
         } else if (split_eq(t, "--enable-mcp", eq_value)) {
             if (!parse_name_list("--enable-mcp", eq_value, o.enabled_mcp_servers)) return o;
+        } else if (t == "--plugin-dir") {
+            if (i + 1 >= tokens.size()) return fail("--plugin-dir requires a folder");
+            o.plugin_dirs.push_back(tokens[++i]);
+        } else if (split_eq(t, "--plugin-dir", eq_value)) {
+            if (eq_value.empty()) return fail("--plugin-dir requires a folder");
+            o.plugin_dirs.push_back(eq_value);
         } else if (!t.empty() && t[0] == '-') {
             // 未知 flag:显式报错。脚本场景里静默吞掉拼错的参数(--modle)
             // 会变成难排查的行为差异。
@@ -361,6 +367,7 @@ std::string print_mode_help() {
         "  --list-skills            List names accepted by --enable-skills, then exit\n"
         "  --list-mcp               List names accepted by --enable-mcp, then exit\n"
         "                           (reads config only; does not connect to MCP servers)\n"
+        "  --plugin-dir <folder>    Load a plugin folder for this run only (repeatable)\n"
         "  --yolo, --dangerous      Skip all permission confirmations\n"
         "  -h, --help               Show this help\n"
         "\n"

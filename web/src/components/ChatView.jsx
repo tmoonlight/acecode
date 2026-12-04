@@ -46,6 +46,7 @@ import {
   workspaceDraftPasteRefs,
 } from '../lib/pastedText.js';
 import { createApi } from '../lib/api.js';
+import { announceTurnCompleted, cancelUserTurn, pluginEffectWorkspace } from '../lib/pluginEffects.js';
 import { connection } from '../lib/connection.js';
 import { tr } from '../i18n/index.js';
 import {
@@ -695,6 +696,8 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     ref?.readOnly || ref?.read_only
   );
   const sidRef = useRef(sid);
+  // 离开这个会话时撤销插件特效的「用户回合」标记:回合在别处结束的,切回来加载历史时不补放。
+  useEffect(() => () => cancelUserTurn(sid), [sid]);
   const api = useMemo(() => createApi(ref), [ref?.port, ref?.token, ref?.workspaceHash]);
   // 模型池负载:每 30s 轮询一次缓存快照,失败静默(监控不可用不影响主流程)。
   useEffect(() => {
@@ -717,8 +720,9 @@ export function ChatView({ titleTarget, actionsTarget, children, sessionRef, ses
     onQuestionRequest: (payload) => {
       onQuestionRequest?.(payload);
     },
-    onTurnCompleted: () => {
+    onTurnCompleted: (payload) => {
       completedTurnSelfHealScheduleRef.current?.schedule();
+      announceTurnCompleted(payload?.session_id, pluginEffectWorkspace(ref));
     },
     onError: (reason) => toast({
       kind: 'err',

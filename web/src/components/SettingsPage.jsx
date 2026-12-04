@@ -79,7 +79,7 @@ import { SubagentAvatarStyleCards } from './SubagentAvatarStyleCards.jsx';
 import { clsx, formatCount, relativeTime } from '../lib/format.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { buildMcpServerList, countEnabledMcp, applyMcpToggle, mcpConfigErrorMessage } from '../lib/mcpServers.js';
-import { normalizeConnectorList, applyConnectorToggle } from '../lib/connectors.js';
+import { PluginsSettings } from './PluginsSettings.jsx';
 import { PERMISSION_MODES, normalizePermissionMode } from '../lib/permissionMode.js';
 import { sessionDisplayTitle } from '../lib/sessionTitle.js';
 import {
@@ -185,6 +185,7 @@ export function SettingsPage({
   onDesktopNotificationsChanged,
   onCheckUpdates,
   onReplayGuidedTour,
+  onOpenPluginsPage = null,
   initialNavKey = 'general',
   navigationRequest = 0,
   // 全局搜索面板带来的搜索种子 {query, resultId, section, label, nonce};
@@ -547,7 +548,7 @@ export function SettingsPage({
             setSkillPathsFocusRequest((value) => value + 1);
           }} />}
           {activeNavKey === 'mcp' && <SectionMCP />}
-          {activeNavKey === 'connectors' && <SectionConnectors />}
+          {activeNavKey === 'connectors' && <SectionConnectors onBrowsePlugins={onOpenPluginsPage} />}
           {activeNavKey === 'channels' && <ChannelsSettings />}
           {activeNavKey === 'models' && (
             <SectionModel onModelProfileUpdated={onModelProfileUpdated} />
@@ -2629,144 +2630,8 @@ function SectionMCP() {
   );
 }
 
-function SectionConnectors() {
-  const [connectors, setConnectors] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [savingId, setSavingId] = useState('');
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await api.getConnectors();
-      setConnectors(normalizeConnectorList(data));
-    } catch (e) {
-      const message = e?.message || String(e);
-      setError(message);
-      toast({ kind: 'err', text: '加载插件失败:' + message });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    api.getConnectors()
-      .then((data) => {
-        if (!cancelled) setConnectors(normalizeConnectorList(data));
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          const message = e?.message || String(e);
-          setError(message);
-          toast({ kind: 'err', text: '加载插件失败:' + message });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
-
-  const toggleConnector = async (connector, enabled) => {
-    if (!connector?.id || savingId) return;
-    const before = connectors;
-    const next = applyConnectorToggle(connectors, connector.id, enabled);
-    setConnectors(next);
-    setSavingId(connector.id);
-    setError('');
-    try {
-      const result = await api.setConnectors({ connectors: next });
-      setConnectors(normalizeConnectorList(result));
-      toast({ kind: 'ok', text: enabled ? '插件已启用' : '插件已关闭' });
-    } catch (e) {
-      const message = e?.message || String(e);
-      setConnectors(before);
-      setError(message);
-      toast({ kind: 'err', text: '插件保存失败:' + message });
-    } finally {
-      setSavingId('');
-    }
-  };
-
-  return (
-    <>
-      <div className="flex items-start justify-between gap-4 mb-5">
-        <div>
-          <h2 className="text-xl font-bold mb-2">插件</h2>
-        </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading || !!savingId}
-          title="刷新插件"
-          className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border bg-surface text-fg-2 hover:bg-surface-hi transition disabled:opacity-50"
-        >
-          <RefreshIcon size={15} className={clsx(loading && 'animate-spin')} />
-        </button>
-      </div>
-
-      {error && (
-        <div className="mb-3 px-3 py-2 rounded-md border border-danger bg-surface text-danger text-[12px]">
-          {error}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="px-3.5 py-8 rounded-md bg-surface border border-border text-[12px] text-fg-mute text-center">
-          <span className="ace-spinner mr-2" /> 加载中
-        </div>
-      ) : connectors.length === 0 ? (
-        <div className="rounded-lg border border-border bg-surface px-4 py-4 max-w-3xl">
-          <div className="text-[14px] font-normal text-fg mb-1">暂无已配置插件</div>
-          <div className="text-[12px] text-fg-mute">没有可显示的插件。</div>
-        </div>
-      ) : (
-        <div className="space-y-3 max-w-5xl">
-          {connectors.map((connector) => (
-            <div
-              key={connector.id}
-              className="rounded-lg border border-border bg-surface px-4 py-3"
-            >
-              <div className="flex items-start gap-3">
-                <div data-settings-surface="true" className="h-9 w-9 rounded-md border border-border bg-surface-alt flex items-center justify-center text-fg-2 shrink-0">
-                  <VsIcon name="extension" size={18} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="text-[13px] font-normal text-fg truncate">
-                      {connector.name || '未命名插件'}
-                    </div>
-                    <span
-                      className={clsx(
-                        'text-[10px] px-1.5 py-0.5 rounded border shrink-0',
-                        connector.enabled
-                          ? 'border-ok-border bg-ok-bg text-ok'
-                          : 'border-border text-fg-mute',
-                      )}
-                    >
-                      {connector.enabled ? '已启用' : '已关闭'}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-fg-mute break-words">
-                    {connector.description || '无描述'}
-                  </div>
-                </div>
-                <Toggle
-                  on={connector.enabled}
-                  onChange={(next) => toggleConnector(connector, next)}
-                  disabled={loading || !!savingId}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </>
-  );
+function SectionConnectors({ onBrowsePlugins }) {
+  return <PluginsSettings onBrowsePlugins={onBrowsePlugins} />;
 }
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────

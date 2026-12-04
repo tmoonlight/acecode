@@ -1,0 +1,26 @@
+{
+  "name": "fireworks",
+  "displayName": "烟花",
+  "version": "1.0.0",
+  "description": "示例插件：你发起的一轮对话结束时，在窗口上放一场烟花。",
+  "author": { "name": "ACECode" },
+  "license": "MIT",
+  "keywords": ["example", "effect"],
+  "userConfig": {
+    "celebrate": {
+      "type": "boolean",
+      "title": "每轮结束放烟花",
+      "description": "开启后，你发起的每一轮对话结束时，在窗口上放一场烟花。",
+      "default": false
+    }
+  },
+  "effects": [
+    {
+      "name": "fireworks",
+      "page": "./effects/fireworks.html",
+      "on": "Stop",
+      "durationMs": 4500,
+      "option": "celebrate"
+    }
+  ]
+}

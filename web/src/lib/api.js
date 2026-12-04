@@ -8,6 +8,7 @@ import { recordSessionHistoryBytes, trackSessionHistoryRequest } from './session
 import { createSideChatStream } from './sideChatStream.js';
 import { mcpScopeQuery } from './mcpServers.js';
 import { memoryEntryPath, memoryOverviewPath, memoryResetBody } from './memorySettings.js';
+import { cancelUserTurn, noteUserTurnStarted, pluginEffectQuery } from './pluginEffects.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -533,13 +534,18 @@ export function createApi(base = null) {
       const requestOptions = body.worktree?.create
         ? { timeoutMs: WORKTREE_CREATE_TIMEOUT_MS }
         : {};
+      // 插件特效只在用户自己发起的回合结束时播放:发送前记下,失败撤销。
+      noteUserTurnStarted(id);
       return request(
         'POST',
         `/api/sessions/${encodeURIComponent(id)}/messages`,
         body,
         base,
         requestOptions,
-      );
+      ).catch((error) => {
+        cancelUserTurn(id);
+        throw error;
+      });
     },
     retryLastUserMessage: (id, expectedUserMessageId) => request(
       'POST',
@@ -865,6 +871,34 @@ export function createApi(base = null) {
     exportAudit: (query = '')        => request('GET', '/api/security/audit/export' + query, undefined, base),
     clearAudit: ()                   => request('DELETE', '/api/security/audit', undefined, base),
     setConnectors: (cfg)             => request('PUT',    '/api/config/connectors', cfg, base),
+    // 插件(Settings > 集成 > 插件)。workspace 是工作区 hash:带上时按该工作区的分层报告启用状态。
+    listPlugins: (workspace = '')    => request('GET', '/api/plugins' + mcpScopeQuery(workspace), undefined, base),
+    getPlugin: (name, workspace = '') =>
+      request('GET', `/api/plugins/${encodeURIComponent(name)}${mcpScopeQuery(workspace)}`, undefined, base),
+    updatePlugin: (name, patch, workspace = '') =>
+      request('PUT', `/api/plugins/${encodeURIComponent(name)}${mcpScopeQuery(workspace)}`, patch, base),
+    uninstallPlugin: (name, purge = false) =>
+      request('DELETE', `/api/plugins/${encodeURIComponent(name)}${purge ? '?purge=1' : ''}`, undefined, base),
+    inspectPlugin: (path)            => request('POST', '/api/plugins/inspect', { path }, base, { timeoutMs: 120000 }),
+    installPlugin: (path, options = {}) =>
+      request('POST', '/api/plugins/install', { path, ...options }, base, { timeoutMs: 300000 }),
+    getPluginCatalog: (refresh = false) =>
+      request('GET', `/api/plugins/catalog${refresh ? '?refresh=1' : ''}`, undefined, base, { timeoutMs: 30000 }),
+    installCatalogPlugin: (key) =>
+      request('POST', `/api/plugins/catalog/${encodeURIComponent(key)}/install`, {}, base, { timeoutMs: 300000 }),
+    listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
+    importClaudePlugins: (ids, options = {}) =>
+      request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),
+    // scope = { session, workspace }:服务端按会话自己的目录分层,会话不在内存时看工作区。
+    listPluginEffects: (scope = {}) =>
+      request('GET', '/api/plugins/effects' + pluginEffectQuery(scope), undefined, base),
+    getPluginEffectPage: (plugin, effect, scope = {}) => request(
+      'GET',
+      `/api/plugins/${encodeURIComponent(plugin)}/effects/${encodeURIComponent(effect)}${pluginEffectQuery(scope)}`,
+      undefined,
+      base,
+      { responseType: 'text' },
+    ),
     // 消息通道(Settings > 集成 > 消息通道,openspec add-desktop-im-channels)。只接受本机直连。
     getChannels: ()                  => request('GET', '/api/channels', undefined, base),
     setChannelEnabled: (platform, enabled) =>

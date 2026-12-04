@@ -32,6 +32,8 @@ ACECode discovers hook files in this order and merges definitions from every loa
 
 Project-local hook files are loaded only for the active trusted workspace. Invalid or missing files produce diagnostics but do not stop ACECode.
 
+Enabled plugins add one more source each (scope `plugin`, id `plugin:<name>`), loaded from the plugin's `hooks/hooks.json` and inline manifest hooks. Plugin hooks still need review; the id does not depend on the install folder, so trust survives upgrades until the definition changes. Their commands get `${CLAUDE_PLUGIN_ROOT}` substituted and plugin environment variables injected; see [plugins.md](plugins.md).
+
 ## Codex-Compatible Shape
 
 Codex-compatible hook files use an event object, matcher groups, and handlers.

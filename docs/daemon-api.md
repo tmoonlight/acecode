@@ -347,6 +347,18 @@ download when nothing changed.
 | GET | `/api/experts/:id/avatar` | read a contained expert avatar image, optionally for a fixed state |
 | PUT | `/api/experts/:id` | update a managed global expert component |
 | DELETE | `/api/experts/:id` | delete a managed global expert component |
+| GET | `/api/plugins?workspace=<hash>` | `{plugins, workspace}`: installed plugins with components, options and compatibility report ([plugins.md](plugins.md)). With `workspace`, `enabled` is that workspace's effective state and each plugin also carries `userEnabled` / `projectEnabled` / `localEnabled` (null when unset) and `enabledSource` (`user` / `project` / `local`); `workspace` is `{projectRoot, projectSettings, localSettings, missing}` or null. Unknown hash → 404 `UNKNOWN_WORKSPACE` |
+| GET | `/api/plugins/:name?workspace=<hash>` | read one installed plugin report |
+| PUT | `/api/plugins/:name?workspace=<hash>` | `{enabled?, options?, scope?}`; `scope` is `user` (default, install record) or `project` / `local` (`.acecode/settings.json` / `settings.local.json` of the workspace; `enabled: null` removes the override; without `workspace` → 400 `WORKSPACE_REQUIRED`; unreadable settings file → 409 `PLUGIN_SETTINGS_FAILED`). Options are validated against the plugin's `userConfig`; refreshes hooks, MCP and every session's MCP whitelist |
+| DELETE | `/api/plugins/:name?purge=1` | uninstall; `purge=1` also deletes the plugin data folder |
+| POST | `/api/plugins/inspect` | `{path}` folder or `.zip`; report without installing (422 when invalid) |
+| POST | `/api/plugins/install` | `{path, sha256?, trustHooks?}`; install or update, optionally trusting its current hook commands |
+| GET | `/api/plugins/claude` | plugins installed in Claude Code (`~/.claude/plugins/installed_plugins.json`) |
+| POST | `/api/plugins/claude/import` | `{ids, trustHooks?}`; copy Claude Code plugins into ACECode |
+| GET | `/api/plugins/catalog?refresh=1` | official plugins listed by the theme workshop (`<workshop>/api/plugins`; workshop address = update source port + 10000): `{plugins:[{key, name, displayName, version, description, author, license, homepage, bytes, components, installed, installedVersion, updateAvailable}], error?}`. Cached per update source (10 min, failures 1 min); `refresh=1` bypasses the cache. An unreachable workshop still returns 200 with empty `plugins` and `error:{code:"PLUGIN_CATALOG_UNAVAILABLE", message}` |
+| POST | `/api/plugins/catalog/:key/install` | install or update the catalog entry whose `key` (the package SHA-256) is in the current catalog; the daemon builds the download URL itself, verifies the hash, installs with source type `official` (hooks stay pending review) and refreshes hooks / MCP. `{plugin, updated}`; 422 `PLUGIN_INSTALL_FAILED` for unknown keys, download or hash failures |
+| GET | `/api/plugins/effects?session=<id>&workspace=<hash>` | effects to play now (plugins enabled for that session whose controlling option is on). `session` layers by the in-memory session's own folder (a no-workspace session sees only the global layer); without a live session it falls back to `workspace`, then to the global layer |
+| GET | `/api/plugins/:name/effects/:effect?session=<id>&workspace=<hash>` | effect page source as `text/plain` + `nosniff`, resolved the same way; the Web UI plays it in a sandboxed frame |
 | GET | `/api/sessions/:id/permissions` | read session permission mode |
 | PUT | `/api/sessions/:id/permissions` | set session permission mode |
 | GET | `/api/sessions/:id/model` | read session model state |
