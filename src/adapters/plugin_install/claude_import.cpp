@@ -24,7 +24,7 @@ std::string resolve_claude_home(const std::string& claude_home) {
 // installed_plugins.json v2:{"version":2,"plugins":{"id":[记录...]}};
 // v1:{"plugins":{"id":{记录}}}。同一插件多条记录时优先用户级,其次最近更新的。
 std::optional<json> pick_record(const json& value) {
-    if (value.is_object()) return value;
+    if (value.is_object()) return std::make_optional(value);
     if (!value.is_array() || value.empty()) return std::nullopt;
     std::optional<json> best;
     for (const auto& entry : value) {
