@@ -815,18 +815,37 @@ run('只包着子代理分组的工具汇总行直接认出那个分组（落定
   }
 });
 
-// 触发场景:回合还在跑,只派了子代理(实时行「正在运行 N 个智能体」);另一段里先读了文件再派子代理。
-// 期望行为:实时行同样直接认出分组;混合段(「读取 1 个文件，调用了 2 个智能体」)返回 null,
-// 展开后仍是文件行 + 可展开的「调用了 2 个智能体」一行,两句话不重复。
-run('实时子代理行认出分组，混合段不拍平', () => {
+// 触发场景:回合还在跑,只派了子代理(实时行「正在运行 N 个智能体」);回合中途派完子代理后模型
+// 开始写正文(那段落定成「调用了 N 个智能体」);另一段里先读了文件再派子代理。
+// 期望行为:实时行与中途落定的行都直接认出分组——这两种行里夹着带工具调用、没有正文的助手
+// 消息(嵌套渲染时被隐藏),不能因为它们就不拍平;混合段(「读取 1 个文件，调用了 2 个智能体」)
+// 返回 null,展开后仍是文件行 + 可展开的「调用了 2 个智能体」一行,两句话不重复。
+run('实时与中途落定的子代理行认出分组，混合段不拍平', () => {
   const live = projectCollapsedTranscriptItems([
     user(1),
-    subagentTool(2, { sessionId: 'A', prompt: '一号', isDone: false }),
-    subagentTool(3, { sessionId: 'B', prompt: '二号', isDone: false }),
+    assistant(2, ''),
+    subagentTool(3, { sessionId: 'A', prompt: '一号', isDone: false }),
+    assistant(4, ''),
+    subagentTool(5, { sessionId: 'B', prompt: '二号', isDone: false }),
   ], { deferTrailingToolSummary: true });
   const liveRow = live.find((i) => i.kind === 'activity_summary');
   assert.equal(liveRow.mode, 'live');
+  assert.equal(liveRow.collapsedItems.some((i) => i.kind === 'msg' && i.role === 'assistant'), true);
   assert.deepEqual(soleSubagentGroupOfActivity(liveRow)?.agents.map((a) => a.sessionId), ['A', 'B']);
+
+  const midTurn = projectCollapsedTranscriptItems([
+    user(1),
+    assistant(2, ''),
+    subagentTool(3, { sessionId: 'A', prompt: '一号' }),
+    assistant(4, ''),
+    subagentTool(5, { sessionId: 'B', prompt: '二号' }),
+    assistant(6, '正在汇总', 6000, { streaming: true }),
+  ], { deferTrailingToolSummary: true });
+  const midRow = midTurn.find((i) => i.kind === 'activity_summary');
+  assert.equal(midRow.mode, 'tools');
+  assert.equal(midRow.title, '调用了 2 个智能体');
+  assert.equal(midRow.collapsedItems.some((i) => i.kind === 'msg' && i.role === 'assistant'), true);
+  assert.deepEqual(soleSubagentGroupOfActivity(midRow)?.agents.map((a) => a.sessionId), ['A', 'B']);
 
   const mixed = projectCollapsedTranscriptItems([
     user(1),
