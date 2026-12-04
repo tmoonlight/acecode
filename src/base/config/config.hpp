@@ -610,7 +610,8 @@ struct SummaryGenerationConfig {
 
 struct NetworkConfig {
     // "auto"   = Windows: WinHTTP-IE(含 PAC / 自动检测)→ registry → env → direct;
-    //            POSIX: env (HTTPS_PROXY/HTTP_PROXY/ALL_PROXY/NO_PROXY).
+    //            macOS: env → 系统设置 > 网络 > 代理(含 PAC / 自动发现)→ direct;
+    //            Linux: env (HTTPS_PROXY/HTTP_PROXY/ALL_PROXY/NO_PROXY).
     // "off"    = force direct, ignore all sources.
     // "manual" = use proxy_url verbatim.
     std::string proxy_mode = "auto";

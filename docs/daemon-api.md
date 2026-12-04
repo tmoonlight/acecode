@@ -5086,7 +5086,8 @@ other outbound request.
 `proxy_url` has its password replaced by `***`. `detected` describes the system
 settings without evaluating any setup script: `kind` is `pac` (setup script URL in
 `value`, `auto_detect` flag), `auto_detect`, `proxy` (redacted URL and `source`) or
-`none`. On POSIX only environment variables are read.
+`none`. On Linux only environment variables are read; on macOS environment
+variables come first, then System Settings > Network > Proxies.
 
 `PUT /api/config/network` is a patch over `{mode, proxy_url, no_proxy}`; `mode` is
 `auto` / `manual` / `off`. Errors are 400 `BAD_REQUEST` with `code`:
@@ -5105,6 +5106,24 @@ environment variables are used instead and the failure is remembered for five
 minutes. A `socks=` entry in the system proxy string is SOCKS4 for schemes without
 their own entry. WinHTTP ignores SOCKS entries inside a PAC script and does not
 accept `file://` script URLs.
+
+In `auto` mode on macOS (openspec macos-system-proxy) a proxy environment variable
+wins; without one the resolver reads System Settings > Network > Proxies. `https` /
+`wss` targets use the Secure Web Proxy entry, `http` / `ws` targets the Web Proxy
+entry, and a target whose entry is not enabled falls back to the SOCKS entry as
+`socks5h://` (source `macos-system`); the
+exceptions list and "Exclude simple hostnames" bypass these manual proxies.
+Automatic Proxy Configuration and Auto Proxy Discovery are evaluated per target URL
+by the system PAC evaluator, which only receives `scheme://host[:port]/` (source
+`macos-pac`); evaluation gives up after eight seconds and then follows the same
+fall-back and five-minute memory as Windows. A change of the system proxy settings
+is picked up by the next request: detection, the unreachable-proxy fallback and the
+remembered PAC failure are reset. Proxy credentials stored in the system settings
+are not read; a proxy that needs sign-in goes through the 407 flow below.
+
+Bypass lists on every platform (`no_proxy`, `NO_PROXY`, the system exceptions) accept
+address blocks (`10.0.0.0/8`, `169.254/16`; matched only against IP-literal hosts)
+and `*` wildcards over the whole host name (`192.168.*`, `*.corp.com`).
 
 #### Proxy sign-in (HTTP 407)
 
