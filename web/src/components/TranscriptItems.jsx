@@ -18,6 +18,7 @@ import {
 import { CONVERSATION_ACTIVITY_KIND } from '../lib/conversationActivity.js';
 import { hasNextStepQuestion } from '../lib/nextStepBox.js';
 import { subagentAgentsOfItem, subagentGroupAvatars } from '../lib/subagentTasks.js';
+import { soleSubagentGroupOfActivity } from '../lib/transcriptProjection.js';
 import { clsx, relativeTime } from '../lib/format.js';
 import {
   DEFAULT_TRANSCRIPT_CAPABILITIES,
@@ -32,7 +33,7 @@ import { AttachmentStrip } from './AttachmentStrip.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Message, MessageActions } from './Message.jsx';
 import { SubagentAvatars } from './PixelAvatar.jsx';
-import { SubagentGroupBlock } from './SubagentGroupBlock.jsx';
+import { SubagentAgentRows, SubagentGroupBlock } from './SubagentGroupBlock.jsx';
 import { ToolBlock } from './ToolBlock.jsx';
 import { toast } from './Toast.jsx';
 
@@ -140,8 +141,8 @@ export function ActivitySummaryBlock({
     </button>
   ) : null;
 
-  // 工具汇总行里包着子代理时,行首画它们的头像(展开后里面那行「调用了 N 个智能体」同样)。
-  // 「已处理」和还在进行中的行保持原来的图标 / 转圈。
+  // 工具汇总行里包着子代理时,行首画它们的头像(混合段展开后里面那行「调用了 N 个智能体」
+  // 同样)。「已处理」和还在进行中的行保持原来的图标 / 转圈。
   const agentAvatars = !live && item?.mode !== 'processed'
     ? subagentGroupAvatars(subagentAgentsOfItem(item), subagentTasksById)
     : EMPTY_ITEMS;
@@ -389,6 +390,8 @@ function TranscriptItem({
   if (renderKind === 'activity_summary') {
     const expanded = expandedActivityKeys.has(item.id);
     const detailItems = activitySummaryDetails(item);
+    // 汇总行只包着一个子代理分组:展开直接列智能体,不再叠一行同样的「调用了 N 个智能体」。
+    const soleSubagentGroup = soleSubagentGroupOfActivity(item);
     return (
       <div
         className={transcriptRowClassName(item, { nested })}
@@ -405,28 +408,36 @@ function TranscriptItem({
         />
         {expanded && (
           <ActivityDetailsReveal>
-            <TranscriptItems
-              items={detailItems}
-              nested
-              keyPrefix={`${itemKey}-nested`}
-              capabilities={capabilities}
-              expandedActivityKeys={expandedActivityKeys}
-              collapsedMediaKeys={collapsedMediaKeys}
-              onToggleActivity={onToggleActivity}
-              onToggleMedia={onToggleMedia}
-              subagentTasksById={subagentTasksById}
-              backgroundTaskIndex={backgroundTaskIndex}
-              onOpenSubagent={onOpenSubagent}
-              sessionRunning={sessionRunning}
-              onReviewToggle={onReviewToggle}
-              onFork={onFork}
-              forkingMessageId={forkingMessageId}
-              onOpenFilePreview={onOpenFilePreview}
-              onLocateInFileTree={onLocateInFileTree}
-              showAceCodeAvatar={showAceCodeAvatar}
-              messageAutoCollapse={messageAutoCollapse}
-              annotationPresentations={annotationPresentations}
-            />
+            {soleSubagentGroup ? (
+              <SubagentAgentRows
+                agents={soleSubagentGroup.agents}
+                tasksById={subagentTasksById}
+                onOpen={capabilities.openSubagentTranscripts ? onOpenSubagent : undefined}
+              />
+            ) : (
+              <TranscriptItems
+                items={detailItems}
+                nested
+                keyPrefix={`${itemKey}-nested`}
+                capabilities={capabilities}
+                expandedActivityKeys={expandedActivityKeys}
+                collapsedMediaKeys={collapsedMediaKeys}
+                onToggleActivity={onToggleActivity}
+                onToggleMedia={onToggleMedia}
+                subagentTasksById={subagentTasksById}
+                backgroundTaskIndex={backgroundTaskIndex}
+                onOpenSubagent={onOpenSubagent}
+                sessionRunning={sessionRunning}
+                onReviewToggle={onReviewToggle}
+                onFork={onFork}
+                forkingMessageId={forkingMessageId}
+                onOpenFilePreview={onOpenFilePreview}
+                onLocateInFileTree={onLocateInFileTree}
+                showAceCodeAvatar={showAceCodeAvatar}
+                messageAutoCollapse={messageAutoCollapse}
+                annotationPresentations={annotationPresentations}
+              />
+            )}
           </ActivityDetailsReveal>
         )}
       </div>

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { __test__, projectCollapsedTranscriptItems } from './transcriptProjection.js';
+import {
+  __test__,
+  projectCollapsedTranscriptItems,
+  soleSubagentGroupOfActivity,
+} from './transcriptProjection.js';
 import { fallbackToolSummary } from './toolSummaryFallback.js';
 import { presentInterAgentMessage } from './interAgentMessage.js';
 
@@ -746,6 +750,99 @@ run('projectCollapsedTranscriptItems 把子代理调用放进统一活动行', (
   assert.equal(projected[1].collapsedItems[0].agents.length, 2);
   assert.equal(projected[1].title, '调用了 2 个智能体');
   assert.equal(projected[2].content, '汇总完成');
+});
+
+// 触发场景:用户让模型派 3 个子代理,模型 spawn A/B/C(每次一条带工具调用、没有正文的助手消息)
+// 后再一起 wait,最后写总结并 task_complete;回合落定后折成「已处理」。
+// 期望行为:「已处理」里那行工具汇总只包着一个子代理分组,soleSubagentGroupOfActivity 认出它,
+// 渲染层展开汇总行就直接列出 3 个智能体;「已处理」本身不算。
+// 回归:对话里「调用了 3 个智能体」叠两行(外层汇总行 + 里面的分组行),要点两次才看到智能体。
+run('只包着子代理分组的工具汇总行直接认出那个分组（落定与刷新后两种形态）', () => {
+  const reloaded = (id, sessionId, promptObject) => ({
+    kind: 'tool',
+    id,
+    ts: id * 1000,
+    tool: {
+      isDone: true,
+      success: true,
+      tool: '',
+      args: null,
+      summary: { verb: '子代理', object: promptObject, metrics: [] },
+      metadata: { subagent_session_id: sessionId },
+      output: '',
+    },
+  });
+  const shapes = {
+    live: [
+      assistant(2, ''),
+      subagentTool(3, { name: 'spawn_subagent', sessionId: 'A', prompt: '一号' }),
+      assistant(4, ''),
+      subagentTool(5, { name: 'spawn_subagent', sessionId: 'B', prompt: '二号' }),
+      assistant(6, ''),
+      subagentTool(7, { name: 'spawn_subagent', sessionId: 'C', prompt: '三号' }),
+      assistant(8, ''),
+      subagentTool(9, { name: 'wait_subagent', sessionId: 'A' }),
+      subagentTool(10, { name: 'wait_subagent', sessionId: 'B' }),
+      subagentTool(11, { name: 'wait_subagent', sessionId: 'C' }),
+    ],
+    // 刷新后持久化的 tool_result 不带工具名,只剩 metadata 里的子会话 id。
+    reloaded: [
+      reloaded(3, 'A', '一号'),
+      reloaded(5, 'B', '二号'),
+      reloaded(7, 'C', '三号'),
+      reloaded(9, 'A', ''),
+      reloaded(10, 'B', ''),
+      reloaded(11, 'C', ''),
+    ],
+  };
+  for (const [shape, activity] of Object.entries(shapes)) {
+    const projected = projectCollapsedTranscriptItems([
+      user(1),
+      ...activity,
+      assistant(12, '三个子代理都完成了'),
+      taskComplete(13, '三个子代理都完成了'),
+    ]);
+    const processed = projected.find((i) => i.kind === 'activity_summary' && i.mode === 'processed');
+    assert.ok(processed, shape);
+    assert.equal(soleSubagentGroupOfActivity(processed), null, shape);
+    const summaries = processed.detailItems.filter((i) => i.kind === 'activity_summary');
+    assert.equal(summaries.length, 1, shape);
+    assert.equal(summaries[0].title, '调用了 3 个智能体', shape);
+    const group = soleSubagentGroupOfActivity(summaries[0]);
+    assert.ok(group, shape);
+    assert.equal(group.kind, 'subagent_group', shape);
+    assert.deepEqual(group.agents.map((a) => a.sessionId), ['A', 'B', 'C'], shape);
+  }
+});
+
+// 触发场景:回合还在跑,只派了子代理(实时行「正在运行 N 个智能体」);另一段里先读了文件再派子代理。
+// 期望行为:实时行同样直接认出分组;混合段(「读取 1 个文件，调用了 2 个智能体」)返回 null,
+// 展开后仍是文件行 + 可展开的「调用了 2 个智能体」一行,两句话不重复。
+run('实时子代理行认出分组，混合段不拍平', () => {
+  const live = projectCollapsedTranscriptItems([
+    user(1),
+    subagentTool(2, { sessionId: 'A', prompt: '一号', isDone: false }),
+    subagentTool(3, { sessionId: 'B', prompt: '二号', isDone: false }),
+  ], { deferTrailingToolSummary: true });
+  const liveRow = live.find((i) => i.kind === 'activity_summary');
+  assert.equal(liveRow.mode, 'live');
+  assert.deepEqual(soleSubagentGroupOfActivity(liveRow)?.agents.map((a) => a.sessionId), ['A', 'B']);
+
+  const mixed = projectCollapsedTranscriptItems([
+    user(1),
+    tool(2, { name: 'file_read', verb: 'Read', object: 'a.txt' }),
+    subagentTool(3, { sessionId: 'A', prompt: '一号' }),
+    subagentTool(4, { sessionId: 'B', prompt: '二号' }),
+    assistant(5, '汇总完成', 5000, { streaming: true }),
+  ], { deferTrailingToolSummary: true });
+  const mixedRow = mixed.find((i) => i.kind === 'activity_summary');
+  assert.equal(mixedRow.title, '读取 1 个文件，调用了 2 个智能体');
+  assert.equal(soleSubagentGroupOfActivity(mixedRow), null);
+
+  // 只有工具、没有子代理,以及非汇总行,都不算。
+  assert.equal(soleSubagentGroupOfActivity({ kind: 'activity_summary', mode: 'tools', collapsedItems: [tool(2)] }), null);
+  assert.equal(soleSubagentGroupOfActivity({ kind: 'subagent_group', agents: [{ sessionId: 'A' }] }), null);
+  assert.equal(soleSubagentGroupOfActivity(null), null);
 });
 
 run('相邻 legacy 调用和返回折叠时保持为一个详情项', () => {

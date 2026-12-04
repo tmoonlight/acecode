@@ -162,6 +162,23 @@ run('sub-agent portraits lead the transcript group line, its rows and the summar
   assert.match(renderer, /<ActivitySummaryBlock[\s\S]*?subagentTasksById=\{subagentTasksById\}/);
 });
 
+// 场景:一段活动里只派了子代理,外层工具汇总行写着「调用了 N 个智能体」。
+// 期望:展开汇总行直接列出智能体行(SubagentAgentRows),不再嵌一个同样标题的分组卡片;
+// 点智能体照旧受 openSubagentTranscripts 门控。混合段仍走嵌套渲染。
+// 回归:同一句「调用了 N 个智能体」叠两行,展开一次后里面又是一行,要点两次才看到智能体。
+run('a summary row that only wraps sub-agents expands straight to the agent rows', () => {
+  const renderer = source('components/TranscriptItems.jsx');
+  const group = source('components/SubagentGroupBlock.jsx');
+
+  assert.match(renderer, /const soleSubagentGroup = soleSubagentGroupOfActivity\(item\);/);
+  assert.match(renderer, /\{expanded && \(\s*<ActivityDetailsReveal>\s*\{soleSubagentGroup \? \(\s*<SubagentAgentRows\s+agents=\{soleSubagentGroup\.agents\}\s+tasksById=\{subagentTasksById\}\s+onOpen=\{capabilities\.openSubagentTranscripts \? onOpenSubagent : undefined\}\s*\/>\s*\) : \(\s*<TranscriptItems\s+items=\{detailItems\}\s+nested/);
+  assert.match(renderer, /import \{ SubagentAgentRows, SubagentGroupBlock \} from '\.\/SubagentGroupBlock\.jsx';/);
+  assert.match(renderer, /import \{ soleSubagentGroupOfActivity \} from '\.\.\/lib\/transcriptProjection\.js';/);
+  // 分组卡片自己的展开区也用同一份行列表,两处的智能体行长得一样。
+  assert.match(group, /export function SubagentAgentRows\(/);
+  assert.match(group, /<SubagentAgentRows agents=\{agents\} tasksById=\{byId\} onOpen=\{onOpen\} \/>/);
+});
+
 // 场景:子代理头像出现在对话(分组行 + 展开后的每一行)、摘要面板、后台任务页签。
 // 期望:四处都是 16px(组件默认值,调用处不再各写各的尺寸),右上角按任务状态画状态图标;
 // 图标用办公室那份像素模板(miniSprite)画在单独的画布上,只有运行中的头像订阅共用的钟;

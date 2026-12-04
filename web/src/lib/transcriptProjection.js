@@ -1175,7 +1175,9 @@ function projectCompletionTurn(items, options = {}) {
 // ── 子代理调用分组(spawn_subagent / wait_subagent) ──────────────────
 //
 // 把同一活动段里的子代理工具项合并成一个 subagent_group 详情项。它会进入
-// 外层稳定 activity_summary；只有用户展开外层后，才显示可继续展开的智能体行。
+// 外层稳定 activity_summary(不提到顶层,实时段的行 key 才不会在同段再来工具时换掉)。
+// 外层只包着这一个分组时,展开外层直接列出智能体(soleSubagentGroupOfActivity);
+// 混合段(还有别的工具)展开后才是可继续展开的「调用了 N 个智能体」一行。
 //
 // 关键:按子会话 id(subagent_session_id)去重 —— fan-out 场景里
 // spawn A/B/C + wait A/B/C 共 6 个工具项只对应 3 个子会话。wait_subagent
@@ -1235,6 +1237,23 @@ function makeSubagentGroupItem(run) {
     coveredItemIds: coveredIds(run),
     ts: stamps.length ? stamps[0] : Date.now(),
   };
+}
+
+// 工具汇总行(实时的「正在运行 N 个智能体」或落定的「调用了 N 个智能体」)里除了一个子代理
+// 分组,只剩画出来为空的助手消息(带工具调用、没有正文,嵌套渲染时被隐藏)时返回那个分组,
+// 否则返回 null。渲染层据此展开外层就直接列智能体,不在里面再画一行同样的「调用了 N 个
+// 智能体」让人再点一次。「已处理」不算:它的标题是耗时,里面那行汇总会自己拍平。
+export function soleSubagentGroupOfActivity(item) {
+  if (item?.kind !== 'activity_summary' || item.mode === 'processed') return null;
+  const details = item.detailItems || item.collapsedItems;
+  if (!Array.isArray(details)) return null;
+  let group = null;
+  for (const detail of details) {
+    if (isEmptyAssistantMessage(detail)) continue;
+    if (detail?.kind !== 'subagent_group' || group) return null;
+    group = detail;
+  }
+  return group && Array.isArray(group.agents) && group.agents.length > 0 ? group : null;
 }
 
 function groupSubagentToolsInSegment(items) {

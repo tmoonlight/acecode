@@ -4,6 +4,8 @@
 //       行首是这几个智能体的头像(每个子代理一张固定的像素小人)。
 // 展开:逐个智能体标题行,点击 → onOpen(sessionId) 打开后台任务面板并定位到
 //       该子会话的 transcript(即「后台任务」+「查看会话」的效果)。
+// 外面的工具汇总行只包着这一个分组时,汇总行展开后直接放 SubagentAgentRows,
+// 不画这里的标题行(否则同一句「调用了 N 个智能体」叠两行、要点两次)。
 //
 // 标题解析优先级:后台任务列表实时标题(taskDisplayTitle)> spawn 时的 prompt
 // 摘要 > 兜底「智能体」。运行 / 完成 / 中止画在头像右上角,只认任务列表里的状态。
@@ -56,6 +58,19 @@ function AgentRow({ agent, task, onOpen }) {
   );
 }
 
+// 智能体行本身,不带外层容器:放进已经是纵向排列的展开区里(分组卡片自己的,或工具汇总行的)。
+export function SubagentAgentRows({ agents = [], tasksById, onOpen }) {
+  const byId = tasksById || new Map();
+  return agents.map((agent) => (
+    <AgentRow
+      key={agent.sessionId || agent.itemId}
+      agent={agent}
+      task={agent.sessionId ? byId.get(agent.sessionId) : null}
+      onOpen={onOpen}
+    />
+  ));
+}
+
 export function SubagentGroupBlock({ agents = [], tasksById, onOpen, messageAutoCollapse = true }) {
   const [manuallyExpanded, setExpanded] = useState(false);
   const expanded = !messageAutoCollapse || manuallyExpanded;
@@ -83,14 +98,7 @@ export function SubagentGroupBlock({ agents = [], tasksById, onOpen, messageAuto
       />
       {expanded && (
         <div className="mt-1 flex flex-col gap-0.5">
-          {agents.map((agent) => (
-            <AgentRow
-              key={agent.sessionId || agent.itemId}
-              agent={agent}
-              task={agent.sessionId ? byId.get(agent.sessionId) : null}
-              onOpen={onOpen}
-            />
-          ))}
+          <SubagentAgentRows agents={agents} tasksById={byId} onOpen={onOpen} />
         </div>
       )}
     </div>
