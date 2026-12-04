@@ -33,6 +33,7 @@ import { CopyableCodeFrame } from './CopyableCodeFrame.jsx';
 import { QuestionFeedbackCard } from './QuestionFeedbackCard.jsx';
 import { ShellCommandCard } from './ShellCommandCard.jsx';
 import { SkillCatalogContext } from './SkillCatalogContext.jsx';
+import { useExternalContent } from './ExternalContentContext.jsx';
 import { openTargetInExplorer } from './openTargetInExplorer.js';
 import { ToolDetailMetadata } from './ToolDetailMetadata.jsx';
 import { ToolSummaryIcon, VsIcon } from './Icon.jsx';
@@ -135,11 +136,13 @@ function SkillFolderButton({ name }) {
 // skill_view 展开后显示技能文档本身;复制按钮复制的也是文档原文。
 // 打开文件夹只在桌面版(含 webapp 兼容模式)出现:远程 Web 下资源管理器会开在 daemon 那台机器上。
 function SkillDocumentFrame({ source, metadata, onClick }) {
+  const external = useExternalContent();
   const html = useMemo(
-    () => (source.kind === 'markdown' ? { __html: renderMarkdown(source.content) } : null),
-    [source.content, source.kind],
+    () => (source.kind === 'markdown' ? { __html: renderMarkdown(source.content, { external }) } : null),
+    [source.content, source.kind, external],
   );
-  const actions = source.name && desktopUiMode() !== 'browser'
+  // 对端的技能文档在本机没有对应的文件夹可开。
+  const actions = source.name && !external && desktopUiMode() !== 'browser'
     ? <SkillFolderButton name={source.name} />
     : null;
   if (!html) return <CreatedFileFrame source={source} metadata={metadata} actions={actions} />;
@@ -359,9 +362,10 @@ export const ToolBlock = memo(function ToolBlock({
   const taskCompleteText = isTaskComplete
     ? normalizeTaskCompleteMarkdown(taskCompleteDisplayText(summary, output, metadata), '完成')
     : '';
+  const externalContent = useExternalContent();
   const taskCompleteHtml = useMemo(
-    () => ({ __html: renderMarkdown(taskCompleteText) }),
-    [taskCompleteText],
+    () => ({ __html: renderMarkdown(taskCompleteText, { external: externalContent }) }),
+    [taskCompleteText, externalContent],
   );
   const toolName = presentation.label + (presentation.detail ? presentation.separator + presentation.detail : '');
   const buttonTooltip = presentation.fullObject || toolName;

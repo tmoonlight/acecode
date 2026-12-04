@@ -57,6 +57,7 @@ import { sessionDisplayTitle, withNewSessionDisplayTitles } from '../lib/session
 import { useSessionTitleAnimation } from '../lib/useSessionTitleAnimation.js';
 import { SessionTitleText } from './SessionTitleText.jsx';
 import { SharedSessionBadge } from './SharedSessionBadge.jsx';
+import { SidebarSharedTaskList } from './SidebarSharedTasks.jsx';
 import { pushTrayMenu } from '../lib/desktopTrayMenu.js';
 import { desktopTaskbarBadge } from '../lib/desktopTaskbarBadge.js';
 import { usePreference } from '../lib/usePreference.js';
@@ -152,6 +153,7 @@ import {
   SIDEBAR_DISCLOSURE_ICON,
   SIDEBAR_NAV_ITEMS,
   SIDEBAR_SECTION_IDS,
+  normalizeSidebarSectionExpansion,
   sidebarSectionCounts,
   sidebarSectionIsVisible,
   sidebarSectionTitle,
@@ -177,6 +179,8 @@ import { syncSidebarListDivider } from '../lib/sidebarListDivider.js';
 import { commitIfChanged, useStructuralState } from '../lib/structuralState.js';
 import { useStableCallback } from '../lib/useStableCallback.js';
 import { pointerDragButtonReleased } from '../lib/pointerDragGuard.js';
+import { notifySharedTasksChanged, sharedTaskIdOfRef } from '../lib/sharedTasks.js';
+import { useSharedTasks } from '../lib/useSharedTasks.js';
 
 const SIDEBAR_SECTIONS_STORAGE_KEY = 'acecode.sidebarSectionsExpanded.v1';
 const SESSION_DRAG_START_PX = 5;
@@ -1916,6 +1920,8 @@ export function Sidebar({
   office,
   onOpenExpertComponents,
   onOpenPlugins,
+  onOpenSharedTask,
+  onSharedTaskRemoved,
   onOpenFeedback,
   onOpenSearch,
   onAbout,
@@ -1993,11 +1999,14 @@ export function Sidebar({
   const treeRevealRequestedRef = useRef('');
   const expandedSessionListsRef = useRef(expandedSessionLists);
   expandedSessionListsRef.current = expandedSessionLists;
-  const [sectionExpansion, setSectionExpansion] = usePreference(
+  const [storedSectionExpansion, setSectionExpansion] = usePreference(
     SIDEBAR_SECTIONS_STORAGE_KEY,
     DEFAULT_SIDEBAR_SECTION_EXPANSION,
     validateSidebarSectionExpansion,
   );
+  // 老版本存下的偏好没有后加分区(共享任务)的键,读的时候补默认值。
+  const sectionExpansion = normalizeSidebarSectionExpansion(storedSectionExpansion);
+  const sharedTasks = useSharedTasks();
   const [activeWorkspaceHash, setActiveWorkspaceHash] = useStructuralState('');
   const refreshSelectionRef = useRef(null);
   const refreshingRef = useRef(false);
@@ -2201,8 +2210,28 @@ export function Sidebar({
   }, []);
 
   const toggleSidebarSection = useCallback((sectionId) => {
-    setSectionExpansion((prev) => ({ ...prev, [sectionId]: !prev[sectionId] }));
+    setSectionExpansion((prev) => {
+      const current = normalizeSidebarSectionExpansion(prev);
+      return { ...current, [sectionId]: !current[sectionId] };
+    });
   }, [setSectionExpansion]);
+
+  // 共享任务(别人分享给我的会话)不是本机会话:打开走页面导航,不走会话的恢复流程。
+  const openSharedTask = useStableCallback((task) => {
+    cancelSessionSelection();
+    sessionSelection.clear();
+    onOpenSharedTask?.(task);
+  });
+  const removeSharedTask = useStableCallback(async (task) => {
+    try {
+      await api.deletePeer(task.id);
+    } catch (e) {
+      toast({ kind: 'err', text: '移除失败:' + (e?.message || '') });
+      return;
+    }
+    notifySharedTasksChanged();
+    onSharedTaskRemoved?.(task);
+  });
 
   const syncRetainedSessionIds = useCallback((ids) => {
     const next = new Set(Array.from(ids || []).filter(Boolean));
@@ -3347,8 +3376,9 @@ export function Sidebar({
       pinnedSessions,
       noWorkspaceSessions: sidebarSessionRoots(unpinnedNoWorkspaceSessions),
       workspaces,
+      sharedTasks,
     }),
-    [pinnedSessions, unpinnedNoWorkspaceSessions, workspaces],
+    [pinnedSessions, unpinnedNoWorkspaceSessions, workspaces, sharedTasks],
   );
 
   useEffect(() => {
@@ -4503,6 +4533,20 @@ export function Sidebar({
                   );
                 })}
               </div>
+            )}
+            <SidebarSectionHeader
+              sectionId={SIDEBAR_SECTION_IDS.SHARED}
+              count={sectionCounts.shared}
+              expanded={sectionExpansion.shared}
+              onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.SHARED)}
+            />
+            {sidebarSectionIsVisible(sectionCounts.shared) && sectionExpansion.shared && (
+              <SidebarSharedTaskList
+                tasks={sharedTasks}
+                activeTaskId={sharedTaskIdOfRef(activeRef)}
+                onOpen={openSharedTask}
+                onRemove={removeSharedTask}
+              />
             )}
           </div>
           {sessionDragGhost && createPortal(

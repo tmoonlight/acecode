@@ -419,6 +419,7 @@ import './pluginsPage.test.js';
 import './pluginEffects.test.js';
 import './settingsNavigation.test.js';
 import './sessionSharing.test.js';
+import './sharedSessionView.test.js';
 import './mobileShell.test.js';
 import './environmentSettings.test.js';
 import './settingsSearch.test.js';

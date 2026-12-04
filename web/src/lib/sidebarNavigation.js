@@ -96,23 +96,31 @@ export function sidebarExtensionDropIndex(rows, pointerY) {
   return index;
 }
 
+// 显示顺序即声明顺序;「共享任务」(别人分享给我的会话)排在最后,工作区的下面。
 export const SIDEBAR_SECTION_IDS = Object.freeze({
   PINNED: 'pinned',
   TASKS: 'tasks',
   WORKSPACES: 'workspaces',
+  SHARED: 'shared',
 });
 
 export const SIDEBAR_SECTION_LABELS = Object.freeze({
   [SIDEBAR_SECTION_IDS.PINNED]: '置顶',
   [SIDEBAR_SECTION_IDS.TASKS]: '任务',
   [SIDEBAR_SECTION_IDS.WORKSPACES]: '工作区',
+  [SIDEBAR_SECTION_IDS.SHARED]: '共享任务',
 });
 
 export const DEFAULT_SIDEBAR_SECTION_EXPANSION = Object.freeze({
   [SIDEBAR_SECTION_IDS.PINNED]: true,
   [SIDEBAR_SECTION_IDS.TASKS]: true,
   [SIDEBAR_SECTION_IDS.WORKSPACES]: true,
+  [SIDEBAR_SECTION_IDS.SHARED]: true,
 });
+
+// 后来才加的分区:老版本存下的偏好里没有它们的键。缺了不算坏数据(否则用户已有的
+// 折叠状态会整份回落成默认),读的时候由 normalizeSidebarSectionExpansion 补默认值。
+const LATER_SIDEBAR_SECTION_IDS = new Set([SIDEBAR_SECTION_IDS.SHARED]);
 
 export const SIDEBAR_DISCLOSURE_ICON = Object.freeze({
   name: 'expandDown',
@@ -121,18 +129,30 @@ export const SIDEBAR_DISCLOSURE_ICON = Object.freeze({
 
 export function validateSidebarSectionExpansion(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return Object.values(SIDEBAR_SECTION_IDS).every((id) => typeof value[id] === 'boolean');
+  return Object.values(SIDEBAR_SECTION_IDS).every((id) => (
+    typeof value[id] === 'boolean' || (value[id] === undefined && LATER_SIDEBAR_SECTION_IDS.has(id))
+  ));
+}
+
+// 已通过校验的偏好补齐后加分区的默认值;不缺键时原样返回,不制造新对象。
+export function normalizeSidebarSectionExpansion(value) {
+  if (!validateSidebarSectionExpansion(value)) return DEFAULT_SIDEBAR_SECTION_EXPANSION;
+  return Object.values(SIDEBAR_SECTION_IDS).every((id) => typeof value[id] === 'boolean')
+    ? value
+    : { ...DEFAULT_SIDEBAR_SECTION_EXPANSION, ...value };
 }
 
 export function sidebarSectionCounts({
   pinnedSessions = [],
   noWorkspaceSessions = [],
   workspaces = [],
+  sharedTasks = [],
 } = {}) {
   return {
     [SIDEBAR_SECTION_IDS.PINNED]: Array.isArray(pinnedSessions) ? pinnedSessions.length : 0,
     [SIDEBAR_SECTION_IDS.TASKS]: Array.isArray(noWorkspaceSessions) ? noWorkspaceSessions.length : 0,
     [SIDEBAR_SECTION_IDS.WORKSPACES]: Array.isArray(workspaces) ? workspaces.length : 0,
+    [SIDEBAR_SECTION_IDS.SHARED]: Array.isArray(sharedTasks) ? sharedTasks.length : 0,
   };
 }
 

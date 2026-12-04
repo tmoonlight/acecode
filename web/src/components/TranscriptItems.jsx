@@ -35,6 +35,7 @@ import { Message, MessageActions } from './Message.jsx';
 import { SubagentAvatars } from './PixelAvatar.jsx';
 import { SubagentAgentRows, SubagentGroupBlock } from './SubagentGroupBlock.jsx';
 import { ToolBlock } from './ToolBlock.jsx';
+import { useExternalContent } from './ExternalContentContext.jsx';
 import { toast } from './Toast.jsx';
 
 const EMPTY_ITEMS = Object.freeze([]);
@@ -201,7 +202,11 @@ export function CompletionSummaryBlock({
   showQuestion = false,
 }) {
   const summaryText = completionSummaryText(item);
-  const html = useMemo(() => ({ __html: renderMarkdown(summaryText) }), [summaryText]);
+  const external = useExternalContent();
+  const html = useMemo(
+    () => ({ __html: renderMarkdown(summaryText, { external }) }),
+    [summaryText, external],
+  );
   const handleMarkdownClick = useCallback(async (event) => {
     const text = codeTextFromCopyButtonTarget(event.target);
     if (text == null) return;

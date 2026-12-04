@@ -104,7 +104,10 @@ function transferPayload(history) {
 
 export function navigationKey(ref) {
   if (!ref || typeof ref !== 'object') return '';
-  const type = ref.loop ? 'loop' : ref.home ? 'home' : 'session';
+  // 共享任务(别人分享给我的会话)按对端 id 区分;它没有本机会话 id,不单列的话
+  // 两个共享任务的 key 相同,前进 / 后退记不下来。
+  const peerId = typeof ref.peer?.id === 'string' ? ref.peer.id : '';
+  const type = peerId ? 'peer' : ref.loop ? 'loop' : ref.home ? 'home' : 'session';
   return [
     type,
     refValue(ref, 'workspaceHash', 'workspace_hash'),
@@ -112,6 +115,7 @@ export function navigationKey(ref) {
     refValue(ref, 'contextId', 'context_id'),
     refValue(ref, 'cwd'),
     type === 'home' ? refValue(ref, 'composerDraftScope') : '',
+    ...(peerId ? [peerId] : []),
   ].join(SEP);
 }
 

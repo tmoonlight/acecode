@@ -3,6 +3,7 @@ import { Modal, Toggle } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { copyTextToClipboard } from '../lib/codeBlockCopy.js';
 import { inviteErrorMessage } from '../lib/inviteLink.js';
+import { notifySharedTasksChanged } from '../lib/sharedTasks.js';
 
 const fieldClass = 'h-8 px-2 rounded-md border border-border bg-surface-alt text-fg text-[13px] outline-none focus:border-accent';
 const buttonClass = 'px-3 py-1.5 rounded-md border border-border text-[13px] hover:bg-surface-hi disabled:opacity-50';
@@ -89,7 +90,7 @@ export function ShareSessionDialog({ api, sessionId, title, onClose, onOpenPeer 
           {!peers.length && <div className="text-[13px] text-fg-mute">暂无连接</div>}
           {peers.map((peer) => <div key={peer.id} className="flex items-center gap-2 py-2 border-b border-border">
             <button type="button" className="text-left min-w-0 flex-1" onClick={() => onOpenPeer(peer)}><span className="block text-[13px] truncate">{peer.title}</span><span className="text-[12px] text-fg-mute">{peer.owner}{peer.status === 'expired' || peer.status === 'invalid' ? ' · 已失效' : ''}</span></button>
-            <button type="button" className={`${buttonClass} text-danger`} disabled={busy} onClick={() => perform(async () => { await api.deletePeer(peer.id); await reload(); })}>删除</button>
+            <button type="button" className={`${buttonClass} text-danger`} disabled={busy} onClick={() => perform(async () => { await api.deletePeer(peer.id); await reload(); notifySharedTasksChanged(); })}>删除</button>
           </div>)}
         </section>
         {asks && <section><h3 className="text-[13px] mb-2">提问记录</h3>{!asks.length && <div className="text-[13px] text-fg-mute">暂无提问</div>}{asks.map((ask, index) => <div key={index} className="text-[13px] py-3 border-b border-border"><div className="text-[12px] text-fg-mute mb-1">{ask.name} · {new Date(ask.time * 1000).toLocaleString()}</div><div className="whitespace-pre-wrap">{ask.question}</div><div className="whitespace-pre-wrap mt-2">{ask.answer}</div></div>)}</section>}

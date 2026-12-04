@@ -51,9 +51,13 @@ json project_message(const json& message, bool include_tools) {
     }
     if (meta.is_object()) {
         json clean = json::object();
-        for (const auto* key : {"display_text", "tool_name", "tool_summary", "status", "duration_ms"})
+        // background_task / inter_agent mark notices stored with the user role;
+        // without them the receiving side shows those notices as user messages.
+        for (const auto* key : {"display_text", "tool_name", "tool_summary", "tool_success", "status",
+                                "duration_ms", "wrap_up", "background_task", "inter_agent"})
             if (meta.contains(key)) clean[key] = meta[key];
-        if (include_tools) for (const auto* key : {"tool_input", "tool_output", "hunks", "exit_code"})
+        if (include_tools) for (const auto* key : {"tool_input", "tool_output", "hunks", "tool_hunks",
+                                                   "exit_code", "ask_user_question_result"})
             if (meta.contains(key)) clean[key] = meta[key];
         if (!clean.empty()) out["metadata"] = std::move(clean);
     }

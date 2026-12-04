@@ -7,6 +7,7 @@ import {
   SIDEBAR_NAV_ITEMS,
   SIDEBAR_SECTION_IDS,
   SIDEBAR_SECTION_LABELS,
+  normalizeSidebarSectionExpansion,
   sidebarSectionCounts,
   sidebarSectionIsVisible,
   sidebarSectionTitle,
@@ -116,15 +117,40 @@ test('sidebar sections use confirmed labels and default expanded state', () => {
     pinned: '置顶',
     tasks: '任务',
     workspaces: '工作区',
+    shared: '共享任务',
   });
   assert.deepEqual(DEFAULT_SIDEBAR_SECTION_EXPANSION, {
     pinned: true,
     tasks: true,
     workspaces: true,
+    shared: true,
   });
   assert.equal(validateSidebarSectionExpansion(DEFAULT_SIDEBAR_SECTION_EXPANSION), true);
   assert.equal(validateSidebarSectionExpansion({ pinned: true, tasks: true }), false);
   assert.equal(validateSidebarSectionExpansion({ pinned: true, tasks: true, workspaces: 'yes' }), false);
+});
+
+// 场景:「共享任务」分区(别人分享给我的会话)是后加的,排在工作区下面、所有分区的最后。
+// 期望:声明顺序即显示顺序,共享任务在最后;标题沿用「名称 (数量)」。
+test('shared tasks is the last sidebar section and uses the same title format', () => {
+  assert.deepEqual(Object.values(SIDEBAR_SECTION_IDS), ['pinned', 'tasks', 'workspaces', 'shared']);
+  assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.SHARED, 2), '共享任务 (2)');
+});
+
+// 场景:升级前用户把「任务」分区折叠了,本地存的偏好只有 pinned / tasks / workspaces 三个键。
+// 期望:这份偏好仍然有效,原有的折叠状态保留,新分区按默认展开;已有的键类型不对仍算坏数据。
+// 回归(bug 表现):校验要求每个分区都有布尔值,加了新分区后老偏好整份判为无效、回落默认,
+// 用户折叠好的分区升级后全部重新展开。
+test('section expansion saved before the shared section existed stays valid', () => {
+  const saved = { pinned: true, tasks: false, workspaces: true };
+  assert.equal(validateSidebarSectionExpansion(saved), true);
+  assert.deepEqual(normalizeSidebarSectionExpansion(saved), {
+    pinned: true, tasks: false, workspaces: true, shared: true,
+  });
+  const complete = { pinned: false, tasks: false, workspaces: true, shared: false };
+  assert.equal(normalizeSidebarSectionExpansion(complete), complete);
+  assert.equal(validateSidebarSectionExpansion({ ...saved, shared: 'yes' }), false);
+  assert.equal(normalizeSidebarSectionExpansion(null), DEFAULT_SIDEBAR_SECTION_EXPANSION);
 });
 
 test('sidebar section counts separate pinned tasks, no-workspace tasks, and workspaces', () => {
@@ -133,11 +159,12 @@ test('sidebar section counts separate pinned tasks, no-workspace tasks, and work
     noWorkspaceSessions: [{ id: 'n1' }],
     workspaces: [{ hash: 'w1' }, { hash: 'w2' }, { hash: 'w3' }],
   });
-  assert.deepEqual(counts, { pinned: 2, tasks: 1, workspaces: 3 });
+  assert.deepEqual(counts, { pinned: 2, tasks: 1, workspaces: 3, shared: 0 });
+  assert.equal(sidebarSectionCounts({ sharedTasks: [{ id: 'a' }, { id: 'b' }] }).shared, 2);
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.PINNED, counts.pinned), '置顶 (2)');
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.TASKS, counts.tasks), '任务 (1)');
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.WORKSPACES, counts.workspaces), '工作区 (3)');
-  assert.deepEqual(sidebarSectionCounts(), { pinned: 0, tasks: 0, workspaces: 0 });
+  assert.deepEqual(sidebarSectionCounts(), { pinned: 0, tasks: 0, workspaces: 0, shared: 0 });
 });
 
 test('sidebar sections render only when their count is positive', () => {

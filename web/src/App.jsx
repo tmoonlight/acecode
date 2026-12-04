@@ -1,5 +1,7 @@
 import { useDesktopOffice } from './lib/useDesktopOffice.js';
 import { SharingHost } from './components/SharingHost.jsx';
+import { RemoteSessionView } from './components/RemoteSessionView.jsx';
+import { OPEN_SHARED_TASK_EVENT, sharedTaskIdOfRef, sharedTaskRef, sharedTaskTitle, sharedTaskViewKey } from './lib/sharedTasks.js';
 import { useAndroidPetActivity, usePhoneApproval } from './lib/androidPhone.js';
 // 顶层 App:鉴权 gate(401 → TokenPrompt)+ 主壳。
 //
@@ -729,6 +731,16 @@ export function App() {
       return true;
     });
   }, [requestPreviewLeave, resetSidebarSessionLoading]);
+
+  // 共享任务(别人分享给我的会话):邀请确认连接成功、侧栏点开、对话框里点开都走这里。
+  useEffect(() => {
+    const handler = (event) => {
+      const next = sharedTaskRef(event.detail?.peer);
+      if (next) navigateToRef(next);
+    };
+    window.addEventListener(OPEN_SHARED_TASK_EVENT, handler);
+    return () => window.removeEventListener(OPEN_SHARED_TASK_EVENT, handler);
+  }, [navigateToRef]);
 
   const syncActiveRemoteControlBound = useCallback((detail = {}) => {
     const sessionId = String(detail.sessionId || detail.session_id || '').trim();
@@ -1692,7 +1704,7 @@ export function App() {
   const openHomeForWorkspace = useStableCallback((workspace = null, { composerFeedback = false } = {}) => {
     const current = activeRefRef.current || {};
     if (composerFeedback && view === 'single' && !sessionJumpId(current)
-        && !current?.loop && !current?.expertComponents && !current?.plugins) {
+        && !current?.loop && !current?.expertComponents && !current?.plugins && !current?.peer) {
       setHomeComposerAttentionRequest((request) => request + 1);
     }
     const target = workspace == null ? noHomeWorkspaceOption() : workspace;
@@ -1730,6 +1742,16 @@ export function App() {
     const next = aiThemeCreationRef(activeRefRef.current || {}, health);
     setShowSettings(false);
     navigateToRef(next);
+  });
+
+  const openSharedTaskPage = useStableCallback((peer) => {
+    const next = sharedTaskRef(peer);
+    if (next) navigateToRef(next);
+  });
+
+  // 正在看的共享任务被移除后,这一页已经没有可看的东西,回到新建任务首页。
+  const leaveRemovedSharedTask = useStableCallback((peer) => {
+    if (sharedTaskIdOfRef(activeRefRef.current) === peer?.id) openHomeForWorkspace(null);
   });
 
   const openPluginsPage = useStableCallback(() => {
@@ -2141,6 +2163,10 @@ export function App() {
   });
 
   const activeId = activeRef?.sessionId || activeRef?.id || '';
+  // 共享会话页的顶栏标题:对方会话的标题,旁边是分享者。
+  const activeSharedTaskTitle = activeRef?.peer
+    ? { title: sharedTaskTitle(activeRef.peer), label: activeRef.peer.owner || '' }
+    : null;
   const openLoopRun = useCallback((run) => {
     const sessionId = run?.session_id || '';
     if (!sessionId) return;
@@ -2269,7 +2295,7 @@ export function App() {
   };
   const autoFocusChatOnDesktopWindowFocus = shouldAutoFocusDesktopComposer({
     desktopMode: desktopModeRef.current,
-    chatVisible: view === 'single' && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins,
+    chatVisible: view === 'single' && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !activeRef?.peer,
     blockingSurfaceOpen: showSettings || showFeedback || searchOpen || updateDialogOpen
       || desktopCloseDialogOpen || configRecoveryBlocking
       || !!visibleQuestionReq || guidedTourPreparing || guidedTourRun,
@@ -2294,7 +2320,7 @@ export function App() {
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',
       ].join(' ')}
-      data-home-wallpaper={view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !showSettings && !showFeedback ? 'true' : undefined}
+      data-home-wallpaper={view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !activeRef?.peer && !showSettings && !showFeedback ? 'true' : undefined}
       style={{ '--ace-home-sidebar-width': sidebarCollapsed ? '0px' : `${singleLayout.sidebar || 0}px` }}
     >
       <SharingHost />
@@ -2356,6 +2382,8 @@ export function App() {
           onOpenFeedback={() => setShowFeedback(true)}
           onOpenExpertComponents={openExpertComponents}
           onOpenPlugins={openPluginsPage}
+          onOpenSharedTask={openSharedTaskPage}
+          onSharedTaskRemoved={leaveRemovedSharedTask}
           onOpenSearch={() => setSearchOpen(true)}
           onAbout={showAboutAceCode}
           onCheckUpdates={checkForUpdates}
@@ -2397,6 +2425,7 @@ export function App() {
               <ChatView
                 titleTarget={sessionTitleTarget}
                 actionsTarget={sessionActionsTarget}
+                auxiliaryTitle={activeSharedTaskTitle}
                 sessionRef={activeRef}
                 homeLogoEffectEnabled={homeLogoEffectEnabled}
                 homeIntentSuggestions={homeIntentState.suggestions}
@@ -2460,7 +2489,14 @@ export function App() {
                 onInitialDraftConsumed={consumeInitialDraftText}
                 nativeSurfacesVisible={nativeSurfacesVisible}
               >
-                {activeRef?.loop ? (
+                {activeRef?.peer ? (
+                  <RemoteSessionView
+                    key={sharedTaskViewKey(activeRef)}
+                    api={api}
+                    peer={activeRef.peer}
+                    messageAutoCollapse={messageAutoCollapse}
+                  />
+                ) : activeRef?.loop ? (
                   <LoopPage onOpenSession={openLoopRun} onSmartAdd={startScheduledTaskCreation} />
                 ) : activeRef?.plugins ? (
                   <PluginsPage onCreateWithChat={startPluginCreation} />
