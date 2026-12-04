@@ -1,0 +1,185 @@
+name: mac-proxy-check
+
+# 手动触发。日常流水线不编译 macOS 代码;改了 macOS 的代理解析或代理认证
+# (src/base/network/proxy_resolver_mac.cpp、mac_proxy_settings.cpp、proxy_auth.cpp,
+# 以及 vcpkg.json 里 curl 的特性、ports/krb5)之后,用它在 macOS 构建机上完整编译,
+# 跑代理相关的单测和诊断程序。输出在产物 mac-proxy-check 里。
+# 构建机没有 Kerberos 票据,诊断程序的「with current login=blocked」是预期结果。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      VCPKG_BINARY_SOURCES: clear;default,readwrite
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: System Kerberos facts
+        shell: bash
+        run: |
+          set +e
+          mkdir -p out
+          {
+            sw_vers
+            uname -m
+            echo "--- krb5-config"
+            which krb5-config
+            krb5-config --vendor
+            krb5-config --version
+            krb5-config --libs gssapi
+            krb5-config --cflags gssapi
+            sdk=$(xcrun --show-sdk-path)
+            echo "--- sdk=$sdk"
+            ls "$sdk/usr/include/gssapi"
+            ls "$sdk/usr/lib" | grep -i -E "gss|krb|resolv"
+            echo "--- system curl"
+            /usr/bin/curl -V
+            echo "--- pkg-config"
+            which pkg-config
+            pkg-config --version
+            pkg-config --exists mit-krb5-gssapi && echo "HOST pkg-config already has mit-krb5-gssapi"
+            pkg-config --exists krb5-gssapi && echo "HOST pkg-config already has krb5-gssapi"
+            echo "--- klist"
+            klist 2>&1 | head -3
+          } 2>&1 | tee out/facts.log
+          exit 0
+
+      - name: Probe built against the system libcurl
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/diagnostics/fake_signin_proxy.py 18080 out/fake-proxy-1.log &
+          sleep 1
+          echo "127.0.0.1 pac.acecode-probe.test" | sudo tee -a /etc/hosts
+          {
+            echo "=== A: PAC from a host name over plain http; proxy answers 407 Negotiate + Basic"
+            sh scripts/diagnostics/mac_proxy_probe.sh --pac http://pac.acecode-probe.test:18080/a.pac --target https://example.com/
+            echo "exit=$?"
+            echo "=== B: PAC from an IP literal"
+            sh scripts/diagnostics/mac_proxy_probe.sh --pac http://127.0.0.1:18080/b.pac --target https://example.com/
+            echo "exit=$?"
+            echo "=== fake proxy saw"
+            cat out/fake-proxy-1.log
+          } 2>&1 | tee out/probe-system-libcurl.log
+          exit 0
+
+      - name: Upload early output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-proxy-check-early
+          path: out
+          if-no-files-found: warn
+
+      - name: Run vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: 'vcpkg.json'
+          vcpkgConfigurationJsonGlob: 'vcpkg-configuration.json'
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-v2-macos-15-arm64-osx-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
+          restore-keys: |
+            vcpkg-v2-macos-15-arm64-osx-
+
+      - name: Configure
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx \
+            -DVCPKG_MANIFEST_FEATURES=tests \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DACECODE_BUILD_DESKTOP=ON 2>&1 | tee out/configure.log
+
+      - name: Inspect the installed curl
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          inst=build/vcpkg_installed/arm64-osx
+          {
+            echo "--- krb5 placeholder"
+            find "$inst" -name "mit-krb5-gssapi.pc" -print -exec cat {} \;
+            echo "--- libcurl.pc"
+            cat "$inst/lib/pkgconfig/libcurl.pc"
+            echo "--- curl cmake files mentioning gss / krb5 / resolv"
+            grep -n -i "gss\|krb5\|resolv" "$inst"/share/curl/*.cmake
+            echo "--- curl configure log"
+            for f in "$VCPKG_ROOT"/buildtrees/curl/config-arm64-osx-*-out.log; do
+              echo "## $f"
+              grep -n -i "gss\|krb5" "$f" | head -40
+            done
+            echo "--- vcpkg failure logs"
+            ls "$VCPKG_ROOT"/buildtrees/krb5 "$VCPKG_ROOT"/buildtrees/curl 2>/dev/null
+            tail -n 60 "$VCPKG_ROOT"/buildtrees/curl/*-err.log 2>/dev/null
+            tail -n 60 build/vcpkg-manifest-install.log 2>/dev/null
+          } 2>&1 | tee out/vcpkg-curl.log
+          exit 0
+
+      - name: Build the probe against the project's libcurl
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --target mac_proxy_probe 2>&1 | tee out/build-probe.log
+
+      - name: Probe built against the project's libcurl
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/diagnostics/fake_signin_proxy.py 18081 out/fake-proxy-2.log &
+          python3 scripts/diagnostics/fake_signin_proxy.py 18082 out/fake-proxy-3.log Negotiate &
+          sleep 1
+          {
+            otool -L build/mac_proxy_probe
+            echo "=== C: host-name PAC; proxy answers 407 Negotiate + Basic"
+            ./build/mac_proxy_probe --pac http://pac.acecode-probe.test:18081/c.pac --target https://example.com/
+            echo "exit=$?"
+            echo "=== D: proxy answers 407 Negotiate only"
+            ./build/mac_proxy_probe --proxy http://127.0.0.1:18082 --target https://example.com/
+            echo "exit=$?"
+            echo "=== fake proxy 2 saw"
+            cat out/fake-proxy-2.log
+            echo "=== fake proxy 3 saw"
+            cat out/fake-proxy-3.log
+          } 2>&1 | tee out/probe-project-libcurl.log
+          exit 0
+
+      - name: Build CLI, desktop and tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --target acecode acecode-desktop acecode_unit_tests -- -k 0 2>&1 | tee out/build-all.log | tail -n 60
+
+      - name: Run proxy tests
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set +e
+          otool -L build/acecode | tee out/otool-acecode.log
+          build/tests/acecode_unit_tests --gtest_color=no             --gtest_filter='*Proxy*:*NoProxy*:*Network*:HostMatchesCidr*:MacPac*:ResolveMac*:PickMac*:*LocalAddress*:*Search*'             2>&1 | tee out/proxy-tests.log | tail -n 40
+          status=${PIPESTATUS[0]}
+          echo "gtest exit: $status" | tee -a out/proxy-tests.log
+          exit $status
+
+      - name: Upload output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-proxy-check
+          path: out
+          if-no-files-found: warn

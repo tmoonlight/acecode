@@ -26,7 +26,7 @@
 
 ## Risks
 
-- **本机无法编译与实测。** 开发机是 Windows,日常 CI 不编译 macOS 代码。编译与单测靠手动触发的 macOS 构建(`refactor-matrix.yml`);`proxy_resolver_mac_test.cpp` 在那台机器上用本地 PAC 服务真实调用系统求值器。真实系统代理、公司 PAC、代理软件开关下的行为需要在 Mac 上验收。
+- **本机无法编译与实测。** 开发机是 Windows,日常 CI 不编译 macOS 代码。编译与单测靠手动触发的 macOS 构建(`mac-proxy-check.yml` 只编 mac 并跑代理相关单测,`refactor-matrix.yml` 跑全量);`proxy_resolver_mac_test.cpp` 在那台机器上用本地 PAC 服务真实调用系统求值器。真实系统代理、公司 PAC、代理软件开关下的行为需要在 Mac 上验收。
 - **构建机实测(2026-12-03,macOS 15 arm64):**
   - 用 `networksetup` 在构建机上真的配上网页代理、安全网页代理、SOCKS 代理、例外列表、自动代理配置地址和自动发现,读到的结果都与系统一致:http / https 各用各的代理,只开 SOCKS 时两者都走 `socks5h://`,只开网页代理时 https 直连,例外列表里的网段与通配写法按预期绕过。
   - 设置变化后 0.15 秒内收到通知。

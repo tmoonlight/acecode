@@ -373,3 +373,13 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/assets/seed/skills)
         COMPONENT default_seed_bundle
     )
 endif()
+
+# macOS 代理诊断程序,链接项目自己的 libcurl(scripts/diagnostics/mac_proxy_probe.sh 编的是
+# 链接系统自带 libcurl 的那一份)。不随默认构建生成:
+#   cmake --build <构建目录> --target mac_proxy_probe
+if(APPLE)
+    add_executable(mac_proxy_probe EXCLUDE_FROM_ALL scripts/diagnostics/mac_proxy_probe.cpp)
+    target_compile_features(mac_proxy_probe PRIVATE cxx_std_17)
+    target_link_libraries(mac_proxy_probe PRIVATE CURL::libcurl
+        "-framework CoreFoundation" "-framework CFNetwork" "-framework SystemConfiguration")
+endif()
