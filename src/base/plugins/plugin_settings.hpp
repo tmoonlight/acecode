@@ -15,6 +15,8 @@
 
 namespace acecode::plugins {
 
+std::string plugin_file_fingerprint(const std::string& path);
+
 enum class PluginScope { User, Project, Local };
 
 const char* to_string(PluginScope scope);
