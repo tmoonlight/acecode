@@ -90,16 +90,6 @@ json substitute_json_strings(const json& value, const std::map<std::string, std:
     return value;
 }
 
-std::string registry_fingerprint(const std::string& data_dir) {
-    std::error_code ec;
-    const fs::path path = path_from_utf8(plugin_registry_path(data_dir));
-    const auto time = fs::last_write_time(path, ec);
-    if (ec) return "missing";
-    const auto size = fs::file_size(path, ec);
-    return std::to_string(time.time_since_epoch().count()) + ":" +
-           std::to_string(ec ? 0 : size);
-}
-
 struct CachedCatalog {
     std::shared_ptr<const PluginCatalog> snapshot;
     std::string fingerprint;
@@ -333,8 +323,8 @@ std::shared_ptr<const PluginCatalog> process_plugin_catalog(const std::string& r
     }
     const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
                                        : read_workspace_plugin_settings(cwd, state.options.data_dir);
-    const std::string fingerprint =
-        registry_fingerprint(state.options.data_dir) + "|" + workspace.fingerprint;
+    const auto registry_path = plugin_registry_path(state.options.data_dir);
+    const std::string fingerprint = plugin_file_fingerprint(registry_path) + "|" + workspace.fingerprint;
     if (found != state.cache.end() && found->second.snapshot &&
         found->second.fingerprint == fingerprint &&
         !(!state.options.dev_dirs.empty() && now - found->second.built_at >= kDevRescanInterval)) {

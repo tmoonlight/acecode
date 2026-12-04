@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -18,17 +19,24 @@ namespace acecode::plugins {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-namespace {
-
-constexpr std::uintmax_t kMaxSettingsBytes = 1024 * 1024;
-
-std::string file_stamp(const fs::path& path) {
+std::string plugin_file_fingerprint(const std::string& utf8_path) {
+    const auto path = path_from_utf8(utf8_path);
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
     if (ec) return "-";
     const auto size = fs::file_size(path, ec);
-    return std::to_string(time.time_since_epoch().count()) + ":" + std::to_string(ec ? 0 : size);
+    // libc++ uses a 128-bit file clock. Split before converting to nanoseconds
+    // so clocks with an earlier epoch also retain their full subsecond precision.
+    const auto elapsed = time.time_since_epoch();
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+    const auto remainder = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed - seconds);
+    return std::to_string(seconds.count()) + ":" + std::to_string(remainder.count()) +
+           ":" + std::to_string(ec ? 0 : size);
 }
+
+namespace {
+
+constexpr std::uintmax_t kMaxSettingsBytes = 1024 * 1024;
 
 // 缺失返回空对象;读不了或不是 JSON 对象返回 nullopt。
 std::optional<json> read_settings_object(const fs::path& path) {
@@ -109,8 +117,8 @@ WorkspacePluginSettings read_workspace_plugin_settings(const std::string& cwd,
     settings.local_settings_path = path_to_utf8(acecode_dir / "settings.local.json");
     settings.project = enabled_map(path_from_utf8(settings.project_settings_path));
     settings.local = enabled_map(path_from_utf8(settings.local_settings_path));
-    settings.fingerprint = *root + "|" + file_stamp(path_from_utf8(settings.project_settings_path)) + "|" +
-                           file_stamp(path_from_utf8(settings.local_settings_path));
+    settings.fingerprint = *root + "|" + plugin_file_fingerprint(settings.project_settings_path) + "|" +
+                           plugin_file_fingerprint(settings.local_settings_path);
     return settings;
 }
 

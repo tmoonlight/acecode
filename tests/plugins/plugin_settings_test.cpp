@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <fstream>
 #include <sstream>
 
@@ -51,6 +52,22 @@ std::vector<std::string> plugin_names(const PluginCatalog& catalog) {
 }
 
 } // namespace
+
+TEST(PluginSettings, FingerprintDistinguishesSubsecondChangesAtTheSameSize) {
+    PluginTempDir dir("settings-timestamp");
+    const auto workspace = make_workspace(dir, "ws");
+    dir.write("ws/.acecode/settings.json", "{}");
+    const auto path = dir.root() / "ws/.acecode/settings.json";
+    const auto second = std::chrono::time_point_cast<std::chrono::seconds>(
+        std::filesystem::last_write_time(path));
+
+    std::filesystem::last_write_time(path, second + std::chrono::milliseconds(100));
+    const auto first = read_workspace_plugin_settings(workspace, dir.data_dir()).fingerprint;
+    ASSERT_FALSE(first.empty());
+    EXPECT_EQ(first, read_workspace_plugin_settings(workspace, dir.data_dir()).fingerprint);
+    std::filesystem::last_write_time(path, second + std::chrono::milliseconds(200));
+    EXPECT_NE(first, read_workspace_plugin_settings(workspace, dir.data_dir()).fingerprint);
+}
 
 // 场景:全局启用 alpha;项目文件把它关掉,本机文件又把它打开;项目文件用 Claude 的
 // "beta@market" 写法打开 beta;值不是布尔的键。
