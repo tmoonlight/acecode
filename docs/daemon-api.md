@@ -7155,7 +7155,7 @@ Runtime-generated names use underscore separators. Existing hyphen-named data re
 
 访客接口从凭据解析只读授权对象，只访问其中的会话 ID；凭据缺失、无效、撤销、过期均不返回内容。会话未加载时后台恢复。访客 HTTP 不接受浏览器 Origin，接收方必须由自己的 daemon 代连。
 
-投影后的消息只保留 `user`、`assistant`、`tool` 三种角色，元数据按白名单转发：`display_text`、`tool_name`、`tool_summary`、`tool_success`、`status`、`duration_ms`、`wrap_up`、`background_task`、`inter_agent`；含工具内容的档位另带 `tool_hunks`、`exit_code`、`ask_user_question_result`。接收方靠这些键把记录还原成与本机会话相同的界面（工具成败、改动差异、完成总结、后台任务与代理间通知）。旧版分享方不带 `busy` 和 `tool_success` 之后的那些键，接收方按缺失处理。
+投影后的消息只保留 `user`、`assistant`、`tool` 三种角色，元数据按白名单转发：`display_text`、`tool_name`、`tool_summary`、`tool_success`、`status`、`duration_ms`、`wrap_up`，以及两个通知标记 `background_task`（只带 `id`、`kind`、`event`、`state`、`exit_code`）和 `inter_agent`（只带 `type`、`sender`、`recipient`、`status`）；含工具内容的档位另带 `tool_hunks`、`exit_code`、`ask_user_question_result`，`background_task` 多带 `title`、`command`。输出文件路径和会话 id 不转发。消息的 `id` 只有用户消息唯一，其它消息是角色、正文、时间戳的哈希，可能重复。接收方靠这些键把记录还原成与本机会话相同的界面（工具成败、改动差异、完成总结、后台任务与代理间通知）。旧版分享方不带 `busy` 和 `tool_success` 之后的那些键，接收方按缺失处理。
 
 `WS /ws/share/v1` 同样使用请求头鉴权。只接受 `subscribe`、`unsubscribe`、`ping`、`ask_start {question, name}` 和 `ask_stop`。返回 `hello`、`changed`、已脱敏 `token`、`progress`、`ask_delta {text, reset}`、`ask_done {answer, cancelled, error, remaining, resets_at}`、`error`、`pong`。其它消息不能影响主会话。
 

@@ -76,7 +76,9 @@ export function createSessionWorkbench({ storage, newId = () => globalThis.crypt
       if (sid) return `session:${sid}`;
       const homeKey = JSON.stringify([
         ref?.workspaceHash || ref?.workspace_hash || ref?.hash || '',
-        ref?.composerDraftScope || (ref?.loop ? 'loops' : ref?.expertComponents ? 'experts' : ref?.plugins ? 'plugins' : 'home'),
+        ref?.composerDraftScope || (ref?.loop ? 'loops' : ref?.expertComponents ? 'experts' : ref?.plugins ? 'plugins'
+          // 共享会话页(别人分享给我的会话)有自己的一份预览页签与面板状态,不和新建任务首页混用。
+          : typeof ref?.peer?.id === 'string' && ref.peer.id ? `shared:${ref.peer.id}` : 'home'),
       ]);
       if (!drafts.has(homeKey)) {
         drafts.set(homeKey, `draft:${newId()}`);

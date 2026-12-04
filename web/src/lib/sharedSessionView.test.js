@@ -16,6 +16,7 @@ import {
   prependSharedPage,
   sharedSessionRunning,
   sharedTranscriptItems,
+  withSharedLiveText,
 } from './sharedSessionState.js';
 import {
   SHARED_TASKS_CHANGED_EVENT,
@@ -284,6 +285,43 @@ await test('重拉尾页不丢掉已经翻出来的更早消息', () => {
   assert.deepEqual(mergeSharedTail(EMPTY_SHARED_HISTORY, { messages: [message('m1')], before: '', has_more: false }).messages.length, 1);
 });
 
+// 场景:对方的会话里并行跑了几个子代理,同一秒内落盘了几条正文一样的工具结果。只有用户消息
+// 的 id 是唯一的,其它消息的 id 是「角色 + 正文 + 时间戳」的哈希,这几条 id 完全相同(下面的 dup)。
+// 用户先往前翻出了更早的一页(里面也有一条 dup),然后对方说了新的一句,页面重拉尾页。
+// 期望:尾页接在它真正的位置上,中间的消息一条不少;尾页比已有记录还短、或开头对不上时
+// 以尾页为准,不硬拼。
+// 回归(bug 表现):按「id 出现在尾页里的第一条消息」找接合点,停在了更早那一页的 dup 上,
+// 它后面直到真正接合点的几十条消息整段消失 —— 翻出历史后对方每说一句,中间就少一大截。
+await test('消息 id 有重复时尾页仍接在正确的位置', () => {
+  const dup = () => message('dup', 'tool');
+  const older = [message('o1', 'user'), dup(), message('o2'), message('o3')];
+  const tailBefore = [message('t1', 'user'), dup(), message('t2'), dup(), message('t3')];
+  const loaded = { messages: [...older, ...tailBefore], before: '', hasMore: false, busy: false, busyKnown: true };
+  // 尾页窗口往后挪了两条:从 dup 开始(这个 id 在更早那一页里也有),末尾多出 t4、t5。
+  const nextTail = [dup(), message('t2'), dup(), message('t3'), message('t4', 'user'), message('t5')];
+  const merged = mergeSharedTail(loaded, { messages: nextTail, before: 'tail', has_more: true, busy: true, busy_known: true });
+  assert.deepEqual(merged.messages.map((item) => item.id),
+    ['o1', 'dup', 'o2', 'o3', 't1', 'dup', 't2', 'dup', 't3', 't4', 't5']);
+  assert.equal(merged.before, '');
+  assert.equal(merged.hasMore, false);
+
+  // 已有记录的最后一条后来被对方改写(id 变了):仍按位置接上,以尾页里的为准。
+  const rewritten = mergeSharedTail(loaded, {
+    messages: [message('t2'), dup(), message('t3-rewritten'), message('t4')], before: 'tail', has_more: true,
+  });
+  assert.deepEqual(rewritten.messages.map((item) => item.id),
+    ['o1', 'dup', 'o2', 'o3', 't1', 'dup', 't2', 'dup', 't3-rewritten', 't4']);
+
+  // 中间对不上(对方压缩或改写过记录):整份以尾页为准。
+  const diverged = mergeSharedTail(loaded, { messages: [message('t2'), message('other'), message('t3'), message('t4')], before: 'tail', has_more: true });
+  assert.deepEqual(diverged.messages.map((item) => item.id), ['t2', 'other', 't3', 't4']);
+  assert.equal(diverged.before, 'tail');
+
+  // 没带 id 的消息无从对齐,同样以尾页为准。
+  const anonymous = mergeSharedTail(loaded, { messages: [{ role: 'assistant', content: 'x' }], before: 'tail', has_more: false });
+  assert.equal(anonymous.messages.length, 1);
+});
+
 // 场景:点「显示更早的消息」发出请求;请求在途时记录被尾页整体替换了(游标变了)。
 // 期望:正常情况接在最前面并换上新游标;游标对不上的这一页丢弃,不把两段不相邻的历史拼起来。
 await test('往前翻的一页接在最前面,过期的请求结果丢弃', () => {
@@ -345,12 +383,95 @@ await test('共享会话的记录与本机会话同构', () => {
   // 总结显示的是 recap,不是工具写给模型的回执。
   assert.equal(summary.title.includes('receipt for the model'), false);
 
-  const live = sharedTranscriptItems(history, { liveText: '正在写' });
+  const live = withSharedLiveText(items, '正在写');
   assert.equal(live.length, items.length + 1);
   assert.deepEqual({ role: live.at(-1).role, content: live.at(-1).content, streaming: live.at(-1).streaming },
     { role: 'assistant', content: '正在写', streaming: true });
+  // 没有正在输出的正文时原样返回同一个数组(不触发下游重算)。
+  assert.equal(withSharedLiveText(items, ''), items);
   // 同一份记录重算,行 id 不变(重拉尾页不让整页重挂)。
   assert.deepEqual(sharedTranscriptItems(history).map((item) => item.id), items.map((item) => item.id));
+});
+
+// 场景:用户展开了一段「已处理」看工具细节,然后点「显示更早的消息」,更早的 30 条接在最前面;
+// 之后对方又说了一句,尾部多出一条。
+// 期望:原来那些行的 id 一个都不变(展开状态、React 挂载都跟着 id 走),新来的行各有自己的 id。
+// 回归(潜在 bug):行 id 用加载器按顺序发的号,前插后整体后移 —— 展开的「已处理」
+// 跑到别的行上,整页的行全部重新挂载,工具卡片里展开的差异也收了回去。
+await test('往前翻、对方新增消息都不改变已有行的 id', () => {
+  const turn = (n) => [
+    { id: `u${n}`, role: 'user', content: `问题 ${n}` },
+    { id: `a${n}`, role: 'assistant', content: '', tool_calls: [
+      { id: `call-${n}`, type: 'function', function: { name: 'file_read', arguments: '{"file_path":"a.js"}' } },
+    ] },
+    { id: `t${n}`, role: 'tool', tool_call_id: `call-${n}`, content: 'ok',
+      metadata: { tool_success: true, tool_summary: { verb: 'Read', object: 'a.js' } } },
+    { id: `r${n}`, role: 'assistant', content: `回答 ${n}` },
+  ];
+  const tail = { messages: [...turn(3), ...turn(4)], before: 'c1', hasMore: true, busy: false, busyKnown: true };
+  const before = sharedTranscriptItems(tail);
+  const beforeIds = before.map((item) => item.id);
+  assert.equal(new Set(beforeIds).size, beforeIds.length, '行 id 应互不相同');
+
+  const prepended = prependSharedPage(tail, { messages: [...turn(1), ...turn(2)], before: '', has_more: false }, 'c1');
+  const afterPrepend = sharedTranscriptItems(prepended).map((item) => item.id);
+  assert.deepEqual(afterPrepend.slice(-beforeIds.length), beforeIds);
+  assert.equal(new Set(afterPrepend).size, afterPrepend.length);
+
+  const grown = mergeSharedTail(prepended, { messages: [...turn(4), ...turn(5)], before: 'c9', has_more: true });
+  const afterGrow = sharedTranscriptItems(grown).map((item) => item.id);
+  assert.deepEqual(afterGrow.slice(0, afterPrepend.length), afterPrepend);
+  assert.equal(new Set(afterGrow).size, afterGrow.length);
+
+  // 「已处理」折叠的 key 由它覆盖的行 id 拼出,所以同样不随前插变化。
+  const foldIds = (history) => projectCollapsedTranscriptItems(sharedTranscriptItems(history), { messageAutoCollapse: true })
+    .filter((item) => item.kind === 'activity_summary').map((item) => item.id);
+  const tailFolds = foldIds(tail);
+  assert.ok(tailFolds.length > 0);
+  assert.deepEqual(foldIds(prepended).slice(-tailFolds.length), tailFolds);
+});
+
+// 场景:分享方还是旧版本,不转发 background_task / inter_agent 标记。对方的会话派了子代理、
+// 跑了后台命令,记录里有一批落盘为 user 角色的通知。
+// 期望:标记缺失时从 daemon 生成的固定正文外壳里认出来,照样显示成系统提示行(标题带得出
+// 命令 / 任务名与结果);用户自己打的普通消息不受影响;新版分享方带了标记时以标记为准。
+// 回归(bug 表现):用旧版分享方实测一个约 190 条消息的会话,页面上 8 条真正的用户消息之外
+// 多出 22 个「用户」气泡,内容是 <background-task …> 原文。
+await test('旧版分享方的通知靠正文外壳认出来', () => {
+  const completion = '<background-task id="bg7" kind="command" status="failed" exit-code="1">\n'
+    + 'Command: npm test\nIt finished after 12s with exit code 1.\nLast output:\nFAIL\n</background-task>';
+  const agentDone = '<background-task id="sub3" kind="agent" status="completed">\n'
+    + 'Subagent session: 20261109_1\nTask: 写一句短句\nFinal reply:\n好了\n</background-task>';
+  const output = '<background-task id="bg7" kind="command" status="running" event="output">\n'
+    + 'New output from the background command `npm test`:\nline\n</background-task>';
+  const envelope = '<inter_agent_message>\nMessage Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n结果在这里\n</inter_agent_message>';
+
+  const recovered = (content) => sanitizeSharedMessage({ id: 'x', role: 'user', content });
+  assert.deepEqual(recovered(completion).metadata.background_task,
+    { id: 'bg7', kind: 'shell', event: 'finished', state: 'failed', title: 'npm test' });
+  assert.deepEqual(recovered(agentDone).metadata.background_task,
+    { id: 'sub3', kind: 'agent', event: 'finished', state: 'completed', title: '写一句短句' });
+  assert.equal(recovered(output).metadata.background_task.event, 'output');
+  assert.deepEqual(recovered(envelope).metadata.inter_agent,
+    { type: 'FINAL_ANSWER', recipient: '/root', sender: '/root/worker' });
+
+  // 过完加载器:四条都是系统提示行,没有一条用户气泡。
+  const items = sharedTranscriptItems(mergeSharedTail(EMPTY_SHARED_HISTORY, sanitizeSharedHistoryPage({
+    messages: [completion, agentDone, output, envelope].map((content, index) => ({ id: `n${index}`, role: 'user', content })),
+  })));
+  assert.deepEqual(items.map((item) => item.role), ['system', 'system', 'system', 'system']);
+  assert.equal(items[0].metadata.system_notice.code, 'background_command_failed');
+  assert.equal(items[1].metadata.system_notice.code, 'background_agent_finished');
+  assert.equal(items[3].metadata.system_notice.code, 'inter_agent_final');
+
+  // 普通用户消息、只是提到这个标签的消息、助手消息都不认。
+  assert.equal(recovered('帮我看看 <background-task> 是什么').metadata, undefined);
+  assert.equal(recovered('<background-task id="x">没有闭合').metadata, undefined);
+  assert.equal(sanitizeSharedMessage({ role: 'assistant', content: completion }).metadata, undefined);
+  // 新版分享方带了标记:以标记为准,不看正文。
+  const marked = sanitizeSharedMessage({ role: 'user', content: completion,
+    metadata: { background_task: { id: 'real', kind: 'shell', state: 'stopped', title: 'npm run build' } } });
+  assert.deepEqual(marked.metadata.background_task, { id: 'real', kind: 'shell', state: 'stopped', title: 'npm run build' });
 });
 
 // 场景:判断对方是否正在运行,决定显不显示「正在处理」、没结束的工具行转不转圈。

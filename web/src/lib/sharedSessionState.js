@@ -20,14 +20,34 @@ function messageIdentity(message) {
     || '';
 }
 
+// 尾页接在已有记录的哪个位置:找一个下标,使已有记录从那里到末尾正好是尾页的开头一段。
+// 不能只看「哪条消息的 id 出现在尾页里」:只有用户消息的 id 是唯一的,其它消息的 id 是
+// 角色 + 正文 + 时间戳的哈希,同一秒内两条正文相同的工具结果 id 就一样。按 id 集合找,
+// 会停在更早的一条同 id 消息上,它和真正的接合点之间那一段就丢了。
+// 已有记录的最后一条允许对不上(对方那边这条消息后来被改写过),以尾页里的为准。
+function tailJoinIndex(messages, tail) {
+  const firstId = tail.length ? messageIdentity(tail[0]) : '';
+  if (!firstId) return -1;
+  for (let start = 0; start < messages.length; start += 1) {
+    if (messageIdentity(messages[start]) !== firstId) continue;
+    const span = messages.length - start;
+    if (span > tail.length) continue;
+    let aligned = true;
+    for (let offset = 1; offset < span - 1 && aligned; offset += 1) {
+      aligned = messageIdentity(messages[start + offset]) === messageIdentity(tail[offset]);
+    }
+    if (aligned) return start;
+  }
+  return -1;
+}
+
 // 重拉到的尾页并进已有记录:已经往前翻出来的更早消息留着,尾页覆盖它涵盖的那一段。
 // 对不上(隔了太多新消息、或对方压缩过记录)就以尾页为准。
 export function mergeSharedTail(previous, page) {
   const current = previous || EMPTY_SHARED_HISTORY;
   const tail = Array.isArray(page?.messages) ? page.messages : [];
   const running = { busy: page?.busy === true, busyKnown: page?.busy_known === true };
-  const tailIds = new Set(tail.map(messageIdentity).filter(Boolean));
-  const overlap = current.messages.findIndex((message) => tailIds.has(messageIdentity(message)));
+  const overlap = tailJoinIndex(current.messages, tail);
   if (overlap > 0) {
     return {
       messages: [...current.messages.slice(0, overlap), ...tail],
@@ -54,9 +74,23 @@ export function prependSharedPage(previous, page, cursor) {
   };
 }
 
-// 消息列表 → 普通会话的 transcript 行。liveText 是对方正在输出、还没落进记录的正文,
-// 接成末尾一条流式助手消息。
-export function sharedTranscriptItems(history, { liveText = '' } = {}) {
+// 行 id 按消息身份取,不用加载器按顺序发的号。这份记录会从两头长:对方说了新的(尾部
+// 追加),用户往前翻(头部前插)。顺序号在前插后整体后移,已展开的「已处理」会跑到别的
+// 行上,所有行也跟着重新挂载。消息没带 id 时退回顺序号(只影响那一条)。
+function withStableItemIds(items) {
+  const seen = new Map();
+  return items.map((item) => {
+    const messageId = typeof item.messageId === 'string' ? item.messageId : '';
+    if (!messageId) return { ...item, id: `shared:seq:${item.id}` };
+    const base = `shared:${item.kind}:${messageId}`;
+    const count = seen.get(base) || 0;
+    seen.set(base, count + 1);
+    return { ...item, id: count ? `${base}#${count}` : base };
+  });
+}
+
+// 消息列表 → 普通会话的 transcript 行。
+export function sharedTranscriptItems(history) {
   const current = history || EMPTY_SHARED_HISTORY;
   const { state } = loadTranscriptHistory(createTranscriptState(), {
     messages: current.messages,
@@ -64,14 +98,19 @@ export function sharedTranscriptItems(history, { liveText = '' } = {}) {
     has_more: current.hasMore,
     busy: current.busy,
   });
-  if (!liveText) return state.items;
-  return [...state.items, {
+  return withStableItemIds(state.items);
+}
+
+// 对方正在输出、还没落进记录的正文,接成末尾一条流式助手消息。历史行与它分开算:
+// 每来一段正文只多拼一行,不把整份记录重新过一遍加载器。
+export function withSharedLiveText(items, liveText = '') {
+  if (!liveText) return items;
+  return [...items, {
     kind: 'msg',
     id: 'shared-live-text',
     role: 'assistant',
     content: liveText,
     streaming: true,
-    ts: Date.now(),
   }];
 }
 

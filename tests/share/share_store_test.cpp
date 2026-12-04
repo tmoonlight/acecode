@@ -148,10 +148,22 @@ TEST(ShareProjection, ForwardsWhatTheReceiverNeedsToRenderLikeALocalSession) {
     EXPECT_FALSE(minimal.at("metadata").contains("tool_hunks"));
     EXPECT_FALSE(minimal.at("metadata").contains("ask_user_question_result"));
 
-    for (const auto* marker : {"background_task", "inter_agent"}) {
-        const auto notice = project_message({{"role", "user"}, {"content", "<notice>"},
-            {"metadata", {{marker, {{"kind", "shell"}, {"state", "finished"}}}}}}, false);
-        EXPECT_EQ(notice.at("metadata").at(marker).at("state"), "finished") << marker;
+    // 通知标记只带画出这一行要用的字段：输出文件路径、会话 id 不出本机；
+    // 命令文本属于工具内容，只在含工具的档位带。
+    const nlohmann::json notice{{"role", "user"}, {"content", "<notice>"},
+        {"metadata", {
+            {"background_task", {{"id", "bg1"}, {"kind", "shell"}, {"state", "finished"}, {"title", "npm test"},
+                {"command", "npm test"}, {"output_file", "C:/private/out.log"}}},
+            {"inter_agent", {{"type", "MESSAGE"}, {"sender", "/root"}, {"recipient", "/root/a"},
+                {"sender_session_id", "private-session"}}}}}};
+    for (const bool tools : {false, true}) {
+        const auto projected = project_message(notice, tools);
+        const auto& task = projected.at("metadata").at("background_task");
+        EXPECT_EQ(task.at("state"), "finished");
+        EXPECT_EQ(task.contains("command"), tools);
+        EXPECT_EQ(task.contains("title"), tools);
+        EXPECT_EQ(projected.at("metadata").at("inter_agent").at("sender"), "/root");
+        EXPECT_EQ(projected.dump().find("private"), std::string::npos);
     }
 }
 } // namespace acecode::share

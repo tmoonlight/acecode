@@ -12,16 +12,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CHAT_TAIL_FOLLOW_STATE,
   chatScrollMetrics,
+  isChatNearTail,
   nextChatTailFollowState,
   observeChatTailContent,
   shouldAutoFollowChatTail,
 } from '../lib/chatScrollFollow.js';
-import { sharedSessionRunning, sharedTranscriptItems } from '../lib/sharedSessionState.js';
+import { sharedSessionRunning, sharedTranscriptItems, withSharedLiveText } from '../lib/sharedSessionState.js';
 import { READ_ONLY_TRANSCRIPT_CAPABILITIES } from '../lib/transcriptItemPresentation.js';
 import { projectCollapsedTranscriptItems } from '../lib/transcriptProjection.js';
 import { SHARED_SESSION_NOTICE, useSharedSessionTranscript } from '../lib/useSharedSessionTranscript.js';
 import { useStableCallback } from '../lib/useStableCallback.js';
 import { ExternalContentContext } from './ExternalContentContext.jsx';
+import { VsIcon } from './Icon.jsx';
 import { GuestDiscussion, GuestQuestionComposer } from './SharedSessionQuestions.jsx';
 import { TranscriptItems } from './TranscriptItems.jsx';
 
@@ -49,7 +51,9 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
     discussion, activeQuestion, answer, asking, restoredQuestion,
   } = session;
   const running = sharedSessionRunning(history, { liveText, recentActivity });
-  const rawItems = useMemo(() => sharedTranscriptItems(history, { liveText }), [history, liveText]);
+  // 历史行只随记录变化重算;正在输出的正文另拼一行,每来一段不重过整份记录。
+  const historyItems = useMemo(() => sharedTranscriptItems(history), [history]);
+  const rawItems = useMemo(() => withSharedLiveText(historyItems, liveText), [historyItems, liveText]);
   const items = useMemo(
     () => projectCollapsedTranscriptItems(rawItems, {
       messageAutoCollapse,
@@ -67,6 +71,7 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
   const tailFollowStateRef = useRef(CHAT_TAIL_FOLLOW_STATE.FOLLOWING);
   const scrollActivityRef = useRef({ prev: null, pointerActive: false });
   const prependAnchorRef = useRef(null);
+  const [awayFromTail, setAwayFromTail] = useState(false);
 
   const followTail = useStableCallback(() => {
     if (!shouldAutoFollowChatTail(tailFollowStateRef.current)) return;
@@ -75,6 +80,18 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
   });
   const pauseTailFollow = useStableCallback(() => {
     tailFollowStateRef.current = nextChatTailFollowState(tailFollowStateRef.current, { type: 'review_pause' });
+  });
+  // 展开过折叠或往上翻之后不再自动跟随;对方有新进展时靠这个按钮回到底部。
+  const jumpToTail = useStableCallback(() => {
+    tailFollowStateRef.current = nextChatTailFollowState(tailFollowStateRef.current, { type: 'session_reset' });
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    setAwayFromTail(false);
+  });
+  const syncAwayFromTail = useStableCallback(() => {
+    const el = scrollRef.current;
+    const away = !!el && !isChatNearTail(chatScrollMetrics(el));
+    setAwayFromTail((current) => (current === away ? current : away));
   });
   const toggleKey = (setter) => (key) => {
     pauseTailFollow();
@@ -93,6 +110,7 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
     scrollActivityRef.current = { prev: null, pointerActive: false };
     setExpandedActivityKeys(new Set());
     setCollapsedMediaKeys(new Set());
+    setAwayFromTail(false);
   }, [peer.id]);
 
   // 往前翻出更早的消息后,保持原来看着的那一行不动;其余更新按「在底部就跟随」处理。
@@ -105,9 +123,13 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
       return;
     }
     followTail();
-  }, [followTail, items, discussion, activeQuestion, answer, pagingState]);
+    syncAwayFromTail();
+  }, [followTail, syncAwayFromTail, items, discussion, activeQuestion, answer, pagingState]);
 
-  useEffect(() => observeChatTailContent(contentRef.current, followTail), [followTail, peer.id]);
+  useEffect(() => observeChatTailContent(contentRef.current, () => {
+    followTail();
+    syncAwayFromTail();
+  }), [followTail, syncAwayFromTail, peer.id]);
 
   useEffect(() => {
     const clearPointerActive = () => { scrollActivityRef.current.pointerActive = false; };
@@ -150,6 +172,7 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
                 userGesture: scrollActivityRef.current.pointerActive,
               });
               scrollActivityRef.current.prev = metrics;
+              syncAwayFromTail();
             }}
             onWheel={(event) => { if (event.deltaY < 0) pauseTailFollow(); }}
             onPointerDown={() => { scrollActivityRef.current.pointerActive = true; }}
@@ -199,6 +222,22 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
               <GuestDiscussion discussion={discussion} activeQuestion={activeQuestion} answer={answer} asking={asking} />
             </div>
           </div>
+          {awayFromTail && (
+            <button
+              type="button"
+              onClick={jumpToTail}
+              className="ace-chat-tail-button absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-fg ace-shadow-lg hover:bg-surface-hi focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              title={running ? '运行中' : '滚动到底部'}
+              aria-label="滚动到底部"
+            >
+              {running ? (
+                <>
+                  <span className="ace-chat-tail-progress" aria-hidden="true"><span /><span /><span /></span>
+                  <VsIcon name="ArrowDown" size={18} className="ace-chat-tail-hover-arrow" />
+                </>
+              ) : <VsIcon name="ArrowDown" size={18} />}
+            </button>
+          )}
         </div>
         {alert && (
           <div role="alert" className="flex shrink-0 items-center gap-3 px-4 pt-2 text-[12px] text-danger">

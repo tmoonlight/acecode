@@ -100,6 +100,41 @@ function sanitizeContentParts(value, attachmentUrl) {
   return parts;
 }
 
+// 旧版分享方不转发 background_task / inter_agent 标记,这两类通知会被当成用户说的话
+// (一个子代理多的会话里能冒出几十个假的用户气泡)。它们的正文外壳是 daemon 生成的固定
+// 格式,标记缺失时从外壳里认出来。只用来决定「画成通知行」,认错的代价是一条用户消息
+// 显示成可展开的提示行,正文仍然完整可见。
+const BACKGROUND_TASK_SHELL = /^<background-task\b([^>]*)>[\s\S]*<\/background-task>\s*$/;
+const INTER_AGENT_SHELL = /^<inter_agent_message>\nMessage Type: (NEW_TASK|MESSAGE|FINAL_ANSWER)\nTask name: ([^\n]*)\nSender: ([^\n]*)\nPayload:\n[\s\S]*<\/inter_agent_message>\s*$/;
+
+function shellAttribute(attributes, name) {
+  const match = new RegExp(`\\b${name}="([^"]*)"`).exec(attributes);
+  return match ? match[1] : '';
+}
+
+function recoverNoticeMarkers(content, metadata) {
+  if (metadata?.background_task || metadata?.inter_agent) return metadata;
+  const task = BACKGROUND_TASK_SHELL.exec(content);
+  if (task) {
+    const title = /^(?:Command|Task): ([^\n]*)$/m.exec(content);
+    return {
+      ...metadata,
+      background_task: {
+        id: shellAttribute(task[1], 'id'),
+        kind: shellAttribute(task[1], 'kind') === 'agent' ? 'agent' : 'shell',
+        event: shellAttribute(task[1], 'event') || 'finished',
+        state: shellAttribute(task[1], 'status'),
+        title: title ? title[1] : '',
+      },
+    };
+  }
+  const envelope = INTER_AGENT_SHELL.exec(content);
+  if (envelope) {
+    return { ...metadata, inter_agent: { type: envelope[1], recipient: envelope[2], sender: envelope[3] } };
+  }
+  return metadata;
+}
+
 export function sanitizeSharedMessage(message, { attachmentUrl } = {}) {
   const source = plainObject(message);
   if (!source || !MESSAGE_ROLES.has(source.role)) return null;
@@ -111,7 +146,8 @@ export function sanitizeSharedMessage(message, { attachmentUrl } = {}) {
   if (typeof source.reasoning_content === 'string') out.reasoning_content = source.reasoning_content;
   const toolCalls = sanitizeToolCalls(source.tool_calls);
   if (toolCalls) out.tool_calls = toolCalls;
-  const metadata = sanitizeMetadata(source.metadata);
+  const sanitized = sanitizeMetadata(source.metadata);
+  const metadata = source.role === 'user' ? recoverNoticeMarkers(out.content, sanitized) : sanitized;
   if (metadata) out.metadata = metadata;
   const contentParts = sanitizeContentParts(source.content_parts, attachmentUrl);
   if (contentParts) out.content_parts = contentParts;

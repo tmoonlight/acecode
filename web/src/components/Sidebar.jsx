@@ -305,6 +305,7 @@ function sidebarNavigationIdentity(ref = {}) {
   if (ref?.loop) return `loop\u0000${workspaceHash}`;
   if (ref?.expertComponents) return `experts\u0000${workspaceHash}`;
   if (ref?.plugins) return `plugins\u0000${workspaceHash}`;
+  if (sharedTaskIdOfRef(ref)) return `shared-task:${sharedTaskIdOfRef(ref)}`;
   return [
     'home',
     isNoWorkspaceSession(ref) ? 'no-workspace' : 'workspace',
