@@ -123,4 +123,47 @@ TEST(ShareProjection, InternalContextsAndNonImagePayloadsStayPrivate) {
         EXPECT_EQ(projected.dump().find("private"), std::string::npos);
     }
 }
+
+TEST(ShareProjection, ForwardsWhatTheReceiverNeedsToRenderLikeALocalSession) {
+    // 场景：接收方用普通会话的界面显示共享会话，靠工具行的成败、改动差异、完成总结
+    // 以及「这条 user 消息其实是后台任务 / 代理间通知」的标记来还原界面。
+    // 期望：这些键随投影转发并脱敏；改动差异和提问结果属于工具内容，只在含工具的档位转发；
+    // 权限、沙盒这类内部元数据仍然不转发。
+    // 回归：旧白名单写的是不存在的键名 hunks，真实键 tool_hunks / tool_success /
+    // wrap_up / background_task 全被丢掉，接收方把后台任务通知显示成用户发言，
+    // 失败的工具显示成成功，也看不到改动差异。
+    const nlohmann::json tool{{"role", "tool"}, {"content", "done"},
+        {"metadata", {{"tool_success", false}, {"tool_hunks", nlohmann::json::array({{{"file", "a.cpp"}, {"new_text", "token=secret-value"}}})},
+            {"wrap_up", {{"recap", "finished"}}}, {"ask_user_question_result", {{"cancelled", true}}},
+            {"sandbox", "private"}, {"subagent_session_id", "private"}}}};
+    const auto full = project_message(tool, true);
+    EXPECT_EQ(full.at("metadata").at("tool_success"), false);
+    EXPECT_EQ(full.at("metadata").at("wrap_up").at("recap"), "finished");
+    EXPECT_EQ(full.at("metadata").at("tool_hunks").at(0).at("file"), "a.cpp");
+    EXPECT_TRUE(full.at("metadata").contains("ask_user_question_result"));
+    EXPECT_EQ(full.dump().find("secret-value"), std::string::npos);
+    EXPECT_EQ(full.dump().find("private"), std::string::npos);
+    const auto minimal = project_message(tool, false);
+    EXPECT_EQ(minimal.at("metadata").at("tool_success"), false);
+    EXPECT_FALSE(minimal.at("metadata").contains("tool_hunks"));
+    EXPECT_FALSE(minimal.at("metadata").contains("ask_user_question_result"));
+
+    // 通知标记只带画出这一行要用的字段：输出文件路径、会话 id 不出本机；
+    // 命令文本属于工具内容，只在含工具的档位带。
+    const nlohmann::json notice{{"role", "user"}, {"content", "<notice>"},
+        {"metadata", {
+            {"background_task", {{"id", "bg1"}, {"kind", "shell"}, {"state", "finished"}, {"title", "npm test"},
+                {"command", "npm test"}, {"output_file", "C:/private/out.log"}}},
+            {"inter_agent", {{"type", "MESSAGE"}, {"sender", "/root"}, {"recipient", "/root/a"},
+                {"sender_session_id", "private-session"}}}}}};
+    for (const bool tools : {false, true}) {
+        const auto projected = project_message(notice, tools);
+        const auto& task = projected.at("metadata").at("background_task");
+        EXPECT_EQ(task.at("state"), "finished");
+        EXPECT_EQ(task.contains("command"), tools);
+        EXPECT_EQ(task.contains("title"), tools);
+        EXPECT_EQ(projected.at("metadata").at("inter_agent").at("sender"), "/root");
+        EXPECT_EQ(projected.dump().find("private"), std::string::npos);
+    }
+}
 } // namespace acecode::share

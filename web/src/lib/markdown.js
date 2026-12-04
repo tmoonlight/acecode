@@ -303,11 +303,23 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return info.kind === 'session' ? html + SESSION_LINK_ICON : html;
 };
 
-export function renderMarkdown(src) {
+// 对端发来的内容(共享会话):Markdown 图片降成文字,不替对方的地址发请求。
+function dropExternalImages(tokens) {
+  for (const token of tokens) {
+    if (token.type === 'image') {
+      token.type = 'text'; token.tag = ''; token.children = null;
+    } else if (token.children) dropExternalImages(token.children);
+  }
+  return tokens;
+}
+
+export function renderMarkdown(src, { external = false } = {}) {
   if (!src) return '';
   try {
     const text = String(src);
-    return md.render(text, markdownEnv(text));
+    const env = markdownEnv(text);
+    if (!external) return md.render(text, env);
+    return md.renderer.render(dropExternalImages(md.parse(text, env)), md.options, env);
   } catch {
     // 任何 markdown-it 内部异常 → 退化到 escape-only,绝不返回未转义 HTML
     return `<p>${escapeHtml(String(src))}</p>`;
@@ -343,16 +355,7 @@ export function renderMarkdownBlocks(src, { streaming = false, external = false 
   try {
     const env = markdownEnv(text, { streaming });
     const tokens = md.parse(text, env);
-    if (external) {
-      const removeRemoteImages = (items) => {
-        for (const token of items) {
-          if (token.type === 'image') {
-            token.type = 'text'; token.tag = ''; token.children = null;
-          } else if (token.children) removeRemoteImages(token.children);
-        }
-      };
-      removeRemoteImages(tokens);
-    }
+    if (external) dropExternalImages(tokens);
     const groups = [];
     let group = [];
     let depth = 0;

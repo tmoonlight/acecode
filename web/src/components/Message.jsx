@@ -17,6 +17,7 @@ import { assistantChromeState } from '../lib/assistantAvatarDisplay.js';
 import { CopyableCodeFrame } from './CopyableCodeFrame.jsx';
 import { CodeThemeToggleButton } from './CodeThemeToggleButton.jsx';
 import { InlineVisualBlock } from './InlineVisualBlock.jsx';
+import { useExternalContent } from './ExternalContentContext.jsx';
 import { ActivityLine } from './ActivityLine.jsx';
 import { VsIcon, CommandGlyph, FileTypeIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
@@ -450,7 +451,7 @@ function StreamingCodeBlock({ lang, text }) {
 
 function AssistantBubble({
   content,
-  externalContent = false,
+  externalContent: externalContentProp = false,
   contentParts,
   ts,
   streaming,
@@ -471,6 +472,7 @@ function AssistantBubble({
   // (WebView2)上流式出字时消息区上下跳动的主要来源。
   // 流式期间限频重渲染,未闭合的尾部代码块只更新一个文本节点(见 renderMarkdownBlocks)。
   const renderedContent = useStreamingRenderThrottle(content || '', !!streaming);
+  const externalContent = useExternalContent(externalContentProp);
   const blocks = useMemo(
     () => renderMarkdownBlocks(renderedContent, { streaming: !!streaming, external: externalContent }),
     [renderedContent, streaming, externalContent],

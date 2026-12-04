@@ -78,6 +78,8 @@ run('shared renderer is the only chat surface that dispatches projected item kin
     .sort();
   assert.deepEqual(fullTranscriptConsumers, [
     'components/ChatView.jsx',
+    // 共享会话页(别人分享给我的会话):同一套投影与渲染,能力只读、内容按对端处理。
+    'components/RemoteSessionView.jsx',
     'components/SubagentPanel.jsx',
   ]);
   for (const relativePath of fullTranscriptConsumers) {

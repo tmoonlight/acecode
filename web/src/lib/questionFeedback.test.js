@@ -76,6 +76,7 @@ const { ToolBlock } = vm.runInNewContext(`${toolTransformed.code}; ({ ToolBlock 
   ToolDetailMetadata: () => null,
   useTranslation: () => ({ t: (text) => text }),
   renderMarkdown: () => '',
+  useExternalContent: () => false,
   VsIcon: () => null,
   ToolSummaryIcon: () => null,
   ActivityLine: ({ label }) => React.createElement('span', { 'data-tool-activity': true }, label),

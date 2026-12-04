@@ -7149,11 +7149,13 @@ Runtime-generated names use underscore separators. Existing hyphen-named data re
 | 方法与路径 | 行为 |
 | --- | --- |
 | `POST /api/share/v1/hello` | 版本、主人、会话标题、对端身份、内容档位、提问权限、剩余额度及 `resets_at` |
-| `GET /api/share/v1/messages?limit=100&before=cursor` | 投影后的 `messages`、`before`、`has_older`；使用既有历史游标格式，每页最多 200 条 |
+| `GET /api/share/v1/messages?limit=100&before=cursor` | 投影后的 `messages`、`before`、`has_older`、`busy`（会话是否正在运行）；使用既有历史游标格式，每页最多 200 条 |
 | `GET /api/share/v1/turns?cursor=...` | 既有 ThreadService 的有界回合摘要，标记外部不可信来源 |
 | `GET /api/share/v1/attachments/:id/blob` | 仅返回被分享会话中允许显示的图片；不提供文件浏览能力 |
 
 访客接口从凭据解析只读授权对象，只访问其中的会话 ID；凭据缺失、无效、撤销、过期均不返回内容。会话未加载时后台恢复。访客 HTTP 不接受浏览器 Origin，接收方必须由自己的 daemon 代连。
+
+投影后的消息只保留 `user`、`assistant`、`tool` 三种角色，元数据按白名单转发：`display_text`、`tool_name`、`tool_summary`、`tool_success`、`status`、`duration_ms`、`wrap_up`，以及两个通知标记 `background_task`（只带 `id`、`kind`、`event`、`state`、`exit_code`）和 `inter_agent`（只带 `type`、`sender`、`recipient`、`status`）；含工具内容的档位另带 `tool_hunks`、`exit_code`、`ask_user_question_result`，`background_task` 多带 `title`、`command`。输出文件路径和会话 id 不转发。消息的 `id` 只有用户消息唯一，其它消息是角色、正文、时间戳的哈希，可能重复。接收方靠这些键把记录还原成与本机会话相同的界面（工具成败、改动差异、完成总结、后台任务与代理间通知）。旧版分享方不带 `busy` 和 `tool_success` 之后的那些键，接收方按缺失处理。
 
 `WS /ws/share/v1` 同样使用请求头鉴权。只接受 `subscribe`、`unsubscribe`、`ping`、`ask_start {question, name}` 和 `ask_stop`。返回 `hello`、`changed`、已脱敏 `token`、`progress`、`ask_delta {text, reset}`、`ask_done {answer, cancelled, error, remaining, resets_at}`、`error`、`pong`。其它消息不能影响主会话。
 
@@ -7170,5 +7172,7 @@ Runtime-generated names use underscore separators. Existing hyphen-named data re
 | `GET /api/peers/:id/attachments/:attachment_id/blob` | 本机 daemon 代读图片，校验 MIME 类型并禁止内容嗅探 |
 
 `WS /ws/peers/:id` 使用本机 daemon 的常规鉴权，转发以上访客协议，不接受主会话输入、审批或中止消息。网页不加载对端页面或脚本，完整分享凭据保留在 daemon 存储。已保存对端跨工作区共用；同一身份、同一会话的新邀请更新已有记录。
+
+对端的 `status`：`connected`、`disconnected`（邀请仍有效，对方暂时连不上）、`invalid`（对方撤销或凭据不再被接受）、`expired`。`invalid` 之后的连接失败不会把状态改回 `disconnected`，只有新邀请连接成功才恢复。本机接口原样转发对端的响应体，网页在渲染前按同一份白名单重建每条消息，图片地址只由附件 id 拼出本机转发地址。
 
 跨机器图片经过本机接口，远程 `visual` 代码块只显示源码。私有/链路本地/唯一本地地址及单段主机名优先直连，不受系统或手动代理影响。

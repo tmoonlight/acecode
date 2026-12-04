@@ -59,7 +59,26 @@ test('只读会话只禁用侧边聊天', () => {
 test('定时任务页与专家组件页即使带着会话 id 也按无会话处理', () => {
   const states = sessionTitleActionStates({ sessionId: 's1', auxiliaryPage: true, ...HOST });
   assert.equal(states.session, false);
+  assert.equal(states.title, false);
   for (const key of BUTTONS) assert.equal(states[key].enabled, false, `${key} 应禁用`);
+});
+
+// 场景:打开侧栏「共享任务」里别人分享给我的会话。它不是本机会话,走辅助页,但用户要
+// 知道正在看的是哪个会话。
+// 期望:顶栏显示标题;分享、摘要、轨迹、侧边聊天、浏览器、会话菜单这些对本机会话才有
+// 意义的按钮全部禁用但留在原位;session 仍为假(LSP 指示灯等只属于本机会话的东西不出现)。
+test('共享会话页显示标题,会话按钮全部禁用', () => {
+  const states = sessionTitleActionStates({ sessionId: '', auxiliaryPage: true, auxiliaryTitle: '对方的会话', ...HOST });
+  assert.equal(states.title, true);
+  assert.equal(states.session, false);
+  assert.equal(states.share.enabled, false);
+  for (const key of BUTTONS) {
+    assert.equal(states[key].visible, true, `${key} 应显示`);
+    assert.equal(states[key].enabled, false, `${key} 应禁用`);
+  }
+  // 普通会话页与首页不受影响。
+  assert.equal(sessionTitleActionStates({ sessionId: 's1', ...HOST }).title, true);
+  assert.equal(sessionTitleActionStates({ sessionId: '', auxiliaryTitle: '对方的会话', ...HOST }).title, false);
 });
 
 // 场景:普通浏览器访问 Web UI(没有 Desktop 原生浏览器)、Windows 宿主(没有 iOS 模拟器)、
@@ -102,5 +121,6 @@ test('顶栏按钮组只有一份,首页与会话页渲染同一个元素', () =
     assert.match(actions, new RegExp(`label="${label}"`));
   }
   assert.doesNotMatch(chatView, /name="trajectory"|name="ellipsisVertical"/);
-  assert.match(chatView, /showLabel=\{titleActionStates\.session\}/);
+  // 标题跟 title 标志走(共享会话页是辅助页但要有标题),不再借 session。
+  assert.match(chatView, /showLabel=\{titleActionStates\.title\}/);
 });

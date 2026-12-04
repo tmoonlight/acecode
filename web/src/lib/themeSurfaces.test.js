@@ -237,6 +237,7 @@ await run('actual messages restrict custom wallpaper to user text and preserve a
   const Message = messageComponent({
     useTranslation: () => ({ t: tr }), useSlashCommands: () => ({ commands: [] }),
     resolveLeadingSlashCommand: () => null, renderMarkdownBlocks, useStreamingRenderThrottle, assistantChromeState,
+    useExternalContent: (explicit = false) => explicit === true,
     presentSystemNotice, clsx, VsIcon: () => null, userMessageTextPreview,
     ...pageAnnotationMessage, PageAnnotationMessageCard: () => null,
     ActivityLine: activityLineComponent({ clsx, VsIcon: () => null }),

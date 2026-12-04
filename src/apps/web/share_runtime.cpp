@@ -139,6 +139,8 @@ json WebServer::Impl::shared_messages(const share::ShareRecord& record, const Se
         auto projected = share::project_message(chat_message_to_json(item.message), record.include_tools);
         if (!projected.is_null()) messages.push_back(std::move(projected));
     }
-    return {{"messages", messages}, {"before", page.before}, {"has_older", page.has_more}};
+    // busy lets the receiving side show a running turn the way a local session does.
+    return {{"messages", messages}, {"before", page.before}, {"has_older", page.has_more},
+            {"busy", entry->loop && entry->loop->is_busy()}};
 }
 } // namespace acecode::web

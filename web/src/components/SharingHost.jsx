@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { SHARE_SESSION_EVENT, INVITE_LINK_EVENT } from '../lib/sharingEvents.js';
 import { decodeInviteLink, inviteErrorMessage } from '../lib/inviteLink.js';
+import { notifySharedTasksChanged, openSharedTask } from '../lib/sharedTasks.js';
 import { Modal } from './Modal.jsx';
 import { ShareDialogHeader, ShareSessionDialog } from './ShareSessionDialog.jsx';
-import { RemoteSessionView } from './RemoteSessionView.jsx';
 
 export function SharingHost() {
   const [target, setTarget] = useState(null);
   const [invite, setInvite] = useState(null);
-  const [peer, setPeer] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pendingInvites = useRef([]);
@@ -32,9 +31,10 @@ export function SharingHost() {
   const parsed = invite ? decodeInviteLink(invite.link) : null;
   const advance = () => { activeInvite.current = pendingInvites.current.shift() || null; setInvite(activeInvite.current); setError(''); };
   const cancel = () => { if (busy) return; const callback = invite?.onCancel; advance(); callback?.(); };
+  // 连接上的会话进侧栏「共享任务」,并在主区域按普通会话的样子打开。
+  const openPeer = (value) => { notifySharedTasksChanged(); openSharedTask(value); };
   return <>
-    {target && <ShareSessionDialog api={target.api || api} sessionId={target.sessionId} title={target.title} onClose={() => setTarget(null)} onOpenPeer={(value) => { setPeer(value); setTarget(null); }} />}
-    {peer && <RemoteSessionView api={api} peer={peer} onClose={() => setPeer(null)} />}
+    {target && <ShareSessionDialog api={target.api || api} sessionId={target.sessionId} title={target.title} onClose={() => setTarget(null)} onOpenPeer={(value) => { setTarget(null); openPeer(value); }} />}
     {invite && <Modal key={invite.link} onClose={cancel} dismissOnBackdrop={false} dismissOnEscape={!busy} width={440} labelledBy="invite-connect-title">
       <div className="p-5">
         <ShareDialogHeader title="连接会话" onClose={cancel} id="invite-connect-title" />
@@ -43,7 +43,7 @@ export function SharingHost() {
         <div className="flex justify-end gap-2">
           <button type="button" className="px-3 py-1.5 text-[13px] rounded-md hover:bg-surface-hi disabled:opacity-50" disabled={busy} onClick={cancel}>取消</button>
           <button type="button" data-ace-dialog-primary disabled={busy || !parsed.value} className="px-3 py-1.5 text-[13px] rounded-md bg-accent text-white disabled:opacity-50"
-            onClick={async () => { setBusy(true); setError(''); try { setPeer(await api.connectPeer(invite.link)); advance(); } catch (e) { setError(inviteErrorMessage(e.code)); } finally { setBusy(false); } }}>{busy ? '正在连接' : '连接'}</button>
+            onClick={async () => { setBusy(true); setError(''); try { openPeer(await api.connectPeer(invite.link)); advance(); } catch (e) { setError(inviteErrorMessage(e.code)); } finally { setBusy(false); } }}>{busy ? '正在连接' : '连接'}</button>
         </div>
       </div>
     </Modal>}

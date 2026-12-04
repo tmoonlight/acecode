@@ -86,7 +86,9 @@ PeerResponse request_saved_peer(PeerStore& store, const std::string& id, const s
     auto response = request_peer(*peer, path);
     if (response.status == 0) {
         try { response = request_peer(reconnect_peer(store, *peer), path); }
-        catch (const std::exception&) { store.set_status(id, "disconnected"); }
+        // A revoked share stops answering once its listener closes. Keep it invalid:
+        // "disconnected" means the invitation still works and the owner is merely offline.
+        catch (const std::exception&) { if (peer->status != "invalid") store.set_status(id, "disconnected"); }
     }
     if (response.status == 401) store.set_status(id, "invalid");
     return response;

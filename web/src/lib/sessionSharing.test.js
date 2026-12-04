@@ -18,20 +18,75 @@ async function component(name, bindings = {}, exported = name) {
 }
 const Modal = ({ children }) => React.createElement('section', {}, children);
 const ShareDialogHeader = ({ title }) => React.createElement('h2', {}, title);
-const RemoteSessionView = await component('RemoteSessionView', { Modal, ShareDialogHeader });
+// 共享会话页现在是主区域里的整页视图(不再是弹窗)。数据钩子与渲染子组件换成桩,
+// 这里只看页面自己决定的事:挂不挂提问入口、对端文字怎么进页面。
+const sharedSessionState = (overrides = {}) => ({
+  history: { messages: [], before: '', hasMore: false, busy: false },
+  loadState: 'loaded', pagingState: 'idle', liveText: '', recentActivity: false,
+  connected: true, allowQuestions: false, quota: null, notice: '',
+  discussion: [], activeQuestion: '', answer: '', asking: false,
+  restoredQuestion: { text: '', sequence: 0 },
+  loadEarlier() {}, ask() { return true; }, stopAsking() {}, reconnect() {},
+  ...overrides,
+});
+let sharedSession = sharedSessionState();
+const ExternalContentContext = React.createContext(false);
+const externalFlags = [];
+const guestQuestions = await component('SharedSessionQuestions', {
+  COMPOSER_ACTION_BUTTON_CLASS: 'send', COMPOSER_ACTION_ICON_SIZE: 14,
+  VsIcon: ({ name }) => React.createElement('span', { 'data-icon-name': name }),
+  Message: ({ role, content }) => {
+    externalFlags.push(React.useContext(ExternalContentContext));
+    return React.createElement('p', { 'data-role': role }, content);
+  },
+}, '({ GuestQuestionComposer, GuestDiscussion })');
+const RemoteSessionView = await component('RemoteSessionView', {
+  ...guestQuestions,
+  CHAT_TAIL_FOLLOW_STATE: { FOLLOWING: 'following' },
+  chatScrollMetrics: () => ({}), nextChatTailFollowState: (state) => state,
+  observeChatTailContent: () => () => {}, shouldAutoFollowChatTail: () => true, isChatNearTail: () => true,
+  sharedSessionRunning: () => false, sharedTranscriptItems: () => [], withSharedLiveText: (items) => items,
+  VsIcon: ({ name }) => React.createElement('span', { 'data-icon-name': name }),
+  READ_ONLY_TRANSCRIPT_CAPABILITIES: {}, projectCollapsedTranscriptItems: (items) => items,
+  SHARED_SESSION_NOTICE: { LOAD_FAILED: 'load_failed', DISCONNECTED: 'disconnected', INVALID: 'invalid', ASK_FAILED: 'ask_failed', READ_ONLY: 'read_only' },
+  useSharedSessionTranscript: () => sharedSession,
+  useStableCallback: (fn) => fn,
+  useLayoutEffect() {},
+  ExternalContentContext,
+  TranscriptItems: () => {
+    externalFlags.push(React.useContext(ExternalContentContext));
+    return null;
+  },
+});
 
-// 场景：只读链接进入远程视图，根本不挂载聊天与审批入口；可交互链接才显示提问。
-for (const allow_questions of [false, true]) {
+// 场景：只读链接进入共享会话页，根本不挂载聊天与审批入口，底部只有一行状态；
+// 可交互链接才显示提问。两种情况下整页内容都标成「来自对端」。
+for (const allowQuestions of [false, true]) {
+  sharedSession = sharedSessionState({
+    allowQuestions,
+    discussion: allowQuestions ? [{ question: '<script>question</script>', answer: 'answer' }] : [],
+  });
+  externalFlags.length = 0;
   const html = renderToStaticMarkup(React.createElement(RemoteSessionView, {
-    api: {}, peer: { id: 'saved', owner: '<script>owner</script>', title: 'Title', allow_questions }, onClose() {},
+    api: {}, peer: { id: 'saved', owner: 'owner', title: 'Title', allow_questions: allowQuestions },
   }));
-  assert.equal(html.includes('data-guest-question'), allow_questions);
-  assert.equal(html.includes('<textarea'), allow_questions);
-  assert.ok(html.includes('&lt;script&gt;owner&lt;/script&gt;'));
+  assert.equal(html.includes('data-guest-question'), allowQuestions);
+  assert.equal(html.includes('<textarea'), allowQuestions);
+  assert.equal(html.includes('data-shared-session-read-only'), !allowQuestions);
+  assert.equal(html.includes('&lt;script&gt;question&lt;/script&gt;'), allowQuestions);
   assert.ok(!html.includes('<script>'));
+  assert.ok(externalFlags.length > 0 && externalFlags.every((flag) => flag === true));
 }
-assert.doesNotMatch(source('RemoteSessionView'), /api\.(?:send|approve|resume|getSession|updateSession)\b|PermissionPrompt|<InputBar/);
-assert.match(source('RemoteSessionView'), /externalContent/);
+// 场景：额度用完或连接断开时，提问框还在但不可用，原因写在上方。
+sharedSession = sharedSessionState({ allowQuestions: true, connected: false, notice: 'disconnected' });
+const disconnectedHtml = renderToStaticMarkup(React.createElement(RemoteSessionView, { api: {}, peer: { id: 'saved' } }));
+assert.match(disconnectedHtml, /role="alert"[^>]*>.*连接已断开.*重新连接/s);
+assert.match(disconnectedHtml, /<textarea[^>]*disabled/);
+// 共享会话页不出现发给对方主会话的输入框、审批、恢复这些入口，也不再套弹窗。
+for (const name of ['RemoteSessionView', 'SharedSessionQuestions']) {
+  assert.doesNotMatch(source(name), /api\.(?:send|approve|resume|getSession|updateSession)\b|PermissionPrompt|<InputBar|<Modal/);
+}
+assert.match(source('RemoteSessionView'), /<ExternalContentContext\.Provider value>/);
 const titleActions = source('SessionTitleActions');
 const shareIconIndex = titleActions.indexOf('<VsIcon name="share" size={16}');
 assert.ok(shareIconIndex >= 0 && shareIconIndex < titleActions.indexOf('name="properties"'));
@@ -50,7 +105,8 @@ const listeners = new Map();
 let index = 0;
 const pendingEffects = [];
 const bindings = {
-  Modal, ShareDialogHeader, ShareSessionDialog: () => null, RemoteSessionView: () => null,
+  Modal, ShareDialogHeader, ShareSessionDialog: () => null,
+  notifySharedTasksChanged: () => { peerListRefreshes++; }, openSharedTask: (peer) => { openedPeers.push(peer); },
   decodeInviteLink, inviteErrorMessage, INVITE_LINK_EVENT, SHARE_SESSION_EVENT,
   window: { addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: (name) => listeners.delete(name) },
   useState(initial) {
@@ -63,6 +119,8 @@ const bindings = {
 };
 let connections = 0;
 let cancelled = 0;
+let peerListRefreshes = 0;
+const openedPeers = [];
 bindings.api = { connectPeer: async () => { connections++; return { id: 'saved' }; } };
 const SharingHost = await component('SharingHost', bindings);
 const render = () => { index = 0; const tree = SharingHost(); pendingEffects.splice(0).forEach((effect) => effect()); return tree; };
@@ -87,6 +145,10 @@ const connect = find(tree, (node) => node.type === 'button' && node.props['data-
 assert.equal(connect.props.disabled, false);
 await connect.props.onClick();
 assert.equal(connections, 1);
+// 连接成功后刷新侧栏「共享任务」并在主区域打开这个会话；取消的那次什么都不做。
+assert.equal(peerListRefreshes, 1);
+assert.deepEqual(openedPeers, [{ id: 'saved' }]);
+assert.doesNotMatch(source('SharingHost'), /RemoteSessionView/);
 
 // 场景：默认只读，开关决定新链接是否可交互；内容和两天有效期固定，生成期间不能切换权限。
 const shareSlots = [];
@@ -100,6 +162,7 @@ const shareApi = {
 const Toggle = await component('Modal', { clsx: (...values) => values.filter(Boolean).join(' ') }, 'Toggle');
 const ShareSessionDialog = await component('ShareSessionDialog', {
   Modal, Toggle, VsIcon: ({ name }) => React.createElement('span', { 'data-icon-name': name }), inviteErrorMessage, Event,
+  notifySharedTasksChanged() {},
   window: { dispatchEvent() {} }, useEffect() {},
   useState(initial) {
     const slot = shareIndex++;

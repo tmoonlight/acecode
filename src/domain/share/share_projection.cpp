@@ -1,6 +1,7 @@
 #include "share_projection.hpp"
 #include "memory/secret_redaction.hpp"
 #include <algorithm>
+#include <initializer_list>
 
 namespace acecode::share {
 using nlohmann::json;
@@ -51,10 +52,26 @@ json project_message(const json& message, bool include_tools) {
     }
     if (meta.is_object()) {
         json clean = json::object();
-        for (const auto* key : {"display_text", "tool_name", "tool_summary", "status", "duration_ms"})
+        for (const auto* key : {"display_text", "tool_name", "tool_summary", "tool_success", "status",
+                                "duration_ms", "wrap_up"})
             if (meta.contains(key)) clean[key] = meta[key];
-        if (include_tools) for (const auto* key : {"tool_input", "tool_output", "hunks", "exit_code"})
+        if (include_tools) for (const auto* key : {"tool_input", "tool_output", "hunks", "tool_hunks",
+                                                   "exit_code", "ask_user_question_result"})
             if (meta.contains(key)) clean[key] = meta[key];
+        // background_task / inter_agent mark notices stored with the user role; without
+        // them the receiving side shows those notices as user messages. Only the fields
+        // that draw the notice travel: no output file path, no session ids, and the
+        // command text only in the tier that already carries tool content.
+        const auto copy_fields = [&meta, &clean](const char* marker, std::initializer_list<const char*> fields) {
+            if (!meta.contains(marker) || !meta[marker].is_object()) return;
+            json projected = json::object();
+            for (const auto* field : fields)
+                if (meta[marker].contains(field)) projected[field] = meta[marker][field];
+            clean[marker] = std::move(projected);
+        };
+        if (include_tools) copy_fields("background_task", {"id", "kind", "event", "state", "exit_code", "title", "command"});
+        else copy_fields("background_task", {"id", "kind", "event", "state", "exit_code"});
+        copy_fields("inter_agent", {"type", "sender", "recipient", "status"});
         if (!clean.empty()) out["metadata"] = std::move(clean);
     }
     // Only attachment IDs are forwarded; the authenticated blob route decides

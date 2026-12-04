@@ -9,6 +9,7 @@
 export function sessionTitleActionStates({
   sessionId = '',
   auxiliaryPage = false,
+  auxiliaryTitle = '',
   readOnly = false,
   starting = false,
   summaryToggle = false,
@@ -23,6 +24,9 @@ export function sessionTitleActionStates({
   const usable = session && !starting;
   return {
     session,
+    // 共享会话页(别人分享给我的会话)是辅助页:这排按钮照样全部禁用,但顶栏要有标题。
+    // 标题单独一个标志,不能借 session:LSP 指示灯等只属于本机会话的东西挂在 session 上。
+    title: session || (auxiliaryPage && !!auxiliaryTitle),
     share: { visible: true, enabled: usable && !readOnly },
     summary: { visible: !!summaryToggle, enabled: usable },
     trajectory: { visible: true, enabled: usable },
