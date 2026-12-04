@@ -6,7 +6,11 @@
                          {
                              "name":  "curl",
                              "features":  [
-                                              "websockets"
+                                              "websockets",
+                                              {
+                                                  "name":  "gssapi",
+                                                  "platform":  "osx"
+                                              }
                                           ]
                          },
                          "crow",

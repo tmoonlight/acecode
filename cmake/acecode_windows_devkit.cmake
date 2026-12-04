@@ -229,6 +229,12 @@ function(_acecode_devkit_dependency_names json out_var)
             if(_type STREQUAL "STRING")
                 string(JSON _name GET "${json}" ${_index})
             else()
+                # 只给别的系统用的依赖或特性不进 Windows 包,不参与比对(例:curl 的 gssapi
+                # 只在 macOS 打开)。只认明确不含 Windows 的写法,其余照常比对。
+                string(JSON _platform ERROR_VARIABLE _error GET "${json}" ${_index} platform)
+                if(_error STREQUAL "NOTFOUND" AND _platform MATCHES "^(osx|linux|!windows)$")
+                    continue()
+                endif()
                 string(JSON _name GET "${json}" ${_index} name)
                 string(JSON _features ERROR_VARIABLE _error GET "${json}" ${_index} features)
                 if(_error STREQUAL "NOTFOUND")

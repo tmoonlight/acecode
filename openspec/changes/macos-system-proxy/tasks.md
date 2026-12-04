@@ -17,3 +17,12 @@
 ## 3. 文档
 
 - [x] 3.1 `docs/daemon-api.md` 网络代理一节、CLAUDE.md 代理一行
+
+## 4. 代理登录(Kerberos)
+
+- [x] 4.1 macOS 版 curl 链接系统自带的 Kerberos 库:`ports/krb5` 占位端口 + `vcpkg.json` 的 `gssapi`(只在 osx)
+- [x] 4.2 `apply_proxy_options`:macOS 上没有保存的账号时用当前登录的票据应答 Negotiate
+- [x] 4.3 单测:`tests/network/proxy_auth_mac_test.cpp`(只在 macOS 编译)、`mac_proxy_settings_test.cpp` 补「只有 PAC、例外列表是 `*`」的形状
+- [x] 4.4 诊断程序 `scripts/diagnostics/mac_proxy_probe.sh`
+- [x] 4.5 Windows 预编译依赖包的比对忽略只给其它系统用的特性
+- [ ] 4.6 域环境的 Mac 实机验收(用户)

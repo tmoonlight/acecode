@@ -154,6 +154,24 @@ TEST(ResolveMacProxySettings, PacSwitchOffIgnoresLeftoverUrlAndAutoDiscoveryIsSe
     EXPECT_EQ(res.url, "");
 }
 
+// 场景:公司网络常见的一种设置 —— 只开「自动代理配置」(脚本地址是明文 http、真实主机名),
+// 没有任何手填代理,例外列表里只有一个 `*`(管理端下发的配置里常带)。
+// 期望:脚本地址原样交给 PAC 求值;例外列表只管手填代理,没有手填代理时不带出来,
+// 否则 `*` 会让所有请求直连、连不上外网。
+// 回归:这一种形状在 mac 实机上出现过,此前的用例都带着手填代理。
+TEST(ResolveMacProxySettings, PacOnlyWithCatchAllExceptionKeepsThePacScript) {
+    MacProxySettings s;
+    s.pac_enabled = true;
+    s.pac_url = "http://proxy.corp.example/proxy.pac";
+    s.exceptions = {"*"};
+    const auto res = resolve_mac_proxy_settings(s, "https");
+    EXPECT_EQ(res.url, "");
+    EXPECT_EQ(res.source, "none");
+    EXPECT_EQ(res.pac_url, "http://proxy.corp.example/proxy.pac");
+    EXPECT_TRUE(res.uses_pac());
+    EXPECT_TRUE(res.bypass.empty()) << "没有手填代理时例外列表不生效";
+}
+
 // 场景:PAC 脚本返回 "PROXY a:3128; PROXY b:3129; DIRECT",系统把它拆成一个列表。
 // 期望:取第一条能用的;HTTP 类型写成 http://,SOCKS 写成 socks5h://;来源 macos-pac。
 TEST(PickMacPacProxy, TakesFirstUsableEntry) {
@@ -409,4 +427,22 @@ TEST_F(SystemProxyChangeFixture, ChangeDuringSessionOverrideIsAppliedAfterReset)
 
     r.reset_session_override();
     EXPECT_EQ(r.effective("https://api.example.com/").url, "http://new.corp:8080");
+}
+
+// 场景:同上那种设置(只有 PAC,例外列表是 `*`),脚本给外网地址返回公司代理。
+// 期望:请求走脚本给的代理;系统例外列表里的 `*` 不会把请求变成直连。
+TEST_F(SystemProxyChangeFixture, PacOnlySettingsWithCatchAllExceptionUseThePacProxy) {
+    MacProxySettings settings;
+    settings.pac_enabled = true;
+    settings.pac_url = "http://proxy.corp.example/proxy.pac";
+    settings.exceptions = {"*"};
+    system = resolve_mac_proxy_settings(settings, "https");
+    pac_result = ResolvedProxy{"http://gateway.corp.example:8080", "macos-pac"};
+
+    ProxyResolver r;
+    r.init(auto_config());
+    const auto res = r.effective("https://www.so.com/");
+    EXPECT_EQ(res.url, "http://gateway.corp.example:8080");
+    EXPECT_EQ(res.source, "macos-pac");
+    EXPECT_EQ(pac_calls.load(), 1);
 }

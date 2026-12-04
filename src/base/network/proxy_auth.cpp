@@ -163,6 +163,23 @@ bool is_proxy_auth_failure(long status_code, long connect_code, const std::strin
     return error_message.find("response 407") != std::string::npos;
 }
 
+bool proxy_auth_uses_current_login() {
+#if defined(_WIN32)
+    return true;
+#elif defined(__APPLE__)
+    // 取决于这份 libcurl 是否链接了系统的 Kerberos 库。没带时设置 Negotiate 也不会有
+    // 任何应答,不如如实报告「什么都没试」。
+    static const bool supported = [] {
+        const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+        return info != nullptr && (info->features & CURL_VERSION_GSSAPI) != 0 &&
+               (info->features & CURL_VERSION_SPNEGO) != 0;
+    }();
+    return supported;
+#else
+    return false;
+#endif
+}
+
 void apply_proxy_options(cpr::Session& session, const ProxyOptions& options) {
     session.SetProxies(options.proxies);
     session.SetProxyAuth(options.auth);
@@ -177,12 +194,20 @@ void apply_proxy_options(cpr::Session& session, const ProxyOptions& options) {
         curl_easy_setopt(handle, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
         return;
     }
-#ifdef _WIN32
+#if defined(_WIN32)
     // 没有凭据:用当前登录的 Windows 账号(SSPI)回应 NTLM / Negotiate 质询,
     // 等同 curl 的 `--proxy-ntlm -U :`。代理只接受 Basic 时仍是 407,由调用方弹窗。
     curl_easy_setopt(handle, CURLOPT_PROXYAUTH,
                      static_cast<long>(CURLAUTH_NEGOTIATE | CURLAUTH_NTLM));
     curl_easy_setopt(handle, CURLOPT_PROXYUSERPWD, ":");
+#elif defined(__APPLE__)
+    // 没有凭据:用系统里当前登录的 Kerberos 票据回应 Negotiate 质询,等同 curl 的
+    // `--proxy-negotiate -U :`,不涉及用户名和密码。只开 Negotiate:没有可用的登录
+    // 身份去应答 NTLM。没有票据、或代理不提 Negotiate 时仍是 407,由调用方弹窗。
+    if (proxy_auth_uses_current_login()) {
+        curl_easy_setopt(handle, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_NEGOTIATE));
+        curl_easy_setopt(handle, CURLOPT_PROXYUSERPWD, ":");
+    }
 #endif
 }
 
@@ -202,8 +227,10 @@ bool note_proxy_auth_result(cpr::Session& session, const ProxyOptions& options,
     } else if (options.auth.has("https") || options.auth.has("http")) {
         tried = "credentials in the proxy address";
     } else {
-#ifdef _WIN32
+#if defined(_WIN32)
         tried = "Windows account";
+#elif defined(__APPLE__)
+        if (proxy_auth_uses_current_login()) tried = "Kerberos ticket of the current login";
 #endif
     }
     report_proxy_auth_required(options.resolved.url, response.url.str(), options.stored_credential,

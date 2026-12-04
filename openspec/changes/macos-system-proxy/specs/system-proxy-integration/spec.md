@@ -87,3 +87,22 @@ A bypass list entry containing `/` SHALL be treated as an address block and SHAL
 
 - **WHEN** the bypass list contains `192.168.*`
 - **THEN** `192.168.3.20` connects directly
+
+### Requirement: Proxy sign-in with the current login on macOS
+
+When a proxy asks for authentication and no credential is saved for it, requests that attach proxy authentication SHALL answer a Negotiate challenge with the Kerberos ticket of the current macOS login, without asking the user and without sending a user name or password.
+
+#### Scenario: Kerberos proxy and a valid ticket
+
+- **WHEN** the proxy answers 407 offering Negotiate and the login has a Kerberos ticket
+- **THEN** the request passes the proxy and no sign-in prompt appears
+
+#### Scenario: No ticket
+
+- **WHEN** the proxy offers Negotiate and the machine has no Kerberos ticket
+- **THEN** the request ends with the 407 result promptly, no Basic or NTLM credential is sent, and the existing sign-in prompt is raised
+
+#### Scenario: Proxy offers only Basic
+
+- **WHEN** the proxy offers only Basic
+- **THEN** nothing is sent automatically and the existing sign-in prompt is raised

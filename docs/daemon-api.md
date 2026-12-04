@@ -5129,7 +5129,11 @@ and `*` wildcards over the whole host name (`192.168.*`, `*.corp.com`).
 
 Web search requests attach proxy authentication per request: saved credentials let
 libcurl pick the strongest scheme the proxy offers (`CURLAUTH_ANY`); without saved
-credentials Windows first answers NTLM / Negotiate with the signed-in account.
+credentials Windows first answers NTLM / Negotiate with the signed-in account, and
+macOS answers Negotiate with the Kerberos ticket of the current login (libcurl is
+linked against the Kerberos library that ships with macOS; no user name or password
+is involved). `scripts/diagnostics/mac_proxy_probe.sh` checks on a Mac what the system
+PAC script returns and whether the proxy accepts that ticket.
 When the proxy still answers 407 (HTTP 407, or a refused `CONNECT` for HTTPS), the
 daemon pushes `{"type":"proxy_auth_required","payload":{proxy, username, rejected}}`
 to local WebSocket clients once per proxy. `proxy` is `host:port`; `username` and

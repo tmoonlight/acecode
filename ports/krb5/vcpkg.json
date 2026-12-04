@@ -1,0 +1,6 @@
+{
+  "name": "krb5",
+  "version-string": "macos-system",
+  "description": "Placeholder that points curl at the Kerberos library shipped with macOS. Nothing is downloaded or built.",
+  "supports": "osx"
+}

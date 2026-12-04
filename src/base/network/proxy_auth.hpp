@@ -4,8 +4,9 @@
 //   - 凭据:Windows 存凭据管理器(CredWrite,当前用户),其它平台存数据目录下 0600
 //     的 proxy-credentials.json。按代理的 host:port 区分,不进 config.json、日志或聊天。
 //   - 认证方式:有保存的凭据时让 libcurl 在代理给出的方式里自选(Basic / Digest /
-//     NTLM / Negotiate);没有时在 Windows 上先用当前登录的域账号(NTLM / Negotiate,
-//     与浏览器对公司代理的默认行为相同)。
+//     NTLM / Negotiate);没有时先用当前登录的身份应答,与浏览器对公司代理的默认
+//     行为相同:Windows 用登录的域账号(NTLM / Negotiate),macOS 用系统里的 Kerberos
+//     票据(只有 Negotiate;libcurl 链接系统自带的 Kerberos 库,见 ports/krb5)。
 //   - 407 之后:登记「这个代理等待登录」,通知已注册的界面(daemon 推给本机页面弹窗);
 //     调用方可以等用户保存凭据后重试一次。
 
@@ -66,6 +67,10 @@ std::string proxy_auth_scheme_names(long mask);
 // HTTP 目标是响应码 407;HTTPS 目标是 CONNECT 被拒(libcurl 的响应码为 0,
 // CURLINFO_HTTP_CONNECTCODE = 407,错误文本 "CONNECT tunnel failed, response 407")。
 bool is_proxy_auth_failure(long status_code, long connect_code, const std::string& error_message);
+
+// 这个平台能不能不问用户、直接用当前登录的身份应答代理的认证质询。
+// Windows 恒为 true;macOS 取决于 libcurl 是否带 GSS-API(正常构建都带);Linux 为 false。
+bool proxy_auth_uses_current_login();
 
 // --- 给 cpr::Session 挂代理(含认证方式)---
 // 设置代理、凭据、TLS 选项;有代理时设置 CURLOPT_PROXYAUTH(见文件头)。
