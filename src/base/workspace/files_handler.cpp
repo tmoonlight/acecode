@@ -202,6 +202,37 @@ resolve_preview_path(const std::string& cwd,
     return abs_target;
 }
 
+std::variant<fs::path, FileError>
+resolve_editable_path(const std::string& cwd,
+                      const std::string& path,
+                      const std::vector<std::string>& allowed_cwds) {
+    auto resolved = resolve_preview_path(cwd, path);
+    if (std::holds_alternative<FileError>(resolved)) return resolved;
+    const fs::path target = std::get<fs::path>(resolved);
+    const std::string target_cmp = normalize_path_for_compare(path_to_utf8_generic(target));
+
+    const auto inside = [&target_cmp](const fs::path& root) {
+        std::string root_cmp = normalize_path_for_compare(path_to_utf8_generic(root));
+        if (root_cmp.empty()) return false;
+        if (target_cmp == root_cmp) return true;
+        if (root_cmp.back() != '/') root_cmp += '/';
+        return target_cmp.rfind(root_cmp, 0) == 0;
+    };
+    // 先按字面比较(常见情况,不碰磁盘);对不上再把根也 canonical 一遍,
+    // 认出 junction / 符号链接 / 8.3 短名这类同一目录的另一种写法。
+    for (const auto& allow : allowed_cwds) {
+        if (!allow.empty() && inside(path_from_utf8(allow).lexically_normal())) return target;
+    }
+    for (const auto& allow : allowed_cwds) {
+        if (allow.empty()) continue;
+        std::error_code ec;
+        const fs::path root = fs::weakly_canonical(path_from_utf8(allow), ec);
+        if (!ec && root.is_absolute() && inside(root)) return target;
+    }
+    return FileError{FileErrorKind::UnknownWorkspace, 0,
+                     "path '" + path + "' is not inside a registered workspace"};
+}
+
 std::variant<std::vector<FileEntry>, FileError>
 list_directory(const fs::path& abs_dir,
                const fs::path& abs_cwd,

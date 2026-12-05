@@ -196,7 +196,9 @@ void WebServer::Impl::register_files() {
         auto validate_editable_target = [this](const std::string& cwd,
                                                 const std::string& path)
             -> std::variant<std::filesystem::path, FileError> {
-            return validate_path_within(cwd, path, allowed_file_cwds());
+            // 只看文件最终落在哪个已登记的根里:详情页签打开绝对路径时 cwd 可能
+            // 是文件所在子目录,或同一目录经 junction 的另一种写法。
+            return resolve_editable_path(cwd, path, allowed_file_cwds());
         };
 
         // GET /api/files/editable?cwd=<registered-root>&path=<relative>

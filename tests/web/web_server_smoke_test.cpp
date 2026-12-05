@@ -5580,6 +5580,37 @@ TEST(WebServerHttp, EditableFilesEndpointRejectsStaleRevisionAndExternalRoot) {
     EXPECT_EQ(json::parse(outside.text)["error"], "unknown workspace");
 }
 
+// 场景:聊天里的绝对路径链接打开工作区子目录里的文件,详情页签把文件所在目录
+// 当 cwd(src/ 不是登记过的根)。期望:GET 能进入编辑、PUT 能保存。
+// 回归:以前 cwd 必须正好是登记的根,这类页签 GET 返回 400 unknown workspace,
+// 前端静默退回只读预览,详情里点不进光标。
+TEST(WebServerHttp, EditableFilesEndpointAcceptsTabWhoseCwdIsTheFilesOwnDirectory) {
+    WebServerFixture fx(WebServerFixture::DesktopManagedTag{});
+    const auto dir = fx.cwd_dir / "src" / "deep";
+    const auto file = dir / "main.txt";
+    write_text(file, "before\n");
+    const std::string tab_cwd = acecode::path_to_utf8(dir);
+
+    auto opened = cpr::Get(
+        cpr::Url{fx.url("/api/files/editable")},
+        cpr::Parameters{{"cwd", tab_cwd}, {"path", "main.txt"}});
+    ASSERT_EQ(opened.status_code, 200) << opened.text;
+    const auto opened_json = json::parse(opened.text);
+    EXPECT_EQ(opened_json["text"], "before\n");
+
+    auto saved = cpr::Put(
+        cpr::Url{fx.url("/api/files/editable")},
+        cpr::Header{{"Content-Type", "application/json"}},
+        cpr::Body{json{
+            {"cwd", tab_cwd},
+            {"path", "main.txt"},
+            {"text", "after\n"},
+            {"read_id", opened_json["read_id"]},
+        }.dump()});
+    ASSERT_EQ(saved.status_code, 200) << saved.text;
+    EXPECT_EQ(read_text(file), "after\n");
+}
+
 // 回归:任意路径预览继续覆盖 ~/.acecode/skills 下的全局 skill 文件,且该目录
 // 不会因此成为可枚举的 workspace 文件树。
 TEST(WebServerHttp, FilePreviewEndpointsAllowAcecodeManagedSkillArtifacts) {

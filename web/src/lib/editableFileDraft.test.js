@@ -60,6 +60,18 @@ await run('conflicts have a stable message and are detectable by close-save flow
   assert.match(editableFileError(error, '保存失败'), /磁盘内容已变化/);
 });
 
+// 场景:编辑接口拒绝后,原因会显示在详情的「只读」标记上。期望:daemon 的英文错误码都
+// 换成中文原因,不能把 path outside workspace / unsafe text 原样露给用户。
+await run('read-only reasons translate every daemon rejection the editor can hit', () => {
+  for (const code of ['unknown workspace', 'path outside workspace']) {
+    assert.match(editableFileError(new ApiError(400, { error: code })), /不在当前工作区或 worktree 中/, code);
+  }
+  for (const code of ['binary', 'unsupported encoding', 'unsafe text']) {
+    assert.match(editableFileError(new ApiError(415, { error: code })), /文件编码不受支持/, code);
+  }
+  assert.match(editableFileError(new ApiError(415, { error: 'file too large' })), /文件过大/);
+});
+
 await run('batch close-save stops at the first failure and reports earlier successful saves', async () => {
   const calls = [];
   const savedTabs = [];

@@ -269,6 +269,10 @@ run('editable file details open directly with highlighted source or semantic Mar
   assert.match(filePreview, /data-ace-editable-preview-text="true"/);
   assert.match(filePreview, /onCompositionStart=\{\(\) => setComposing\(true\)\}/);
   assert.doesNotMatch(filePreview, /aria-label="编辑文件"|beginEditing|ace-file-editor-button/);
+  // 编辑接口拒绝(工作区外、编码、过大)后退回只读:必须在操作栏标出「只读」并带上原因,
+  // 否则用户点进正文没有光标、也不知道为什么(曾被当成「编辑模式进不去」报上来)。
+  assert.match(filePreview, /!activeEdit\?\.editing && activeEdit\?\.readOnlyReason/);
+  assert.match(filePreview, /className="ace-file-readonly-badge"[^>]*title=\{readOnlyReason\}>只读</);
   assert.match(markdownEditor, /markdownToSlate\(normalizedValue\)/);
   assert.match(markdownEditor, /slateToMarkdown\(legalDocument\(document\)\)/);
   assert.match(markdownEditor, /compositionRef\.current\.active/);

@@ -552,8 +552,16 @@ export function FilePreviewContent({
     'data-desktop-preview-html-view': isHtmlFile && state.kind === 'text'
       ? (htmlSource ? 'source' : 'page') : undefined,
   };
+  // 桌面版打开文本文件时默认就能编辑;编辑接口拒绝(工作区外、编码不支持、过大)时
+  // 退回只读预览。这里标出来,否则点进正文没有光标、也看不出原因。
+  const readOnlyReason = !activeEdit?.editing && activeEdit?.readOnlyReason
+    ? String(activeEdit.readOnlyReason) : '';
+  const readOnlyBadge = readOnlyReason ? (
+    <span className="ace-file-readonly-badge" data-file-readonly="true" title={readOnlyReason}>只读</span>
+  ) : null;
   const renderMenu = (actions = [], leading = null) => actionsHost && createPortal(
-    <FilePreviewMenu cwd={cwd} path={path} actions={actions} leading={leading} />, actionsHost,
+    <FilePreviewMenu cwd={cwd} path={path} actions={actions}
+      leading={readOnlyBadge ? <>{readOnlyBadge}{leading}</> : leading} />, actionsHost,
   );
   if (state.status === 'loading') {
     return <div className="ace-empty-state" {...previewAttrs}>{renderMenu()}加载中...</div>;

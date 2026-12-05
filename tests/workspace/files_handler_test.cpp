@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -161,6 +162,99 @@ TEST(FilesHandler, PreviewPathCanonicalizesParentSegmentsOutsideCwd) {
     auto resolved = resolve_preview_path(path_to_utf8(nested), "../outside.txt");
     ASSERT_TRUE(std::holds_alternative<fs::path>(resolved));
     EXPECT_TRUE(fs::equivalent(std::get<fs::path>(resolved), file));
+}
+
+namespace {
+
+// 给 target 建一个目录别名(符号链接,Windows 上建不了就退回 junction)。
+// 两种都建不了返回 false,调用方跳过用例。
+bool make_directory_alias(const fs::path& target, const fs::path& alias) {
+    std::error_code ec;
+    fs::create_directory_symlink(target, alias, ec);
+    if (!ec) return true;
+#ifdef _WIN32
+    const std::wstring command = L"cmd /c mklink /J \"" + alias.wstring() + L"\" \"" +
+                                 target.wstring() + L"\" >NUL 2>NUL";
+    if (_wsystem(command.c_str()) == 0 && fs::exists(alias / ".", ec)) return true;
+#endif
+    return false;
+}
+
+} // namespace
+
+// 场景:详情页签用绝对路径打开工作区里的文件时,前端把文件所在子目录当成 cwd
+// (src/ 不是登记过的根)。期望:只要文件落在登记的根里就可编辑。
+// 回归:以前要求 cwd 本身在白名单里,这类页签一律 400 unknown workspace,
+// 详情里点不进光标。
+TEST(FilesHandler, EditablePathAcceptsFileWhenCwdIsSubdirectoryOfAllowedRoot) {
+    TempDir workspace;
+    const auto file = workspace.path / "src" / "main.cpp";
+    write_file(file, "int main() {}\n");
+
+    auto resolved = acecode::web::resolve_editable_path(
+        path_to_utf8(workspace.path / "src"), "main.cpp", {cwd_str(workspace)});
+    ASSERT_TRUE(std::holds_alternative<fs::path>(resolved));
+    EXPECT_TRUE(fs::equivalent(std::get<fs::path>(resolved), file));
+}
+
+// 场景:登记的根是目录别名(Windows 上用户目录常是 junction,C:\Users\x 与
+// N:\Users\x 指向同处),文件路径用的是另一种写法。期望:按真实位置认出同一个根。
+TEST(FilesHandler, EditablePathAcceptsAllowedRootSpelledThroughDirectoryAlias) {
+    TempDir real;
+    TempDir holder;
+    const auto alias = holder.path / "alias";
+    if (!make_directory_alias(real.path, alias)) {
+        GTEST_SKIP() << "directory alias unsupported in this environment";
+    }
+    const auto file = real.path / "docs" / "notes.md";
+    write_file(file, "# notes\n");
+
+    // 白名单写别名、文件用真实路径;反过来也要成立。
+    auto via_real = acecode::web::resolve_editable_path(
+        path_to_utf8(real.path / "docs"), "notes.md", {path_to_utf8(alias)});
+    ASSERT_TRUE(std::holds_alternative<fs::path>(via_real));
+    EXPECT_TRUE(fs::equivalent(std::get<fs::path>(via_real), file));
+
+    auto via_alias = acecode::web::resolve_editable_path(
+        path_to_utf8(alias), path_to_utf8(alias / "docs" / "notes.md"), {cwd_str(real)});
+    ASSERT_TRUE(std::holds_alternative<fs::path>(via_alias));
+    EXPECT_TRUE(fs::equivalent(std::get<fs::path>(via_alias), file));
+}
+
+// 场景:文件真的在所有登记根之外(cwd 就是它自己的目录)。期望:仍然拒绝,
+// 错误种类与以前一致(UnknownWorkspace → 400 unknown workspace)。
+TEST(FilesHandler, EditablePathRejectsFileOutsideEveryAllowedRoot) {
+    TempDir workspace;
+    TempDir external;
+    write_file(external.path / "outside.txt", "outside\n");
+
+    auto resolved = acecode::web::resolve_editable_path(
+        cwd_str(external), "outside.txt", {cwd_str(workspace)});
+    ASSERT_TRUE(std::holds_alternative<FileError>(resolved));
+    EXPECT_EQ(std::get<FileError>(resolved).kind, FileErrorKind::UnknownWorkspace);
+}
+
+// 场景:cwd 是登记的根,但 path 用 .. 走出去;以及根名只是目标的字符串前缀
+// (workspace 与 workspace-other)。期望:两者都拒绝,不能按字符串前缀误放行。
+TEST(FilesHandler, EditablePathRejectsTraversalAndSiblingWithSharedPrefix) {
+    TempDir root;
+    const auto workspace = root.path / "workspace";
+    const auto sibling = root.path / "workspace-other";
+    write_file(workspace / "in.txt", "in\n");
+    write_file(sibling / "out.txt", "out\n");
+    const std::vector<std::string> allowed{path_to_utf8(workspace)};
+
+    auto traversal = acecode::web::resolve_editable_path(
+        path_to_utf8(workspace), "../workspace-other/out.txt", allowed);
+    ASSERT_TRUE(std::holds_alternative<FileError>(traversal));
+    EXPECT_EQ(std::get<FileError>(traversal).kind, FileErrorKind::UnknownWorkspace);
+
+    auto sibling_file = acecode::web::resolve_editable_path(
+        path_to_utf8(sibling), "out.txt", allowed);
+    ASSERT_TRUE(std::holds_alternative<FileError>(sibling_file));
+
+    auto inside = acecode::web::resolve_editable_path(path_to_utf8(workspace), "in.txt", allowed);
+    ASSERT_TRUE(std::holds_alternative<fs::path>(inside));
 }
 
 // API 契约仍要求 cwd 是绝对路径,避免按 daemon 进程目录隐式解析。

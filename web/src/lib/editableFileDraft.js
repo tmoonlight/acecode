@@ -6,8 +6,10 @@ export function editableFileError(error, fallback = '无法编辑此文件') {
   if (body && typeof body === 'object') {
     if (body.error === 'file changed') return '磁盘内容已变化，未覆盖文件；请保留当前草稿并重新载入后再合并';
     if (body.error === 'file too large') return '文件过大，无法在详情中编辑';
-    if (body.error === 'binary' || body.error === 'unsupported encoding') return '文件编码不受支持，只能只读预览';
-    if (body.error === 'unknown workspace') return '该文件不在当前工作区或 worktree 中，只能只读预览';
+    if (body.error === 'binary' || body.error === 'unsupported encoding' || body.error === 'unsafe text') return '文件编码不受支持，只能只读预览';
+    if (body.error === 'unknown workspace' || body.error === 'path outside workspace') {
+      return '该文件不在当前工作区或 worktree 中，只能只读预览';
+    }
     if (body.error === 'not found') return '文件不存在';
     if (body.error) return String(body.error);
   }

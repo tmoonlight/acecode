@@ -12,6 +12,18 @@
   margin-inline-start: auto;
   padding-inline-end: 6px;
 }
+/* 编辑接口拒绝时的只读标记:和右边的图标按钮同高、同一行。 */
+.ace-file-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding-inline: 6px;
+  vertical-align: top;
+  color: var(--ace-fg-mute);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: default;
+}
 .ace-file-breadcrumbs {
   flex: 1 1 auto;
   min-width: 0;

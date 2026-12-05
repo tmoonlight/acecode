@@ -75,6 +75,16 @@ std::variant<std::filesystem::path, FileError>
 resolve_preview_path(const std::string& cwd,
                      const std::string& path);
 
+// 文件编辑端点专用:按 resolve_preview_path 解析目标,再要求目标落在某个
+// allowed_cwds 根之内。只看文件最终在哪,不要求 cwd 本身在白名单里 ——
+// 详情页签打开绝对路径时 cwd 可能是文件所在的子目录,或同一目录的另一种
+// 写法(Windows 上用户目录常是 junction,C:\Users\x 与 N:\Users\x 指向同处)。
+// 比较两侧都先 weakly_canonical;不在任何根内返回 UnknownWorkspace。
+std::variant<std::filesystem::path, FileError>
+resolve_editable_path(const std::string& cwd,
+                      const std::string& path,
+                      const std::vector<std::string>& allowed_cwds);
+
 // 列出 abs_dir 下的直接子项(不递归)。abs_dir 必须先经 validate_path_within。
 //
 // 行为:

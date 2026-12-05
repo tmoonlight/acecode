@@ -3004,9 +3004,15 @@ unavailable to `/api/files` and Git routes.
 ### `GET /api/files/editable?cwd=<abs>&path=<rel-or-abs>`
 
 Desktop-only authenticated read endpoint for the file editor. Unlike the
-read-only `/api/files/content` preview route, both `cwd` and the resolved file
-must stay inside a registered workspace (including its current worktree). The
-target must be an existing regular text file no larger than 5 MiB.
+read-only `/api/files/content` preview route, the resolved file must be inside
+a registered workspace, an active session's directory or its worktree. `cwd`
+only anchors a relative `path`: a detail tab opened from an absolute path sends
+the file's own directory, which is accepted as long as the file itself is
+inside one of those roots. Both sides are compared after resolving junctions
+and symbolic links, so `C:\Users\me\repo` and a junction-equivalent
+`N:\Users\me\repo` name the same root. Files outside every root return
+`400 {"error":"unknown workspace"}` and the client falls back to a read-only
+preview. The target must be an existing regular text file no larger than 5 MiB.
 
 The response returns normalized UTF-8/LF editor text plus the metadata needed
 for a lossless save:
