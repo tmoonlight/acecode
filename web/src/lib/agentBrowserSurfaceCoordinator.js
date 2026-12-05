@@ -1,4 +1,7 @@
 export const NATIVE_SURFACE_OVERLAY_EVENT = 'acecode:native-surface-overlay-change';
+// 让本页面里的浏览器页签把位置重新报给桌面壳(布局没变也报):原生视图挂在最后一个报了
+// 「显示」的窗口里,面板窗口重新接上主窗口时用它把视图要回来。
+export const NATIVE_SURFACE_RECLAIM_EVENT = 'acecode:native-surface-reclaim';
 export const NATIVE_SURFACE_IMPLICIT_OVERLAY_SELECTOR = [
   '[role="menu"]',
   '[role="listbox"]',

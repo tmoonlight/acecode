@@ -279,6 +279,25 @@ export function createAnnotationOutbox() {
 
 const outboxes = new WeakMap();
 
+// 面板窗口里的浏览器页签把上报同时转给主窗口:待发卡片和发送都在主窗口的输入框那里
+// (docs/web-chat/panel-window.md)。主窗口不设,只有面板窗口设。
+let observeRelay = null;
+export function setAnnotationObserveRelay(relay) {
+  observeRelay = typeof relay === 'function' ? relay : null;
+  return () => {
+    if (observeRelay === relay) observeRelay = null;
+  };
+}
+
+function withObserveRelay(outbox, sessionId) {
+  const observe = outbox.observe;
+  outbox.observe = (report) => {
+    observe(report);
+    if (report?.pageId) observeRelay?.(sessionId, report);
+  };
+  return outbox;
+}
+
 // 按「连接作用域 + 会话」取容器。作用域隔离避免切换服务器后把上一台的
 // 待发批注串到这一台。
 export function annotationOutboxFor(sessionId, api) {
@@ -287,6 +306,6 @@ export function annotationOutboxFor(sessionId, api) {
   try { scope = apiConnectionScope(api); } catch { scope = api || globalThis; }
   let sessions = outboxes.get(scope);
   if (!sessions) { sessions = new Map(); outboxes.set(scope, sessions); }
-  if (!sessions.has(sessionId)) sessions.set(sessionId, createAnnotationOutbox());
+  if (!sessions.has(sessionId)) sessions.set(sessionId, withObserveRelay(createAnnotationOutbox(), sessionId));
   return sessions.get(sessionId);
 }

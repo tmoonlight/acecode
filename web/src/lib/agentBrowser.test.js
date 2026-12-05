@@ -153,6 +153,18 @@ await run('Agent Browser desktop bridge detection and JSON parsing are defensive
     aceDesktop_agentBrowserCreatePage() {},
   }), false);
   assert.equal(hasNativeAgentBrowser({}), false);
+  // 面板窗口不是桌面壳主页面,桌面壳给它装了内嵌浏览器转发时也算。
+  const panelPage = {
+    __ACECODE_PANEL_AGENT_BROWSER__: true,
+    __ACECODE_OS__: 'macos',
+    aceDesktop_agentBrowserGetState() {},
+    aceDesktop_agentBrowserSetLayout() {},
+    aceDesktop_agentBrowserCreatePage() {},
+  };
+  assert.equal(hasNativeAgentBrowser(panelPage), true);
+  assert.equal(hasNativeAgentBrowser({ ...panelPage, __ACECODE_PANEL_AGENT_BROWSER__: 'true' }), false);
+  assert.equal(hasNativeAgentBrowser({ ...panelPage, aceDesktop_agentBrowserSetLayout: undefined }), false,
+    '只有标记、转发没装上时不算');
   assert.deepEqual(parseAgentBrowserBridgeResult('{"ok":true}'), { ok: true });
   assert.deepEqual(parseAgentBrowserBridgeResult('bad'), {});
 });

@@ -29,8 +29,10 @@ export function parseAgentBrowserBridgeResult(raw) {
   }
 }
 
+// 面板窗口(详情面板拉出的独立窗口)不是桌面壳的主页面,但桌面壳给了它内嵌浏览器那一组
+// 函数(lib/panelAgentBrowserBridge.js),浏览器页签可以跟着面板过去。
 export function hasNativeAgentBrowser(win = globalThis.window) {
-  return win?.__ACECODE_DESKTOP_SHELL__ === true
+  return (win?.__ACECODE_DESKTOP_SHELL__ === true || win?.__ACECODE_PANEL_AGENT_BROWSER__ === true)
     && (win?.__ACECODE_OS__ === 'windows' || win?.__ACECODE_OS__ === 'macos')
     && win?.__ACECODE_AGENT_BROWSER_SUPPORTED__ !== false
     && typeof win.aceDesktop_agentBrowserGetState === 'function'

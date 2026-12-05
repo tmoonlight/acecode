@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   PANEL_WINDOW_OPEN_TIMEOUT_MS,
+  PANEL_WINDOW_INTENT_TIMEOUT_MS,
   PANEL_WINDOW_ORPHAN_GRACE_MS,
   PANEL_WINDOW_PING_INTERVAL_MS,
   PANEL_WINDOW_SILENCE_LIMIT_MS,
@@ -14,6 +15,7 @@ import {
   panelWindowDocumentTitle,
   panelWindowFeatures,
   panelWindowHostIdFromSearch,
+  panelWindowHostTabTypes,
   panelWindowTabs,
   panelWindowUrl,
   panelWindowView,
@@ -107,7 +109,8 @@ function memoryStorage(initial = {}) {
 }
 
 // 场景:面板拉出后两个窗口各显示哪些页签。
-// 期望:浏览器、模拟器、侧边聊天留在主窗口,其余在面板窗口;没拉出时不分。
+// 期望:模拟器、侧边聊天留在主窗口;浏览器在两边都拿得到桌面壳的内嵌浏览器时跟去面板
+// 窗口,否则(旧桌面壳、普通浏览器)留在主窗口;其余在面板窗口;没拉出时不分。
 {
   const tabs = [
     { key: 'f', type: 'file' }, { key: 'b', type: 'browser' }, { key: 't', type: 'terminal' },
@@ -115,7 +118,12 @@ function memoryStorage(initial = {}) {
   ];
   assert.deepEqual(panelWindowTabs(tabs, 'host').map((tab) => tab.key), ['b', 's', 'i']);
   assert.deepEqual(panelWindowTabs(tabs, 'panel').map((tab) => tab.key), ['f', 't', 'g']);
+  assert.deepEqual(panelWindowTabs(tabs, 'host', { browser: true }).map((tab) => tab.key), ['s', 'i']);
+  assert.deepEqual(panelWindowTabs(tabs, 'panel', { browser: true }).map((tab) => tab.key), ['f', 'b', 't', 'g']);
+  assert.deepEqual(panelWindowHostTabTypes({ browser: true }), ['ios-simulator', 'side-chat']);
+  assert.ok(panelWindowHostTabTypes().includes('browser'));
   assert.equal(panelWindowTabs(tabs, '').length, 6);
+  assert.equal(panelWindowTabs(tabs, '', { browser: true }).length, 6);
   // 共用的「当前页签」指向别的窗口的页签时,停在自己上次显示的那个。
   const panelTabs = panelWindowTabs(tabs, 'panel');
   assert.equal(panelWindowActiveTab(panelTabs, tabs[2], 'f').key, 't');
@@ -167,10 +175,12 @@ function fakeBus() {
   };
 }
 
-function scenario() {
+function scenario({ hostBrowser = false, panelBrowser = false, hostIntent = null, panelIntent = null } = {}) {
   const clock = fakeTimers();
   const bus = fakeBus();
-  const log = { hostStatus: [], openFailed: 0, opened: 0, intents: [], views: [], closed: 0, focused: 0, welcome: [] };
+  const log = {
+    hostStatus: [], openFailed: 0, opened: 0, intents: [], panelIntents: [], views: [], closed: 0, focused: 0, welcome: [],
+  };
   const hostStore = createSessionWorkbench({});
   const makeHost = (writer = 'host') => {
     const channel = bus.join();
@@ -185,9 +195,13 @@ function scenario() {
       openWindow: () => { log.opened += 1; },
       getToken: () => 'secret',
       getAppearance: () => ({ theme: 'dark' }),
+      browserCapable: hostBrowser,
       onChange: (status) => log.hostStatus.push(status),
       onOpenFailed: () => { log.openFailed += 1; },
-      onIntent: (name, args) => log.intents.push([name, args]),
+      onIntent: (name, args) => {
+        log.intents.push([name, args]);
+        return hostIntent?.(name, args);
+      },
       timers: clock.api,
     });
     return { host, replica, channel };
@@ -206,8 +220,13 @@ function scenario() {
       replica,
       closeWindow: () => { log.closed += 1; channel.close(); },
       focusWindow: () => { log.focused += 1; },
+      browserCapable: panelBrowser,
       onWelcome: (welcome) => log.welcome.push(welcome),
       onView: (view) => log.views.push(view),
+      onIntent: (name, args) => {
+        log.panelIntents.push([name, args]);
+        return panelIntent?.(name, args);
+      },
       timers: clock.api,
     });
     return { client, store, replica, channel };
@@ -237,7 +256,8 @@ const VIEW = { sessionId: 's1', workspaceHash: 'w' };
   client.start();
   assert.equal(host.status(), 'attached');
   assert.equal(client.status(), 'attached');
-  assert.deepEqual(log.welcome, [{ token: 'secret', appearance: { theme: 'dark' } }]);
+  assert.deepEqual(log.welcome, [{ token: 'secret', appearance: { theme: 'dark' }, browser: false }]);
+  assert.equal(host.browser(), false, '默认浏览器页签留在主窗口');
   assert.deepEqual(log.views, [VIEW]);
   assert.deepEqual(store.get(OWNER, 'previews'), { fileTabsByView: { v: [{ key: 'f1' }] } });
 
@@ -385,4 +405,115 @@ const VIEW = { sessionId: 's1', workspaceHash: 'w' };
   channel.close();
   clock.advance(PANEL_WINDOW_ORPHAN_GRACE_MS + 200);
   assert.equal(log.closed, 1);
+}
+
+// 场景:主窗口和面板页面都拿得到桌面壳的内嵌浏览器(桌面壳给面板页面装了转发)。
+// 期望:接上时商定浏览器页签跟去面板窗口;任何一边拿不到时都留在主窗口;放回之后不再算。
+{
+  const both = scenario({ hostBrowser: true, panelBrowser: true });
+  const { host } = both.makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  both.makePanel().client.start();
+  assert.equal(both.log.welcome[0].browser, true);
+  assert.equal(host.browser(), true);
+  host.dock();
+  assert.equal(host.browser(), false);
+
+  for (const options of [{ hostBrowser: true }, { panelBrowser: true }]) {
+    const one = scenario(options);
+    const side = one.makeHost();
+    side.host.setView(VIEW, OWNER);
+    side.host.open();
+    one.makePanel().client.start();
+    assert.equal(one.log.welcome[0].browser, false);
+    assert.equal(side.host.browser(), false);
+  }
+}
+
+// 触发场景:面板页面重新加载后换了能力(比如桌面壳升级后才有转发),又来报到。
+// 期望:主窗口照新的能力重新商定,并通知一次变化(浏览器页签要换窗口显示)。
+{
+  const { log, makeHost, makePanel } = scenario({ hostBrowser: true });
+  const { host } = makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  const panel = makePanel();
+  panel.client.start();
+  assert.equal(host.browser(), false);
+  const changes = log.hostStatus.length;
+  const { client } = createReconnectingPanel(panel, true);
+  client.start();
+  assert.equal(host.browser(), true);
+  assert.equal(log.hostStatus.length, changes + 1);
+  assert.equal(log.hostStatus.at(-1), 'attached');
+}
+
+// 同一个面板编号、同一个通道上重新报到(页面重新加载)。
+function createReconnectingPanel(previous, browserCapable) {
+  previous.client.stop();
+  const store = createSessionWorkbench({});
+  let client;
+  const replica = createWorkbenchReplica({
+    store, writer: 'panel-1b', role: 'panel', send: (batch) => client.sendBatch(batch),
+  });
+  client = createPanelWindowClient({
+    hostId: 'host000001',
+    panelId: 'panel-1',
+    channel: previous.channel,
+    replica,
+    browserCapable,
+  });
+  return { client };
+}
+
+// 场景:浏览器页签在面板窗口里,页内工具栏点了「发送批注」(发送在主窗口的输入框那里);
+// 主窗口的待发卡片点了编辑(批注模式在面板窗口的浏览器里)。
+// 期望:请求带着结果回来(也可以是 Promise);对面没有处理时回 null;对面断开时等着的
+// 请求立刻以失败结束;对面一直不回时到时间结束。
+{
+  const { clock, makeHost, makePanel } = scenario({
+    hostBrowser: true,
+    panelBrowser: true,
+    hostIntent: (name, args) => (name === 'submitAnnotations' ? Promise.resolve({ ok: true, annotations: args.length }) : undefined),
+    panelIntent: (name) => {
+      if (name === 'editAnnotation') return { ok: false, reason: 'missing_page', fn: () => {} };
+      if (name === 'throws') throw new Error('boom');
+      if (name === 'hang') return new Promise(() => {});
+      return undefined;
+    },
+  });
+  const { host } = makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  const { client } = makePanel();
+  client.start();
+
+  const results = [];
+  const submitted = client.requestIntent('submitAnnotations', ['s1']);
+  const edited = host.requestIntent('editAnnotation', [{ id: 'r1' }]);
+  const unhandled = host.requestIntent('nothing', []);
+  const failed = host.requestIntent('throws', []);
+  await Promise.all([submitted, edited, unhandled, failed].map((promise, index) => promise.then((value) => { results[index] = value; })));
+  assert.deepEqual(results[0], { ok: true, annotations: 1 });
+  assert.deepEqual(results[1], { ok: false, reason: 'missing_page' }, '结果只带得过 JSON 能表达的部分');
+  assert.equal(results[2], null);
+  assert.deepEqual(results[3], { ok: false, error: 'boom' });
+
+  // 普通的 sendIntent 不等回复,也不会让对面回一条结果。
+  assert.equal(client.sendIntent('pinSelectionContext', [{ text: 'x' }]), true);
+
+  const hanging = host.requestIntent('hang', [], 1000);
+  let timedOut = null;
+  hanging.then((value) => { timedOut = value; });
+  clock.advance(1200);
+  await Promise.resolve();
+  assert.equal(timedOut?.ok, false);
+
+  const pending = host.requestIntent('hang', []);
+  host.dock();
+  assert.equal((await pending).ok, false, '放回主窗口后等着的请求立刻结束');
+  assert.equal((await host.requestIntent('editAnnotation', [])).ok, false, '没接上时直接失败');
+  assert.equal((await client.requestIntent('submitAnnotations', [])).ok, false);
+  assert.ok(PANEL_WINDOW_INTENT_TIMEOUT_MS >= 60000);
 }

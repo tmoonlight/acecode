@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { hasNativeAgentBrowser } from './agentBrowser.js';
 import { getToken } from './auth.js';
 import { desktopUiMode } from './desktopShellMode.js';
 import {
@@ -22,6 +23,8 @@ import { createWorkbenchReplica } from './workbenchReplica.js';
 export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
   const available = useMemo(() => canOpenPanelWindow(), []);
   const [status, setStatus] = useState('docked');
+  // 浏览器页签此刻在不在面板窗口里(接上时商定,见 lib/panelWindow.js)。
+  const [browser, setBrowser] = useState(false);
   const hostRef = useRef(null);
   const intentHandlerRef = useRef(null);
   const latest = useRef(null);
@@ -56,7 +59,11 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
       },
       getToken,
       getAppearance: () => latest.current.appearance || null,
-      onChange: setStatus,
+      browserCapable: hasNativeAgentBrowser(),
+      onChange: (next) => {
+        setStatus(next);
+        setBrowser(host?.browser() === true);
+      },
       onOpenFailed: () => latest.current.onOpenFailed?.(),
       onIntent: (name, args) => intentHandlerRef.current?.(name, args),
     });
@@ -74,6 +81,7 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
       replica.dispose();
       channel.close();
       setStatus('docked');
+      setBrowser(false);
     };
   }, [available]);
 
@@ -96,9 +104,14 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
     available,
     // 当前页面的面板在不在别的窗口里:拉出了,而且这个页面的面板能拉出(是会话页)。
     attached: status === 'attached' && !!viewKey,
+    browser: status === 'attached' && browser,
     open: () => hostRef.current?.open(readPanelWindowSize()) ?? false,
     dock: () => hostRef.current?.dock(),
     focus: () => hostRef.current?.focus(),
+    // 要在面板窗口里做、等它结果的动作(编辑那边浏览器页签里的批注)。
+    requestIntent: (name, args) => (
+      hostRef.current?.requestIntent(name, args) ?? Promise.resolve({ ok: false, error: '面板窗口已断开' })
+    ),
     // 面板窗口里做的、要落到主窗口上的动作由谁来接(ChatView 登记)。
     setIntentHandler: (handler) => {
       intentHandlerRef.current = handler;
@@ -106,5 +119,5 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
         if (intentHandlerRef.current === handler) intentHandlerRef.current = null;
       };
     },
-  }), [available, status, viewKey]);
+  }), [available, browser, status, viewKey]);
 }

@@ -10,6 +10,8 @@
 #include <objc/runtime.h>
 
 #include "external_url.hpp"
+#include "panel_window_bindings.hpp"
+#include "panel_window_bridge.hpp"
 #include "panel_window_policy.hpp"
 #include "panel_window_state.hpp"
 #include "renderer_recovery.hpp"
@@ -19,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -53,6 +56,8 @@ bool g_quiet = false;  // 主窗口正在销毁:不再通知主页面
 bool g_remembered_loaded = false;
 std::optional<SavedDesktopWindowBounds> g_remembered;
 std::optional<WindowBackgroundColor> g_page_background;  // 主页面推来的 --ace-bg
+// 面板页面调用内嵌浏览器 binding 的接线(panel_window_bridge.hpp)。
+acecode::desktop::detail::PanelWindowBridge g_bridge;
 
 void* kPanelTitleContext = &kPanelTitleContext;
 void* kMainURLContext = &kMainURLContext;
@@ -82,6 +87,37 @@ WindowRect top_left_rect(NSRect frame, double primary_top) {
     return top_left_rect_from_cocoa_frame(
         {frame.origin.x, frame.origin.y, frame.size.width, frame.size.height}, primary_top);
 }
+
+// 脚本消息来自哪个源("scheme://host:port",与 web_origin 同一口径)。
+std::string script_message_origin(WKScriptMessage* message) {
+    WKSecurityOrigin* origin = message.frameInfo.securityOrigin;
+    NSString* host = origin.host ?: @"";
+    if ([host containsString:@":"] && ![host hasPrefix:@"["]) {
+        host = [NSString stringWithFormat:@"[%@]", host];
+    }
+    NSString* source = origin.port > 0
+        ? [NSString stringWithFormat:@"%@://%@:%ld/", origin.protocol, host,
+                                     static_cast<long>(origin.port)]
+        : [NSString stringWithFormat:@"%@://%@/", origin.protocol, host];
+    return web_origin(utf8(source));
+}
+
+// WebKit 要求带回复的脚本消息恰好回复一次:没回复就被释放时(应用退出、调用被丢弃)
+// 补一个失败回复。
+struct MacScriptReply {
+    explicit MacScriptReply(void (^reply)(id, NSString*)) : handler(reply) {}
+    MacScriptReply(const MacScriptReply&) = delete;
+    MacScriptReply& operator=(const MacScriptReply&) = delete;
+    ~MacScriptReply() {
+        if (handler) handler(nil, @"panel window bridge call was dropped");
+    }
+    void send(const std::string& json) {
+        void (^reply)(id, NSString*) = handler;
+        handler = nil;
+        if (reply) reply(ns_string(json), nil);
+    }
+    void (^handler)(id, NSString*) = nil;
+};
 
 void notify_main_page_panel_closed(const std::string& panel_id) {
     if (g_quiet) return;
@@ -191,6 +227,10 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
 - (void)handleCommand:(acecode::desktop::PanelWindowCommand)command
           fromOrigin:(const std::string&)origin;
 - (BOOL)closesForMainNavigation:(const std::string&)target;
+- (void)forwardBindingCall:(const std::string&)message
+                fromOrigin:(const std::string&)origin
+                     reply:(void (^)(id, NSString*))reply;
+- (void)evaluateScript:(const std::string&)script;
 @end
 
 // WKUserContentController 强持有消息处理对象;用一个只弱引用窗口控制器的转发对象,
@@ -206,18 +246,35 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     (void)userContentController;
     ACECodePanelWindowController* controller = self.controller;
     if (!controller || ![message.body isKindOfClass:[NSString class]]) return;
-    WKSecurityOrigin* origin = message.frameInfo.securityOrigin;
-    NSString* host = origin.host ?: @"";
-    if ([host containsString:@":"] && ![host hasPrefix:@"["]) {
-        host = [NSString stringWithFormat:@"[%@]", host];
-    }
-    NSString* source = origin.port > 0
-        ? [NSString stringWithFormat:@"%@://%@:%ld/", origin.protocol, host,
-                                     static_cast<long>(origin.port)]
-        : [NSString stringWithFormat:@"%@://%@/", origin.protocol, host];
     [controller handleCommand:parse_panel_window_mac_message(
                                   utf8(static_cast<NSString*>(message.body)))
-                   fromOrigin:web_origin(utf8(source))];
+                   fromOrigin:script_message_origin(message)];
+}
+
+@end
+
+// 内嵌浏览器那一组 binding 的调用(panel_window_bindings.hpp):带回复的消息,只认顶层
+// 文档。与上面一样只弱引用窗口控制器。
+API_AVAILABLE(macos(11.0))
+@interface ACECodePanelBindingBridge : NSObject <WKScriptMessageHandlerWithReply>
+@property(nonatomic, weak) ACECodePanelWindowController* controller;
+@end
+
+@implementation ACECodePanelBindingBridge
+
+- (void)userContentController:(WKUserContentController*)userContentController
+      didReceiveScriptMessage:(WKScriptMessage*)message
+                 replyHandler:(void (^)(id reply, NSString* errorMessage))replyHandler {
+    (void)userContentController;
+    ACECodePanelWindowController* controller = self.controller;
+    if (!controller || !message.frameInfo.isMainFrame ||
+        ![message.body isKindOfClass:[NSString class]]) {
+        replyHandler(nil, @"rejected");
+        return;
+    }
+    [controller forwardBindingCall:utf8(static_cast<NSString*>(message.body))
+                        fromOrigin:script_message_origin(message)
+                             reply:replyHandler];
 }
 
 @end
@@ -228,6 +285,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     NSWindow* _window;
     ACECodePanelWebView* _webView;
     ACECodePanelScriptBridge* _bridge;
+    id _bindingBridge;  // ACECodePanelBindingBridge(macOS 11+);不转接时为 nil
     BOOL _closing;
     BOOL _tornDown;
     BOOL _observingTitle;
@@ -275,6 +333,20 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     _bridge = [[ACECodePanelScriptBridge alloc] init];
     _bridge.controller = self;
     [content addScriptMessageHandler:_bridge name:ns_string(kPanelWindowMacMessageHandler)];
+    if (!g_bridge.init_script.empty()) {
+        if (@available(macOS 11.0, *)) {
+            [content addUserScript:[[WKUserScript alloc]
+                                       initWithSource:ns_string(g_bridge.init_script)
+                                        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                     forMainFrameOnly:YES]];
+            ACECodePanelBindingBridge* bindingBridge = [[ACECodePanelBindingBridge alloc] init];
+            bindingBridge.controller = self;
+            [content addScriptMessageHandlerWithReply:bindingBridge
+                                         contentWorld:[WKContentWorld pageWorld]
+                                                 name:ns_string(kPanelBridgeMacMessageHandler)];
+            _bindingBridge = bindingBridge;
+        }
+    }
 
     const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
@@ -391,6 +463,33 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     return main_navigation_closes_panel(_origin, target) ? YES : NO;
 }
 
+- (void)forwardBindingCall:(const std::string&)message
+                fromOrigin:(const std::string&)origin
+                     reply:(void (^)(id, NSString*))reply {
+    const auto call = parse_panel_bridge_call(message);
+    const auto handler = g_bridge.call;
+    if (_tornDown || origin != _origin || !call || !handler) {
+        reply(nil, @"rejected");
+        return;
+    }
+    auto once = std::make_shared<MacScriptReply>(reply);
+    handler((__bridge void*)_window, call->name, call->args_json,
+            [once, id = call->id](const std::string& result) {
+                once->send(panel_bridge_reply(id, result));
+            });
+}
+
+- (void)evaluateScript:(const std::string&)script {
+    if (_tornDown || !_webView) return;
+    [_webView evaluateJavaScript:ns_string(script) completionHandler:nil];
+}
+
+// 内嵌浏览器的原生视图挂在这个窗口里时搬回主窗口(agent_browser_surface_window.hpp)。
+- (void)releaseSurfaces {
+    const auto release = g_bridge.release;
+    if (release && _window) release((__bridge void*)_window);
+}
+
 - (void)rememberFrame {
     if (!_window || ([_window styleMask] & NSWindowStyleMaskFullScreen) != 0) return;
     SavedDesktopWindowBounds bounds;
@@ -410,6 +509,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     if (_tornDown) return;
     _tornDown = YES;
     ACECodePanelWindowController* keepAlive = self;
+    [self releaseSurfaces];  // 网页视图还在:原生视图从它上面搬走
     [self rememberFrame];
     if (_observingTitle) {
         @try {
@@ -422,6 +522,16 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     [_webView.configuration.userContentController
         removeScriptMessageHandlerForName:ns_string(kPanelWindowMacMessageHandler)];
     _bridge.controller = nil;
+    if (@available(macOS 11.0, *)) {
+        if (_bindingBridge) {
+            [_webView.configuration.userContentController
+                removeScriptMessageHandlerForName:ns_string(kPanelBridgeMacMessageHandler)
+                                     contentWorld:[WKContentWorld pageWorld]];
+            ACECodePanelBindingBridge* bindingBridge = _bindingBridge;
+            bindingBridge.controller = nil;
+            _bindingBridge = nil;
+        }
+    }
     _webView.navigationDelegate = nil;
     _webView.UIDelegate = nil;
     [_webView stopLoading];
@@ -505,6 +615,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
     case RendererRecoveryAction::Reload:
         LOG_WARN("[desktop] panel window web content process exited; reloading id=" +
                  utf8(_panelID));
+        [self releaseSurfaces];  // 新页面就绪后会重新要回
         [webView reload];
         break;
     case RendererRecoveryAction::GiveUp:
@@ -699,6 +810,16 @@ void set_mac_panel_window_background(WindowBackgroundColor color) {
     g_page_background = color;
     for (ACECodePanelWindowController* controller in [g_panels allValues]) {
         [controller applyFrameTheme];
+    }
+}
+
+void install_panel_window_bridge(PanelWindowBridge bridge) {
+    g_bridge = std::move(bridge);
+}
+
+void eval_in_panel_windows(const std::string& js) {
+    for (ACECodePanelWindowController* controller in [g_panels allValues]) {
+        [controller evaluateScript:js];
     }
 }
 

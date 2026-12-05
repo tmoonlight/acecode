@@ -37,10 +37,15 @@ const HELLO_RETRY_MS = 700;
 
 // 这些页签的内容是主窗口里的原生视图或主页面里的对话,换不了窗口,留在主窗口。
 export const PANEL_WINDOW_HOST_TAB_TYPES = Object.freeze([
-  PREVIEW_TAB_TYPES.BROWSER,
   PREVIEW_TAB_TYPES.SIMULATOR,
   PREVIEW_TAB_TYPES.SIDE_CHAT,
 ]);
+// 内嵌浏览器页签:两个页面都拿得到桌面壳的内嵌浏览器时跟着面板走(桌面壳把原生视图挂到
+// 面板窗口里),否则留在主窗口(旧桌面壳、普通浏览器)。是否跟着走在接上时商定(hello /
+// welcome 里的 browser)。
+export const PANEL_WINDOW_BROWSER_TAB_TYPE = PREVIEW_TAB_TYPES.BROWSER;
+// 请求式的跨窗口动作(发送批注、编辑批注)等对面回复的上限。
+export const PANEL_WINDOW_INTENT_TIMEOUT_MS = 120000;
 
 export function newPanelWindowId(random = globalThis.crypto) {
   const id = random?.randomUUID?.();
@@ -159,11 +164,19 @@ export function panelWindowDocumentTitle(sessionTitle = '') {
   return title ? `${prefix} - ${title}` : prefix;
 }
 
+// 面板拉出后留在主窗口的页签类型;browser:浏览器页签是否跟着面板走。
+export function panelWindowHostTabTypes({ browser = false } = {}) {
+  return browser
+    ? PANEL_WINDOW_HOST_TAB_TYPES
+    : [PANEL_WINDOW_BROWSER_TAB_TYPE, ...PANEL_WINDOW_HOST_TAB_TYPES];
+}
+
 // role:'host' = 主窗口且面板已拉出;'panel' = 面板窗口;其它 = 没拉出,全部页签都在这里。
-export function panelWindowTabs(tabs, role) {
+export function panelWindowTabs(tabs, role, { browser = false } = {}) {
   const list = Array.isArray(tabs) ? tabs : [];
-  if (role === 'host') return list.filter((tab) => PANEL_WINDOW_HOST_TAB_TYPES.includes(tab?.type));
-  if (role === 'panel') return list.filter((tab) => !PANEL_WINDOW_HOST_TAB_TYPES.includes(tab?.type));
+  const hostTypes = panelWindowHostTabTypes({ browser });
+  if (role === 'host') return list.filter((tab) => hostTypes.includes(tab?.type));
+  if (role === 'panel') return list.filter((tab) => !hostTypes.includes(tab?.type));
   return list;
 }
 
@@ -187,6 +200,63 @@ const realTimers = {
   now: () => Date.now(),
 };
 
+// 结果要能过广播通道(结构化克隆):只留 JSON 能表达的部分。
+function intentResultValue(value) {
+  if (value === undefined) return null;
+  try { return JSON.parse(JSON.stringify(value)); } catch { return null; }
+}
+
+// 对面发来的动作。带 id 的是请求,处理完(可以是 Promise)把结果回过去。
+function answerIntent(post, message, handler) {
+  let result;
+  try {
+    result = handler(message.name, Array.isArray(message.args) ? message.args : []);
+  } catch (error) {
+    result = { ok: false, error: String(error?.message || error || '') };
+  }
+  if (!message.id) return;
+  Promise.resolve(result).then(
+    (value) => post('intentResult', { id: message.id, result: intentResultValue(value) }),
+    (error) => post('intentResult', {
+      id: message.id,
+      result: { ok: false, error: String(error?.message || error || '') },
+    }),
+  );
+}
+
+// 本端发出、等对面回复的请求。
+function createIntentRequests(timers) {
+  const pending = new Map();
+  let next = 0;
+  return {
+    start(timeoutMs = PANEL_WINDOW_INTENT_TIMEOUT_MS) {
+      next += 1;
+      const id = next;
+      let finish;
+      const promise = new Promise((resolve) => { finish = resolve; });
+      const timer = timers.set(() => {
+        if (pending.delete(id)) finish({ ok: false, error: '另一个窗口没有回应' });
+      }, timeoutMs);
+      pending.set(id, (result) => {
+        timers.clear(timer);
+        finish(result);
+      });
+      return { id, promise };
+    },
+    settle(id, result) {
+      const done = pending.get(id);
+      if (!done) return;
+      pending.delete(id);
+      done(result ?? null);
+    },
+    failAll() {
+      const waiting = [...pending.values()];
+      pending.clear();
+      waiting.forEach((done) => done({ ok: false, error: '面板窗口已断开' }));
+    },
+  };
+}
+
 // 主窗口一端。channel:{ post(message), onMessage(handler) };replica:workbenchReplica。
 export function createPanelWindowHost({
   hostId,
@@ -195,6 +265,8 @@ export function createPanelWindowHost({
   openWindow,
   getToken = () => '',
   getAppearance = () => null,
+  // 主页面自己拿得到桌面壳的内嵌浏览器:浏览器页签能不能跟着面板走的一半条件。
+  browserCapable = false,
   onChange = () => {},
   onOpenFailed = () => {},
   onIntent = () => {},
@@ -204,9 +276,11 @@ export function createPanelWindowHost({
   let panelId = '';
   let view = null;
   let owner = '';
+  let browser = false;
   let lastHeard = 0;
   let openTimer = null;
   let pingTimer = null;
+  const requests = createIntentRequests(timers);
   const post = (type, payload = {}) => channel.post(envelope(hostId, 'host', panelId, type, replica.time(), payload));
   const setStatus = (next) => {
     if (status === next) return;
@@ -221,7 +295,9 @@ export function createPanelWindowHost({
   const dockNow = () => {
     stopTimers();
     panelId = '';
+    browser = false;
     replica.setOwner('');
+    requests.failAll();
     setStatus('docked');
   };
   const schedulePing = () => {
@@ -233,16 +309,21 @@ export function createPanelWindowHost({
       schedulePing();
     }, PANEL_WINDOW_PING_INTERVAL_MS);
   };
-  const attach = (id) => {
+  const attach = (id, panelBrowser) => {
     stopTimers();
     panelId = id;
     lastHeard = timers.now();
+    const nextBrowser = browserCapable === true && panelBrowser === true;
+    const browserChanged = browser !== nextBrowser;
+    browser = nextBrowser;
     replica.setOwner(view ? owner : '');
+    if (status === 'attached' && browserChanged) onChange(status);
     setStatus('attached');
     post('welcome', {
       token: getToken() || '',
       view,
       appearance: getAppearance(),
+      browser,
       snapshot: replica.snapshot(),
     });
     schedulePing();
@@ -257,7 +338,7 @@ export function createPanelWindowHost({
         channel.post(envelope(hostId, 'host', message.panel, 'close', replica.time(), {}));
         return;
       }
-      attach(message.panel);
+      attach(message.panel, message.browser);
       return;
     }
     if (message.panel !== panelId || status !== 'attached') {
@@ -267,12 +348,15 @@ export function createPanelWindowHost({
     }
     lastHeard = timers.now();
     if (message.type === 'units') replica.receive(message.batch);
-    else if (message.type === 'intent') onIntent(message.name, message.args);
+    else if (message.type === 'intent') answerIntent(post, message, onIntent);
+    else if (message.type === 'intentResult') requests.settle(message.id, message.result);
     else if (message.type === 'bye') dockNow();
   });
 
   return {
     status: () => status,
+    // 浏览器页签此刻是不是在面板窗口里。
+    browser: () => status === 'attached' && browser,
     // 页面加载完先喊一声:主页面重载前拉出去的面板窗口还开着的话,会重新报到。
     start() { post('hello'); },
     open(size) {
@@ -305,9 +389,17 @@ export function createPanelWindowHost({
     },
     sendBatch(batch) { if (status === 'attached') post('units', { batch }); },
     sendAppearance(appearance) { if (status === 'attached') post('appearance', { appearance }); },
+    // 要在面板窗口里做的动作(比如编辑那边浏览器页签里的批注),等它的结果。
+    requestIntent(name, args, timeoutMs) {
+      if (status !== 'attached') return Promise.resolve({ ok: false, error: '面板窗口已断开' });
+      const request = requests.start(timeoutMs);
+      post('intent', { name, args, id: request.id });
+      return request.promise;
+    },
     // 主页面要离开了(重载、切换工作区、关闭)。面板窗口会等一会儿看它回不回来。
     leave() {
       stopTimers();
+      requests.failAll();
       post('bye');
     },
   };
@@ -321,9 +413,12 @@ export function createPanelWindowClient({
   replica,
   closeWindow = () => {},
   focusWindow = () => {},
+  // 本页面拿得到桌面壳的内嵌浏览器(lib/panelAgentBrowserBridge.js),报到时告诉主窗口。
+  browserCapable = false,
   onWelcome = () => {},
   onView = () => {},
   onAppearance = () => {},
+  onIntent = () => {},
   onChange = () => {},
   timers = realTimers,
 }) {
@@ -331,6 +426,7 @@ export function createPanelWindowClient({
   let helloTimer = null;
   let orphanTimer = null;
   let left = false;
+  const requests = createIntentRequests(timers);
   const post = (type, payload = {}) => channel.post(envelope(hostId, 'panel', panelId, type, replica.time(), payload));
   const setStatus = (next) => {
     if (status === next) return;
@@ -345,7 +441,7 @@ export function createPanelWindowClient({
     if (helloTimer !== null) timers.clear(helloTimer);
     helloTimer = null;
     if (left || status === 'attached') return;
-    post('hello');
+    post('hello', { browser: browserCapable === true });
     helloTimer = timers.set(hello, HELLO_RETRY_MS);
   };
   const waitForHost = () => {
@@ -374,6 +470,7 @@ export function createPanelWindowClient({
       return;
     }
     if (message.type === 'bye') {
+      requests.failAll();
       setStatus('connecting');
       waitForHost();
       return;
@@ -383,7 +480,11 @@ export function createPanelWindowClient({
     if (message.type === 'welcome') {
       if (helloTimer !== null) timers.clear(helloTimer);
       helloTimer = null;
-      onWelcome({ token: message.token || '', appearance: message.appearance || null });
+      onWelcome({
+        token: message.token || '',
+        appearance: message.appearance || null,
+        browser: message.browser === true,
+      });
       applyView(message);
       setStatus('attached');
     } else if (message.type === 'view') applyView(message);
@@ -391,7 +492,9 @@ export function createPanelWindowClient({
     else if (message.type === 'appearance') onAppearance(message.appearance || null);
     else if (message.type === 'ping') post('pong');
     else if (message.type === 'focus') focusWindow();
-    else if (message.type === 'close') { left = true; closeWindow(); }
+    else if (message.type === 'intent') answerIntent(post, message, onIntent);
+    else if (message.type === 'intentResult') requests.settle(message.id, message.result);
+    else if (message.type === 'close') { left = true; requests.failAll(); closeWindow(); }
   });
 
   return {
@@ -404,12 +507,20 @@ export function createPanelWindowClient({
       post('intent', { name, args });
       return true;
     },
+    // 同上,但要主窗口的处理结果(比如发送批注成没成)。
+    requestIntent(name, args, timeoutMs) {
+      if (left || status !== 'attached') return Promise.resolve({ ok: false, error: '没有连上主窗口' });
+      const request = requests.start(timeoutMs);
+      post('intent', { name, args, id: request.id });
+      return request.promise;
+    },
     // 窗口要关了(用户点了关闭、点了「放回主窗口」、页面被卸载):告诉主窗口把面板接回去。
     leave() {
       if (left) return;
       left = true;
       if (helloTimer !== null) timers.clear(helloTimer);
       clearOrphan();
+      requests.failAll();
       post('bye');
     },
     dock() {
@@ -422,6 +533,7 @@ export function createPanelWindowClient({
       if (helloTimer !== null) timers.clear(helloTimer);
       helloTimer = null;
       clearOrphan();
+      requests.failAll();
     },
   };
 }

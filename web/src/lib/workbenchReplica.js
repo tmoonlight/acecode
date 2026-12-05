@@ -15,8 +15,10 @@ export const SEEDED_FIELD_PREFIXES = Object.freeze([
 ]);
 // 按两层键切开的字段。
 const DEEP_FIELDS = new Set(['previews']);
-// 页签状态里只属于主窗口的部分:内嵌浏览器、iOS 模拟器的页面是主窗口里的原生视图,
-// 面板窗口没有这些视图,不能替主窗口决定它们开着哪些。
+// 页签状态里只由主窗口写的部分:内嵌浏览器、iOS 模拟器的页签记录跟着原生页面走,由主窗口
+// 按原生页面列表补齐、收掉。浏览器页签跟去面板窗口时(lib/panelWindow.js),面板窗口里
+// 开页、关页会先改自己的副本让界面立刻有反应,但这些改动不发出去:原生页面开了 / 关了之后
+// 主窗口对账写下的记录会同步过来,把面板窗口的副本盖掉。
 export const HOST_ONLY_PREVIEW_KEYS = Object.freeze(['browserTabsBySession', 'simulatorTabsBySession']);
 
 function isPlainObject(value) {
