@@ -76,6 +76,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Compile the macOS panel window bridge
+        shell: bash
+        run: |
+          for arch in arm64 x86_64; do
+            xcrun --sdk macosx clang++ -arch "$arch" -std=c++17 -fobjc-arc -fsyntax-only \
+              -Isrc/apps -Isrc/base src/apps/desktop/panel_window_mac.mm
+          done
+
       - name: Test native installer and both UI architectures
         run: bash tests/scripts/macos_installer_test.sh
 
