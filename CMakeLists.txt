@@ -12,7 +12,7 @@ if(CMAKE_HOST_WIN32 AND DEFINED CMAKE_TOOLCHAIN_FILE AND CMAKE_TOOLCHAIN_FILE MA
     set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "Vcpkg target triplet" FORCE)
 endif()
 
-project(acecode VERSION 1.0.40 LANGUAGES C CXX)
+project(acecode VERSION 1.0.41 LANGUAGES C CXX)
 
 # vcpkg 静态 triplet 对应静态运行库(MT/MTd),各目标一律引用这个变量,不要再写死。
 set(ACECODE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
