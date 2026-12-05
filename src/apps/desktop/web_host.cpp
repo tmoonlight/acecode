@@ -74,6 +74,7 @@
 #  import <WebKit/WebKit.h>
 #  include <objc/runtime.h>
 #  include "panel_window_mac.hpp"
+#  include "panel_window_policy.hpp"
 #  include "titlebar_buttons_mac.hpp"
 #  include "window_placement_mac.hpp"
 #endif
@@ -2020,7 +2021,11 @@ struct WebHost::Impl {
         configure_mac_window_chrome(*w);
         install_mac_edit_menu(*w);
         install_mac_microphone_permission(*w);
-        if (auto view = w->widget(); view.ok()) detail::install_mac_panel_windows(static_cast<WKWebView*>(view.value()));
+        if (auto view = w->widget();
+            view.ok() && detail::install_mac_panel_windows(static_cast<WKWebView*>(view.value()))) {
+            // 标记必须经库的 init 注入:库每次 bind 都 removeAllUserScripts,只补回它自己记的脚本。
+            w->init(kPanelWindowHostInitScript);
+        }
         detail::install_mac_invite_events();
         mac_focus_observer = install_mac_focus_existing_observer(*w);
         mac_window_focus = std::make_unique<detail::MacWindowFocusObservers>(*w);
@@ -2394,10 +2399,15 @@ bool WebHost::set_background_color(const std::string& color_text) {
     if (!impl_->w) return false;
     apply_window_background(*impl_->w, impl_->hwnd(), *color);
     return true;
+#elif defined(__APPLE__)
+    // 主窗口的标题栏透明、resize 重绘同步,不需要打底色;只给面板窗口的标题栏用。
+    auto color = parse_window_background_color(color_text);
+    if (!color) return false;
+    detail::set_mac_panel_window_background(*color);
+    return true;
 #else
-    // v1 只覆盖 Windows(WebView2 的 resize 黑边是本 bridge 存在的动因;
-    // WKWebView/WebKitGTK 的 resize 重绘同步得多)。非 Windows 返回 false,
-    // 前端 fire-and-forget 静默吞。
+    // WebKitGTK 的 resize 重绘同步得多,不需要打底色。返回 false,前端
+    // fire-and-forget 静默吞。
     (void)color_text;
     return false;
 #endif
