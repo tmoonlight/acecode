@@ -52,6 +52,7 @@ CreateWebViewImp g_original_create_web_view = nullptr;
 bool g_quiet = false;  // 主窗口正在销毁:不再通知主页面
 bool g_remembered_loaded = false;
 std::optional<SavedDesktopWindowBounds> g_remembered;
+std::optional<WindowBackgroundColor> g_page_background;  // 主页面推来的 --ace-bg
 
 void* kPanelTitleContext = &kPanelTitleContext;
 void* kMainURLContext = &kMainURLContext;
@@ -186,6 +187,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
                        features:(WKWindowFeatures*)features;
 - (void)showInFront;
 - (void)closeNow;
+- (void)applyFrameTheme;
 - (void)handleCommand:(acecode::desktop::PanelWindowCommand)command
           fromOrigin:(const std::string&)origin;
 - (BOOL)closesForMainNavigation:(const std::string&)target;
@@ -311,6 +313,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
         }
     }
     _window.contentView = _webView;
+    [self applyFrameTheme];
     [_webView addObserver:self
                forKeyPath:@"title"
                   options:NSKeyValueObservingOptionNew
@@ -341,6 +344,21 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
         _startMaximized = NO;
         if (![_window isZoomed]) [_window zoom:nil];
     }
+}
+
+// 标题栏跟随页面底色:透明标题栏露出窗口底色,明暗(标题文字、红绿灯)按底色深浅定。
+// 否则应用是深色主题、系统是浅色时,深色页面上压着一条浅色标题栏。
+- (void)applyFrameTheme {
+    if (_tornDown || !g_page_background) return;
+    const WindowBackgroundColor color = *g_page_background;
+    _window.titlebarAppearsTransparent = YES;
+    _window.backgroundColor = [NSColor colorWithSRGBRed:color.r / 255.0
+                                                  green:color.g / 255.0
+                                                   blue:color.b / 255.0
+                                                  alpha:1.0];
+    _window.appearance = [NSAppearance appearanceNamed:window_background_is_dark(color)
+                                                           ? NSAppearanceNameDarkAqua
+                                                           : NSAppearanceNameAqua];
 }
 
 // 无条件关窗(不再询问页面)。
@@ -637,13 +655,13 @@ WKWebView* acecode_main_create_web_view(id self,
 
 namespace acecode::desktop::detail {
 
-void install_mac_panel_windows(WKWebView* main_view) {
-    if (!main_view) return;
+bool install_mac_panel_windows(WKWebView* main_view) {
+    if (!main_view) return false;
     id delegate = main_view.UIDelegate;
     Class delegate_class = delegate ? object_getClass(delegate) : Nil;
     if (!delegate_class) {
         LOG_WARN("[desktop] panel windows unavailable: the main web view has no UI delegate");
-        return;
+        return false;
     }
     const SEL selector =
         @selector(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:);
@@ -661,7 +679,7 @@ void install_mac_panel_windows(WKWebView* main_view) {
         if (!class_addMethod(delegate_class, selector, replacement,
                              description.types ? description.types : "@@:@@@@")) {
             LOG_WARN("[desktop] panel windows unavailable: could not extend the UI delegate");
-            return;
+            return false;
         }
     }
     // WebKit 只在 setUIDelegate: 里记录代理实现了哪些方法;补完方法必须重新赋值一次,
@@ -671,14 +689,17 @@ void install_mac_panel_windows(WKWebView* main_view) {
 
     g_main_view = main_view;
     g_quiet = false;
-    // 钩子已装上:告诉主页面「这个桌面壳会承接面板窗口」。
-    [main_view.configuration.userContentController
-        addUserScript:[[WKUserScript alloc]
-                          initWithSource:ns_string(kPanelWindowHostInitScript)
-                           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-                        forMainFrameOnly:YES]];
     [g_main_observer invalidate];
     g_main_observer = [[ACECodePanelMainObserver alloc] initWithView:main_view];
+    LOG_INFO("[desktop] panel window host installed");
+    return true;
+}
+
+void set_mac_panel_window_background(WindowBackgroundColor color) {
+    g_page_background = color;
+    for (ACECodePanelWindowController* controller in [g_panels allValues]) {
+        [controller applyFrameTheme];
+    }
 }
 
 void shutdown_mac_panel_windows() {
