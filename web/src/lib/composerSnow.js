@@ -74,11 +74,11 @@ export function paintFrost(canvas, seed, dark, width, height) {
   }
   // A small crisscross of crystals fills the corner itself.
   const mesh = Math.min(24, height * .3);
-  for (let i = 0, count = mesh * 1.3; i < count; i++) {
+  for (let i = 0, count = mesh * 1.8; i < count; i++) {
     const angle = random() * Math.PI / 2;
     const reach = 2 + random() ** 1.2 * mesh;
     needle(5 + reach * Math.cos(angle), 4 + reach * Math.sin(angle),
-      angle + (random() - .5) * 1.4, 3 + random() * 6, .28 + .32 * (1 - reach / (mesh + 2)));
+      angle + (random() - .5) * 1.4, 2.5 + random() * 4.5, .18 + .26 * (1 - reach / (mesh + 2)));
   }
 }
 
