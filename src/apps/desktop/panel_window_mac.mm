@@ -352,14 +352,15 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
 - (void)handleCommand:(acecode::desktop::PanelWindowCommand)command
           fromOrigin:(const std::string&)origin {
     if (_tornDown || origin != _origin) return;
-    __weak ACECodePanelWindowController* weakSelf = self;
     switch (command) {
-    case PanelWindowCommand::Close:
+    case PanelWindowCommand::Close: {
         // 不在脚本消息回调里拆网页视图,推迟到回调返回之后。
+        __weak ACECodePanelWindowController* weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{
             [weakSelf closeNow];
         });
         break;
+    }
     case PanelWindowCommand::Focus:
         [self showInFront];
         break;
