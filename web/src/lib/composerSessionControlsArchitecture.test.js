@@ -393,7 +393,20 @@ run('compressed composer controls retain the model name while other controls use
   assert.doesNotMatch(styles, /\.ace-composer-model-(?:label|button)\s*\{[^}]*max-width:/s);
   assert.match(component, /const modelLabel = selectedModelName \|\| modelMenu\.selectedOption\?\.name \|\| modelMenu\.displayLabel/);
   assert.match(component, /aria-label=\{modelMenu\.displayLabel\}/);
-  assert.match(component, /element\.getBoundingClientRect\(\)\.width - overflowWidth\(\)/);
+  assert.match(component, /layoutRect\(element\)\.width - overflowWidth\(\)/);
+  // 触发场景:侧边聊天窗口打开时从顶栏按钮缩放出来,动画期间底栏重新测量。
+  // 期望行为:读数先除以外层缩放换回布局像素,与 gap / padding 等 CSS 像素同单位比较。
+  // 回归:混着比会把宽裕的底栏判成太挤,停在堆叠布局,模型按钮被拉成整行大按钮。
+  const adaptive = component.slice(
+    component.indexOf('function useAdaptiveComposerControls'),
+    component.indexOf('function PermissionShieldIcon'),
+  );
+  assert.match(component, /function composerLayoutScale\(root\)[\s\S]*?getComputedStyle\(root\)\.width/);
+  assert.match(adaptive, /const scale = composerLayoutScale\(root\)/);
+  assert.doesNotMatch(
+    adaptive.replace(/const layoutRect = [\s\S]*?\n {6}\};/, ''),
+    /\b(?:element|rect|item)\.getBoundingClientRect\(\)\.(?:width|left|right)/,
+  );
 });
 
 run('removable composer chips share the same icon and label scale', () => {

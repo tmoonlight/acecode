@@ -131,6 +131,62 @@ try {
   assert.equal(mobile.compact, 'false', JSON.stringify(mobile));
   assert.equal(mobile.clipped, false, JSON.stringify(mobile));
   await page.screenshot({ path: path.join(output, 'mobile-full-name.png') });
+  // 触发场景:侧边聊天窗口打开时从顶栏按钮缩放出来(Web Animations 的 transform),
+  // 动画期间底栏重新测量(模型名到达 / 窗口重新锚定触发 ResizeObserver)。
+  // 期望行为:缩放下量出的结果与不缩放时一致(堆叠 / 收缩状态相同,模型宽度误差不超过 1px)。
+  // 回归:读数没换回布局像素时,宽裕的底栏被判成太挤,停在堆叠布局,模型按钮被拉成整行大按钮,
+  // 动画结束后底栏尺寸不变,ResizeObserver 不再触发,一直保持这个样子。
+  await page.setViewportSize({ width: 1100, height: 500 });
+  const snapshot = () => page.evaluate(() => {
+    const footer = document.querySelector('.ace-composer-session-footer');
+    const model = document.querySelector('[data-composer-control="model"]');
+    return {
+      stacked: footer.dataset.stacked === 'true',
+      ultraCompact: footer.dataset.ultraCompact,
+      compact: [...footer.querySelectorAll('[data-adaptive-composer-control="true"]')]
+        .map(element => `${element.dataset.composerControl}:${element.dataset.compact}`).join(','),
+      inlineWidth: Number.parseFloat(model.style.width) || 0,
+      width: model.getBoundingClientRect().width,
+    };
+  });
+  const measureScaled = async ({ before = {}, patch, scale }) => {
+    // 先换一个模型名,缩放后再换回来,保证重测发生在缩放状态下。
+    await set({ ...patch, ...before, name: 'ACEModel-aurora-before' });
+    await page.evaluate(async ({ patch, scale }) => {
+      const fixture = document.getElementById('fixture');
+      fixture.style.transformOrigin = '0 0';
+      fixture.style.transform = `scale(${scale[0]}, ${scale[1]})`;
+      window.updateFixture(patch);
+      // 动画时长量级:期间 ResizeObserver 触发的重测也都发生在缩放状态下。
+      await new Promise(resolve => setTimeout(resolve, 200));
+      fixture.style.transform = '';
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { patch, scale });
+    return snapshot();
+  };
+  const scaledCases = [];
+  // 0.028 / 0.04 是从顶栏按钮放大时的起始比例量级;0.97 接近 1,抓「容差内当成 1」的写法。
+  for (const scale of [[0.028, 0.04], [0.6, 0.6], [0.97, 0.97]]) {
+    for (const patch of [
+      { width: 850, extras: false, name: 'ACEModel-aurora' },
+      { width: 360, extras: true, name: 'ACEModel-aurora' },
+    ]) scaledCases.push({ patch, scale });
+  }
+  // 缩放期间容器宽度变化(窗口重新锚定)。
+  scaledCases.push({ before: { width: 850 }, patch: { width: 700, extras: false, name: 'ACEModel-aurora' },
+    scale: [0.028, 0.04] });
+  for (const item of scaledCases) {
+    await set(item.patch);
+    const base = await snapshot();
+    const scaled = await measureScaled(item);
+    const detail = JSON.stringify({ ...item, base, scaled });
+    assert.equal(scaled.stacked, base.stacked, detail);
+    assert.equal(scaled.ultraCompact, base.ultraCompact, detail);
+    assert.equal(scaled.compact, base.compact, detail);
+    assert.ok(Math.abs(scaled.inlineWidth - base.inlineWidth) <= 1, detail);
+    assert.ok(Math.abs(scaled.width - base.width) <= 1, detail);
+    if (item.patch.width === 850) assert.equal(scaled.stacked, false, detail);
+  }
   assert.deepEqual(errors, []);
   console.log('[pass] production composer keeps full names, clips only when constrained, restores on resize, and preserves menu details');
   console.log(`Screenshots: ${output}`);

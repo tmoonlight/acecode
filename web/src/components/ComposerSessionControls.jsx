@@ -17,6 +17,17 @@ function permissionTextClass(color) {
   return 'text-danger';
 }
 
+// 外层带缩放 transform 时(侧边聊天窗口从顶栏按钮放大出来的动画),getBoundingClientRect
+// 读到的是缩放后的画面,而 gap / padding / max-width / 最小宽度是没缩放的 CSS 像素;
+// 混着比会把宽裕的底栏判成太挤并停在堆叠布局。读数一律先换回布局像素。
+function composerLayoutScale(root) {
+  const visual = root.getBoundingClientRect().width;
+  const layout = Number.parseFloat(getComputedStyle(root).width);
+  if (!(visual > 0) || !(layout > 0)) return 1;
+  const scale = visual / layout;
+  return Math.abs(scale - 1) < 0.001 ? 1 : scale;
+}
+
 function useAdaptiveComposerControls(rootRef, measureKey) {
   const [compactControls, setCompactControls] = useState(() => new Set());
 
@@ -27,6 +38,18 @@ function useAdaptiveComposerControls(rootRef, measureKey) {
     const update = () => {
       const controls = [...root.querySelectorAll('[data-adaptive-composer-control="true"]')];
       if (controls.length === 0) return;
+      const scale = composerLayoutScale(root);
+      // 横向位置相对底栏左边缘;缩放时对齐到布局的 1/64 像素网格,取整不被浮点误差多进一位。
+      const toLayout = (value) => (scale === 1 ? value : Math.round((value / scale) * 64) / 64);
+      const layoutRect = (element) => {
+        const rect = element.getBoundingClientRect();
+        const origin = root.getBoundingClientRect().left;
+        return {
+          left: toLayout(rect.left - origin),
+          right: toLayout(rect.right - origin),
+          width: toLayout(rect.width),
+        };
+      };
       root.removeAttribute('data-stacked');
       root.setAttribute('data-ultra-compact', 'false');
 
@@ -39,7 +62,7 @@ function useAdaptiveComposerControls(rootRef, measureKey) {
 
       const desiredWidths = controls.map((element) => {
         const cap = Number.parseFloat(getComputedStyle(element).maxWidth);
-        const natural = Math.ceil(element.getBoundingClientRect().width);
+        const natural = Math.ceil(layoutRect(element).width);
         return Number.isFinite(cap) ? Math.min(natural, cap) : natural;
       });
 
@@ -50,14 +73,15 @@ function useAdaptiveComposerControls(rootRef, measureKey) {
       root.getBoundingClientRect();
 
       const overflowWidth = () => {
-        const rootRect = root.getBoundingClientRect();
+        const rootRect = layoutRect(root);
         const right = root.querySelector('.ace-composer-session-right');
         const leftControls = [...root.querySelectorAll('.ace-composer-session-left > [data-composer-control]')]
-          .filter((element) => element.getBoundingClientRect().width > 0);
+          .map((element) => layoutRect(element))
+          .filter((rect) => rect.width > 0);
         const leftEdge = leftControls.length > 0
-          ? Math.max(...leftControls.map((element) => element.getBoundingClientRect().right))
+          ? Math.max(...leftControls.map((rect) => rect.right))
           : rootRect.left;
-        const rightItems = right ? [...right.children].map((element) => element.getBoundingClientRect())
+        const rightItems = right ? [...right.children].map((element) => layoutRect(element))
           .filter((rect) => rect.width > 0) : [];
         if (!rightItems.length) return 0;
         const style = getComputedStyle(root);
@@ -85,7 +109,7 @@ function useAdaptiveComposerControls(rootRef, measureKey) {
         nextCompact.add(controlName);
         element.setAttribute('data-compact', 'true');
         const width = controlName === 'model'
-          ? Math.max(minimumWidth, Math.floor(element.getBoundingClientRect().width - overflowWidth()))
+          ? Math.max(minimumWidth, Math.floor(layoutRect(element).width - overflowWidth()))
           : minimumWidth;
         if (controlName === 'model') element.style.width = `${width}px`;
         element.style.flex = `0 0 ${width}px`;
