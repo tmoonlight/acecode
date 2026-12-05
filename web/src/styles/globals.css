@@ -5592,7 +5592,7 @@ a.ace-thread-link:focus-visible {
   flex-direction: column;
   gap: 16px;
   width: 100%;
-  max-width: 768px;
+  max-width: 640px;
   margin: 0 auto;
 }
 .ace-preview-newtab-heading {
@@ -5603,30 +5603,30 @@ a.ace-thread-link:focus-visible {
 }
 .ace-preview-newtab-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
 }
 .ace-preview-newtab-card,
 .ace-preview-newtab-split-main {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 22px;
+  justify-content: center;
+  gap: 8px;
   min-width: 0;
-  padding: 18px;
+  padding: 14px 16px;
   border: 0;
   color: var(--ace-fg);
   font: inherit;
-  font-size: 14px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms;
 }
 .ace-preview-newtab-card {
   position: relative;
-  min-height: 104px;
-  border-radius: 16px;
+  min-height: 80px;
+  border-radius: 14px;
   background: var(--ace-surface-alt);
 }
 .ace-preview-newtab-card:hover:not(:disabled) {
@@ -5661,7 +5661,7 @@ a.ace-thread-link:focus-visible {
   background: transparent;
 }
 .ace-preview-newtab-split-caret {
-  flex: 0 0 34px;
+  flex: 0 0 32px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5761,9 +5761,12 @@ a.ace-thread-link:focus-visible {
 .ace-agent-browser-toolbar-button .is-spinning {
   animation: ace-browser-toolbar-spin 900ms linear infinite;
 }
-.ace-agent-browser-address-form {
+.ace-agent-browser-address-anchor {
+  position: relative;
   flex: 1 1 auto;
   min-width: 80px;
+}
+.ace-agent-browser-address-form {
   height: 32px;
   display: flex;
   align-items: center;
@@ -5794,6 +5797,61 @@ a.ace-thread-link:focus-visible {
 }
 .ace-agent-browser-address::placeholder {
   color: var(--ace-fg-mute);
+}
+.ace-agent-browser-address-suggestions {
+  position: absolute;
+  z-index: 20;
+  inset-inline: 0;
+  top: calc(100% + 5px);
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--ace-border);
+  border-radius: 9px;
+  background: var(--ace-surface);
+  box-shadow: 0 1px 2px var(--ace-border);
+}
+.ace-agent-browser-address-suggestion {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 7px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--ace-fg-mute);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.ace-agent-browser-address-suggestion[aria-selected="true"] {
+  background: var(--ace-surface-hi);
+}
+.ace-agent-browser-address-favicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+.ace-agent-browser-address-favicon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ace-agent-browser-address-suggestion-title,
+.ace-agent-browser-address-suggestion-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ace-agent-browser-address-suggestion-title {
+  max-width: 60%;
+  flex-shrink: 0;
+  color: var(--ace-fg);
 }
 .ace-agent-browser-share-toggle {
   min-width: 26px;
@@ -7403,6 +7461,7 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn,
 .ace-side-panel-collapse-btn,
 .ace-side-panel-collapse-tree-btn,
+.ace-side-panel-window-btn,
 .ace-side-panel-refresh-btn {
   width: 28px;
   height: 24px;
@@ -7419,6 +7478,7 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn:hover,
 .ace-side-panel-collapse-btn:hover,
 .ace-side-panel-collapse-tree-btn:hover,
+.ace-side-panel-window-btn:hover,
 .ace-side-panel-refresh-btn:hover {
   color: var(--ace-fg);
   background: var(--ace-surface-alt);
@@ -7431,6 +7491,7 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn:focus-visible,
 .ace-side-panel-collapse-btn:focus-visible,
 .ace-side-panel-collapse-tree-btn:focus-visible,
+.ace-side-panel-window-btn:focus-visible,
 .ace-side-panel-refresh-btn:focus-visible {
   outline: 2px solid var(--ace-accent);
   outline-offset: -2px;

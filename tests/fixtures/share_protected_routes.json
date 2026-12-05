@@ -677,6 +677,10 @@
   },
   {
     "method": "POST",
+    "path": "/api/agent-browser/history/suggestions"
+  },
+  {
+    "method": "POST",
     "path": "/api/agent-browser/top-sites/dismiss"
   },
   {

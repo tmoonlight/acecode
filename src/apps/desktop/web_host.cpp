@@ -49,6 +49,8 @@
 #ifdef _WIN32
 #  include <windows.h>
 #  include <wrl.h>  // Microsoft::WRL::Callback,挂 WebView2 事件 handler
+#  include "host_window_icons_win.hpp"
+#  include "panel_window_win.hpp"
 #  include "web_host_browser_win.hpp"
 #  include "web_host_chrome_win.hpp"
 #  include "web_host_legacy_file_drop_win.hpp"
@@ -71,6 +73,7 @@
 #  import <AppKit/AppKit.h>
 #  import <WebKit/WebKit.h>
 #  include <objc/runtime.h>
+#  include "panel_window_mac.hpp"
 #  include "titlebar_buttons_mac.hpp"
 #  include "window_placement_mac.hpp"
 #endif
@@ -122,6 +125,8 @@ using detail::refresh_non_client_frame;
 using detail::monitor_dpi;
 using detail::monitor_work_rect;
 using detail::g_window_bounds;
+using detail::host_window_icons;
+using detail::apply_host_window_icons;
 #endif
 
 #ifdef __APPLE__
@@ -672,55 +677,6 @@ constexpr wchar_t kHostWindowPreviousProcProperty[] = L"ACECodeDesktopHostPrevio
 constexpr wchar_t kHostWindowStartupMonitorProperty[] = L"ACECodeDesktopStartupMonitor";
 constexpr int kFramelessDragHeightDip = 44;
 
-HICON load_host_window_icon(int width, int height) {
-    HINSTANCE instance = ::GetModuleHandleW(nullptr);
-    // acecode.rc.in uses numeric ID 1; older resources used the name IDI_ICON1.
-    if (HICON icon = static_cast<HICON>(::LoadImageW(
-            instance, MAKEINTRESOURCEW(1), IMAGE_ICON, width, height,
-            LR_DEFAULTCOLOR))) {
-        return icon;
-    }
-    if (HICON icon = static_cast<HICON>(::LoadImageW(
-            instance, L"IDI_ICON1", IMAGE_ICON, width, height, LR_DEFAULTCOLOR))) {
-        return icon;
-    }
-    LOG_WARN("[desktop] failed to load window icon, last_error=" +
-             std::to_string(::GetLastError()));
-    return nullptr;
-}
-
-struct HostWindowIcons {
-    // Own distinct sizes: LR_SHARED can return a cached frame of the wrong size.
-    HICON large_icon = load_host_window_icon(
-        ::GetSystemMetrics(SM_CXICON), ::GetSystemMetrics(SM_CYICON));
-    HICON small_icon = load_host_window_icon(
-        ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON));
-
-    ~HostWindowIcons() {
-        if (large_icon) ::DestroyIcon(large_icon);
-        if (small_icon) ::DestroyIcon(small_icon);
-    }
-};
-
-const HostWindowIcons& host_window_icons() {
-    // Window classes and all host windows share these until process shutdown.
-    static const HostWindowIcons icons;
-    return icons;
-}
-
-void apply_host_window_icons(HWND hwnd) {
-    if (!hwnd) return;
-    const auto& icons = host_window_icons();
-    if (icons.large_icon) {
-        ::SendMessageW(hwnd, WM_SETICON, ICON_BIG,
-                       reinterpret_cast<LPARAM>(icons.large_icon));
-    }
-    if (icons.small_icon) {
-        ::SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
-                       reinterpret_cast<LPARAM>(icons.small_icon));
-    }
-}
-
 // WM_USER 区私有消息:绕过 close_request_handler 直接走 DestroyWindow。
 // 选 0x10 偏移留出 0..0xF 给未来扩展;远离 webview/Common Controls 常用的
 // WM_USER..WM_USER+0x100 区段。
@@ -997,7 +953,7 @@ void install_win_webview_navigation_handlers(webview::webview& host) {
     EventRegistrationToken win_token{};
     core->add_NewWindowRequested(
         Callback<ICoreWebView2NewWindowRequestedEventHandler>(
-            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            [](ICoreWebView2* sender, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
                 if (!args) return S_OK;
                 LPWSTR uri = nullptr;
                 if (SUCCEEDED(args->get_Uri(&uri)) && uri) {
@@ -1010,6 +966,8 @@ void install_win_webview_navigation_handlers(webview::webview& host) {
                     }
 
                     const std::string external_url = acecode::wide_to_utf8(u);
+                    // 面板窗口(同源且带 ace_panel=)由宿主自己建独立窗口,不交给系统浏览器。
+                    if (detail::handle_panel_window_request(sender, args, external_url)) return S_OK;
                     if (is_safe_external_url(external_url)) {
                         // Fail closed: once this is an external new-page request,
                         // never fall back to an embedded WebView popup.
@@ -1025,6 +983,7 @@ void install_win_webview_navigation_handlers(webview::webview& host) {
             })
             .Get(),
         &win_token);
+    detail::install_panel_window_host(controller, core);
 
     core->Release();
 }
@@ -1198,6 +1157,7 @@ LRESULT CALLBACK host_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             return 0;
         case WM_DESTROY:
             ::RemoveClipboardFormatListener(hwnd);
+            detail::close_all_panel_windows();
             if (g_window_bounds.shown) {
                 g_window_bounds.on_destroy = detail::capture_window_bounds(hwnd);
             }
@@ -2060,6 +2020,7 @@ struct WebHost::Impl {
         configure_mac_window_chrome(*w);
         install_mac_edit_menu(*w);
         install_mac_microphone_permission(*w);
+        if (auto view = w->widget(); view.ok()) detail::install_mac_panel_windows(static_cast<WKWebView*>(view.value()));
         detail::install_mac_invite_events();
         mac_focus_observer = install_mac_focus_existing_observer(*w);
         mac_window_focus = std::make_unique<detail::MacWindowFocusObservers>(*w);
@@ -2111,6 +2072,7 @@ struct WebHost::Impl {
 #ifdef _WIN32
         renderer_lifetime.revoke();
         legacy_file_drop.reset();
+        detail::close_all_panel_windows();  // 必须早于 COM 套间退出
 #endif
         window_focus_handler = {};
         detail::clear_invite_handlers();
@@ -2121,6 +2083,7 @@ struct WebHost::Impl {
         // Destroy webview first; for m_owns_window=false it removes only the child widget.
         // The parent HWND remains ours and is destroyed below.
 #ifdef __APPLE__
+        detail::shutdown_mac_panel_windows();
         if (g_mac_quit_webview == w.get()) {
             g_mac_quit_webview = nullptr;
         }

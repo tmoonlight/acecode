@@ -138,6 +138,44 @@ TEST(AgentBrowserTopSitesTest, DismissedSiteStaysHiddenUntilRestored) {
               (std::vector<std::string>{"https://a.example/", "https://b.example/"}));
 }
 
+TEST(AgentBrowserTopSitesTest, HistoryMatchesDomainPathAndTitleBeyondRecommendations) {
+    auto doc = top_sites::empty_document();
+    const std::string url = "https://www.docs.example/guide/setup";
+    top_sites::record_visit(doc, make_visit(url, "安装指南", true, "data:image/png;base64,AAAA"),
+                            kNow - 100 * kDay);
+    top_sites::record_visit(doc, make_visit("https://other.example/", "Docs home"), kNow);
+    top_sites::record_visit(doc, make_visit("https://a.example/docs"), kNow);
+    EXPECT_NE(displayed_urls(doc, 1).front(), url);
+
+    const auto host = top_sites::history_suggestions(doc, "  DoCS  ", kNow);
+    ASSERT_EQ(host.size(), 3u);
+    EXPECT_EQ(host[0], (json{{"url", url}, {"title", "安装指南"},
+                            {"favicon", "data:image/png;base64,AAAA"}}));
+    EXPECT_EQ(host[1]["url"], "https://other.example/");
+    EXPECT_EQ(host[2]["url"], "https://a.example/docs");
+    EXPECT_EQ(top_sites::history_suggestions(doc, "/guide/SET", kNow), json::array({host[0]}));
+    EXPECT_EQ(top_sites::history_suggestions(doc, "装指南", kNow), json::array({host[0]}));
+    EXPECT_TRUE(top_sites::history_suggestions(doc, "unmatched", kNow).empty());
+}
+
+TEST(AgentBrowserTopSitesTest, RecentHistoryIsBoundedAndOmitsHiddenOrCredentialUrls) {
+    auto doc = top_sites::empty_document();
+    for (std::size_t i = 0; i < top_sites::kHistorySuggestionLimit + 2; ++i) {
+        top_sites::record_visit(doc, make_visit("https://s" + std::to_string(i) + ".example/"),
+                                kNow - static_cast<std::int64_t>(i));
+    }
+    top_sites::record_visit(doc, make_visit("https://most-visited.example/"), kNow - kDay);
+    top_sites::record_visit(doc, make_visit("https://most-visited.example/"), kNow - kDay);
+    top_sites::record_visit(doc, make_visit("https://user:password@private.example/"), kNow + 1);
+    top_sites::dismiss(doc, "https://s0.example/");
+
+    const auto recent = top_sites::history_suggestions(doc, " \t", kNow + 1);
+    ASSERT_EQ(recent.size(), top_sites::kHistorySuggestionLimit);
+    EXPECT_EQ(recent[0], (json{{"url", "https://s1.example/"}}));
+    EXPECT_TRUE(top_sites::history_suggestions(doc, "s0.example", kNow).empty());
+    EXPECT_TRUE(top_sites::history_suggestions(doc, "private.example", kNow).empty());
+}
+
 // 场景:页面给出超大的 data URL 图标、javascript: 图标、超长且带换行的标题。
 // 期望:图标不存(前端退回地球图标);标题去掉控制字符并按 UTF-8 安全截断。
 TEST(AgentBrowserTopSitesTest, RejectsOversizedFaviconsAndCleansTitles) {

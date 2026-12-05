@@ -471,6 +471,7 @@ download when nothing changed.
 | GET | `/api/config/tool-rewrites` | read tool rewrite settings plus the built-in tool catalog |
 | PUT | `/api/config/tool-rewrites` | replace tool rewrite settings, persist `tool_rewrites.json`, apply live |
 | GET | `/api/agent-browser/top-sites?limit=N` | Agent Browser New Tab「推荐」: most visited sites (local clients only) |
+| POST | `/api/agent-browser/history/suggestions` | suggest visited pages for the address bar (local clients only) |
 | POST | `/api/agent-browser/visits` | record one Agent Browser page visit or its later title/favicon (local clients only) |
 | POST | `/api/agent-browser/top-sites/dismiss` / `restore` | hide / un-hide one suggested site (local clients only) |
 | GET | `/api/config/tool-preamble` | read the concrete progress text switch (work mode) |
@@ -4993,7 +4994,7 @@ Desktop's New Tab does. WebView2 / WKWebView expose no browsing history, so the
 WebUI reports visits and the daemon keeps them in
 `<data_dir>/agent_browser_top_sites.json` (`{version, sites:[{url, title?,
 favicon?, visit_count, last_visit_ms}], blocked:[url]}`, at most 200 sites and
-200 dismissed URLs). Browsing history is private: all four routes return 403
+200 dismissed URLs). Browsing history is private: these routes return 403
 `{error:"LOCAL_ONLY"}` to anything but a direct loopback client (the remote Web
 proxy's `127.0.0.2` source included); writes return 409
 `DATA_DIR_MIGRATION_ACTIVE` while a data directory migration runs.
@@ -5007,6 +5008,12 @@ proxy's `127.0.0.2` source included); writes return 409
   `{sites:[{url, title, favicon?}]}`, dismissed URLs excluded, ordered by
   `visit_count × recency weight` (1.0 within 4 days, 0.7 within 14, 0.5 within
   31, 0.3 within 90, else 0.1). An empty title falls back to the host.
+- `POST /api/agent-browser/history/suggestions` `{query}` is read-only and returns
+  `{sites:[{url, title?, favicon?}]}` with up to 8 retained visits. A blank
+  query gives the most recent visits; otherwise URL and title matches are ranked
+  by relevance and visit score. Dismissed URLs and URLs with embedded credentials
+  are excluded. Non-string or missing queries, or queries over 2048 bytes, return
+  400 `BAD_QUERY`. Results use `Cache-Control: no-store`.
 - `POST /api/agent-browser/top-sites/dismiss` / `restore` `{url}` hide or un-hide
   one suggestion; later visits do not un-hide it.
 

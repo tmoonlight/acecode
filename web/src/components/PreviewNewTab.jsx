@@ -14,7 +14,7 @@ import { VsIcon } from './Icon.jsx';
 function ToolCard({ icon, label, disabled, onClick }) {
   return (
     <button type="button" className="ace-preview-newtab-card" disabled={disabled} onClick={() => onClick?.()}>
-      <VsIcon name={icon} size={20} />
+      <VsIcon name={icon} size={16} />
       <span>{label}</span>
     </button>
   );
@@ -66,7 +66,7 @@ function TerminalCard({ api, disabled, onOpen }) {
         disabled={blocked}
         onClick={() => open()}
       >
-        <VsIcon name="terminal" size={20} />
+        <VsIcon name="terminal" size={16} />
         <span>终端</span>
       </button>
       <button

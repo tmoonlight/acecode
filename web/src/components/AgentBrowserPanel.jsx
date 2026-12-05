@@ -5,7 +5,6 @@ import {
   agentBrowserLayoutFromRect,
   getAgentBrowserConsoleLogs,
   getAgentBrowserState,
-  normalizeAgentBrowserAddress,
   runAgentBrowserBridgeAction,
   selectAgentBrowserPage,
   setAgentBrowserShared,
@@ -34,6 +33,7 @@ import {
   nativeSurfaceViewportRect,
   nextAgentBrowserLayoutRequest,
 } from '../lib/agentBrowserSurfaceCoordinator.js';
+import { AgentBrowserAddressBar } from './AgentBrowserAddressBar.jsx';
 import { AgentBrowserMoreMenu } from './AgentBrowserMoreMenu.jsx';
 import { AgentBrowserNewTab } from './AgentBrowserNewTab.jsx';
 import { PageAnnotationPopup, usePageAnnotations } from './PageAnnotations.jsx';
@@ -75,13 +75,11 @@ export function AgentBrowserPanel({
   onOpenRecentFile,
 }) {
   const viewportRef = useRef(null);
-  const addressFocusedRef = useRef(false);
   const layoutFrameRef = useRef(0);
   const layoutStateRef = useRef({ signature: '', revision: 0 });
   const occlusionFailureRef = useRef({ pageId: '', signature: '' });
   const lastSurfaceRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 });
   const [state, setState] = useState(INITIAL_STATE);
-  const [address, setAddress] = useState('');
   const nativePageVisible = agentBrowserShowsNativePage(state);
   const surface = agentBrowserSurfacePresentation(state);
   const annotations = usePageAnnotations(pageId, state.page_id === pageId ? state.annotations : null);
@@ -184,12 +182,6 @@ export function AgentBrowserPanel({
       window.removeEventListener(AGENT_BROWSER_STATE_EVENT, onState);
     };
   }, [onAddContext, pageId]);
-
-  useEffect(() => {
-    if (addressFocusedRef.current) return;
-    const nextUrl = state.url === 'about:blank' ? '' : String(state.url || '');
-    setAddress(nextUrl);
-  }, [state.url]);
 
   const syncNativeSurface = useCallback(({ forceHidden = false, force = false } = {}) => {
     const viewport = viewportRef.current;
@@ -408,16 +400,6 @@ export function AgentBrowserPanel({
     }
   }, [pageId]);
 
-  const submitAddress = useCallback(async (event) => {
-    event.preventDefault();
-    const normalized = normalizeAgentBrowserAddress(address);
-    if (!normalized) {
-      toast({ kind: 'err', text: '请输入 http 或 https 地址' });
-      return;
-    }
-    await navigateTo(normalized);
-  }, [address, navigateTo]);
-
   const toggleSharing = useCallback(async () => {
     const shared = !state.shared_with_agent;
     const result = await setAgentBrowserShared(pageId, shared);
@@ -501,25 +483,7 @@ export function AgentBrowserPanel({
         >
           <RefreshIcon size={17} className={state.loading ? 'is-spinning' : ''} />
         </button>
-        <form className="ace-agent-browser-address-form" onSubmit={submitAddress}>
-          <VsIcon name="globe" size={15} className="ace-agent-browser-address-icon" />
-          <input
-            type="text"
-            className="ace-agent-browser-address"
-            value={address}
-            spellCheck="false"
-            autoCapitalize="off"
-            autoCorrect="off"
-            placeholder="输入 URL"
-            aria-label="浏览器地址"
-            title={state.title || state.url || '浏览器地址'}
-            onFocus={() => { addressFocusedRef.current = true; }}
-            onBlur={() => {
-              addressFocusedRef.current = false;
-              setAddress(state.url === 'about:blank' ? '' : String(state.url || ''));
-            }}
-            onChange={(event) => setAddress(event.target.value)}
-          />
+        <AgentBrowserAddressBar url={state.url} title={state.title} onNavigate={navigateTo}>
           <button
             type="button"
             className={clsx(
@@ -535,7 +499,7 @@ export function AgentBrowserPanel({
             {state.shared_with_agent && <span>正在与智能体共享</span>}
             <VsIcon name="ShareWindow" size={16} />
           </button>
-        </form>
+        </AgentBrowserAddressBar>
         <div className="ace-agent-browser-toolbar-actions">
           <button
             type="button"

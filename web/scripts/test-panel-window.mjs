@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer } from 'vite';
+
+// 详情面板拉出成独立窗口:在真实浏览器里开两个页面(主窗口 + 面板窗口)走一遍。
+// 接口全是夹具,不连用户的 daemon,也不复用浏览器配置。两个页面在同一个浏览器上下文里,
+// 同源广播通道是真的。运行:node scripts/test-panel-window.mjs
+// (本机没有装 playwright 自带浏览器时用 ACE_PLAYWRIGHT_MODULE / ACE_CHROMIUM_EXECUTABLE 指过去)
+const web = fileURLToPath(new URL('../', import.meta.url));
+const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
+  ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
+const server = await createServer({ root: web, configFile: path.join(web, 'vite.config.js'), logLevel: 'error',
+  server: { host: '127.0.0.1', port: 0, open: false, hmr: false } });
+const session = { id: 'panel-session', session_id: 'panel-session', title: 'Panel fixture',
+  cwd: 'C:/fixture', workspace_hash: 'fixture', active: true, updated_at: '2026-12-04T10:00:00Z' };
+const other = { id: 'other-session', session_id: 'other-session', title: 'Other fixture',
+  cwd: 'C:/fixture', workspace_hash: 'fixture', active: true, updated_at: '2026-12-04T09:00:00Z' };
+const messages = [
+  { id: 'user-1', role: 'user', content: '面板窗口测试' },
+  { id: 'assistant-1', role: 'assistant', content: '[target.js](src/target.js)\n\n[other.js](other.js)' },
+];
+const errors = [];
+const requests = new Map();
+let browser;
+try {
+  await server.listen();
+  const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+  browser = await chromium.launch({ headless: true, executablePath: process.env.ACE_CHROMIUM_EXECUTABLE || undefined });
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  context.setDefaultTimeout(15000);
+  context.on('page', (opened) => opened.on('pageerror', (e) => errors.push(e.message)));
+  await context.addInitScript(() => {
+    class FixtureWebSocket extends EventTarget {
+      static OPEN = 1; static CLOSED = 3;
+      constructor() { super(); this.readyState = 1; setTimeout(() => { this.onopen?.({}); this.dispatchEvent(new Event('open')); }, 0); }
+      send() {} close() { this.readyState = 3; }
+    }
+    window.WebSocket = FixtureWebSocket;
+    // 新窗口最初的空白文档读不了 localStorage。
+    try {
+      if (!localStorage.getItem('acecode.uiPrefs.v1')) {
+        localStorage.setItem('acecode.uiPrefs.v1', JSON.stringify({ view: 'single', sidebarCollapsed: false,
+          sidePanelCollapsed: false, sidePanelListCollapsed: false, fontSize: 'medium' }));
+      }
+    } catch { /* 等真正的页面加载 */ }
+  });
+  await context.route('**/api/**', async (route) => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    const from = new URL(request.frame().page().url()).searchParams.has('ace_panel')
+      || await request.frame().page().evaluate(() => !!window.__ACECODE_PANEL_WINDOW__).catch(() => false)
+      ? 'panel' : 'main';
+    if (!requests.has(from)) requests.set(from, new Set());
+    requests.get(from).add(`${request.method()} ${pathname}`);
+    const which = pathname.includes(other.id) ? other : session;
+    let data = {};
+    if (pathname === '/api/health') data = { status: 'ok', version: '1.0.0', cwd: session.cwd };
+    else if (pathname.includes('onboarding')) data = { dismissed: true };
+    else if (pathname === '/api/config/ui-preferences') data = { theme: 'light', color_theme: 'blue', font_size: 'medium' };
+    else if (pathname === '/api/workspaces') data = [{ hash: 'fixture', cwd: session.cwd, name: 'Panel project' }];
+    else if (pathname.endsWith('/messages')) data = { messages, events: [], busy: false, title: which.title, cwd: which.cwd };
+    else if (pathname.endsWith('/sessions') || pathname.endsWith('/session-sidebar')) data = pathname === '/api/session-sidebar' ? [] : [session, other];
+    else if (pathname.endsWith('/resume') || /^\/api\/sessions\/[^/]+$/.test(pathname)) data = which;
+    else if (pathname.endsWith('/model')) data = { name: 'fixture', provider: 'openai', model: 'test' };
+    else if (pathname.includes('models')) data = { models: [], profiles: [] };
+    else if (pathname.includes('history')) data = { items: [], history: [] };
+    else if (pathname.includes('commands')) data = { commands: [] };
+    else if (pathname.includes('skills')) data = { skills: [] };
+    else if (pathname.includes('experts')) data = { experts: [] };
+    else if (pathname.includes('subagents')) data = { tasks: [] };
+    else if (pathname.includes('loops') || pathname.includes('/pty') || pathname.includes('/themes')) data = [];
+    else if (pathname === '/api/files') {
+      const dir = searchParams.get('path') || '';
+      const entry = (name, kind = 'file') => ({ name, path: dir ? `${dir}/${name}` : name, kind });
+      data = dir === 'src' ? [entry('target.js')] : [entry('src', 'dir'), entry('other.js')];
+    } else if (pathname.includes('/files/content')) {
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'export const answer = 42;\n' }); return;
+    } else if (pathname.includes('/files/edit')) data = { text: 'export const answer = 42;\n', read_id: 'fixture-read' };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+  });
+
+  const main = await context.newPage();
+  main.on('pageerror', (e) => errors.push(e.message));
+  const openSession = async (target) => {
+    await main.locator('.ace-sidebar-session-title-button').filter({ hasText: target.title }).first().click();
+    await main.locator('[data-conversation-find-root]').getByText('target.js', { exact: true }).waitFor();
+  };
+  const transcript = main.locator('[data-conversation-find-root]');
+  const tabPaths = (page) => page.locator('.ace-preview-details-tab').evaluateAll(
+    (tabs) => tabs.map((tab) => tab.getAttribute('data-desktop-preview-tab-path') || tab.getAttribute('data-desktop-preview-tab-type')));
+  const activePath = (page) => page.locator('.ace-preview-details-tab[aria-selected="true"]').getAttribute('data-desktop-preview-tab-path');
+  const hostStatus = () => main.locator('.ace-preview-details-panel').count();
+  const popOut = async () => {
+    const [panel] = await Promise.all([
+      context.waitForEvent('page'),
+      main.locator('[data-panel-window-action="pop-out"]:visible').first().click(),
+    ]);
+    await panel.locator('.ace-preview-details-panel').waitFor();
+    return panel;
+  };
+
+  await main.goto(`${origin}/`, { waitUntil: 'commit' });
+  await openSession(session);
+  await transcript.getByText('target.js', { exact: true }).click();
+  await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
+  // 列表展开时,拉出按钮在列表标题行上、紧挨在列表按钮左边。
+  const order = await main.locator('.ace-side-tabs').evaluate((row) => [...row.querySelectorAll('button')]
+    .map((button) => button.dataset.panelWindowAction || (button.classList.contains('ace-list-panel-toggle') ? 'list' : '')).filter(Boolean));
+  assert.deepEqual(order, ['pop-out', 'list']);
+  console.log('[pass] 拉出按钮在列表按钮左边');
+
+  // ── 拉出 ──────────────────────────────────────────────────────────────
+  let panel = await popOut();
+  assert.equal(await activePath(panel), 'src/target.js');
+  assert.deepEqual(await tabPaths(panel), ['src/target.js']);
+  // 面板窗口:对话区不显示,文件列表在,按钮是「放回主窗口」,没有最大化 / 隐藏按钮。
+  assert.equal(await panel.locator('[data-main-composer="true"]:visible').count(), 0);
+  await panel.locator('.ace-file-tree [data-desktop-file-path="other.js"]').waitFor();
+  assert.equal(await panel.locator('[data-panel-window-action="dock"]:visible').count(), 1);
+  assert.equal(await panel.getByRole('button', { name: '最大化预览面板' }).count(), 0);
+  assert.equal(await panel.getByRole('button', { name: '隐藏详情面板' }).count(), 0);
+  // 主窗口:右侧面板让出来,对话区还在。
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-panel'));
+  assert.equal(await main.locator('.ace-side-panel:visible').count(), 0);
+  assert.equal(await main.locator('[data-main-composer="true"]:visible').count(), 1);
+  console.log('[pass] 拉出后面板在新窗口里,主窗口让出右侧');
+
+  // ── 主窗口里点文件链接 → 在面板窗口里打开 ─────────────────────────────
+  await transcript.getByText('other.js', { exact: true }).click();
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
+    ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
+  assert.deepEqual(await tabPaths(panel), ['src/target.js', 'other.js']);
+  assert.equal(await hostStatus(), 0, '主窗口这边不该再把面板展开');
+  console.log('[pass] 主窗口打开的文件出现在面板窗口');
+
+  // ── 面板窗口里切页签 / 从列表开文件 → 主窗口的记录跟着变 ───────────────
+  await panel.locator('.ace-preview-details-tab[data-desktop-preview-tab-path="src/target.js"]').click();
+  const hostActive = () => main.evaluate(async () => {
+    const { sessionWorkbench } = await import('/src/lib/sessionWorkbench.js');
+    const state = sessionWorkbench.get('session:panel-session', 'previews', () => ({}));
+    return Object.values(state.activeTabByView || {})[0] || '';
+  });
+  await main.waitForFunction(async () => {
+    const { sessionWorkbench } = await import('/src/lib/sessionWorkbench.js');
+    const state = sessionWorkbench.get('session:panel-session', 'previews', () => ({}));
+    return String(Object.values(state.activeTabByView || {})[0] || '').includes('target.js');
+  });
+  assert.match(await hostActive(), /target\.js/);
+  console.log('[pass] 面板窗口里的操作同步回主窗口');
+
+  // ── 面板窗口里引用选中的代码 → 落到主窗口的输入框 ──────────────────────
+  const line = panel.locator('.ace-line-code[data-source-line="1"]');
+  const bounds = await line.evaluate((cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return range.getBoundingClientRect().toJSON();
+  });
+  const y = bounds.top + bounds.height / 2;
+  await panel.mouse.move(bounds.left + 1, y);
+  await panel.mouse.down();
+  await panel.mouse.move(bounds.right - 1, y, { steps: 10 });
+  await panel.mouse.up();
+  await panel.getByRole('button', { name: '引用到聊天', exact: true }).click();
+  await main.locator('[data-main-composer="true"]').getByText(/^target\.js(?::1)?$/).waitFor();
+  console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框');
+
+  // ── 主窗口切会话 → 面板窗口跟着切 ─────────────────────────────────────
+  await openSession(other);
+  try {
+    await panel.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 1
+      && document.querySelector('.ace-preview-details-tab')?.getAttribute('data-desktop-preview-tab-type') === 'new-tab');
+  } catch (error) {
+    console.error('panel state', await panel.evaluate(async () => {
+      const { sessionWorkbench } = await import('/src/lib/sessionWorkbench.js');
+      return {
+        tabs: [...document.querySelectorAll('.ace-preview-details-tab')].map((tab) => tab.getAttribute('data-desktop-preview-tab-type') + ':' + tab.textContent),
+        placeholder: document.querySelector('.ace-panel-window-placeholder')?.textContent,
+        other: sessionWorkbench.get('session:other-session', 'previews', () => ({})),
+        body: document.body.innerText.slice(0, 300),
+      };
+    }), 'main url', main.url(), 'main title', await main.locator('.ace-session-title, [data-session-title]').first().textContent().catch(() => ''), errors);
+    throw error;
+  }
+  await openSession(session);
+  await panel.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 2);
+  assert.equal(await activePath(panel), 'src/target.js');
+  console.log('[pass] 面板窗口跟随主窗口当前会话,页签各归各的会话');
+
+  // ── 主页面重载 → 面板窗口还在,重新接上 ────────────────────────────────
+  await main.reload({ waitUntil: 'commit' });
+  await openSession(session);
+  await main.waitForTimeout(600);
+  assert.equal(panel.isClosed(), false);
+  assert.equal(await hostStatus(), 0, '重载后仍然是拉出状态');
+  await transcript.getByText('other.js', { exact: true }).click();
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
+    ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
+  console.log('[pass] 主页面重载后面板窗口重新接上');
+
+  // ── 面板窗口里点「放回主窗口」 ─────────────────────────────────────────
+  await Promise.all([
+    panel.waitForEvent('close'),
+    panel.locator('[data-panel-window-action="dock"]:visible').first().click(),
+  ]);
+  await main.locator('.ace-preview-details-panel').waitFor();
+  assert.deepEqual(await tabPaths(main), ['src/target.js', 'other.js']);
+  assert.equal(await activePath(main), 'other.js');
+  assert.equal(await main.locator('.ace-side-panel:visible').count(), 1);
+  console.log('[pass] 放回主窗口后页签原样回来');
+
+  // ── 再拉出,然后直接关掉窗口(用户点了关闭) ─────────────────────────────
+  panel = await popOut();
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-panel'));
+  await panel.close({ runBeforeUnload: true });
+  await main.locator('.ace-preview-details-panel').waitFor();
+  assert.deepEqual(await tabPaths(main), ['src/target.js', 'other.js']);
+  console.log('[pass] 关掉面板窗口等于放回主窗口');
+
+  // ── 换不了窗口的页签(这里用侧边聊天)留在主窗口 ────────────────────────
+  await main.getByRole('button', { name: '新标签页', exact: true }).click();
+  await main.locator('.ace-preview-newtab').getByRole('button', { name: '侧边聊天' }).click();
+  await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="side-chat"]').waitFor();
+  panel = await popOut();
+  assert.deepEqual(await tabPaths(panel), ['src/target.js', 'other.js']);
+  assert.equal(await panel.locator('.ace-preview-newtab').count(), 0);
+  // 主窗口这边只剩侧边聊天页签:没有列表,操作区里是「放回主窗口」。
+  await main.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 1);
+  assert.deepEqual(await tabPaths(main), ['side-chat']);
+  assert.equal(await main.locator('.ace-side-panel:visible').count(), 0);
+  assert.equal(await main.locator('.ace-preview-details-actions [data-panel-window-action="dock"]').count(), 1);
+  assert.equal(await main.locator('.ace-preview-details-actions .ace-list-panel-toggle').count(), 0);
+  // 面板窗口里新开的空白页签上,「侧边聊天」卡片不可用(它只能待在主窗口)。
+  await panel.getByRole('button', { name: '新标签页', exact: true }).click();
+  assert.equal(await panel.locator('.ace-preview-newtab').getByRole('button', { name: '侧边聊天' }).isDisabled(), true);
+  // 面板窗口里「关闭全部」只关它自己的页签,主窗口的侧边聊天页签还在。
+  await panel.locator('.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]').click({ button: 'right' });
+  await panel.getByRole('menuitem', { name: /关闭全部|全部关闭/ }).click();
+  await panel.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 1
+    && document.querySelector('.ace-preview-details-tab')?.getAttribute('data-desktop-preview-tab-type') === 'new-tab');
+  assert.deepEqual(await tabPaths(main), ['side-chat']);
+  // 主窗口点「放回主窗口」:面板窗口被关掉,列表回到主窗口。
+  await Promise.all([
+    panel.waitForEvent('close'),
+    main.locator('.ace-preview-details-actions [data-panel-window-action="dock"]').click(),
+  ]);
+  await main.locator('.ace-side-panel:visible').waitFor();
+  assert.deepEqual((await tabPaths(main)).sort(), ['new-tab', 'side-chat']);
+  console.log('[pass] 侧边聊天页签留在主窗口,两边各关各的页签');
+
+  // ── 面板窗口作为第二个页面,不该重复做只该做一次的事 ───────────────────
+  const panelRequests = [...(requests.get('panel') || [])].sort();
+  assert.equal(panelRequests.some((entry) => /follow-up|notifications|update|onboarding/.test(entry)), false,
+    `面板窗口发了不该发的请求:${panelRequests.join(', ')}`);
+  console.log('[info] 面板窗口发过的请求:', panelRequests.join(', '));
+  assert.deepEqual(errors, []);
+  console.log('[pass] 两个页面都没有脚本错误');
+} finally {
+  await browser?.close();
+  await server.close();
+}

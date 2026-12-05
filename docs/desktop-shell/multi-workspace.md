@@ -86,6 +86,17 @@ daemon slot 已启动,并向 daemon `POST /api/workspaces` 注册 cwd,返回同�
 - Shell 接口要求 STA,调用方线程的 COM 状态不确定,所以每次起一个干净的 STA 线程执行。
 - 前台:打开前 `AllowSetForegroundWindow(ASFW_ANY)`(窗口可能落在任意一个 explorer.exe,拿不到 PID);窗口出现后用 `IShellWindows::FindWindowSW` 找到它,前台还停在发起方就拉起来,用户已经切到别的程序就不抢(`decide_file_manager_window_action`)。没有前台权时(daemon / TUI)用 TOPMOST 脉冲抬 z 序并立即撤销;已经被用户设成置顶的窗口不碰,免得撤掉用户的置顶。
 
+## 面板窗口
+
+右侧面板「拉出」成独立系统窗口时,网页侧的约定与状态同步见 [docs/web-chat/panel-window.md](../web-chat/panel-window.md),这里只记桌面壳一侧。纯判断逻辑(哪些地址算面板窗口请求、消息解析、导航限制、窗口摆在哪)在 [panel_window_policy.cpp](../../src/apps/desktop/panel_window_policy.cpp),不依赖平台 API,单测 [panel_window_policy_test.cpp](../../tests/desktop/panel_window_policy_test.cpp)。
+
+- **接管条件**:主页面 `window.open` 的地址与主页面**同源**,且 query 里第一个 `ace_panel` 是合法 id(`[A-Za-z0-9_-]{6,64}`)。其余新窗口请求照旧(file: 拦下交给拖放处理,http(s) 交给系统浏览器)。同一个 id 已经有窗口时只把它提到前面。
+- **Windows**([panel_window_win.cpp](../../src/apps/desktop/panel_window_win.cpp)):主 WebView 的 `NewWindowRequested` 里 `put_Handled(TRUE)`(页面里 `window.open` 得到 null),自建普通边框的顶层窗口(有任务栏按钮,最小 420×320;图标是会话专用的,exe 资源 2,原稿 `assets/branding/acecode-session-icon.svg`,用 `scripts/regenerate_session_window_icon.py` 重新生成 `assets/windows/acecode_session.ico`,资源缺失时退回应用图标),用主 WebView 的**同一个 environment** 建新的 controller —— 同一份浏览器数据,`BroadcastChannel` / `localStorage` 相通,但不保留 opener、主页面卡死或被结束时不受牵连。开发者工具、默认右键菜单、浏览器快捷键与主 WebView 一致;关掉外部拖放(拖文件进来不会把页面导航走);顶层导航只许留在自己的源;里面再开的新窗口一律交给系统浏览器;剪贴板读取对自己的源自动放行(终端页签右键粘贴);页面缩放跟随主窗口;系统标题栏的明暗按页面底色决定。渲染进程退出后自己重载(与主页面同一套限次),浏览器主进程退出时直接关窗。
+- **macOS**([panel_window_mac.mm](../../src/apps/desktop/panel_window_mac.mm),ARC):webview 库给主 WKWebView 的 UIDelegate 没有实现「新窗口」方法,运行期给那个类补上 `webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:`(库将来自己实现了就转调原实现),补完后要把 UIDelegate 重新赋值一次 WebKit 才会认。面板是新建的 NSWindow + WKWebView:新的 configuration,但 `websiteDataStore` 用主页面那一个。页面 → 原生走 `window.webkit.messageHandlers.acecodePanelWindow.postMessage('close' | 'focus')`。面板里的 WKWebView 是子类,拦下文件拖放(主页面的拖放接管改的是 WKWebView 类本身,否则拖进面板的文件会落到主页面)。**这部分本机编不了,需要在 Mac 上实机调试。**
+- **标记**:主页面每个文档注入 `window.__ACECODE_PANEL_WINDOW_HOST__ = true`(钩子装上之后才注入,网页据此显示「拉出」按钮);面板页面注入 `window.__ACECODE_PANEL_WINDOW_NATIVE__ = true`,不注入 `__ACECODE_DESKTOP_SHELL__` 和任何 `aceDesktop_*`。
+- **关窗**:点标题栏关闭按钮时先在面板页面派发 `acecode:panel-window-closing`,脚本回调后或最多 100 毫秒后无条件销毁;页面 `window.close()` 或发 `acecode:panel-window:close:v1` 直接销毁。窗口销毁后(任何原因)在主页面派发 `acecode:panel-window-closed`(`detail.id` 为面板 id),主页面据此立即把面板接回。主页面整页跳到别的源时关掉旧源的面板窗口;主窗口销毁、WebHost 析构时全部关掉且不再通知(必须早于 COM 套间退出)。关到托盘时面板窗口不动。
+- **位置记忆**:`state.json::desktop_panel_window` 存上次关闭时的外框与是否最大化,所有面板窗口共用一份([panel_window_state.cpp](../../src/apps/desktop/panel_window_state.cpp),格式同 `desktop_window`)。网页给了 left / top 就按给定位置;否则记住的位置仍完整落在某块显示器上且 DPI 没变就原样恢复;再否则放在主窗口所在显示器上、相对主窗口错开一点。结果总会收进工作区。
+
 ## 关键文件
 
 邀请桥接由 [invite_controller.cpp](../../src/apps/desktop/invite_controller.cpp) 管理：

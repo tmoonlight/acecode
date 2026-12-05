@@ -72,6 +72,7 @@ import { channelStateBindingSignature } from './lib/channelsSettings.js';
 import { beginSessionOpen } from './lib/sessionOpenDiagnostics.js';
 import { usePreference, mergeNextValue, readWithFallback } from './lib/usePreference.js';
 import { sessionWorkbench } from './lib/sessionWorkbench.js';
+import { usePanelWindowHost } from './lib/usePanelWindowHost.js';
 import { OPEN_SETTING_EVENT } from './lib/settingsNavigation.js';
 import { findSettingsSearchEntry, settingsSearchEntries } from './lib/settingsSearch.js';
 import { loadDeveloperModeUnlocked } from './lib/developerMode.js';
@@ -447,6 +448,24 @@ export function App() {
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
+  // 右侧详情面板拉出成独立窗口(lib/panelWindow.js)。面板窗口的外观跟着这里走。
+  const panelWindowAppearance = useMemo(() => ({
+    theme: themeMode,
+    colorTheme,
+    themeVariant,
+    themeEffects,
+    codeTheme: codeThemePreference,
+    fontSize,
+    messageAutoCollapse,
+    subagentAvatarStyle,
+  }), [codeThemePreference, colorTheme, fontSize, messageAutoCollapse, subagentAvatarStyle, themeEffects, themeMode, themeVariant]);
+  const panelWindow = usePanelWindowHost({
+    activeRef,
+    appearance: panelWindowAppearance,
+    onOpenFailed: () => toast({ kind: 'err', text: '面板窗口没有打开' }),
+  });
+  // 面板在别的窗口里时,主窗口这边没有列表:右侧开合一律按「列表收着」判断。
+  const rightPanelPrefs = panelWindow.attached ? { ...uiPrefs, sidePanelListCollapsed: true } : uiPrefs;
   const applyAppearance = useCallback((next) => {
     setTheme(next.theme);
     setColorTheme(next.colorTheme);
@@ -1537,9 +1556,12 @@ export function App() {
       return;
     }
     responsiveSidebars.closePopup();
-    const approval = rightPanelHidden(uiPrefs, previewPanelVisible) ? true : requestPreviewLeave();
+    const approval = rightPanelHidden(rightPanelPrefs, previewPanelVisible) ? true : requestPreviewLeave();
     return runAfterFileApproval(approval, () => {
-      setUiPrefs((prev) => toggleRightPanel(prev, previewPanelVisible));
+      setUiPrefs((prev) => (panelWindow.attached
+        // 面板在别的窗口里:这里只开合留在主窗口的页签,列表的偏好不动。
+        ? { ...prev, sidePanelCollapsed: !rightPanelHidden(rightPanelPrefs, previewPanelVisible) }
+        : toggleRightPanel(prev, previewPanelVisible)));
     });
   });
 
@@ -1564,7 +1586,7 @@ export function App() {
     const popupMode = !responsiveSidebars.canDockRight || responsiveSidebars.popup === 'right';
     const closed = popupMode
       ? responsiveSidebars.popup !== 'right'
-      : rightPanelHidden(uiPrefs, previewPanelVisible);
+      : rightPanelHidden(rightPanelPrefs, previewPanelVisible);
     if (closed) {
       // 停靠模式下原来的开合会先收掉别的弹出层(悬浮的摘要面板),回调接手时也要收。
       if (!popupMode) responsiveSidebars.closePopup();
@@ -2332,7 +2354,7 @@ export function App() {
         onToggleConsole={toggleConsoleDock}
         consoleAvailable={consoleAvailable}
         consoleOpen={consoleDock.open}
-        rightPanelCollapsed={!rightSidebarPopup && (responsiveSidebars.rightAutoCollapsed || rightPanelHidden(uiPrefs, previewPanelVisible))}
+        rightPanelCollapsed={!rightSidebarPopup && (responsiveSidebars.rightAutoCollapsed || rightPanelHidden(rightPanelPrefs, previewPanelVisible))}
         onToggleRightPanel={toggleRightPanelFromChrome}
         sidebarCollapsed={sidebarCollapsed && !sidebarPopup}
         sidebarWidth={sidebarPopup ? 0 : singleLayout.sidebar}
@@ -2463,7 +2485,8 @@ export function App() {
                 onEditWorkspace={requestWorkspaceEdit}
                 onPreviewPanelVisibleChange={setPreviewPanelVisible}
                 sidePanelCollapsed={rightSidebarPopup ? false : sidePanelCollapsed}
-                sidePanelListCollapsed={rightSidebarPopup && rightPanelHidden(uiPrefs, previewPanelVisible) ? false : sidePanelListCollapsed}
+                sidePanelListCollapsed={panelWindow.attached || (rightSidebarPopup && rightPanelHidden(uiPrefs, previewPanelVisible) ? false : sidePanelListCollapsed)}
+                panelWindow={panelWindow}
                 onToggleSidePanel={toggleSidePanel}
                 onRegisterRightPanelOpener={registerRightPanelOpener}
                 onExpandRightPanel={expandRightPanelKeepingList}

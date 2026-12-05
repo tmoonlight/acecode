@@ -361,6 +361,7 @@ import { ResponsiveSidebar } from './ResponsiveSidebar.jsx';
 import { clampPopupWidth, popupWidthRange } from '../lib/responsiveSidebars.js';
 import { notifyNativeSurfaceOverlayChange } from '../lib/agentBrowserSurfaceCoordinator.js';
 import { transferPreviewTabs } from '../lib/previewTabs.js';
+import { panelWindowActiveTab, panelWindowDocumentTitle, panelWindowTabs } from '../lib/panelWindow.js';
 import {
   AGENT_BROWSER_STATE_EVENT,
   agentBrowserActivityFromItems,
@@ -685,9 +686,16 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
+  // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
+  // 这个会话的面板在别的窗口里;空串 = 没拉出。见 lib/panelWindow.js。
+  const panelWindowRole = panelWindow?.role === 'panel' ? 'panel' : (panelWindow?.attached && sid ? 'host' : '');
+  const panelWindowRoleRef = useRef(panelWindowRole);
+  panelWindowRoleRef.current = panelWindowRole;
+  const panelWindowRef = useRef(panelWindow);
+  panelWindowRef.current = panelWindow;
   const workbenchOwner = sessionWorkbench.ownerFor(ref);
   const sessionRuntimeUnavailable = ref?.resumePending === true || ref?.resumeFailed === true;
   const remoteControlBound = Boolean(ref?.remote_control_bound ?? ref?.remoteControlBound);
@@ -752,6 +760,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     applyEvent,
     loadEarlier,
   } = transcript;
+  // 面板窗口的标题跟着会话标题走(主窗口的标题由外壳管,这里不碰)。
+  useEffect(() => {
+    if (panelWindowRole === 'panel') document.title = panelWindowDocumentTitle(title);
+  }, [panelWindowRole, title]);
 
   // 后台任务(spawn_subagent 子会话):数据 hook 常驻(运行中任务保持 WS
   // 订阅,权限/问题请求才能冒泡到主会话 UI)。任务列表在详情栏的「后台任务」页签里,
@@ -1145,7 +1157,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const sidePanelFilesEnabled = !!sidePanelCwd;
   // 摘要面板只跟会话页走:开关在顶栏按钮组(轨迹按钮左边),首页、循环任务和
   // 专家组件页(children)没有会话摘要,开关在那些页面禁用。
-  const summaryAvailable = !children && !!sid;
+  const summaryAvailable = !children && !!sid && panelWindowRole !== 'panel';
   const summaryPopup = summaryAvailable && responsiveSidebars?.popup === 'summary';
   const drainRef = useRef(false);
   // 排队消息从 transcript 中分离出来,只喂给 InputBar 上方的 QueueCardList。
@@ -2134,6 +2146,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   }, []);
 
   const addBrowserContext = useCallback((context) => {
+    // 面板窗口里没有输入框:加到主窗口的输入框上。
+    if (panelWindowRoleRef.current === 'panel') return panelWindowRef.current.sendIntent('addBrowserContext', [context]);
     const localId = context?.local_id || context?.id || `browser-${Date.now()}`;
     const normalized = normalizeComposerContext({
       ...context,
@@ -2156,6 +2170,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   const pinSelectionContext = useCallback((context) => {
     if (context?.type !== 'selection') return false;
+    if (panelWindowRoleRef.current === 'panel') {
+      if (!panelWindowRef.current.sendIntent('pinSelectionContext', [context])) return false;
+      setSelectionAction(null);
+      clearPreviewSelection();
+      return true;
+    }
     const localId = context?.local_id || context?.id || nextSelectionContextId();
     const normalized = normalizeComposerContext({
       ...context,
@@ -3608,6 +3628,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   // 选中主会话里的文字 →「发到侧边对话」:以引用块放进侧边输入框,接着写问题
   // (对齐 Claude 的 Send to side chat)。
+  const quoteIntoSideChat = useStableCallback((text) => {
+    showSideChat();
+    sideChat.insertQuote(text);
+    setSideChatFocusRequest((value) => value + 1);
+  });
   const sendSelectionToSideChat = useStableCallback(() => {
     const context = selectionAction?.context;
     const text = String(context?.text || context?.selected_text || '').trim();
@@ -3615,11 +3640,21 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       toast({ kind: 'err', text: '没有可发送的选中文本' });
       return;
     }
-    showSideChat();
-    sideChat.insertQuote(text);
-    setSideChatFocusRequest((value) => value + 1);
+    // 侧边聊天在主窗口里:面板窗口把选中的文字交过去。
+    if (panelWindowRole === 'panel') panelWindow.sendIntent('quoteIntoSideChat', [text]);
+    else quoteIntoSideChat(text);
     dismissSelectionAction();
   });
+  // 面板窗口里做的、要落到主窗口输入框 / 侧边聊天上的动作。
+  const handlePanelWindowIntent = useStableCallback((name, args = []) => {
+    if (name === 'pinSelectionContext') pinSelectionContext(args[0]);
+    else if (name === 'addBrowserContext') addBrowserContext(args[0]);
+    else if (name === 'quoteIntoSideChat' && sidRef.current && typeof args[0] === 'string') quoteIntoSideChat(args[0]);
+  });
+  const setPanelWindowIntentHandler = panelWindow?.setIntentHandler;
+  useEffect(() => (
+    showSidePanel ? setPanelWindowIntentHandler?.(handlePanelWindowIntent) : undefined
+  ), [handlePanelWindowIntent, setPanelWindowIntentHandler, showSidePanel]);
 
   const guideQueued = useStableCallback((queuedId) => {
     const targetSid = sidRef.current;
@@ -5785,9 +5820,25 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     scheduleActivityExpansionAnchorMeasure();
   });
 
+  // 面板在别的窗口里时列表也在那边:主窗口这边不动自己的折叠偏好,请求(定位文件、打开
+  // 变更列表)随状态同步过去,由面板窗口展开它自己的列表。
+  const revealListPanel = useStableCallback(() => {
+    if (panelWindowRole !== 'host') onRevealSidePanelList?.();
+  });
+  const seenListRequestRef = useRef(null);
+  useEffect(() => {
+    const signature = `${workbenchOwner}:${reviewRequest}:${fileLocateRequest?.token || 0}`;
+    const previous = seenListRequestRef.current;
+    seenListRequestRef.current = signature;
+    if (panelWindowRole !== 'panel' || previous === null || previous === signature) return;
+    // 换了会话带来的变化不算请求。
+    if (!previous.startsWith(`${workbenchOwner}:`)) return;
+    onRevealSidePanelList?.();
+  }, [fileLocateRequest?.token, onRevealSidePanelList, panelWindowRole, reviewRequest, workbenchOwner]);
+
   const openReviewPanel = useStableCallback(() => {
     if (!showSidePanel || !sid) return;
-    if (sidePanelCollapsed || sidePanelListCollapsed) onRevealSidePanelList?.();
+    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
     setReviewRequest((n) => n + 1);
   });
 
@@ -5798,7 +5849,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const openSummaryChanges = useStableCallback(() => {
     if (!showSidePanel) return;
     closeSummaryPopup();
-    if (sidePanelCollapsed || sidePanelListCollapsed) onRevealSidePanelList?.();
+    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
     setReviewRequest((n) => n + 1);
   });
   const openSummaryTask = useStableCallback((taskId) => {
@@ -5831,7 +5882,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   const locateInFileTree = useStableCallback((path) => {
     if (!showSidePanel || !path) return;
-    if (sidePanelCollapsed || sidePanelListCollapsed) onRevealSidePanelList?.();
+    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
     setFileLocateRequest((prev) => ({ path, includeSelf: true, token: (prev.token || 0) + 1 }));
   });
 
@@ -5839,7 +5890,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (!showSidePanel || sessionIsNoWorkspace) return;
     const plan = previewFileLocatePlan({ workspaceCwd: sidePanelCwd, cwd, path });
     if (!plan) return;
-    onRevealSidePanelList?.();
+    revealListPanel();
     setPopupNavigationCollapsed(false);
     setFileLocateRequest((prev) => ({
       path: plan.selectedPath, includeSelf: false, emphasize: true,
@@ -5909,14 +5960,28 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     [previewScope, sid, workbenchOwner],
   );
   previewContextRef.current = previewContext;
-  const previewTabs = useMemo(
+  const allPreviewTabs = useMemo(
     () => visiblePreviewTabs(previewTabState, previewContext),
     [previewContext, previewTabState],
   );
-  const activePreview = useMemo(
+  // 面板拉出后两个窗口各显示一部分页签(浏览器、模拟器、侧边聊天留在主窗口)。
+  const previewTabs = useMemo(
+    () => panelWindowTabs(allPreviewTabs, panelWindowRole),
+    [allPreviewTabs, panelWindowRole],
+  );
+  const sharedActivePreview = useMemo(
     () => activePreviewTab(previewTabState, previewContext),
     [previewContext, previewTabState],
   );
+  // 「当前页签」两个窗口共用一个记录;它指向另一个窗口的页签时,本窗口停在自己上次那个上。
+  const lastOwnActivePreviewKeyRef = useRef('');
+  const activePreview = useMemo(
+    () => (panelWindowRole
+      ? panelWindowActiveTab(previewTabs, sharedActivePreview, lastOwnActivePreviewKeyRef.current)
+      : sharedActivePreview),
+    [panelWindowRole, previewTabs, sharedActivePreview],
+  );
+  if (activePreview?.key) lastOwnActivePreviewKeyRef.current = activePreview.key;
   // 侧边聊天页签存在 = 停靠在详情面板里,此时不显示悬浮窗口。
   const sideChatDocked = previewTabs.some((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT);
   const requestPreviewApproval = useStableCallback((getTabs, kind = 'switch') => (
@@ -5976,8 +6041,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
   const previewTabsOpen = previewTabs.length > 0;
   // 总开关必须连最大化详情一起隐藏;恢复时仍保留最大化偏好与原页签。
-  const previewPanelVisible = previewTabsOpen && !sidePanelCollapsed && !previewPanelHidden;
-  const previewPanelMaximized = sidePanelMaximized && previewPanelVisible && rightDocked;
+  // 面板窗口里面板就是整个窗口:不受折叠 / 隐藏偏好影响,并且一直占满。
+  const panelWindowOnly = panelWindowRole === 'panel';
+  const previewPanelShown = previewTabsOpen && !sidePanelCollapsed && !previewPanelHidden;
+  const previewPanelVisible = panelWindowOnly ? previewTabsOpen : previewPanelShown;
+  const previewPanelMaximized = (sidePanelMaximized || panelWindowOnly) && previewPanelVisible && rightDocked;
   // 详情最大化时对话区整个让给详情,停靠的摘要面板一起让出。
   const summaryDockedVisible = summaryAvailable && !summaryPopup
     && !!responsiveSidebars?.summaryDocked && !previewPanelMaximized;
@@ -6080,6 +6148,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       path: location.path,
       line,
     }), () => {
+      // 面板在别的窗口里:页签出现在那边,主窗口这边不用展开。
+      if (panelWindowRoleRef.current === 'host') return;
       if (!responsiveSidebars?.requestRightPopup(true) && sidePanelCollapsed) onToggleSidePanel?.();
       setPopupNavigationCollapsed(null);
       setPreviewPanelHidden(false);
@@ -6145,6 +6215,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const openRightPanelFromChrome = useStableCallback(({ popup = false } = {}) => {
     const context = previewContextRef.current;
     const state = getPreviewTabState();
+    // 面板在别的窗口里、主窗口这边没有留下的页签:把那个窗口提到前面。
+    if (panelWindowRole === 'host'
+        && panelWindowTabs(visiblePreviewTabs(state, context), 'host').length === 0) {
+      panelWindow.focus();
+      return true;
+    }
     if (openNewTabWhenEmpty(state, context) !== state) {
       setPreviewTabState((prev) => openNewTabWhenEmpty(prev, context));
       onRevealPreviewPanel?.();
@@ -6331,6 +6407,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     void reconcileAgentBrowserPageStore(browserSessionId);
   }, [browserSessionId]);
 
+  // 面板窗口里没有内嵌浏览器和模拟器的原生视图:这两类页签归主窗口管,这里不对账、不开关。
+  const hostOwnsNativeTabs = panelWindowRole === 'panel';
+
   // 旧版 Desktop 的状态事件不带 owner:退回按「当前会话有正在执行的浏览器工具」
   // 认领,只影响本地登记表镜像,native 已归属的页面不会被抢走。
   useEffect(() => {
@@ -6352,7 +6431,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   // 同一会话不重复抢焦点。
   const revealedBrowserPagesRef = useRef(new Map());
   useEffect(() => {
-    if (!browserSessionId || !browserTabSessionId) return;
+    if (!browserSessionId || !browserTabSessionId || hostOwnsNativeTabs) return;
     const restoredPages = visiblePreviewTabs(getPreviewTabState(), previewContext)
       .filter((tab) => tab.type === PREVIEW_TAB_TYPES.BROWSER).map((tab) => tab.pageId);
     setPreviewTabState((prev) => syncBrowserTabsForSession(prev, {
@@ -6375,7 +6454,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         revealed.delete(pageId);
       }
     }
-  }, [browserSessionId, browserTabSessionId, getPreviewTabState, previewContext, previewScope, sessionBrowserPages, showBrowserPage, workbenchOwner]);
+  }, [browserSessionId, browserTabSessionId, getPreviewTabState, hostOwnsNativeTabs, previewContext, previewScope, sessionBrowserPages, showBrowserPage, workbenchOwner]);
 
   // Agent 切换默认目标页(browser_open / 显式选页)且有浏览器工具正在执行时,把
   // 那一页的页签激活到前台;目标不属于本会话(显式操作别的会话的页)则不动。
@@ -6388,9 +6467,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
     if (agentBrowserTargetRef.current === scoped) return;
     agentBrowserTargetRef.current = scoped;
+    if (hostOwnsNativeTabs) return;
     if (!sessionBrowserPages.some((page) => page.pageId === agentBrowserActivePageId)) return;
     showBrowserPage(agentBrowserActivePageId);
-  }, [agentBrowserActivePageId, sessionBrowserPages, showBrowserPage, sid]);
+  }, [agentBrowserActivePageId, hostOwnsNativeTabs, sessionBrowserPages, showBrowserPage, sid]);
 
   // iOS 模拟器页签。聚焦打开走 selectPreview(离开未保存文件需确认);不抢焦点的补开
   // 不切换当前页签,直接写状态。
@@ -6439,6 +6519,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
     if (handled.get(sid) === key) return;
     handled.set(sid, key);
+    if (hostOwnsNativeTabs) return;
     const openUdids = simulatorTabsForSession(getPreviewTabState(), sid).map((tab) => tab.udid);
     const action = iosSimulatorTabAction(latestSimulatorEvent, { openUdids });
     if (action.type === 'open') {
@@ -6448,7 +6529,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         scopeKey: previewScope, sessionId: sid, udid: action.udid,
       }));
     }
-  }, [getPreviewTabState, latestSimulatorEvent, previewScope, setPreviewTabState, showSimulatorTab, sid, transcriptLoadState]);
+  }, [getPreviewTabState, hostOwnsNativeTabs, latestSimulatorEvent, previewScope, setPreviewTabState, showSimulatorTab, sid, transcriptLoadState]);
 
   const openSessionChangePreview = useStableCallback((filePath, turnUserMessageId = '') => {
     if (!sid || !filePath) return;
@@ -6464,6 +6545,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         : changeSummary.fileCount,
       turnUserMessageId,
     }), () => {
+      if (panelWindowRoleRef.current === 'host') return;
       if (!responsiveSidebars?.requestRightPopup(true) && sidePanelCollapsed) onToggleSidePanel?.();
       setPopupNavigationCollapsed(null);
       setPreviewPanelHidden(false);
@@ -6479,6 +6561,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       sessionId: sid,
       taskId: typeof taskId === 'string' ? taskId : undefined,
     }), () => {
+      if (panelWindowRoleRef.current === 'host') return;
       if (!responsiveSidebars?.requestRightPopup(true) && sidePanelCollapsed) onToggleSidePanel?.();
       setPopupNavigationCollapsed(null);
       setPreviewPanelHidden(false);
@@ -6518,6 +6601,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       expandedFile: filePath,
       fileCount: gitFileCount,
     }), () => {
+      if (panelWindowRoleRef.current === 'host') return;
       if (!responsiveSidebars?.requestRightPopup(true) && sidePanelCollapsed) onToggleSidePanel?.();
       setPopupNavigationCollapsed(null);
       setPreviewPanelHidden(false);
@@ -6593,6 +6677,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     });
     setPreviewTabState((prev) => {
       const options = { ...previewContext, tabKey };
+      // 面板拉出后本窗口只管自己显示的那部分页签:逐个关,不碰另一个窗口里的。
+      if (panelWindowRole && kind !== 'one') {
+        return affected.reduce((next, tab) => closePreviewTab(next, { ...previewContext, tabKey: tab.key }), prev);
+      }
       if (kind === 'one') return closePreviewTab(prev, options);
       if (kind === 'others') return closeOtherPreviewTabs(prev, options);
       if (kind === 'right') return closePreviewTabsToRight(prev, options);
@@ -6619,6 +6707,37 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const closePreview = useStableCallback((tabKey) => {
     requestPreviewClose('one', tabKey);
   });
+
+  // 面板窗口里一个页签都没有时补一个空白页签:窗口里总有东西可点,不会只剩一片空白。
+  // 等会话载入完再补(工作目录定下来之前算不出当前视图的页签)。
+  useEffect(() => {
+    if (!panelWindowOnly || previewTabs.length > 0 || !previewScope || transcriptLoadState !== 'loaded') return;
+    setPreviewTabState((prev) => (
+      panelWindowTabs(visiblePreviewTabs(prev, previewContext), 'panel').length > 0
+        ? prev
+        : openNewTab(prev, previewContext)
+    ));
+  }, [panelWindowOnly, previewContext, previewScope, previewTabs.length, setPreviewTabState, transcriptLoadState]);
+
+  // 面板被拉出去时,终端页签跟着去了那个窗口,由那边重新连接。本窗口留着的终端实例要断开
+  // (同一个终端两处各连一次会互相抢窗口尺寸);只断连接,不结束终端。
+  useEffect(() => {
+    if (panelWindowRole !== 'host') return;
+    for (const tab of allPreviewTabs) {
+      if (tab.type === PREVIEW_TAB_TYPES.TERMINAL && tab.ptyId) disposePreviewTerminal(tab.ptyId);
+    }
+  }, [allPreviewTabs, panelWindowRole]);
+
+  const panelWindowAvailable = !!panelWindow?.available && !!sid && !panelWindowRole;
+  const popOutPanelWindow = useStableCallback(() => {
+    if (panelWindow?.open?.() === false) toast({ kind: 'err', text: '面板窗口没有打开' });
+  });
+  const dockPanelWindow = useStableCallback(() => panelWindow?.dock?.());
+  // 列表按钮左边的那个按钮:没拉出时是「拉出」,拉出后(两个窗口里)都是「放回主窗口」。
+  const panelWindowAction = useMemo(() => {
+    if (panelWindowRole) return { kind: 'dock', onClick: dockPanelWindow };
+    return panelWindowAvailable ? { kind: 'popOut', onClick: popOutPanelWindow } : null;
+  }, [dockPanelWindow, panelWindowAvailable, panelWindowRole, popOutPanelWindow]);
 
   // 新标签页「最近」里点文件:用文件预览替换这个空白浏览器页签(Codex 同款),
   // 文件页签打开成功后才关掉浏览器页,不会留下空白页。
@@ -6773,7 +6892,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
                         setCreateProjectOpen(true);
                       }}
                     >
-                      <VsIcon name="folderAdd" size={15} className="text-fg-mute group-hover:text-fg shrink-0" />
+                      <VsIcon name="newSession" size={15} className="text-fg-mute group-hover:text-fg shrink-0" />
                       <span className="truncate">新建项目</span>
                     </button>
                     <button
@@ -6987,7 +7106,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   return (
     <div ref={layoutRef} className="flex-1 flex min-w-0 ace-chat-layout">
-      {children || homeContent ? (
+      {/* 面板窗口里不挂对话区:它只显示面板;藏起来的对话区量不到尺寸,滚动跟随会空转。 */}
+      {panelWindowOnly ? null : children || homeContent ? (
         <div className={clsx('flex-1 flex flex-col min-w-0 min-h-0', previewPanelMaximized && 'hidden')}
           style={chatColumnStyle}>
           {sessionTitleBar}
@@ -7405,7 +7525,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         onResize={onRightPanelPopupResize} resizeRange={rightPopupRange}
         hidden={(!previewPanelVisible && sidePanelNavigationCollapsed)
           || (!!responsiveSidebars?.rightAutoCollapsed && !rightPopup)}
-        style={rightPopup ? { width: rightPopupWidth } : (previewPanelMaximized ? { flex: '1 1 auto' } : undefined)}>
+        style={rightPopup ? { width: rightPopupWidth } : (previewPanelMaximized || panelWindowOnly ? { flex: '1 1 auto' } : undefined)}>
       {previewPanelVisible && !previewPanelMaximized && rightDocked && (
         <div
           role="separator"
@@ -7443,7 +7563,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onTogglePresentation={onTogglePreviewPresentation}
             busy={busy}
             selectionContexts={previewSelectionContexts}
-            sidePanelListCollapsed={sidePanelNavigationCollapsed}
+            sidePanelListCollapsed={sidePanelNavigationCollapsed && panelWindowRole !== 'host'}
+            panelWindowAction={sidePanelNavigationCollapsed ? panelWindowAction : null}
             onActivateTab={activatePreview}
             onCloseTab={closePreview}
             onCloseOthers={closeOtherPreviews}
@@ -7452,15 +7573,15 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onRefreshTab={refreshPreview}
             onEditFileTab={updateFilePreviewDraft}
             onReorderTab={reorderPreview}
-            onToggleMaximize={onToggleSidePanelMaximized}
+            onToggleMaximize={panelWindowOnly ? null : onToggleSidePanelMaximized}
             onToggleSidePanelList={toggleVisibleSidePanelList}
             onOpenBrowser={(sid || homeBrowserAvailable) && hasNativeAgentBrowser() ? openBrowserPreview : null}
             onRetargetSimulatorTab={retargetSimulatorPreview}
-            onHide={hidePreviewPanel}
+            onHide={panelWindowOnly ? null : hidePreviewPanel}
             onOpenNewTab={openNewPreviewTab}
             onNewTabFile={sidePanelCwd ? openPreviewFilePicker : null}
             onNewTabTerminal={health?.console?.available ? openNewTabTerminal : null}
-            onNewTabSideChat={titleActionStates.sideChat.enabled ? openNewTabSideChat : null}
+            onNewTabSideChat={titleActionStates.sideChat.enabled && !panelWindowOnly ? openNewTabSideChat : null}
             onNewTabChanges={sid || sidePanelCwd ? openNewTabChanges : null}
             onNewTabBrowser={(sid || homeBrowserAvailable) && hasNativeAgentBrowser() ? openNewTabBrowser : null}
             newTabBrowserAvailable={hasNativeAgentBrowser()}
@@ -7587,6 +7708,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
               collapsed={sidePanelNavigationCollapsed}
               busy={busy}
               onToggleCollapse={toggleVisibleSidePanelList}
+              panelWindowAction={panelWindowAction}
               onOpenFilePreview={openFilePreview}
               onOpenSessionChangePreview={openSessionChangePreview}
               onOpenGitChangePreview={openGitChangePreview}

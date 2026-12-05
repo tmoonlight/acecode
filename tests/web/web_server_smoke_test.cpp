@@ -14298,6 +14298,34 @@ TEST(WebServerHttp, AgentBrowserTopSitesRoundTripAndStayLocalOnly) {
 }
 
 
+TEST(WebServerHttp, AgentBrowserHistorySuggestionsAreLocalAndNotCached) {
+    WebServerFixture fx;
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const auto visits = fx.url("/api/agent-browser/visits");
+    const auto suggestions = fx.url("/api/agent-browser/history/suggestions");
+    const json visit{{"url", "https://example.test/docs"}, {"title", "Searchable title"}};
+    ASSERT_EQ(cpr::Post(cpr::Url{visits}, headers, cpr::Body{visit.dump()}).status_code, 200);
+    const json query{{"query", "SEARCHABLE"}};
+    const auto found = cpr::Post(cpr::Url{suggestions}, headers, cpr::Body{query.dump()});
+    ASSERT_EQ(found.status_code, 200) << found.text;
+    EXPECT_EQ(json::parse(found.text)["sites"], json::array({visit}));
+    EXPECT_EQ(found.header.at("Cache-Control"), "no-store");
+    for (const json& invalid : {json{{"query", 3}}, json::object(),
+                                json{{"query", std::string(2049, 'a')}}}) {
+        const auto rejected = cpr::Post(cpr::Url{suggestions}, headers, cpr::Body{invalid.dump()});
+        ASSERT_EQ(rejected.status_code, 400) << rejected.text;
+        EXPECT_EQ(json::parse(rejected.text)["error"], "BAD_QUERY");
+    }
+    const auto remote = cpr::Post(cpr::Url{suggestions},
+                                  cpr::Header{{"Content-Type", "application/json"},
+                                              {"X-ACECode-Token", "smoke-token"}},
+                                  cpr::Body{query.dump()}, cpr::Interface{"127.0.0.2"},
+                                  cpr::Timeout{3000});
+    if (remote.status_code == 0) GTEST_SKIP() << remote.error.message;
+    EXPECT_EQ(remote.status_code, 403) << remote.text;
+    EXPECT_EQ(json::parse(remote.text)["error"], "LOCAL_ONLY");
+}
+
 TEST(WebServerHttp, SavedModelReasoningSyncStartupSaveAndRefreshAreAsynchronous) {
     std::atomic<int> requests{0};
     std::atomic<bool> blocked{true};

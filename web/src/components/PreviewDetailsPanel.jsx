@@ -25,6 +25,7 @@ import { IosSimulatorIcon, IosSimulatorPanel } from './IosSimulatorPanel.jsx';
 import { SessionChangeDetails } from './ChangeReview.jsx';
 import { GitChangeDetails } from './GitChangeReview.jsx';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
+import { PanelWindowButton } from './PanelWindowButton.jsx';
 import { PreviewNewTab } from './PreviewNewTab.jsx';
 
 // 终端页签带着 xterm,第一次打开终端时才加载。
@@ -60,7 +61,7 @@ const TAB_TYPE_ICONS = {
   [PREVIEW_TAB_TYPES.SESSION_CHANGES]: 'diff',
   [PREVIEW_TAB_TYPES.GIT_CHANGES]: 'diff',
   [PREVIEW_TAB_TYPES.BACKGROUND_TASKS]: 'embedding',
-  [PREVIEW_TAB_TYPES.NEW_TAB]: 'add',
+  [PREVIEW_TAB_TYPES.NEW_TAB]: 'newTab',
   [PREVIEW_TAB_TYPES.TERMINAL]: 'terminal',
   [PREVIEW_TAB_TYPES.SIDE_CHAT]: 'chat',
 };
@@ -242,6 +243,8 @@ export function PreviewDetailsPanel({
   busy = false,
   selectionContexts = [],
   sidePanelListCollapsed = false,
+  // 列表按钮左边的「拉出窗口 / 放回主窗口」按钮;列表展开时它在列表标题行上,这里不传。
+  panelWindowAction = null,
   onActivateTab,
   onCloseTab,
   onCloseOthers,
@@ -963,25 +966,32 @@ export function PreviewDetailsPanel({
         </div>
         {tabsOverflow && addButton}
         <div className="ace-preview-details-actions">
-          <button
-            type="button"
-            className="ace-preview-details-action"
-            onClick={onToggleMaximize}
-            title={maximized ? '还原预览面板' : '最大化预览面板'}
-            aria-label={maximized ? '还原预览面板' : '最大化预览面板'}
-            aria-pressed={maximized}
-          >
-            <VsIcon name={maximized ? 'screenNormal' : 'screenFull'} size={14} />
-          </button>
-          <button
-            type="button"
-            className="ace-preview-details-action"
-            onClick={onHide}
-            title="隐藏详情面板"
-            aria-label="隐藏详情面板"
-          >
-            <VsIcon name="close" size={14} />
-          </button>
+          {onToggleMaximize && (
+            <button
+              type="button"
+              className="ace-preview-details-action"
+              onClick={onToggleMaximize}
+              title={maximized ? '还原预览面板' : '最大化预览面板'}
+              aria-label={maximized ? '还原预览面板' : '最大化预览面板'}
+              aria-pressed={maximized}
+            >
+              <VsIcon name={maximized ? 'screenNormal' : 'screenFull'} size={14} />
+            </button>
+          )}
+          {onHide && (
+            <button
+              type="button"
+              className="ace-preview-details-action"
+              onClick={onHide}
+              title="隐藏详情面板"
+              aria-label="隐藏详情面板"
+            >
+              <VsIcon name="close" size={14} />
+            </button>
+          )}
+          {panelWindowAction && (
+            <PanelWindowButton action={panelWindowAction} className="ace-preview-details-action" size={16} />
+          )}
           {sidePanelListCollapsed && onToggleSidePanelList && (
             <button
               type="button"

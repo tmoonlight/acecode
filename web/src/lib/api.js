@@ -858,6 +858,8 @@ export function createApi(base = null) {
     // Agent Browser 新标签页「推荐」(常访问网站):访问由 App 级记录器上报。
     getAgentBrowserTopSites: (limit = 4) => request('GET',
       `/api/agent-browser/top-sites?limit=${encodeURIComponent(limit)}`, undefined, base),
+    getAgentBrowserHistorySuggestions: (query, { signal } = {}) => request('POST',
+      '/api/agent-browser/history/suggestions', { query }, base, { signal }),
     recordAgentBrowserVisit: (visit) => request('POST', '/api/agent-browser/visits', visit, base),
     dismissAgentBrowserTopSite: (url) => request('POST', '/api/agent-browser/top-sites/dismiss', { url }, base),
     restoreAgentBrowserTopSite: (url) => request('POST', '/api/agent-browser/top-sites/restore', { url }, base),

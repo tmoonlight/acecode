@@ -1,0 +1,13 @@
+/* 面板窗口(详情面板拉出成的独立系统窗口):没有顶栏和侧栏,面板占满整个窗口。 */
+.ace-panel-window-shell > .ace-chat-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.ace-panel-window-placeholder {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ace-fg-mute);
+  font-size: 13px;
+}

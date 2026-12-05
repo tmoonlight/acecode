@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../theme.jsx';
 import { ThemeCards } from './ThemeCards.jsx';
+import { useWinterHoliday } from '../lib/useWinterHoliday.js';
 import { ThemeLibraryActions } from './ThemeLibraryActions.jsx';
 import { isInstalledColorTheme } from '../lib/colorTheme.js';
 import { localePreference } from '../i18n/index.js';
@@ -1601,6 +1602,7 @@ function SectionAppearance({
   themeEffects = true,
   onThemeEffectsChange = () => {},
 }) {
+  const winterHoliday = useWinterHoliday();
   return (
     <>
       <h2 className="text-xl font-bold mb-5">外观</h2>
@@ -1643,7 +1645,7 @@ function SectionAppearance({
         })}
       </div>
       </>}
-      {themeChrome && (
+      {(themeChrome || winterHoliday) && (
         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mt-3 mb-2 max-w-md">
           <div className="min-w-0">
             <div className="text-[13px] font-normal">动态效果</div>

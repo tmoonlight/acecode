@@ -10,7 +10,10 @@ set(ACECODE_DESKTOP_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/main.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/open_in_explorer_bridge.cpp")
 set(ACECODE_MACOS_CLI_LAUNCHER_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/macos_cli_launcher.cpp")
 set(ACECODE_DESKTOP_SPLASH_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/splash_screen.cpp")
-set(ACECODE_DESKTOP_WEB_HOST_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/web_host.cpp")
+# 面板窗口的 Windows 实现依赖 WebView2,与 web_host.cpp 同进同出(各冒烟目标一并带上)。
+set(ACECODE_DESKTOP_WEB_HOST_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/web_host.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/panel_window_win.cpp")
+set(ACECODE_DESKTOP_PANEL_WINDOW_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/panel_window_mac.mm")
 set(ACECODE_DESKTOP_PET_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet_crystal_win.cpp")
 set(ACECODE_DESKTOP_PET_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet_mac.mm")
@@ -140,6 +143,7 @@ acecode_require_sources("shared target source paths"
     ${ACECODE_DESKTOP_MAIN_SOURCE}
     ${ACECODE_DESKTOP_SPLASH_SOURCE}
     ${ACECODE_DESKTOP_WEB_HOST_SOURCE}
+    ${ACECODE_DESKTOP_PANEL_WINDOW_MAC_SOURCE}
     ${ACECODE_DESKTOP_PET_SOURCE}
     ${ACECODE_DESKTOP_PET_MAC_SOURCE}
     ${ACECODE_DESKTOP_LINUX_SOURCE}

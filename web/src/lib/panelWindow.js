@@ -1,0 +1,465 @@
+// 右侧详情面板「拉出」成独立系统窗口。
+//
+// 面板窗口是同一个应用的另一个页面(地址带 ace_panel=<主窗口编号>),有自己的渲染进程:
+// 主窗口卡住或被重载时它不受牵连。两个页面只靠同源广播通道说话,这里是通道上的约定和
+// 两端的状态机;页签等状态的搬运在 workbenchReplica.js。细节见
+// docs/web-chat/panel-window.md。
+
+import { isDesktopShell } from './desktopShellMode.js';
+import { isAndroidApp } from './mobileShell.js';
+import { PREVIEW_TAB_TYPES } from './previewTabs.js';
+
+export const PANEL_WINDOW_QUERY_KEY = 'ace_panel';
+export const PANEL_WINDOW_STORAGE_KEY = 'ace.panelWindow';
+export const PANEL_WINDOW_HOST_STORAGE_KEY = 'ace.panelWindowHost';
+export const PANEL_WINDOW_SIZE_STORAGE_KEY = 'acecode.panelWindow.size.v1';
+export const PANEL_WINDOW_CHANNEL = 'acecode.panel-window.v1';
+// 桌面壳在面板窗口被关掉后发给主页面 / 关掉之前发给面板页面的事件。
+export const PANEL_WINDOW_CLOSED_EVENT = 'acecode:panel-window-closed';
+export const PANEL_WINDOW_CLOSING_EVENT = 'acecode:panel-window-closing';
+// 面板页面发给桌面壳的消息(Windows 走 chrome.webview,macOS 走 messageHandlers)。
+export const PANEL_WINDOW_NATIVE_CLOSE = 'acecode:panel-window:close:v1';
+export const PANEL_WINDOW_NATIVE_FOCUS = 'acecode:panel-window:focus:v1';
+export const PANEL_WINDOW_MAC_HANDLER = 'acecodePanelWindow';
+
+export const PANEL_WINDOW_DEFAULT_SIZE = Object.freeze({ width: 980, height: 760 });
+const MIN_SIZE = Object.freeze({ width: 420, height: 320 });
+const ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+
+// 窗口没开出来(被浏览器拦了、桌面壳不支持)多久算失败。
+export const PANEL_WINDOW_OPEN_TIMEOUT_MS = 12000;
+// 主窗口每隔这么久问一次面板窗口还在不在;连续这么久没有任何回音就当它没了。
+export const PANEL_WINDOW_PING_INTERVAL_MS = 2000;
+export const PANEL_WINDOW_SILENCE_LIMIT_MS = 9000;
+// 主页面离开(重载、切换工作区)后,面板窗口等它回来的时间;等不到就自己关掉。
+export const PANEL_WINDOW_ORPHAN_GRACE_MS = 8000;
+const HELLO_RETRY_MS = 700;
+
+// 这些页签的内容是主窗口里的原生视图或主页面里的对话,换不了窗口,留在主窗口。
+export const PANEL_WINDOW_HOST_TAB_TYPES = Object.freeze([
+  PREVIEW_TAB_TYPES.BROWSER,
+  PREVIEW_TAB_TYPES.SIMULATOR,
+  PREVIEW_TAB_TYPES.SIDE_CHAT,
+]);
+
+export function newPanelWindowId(random = globalThis.crypto) {
+  const id = random?.randomUUID?.();
+  if (id) return id.replace(/-/g, '').slice(0, 24);
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`.padEnd(12, '0');
+}
+
+export function panelWindowHostIdFromSearch(search = '') {
+  let id = '';
+  try { id = new URLSearchParams(search || '').get(PANEL_WINDOW_QUERY_KEY) || ''; } catch { id = ''; }
+  return ID_PATTERN.test(id) ? id : '';
+}
+
+function safeSessionStorage(win) {
+  try { return win?.sessionStorage || null; } catch { return null; }
+}
+
+// 启动时调用一次(main.jsx,React 挂载之前):本页面是面板窗口时返回主窗口编号。
+// 页面里别处会改写地址栏,所以第一次见到参数就记进 sessionStorage。
+export function installPanelWindowFlag(win = typeof window !== 'undefined' ? window : undefined) {
+  if (!win) return '';
+  const storage = safeSessionStorage(win);
+  let id = panelWindowHostIdFromSearch(win.location?.search || '');
+  try {
+    if (id) storage?.setItem(PANEL_WINDOW_STORAGE_KEY, id);
+    else id = storage?.getItem(PANEL_WINDOW_STORAGE_KEY) || '';
+  } catch { /* 存不进去时本次加载仍然有效 */ }
+  id = ID_PATTERN.test(id) ? id : '';
+  if (id) win.__ACECODE_PANEL_WINDOW__ = id;
+  return id;
+}
+
+export function panelWindowHostId(win = typeof window !== 'undefined' ? window : undefined) {
+  return typeof win?.__ACECODE_PANEL_WINDOW__ === 'string' ? win.__ACECODE_PANEL_WINDOW__ : '';
+}
+
+export function isPanelWindow(win = typeof window !== 'undefined' ? window : undefined) {
+  return !!panelWindowHostId(win);
+}
+
+// 主页面自己的编号:存在 sessionStorage 里,重载后还是同一个,面板窗口才认得回来。
+export function ensurePanelWindowHostId(win = typeof window !== 'undefined' ? window : undefined) {
+  const storage = safeSessionStorage(win);
+  let id = '';
+  try { id = storage?.getItem(PANEL_WINDOW_HOST_STORAGE_KEY) || ''; } catch { id = ''; }
+  if (ID_PATTERN.test(id)) return id;
+  id = newPanelWindowId(win?.crypto);
+  try { storage?.setItem(PANEL_WINDOW_HOST_STORAGE_KEY, id); } catch { /* 只影响重载后的重新接上 */ }
+  return id;
+}
+
+// compat:主窗口是桌面版(或它的兼容模式)时,面板页面按兼容模式跑(本机动作走 daemon)。
+export function panelWindowUrl({ origin = '', pathname = '/', hostId = '', compat = false } = {}) {
+  if (!ID_PATTERN.test(hostId)) return '';
+  const query = new URLSearchParams({ [PANEL_WINDOW_QUERY_KEY]: hostId });
+  if (compat) query.set('ace_webapp', '1');
+  return `${origin}${pathname || '/'}?${query.toString()}`;
+}
+
+function clampSize(value, min, fallback) {
+  const number = Math.round(Number(value));
+  return Number.isFinite(number) && number >= min ? number : fallback;
+}
+
+export function normalizePanelWindowSize(size) {
+  return {
+    width: clampSize(size?.width, MIN_SIZE.width, PANEL_WINDOW_DEFAULT_SIZE.width),
+    height: clampSize(size?.height, MIN_SIZE.height, PANEL_WINDOW_DEFAULT_SIZE.height),
+  };
+}
+
+// noopener:新页面不和主页面共用渲染进程,也拿不到主页面的 sessionStorage。
+export function panelWindowFeatures(size) {
+  const { width, height } = normalizePanelWindowSize(size);
+  return `popup=1,noopener=1,width=${width},height=${height}`;
+}
+
+export function panelWindowTarget(hostId) {
+  return `acecode-panel-${hostId}`;
+}
+
+// 桌面壳要自己声明「会把这种 window.open 承接成独立窗口」才算支持:旧版桌面壳会把新窗口
+// 交给系统浏览器(那边和主窗口不是同一份浏览器数据,通道不通),Linux 桌面壳不承接。
+// 安卓 App 只有一个全屏页面。普通浏览器直接用浏览器自己的弹出窗口。
+export function canOpenPanelWindow(win = typeof window !== 'undefined' ? window : undefined) {
+  if (!win || isPanelWindow(win)) return false;
+  if (typeof win.BroadcastChannel !== 'function' || typeof win.open !== 'function') return false;
+  if (isAndroidApp(win.navigator?.userAgent || '')) return false;
+  if (isDesktopShell(win)) return win.__ACECODE_PANEL_WINDOW_HOST__ === true;
+  return true;
+}
+
+// 只有会话页能拉出去:新建任务页的面板状态挂在本窗口私有的草稿身份上,发出首条消息时
+// 还要整份移交给新会话。
+const TRANSIENT_REF_KEYS = [
+  'resumePending', 'resumeFailed', 'restored', 'initialDraftText', 'messageOrdinal',
+  'messagePosition', 'composerFeedback', 'active',
+];
+
+export function panelWindowView(ref) {
+  const sessionId = ref?.sessionId || ref?.id || '';
+  if (!sessionId || ref.resumePending || ref.resumeFailed) return null;
+  if (ref.peer || ref.loop || ref.plugins || ref.expertComponents) return null;
+  let view;
+  try { view = JSON.parse(JSON.stringify(ref)); } catch { return null; }
+  for (const key of TRANSIENT_REF_KEYS) delete view[key];
+  return view;
+}
+
+// 面板窗口的标题(原生窗口的标题栏、任务栏、Alt+Tab 用的都是 document.title):
+// 「ACECode会话 - 会话标题」,还没显示会话时只有前半段。会话标题由调用方给
+// (sessionDisplayTitle 那一份),这里不推。
+export function panelWindowDocumentTitle(sessionTitle = '') {
+  const prefix = 'ACECode会话';
+  const title = String(sessionTitle || '').replace(/\s+/g, ' ').trim();
+  return title ? `${prefix} - ${title}` : prefix;
+}
+
+// role:'host' = 主窗口且面板已拉出;'panel' = 面板窗口;其它 = 没拉出,全部页签都在这里。
+export function panelWindowTabs(tabs, role) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  if (role === 'host') return list.filter((tab) => PANEL_WINDOW_HOST_TAB_TYPES.includes(tab?.type));
+  if (role === 'panel') return list.filter((tab) => !PANEL_WINDOW_HOST_TAB_TYPES.includes(tab?.type));
+  return list;
+}
+
+// 「当前页签」两个窗口共用一个记录,但各自只显示一部分页签:记录指向别的窗口的页签时,
+// 本窗口停在自己上次显示的那个上,不跟着跳。
+export function panelWindowActiveTab(tabs, sharedActive, lastKey = '') {
+  const list = Array.isArray(tabs) ? tabs : [];
+  if (sharedActive && list.some((tab) => tab.key === sharedActive.key)) {
+    return list.find((tab) => tab.key === sharedActive.key);
+  }
+  return list.find((tab) => tab.key === lastKey) || list[0] || null;
+}
+
+function envelope(hostId, from, panelId, type, time, payload) {
+  return { v: 1, host: hostId, from, panel: panelId, type, time, ...payload };
+}
+
+const realTimers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (id) => clearTimeout(id),
+  now: () => Date.now(),
+};
+
+// 主窗口一端。channel:{ post(message), onMessage(handler) };replica:workbenchReplica。
+export function createPanelWindowHost({
+  hostId,
+  channel,
+  replica,
+  openWindow,
+  getToken = () => '',
+  getAppearance = () => null,
+  onChange = () => {},
+  onOpenFailed = () => {},
+  onIntent = () => {},
+  timers = realTimers,
+}) {
+  let status = 'docked';
+  let panelId = '';
+  let view = null;
+  let owner = '';
+  let lastHeard = 0;
+  let openTimer = null;
+  let pingTimer = null;
+  const post = (type, payload = {}) => channel.post(envelope(hostId, 'host', panelId, type, replica.time(), payload));
+  const setStatus = (next) => {
+    if (status === next) return;
+    status = next;
+    onChange(status);
+  };
+  const stopTimers = () => {
+    if (openTimer !== null) timers.clear(openTimer);
+    if (pingTimer !== null) timers.clear(pingTimer);
+    openTimer = pingTimer = null;
+  };
+  const dockNow = () => {
+    stopTimers();
+    panelId = '';
+    replica.setOwner('');
+    setStatus('docked');
+  };
+  const schedulePing = () => {
+    pingTimer = timers.set(() => {
+      pingTimer = null;
+      if (status !== 'attached') return;
+      if (timers.now() - lastHeard > PANEL_WINDOW_SILENCE_LIMIT_MS) { dockNow(); return; }
+      post('ping');
+      schedulePing();
+    }, PANEL_WINDOW_PING_INTERVAL_MS);
+  };
+  const attach = (id) => {
+    stopTimers();
+    panelId = id;
+    lastHeard = timers.now();
+    replica.setOwner(view ? owner : '');
+    setStatus('attached');
+    post('welcome', {
+      token: getToken() || '',
+      view,
+      appearance: getAppearance(),
+      snapshot: replica.snapshot(),
+    });
+    schedulePing();
+  };
+
+  channel.onMessage((message) => {
+    if (message?.v !== 1 || message.host !== hostId || message.from !== 'panel' || !message.panel) return;
+    replica.observeTime(message.time);
+    if (message.type === 'hello') {
+      // 只认一个面板窗口:后来的那个让它自己关掉。
+      if (status === 'attached' && panelId !== message.panel) {
+        channel.post(envelope(hostId, 'host', message.panel, 'close', replica.time(), {}));
+        return;
+      }
+      attach(message.panel);
+      return;
+    }
+    if (message.panel !== panelId || status !== 'attached') {
+      // 被当成没了的面板窗口又有了动静(比如它卡了一阵):让它重新报到。
+      if (status === 'docked' && message.type !== 'bye') post('hello');
+      return;
+    }
+    lastHeard = timers.now();
+    if (message.type === 'units') replica.receive(message.batch);
+    else if (message.type === 'intent') onIntent(message.name, message.args);
+    else if (message.type === 'bye') dockNow();
+  });
+
+  return {
+    status: () => status,
+    // 页面加载完先喊一声:主页面重载前拉出去的面板窗口还开着的话,会重新报到。
+    start() { post('hello'); },
+    open(size) {
+      if (status === 'attached') { post('focus'); return true; }
+      if (status === 'opening') return true;
+      if (openWindow(size) === false) return false;
+      setStatus('opening');
+      openTimer = timers.set(() => {
+        openTimer = null;
+        if (status !== 'opening') return;
+        setStatus('docked');
+        onOpenFailed();
+      }, PANEL_WINDOW_OPEN_TIMEOUT_MS);
+      return true;
+    },
+    dock() {
+      if (status === 'docked') return;
+      if (panelId) post('close');
+      dockNow();
+    },
+    focus() { if (status === 'attached') post('focus'); },
+    // 桌面壳告知面板窗口已被关掉,或面板页面自己说要走。
+    notifyClosed() { if (status !== 'docked') dockNow(); },
+    setView(nextView, nextOwner) {
+      view = nextView || null;
+      owner = view ? (nextOwner || '') : '';
+      if (status !== 'attached') return;
+      replica.setOwner(owner);
+      post('view', { view, snapshot: replica.snapshot() });
+    },
+    sendBatch(batch) { if (status === 'attached') post('units', { batch }); },
+    sendAppearance(appearance) { if (status === 'attached') post('appearance', { appearance }); },
+    // 主页面要离开了(重载、切换工作区、关闭)。面板窗口会等一会儿看它回不回来。
+    leave() {
+      stopTimers();
+      post('bye');
+    },
+  };
+}
+
+// 面板窗口一端。
+export function createPanelWindowClient({
+  hostId,
+  panelId,
+  channel,
+  replica,
+  closeWindow = () => {},
+  focusWindow = () => {},
+  onWelcome = () => {},
+  onView = () => {},
+  onAppearance = () => {},
+  onChange = () => {},
+  timers = realTimers,
+}) {
+  let status = 'connecting';
+  let helloTimer = null;
+  let orphanTimer = null;
+  let left = false;
+  const post = (type, payload = {}) => channel.post(envelope(hostId, 'panel', panelId, type, replica.time(), payload));
+  const setStatus = (next) => {
+    if (status === next) return;
+    status = next;
+    onChange(status);
+  };
+  const clearOrphan = () => {
+    if (orphanTimer !== null) timers.clear(orphanTimer);
+    orphanTimer = null;
+  };
+  const hello = () => {
+    if (helloTimer !== null) timers.clear(helloTimer);
+    helloTimer = null;
+    if (left || status === 'attached') return;
+    post('hello');
+    helloTimer = timers.set(hello, HELLO_RETRY_MS);
+  };
+  const waitForHost = () => {
+    clearOrphan();
+    orphanTimer = timers.set(() => {
+      orphanTimer = null;
+      if (!left) closeWindow();
+    }, PANEL_WINDOW_ORPHAN_GRACE_MS);
+  };
+  const applyView = (message) => {
+    replica.receive(message.snapshot);
+    replica.setOwner(message.snapshot?.owner || '');
+    onView(message.view || null);
+  };
+
+  channel.onMessage((message) => {
+    if (message?.v !== 1 || message.host !== hostId || message.from !== 'host') return;
+    replica.observeTime(message.time);
+    // 发给别的面板窗口的话不听(主窗口只认一个,多出来的会被点名关掉)。
+    if (message.panel && message.panel !== panelId) return;
+    if (message.type === 'hello') {
+      // 主页面(重新)加载好了:重新报到,由它把当前内容再发一遍。
+      clearOrphan();
+      setStatus('connecting');
+      hello();
+      return;
+    }
+    if (message.type === 'bye') {
+      setStatus('connecting');
+      waitForHost();
+      return;
+    }
+    if (!message.panel) return;
+    clearOrphan();
+    if (message.type === 'welcome') {
+      if (helloTimer !== null) timers.clear(helloTimer);
+      helloTimer = null;
+      onWelcome({ token: message.token || '', appearance: message.appearance || null });
+      applyView(message);
+      setStatus('attached');
+    } else if (message.type === 'view') applyView(message);
+    else if (message.type === 'units') replica.receive(message.batch);
+    else if (message.type === 'appearance') onAppearance(message.appearance || null);
+    else if (message.type === 'ping') post('pong');
+    else if (message.type === 'focus') focusWindow();
+    else if (message.type === 'close') { left = true; closeWindow(); }
+  });
+
+  return {
+    status: () => status,
+    start() { hello(); },
+    sendBatch(batch) { if (status === 'attached') post('units', { batch }); },
+    // 面板里做的、要落到主窗口输入框上的动作(引用选中文字、批注、发到侧边聊天)。
+    sendIntent(name, args) {
+      if (status !== 'attached') return false;
+      post('intent', { name, args });
+      return true;
+    },
+    // 窗口要关了(用户点了关闭、点了「放回主窗口」、页面被卸载):告诉主窗口把面板接回去。
+    leave() {
+      if (left) return;
+      left = true;
+      if (helloTimer !== null) timers.clear(helloTimer);
+      clearOrphan();
+      post('bye');
+    },
+    dock() {
+      this.leave();
+      closeWindow();
+    },
+    // 只停下本对象(页面还在,比如开发时组件被重新挂载),不通知主窗口。
+    stop() {
+      left = true;
+      if (helloTimer !== null) timers.clear(helloTimer);
+      helloTimer = null;
+      clearOrphan();
+    },
+  };
+}
+
+// 面板页面关掉自己的窗口:桌面壳里页面不是脚本打开的,window.close() 不一定管用,
+// 所以同时告诉桌面壳。
+export function closePanelWindow(win = typeof window !== 'undefined' ? window : undefined) {
+  try { win?.chrome?.webview?.postMessage?.(PANEL_WINDOW_NATIVE_CLOSE); } catch { /* 不在 WebView2 里 */ }
+  try { win?.webkit?.messageHandlers?.[PANEL_WINDOW_MAC_HANDLER]?.postMessage?.('close'); } catch { /* 不在 WKWebView 里 */ }
+  try { win?.close?.(); } catch { /* 浏览器不让关时留着 */ }
+}
+
+export function focusPanelWindow(win = typeof window !== 'undefined' ? window : undefined) {
+  try { win?.chrome?.webview?.postMessage?.(PANEL_WINDOW_NATIVE_FOCUS); } catch { /* 同上 */ }
+  try { win?.webkit?.messageHandlers?.[PANEL_WINDOW_MAC_HANDLER]?.postMessage?.('focus'); } catch { /* 同上 */ }
+  try { win?.focus?.(); } catch { /* 浏览器不让抢焦点时不管 */ }
+}
+
+// 同源广播通道的薄封装;两端的状态机只认 post / onMessage,测试里换成假的。
+export function openPanelWindowChannel(win = typeof window !== 'undefined' ? window : undefined) {
+  const channel = new win.BroadcastChannel(PANEL_WINDOW_CHANNEL);
+  return {
+    post(message) {
+      // 内容克隆不了(混进了函数之类)时丢掉这一条,不让调用方的状态更新跟着抛错。
+      try { channel.postMessage(message); } catch { /* 丢掉 */ }
+    },
+    onMessage(handler) { channel.onmessage = (event) => handler(event.data); },
+    close() { channel.close(); },
+  };
+}
+
+// 面板窗口上次的内容区大小:下次拉出时照这个大小开。位置由系统 / 桌面壳决定。
+export function readPanelWindowSize(storage = globalThis.localStorage) {
+  try { return normalizePanelWindowSize(JSON.parse(storage?.getItem(PANEL_WINDOW_SIZE_STORAGE_KEY) || 'null')); }
+  catch { return { ...PANEL_WINDOW_DEFAULT_SIZE }; }
+}
+
+export function writePanelWindowSize(size, storage = globalThis.localStorage) {
+  try { storage?.setItem(PANEL_WINDOW_SIZE_STORAGE_KEY, JSON.stringify(normalizePanelWindowSize(size))); }
+  catch { /* 记不住时下次用默认大小 */ }
+}

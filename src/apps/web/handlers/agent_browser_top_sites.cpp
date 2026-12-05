@@ -300,11 +300,40 @@ bool restore(json& doc, const std::string& raw_url) {
     return true;
 }
 
-json display_sites(const json& doc, std::size_t limit, std::int64_t now_ms) {
+namespace {
+
+std::unordered_set<std::string> blocked_urls(const json& doc) {
     std::unordered_set<std::string> blocked;
     for (const auto& value : doc["blocked"]) {
         if (value.is_string()) blocked.insert(value.get<std::string>());
     }
+    return blocked;
+}
+
+std::string ascii_lower(std::string text) {
+    for (auto& ch : text) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+    }
+    return text;
+}
+
+int match_rank(const std::string& url, const std::string& title,
+               const std::string& query) {
+    if (query.empty()) return 1;
+    const auto address = ascii_lower(url);
+    auto without_scheme = address.substr(address.find("://") + 3);
+    if (without_scheme.compare(0, 4, "www.") == 0) without_scheme.erase(0, 4);
+    if (address.compare(0, query.size(), query) == 0 ||
+        without_scheme.compare(0, query.size(), query) == 0) return 3;
+    const auto name = ascii_lower(title);
+    if (name.compare(0, query.size(), query) == 0) return 2;
+    return address.find(query) != std::string::npos || name.find(query) != std::string::npos ? 1 : 0;
+}
+
+} // namespace
+
+json display_sites(const json& doc, std::size_t limit, std::int64_t now_ms) {
+    const auto blocked = blocked_urls(doc);
     std::vector<json> candidates;
     for (const auto& site : doc["sites"]) {
         if (blocked.count(string_field(site, "url")) == 0) candidates.push_back(site);
@@ -320,6 +349,52 @@ json display_sites(const json& doc, std::size_t limit, std::int64_t now_ms) {
         json item{{"url", url}, {"title", title}};
         const auto favicon = string_field(site, "favicon");
         if (!favicon.empty()) item["favicon"] = favicon;
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+json history_suggestions(const json& doc, const std::string& raw_query, std::int64_t now_ms) {
+    json out = json::array();
+    if (raw_query.size() > kMaxUrlBytes) return out;
+    const auto first = raw_query.find_first_not_of(" \t\r\n");
+    const auto last = raw_query.find_last_not_of(" \t\r\n");
+    const auto query = first == std::string::npos
+        ? std::string() : ascii_lower(raw_query.substr(first, last - first + 1));
+    const auto blocked = blocked_urls(doc);
+    struct Match {
+        std::string url;
+        std::string title;
+        const json* site;
+        int rank;
+        double score;
+        std::int64_t last_visit;
+    };
+    std::vector<Match> matches;
+    for (const auto& site : doc["sites"]) {
+        auto url = string_field(site, "url");
+        if (blocked.count(url) != 0) continue;
+        const auto start = url.find("://") + 3;
+        if (url.find('@', start) < url.find_first_of("/?#", start)) continue;
+        auto title = string_field(site, "title");
+        const auto rank = match_rank(url, title, query);
+        if (!rank) continue;
+        matches.push_back({std::move(url), std::move(title), &site, rank,
+                           query.empty() ? 0.0 : site_score(site, now_ms),
+                           int_field(site, "last_visit_ms")});
+    }
+    std::sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) {
+        if (a.rank != b.rank) return a.rank > b.rank;
+        if (a.score != b.score) return a.score > b.score;
+        if (a.last_visit != b.last_visit) return a.last_visit > b.last_visit;
+        return a.url < b.url;
+    });
+    for (const auto& match : matches) {
+        if (out.size() == kHistorySuggestionLimit) break;
+        json item{{"url", match.url}};
+        if (!match.title.empty()) item["title"] = match.title;
+        const auto favicon = match.site->find("favicon");
+        if (favicon != match.site->end()) item["favicon"] = *favicon;
         out.push_back(std::move(item));
     }
     return out;

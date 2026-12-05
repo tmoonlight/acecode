@@ -63,7 +63,7 @@ RECT monitor_work_rect(HMONITOR monitor) {
     return info.rcWork;
 }
 
-std::optional<SavedDesktopWindowBounds> capture_window_bounds(HWND hwnd) {
+std::optional<SavedDesktopWindowBounds> capture_plain_window_bounds(HWND hwnd) {
     if (!hwnd || !::IsWindow(hwnd)) return std::nullopt;
     WINDOWPLACEMENT placement{};
     placement.length = sizeof(placement);
@@ -88,13 +88,6 @@ std::optional<SavedDesktopWindowBounds> capture_window_bounds(HWND hwnd) {
 
     UINT dpi = ::GetDpiForWindow(hwnd);
     if (dpi == 0) dpi = 96;
-    if (g_window_shape.chamfer) {
-        // 切角时外框就是可见边框;补回隐形缩放边,存成普通边框口径。
-        const WindowFrameInsets insets = invisible_frame_insets(dpi);
-        rect.left -= insets.left;
-        rect.right += insets.right;
-        rect.bottom += insets.bottom;
-    }
     if (rect.right <= rect.left || rect.bottom <= rect.top) return std::nullopt;
 
     SavedDesktopWindowBounds bounds;
@@ -103,6 +96,23 @@ std::optional<SavedDesktopWindowBounds> capture_window_bounds(HWND hwnd) {
     bounds.maximized =
         maximized || (minimized && (placement.flags & WPF_RESTORETOMAXIMIZED) != 0);
     return bounds;
+}
+
+std::optional<SavedDesktopWindowBounds> capture_window_bounds(HWND hwnd) {
+    auto bounds = capture_plain_window_bounds(hwnd);
+    if (bounds && g_window_shape.chamfer) {
+        // 切角时外框就是可见边框;补回隐形缩放边,存成普通边框口径。
+        const WindowFrameInsets insets =
+            invisible_frame_insets(static_cast<UINT>(bounds->dpi));
+        bounds->rect.left -= insets.left;
+        bounds->rect.right += insets.right;
+        bounds->rect.bottom += insets.bottom;
+    }
+    return bounds;
+}
+
+WindowFrameInsets invisible_resize_frame(UINT dpi) {
+    return invisible_frame_insets(dpi);
 }
 
 bool apply_saved_window_bounds(HWND hwnd,

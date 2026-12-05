@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="512"
+  height="512"
+  viewBox="0 0 512 512"
+  fill="none"
+  role="img"
+  aria-labelledby="title description"
+>
+  <title id="title">ACECode session window icon</title>
+  <desc id="description">The ACECode blue tile with a white chat bubble holding a terminal prompt; used for the detached session panel window.</desc>
+
+  <defs>
+    <linearGradient id="background" x1="74" y1="38" x2="438" y2="476" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38D5F7"/>
+      <stop offset="0.38" stop-color="#1687DA"/>
+      <stop offset="0.7" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#082A52"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="92" y1="99" x2="420" y2="413" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <linearGradient id="prompt" x1="200" y1="160" x2="320" y2="290" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1687DA"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+    <clipPath id="tile-clip">
+      <rect x="20" y="20" width="472" height="472" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <g>
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#background)"/>
+    <g clip-path="url(#tile-clip)">
+      <path
+        d="M20 386C126 326 223 326 310 363C378 392 438 391 492 357V492H20V386Z"
+        fill="#020617"
+        fill-opacity="0.12"
+      />
+    </g>
+  </g>
+
+  <!-- The sidebar's session glyph (web/public/vs-icons/ChatBubble.svg), scaled into the tile. -->
+  <path
+    fill="url(#bubble)"
+    transform="translate(21.7 17) scale(23.43)"
+    d="M5 3.5H15Q17 3.5 17 5.5V12Q17 14 15 14H8.1Q7.7 14 7.4 14.3L4.5 16.4Q3.8 16.9 3.8 16V13.6Q3 13.1 3 12V5.5Q3 3.5 5 3.5Z"
+  />
+  <path
+    d="M212 172L292 222L212 272"
+    stroke="url(#prompt)"
+    stroke-width="36"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <path d="M300 272H336" stroke="url(#prompt)" stroke-width="36" stroke-linecap="square"/>
+</svg>

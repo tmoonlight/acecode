@@ -7,6 +7,7 @@ import {
   themeChromeStyle, themeCssProperties, themeVariantOptions, themeVariants, validThemeVariant,
 } from './themePackages.js';
 import { HUD_SWITCH_GRACE_MS, hudBurstForChange, hudVariantLabel } from './hudEffects.js';
+import { isWinterHoliday } from './useWinterHoliday.js';
 import {
   appearancePreferencesToApi, mergeAppearancePreferences, normalizeAppearancePreferences,
   parseAppearancePreferences, validThemeVariantId,
@@ -235,13 +236,21 @@ await run('themeHud.css scrollbar rules avoid the :root prefix', () => {
   }
 });
 
-// 场景:设置页的风格选择与动效开关。期望:只在当前主题有风格 / 声明 HUD 时渲染,
-// 按钮带 data-theme-variant-option 便于定位;动效层由 ThemeProvider 挂载。
+// The motion switch also controls the main composer's winter decoration.
+await run('composer snow starts in December and includes New Year’s Day in local time', () => {
+  for (const year of [2026, 2027]) {
+    assert.equal(isWinterHoliday(new Date(year, 10, 30, 23, 59)), false);
+    assert.equal(isWinterHoliday(new Date(year, 11, 1)), true);
+    assert.equal(isWinterHoliday(new Date(year + 1, 0, 1, 23, 59)), true);
+    assert.equal(isWinterHoliday(new Date(year + 1, 0, 2)), false);
+  }
+});
+
 await run('settings and provider wire the variant picker and motion layer', () => {
   const settings = read('../components/SettingsPage.jsx');
   assert.match(settings, /themeVariantOptions\.length > 0 &&/);
   assert.match(settings, /data-theme-variant-option=\{option\.id\}/);
-  assert.match(settings, /\{themeChrome && \(/);
+  assert.match(settings, /\{\(themeChrome \|\| winterHoliday\) && \(/);
   const provider = read('../theme.jsx');
   assert.match(provider, /<HudEffects[\s\S]*chrome=\{themeChrome\}[\s\S]*effects=\{themeEffects\}/);
 });

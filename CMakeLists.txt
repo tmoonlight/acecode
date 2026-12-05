@@ -92,6 +92,8 @@ configure_file(
 if(WIN32)
     enable_language(RC)
     set(ACECODE_ICON_PATH "${CMAKE_SOURCE_DIR}/assets/windows/acecode.ico")
+    # 面板窗口(拉出的详情面板)的会话图标,资源号 2;重新生成见 scripts/regenerate_session_window_icon.py。
+    set(ACECODE_SESSION_WINDOW_ICON_PATH "${CMAKE_SOURCE_DIR}/assets/windows/acecode_session.ico")
     set(ACECODE_NOTIFICATION_LOGO_PATH
         "${CMAKE_SOURCE_DIR}/assets/windows/acecode_icon.png")
     configure_file(

@@ -51,6 +51,7 @@ import {
   sidePanelContextActionEffect,
 } from '../lib/sidePanelContextActions.js';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
+import { PanelWindowButton } from './PanelWindowButton.jsx';
 import { ChangeCompactList } from './ChangeReview.jsx';
 import { openFileTreeBatchMenu } from './fileTreeBatchMenu.js';
 import { GitChangesPanel } from './GitChangesPanel.jsx';
@@ -553,6 +554,7 @@ export function SidePanel({
   collapsed = false,
   busy = false,
   onToggleCollapse,
+  panelWindowAction = null,
   onOpenFilePreview,
   onOpenSessionChangePreview,
   onOpenGitChangePreview,
@@ -811,6 +813,9 @@ export function SidePanel({
           >
             <VsIcon name="collapseAll" size={16} />
           </button>
+        )}
+        {panelWindowAction && (
+          <PanelWindowButton action={panelWindowAction} className="ace-side-panel-window-btn" size={16} />
         )}
         {onToggleCollapse && (
           <button

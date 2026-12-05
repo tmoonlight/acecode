@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from './theme.jsx';
 import { App } from './App.jsx';
+import { PanelWindowApp } from './PanelWindowApp.jsx';
 import { MermaidPreviewHost } from './components/MermaidPreviewHost.jsx';
 import { FullscreenHeatWave } from './components/FullscreenHeatWave.jsx';
 import { DesktopZoomIndicator } from './components/DesktopZoomIndicator.jsx';
@@ -11,6 +12,7 @@ import { installDesktopZoom } from './lib/desktopZoom.js';
 import { installMermaidRenderer } from './lib/mermaidRenderer.js';
 import { installWebappCompatFlag } from './lib/desktopShellMode.js';
 import { installBackBridge } from './lib/mobileShell.js';
+import { installPanelWindowFlag } from './lib/panelWindow.js';
 import {
   installDesktopStartupPaintReporter,
   reportDesktopStartupMilestone,
@@ -27,7 +29,10 @@ installDesktopStartupPaintReporter();
 
 // 必须在 React mount 前安装:DesktopContextMenu 等组件 mount 时即读取该标志。
 // 固化到 sessionStorage 后,后续 replaceState 抹掉 query 也不影响识别。
-if (installWebappCompatFlag()) {
+// 详情面板被拉出成独立窗口时,新窗口里加载的也是这个入口(地址带 ace_panel=),
+// 挂的是只有面板的那个小外壳。
+const panelWindowHostId = installPanelWindowFlag();
+if (installWebappCompatFlag() && !panelWindowHostId) {
   const updateCompatibilityTitle = () => {
     document.title = tr('app.compatibilityTitle');
   };
@@ -39,10 +44,10 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <RootErrorBoundary>
       <ThemeProvider>
-        <App />
+        {panelWindowHostId ? <PanelWindowApp hostId={panelWindowHostId} /> : <App />}
         <MermaidPreviewHost />
-        <FullscreenHeatWave />
-        <DesktopZoomIndicator />
+        {!panelWindowHostId && <FullscreenHeatWave />}
+        {!panelWindowHostId && <DesktopZoomIndicator />}
       </ThemeProvider>
     </RootErrorBoundary>
   </StrictMode>,

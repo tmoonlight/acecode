@@ -1,6 +1,7 @@
 // Human-reviewed product terminology and phrases where generic machine
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
+  '浏览历史': 'Browsing history',
   '选区': 'Region',
   '已将选区添加到聊天': 'Region added to chat',
   '移除选区引用': 'Remove region reference',
@@ -2110,6 +2111,12 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '行内代码': 'Inline code',
   '一级标题': 'Heading 1',
   '隐藏详情面板': 'Hide details panel',
+  '在新窗口中打开': 'Open in new window',
+  '放回主窗口': 'Move back to main window',
+  '面板窗口没有打开': 'The panel window did not open',
+  'ACECode会话': 'ACECode Session',
+  '在主窗口打开一个会话': 'Open a session in the main window',
+  '正在连接主窗口…': 'Connecting to the main window…',
   '有未保存的更改': 'Unsaved changes',
   '正文': 'Body',
   '重新读取失败': 'Reload failed',

@@ -25,6 +25,7 @@ inline constexpr std::size_t kMaxBlockedUrls = 200;
 // 新标签页一次最多展示几个推荐(Codex 同样是 4 个)。
 inline constexpr std::size_t kDefaultDisplayLimit = 4;
 inline constexpr std::size_t kMaxDisplayLimit = 12;
+inline constexpr std::size_t kHistorySuggestionLimit = 8;
 inline constexpr std::size_t kMaxUrlBytes = 2048;
 inline constexpr std::size_t kMaxTitleBytes = 300;
 // 同源图标由 Desktop 抓成 data URL(上限 256KB),推荐只要 32px 图标,过大的不存,
@@ -66,6 +67,11 @@ bool restore(nlohmann::json& doc, const std::string& url);
 nlohmann::json display_sites(const nlohmann::json& doc,
                              std::size_t limit,
                              std::int64_t now_ms);
+
+// 地址栏历史联想。空查询按最近访问排序，非空查询优先匹配网址／标题前缀。
+nlohmann::json history_suggestions(const nlohmann::json& doc,
+                                   const std::string& query,
+                                   std::int64_t now_ms);
 
 // 读不到 / 损坏都返回空文档(损坏时 warning 非空)。
 nlohmann::json load(const std::string& path, std::string* warning = nullptr);

@@ -22,6 +22,8 @@ export function createSessionWorkbench({ storage, newId = () => globalThis.crypt
   let drafts = new Map();
   let redirects = new Map();
   const listeners = new Set();
+  // 只在本窗口自己写入时通知(另一个窗口复制过来的写入不通知),见 workbenchReplica.js。
+  const observers = new Set();
   let persistTimer;
   let version = 0;
   try {
@@ -97,6 +99,27 @@ export function createSessionWorkbench({ storage, newId = () => globalThis.crypt
       const next = typeof updater === 'function' ? updater(previous) : updater;
       if (Object.is(previous, next)) return previous;
       record[field] = next;
+      changed();
+      if (observers.size > 0) {
+        const resolved = resolve(owner);
+        for (const observer of [...observers]) observer(resolved, field, previous, next);
+      }
+      return next;
+    },
+    observe(observer) { observers.add(observer); return () => observers.delete(observer); },
+    has(owner, field) { return Object.hasOwn(records.get(resolve(owner)) || {}, field); },
+    // 当前记录里可序列化的字段($ 前缀是运行时对象,不出窗口)。
+    fields(owner) {
+      return Object.entries(records.get(resolve(owner)) || {}).filter(([key]) => !key.startsWith('$'));
+    },
+    // 另一个窗口复制过来的写入:照常落盘并通知界面,但不再通知 observers(否则来回弹)。
+    applyRemote(owner, field, updater) {
+      const record = recordFor(owner);
+      const previous = record[field];
+      const next = typeof updater === 'function' ? updater(previous) : updater;
+      if (Object.is(previous, next)) return previous;
+      if (next === undefined) delete record[field];
+      else record[field] = next;
       changed();
       return next;
     },

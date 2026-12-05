@@ -46,7 +46,7 @@ std::size_t parse_limit(const char* raw) {
 
 } // namespace
 
-// Agent Browser 新标签页的「推荐」(常访问网站)。浏览记录属于隐私数据,
+// Agent Browser 新标签页推荐与地址栏联想。浏览记录属于隐私数据,
 // 只给本机直连客户端(远程 Web 代理转发进来的 127.0.0.2 也拒绝);Agent Browser
 // 本来就只存在于本机 Desktop。
 void WebServer::Impl::register_agent_browser() {
@@ -94,7 +94,12 @@ void WebServer::Impl::register_agent_browser() {
         return respond(req, 200, {{"ok", true}, {"changed", true}});
     };
 
+    const auto read_history = [store_path]() {
+        std::lock_guard<std::mutex> lock(top_sites_mutex());
+        return top_sites::load(store_path());
+    };
     for (const char* path : {"/api/agent-browser/top-sites",
+                             "/api/agent-browser/history/suggestions",
                              "/api/agent-browser/visits",
                              "/api/agent-browser/top-sites/dismiss",
                              "/api/agent-browser/top-sites/restore"}) {
@@ -103,15 +108,25 @@ void WebServer::Impl::register_agent_browser() {
     }
 
     CROW_ROUTE(app, "/api/agent-browser/top-sites").methods(crow::HTTPMethod::GET)
-    ([gate, respond, store_path](const crow::request& req) {
+    ([gate, respond, read_history](const crow::request& req) {
         if (auto rejected = gate(req)) return std::move(*rejected);
-        json doc;
-        {
-            std::lock_guard<std::mutex> lock(top_sites_mutex());
-            doc = top_sites::load(store_path());
-        }
         const auto limit = parse_limit(req.url_params.get("limit"));
-        return respond(req, 200, {{"sites", top_sites::display_sites(doc, limit, now_ms())}});
+        return respond(req, 200, {{"sites", top_sites::display_sites(read_history(), limit, now_ms())}});
+    });
+
+    CROW_ROUTE(app, "/api/agent-browser/history/suggestions").methods(crow::HTTPMethod::POST)
+    ([gate, respond, read_history](const crow::request& req) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        const auto body = json::parse(req.body, nullptr, false);
+        const auto query = body.find("query");
+        if (query == body.end() || !query->is_string()) {
+            return respond(req, 400, {{"error", "BAD_QUERY"}});
+        }
+        const auto& text = query->get_ref<const std::string&>();
+        if (text.size() > top_sites::kMaxUrlBytes) {
+            return respond(req, 400, {{"error", "BAD_QUERY"}});
+        }
+        return respond(req, 200, {{"sites", top_sites::history_suggestions(read_history(), text, now_ms())}});
     });
 
     // body {url, title?, favicon?, new_visit?}:新导航 new_visit=true 计一次访问,

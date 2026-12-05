@@ -12,6 +12,7 @@ import {
   recentFileTimeLabel,
   recentFileTypeLabel,
 } from '../lib/agentBrowserRecentFiles.js';
+import { AgentBrowserSiteFavicon } from './AgentBrowserSiteFavicon.jsx';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
 
@@ -78,26 +79,6 @@ function useTopSites() {
   return { sites, loaded, dismiss };
 }
 
-function SiteFavicon({ favicon }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [favicon]);
-  return (
-    <span className="ace-agent-browser-newtab-favicon" aria-hidden="true">
-      {favicon && !failed ? (
-        <img
-          src={favicon}
-          alt=""
-          draggable="false"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <VsIcon name="globe" size={30} />
-      )}
-    </span>
-  );
-}
-
 function SuggestedSites({ sites, onNavigate, onDismiss }) {
   if (sites.length === 0) return null;
   return (
@@ -113,7 +94,7 @@ function SuggestedSites({ sites, onNavigate, onDismiss }) {
               aria-label={site.title}
               onClick={() => onNavigate(site.url)}
             >
-              <SiteFavicon favicon={site.favicon} />
+              <AgentBrowserSiteFavicon favicon={site.favicon} size={30} className="ace-agent-browser-newtab-favicon" />
               <span className="ace-agent-browser-newtab-site-title">{site.title}</span>
             </button>
             <button
