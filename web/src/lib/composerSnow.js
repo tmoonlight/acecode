@@ -29,7 +29,7 @@ export function paintFrost(canvas, seed, dark, width, height) {
   ctx.save();
   ctx.scale(width / height, 1);
   const tint = ctx.createRadialGradient(0, 0, 0, 0, 0, height);
-  tint.addColorStop(0, `rgba(${ink},.12)`);
+  tint.addColorStop(0, `rgba(${ink},.14)`);
   tint.addColorStop(.4, `rgba(${ink},.045)`);
   tint.addColorStop(1, `rgba(${ink},0)`);
   ctx.fillStyle = tint;
@@ -65,20 +65,20 @@ export function paintFrost(canvas, seed, dark, width, height) {
   // Short straight needles hang from the long edge and reach in from the short one.
   for (const side of [false, true]) {
     const reach = side ? height : width * .7;
-    for (let origin = 5 + random() * 6; origin < reach; origin += 6 + random() * 10) {
+    for (let origin = 5 + random() * 6; origin < reach; origin += 8 + random() * 13) {
       const density = 1 - origin / reach;
       needle(side ? 0 : origin, side ? origin : 0,
-        (side ? 0 : Math.PI / 2) + (random() - .5) * .45,
-        2.5 + density * 9 * (.5 + random() * .7), .15 + .4 * density);
+        (side ? 0 : Math.PI / 2) + (random() - .5) * .5,
+        2.5 + density * 10 * (.4 + random() * .8), .1 + .45 * density ** 1.4);
     }
   }
   // A small crisscross of crystals fills the corner itself.
-  const mesh = Math.min(26, height * .4);
+  const mesh = Math.min(24, height * .3);
   for (let i = 0, count = mesh * 1.3; i < count; i++) {
     const angle = random() * Math.PI / 2;
     const reach = 2 + random() ** 1.2 * mesh;
     needle(5 + reach * Math.cos(angle), 4 + reach * Math.sin(angle),
-      angle + (random() - .5) * 1.8, 3 + random() * 6, .28 + .32 * (1 - reach / (mesh + 2)));
+      angle + (random() - .5) * 1.4, 3 + random() * 6, .28 + .32 * (1 - reach / (mesh + 2)));
   }
 }
 
