@@ -12,6 +12,7 @@ import { installDesktopZoom } from './lib/desktopZoom.js';
 import { installMermaidRenderer } from './lib/mermaidRenderer.js';
 import { installWebappCompatFlag } from './lib/desktopShellMode.js';
 import { installBackBridge } from './lib/mobileShell.js';
+import { installPanelAgentBrowserBridge } from './lib/panelAgentBrowserBridge.js';
 import { installPanelWindowFlag } from './lib/panelWindow.js';
 import {
   installDesktopStartupPaintReporter,
@@ -32,6 +33,8 @@ installDesktopStartupPaintReporter();
 // 详情面板被拉出成独立窗口时,新窗口里加载的也是这个入口(地址带 ace_panel=),
 // 挂的是只有面板的那个小外壳。
 const panelWindowHostId = installPanelWindowFlag();
+// 面板窗口里的浏览器页签经桌面壳转给主窗口的内嵌浏览器 binding(桌面壳不支持时什么都不做)。
+if (panelWindowHostId) installPanelAgentBrowserBridge();
 if (installWebappCompatFlag() && !panelWindowHostId) {
   const updateCompatibilityTitle = () => {
     document.title = tr('app.compatibilityTitle');

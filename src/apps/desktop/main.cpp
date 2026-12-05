@@ -18,6 +18,7 @@
 #include "agent_browser_state_json.hpp"
 #include "agent_browser_cookie_bridge.hpp"
 #include "page_annotation_bridge.hpp"
+#include "panel_agent_browser_bridge.hpp"
 #include "ios_simulator_view.hpp"
 #include "ipc/agent_browser_runtime.hpp"
 #include "context_items.hpp"
@@ -1042,7 +1043,7 @@ int main(int argc, char** argv) {
         desktop_owner_pid,
         desktop_owner_instance,
         [&host](const AgentBrowserState& state) {
-            host.eval(
+            host.eval_all_pages(
                 "(function(){try{window.dispatchEvent(new CustomEvent("
                 "'acecode:agent-browser-state',{detail:" +
                 agent_browser_state_json(state).dump() +
@@ -1051,6 +1052,7 @@ int main(int argc, char** argv) {
         [&host](std::function<void()> task) { host.dispatch(std::move(task)); });
     acecode::desktop::install_agent_browser_cookie_bridge(host, agent_browser);
     const auto annotation_bridge = acecode::desktop::install_page_annotation_bridge(host, agent_browser);
+    const auto panel_agent_browser = acecode::desktop::install_panel_agent_browser_bridge(host, agent_browser);
     const auto ios_simulator_view = install_ios_simulator_view(host);
     DesktopRestartRequest restart_request;
     // 主 WebView 失效后无法就地修复:保留 daemon、重启桌面壳(web_host_health.hpp)。
@@ -1646,6 +1648,7 @@ int main(int argc, char** argv) {
             bounds.height = value.value("height", 0);
             bounds.visible = value.value("visible", false);
             bounds.interaction_blocked = value.value("interaction_blocked", false);
+            bounds.surface_window = host.binding_caller();  // 面板窗口里的浏览器页签
             if (const auto occlusions = value.find("occlusion_rects");
                 occlusions != value.end()) {
                 if (!occlusions->is_array() ||
@@ -1845,7 +1848,7 @@ int main(int argc, char** argv) {
         if (args.is_array() && !args.empty() && args[0].is_string()) {
             page_id = args[0].get<std::string>();
         }
-        agent_browser.hide(page_id);
+        agent_browser.hide(page_id, host.binding_caller());
         return nlohmann::json{{"ok", true}}.dump();
     });
 #endif

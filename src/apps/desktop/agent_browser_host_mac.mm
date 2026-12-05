@@ -12,6 +12,7 @@
 #include "agent_browser_proxy_request.hpp"
 #include "agent_browser_macos_helpers.hpp"
 #include "agent_browser_navigation_state.hpp"
+#include "agent_browser_surface_window.hpp"
 #include "ipc/agent_browser_runtime.hpp"
 #include "ipc/agent_browser_store_state.hpp"
 
@@ -547,6 +548,7 @@ struct AgentBrowserHost::Impl final
     using StoreDone = std::function<void(bool ok, const std::string& error)>;
 
     void* parent_window = nullptr;
+    AgentBrowserSurfaceWindow surface{parent_window};  // 原生视图挂在哪个窗口
     AnnotationPoller annotation_poller;
     std::int64_t desktop_pid = 0;
     std::string desktop_instance_id;
@@ -1166,7 +1168,7 @@ struct AgentBrowserHost::Impl final
         [page->surface setAutoresizingMask:NSViewNotSizable];
         if (page->surface && page->webview) {
             [page->surface addSubview:page->webview];
-            [[static_cast<NSWindow*>(parent_window) contentView]
+            [[static_cast<NSWindow*>(surface.current()) contentView]
                 addSubview:page->surface
                 positioned:NSWindowAbove
                 relativeTo:nil];
@@ -1225,7 +1227,7 @@ struct AgentBrowserHost::Impl final
 
     bool apply_bounds(const std::shared_ptr<Page>& page) {
         if (!page || !page->surface || !page->webview) return false;
-        NSView* content = [static_cast<NSWindow*>(parent_window) contentView];
+        NSView* content = [static_cast<NSWindow*>(surface.current()) contentView];
         const auto bounds = page->requested_bounds;
         // The Desktop shell's contentView is itself a WKWebView, whose native
         // coordinate system is flipped (top-left origin), matching DOM
@@ -1264,7 +1266,7 @@ struct AgentBrowserHost::Impl final
                                 squareCorners:occlusion_square_corners] == YES;
         [page->surface setInteractionBlocked:bounds.interaction_blocked ? YES : NO];
         const AgentBrowserState snapshot = state(page->id);
-        const bool show = parent_surface_visible && bounds.visible &&
+        const bool show = (parent_surface_visible || !surface.in_main()) && bounds.visible &&
             snapshot.active &&
             snapshot.content_state == kAgentBrowserContentStateLive &&
             occlusion_ready &&
@@ -1279,6 +1281,21 @@ struct AgentBrowserHost::Impl final
             value.visible = show;
         });
         return occlusion_ready;
+    }
+
+    // 原生视图换了窗口(agent_browser_surface_window.hpp):全部页面先藏起来、挂到新窗口,
+    // 旧窗口送来的布局作废,由新窗口随后的布局重新摆放。
+    void adopt_surfaces() {
+        NSView* content = [static_cast<NSWindow*>(surface.current()) contentView];
+        for (const auto& snapshot : states()) {
+            auto page = find_page(snapshot.page_id);
+            if (!page || !page->surface) continue;
+            page->requested_bounds.visible = false;
+            apply_bounds(page);
+            if (content && [page->surface superview] != content) {
+                [content addSubview:page->surface positioned:NSWindowAbove relativeTo:nil];
+            }
+        }
     }
 
     bool select_page_on_ui(const std::string& page_id, std::string* error) {
@@ -2908,11 +2925,9 @@ bool AgentBrowserHost::set_bounds(const std::string& page_id,
         assign_error(error, "Agent Browser page was not found");
         return false;
     }
-    if (bounds.layout_revision != 0 &&
-        page->requested_bounds.layout_revision != 0 &&
-        bounds.layout_revision < page->requested_bounds.layout_revision) {
-        return true;
-    }
+    const auto route = impl_->surface.route_layout(bounds.surface_window, bounds.visible);
+    if (!route.apply || agent_browser_layout_is_stale(bounds, page->requested_bounds)) return true;
+    if (route.move) move_surface(route.target);
     page->requested_bounds = bounds;
     if (!impl_->apply_bounds(page)) {
         assign_error(error, "Agent Browser failed to apply overlay occlusion");
@@ -3030,8 +3045,8 @@ void AgentBrowserHost::set_parent_visible(bool visible) {
     refresh_layout();
 }
 
-void AgentBrowserHost::hide(const std::string& page_id) {
-    if (!impl_) return;
+void AgentBrowserHost::hide(const std::string& page_id, void* caller) {
+    if (!impl_ || !impl_->surface.accepts_hide(caller)) return;
     if (!page_id.empty()) {
         auto page = impl_->find_page(page_id);
         if (page && page->surface && page->webview) {
@@ -3053,6 +3068,15 @@ void AgentBrowserHost::hide(const std::string& page_id) {
             });
         }
     }
+}
+
+void AgentBrowserHost::move_surface(void* target) {
+    impl_->surface.moved(target);
+    impl_->adopt_surfaces();
+}
+
+void AgentBrowserHost::release_surface_window(void* window) {
+    if (impl_ && impl_->surface.release(window)) move_surface(nullptr);
 }
 
 std::string AgentBrowserHost::cookie_mode() const {

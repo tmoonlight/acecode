@@ -22,6 +22,7 @@ import {
 } from '../lib/agentBrowserSurface.js';
 import {
   NATIVE_SURFACE_OVERLAY_EVENT,
+  NATIVE_SURFACE_RECLAIM_EVENT,
   allocateAgentBrowserLayoutRevision,
   failedNativeSurfaceOcclusionSignature,
   nativeSurfaceOcclusionRectsFromClientRects,
@@ -320,6 +321,10 @@ export function AgentBrowserPanel({
       scheduleLayout();
     };
 
+    const onNativeSurfaceReclaim = () => {
+      if (!disposed) syncNativeSurface({ force: true });
+    };
+
     scheduleLayout();
     const resizeObserver = typeof ResizeObserver === 'function'
       ? new ResizeObserver(scheduleLayout)
@@ -361,6 +366,7 @@ export function AgentBrowserPanel({
     window.addEventListener('resize', scheduleLayout);
     window.addEventListener('scroll', scheduleLayout, true);
     window.addEventListener(NATIVE_SURFACE_OVERLAY_EVENT, onNativeSurfaceOverlayChange);
+    window.addEventListener(NATIVE_SURFACE_RECLAIM_EVENT, onNativeSurfaceReclaim);
     visualViewport?.addEventListener('resize', scheduleLayout);
     visualViewport?.addEventListener('scroll', scheduleLayout);
     documentEvents.forEach((name) => document.addEventListener(name, scheduleLayout, true));
@@ -373,6 +379,7 @@ export function AgentBrowserPanel({
       window.removeEventListener('resize', scheduleLayout);
       window.removeEventListener('scroll', scheduleLayout, true);
       window.removeEventListener(NATIVE_SURFACE_OVERLAY_EVENT, onNativeSurfaceOverlayChange);
+      window.removeEventListener(NATIVE_SURFACE_RECLAIM_EVENT, onNativeSurfaceReclaim);
       visualViewport?.removeEventListener('resize', scheduleLayout);
       visualViewport?.removeEventListener('scroll', scheduleLayout);
       documentEvents.forEach((name) => document.removeEventListener(name, scheduleLayout, true));

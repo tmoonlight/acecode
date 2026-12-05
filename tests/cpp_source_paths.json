@@ -22,6 +22,7 @@
   "tool/tool_executor.hpp": "src/adapters/tool/tool_executor.hpp",
   "desktop/agent_browser_cookie_bridge.cpp": "src/apps/desktop/agent_browser_cookie_bridge.cpp",
   "desktop/agent_browser_windows_helpers.cpp": "src/apps/desktop/agent_browser_windows_helpers.cpp",
+  "desktop/agent_browser_surface_window.cpp": "src/apps/desktop/agent_browser_surface_window.cpp",
   "desktop/agent_browser_windows_helpers.hpp": "src/apps/desktop/agent_browser_windows_helpers.hpp",
   "desktop/agent_browser_macos_helpers.mm": "src/apps/desktop/agent_browser_macos_helpers.mm",
   "desktop/agent_browser_macos_helpers.hpp": "src/apps/desktop/agent_browser_macos_helpers.hpp"

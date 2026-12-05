@@ -62,11 +62,13 @@ import {
 } from '../lib/composerAttachmentReservations.js';
 import { InputBar } from './InputBar.jsx';
 import { normalizeComposerPayload } from '../lib/composerSubmission.js';
-import { ANNOTATION_UNDO_WINDOW_MS, annotationOutboxFor } from '../lib/annotationOutbox.js';
+import {
+  ANNOTATION_UNDO_WINDOW_MS, annotationOutboxFor, setAnnotationObserveRelay,
+} from '../lib/annotationOutbox.js';
 import { useAnnotationOutbox } from '../lib/useAnnotationOutbox.js';
 import {
   annotationSendOutcome, localizedAnnotationSendError, prepareAnnotationSubmission,
-  registerAnnotationSubmitter,
+  registerAnnotationSubmitter, requestAnnotationSubmit,
 } from '../lib/annotationSubmission.js';
 import { PageAnnotationPendingCard } from './PageAnnotationPendingCard.jsx';
 import { PageAnnotationEditDialog } from './PageAnnotationEditDialog.jsx';
@@ -361,7 +363,9 @@ import { ResponsiveSidebar } from './ResponsiveSidebar.jsx';
 import { clampPopupWidth, popupWidthRange } from '../lib/responsiveSidebars.js';
 import { notifyNativeSurfaceOverlayChange } from '../lib/agentBrowserSurfaceCoordinator.js';
 import { transferPreviewTabs } from '../lib/previewTabs.js';
-import { panelWindowActiveTab, panelWindowDocumentTitle, panelWindowTabs } from '../lib/panelWindow.js';
+import {
+  focusPanelWindow, panelWindowActiveTab, panelWindowDocumentTitle, panelWindowTabs,
+} from '../lib/panelWindow.js';
 import {
   AGENT_BROWSER_STATE_EVENT,
   agentBrowserActivityFromItems,
@@ -696,6 +700,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   panelWindowRoleRef.current = panelWindowRole;
   const panelWindowRef = useRef(panelWindow);
   panelWindowRef.current = panelWindow;
+  // 浏览器页签在不在面板窗口里(两边都拿得到桌面壳的内嵌浏览器时才跟过去)。
+  const panelWindowBrowser = !!panelWindowRole && panelWindow?.browser === true;
   const workbenchOwner = sessionWorkbench.ownerFor(ref);
   const sessionRuntimeUnavailable = ref?.resumePending === true || ref?.resumeFailed === true;
   const remoteControlBound = Boolean(ref?.remote_control_bound ?? ref?.remoteControlBound);
@@ -3646,10 +3652,15 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     dismissSelectionAction();
   });
   // 面板窗口里做的、要落到主窗口输入框 / 侧边聊天上的动作。
+  // 浏览器页签在面板窗口里时,批注的上报与发送也从那边过来(待发卡片和发送都在主窗口)。
   const handlePanelWindowIntent = useStableCallback((name, args = []) => {
     if (name === 'pinSelectionContext') pinSelectionContext(args[0]);
     else if (name === 'addBrowserContext') addBrowserContext(args[0]);
     else if (name === 'quoteIntoSideChat' && sidRef.current && typeof args[0] === 'string') quoteIntoSideChat(args[0]);
+    else if (name === 'annotationObserve' && typeof args[0] === 'string') annotationOutboxFor(args[0], api)?.observe(args[1] || {});
+    else if (name === 'submitAnnotations' && typeof args[0] === 'string') return requestAnnotationSubmit(args[0]);
+    else if (name === 'editAnnotation') return editAnnotationHere(args[0]);
+    return undefined;
   });
   const setPanelWindowIntentHandler = panelWindow?.setIntentHandler;
   useEffect(() => (
@@ -4339,10 +4350,21 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
   });
 
+  // 面板窗口没有输入框:页内工具栏的「发送」交给主窗口那一处 submitWithAnnotations。
+  const submitAnnotationsInHost = useStableCallback(() => (
+    panelWindowRef.current?.requestIntent?.('submitAnnotations', [sidRef.current])
+      ?? { ok: false, error: '没有连上主窗口' }
+  ));
   useEffect(() => {
     if (!sid) return undefined;
-    return registerAnnotationSubmitter(sid, submitWithAnnotations);
-  }, [sid, submitWithAnnotations]);
+    return registerAnnotationSubmitter(sid, panelWindowRole === 'panel' ? submitAnnotationsInHost : submitWithAnnotations);
+  }, [panelWindowRole, sid, submitAnnotationsInHost, submitWithAnnotations]);
+  useEffect(() => {
+    if (panelWindowRole !== 'panel') return undefined;
+    return setAnnotationObserveRelay((sessionId, report) => {
+      panelWindowRef.current?.sendIntent?.('annotationObserve', [sessionId, report]);
+    });
+  }, [panelWindowRole]);
 
   const annotationGroups = useMemo(() => {
     const groups = new Map();
@@ -4376,13 +4398,21 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   useEffect(() => () => commitPendingAnnotationRemoval(), [commitPendingAnnotationRemoval]);
 
   const [editingAnnotation, setEditingAnnotation] = useState(null);
-  const editAnnotationRecord = useStableCallback(async (record) => {
-    const result = await requestAnnotationEdit(record.pageId, record, {
+  // 切到批注所在的页签、进入批注模式重新选中。浏览器页签在面板窗口里时由那边做。
+  const editAnnotationHere = useStableCallback(async (record) => {
+    if (!record || typeof record !== 'object') return { ok: false, error: '无法回到该页面' };
+    if (panelWindowRole === 'panel') focusPanelWindow(window);
+    return requestAnnotationEdit(record.pageId, record, {
       url: record.pageUrl,
       pages: sessionBrowserPages,
       tabs: previewTabs,
       activate: (pageId) => showBrowserPage(pageId),
     });
+  });
+  const editAnnotationRecord = useStableCallback(async (record) => {
+    const result = panelWindowRole === 'host' && panelWindowBrowser
+      ? await panelWindow.requestIntent('editAnnotation', [record])
+      : await editAnnotationHere(record);
     if (result?.ok !== false) return;
     if (result.reason === 'missing_page'
         || result.error === 'Annotation target is invalid'
@@ -5964,10 +5994,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     () => visiblePreviewTabs(previewTabState, previewContext),
     [previewContext, previewTabState],
   );
-  // 面板拉出后两个窗口各显示一部分页签(浏览器、模拟器、侧边聊天留在主窗口)。
+  // 面板拉出后两个窗口各显示一部分页签(模拟器、侧边聊天留在主窗口;浏览器看 panelWindowBrowser)。
   const previewTabs = useMemo(
-    () => panelWindowTabs(allPreviewTabs, panelWindowRole),
-    [allPreviewTabs, panelWindowRole],
+    () => panelWindowTabs(allPreviewTabs, panelWindowRole, { browser: panelWindowBrowser }),
+    [allPreviewTabs, panelWindowBrowser, panelWindowRole],
   );
   const sharedActivePreview = useMemo(
     () => activePreviewTab(previewTabState, previewContext),
@@ -6217,7 +6247,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const state = getPreviewTabState();
     // 面板在别的窗口里、主窗口这边没有留下的页签:把那个窗口提到前面。
     if (panelWindowRole === 'host'
-        && panelWindowTabs(visiblePreviewTabs(state, context), 'host').length === 0) {
+        && panelWindowTabs(visiblePreviewTabs(state, context), 'host', { browser: panelWindowBrowser }).length === 0) {
       panelWindow.focus();
       return true;
     }
@@ -6329,8 +6359,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       title,
       favicon,
     }), () => {
-      onRevealPreviewPanel?.();
-      setPreviewPanelHidden(false);
+      // 浏览器页签在面板窗口里:页签在那边被选中,主窗口这边不用展开。
+      if (!(panelWindowRoleRef.current === 'host' && panelWindowRef.current?.browser === true)) {
+        onRevealPreviewPanel?.();
+        setPreviewPanelHidden(false);
+      }
       void selectAgentBrowserPage(pageId);
     });
   }, [browserTabSessionId, onRevealPreviewPanel, previewScope, selectPreview]);
@@ -6407,7 +6440,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     void reconcileAgentBrowserPageStore(browserSessionId);
   }, [browserSessionId]);
 
-  // 面板窗口里没有内嵌浏览器和模拟器的原生视图:这两类页签归主窗口管,这里不对账、不开关。
+  // 浏览器 / 模拟器页签记录只由主窗口按原生页面列表补齐和收掉,面板窗口不对账、不自动开
+  // (浏览器页签跟去面板窗口时也一样,主窗口写的记录会同步过去)。
   const hostOwnsNativeTabs = panelWindowRole === 'panel';
 
   // 旧版 Desktop 的状态事件不带 owner:退回按「当前会话有正在执行的浏览器工具」
@@ -6713,11 +6747,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   useEffect(() => {
     if (!panelWindowOnly || previewTabs.length > 0 || !previewScope || transcriptLoadState !== 'loaded') return;
     setPreviewTabState((prev) => (
-      panelWindowTabs(visiblePreviewTabs(prev, previewContext), 'panel').length > 0
+      panelWindowTabs(visiblePreviewTabs(prev, previewContext), 'panel', { browser: panelWindowBrowser }).length > 0
         ? prev
         : openNewTab(prev, previewContext)
     ));
-  }, [panelWindowOnly, previewContext, previewScope, previewTabs.length, setPreviewTabState, transcriptLoadState]);
+  }, [panelWindowBrowser, panelWindowOnly, previewContext, previewScope, previewTabs.length, setPreviewTabState, transcriptLoadState]);
 
   // 面板被拉出去时,终端页签跟着去了那个窗口,由那边重新连接。本窗口留着的终端实例要断开
   // (同一个终端两处各连一次会互相抢窗口尺寸);只断连接,不结束终端。

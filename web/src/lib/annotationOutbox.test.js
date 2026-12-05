@@ -4,7 +4,9 @@ import {
   ANNOTATION_UNDO_WINDOW_MS,
   annotationElement,
   annotationState,
+  annotationOutboxFor,
   createAnnotationOutbox,
+  setAnnotationObserveRelay,
 } from './annotationOutbox.js';
 import {
   annotationContext,
@@ -400,3 +402,22 @@ assert.doesNotMatch(browserPanel, /\[pageId, annotations, annotations\.snapshot\
 assert.match(browserPanel, /await annotationsRef\.current\.command\('attach_screenshot'/);
 
 console.log('[pass] annotation outbox aggregates per session and assembles one message');
+
+// 场景:浏览器页签在面板窗口里。待发卡片和发送都在主窗口的输入框那里,面板窗口的页签
+// 上报自己的批注快照时要同时转给主窗口。
+// 期望:设了转发后每次上报都带着会话 id 转出去(本窗口的待发箱照常记);没有页面 id 的
+// 上报不转;撤掉转发后不再转。
+{
+  const relayed = [];
+  const api = { connectionScope: 'relay-test' };
+  const dispose = setAnnotationObserveRelay((sessionId, report) => relayed.push([sessionId, report.pageId]));
+  const outbox = annotationOutboxFor('relay-session', api);
+  outbox.observe({ pageId: 'p1', url: 'https://example.com/', snapshot: { records: [record('a', 1)] } });
+  outbox.observe({ url: 'https://example.com/' });
+  assert.deepEqual(relayed, [['relay-session', 'p1']]);
+  assert.equal(outbox.getSnapshot().records.length, 1);
+  dispose();
+  outbox.observe({ pageId: 'p1', closed: true });
+  assert.equal(relayed.length, 1);
+  console.log('[pass] annotation reports from the panel window are relayed to the host');
+}

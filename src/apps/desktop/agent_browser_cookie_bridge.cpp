@@ -17,7 +17,7 @@ void install_agent_browser_cookie_bridge(WebHost& host, AgentBrowserHost& agent_
                 {"page_id", event.page_id},
                 {"error", event.error},
             };
-            host.eval(
+            host.eval_all_pages(
                 "(function(){try{window.dispatchEvent(new CustomEvent("
                 "'acecode:agent-browser-storage',{detail:" + detail.dump() +
                 "}));}catch(e){}})();");

@@ -86,6 +86,8 @@ public:
 
     // 当 webview run 中时,在主线程上 eval 一段 JS。线程安全(底层 webview_dispatch)。
     void eval(const std::string& js);
+    // 同上,另外在每个面板窗口(详情面板拉出的独立窗口)的页面里也执行一次。
+    void eval_all_pages(const std::string& js);
 
     // Marshal arbitrary native work onto the WebView/UI thread. The Agent
     // Browser proxy uses this to call CoreWebView2 CDP APIs from its pipe
@@ -238,6 +240,19 @@ public:
     using BindingReply = std::function<void(const std::string& result_json)>;
     using AsyncHandler = std::function<void(const std::string& args_json, BindingReply reply)>;
     void bind_async(const std::string& name, AsyncHandler fn);
+
+    // 面板窗口的页面调用主窗口 binding:只放行内嵌浏览器那一组(消息约定与白名单见
+    // panel_window_bindings.hpp)。启用之后新开的面板窗口才拿到这组函数;调用期间
+    // binding_caller() 返回发起调用的面板窗口(HWND / NSWindow*),主页面发起的调用
+    // 返回 nullptr。只有 Windows / macOS 有面板窗口,其它平台什么都不做。
+    struct PanelWindowEvents {
+        // 面板窗口要没了(销毁之前),或它的网页内容进程退出、页面要重新加载。
+        std::function<void(void* window)> released;
+        // 面板窗口从最小化恢复(Windows)。
+        std::function<void(void* window)> restored;
+    };
+    void enable_panel_window_bindings(PanelWindowEvents events);
+    void* binding_caller() const;
 
     // 阻塞,直到窗口关闭。
     void run();
