@@ -70,6 +70,10 @@ protected:
     Clock clock(const std::shared_ptr<long long>& now) {
         return [now] { return *now; };
     }
+    // 本机地址也是注入的:真实网卡在开发机或 CI 上可能正好在 10.113 网段。
+    LocalAddresses addresses(std::vector<std::string> list) {
+        return [list] { return list; };
+    }
 
     fs::path dir_;
 };
@@ -141,7 +145,7 @@ TEST_F(WeatherServiceTest, CachesLocationAndReadingSeparately) {
     network->answers[kGeojsUrl] = {200, kGeojsBody, ""};
     network->answers[kMeteo] = {200, meteo_with_code(61), ""};
     auto now = std::make_shared<long long>(1'000'000'000'000LL);
-    WeatherService service(fake(network), clock(now));
+    WeatherService service(fake(network), clock(now), addresses({}));
 
     auto reading = service.current();
     ASSERT_TRUE(reading.has_value());
@@ -173,11 +177,11 @@ TEST_F(WeatherServiceTest, CacheIsSharedThroughStateFile) {
     network->answers[kGeojsUrl] = {200, kGeojsBody, ""};
     network->answers[kMeteo] = {200, meteo_with_code(3), ""};
     auto now = std::make_shared<long long>(1'000'000'000'000LL);
-    WeatherService first(fake(network), clock(now));
+    WeatherService first(fake(network), clock(now), addresses({}));
     ASSERT_TRUE(first.current().has_value());
 
     auto other_network = std::make_shared<Network>();
-    WeatherService second(fake(other_network), clock(now));
+    WeatherService second(fake(other_network), clock(now), addresses({}));
     const auto reading = second.current();
     ASSERT_TRUE(reading.has_value());
     EXPECT_EQ(reading->weather_code, 3);
@@ -196,7 +200,7 @@ TEST_F(WeatherServiceTest, FallsBackToSecondLocationService) {
     network->answers[kIpwhoisUrl] = {200, kIpwhoisBody, ""};
     network->answers[kMeteo] = {200, meteo_with_code(71), ""};
     auto now = std::make_shared<long long>(1'000'000'000'000LL);
-    WeatherService service(fake(network), clock(now));
+    WeatherService service(fake(network), clock(now), addresses({}));
     const auto reading = service.current();
     ASSERT_TRUE(reading.has_value());
     EXPECT_EQ(reading->weather_code, 71);
@@ -210,7 +214,7 @@ TEST_F(WeatherServiceTest, FallsBackToSecondLocationService) {
 TEST_F(WeatherServiceTest, BacksOffAfterFailure) {
     auto network = std::make_shared<Network>();
     auto now = std::make_shared<long long>(1'000'000'000'000LL);
-    WeatherService service(fake(network), clock(now));
+    WeatherService service(fake(network), clock(now), addresses({}));
     EXPECT_FALSE(service.current().has_value());
     const auto attempts = network->calls.size();
     EXPECT_EQ(attempts, 2u); // geojs, then ipwho.is
@@ -231,7 +235,7 @@ TEST_F(WeatherServiceTest, ServesRecentReadingWhileLookupsFail) {
     network->answers[kGeojsUrl] = {200, kGeojsBody, ""};
     network->answers[kMeteo] = {200, meteo_with_code(63), ""};
     auto now = std::make_shared<long long>(1'000'000'000'000LL);
-    WeatherService service(fake(network), clock(now));
+    WeatherService service(fake(network), clock(now), addresses({}));
     ASSERT_TRUE(service.current().has_value());
 
     network->answers[kMeteo] = {502, "", ""};
@@ -242,4 +246,58 @@ TEST_F(WeatherServiceTest, ServesRecentReadingWhileLookupsFail) {
 
     *now += kStaleLimitMs;
     EXPECT_FALSE(service.current().has_value());
+}
+
+// 场景:本机网卡地址里有一个在 10.113 网段(其它网卡是回环、家用网段等)。
+// 期望:位置直接是深圳南山区(22.53, 113.93),不看其它地址。
+// 只差一点的网段(10.114、10.11、110.113)、IPv6、空串都不算,照常按 IP 查。
+TEST(WeatherPreset, ShenzhenForTheTenOneOneThreeNetwork) {
+    const auto location = preset_location({"127.0.0.1", "192.168.1.8", "10.113.24.7"});
+    ASSERT_TRUE(location.has_value());
+    EXPECT_DOUBLE_EQ(location->latitude, kShenzhenLatitude);
+    EXPECT_DOUBLE_EQ(location->longitude, kShenzhenLongitude);
+    EXPECT_EQ(location->city, "Nanshan, Shenzhen");
+    EXPECT_NE(forecast_url(*location).find("latitude=22.53&longitude=113.93"), std::string::npos);
+
+    EXPECT_TRUE(preset_location({"10.113.0.1"}).has_value());
+    EXPECT_TRUE(preset_location({"10.113.255.254"}).has_value());
+    EXPECT_FALSE(preset_location({}).has_value());
+    EXPECT_FALSE(preset_location({"10.114.0.1", "10.11.3.4", "110.113.0.1", "10.1.113.5", "fe80::1", ""}).has_value());
+}
+
+// 场景:同一台电脑先在家里(按 IP 查到洛杉矶并缓存),再接进 10.113 网段,之后又离开。
+// 期望:在网段里时不请求 geojs / ipwho.is,直接按深圳南山区取天气,不拿洛杉矶的缓存天气充数;
+// 南山区不写进 state.json 的位置,离开网段后用回缓存的洛杉矶位置并重新取它的天气。
+// 回归:如果把南山区写进缓存,离开网段后 6 小时内还会一直显示南山区的天气。
+TEST_F(WeatherServiceTest, TenOneOneThreeNetworkUsesShenzhenWithoutLookup) {
+    auto network = std::make_shared<Network>();
+    network->answers[kGeojsUrl] = {200, kGeojsBody, ""};
+    network->answers[kMeteo] = {200, meteo_with_code(0), ""};
+    auto now = std::make_shared<long long>(1'000'000'000'000LL);
+    WeatherService at_home(fake(network), clock(now), addresses({"192.168.1.8"}));
+    ASSERT_EQ(at_home.current()->weather_code, 0);
+    ASSERT_EQ(network->calls.size(), 2u);
+
+    network->answers[kMeteo] = {200, meteo_with_code(63), ""};
+    *now += 60'000;
+    WeatherService in_office(fake(network), clock(now), addresses({"127.0.0.1", "10.113.24.7"}));
+    auto reading = in_office.current();
+    ASSERT_TRUE(reading.has_value());
+    EXPECT_EQ(reading->weather_code, 63);
+    ASSERT_EQ(network->calls.size(), 3u);
+    EXPECT_NE(network->calls[2].find("latitude=22.53&longitude=113.93"), std::string::npos);
+    // 15 分钟内再问,用的是南山区那次的缓存。
+    *now += 60'000;
+    EXPECT_EQ(in_office.current()->weather_code, 63);
+    EXPECT_EQ(network->calls.size(), 3u);
+
+    const auto stored = read_state_json()["weather"]["location"];
+    EXPECT_EQ(stored.value("city", ""), "Los Angeles");
+
+    network->answers[kMeteo] = {200, meteo_with_code(3), ""};
+    *now += 60'000;
+    WeatherService back_home(fake(network), clock(now), addresses({"192.168.1.8"}));
+    EXPECT_EQ(back_home.current()->weather_code, 3);
+    ASSERT_EQ(network->calls.size(), 4u);
+    EXPECT_NE(network->calls[3].find("latitude=34.05&longitude=-118.27"), std::string::npos);
 }

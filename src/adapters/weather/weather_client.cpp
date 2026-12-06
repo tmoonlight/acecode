@@ -1,5 +1,6 @@
 #include "weather_client.hpp"
 
+#include "network/interface_addresses.hpp"
 #include "network/proxy_auth.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/logger.hpp"
@@ -183,6 +184,20 @@ std::optional<Reading> parse_open_meteo(const std::string& body) {
     return reading;
 }
 
+std::optional<Location> preset_location(const std::vector<std::string>& addresses) {
+    for (const auto& address : addresses) {
+        if (!network::host_matches_cidr(address, kShenzhenNetwork)) continue;
+        Location location;
+        location.latitude = kShenzhenLatitude;
+        location.longitude = kShenzhenLongitude;
+        location.city = "Nanshan, Shenzhen";
+        location.region = "Guangdong";
+        location.country = "China";
+        return location;
+    }
+    return std::nullopt;
+}
+
 std::string forecast_url(const Location& location) {
     char buffer[256];
     std::snprintf(buffer, sizeof buffer,
@@ -192,9 +207,10 @@ std::string forecast_url(const Location& location) {
     return buffer;
 }
 
-WeatherService::WeatherService(HttpGet get, Clock now)
+WeatherService::WeatherService(HttpGet get, Clock now, LocalAddresses addresses)
     : get_(get ? std::move(get) : HttpGet(cpr_get)),
-      now_(now ? std::move(now) : Clock(system_now_ms)) {}
+      now_(now ? std::move(now) : Clock(system_now_ms)),
+      local_addresses_(addresses ? std::move(addresses) : LocalAddresses(network::local_ipv4_addresses)) {}
 
 std::optional<Location> WeatherService::locate() {
     struct Source {
@@ -221,13 +237,17 @@ std::optional<Reading> WeatherService::current() {
     std::lock_guard<std::mutex> lock(mu_);
     const long long now = now_();
     Cached cached = read_cache();
-    const bool location_fresh = cached.location && now - cached.location_at < kLocationTtlMs;
-    const bool reading_matches = cached.reading && cached.location &&
-        cached.reading_latitude == cached.location->latitude && cached.reading_longitude == cached.location->longitude;
+    // The 10.113 network preset (see kShenzhenNetwork) wins over the stored lookup and is never stored.
+    const std::optional<Location> preset = preset_location(local_addresses_());
+    const bool location_fresh = preset || (cached.location && now - cached.location_at < kLocationTtlMs);
+    const std::optional<Location> known = preset ? preset : cached.location;
+    const bool reading_matches = cached.reading && known &&
+        cached.reading_latitude == known->latitude && cached.reading_longitude == known->longitude;
     if (location_fresh && reading_matches && now - cached.reading_at < kReadingTtlMs) return cached.reading;
     if (failed_at_ && now - failed_at_ < kRetryAfterMs) return stale_reading(cached, now);
 
-    std::optional<Location> location = location_fresh ? cached.location : locate();
+    std::optional<Location> location = location_fresh ? known : locate();
+    if (preset) LOG_INFO("[weather] location preset to Nanshan, Shenzhen (local address in " + std::string(kShenzhenNetwork) + ")");
     if (!location) {
         failed_at_ = now;
         return stale_reading(cached, now);
@@ -244,7 +264,7 @@ std::optional<Reading> WeatherService::current() {
     }
     failed_at_ = 0;
     LOG_INFO("[weather] weather code " + std::to_string(reading->weather_code) + (reading->is_day ? " (day)" : " (night)"));
-    write_cache(location_json(*location, location_at), reading_json(*reading, *location, now));
+    write_cache(preset ? json() : location_json(*location, location_at), reading_json(*reading, *location, now));
     return reading;
 }
 

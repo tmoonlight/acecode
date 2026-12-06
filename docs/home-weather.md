@@ -8,6 +8,8 @@
 - `GET /api/weather`(`src/apps/web/routes/routes_weather.cpp`,协议见 [daemon-api.md](daemon-api.md) 的「主页天气」)。
 - daemon 侧在 `src/adapters/weather/weather_client.cpp`:按出口 IP 定位(geojs,失败用 ipwho.is),再向 Open-Meteo 取
   当前 WMO 天气代码。走 VPN 或代理时定位到的是出口所在地,这是按 IP 定位的固有限制(用户选的方案)。
+- 潜规则:本机任一网卡地址在 `10.113.0.0/16` 时位置固定为深圳南山区(22.53, 113.93),不请求定位服务
+  (`preset_location`,网卡地址由 `network/interface_addresses` 列出)。这个位置不写进缓存,电脑离开该网段后下一次照常按 IP 查。
 - 缓存在 `state.json` 的 `weather` 段,所有工作区的 daemon 共用:位置 6 小时、天气 15 分钟,一次失败后 5 分钟不重试,
   期间可返回 2 小时内的旧结果。坐标落盘和发出前都只保留两位小数。
 - 网络用 `network::proxy_options_for`,不带保存的代理凭据,撞到 407 也不弹登录框。
