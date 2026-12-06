@@ -7,7 +7,6 @@ import {
   themeChromeStyle, themeCssProperties, themeVariantOptions, themeVariants, validThemeVariant,
 } from './themePackages.js';
 import { HUD_SWITCH_GRACE_MS, hudBurstForChange, hudVariantLabel } from './hudEffects.js';
-import { isWinterHoliday } from './useWinterHoliday.js';
 import {
   appearancePreferencesToApi, mergeAppearancePreferences, normalizeAppearancePreferences,
   parseAppearancePreferences, validThemeVariantId,
@@ -236,33 +235,24 @@ await run('themeHud.css scrollbar rules avoid the :root prefix', () => {
   }
 });
 
-// 场景:首页输入框的冬季下雪 / 霜花装饰按本地日期开关(同样受「动态效果」开关控制)。
-// 期望:12 月 1 日零点起显示,一直到 1 月 1 日当天结束;11 月 30 日深夜和 1 月 2 日都不显示。
-await run('composer snow starts in December and includes New Year’s Day in local time', () => {
-  for (const year of [2026, 2027]) {
-    assert.equal(isWinterHoliday(new Date(year, 10, 30, 23, 59)), false);
-    assert.equal(isWinterHoliday(new Date(year, 11, 1)), true);
-    assert.equal(isWinterHoliday(new Date(year + 1, 0, 1, 23, 59)), true);
-    assert.equal(isWinterHoliday(new Date(year + 1, 0, 2)), false);
-  }
-});
-
 // 场景:新建任务首页的输入框(hero)发出第一条消息后,会话页底部换成普通输入框。
-// 期望:下雪 / 霜花只挂在 hero 输入框上;会话页底部的主输入框同样带 mainComposer,但不挂。
+// 期望:天气效果只挂在 hero 输入框上;会话页底部的主输入框同样带 mainComposer,但不挂。
 // 回归:之前按 mainComposer 挂载,会话页底部输入框上也会下雪、角上也有霜。
-await run('composer snow is mounted only on the home hero composer', () => {
+await run('composer weather is mounted only on the home hero composer', () => {
   const inputBar = read('../components/InputBar.jsx');
-  assert.match(inputBar, /\{isHero && <SeasonalComposerEffect /);
-  assert.doesNotMatch(inputBar, /mainComposer && <SeasonalComposerEffect/);
+  assert.ok(inputBar.includes('{isHero && <ComposerWeatherEffect '));
+  assert.ok(!inputBar.includes('mainComposer && <ComposerWeatherEffect'));
 });
 
-// 场景:设置页的风格选择与动效开关。期望:只在当前主题有风格 / 声明 HUD 或冬季节日期间渲染,
-// 按钮带 data-theme-variant-option 便于定位;动效层由 ThemeProvider 挂载。
+// 场景:设置页的风格选择与动效开关。期望:风格选择只在当前主题有风格时渲染,按钮带
+// data-theme-variant-option 便于定位;「动态效果」开关一直显示(它也管首页天气,不只 HUD 动效);
+// 动效层由 ThemeProvider 挂载。
 await run('settings and provider wire the variant picker and motion layer', () => {
   const settings = read('../components/SettingsPage.jsx');
   assert.match(settings, /themeVariantOptions\.length > 0 &&/);
   assert.match(settings, /data-theme-variant-option=\{option\.id\}/);
-  assert.match(settings, /\{\(themeChrome \|\| winterHoliday\) && \(/);
+  assert.ok(settings.includes('<Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="主题动态效果" />'));
+  assert.ok(!settings.includes('winterHoliday'));
   const provider = read('../theme.jsx');
   assert.match(provider, /<HudEffects[\s\S]*chrome=\{themeChrome\}[\s\S]*effects=\{themeEffects\}/);
 });

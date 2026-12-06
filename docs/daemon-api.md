@@ -7112,6 +7112,21 @@ Tool results of `ios_simulator` carry `metadata.ios_simulator = {action, udid, n
 
 Runtime-generated names use underscore separators. Existing hyphen-named data remains accessible; see [运行数据命名](runtime_file_naming.md).
 
+## 主页天气
+
+`GET /api/weather` 返回首页输入框天气效果用的当前天气,遵循标准认证。成功时 200:
+`{ "weather_code": 61, "is_day": true, "temperature": 18.4, "observed_at": "2026-12-06T10:00" }`,
+`weather_code` 是 Open-Meteo 的 WMO 天气代码,前端按 `web/src/lib/weatherScene.js` 映射成晴、多云、
+小 / 中 / 大雨、雷雨、雪七种效果;`temperature` 取不到时为 `null`。取不到天气(没有网络、内网、
+定位和天气服务都失败)时返回 503 `{ "error": "WEATHER_UNAVAILABLE" }`,页面不显示天气,也不提示。
+
+daemon 按出口 IP 定位(geojs,失败时用 ipwho.is,走 VPN 或代理时得到的是出口所在地),再向
+Open-Meteo 取当前天气;坐标只保留两位小数。结果写进 `state.json` 的 `weather` 段,所有工作区的
+daemon 共用:位置 6 小时、天气 15 分钟内有效,一次失败后 5 分钟内不再请求,期间返回 2 小时内的
+旧结果。网络走普通代理设置,不带保存的代理登录凭据,也不弹代理登录框。实现在
+`src/adapters/weather/weather_client.cpp`,首次查询可能要几秒,前端请求超时 20 秒、每 15 分钟刷新,
+只在首页且「动态效果」打开时请求。
+
 ## 主页意图提示
 
 `GET /api/home/intent-prompts` 返回当前进程缓存；`POST /api/home/intent-prompts`

@@ -38,6 +38,7 @@ module	src/adapters/tool/	tool	adapters	31					D1 D2 D15
 module	src/adapters/im/	im	adapters	32					add-desktop-im-channels: QQ / Telegram transports
 module	src/adapters/speech/	speech	adapters	33					External speech recognition services
 module	src/adapters/plugin_install/	plugin_install	adapters	34					Plugin install, uninstall, Claude Code import and bundled plugins
+module	src/adapters/weather/	weather	adapters	35					IP location and current weather for the home composer
 module	src/engine/tool_preamble/	tool_preamble	engine	40					D1 D2 D15
 module	src/engine/prompt/	prompt	engine	41					D1 D2 D15
 module	src/engine/agent/	agent	engine	42					D1 D2 D15

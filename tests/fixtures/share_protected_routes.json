@@ -336,12 +336,24 @@
     "path": "/api/files/editable"
   },
   {
+    "method": "POST",
+    "path": "/api/files/html-site"
+  },
+  {
+    "method": "GET",
+    "path": "/api/html-site/<id>/<relative-path>"
+  },
+  {
     "method": "GET",
     "path": "/api/fs/roots"
   },
   {
     "method": "GET",
     "path": "/api/fs/list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/fs/mkdir"
   },
   {
     "method": "GET",
@@ -442,6 +454,10 @@
   {
     "method": "GET",
     "path": "/api/models/catalog"
+  },
+  {
+    "method": "GET",
+    "path": "/api/models/catalog/custom-anthropic"
   },
   {
     "method": "GET",
@@ -609,6 +625,14 @@
   },
   {
     "method": "GET",
+    "path": "/api/config/auto-review"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/config/auto-review"
+  },
+  {
+    "method": "GET",
     "path": "/api/config/computer-use"
   },
   {
@@ -698,6 +722,26 @@
   {
     "method": "PUT",
     "path": "/api/config/image-compression"
+  },
+  {
+    "method": "GET",
+    "path": "/api/config/network"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/config/network"
+  },
+  {
+    "method": "GET",
+    "path": "/api/network/proxy-auth"
+  },
+  {
+    "method": "POST",
+    "path": "/api/network/proxy-auth"
+  },
+  {
+    "method": "POST",
+    "path": "/api/network/proxy-auth/dismiss"
   },
   {
     "method": "GET",
@@ -970,6 +1014,10 @@
   {
     "method": "GET",
     "path": "/api/ios-simulator/devices/<udid>/screenshot"
+  },
+  {
+    "method": "GET",
+    "path": "/api/weather"
   },
   {
     "method": "GET",

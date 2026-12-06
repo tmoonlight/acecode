@@ -73,6 +73,7 @@ import './themePackages.test.js';
 import './themeImports.test.js';
 import './themeSurfaces.test.js';
 import './themeHud.test.js';
+import './weatherScene.test.js';
 import './themeSounds.test.js';
 import './desktopWindowShape.test.js';
 import './themeExports.test.js';

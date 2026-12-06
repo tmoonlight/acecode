@@ -161,6 +161,7 @@ void WebServer::Impl::register_routes() {
     register_summary_generation();
     register_auto_review();
     register_home_intent_prompts();
+    register_weather();
     register_tool_rewrites();
     register_agent_browser();
     register_memory();

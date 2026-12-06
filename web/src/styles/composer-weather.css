@@ -1,0 +1,102 @@
+/* Weather around the new-task home composer (ComposerWeatherEffect).
+   None of the layers ever takes the pointer. */
+.ace-weather-back,
+.ace-weather-sky,
+.ace-weather-glass,
+.ace-weather-drip {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Behind the card: light, sky and clouds. It sits in the composer's slot on the
+   home page, under the raised card wrapper and the title; the engine sizes it to
+   the space the home panel leaves around the card and every edge fades out slowly. */
+.ace-home-composer {
+  position: relative;
+}
+.ace-weather-back {
+  z-index: 0;
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent, #000 var(--weather-fade-top, 0px),
+      #000 calc(100% - var(--weather-fade-bottom, 0px)), transparent),
+    linear-gradient(to right, transparent, #000 var(--weather-fade-left, 0px),
+      #000 calc(100% - var(--weather-fade-right, 0px)), transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 var(--weather-fade-top, 0px),
+      #000 calc(100% - var(--weather-fade-bottom, 0px)), transparent),
+    linear-gradient(to right, transparent, #000 var(--weather-fade-left, 0px),
+      #000 calc(100% - var(--weather-fade-right, 0px)), transparent);
+  mask-composite: intersect;
+}
+/* The title and the logo stay in front of the sky behind them. */
+.ace-home-content > .ace-home-logo,
+.ace-home-title {
+  position: relative;
+  z-index: 1;
+}
+
+/* Strip above the card: rain, snow, splashes, the water film or snow cap on the top edge. */
+.ace-weather-sky {
+  left: -60px;
+  top: -121px;
+  z-index: 2;
+  width: calc(100% + 120px);
+  height: 130px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 44px),
+    linear-gradient(to right, transparent, #000 60px, #000 calc(100% - 60px), transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent, #000 44px),
+    linear-gradient(to right, transparent, #000 60px, #000 calc(100% - 60px), transparent);
+  mask-composite: intersect;
+}
+
+/* The card's own surface: beads, frost, cloud shadows, light. Fades while typing. */
+.ace-weather-glass {
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  transition: opacity 480ms ease-out;
+}
+.ace-weather-glass canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Strip below the card for water falling off its bottom edge. */
+.ace-weather-drip {
+  left: 0;
+  top: calc(100% + 1px);
+  width: 100%;
+  height: 40px;
+}
+
+.ace-weather-back,
+.ace-weather-sky,
+.ace-weather-glass canvas,
+.ace-weather-drip {
+  transition: opacity 260ms ease-out;
+}
+.ace-weather-back.is-fading,
+.ace-weather-sky.is-fading,
+.ace-weather-glass canvas.is-fading,
+.ace-weather-drip.is-fading {
+  opacity: 0;
+}
+
+/* Over a bead or a cloud the pointer shows it can be clicked. */
+[data-weather-pointer],
+[data-weather-pointer] * {
+  cursor: pointer !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ace-weather-back,
+  .ace-weather-sky,
+  .ace-weather-glass,
+  .ace-weather-glass canvas,
+  .ace-weather-drip {
+    transition: none;
+  }
+}
