@@ -1,6 +1,4 @@
-// 侧栏「插件」打开的主页面,布局照 Claude 桌面版:标题与「添加」菜单,搜索与类型分段,
-// 「你的插件」前几行(显示全部 → 完整列表),下面是可安装的官方插件。点任意一项在本页
-// 打开详情。设置 > 插件 是同一套部件的「只看你的插件」版本(PluginsSettings)。
+// 侧栏和设置共用插件管理界面。外壳提供配置范围、滚动容器和浮层层级。
 
 import { useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
@@ -16,7 +14,7 @@ import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
 import { CatalogInstallDialog, ClaudeImportDialog, RemovePluginDialog, UploadPluginDialog } from './PluginDialogs.jsx';
 import { PluginDetailView } from './PluginDetailView.jsx';
-import { CatalogCard, PluginRow, SectionHeader, secondaryButtonClass } from './PluginParts.jsx';
+import { CatalogCard, PluginRow, SectionHeader, secondaryButtonClass, usePluginLayers } from './PluginParts.jsx';
 import { PluginSearchBar } from './PluginSearchBar.jsx';
 import { usePluginsData } from './usePluginsData.js';
 
@@ -24,6 +22,7 @@ const PREVIEW_ROWS = 4;
 const MENU_ITEM_CLASS = 'w-full h-8 px-2 rounded-md flex items-center gap-2 text-[13px] text-fg-2 hover:bg-surface-hi hover:text-fg transition text-left';
 
 function AddMenu({ onUpload, onCreate, onImport }) {
+  const layers = usePluginLayers();
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
   const choose = (action) => { setOpen(false); action(); };
@@ -37,7 +36,7 @@ function AddMenu({ onUpload, onCreate, onImport }) {
       </button>
       {open && (
         <AnchoredMenu anchorRef={anchorRef} onClose={() => setOpen(false)} width={220} align="end" role="menu"
-          aria-label="添加插件" className="z-50 rounded-lg border border-border bg-surface p-1 ace-shadow-lg">
+          aria-label="添加插件" className={clsx(layers.menu, 'rounded-lg border border-border bg-surface p-1 ace-shadow-lg')}>
           <button type="button" role="menuitem" className={MENU_ITEM_CLASS} onClick={() => choose(onUpload)}>
             <VsIcon name="upload" size={15} />
             上传插件
@@ -92,11 +91,21 @@ function CatalogShelf({ catalog, entries, busy, filtered, onOpen, onAdd, onRetry
 }
 
 export function PluginsPage({ onCreateWithChat }) {
-  const data = usePluginsData({ withCatalog: true });
+  const data = usePluginsData();
+  return (
+    <main data-plugins-page="true" className="flex-1 min-w-0 overflow-y-auto bg-bg">
+      <div className="mx-auto max-w-[820px] px-4 pb-14 pt-8 sm:px-7">
+        <PluginManager data={data} onCreateWithChat={onCreateWithChat} />
+      </div>
+    </main>
+  );
+}
+
+export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSelector, children }) {
   const [query, setQuery] = useState('');
   const [type, setType] = useState('all');
   const [showAll, setShowAll] = useState(false);
-  const [selected, setSelected] = useState(null); // { name } 已安装 / { key } 目录条目
+  const [selected, setSelected] = useState(null);
   const [dialog, setDialog] = useState(null);
 
   const filtered = !!query.trim() || type !== 'all';
@@ -111,10 +120,6 @@ export function PluginsPage({ onCreateWithChat }) {
     if (catalogEntryRunsCode(entry)) setDialog({ kind: 'install', entry });
     else data.installEntry(entry);
   };
-  const openEntry = (entry) => {
-    const plugin = data.plugins.find((p) => p.name === entry.name);
-    setSelected(plugin ? { name: plugin.name } : { key: entry.key });
-  };
   const remove = async (plugin, purge) => {
     setDialog(null);
     if (await data.uninstall(plugin, purge)) setSelected(null);
@@ -128,20 +133,20 @@ export function PluginsPage({ onCreateWithChat }) {
     onRemove: (plugin) => setDialog({ kind: 'remove', plugin }),
   };
 
-  const selectedPlugin = selected?.name ? data.plugins.find((p) => p.name === selected.name) : null;
+  const selectedPlugin = data.plugins.find((plugin) => plugin.name === selected?.name);
   const selectedEntry = selected?.key
-    ? data.catalog.entries.find((e) => e.key === selected.key)
-    : selectedPlugin ? catalogEntryFor(selectedPlugin, data.catalog.entries) : null;
+    ? data.catalog.entries.find((entry) => entry.key === selected.key)
+    : selectedPlugin && catalogEntryFor(selectedPlugin, data.catalog.entries);
 
   const dialogs = (
     <>
       {dialog?.kind === 'upload' && (
         <UploadPluginDialog onClose={() => setDialog(null)}
-          onInstalled={(raw) => { setDialog(null); data.adoptInstalled(raw); }} />
+          onInstalled={(raw) => { data.adoptInstalled([raw]); setDialog(null); }} />
       )}
       {dialog?.kind === 'claude' && (
         <ClaudeImportDialog onClose={() => setDialog(null)}
-          onImported={(imported, close) => { imported.forEach(data.adoptInstalled); if (close) setDialog(null); }} />
+          onImported={(imported, close) => { data.adoptInstalled(imported); if (close) setDialog(null); }} />
       )}
       {dialog?.kind === 'remove' && (
         <RemovePluginDialog plugin={dialog.plugin} onClose={() => setDialog(null)} onConfirm={remove} />
@@ -153,86 +158,80 @@ export function PluginsPage({ onCreateWithChat }) {
     </>
   );
 
-  let body;
-  if (selectedPlugin || (selected?.key && selectedEntry)) {
-    body = (
-      <PluginDetailView plugin={selectedPlugin} entry={selectedEntry} busy={data.busy}
-        onBack={() => setSelected(null)}
-        onToggle={data.togglePlugin}
-        onLayer={data.setLayer}
-        onOption={data.setOption}
-        onRemove={(plugin) => setDialog({ kind: 'remove', plugin })}
-        onInstall={async (entry) => {
-          if (catalogEntryRunsCode(entry)) { setDialog({ kind: 'install', entry }); return; }
-          const plugin = await data.installEntry(entry);
-          if (plugin) setSelected({ name: plugin.name });
-        }} />
-    );
-  } else if (showAll) {
-    const groups = groupYourPlugins(yours);
-    body = (
+  if (selectedPlugin || selectedEntry) {
+    return (
       <>
+        <PluginDetailView plugin={selectedPlugin} entry={selectedEntry} busy={data.busy} workspace={workspace}
+          onBack={() => setSelected(null)} onToggle={data.togglePlugin} onLayer={data.setLayer}
+          onOption={data.setOption} onRemove={rowHandlers.onRemove} onInstall={install} />
+        {dialogs}
+      </>
+    );
+  }
+
+  const Heading = scopeSelector ? 'h2' : 'h1';
+  const grouped = showAll || !!workspace;
+  const rows = (items) => items.map((plugin) => (
+    <PluginRow key={plugin.name} plugin={plugin} update={updateFor(plugin)} {...rowHandlers} />
+  ));
+  return (
+    <>
+      {showAll && (
         <button type="button" onClick={() => setShowAll(false)}
           className="mb-4 inline-flex h-7 items-center gap-1 rounded-md px-1.5 -ml-1.5 text-[12px] text-fg-mute hover:bg-surface-hi hover:text-fg transition">
           <VsIcon name="arrowLeft" size={14} />
           插件
         </button>
-        <h1 className="m-0 mb-4 text-[22px] font-semibold text-fg">你的插件</h1>
-        <PluginSearchBar query={query} type={type} onQuery={setQuery} onType={setType} />
-        {groups.length === 0 && <div className="px-3 py-6 text-[12px] text-fg-mute">没有匹配的插件</div>}
-        {groups.map((group) => (
+      )}
+      <header className="flex items-center justify-between gap-4 mb-5">
+        <Heading className={clsx('m-0 text-fg', scopeSelector ? 'text-xl font-bold' : 'text-[22px] font-semibold')}>
+          {showAll ? '你的插件' : '插件'}
+        </Heading>
+        <AddMenu onUpload={() => setDialog({ kind: 'upload' })} onCreate={onCreateWithChat}
+          onImport={() => setDialog({ kind: 'claude' })} />
+      </header>
+      <PluginSearchBar query={query} type={type} onQuery={setQuery} onType={setType}
+        refreshing={data.loading || data.catalog.loading}
+        onRefresh={() => { data.reload(); data.reloadCatalog(true); }}>
+        {scopeSelector}
+      </PluginSearchBar>
+      {workspace && data.workspaceSettings?.missing.length > 0 && (
+        <div className="mt-3 text-[12px] text-fg-mute break-words">
+          {`这个工作区启用了未安装的插件：${data.workspaceSettings.missing.join('、')}`}
+        </div>
+      )}
+      {data.error && (
+        <div className="mt-4 px-3 py-2 rounded-md border border-danger bg-surface text-danger text-[12px]">{data.error}</div>
+      )}
+      {grouped && yours.length > 0 ? (
+        groupYourPlugins(yours, { workspace }).map((group) => (
           <section key={group.id} className="mt-6">
             <SectionHeader title={group.title} count={group.items.length} />
-            {group.items.map((plugin) => (
-              <PluginRow key={plugin.name} plugin={plugin} update={updateFor(plugin)} {...rowHandlers} />
-            ))}
+            {rows(group.items)}
           </section>
-        ))}
-      </>
-    );
-  } else {
-    const preview = filtered ? yours : previewYourPlugins(yours, PREVIEW_ROWS);
-    body = (
-      <>
-        <header className="flex items-center justify-between gap-4 mb-5">
-          <h1 className="m-0 text-[22px] font-semibold text-fg">插件</h1>
-          <AddMenu onUpload={() => setDialog({ kind: 'upload' })} onCreate={onCreateWithChat}
-            onImport={() => setDialog({ kind: 'claude' })} />
-        </header>
-        <PluginSearchBar query={query} type={type} onQuery={setQuery} onType={setType}
-          refreshing={data.loading || data.catalog.loading}
-          onRefresh={() => { data.reload(); data.reloadCatalog(true); }} />
-        {data.error && (
-          <div className="mt-4 px-3 py-2 rounded-md border border-danger bg-surface text-danger text-[12px]">{data.error}</div>
-        )}
+        ))
+      ) : (
         <section className="mt-6">
-          <SectionHeader title="你的插件"
-            onShowAll={!filtered && yours.length > PREVIEW_ROWS ? () => setShowAll(true) : null} />
+          {!showAll && <SectionHeader title="你的插件"
+            onShowAll={!filtered && yours.length > PREVIEW_ROWS ? () => setShowAll(true) : null} />}
           {data.loading && !data.plugins.length ? (
             <div className="px-3 py-4 text-[12px] text-fg-mute"><span className="ace-spinner mr-2" />加载中</div>
-          ) : preview.length === 0 ? (
+          ) : yours.length === 0 ? (
             <div className="px-3 py-4 text-[12px] text-fg-mute">{filtered ? '没有匹配的插件' : '还没有安装插件'}</div>
           ) : (
-            preview.map((plugin) => (
-              <PluginRow key={plugin.name} plugin={plugin} update={updateFor(plugin)} {...rowHandlers} />
-            ))
+            rows(filtered ? yours : previewYourPlugins(yours, PREVIEW_ROWS))
           )}
         </section>
+      )}
+      {!showAll && (
         <section className="mt-8">
           <SectionHeader title="官方插件" />
           <CatalogShelf catalog={data.catalog} entries={catalogEntries} busy={data.busy} filtered={filtered}
-            onOpen={openEntry} onAdd={install} onRetry={() => data.reloadCatalog(true)} />
+            onOpen={(entry) => setSelected({ key: entry.key, name: entry.name })} onAdd={install} onRetry={() => data.reloadCatalog(true)} />
         </section>
-      </>
-    );
-  }
-
-  return (
-    <main data-plugins-page="true" className="flex-1 min-w-0 overflow-y-auto bg-bg">
-      <div className={clsx('mx-auto max-w-[820px] px-4 pb-14 pt-8 sm:px-7')}>
-        {body}
-      </div>
+      )}
+      {!showAll && children}
       {dialogs}
-    </main>
+    </>
   );
 }

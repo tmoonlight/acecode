@@ -1,9 +1,8 @@
 import { isDismissShortcut } from '../lib/shortcutBindings.js';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
-import { normalizeUsageStats } from '../lib/usageStats.js';
+import { formatUsageTokens, normalizeUsageStats } from '../lib/usageStats.js';
 import { buildUsageHeatmap } from '../lib/usageHeatmap.js';
 import { anchoredMenuPosition } from '../lib/anchoredMenuPosition.js';
 import './UsageHeatmap.css';
@@ -41,9 +40,7 @@ function UsageTooltip({ id, anchor, revision, children }) {
   );
 }
 
-export function UsageHeatmap({ reloadKey = 0 }) {
-  const { i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage || i18n.language || 'zh-CN';
+export function UsageHeatmap({ reloadKey = 0, locale }) {
   const [raw, setRaw] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -78,10 +75,9 @@ export function UsageHeatmap({ reloadKey = 0 }) {
     year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC',
   }), [locale]);
   const monthFormat = useMemo(() => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }), [locale]);
-  const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const formatDate = (date) => dateFormat.format(new Date(`${date}T00:00:00Z`));
   const cellLabel = (cell) => {
-    const count = numberFormat.format(cell.tokens);
+    const count = formatUsageTokens(cell.tokens, locale);
     if (mode === 'weekly') return `${formatDate(cell.startDate)} – ${formatDate(cell.endDate)} 使用了 ${count} 个 Token`;
     if (mode === 'cumulative') return `${formatDate(calendar.startDate)} – ${formatDate(cell.date)} 累计使用了 ${count} 个 Token`;
     return `${formatDate(cell.date)} 使用了 ${count} 个 Token`;

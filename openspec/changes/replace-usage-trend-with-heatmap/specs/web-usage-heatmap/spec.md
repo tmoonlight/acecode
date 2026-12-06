@@ -1,11 +1,11 @@
 ## Purpose
 
-Let users scan token activity across the past year in a compact theme-aware calendar and inspect exact usage without crowded permanent labels.
+Let users scan token activity across the past year in a compact theme-aware calendar and inspect usage by date.
 
 ## ADDED Requirements
 
 ### Requirement: Annual calendar activity
-The usage settings page SHALL display the latest 365 days as a seven-row calendar heatmap with Monday-start week columns and twelve equally spaced month labels. In-range days without usage SHALL be zero-valued cells; out-of-range padding SHALL remain blank. Existing summary and breakdown statistics SHALL retain their 30-day period. The three summary metrics SHALL occupy one compact bordered row with values above labels and vertical dividers; neither the metrics nor their individual text lines SHALL wrap.
+The usage settings page SHALL show the latest 365 days in seven rows with Monday-start weeks and twelve equally spaced month labels. In-range days without usage SHALL show zero and out-of-range padding SHALL be blank. Summaries and breakdowns SHALL cover 30 days. The three summary metrics SHALL share one compact bordered row with vertical dividers, with each value above its label and each text line unwrapped.
 
 #### Scenario: Calendar crosses a year or leap day
 - **WHEN** the requested range crosses a year boundary or February 29
@@ -22,15 +22,15 @@ The calendar SHALL offer 每日, 每周, and 累计 views. Daily values represen
 - **WHEN** users change modes
 - **THEN** weekly edge totals exclude out-of-range dates and the final cumulative value equals the sum of the displayed daily values
 
-### Requirement: Accessible exact usage details
-Hovering, focusing, or tapping a cell SHALL show the applicable date or date range and an exact localized integer token count, including zero. Escape and leaving the active interaction SHALL dismiss details. Details SHALL fit the viewport and remain visible above the settings scroll container.
+### Requirement: Accessible usage details
+Hovering, focusing, or tapping a cell SHALL show the applicable date or date range and the aggregated token count. Tooltips and accessible cell names SHALL use the same units as the Usage summary and breakdowns (万 and 亿 in Chinese, K and M in English), including plain zero for empty cells. Escape and leaving the active interaction SHALL dismiss details. Details SHALL fit the viewport and remain visible above the settings scroll container.
 
 #### Scenario: Inspect a cell near the viewport edge
 - **WHEN** a user hovers or focuses an edge cell
-- **THEN** its date and exact token amount remain readable without clipping
+- **THEN** its date and localized token amount remain readable without clipping
 
 ### Requirement: Theme and responsive states
-Cell intensity SHALL use the current theme accent, empty cells SHALL use neutral theme colors, and details SHALL use theme surface, text, and border colors. The chart SHALL be at most 732 CSS pixels wide, with square daily cells at most 11 CSS pixels wide and small rounded corners. Narrow screens SHALL uniformly scale cells, gaps, corner radii and the month axis to show the whole chart without a horizontal scrollbar. Annual loading or request failures SHALL be shown separately from 30-day statistics and SHALL support refresh. Labels SHALL support Chinese and English. The visible chart SHALL end at its month axis without a range or intensity-legend footer.
+The chart SHALL be at most 732 CSS pixels wide with rounded square daily cells at most 11 CSS pixels wide. Narrow screens SHALL uniformly scale cells, gaps, radii and the month axis to fit without horizontal scrolling. Labels SHALL support Chinese and English. The visible chart SHALL end at its month axis without a range or intensity-legend footer. Annual loading and failures SHALL appear independently of 30-day statistics and support refresh.
 
 #### Scenario: Window width changes
 - **WHEN** the settings content becomes narrower or wider
@@ -46,4 +46,4 @@ Cell intensity SHALL use the current theme accent, empty cells SHALL use neutral
 
 #### Scenario: Theme changes
 - **WHEN** the active theme changes
-- **THEN** cells, controls, and details adopt the new theme colors
+- **THEN** cell intensity uses the accent, empty cells use neutral colors, controls adopt the new theme, and details use its surface, text and border colors

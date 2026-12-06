@@ -16,6 +16,7 @@ import {
   subscribePathPickRequests,
 } from '../lib/pathPickerHost.js';
 import { PathPickerModal } from './PathPickerModal.jsx';
+import { OverlayLayerContext } from './OverlayLayerContext.jsx';
 
 export function PathPickerHost() {
   const [request, setRequest] = useState(() => currentPathPickRequest());
@@ -35,15 +36,18 @@ export function PathPickerHost() {
     resolvePathPick(id, result);
   };
 
+  // The picker and its new-folder dialog can both open above a Settings dialog.
   return (
-    <PathPickerModal
-      key={id}
-      api={options.api || defaultApi}
-      mode={options.mode === 'file' ? 'file' : 'folder'}
-      initialPath={options.initialPath || ''}
-      lastFolder={prefs.lastFolder || ''}
-      purpose={options.purpose || ''}
-      onResolve={handleResolve}
-    />
+    <OverlayLayerContext.Provider value={340}>
+      <PathPickerModal
+        key={id}
+        api={options.api || defaultApi}
+        mode={options.mode === 'file' ? 'file' : 'folder'}
+        initialPath={options.initialPath || ''}
+        lastFolder={prefs.lastFolder || ''}
+        purpose={options.purpose || ''}
+        onResolve={handleResolve}
+      />
+    </OverlayLayerContext.Provider>
   );
 }

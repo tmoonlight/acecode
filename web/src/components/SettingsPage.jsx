@@ -14,7 +14,7 @@ import { useTheme } from '../theme.jsx';
 import { ThemeCards } from './ThemeCards.jsx';
 import { ThemeLibraryActions } from './ThemeLibraryActions.jsx';
 import { isInstalledColorTheme } from '../lib/colorTheme.js';
-import { localePreference } from '../i18n/index.js';
+import { effectiveLocale, localePreference } from '../i18n/index.js';
 import { api } from '../lib/api.js';
 import { normalizeToolPreambleState } from '../lib/toolPreamble.js';
 import { imageCompressionEnabled, imageCompressionUpdate } from '../lib/imageCompression.js';
@@ -185,7 +185,7 @@ export function SettingsPage({
   onDesktopNotificationsChanged,
   onCheckUpdates,
   onReplayGuidedTour,
-  onOpenPluginsPage = null,
+  onCreatePluginWithChat,
   initialNavKey = 'general',
   navigationRequest = 0,
   // 全局搜索面板带来的搜索种子 {query, resultId, section, label, nonce};
@@ -548,7 +548,7 @@ export function SettingsPage({
             setSkillPathsFocusRequest((value) => value + 1);
           }} />}
           {activeNavKey === 'mcp' && <SectionMCP />}
-          {activeNavKey === 'connectors' && <SectionConnectors onBrowsePlugins={onOpenPluginsPage} />}
+          {activeNavKey === 'connectors' && <SectionConnectors onCreateWithChat={onCreatePluginWithChat} />}
           {activeNavKey === 'channels' && <ChannelsSettings />}
           {activeNavKey === 'models' && (
             <SectionModel onModelProfileUpdated={onModelProfileUpdated} />
@@ -558,7 +558,7 @@ export function SettingsPage({
           {activeNavKey === 'security' && <SecurityCenterSettings />}
           {activeNavKey === 'archived' && <SectionArchived />}
           {activeNavKey === 'shortcuts' && <ShortcutsSettings />}
-          {activeNavKey === 'usage' && <SectionUsage />}
+          {activeNavKey === 'usage' && <SectionUsage locale={effectiveLocale()} />}
           {activeNavKey === 'feedback' && <FeedbackForm />}
           {activeNavKey === 'about' && <SectionAbout health={health} />}
           {developerModeUnlocked && activeNavKey === 'developer' && <DeveloperSettings />}
@@ -2629,8 +2629,8 @@ function SectionMCP() {
   );
 }
 
-function SectionConnectors({ onBrowsePlugins }) {
-  return <PluginsSettings onBrowsePlugins={onBrowsePlugins} />;
+function SectionConnectors({ onCreateWithChat }) {
+  return <PluginsSettings onCreateWithChat={onCreateWithChat} />;
 }
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────
@@ -3529,7 +3529,7 @@ function UsageEmptyState({ text }) {
   );
 }
 
-function SectionUsage() {
+function SectionUsage({ locale }) {
   const [raw, setRaw] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -3553,12 +3553,13 @@ function SectionUsage() {
   }, [reloadKey]);
 
   const stats = useMemo(() => normalizeUsageStats(raw || {}), [raw]);
+  const formatTokens = (value) => formatUsageTokens(value, locale);
   const note = usageDataNote(stats);
   const summary = [
     {
       label: `${stats.metadata.days} 天 Tokens`,
-      value: formatUsageTokens(stats.summary.totals.totalTokens),
-      sub: `${formatUsageTokens(stats.summary.totals.promptTokens)} 输入 / ${formatUsageTokens(stats.summary.totals.completionTokens)} 输出`,
+      value: formatTokens(stats.summary.totals.totalTokens),
+      sub: `${formatTokens(stats.summary.totals.promptTokens)} 输入 / ${formatTokens(stats.summary.totals.completionTokens)} 输出`,
     },
     {
       label: '用量记录',
@@ -3583,7 +3584,7 @@ function SectionUsage() {
   ];
 
   return (
-    <div className="ace-usage-page">
+    <div className="ace-usage-page @container">
       <div className="flex items-center justify-between mb-5">
         <h2 className="text-xl font-bold">使用情况</h2>
         <button
@@ -3612,7 +3613,7 @@ function SectionUsage() {
         </div>
       )}
 
-      <UsageHeatmap reloadKey={reloadKey} />
+      <UsageHeatmap reloadKey={reloadKey} locale={locale} />
 
       {raw && !error && (!stats.hasData ? (
         <UsageEmptyState text={note} />
@@ -3622,16 +3623,15 @@ function SectionUsage() {
             {tokenDetails.map(([label, value]) => (
               <div key={label} className="px-3 py-2.5 rounded-md bg-surface border border-border">
                 <div className="text-[11px] text-fg-mute mb-1">{label}</div>
-                <div className="text-[14px] font-normal">{formatUsageTokens(value)}</div>
+                <div className="text-[14px] font-normal">{formatTokens(value)}</div>
               </div>
             ))}
           </div>
 
-          <div className="text-[14px] font-semibold mb-1">模型用量明细</div>
-          <p className="text-[12px] text-fg-mute mb-3">每个模型的输入 / 输出 token 与用量记录</p>
-          <div className="rounded-md bg-surface border border-border overflow-hidden mb-6">
+          <div className="text-[14px] font-semibold mb-2">模型用量明细</div>
+          <div className="grid grid-cols-1 @xl:grid-cols-2 gap-x-6 mb-6">
             {stats.models.length === 0 ? (
-              <div className="px-3.5 py-6 text-[12px] text-fg-mute text-center">暂无模型用量</div>
+              <div className="col-span-full py-6 text-[12px] text-fg-mute text-center">暂无模型用量</div>
             ) : stats.models.map((m, i) => {
               const total = m.totals.totalTokens;
               const barWidth = stats.maxModelTokens > 0 ? (total / stats.maxModelTokens) * 100 : 0;
@@ -3640,19 +3640,16 @@ function SectionUsage() {
               return (
                 <div
                   key={`${m.provider}:${m.model}:${m.modelPreset}:${i}`}
-                  className={clsx(
-                    'px-4 py-3.5',
-                    i < stats.models.length - 1 && 'border-b border-border',
-                  )}
+                  className="min-w-0 py-3 border-b border-border"
                 >
                   <div className="flex items-center justify-between mb-2 gap-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: color }} />
-                      <span className="text-[13px] font-normal truncate">{m.label}</span>
+                      <span className="text-[13px] font-normal truncate" title={m.label}>{m.label}</span>
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                       <span className="text-[12px] text-fg-mute">{formatCount(m.records, 'records')}</span>
-                      <span className="text-[13px] font-normal">{formatUsageTokens(total)}</span>
+                      <span className="text-[13px] font-normal">{formatTokens(total)}</span>
                     </div>
                   </div>
                   <div className="h-1.5 rounded-sm bg-surface-hi overflow-hidden mb-1.5">
@@ -3662,8 +3659,8 @@ function SectionUsage() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-mute">
-                    <span>输入 {formatUsageTokens(m.totals.promptTokens)}</span>
-                    <span>输出 {formatUsageTokens(m.totals.completionTokens)}</span>
+                    <span>输入 {formatTokens(m.totals.promptTokens)}</span>
+                    <span>输出 {formatTokens(m.totals.completionTokens)}</span>
                     <span>{m.sessionCount} 会话</span>
                     {m.estimatedRecords > 0 && <span>{m.estimatedRecords} 估算</span>}
                   </div>
@@ -3672,25 +3669,24 @@ function SectionUsage() {
             })}
           </div>
 
-          <div className="text-[14px] font-semibold mb-1">工作区用量</div>
-          <p className="text-[12px] text-fg-mute mb-3">按工作区汇总 token 消耗</p>
-          <div className="rounded-md bg-surface border border-border overflow-hidden">
+          <div className="text-[14px] font-semibold mb-2">工作区用量</div>
+          <div className="grid grid-cols-1 @xl:grid-cols-2 gap-x-6">
             {stats.workspaces.length === 0 ? (
-              <div className="px-3.5 py-6 text-[12px] text-fg-mute text-center">暂无工作区用量</div>
+              <div className="col-span-full py-6 text-[12px] text-fg-mute text-center">暂无工作区用量</div>
             ) : stats.workspaces.map((w, i) => {
               const total = w.totals.totalTokens;
               const width = stats.maxWorkspaceTokens > 0 ? (total / stats.maxWorkspaceTokens) * 100 : 0;
               return (
                 <div
                   key={`${w.workspaceHash}:${i}`}
-                  className={clsx('px-4 py-3', i < stats.workspaces.length - 1 && 'border-b border-border')}
+                  className="min-w-0 py-3 border-b border-border"
                 >
                   <div className="flex items-center justify-between gap-3 mb-2">
                     <div className="min-w-0">
-                      <div className="text-[13px] font-normal truncate">{w.workspaceName || 'workspace'}</div>
-                      <div className="text-[11px] text-fg-mute truncate">{w.cwd}</div>
+                      <div className="text-[13px] font-normal truncate" title={w.workspaceName}>{w.workspaceName || 'workspace'}</div>
+                      <div className="text-[11px] text-fg-mute truncate" title={w.cwd}>{w.cwd}</div>
                     </div>
-                    <div className="text-[13px] font-normal shrink-0">{formatUsageTokens(total)}</div>
+                    <div className="text-[13px] font-normal shrink-0">{formatTokens(total)}</div>
                   </div>
                   <div className="h-1.5 rounded-sm bg-surface-hi overflow-hidden">
                     <div className="h-full bg-accent" style={{ width: `${width}%`, minWidth: total > 0 ? 6 : 0, opacity: 0.85 }} />

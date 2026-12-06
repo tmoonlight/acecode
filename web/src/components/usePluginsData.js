@@ -4,7 +4,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
-  normalizePlugin,
   normalizePluginList,
   normalizeWorkspacePluginSettings,
   pluginOptionPatch,
@@ -18,15 +17,21 @@ export function pluginErrorText(e) {
   return e?.body?.message || e?.message || String(e);
 }
 
-export function usePluginsData({ workspace = '', withCatalog = false } = {}) {
+// Settings can open over a mounted plugins page. Each view owns its scoped list.
+const pluginChanges = new EventTarget();
+function notifyPluginChange(detail) {
+  pluginChanges.dispatchEvent(new CustomEvent('change', { detail }));
+}
+
+export function usePluginsData({ workspace = '' } = {}) {
   const [plugins, setPlugins] = useState([]);
   const [workspaceSettings, setWorkspaceSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [catalog, setCatalog] = useState({ entries: [], error: '', loading: withCatalog });
+  const [catalog, setCatalog] = useState({ entries: [], error: '', loading: true });
   const loadRevision = useRef(0);
-  const catalogRevision = useRef(0);
+  const catalogRequest = useRef(null);
 
   // 切换配置范围时旧请求可能晚到,只采用最后一次的结果。
   const reload = async () => {
@@ -46,33 +51,50 @@ export function usePluginsData({ workspace = '', withCatalog = false } = {}) {
   };
 
   const reloadCatalog = async (refresh = false) => {
-    if (!withCatalog) return;
-    const revision = ++catalogRevision.current;
+    const request = api.getPluginCatalog(refresh);
+    catalogRequest.current = request;
     setCatalog((prev) => ({ ...prev, loading: true }));
     try {
-      const next = normalizeCatalog(await api.getPluginCatalog(refresh));
-      if (revision === catalogRevision.current) setCatalog({ ...next, loading: false });
+      const next = normalizeCatalog(await request);
+      if (catalogRequest.current === request) setCatalog({ ...next, loading: false });
     } catch (e) {
-      if (revision === catalogRevision.current) setCatalog({ entries: [], error: pluginErrorText(e), loading: false });
+      if (catalogRequest.current === request) setCatalog({ entries: [], error: pluginErrorText(e), loading: false });
+    } finally {
+      if (catalogRequest.current === request) catalogRequest.current = null;
     }
   };
 
-  useEffect(() => { reload(); }, [workspace]);
-  useEffect(() => { reloadCatalog(false); }, [withCatalog]);
+  useEffect(() => { reloadCatalog(); }, []);
+  useEffect(() => {
+    reload();
+    const onChange = ({ detail }) => {
+      // Install/import return global reports. Reload with the current workspace
+      // to resolve its overrides and any formerly missing plugins.
+      reload();
+      if (detail.updated) {
+        if (workspace === detail.workspace) setPlugins((prev) => replacePlugin(prev, detail.updated));
+        return;
+      }
+      if (detail.removed) setPlugins((prev) => prev.filter((p) => p.name !== detail.removed));
+      else if (!workspace) setPlugins((prev) => detail.installed.reduce(replacePlugin, prev));
+      setCatalog((prev) => ({
+        ...prev,
+        entries: detail.removed ? markCatalogUninstalled(prev.entries, detail.removed)
+          : detail.installed.reduce(markCatalogInstalled, prev.entries),
+      }));
+      if (catalogRequest.current) reloadCatalog();
+    };
+    pluginChanges.addEventListener('change', onChange);
+    return () => pluginChanges.removeEventListener('change', onChange);
+  }, [workspace]);
 
-  const adoptInstalled = (raw) => {
-    const plugin = normalizePlugin(raw);
-    if (!plugin.name) return null;
-    setPlugins((prev) => replacePlugin(prev, raw));
-    setCatalog((prev) => ({ ...prev, entries: markCatalogInstalled(prev.entries, plugin) }));
-    return plugin;
-  };
+  const adoptInstalled = (installed) => notifyPluginChange({ installed: installed.filter((p) => p?.name) });
 
   const updatePlugin = async (plugin, patch, okText) => {
     setBusy(plugin.name);
     try {
       const result = await api.updatePlugin(plugin.name, patch, workspace);
-      if (result?.plugin) setPlugins((prev) => replacePlugin(prev, result.plugin));
+      if (result?.plugin) notifyPluginChange({ updated: result.plugin, workspace });
       if (okText) toast({ kind: 'ok', text: okText });
     } catch (e) {
       toast({ kind: 'err', text: '保存失败：' + pluginErrorText(e) });
@@ -100,8 +122,7 @@ export function usePluginsData({ workspace = '', withCatalog = false } = {}) {
     setBusy(plugin.name);
     try {
       await api.uninstallPlugin(plugin.name, purge);
-      setPlugins((prev) => prev.filter((p) => p.name !== plugin.name));
-      setCatalog((prev) => ({ ...prev, entries: markCatalogUninstalled(prev.entries, plugin.name) }));
+      notifyPluginChange({ removed: plugin.name });
       toast({ kind: 'ok', text: '插件已卸载' });
       return true;
     } catch (e) {
@@ -112,17 +133,15 @@ export function usePluginsData({ workspace = '', withCatalog = false } = {}) {
     }
   };
 
-  // 从官方目录安装或更新。成功返回装好的插件。
+  // 从官方目录安装或更新。
   const installEntry = async (entry) => {
     setBusy(entry.name);
     try {
       const result = await api.installCatalogPlugin(entry.key);
-      const plugin = adoptInstalled(result?.plugin);
+      adoptInstalled([result?.plugin]);
       toast({ kind: 'ok', text: result?.updated ? '插件已更新' : '插件已安装' });
-      return plugin;
     } catch (e) {
       toast({ kind: 'err', text: '安装失败：' + pluginErrorText(e) });
-      return null;
     } finally {
       setBusy('');
     }

@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtemp } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer } from 'vite';
+
+const web = fileURLToPath(new URL('../', import.meta.url));
+const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
+  ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
+const output = await mkdtemp(path.join(os.tmpdir(), 'ace-plugin-management-'));
+const server = await createServer({ root: web, cacheDir: path.join(output, 'vite-cache'),
+  logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
+const workspace = { name: 'Demo', hash: 'demo', cwd: 'C:/demo' };
+const local = { name: 'local', displayName: 'Local plugin', version: '1', enabled: true };
+const official = { name: 'official', displayName: 'Official plugin', key: 'official-key', components: { hooks: ['Stop'] } };
+const imported = { name: 'imported', displayName: 'Imported plugin' };
+const installed = new Map();
+const errors = [];
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({ executablePath: process.env.ACE_CHROMIUM_EXECUTABLE || undefined });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.addInitScript(() => localStorage.setItem('ace.locale', 'zh-CN'));
+  await page.routeWebSocket('**/*', () => {});
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    let data = {};
+    switch (url.pathname) {
+      case '/api/health': data = { status: 'ok', version: 'fixture', cwd: workspace.cwd }; break;
+      case '/api/workspaces': data = [workspace]; break;
+      case '/api/plugins': {
+        const scoped = url.searchParams.get('workspace') === workspace.hash;
+        data = {
+          plugins: Array.from(installed.values(), (p) => scoped && p.name === local.name
+            ? { ...p, userEnabled: true, enabled: false, projectEnabled: false, enabledSource: 'project' } : p),
+          workspace: scoped ? { missing: installed.has(local.name) ? [] : [local.name] } : null,
+        };
+        break;
+      }
+      case '/api/plugins/catalog': data = { plugins: [{ ...official, installed: installed.has(official.name) }] }; break;
+      case '/api/plugins/catalog/official-key/install':
+        installed.set(official.name, official);
+        data = { plugin: official };
+        break;
+      case '/api/fs/roots': data = { home: workspace.cwd, quick: [], roots: [], workspaces: [] }; break;
+      case '/api/fs/list':
+        data = { path: workspace.cwd, entries: [{ name: 'plugin.zip', path: workspace.cwd + '/plugin.zip', kind: 'file' }] };
+        break;
+      case '/api/plugins/inspect':
+      case '/api/plugins/install':
+        assert.equal(route.request().postDataJSON().path, workspace.cwd + '/plugin.zip');
+        if (url.pathname.endsWith('/install')) installed.set(local.name, local);
+        data = { plugin: local };
+        break;
+      case '/api/plugins/claude': data = { plugins: [{ id: 'demo@fixture', exists: true }] }; break;
+      case '/api/plugins/claude/import':
+        assert.deepEqual(route.request().postDataJSON().ids, ['demo@fixture']);
+        installed.set(imported.name, imported);
+        data = { results: [{ ok: true, plugin: imported }] };
+        break;
+      case '/api/config/connectors': data = { connectors: [{ id: 'legacy', name: 'Legacy', enabled: true }] }; break;
+      default:
+        if (url.pathname.includes('onboarding')) data = { dismissed: true, completed: true };
+        else if (url.pathname.endsWith('/sessions')) data = { sessions: [] };
+    }
+    await route.fulfill({ json: data });
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+  const button = (root, name) => root.getByRole('button', { name, exact: true });
+  const main = page.locator('[data-plugins-page]');
+  const settings = page.locator('[data-settings-window]');
+  const content = settings.locator('.ace-settings-content');
+  const addMenu = page.getByRole('menu', { name: '添加插件' });
+  const openAdd = async (root) => {
+    await button(root, '添加').click();
+    assert.deepEqual(await addMenu.getByRole('menuitem').allTextContents(), ['上传插件', '用对话创建', '从 Claude Code 导入']);
+  };
+  const row = (root, name) => root.locator(`[data-plugin-row="${name}"]`);
+
+  await button(page, '插件').click();
+  await openAdd(main);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await button(settings, '插件').click();
+  await content.getByText('还没有安装插件').waitFor();
+  await openAdd(content);
+  await addMenu.getByText('上传插件').click();
+  const upload = page.getByRole('dialog', { name: '上传插件' });
+  await button(upload, '取消').click();
+
+  const scope = content.getByRole('combobox', { name: '插件配置范围' });
+  await scope.selectOption(workspace.hash);
+  await content.getByText(/这个工作区启用了未安装的插件/).waitFor();
+  await openAdd(content);
+  await addMenu.getByText('上传插件').click();
+  await button(upload, '浏览').click();
+  await page.getByRole('menuitem', { name: '.zip 文件' }).click();
+  const picker = page.getByRole('dialog', { name: '打开文件' });
+  await picker.getByRole('option', { name: /plugin.zip/ }).dblclick();
+  await upload.getByText(local.displayName).waitFor();
+  await button(upload, '安装').click();
+  await button(row(content, local.name), '启用').waitFor();
+  assert.equal(await scope.inputValue(), workspace.hash);
+  assert.equal(await content.getByText(/这个工作区启用了未安装的插件/).count(), 0);
+  await content.getByRole('switch', { name: 'Legacy' }).waitFor();
+  await openAdd(content);
+  await addMenu.getByText('从 Claude Code 导入').click();
+  const importer = page.getByRole('dialog', { name: '从 Claude Code 导入' });
+  await importer.getByRole('checkbox').check();
+  await button(importer, '导入').click();
+  await row(content, imported.name).waitFor();
+
+  await button(content, '查看 Official plugin').click();
+  await button(content, '添加').click();
+  const confirm = page.getByRole('dialog', { name: /安装 Official plugin/ });
+  assert.equal(installed.has(official.name), false);
+  await button(confirm, '安装').click();
+  await content.getByRole('switch', { name: '启用 Official plugin' }).waitFor();
+  await button(settings, '关闭').click();
+  await settings.waitFor({ state: 'detached' });
+  await row(main, local.name).waitFor();
+  assert.equal(await row(main, local.name).getByText('已停用').count(), 0);
+  await row(main, imported.name).waitFor();
+  await main.getByRole('img', { name: '已添加 Official plugin' }).waitFor();
+
+  await page.keyboard.press('Control+,');
+  await button(settings, '插件').click();
+  await openAdd(content);
+  await addMenu.getByText('用对话创建').click();
+  await settings.waitFor({ state: 'detached' });
+  await page.locator('[data-main-composer] [contenteditable="true"]').filter({ hasText: '帮我创建一个新插件' }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('Plugin management passed: both menus, ZIP picker, scoped install, import, catalog confirmation, synchronized views and chat draft.');
+} finally {
+  await browser?.close();
+  await server.close();
+}
