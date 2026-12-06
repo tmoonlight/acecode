@@ -54,6 +54,11 @@ flowchart LR
   暂不做跨 closed shadow root 或拖拽共同祖先选择。控制台附件是点击当时的当前页快照。
   两者只进入 composer 上方与 Pin/批注相同的可移除引用区，不会自动发送消息，也不会
   混入 composer 底部的能力/文件控制行。
+- 详情面板拉出成独立窗口时，浏览器页签和原生视图跟着去面板窗口，智能体新开的页
+  也落在那边；批注的待发卡片和发送仍在主窗口的输入框那里，两边经面板窗口的通道转发；
+  放回或关掉面板窗口后回到主窗口。原生视图挂在最后一个报了「显示」的窗口里，
+  见 [docs/web-chat/panel-window.md](web-chat/panel-window.md) 的「浏览器页签跟着面板走」
+  与 [docs/desktop-shell/multi-workspace.md](desktop-shell/multi-workspace.md) 的「面板窗口」。
 - Windows 的“切换开发者工具”针对当前页调用 WebView2 Developer Tools。WebView2
   公开 API 只能打开或聚焦独立 DevTools 窗口，不能由宿主关闭已打开的窗口，因此关闭
   动作由该 DevTools 窗口自身完成。WKWebView 没有公开的宿主 Web Inspector API，macOS
@@ -325,6 +330,9 @@ Agent 浏览器」都能切换三档，默认**共享**：
   `src/apps/desktop/agent_browser_page_directory.{hpp,cpp}`
 - welcome/加载/失败状态映射：`web/src/lib/agentBrowserSurface.js`
 - 公共 native host API：`src/apps/desktop/agent_browser_host.hpp`
+- 原生视图挂在哪个窗口（主窗口 / 面板窗口）：`src/apps/desktop/agent_browser_surface_window.{hpp,cpp}`；
+  面板页面调用这组桥接：`src/apps/desktop/panel_window_bindings.{hpp,cpp}`、
+  `src/apps/desktop/panel_agent_browser_bridge.{hpp,cpp}`、`web/src/lib/panelAgentBrowserBridge.js`
 - Windows WebView2 host：`src/apps/desktop/agent_browser_host.cpp`
 - macOS WKWebView host：`src/apps/desktop/agent_browser_host_mac.mm`
 - runtime manifest 与 URL policy：`src/base/ipc/agent_browser_runtime.{hpp,cpp}`

@@ -63,6 +63,8 @@ const char* agent_browser_element_picker_expression();
 HWND create_agent_browser_widget(HWND parent);
 void park_agent_browser_widget(HWND widget);
 void hide_agent_browser_widget(HWND widget);
+// 子窗口连同里面全部页面换到另一个顶层窗口下(详情面板拉出 / 收回),先藏起来。
+void move_agent_browser_widget(HWND widget, HWND parent);
 void set_agent_browser_widget_input_enabled(HWND widget, bool enabled);
 POINT main_web_content_origin(HWND parent);
 bool apply_agent_browser_widget_region(

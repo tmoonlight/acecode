@@ -48,17 +48,40 @@ run('the panel window does not mount the chat column', () => {
 });
 
 // 场景:面板拉出后,两个窗口各显示哪些页签、谁管内嵌浏览器和模拟器的页签。
-// 期望:页签按窗口分开;面板窗口不对账浏览器 / 模拟器页签(它没有那些原生视图,按「一个都
-// 没有」对账会把主窗口的页签清掉);多个页签一起关时只关本窗口显示的。
+// 期望:页签按窗口分开(浏览器页签看商定结果);浏览器 / 模拟器页签记录只由主窗口对账
+// (面板窗口按自己看到的列表对账会和主窗口互相改来改去);多个页签一起关时只关本窗口显示的。
 run('tabs are split between the two windows and native tabs stay with the host', () => {
-  assert.match(chat, /panelWindowTabs\(allPreviewTabs, panelWindowRole\)/);
+  assert.match(chat, /panelWindowTabs\(allPreviewTabs, panelWindowRole, \{ browser: panelWindowBrowser \}\)/);
+  assert.match(chat, /const panelWindowBrowser = !!panelWindowRole && panelWindow\?\.browser === true;/);
   assert.match(chat, /panelWindowActiveTab\(previewTabs, sharedActivePreview, lastOwnActivePreviewKeyRef\.current\)/);
   assert.match(chat, /if \(!browserSessionId \|\| !browserTabSessionId \|\| hostOwnsNativeTabs\) return;/);
   assert.match(chat, /if \(panelWindowRole && kind !== 'one'\) \{\s+return affected\.reduce\(/);
   assert.deepEqual(
     /PANEL_WINDOW_HOST_TAB_TYPES = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(panelWindow)[1].match(/PREVIEW_TAB_TYPES\.\w+/g),
-    ['PREVIEW_TAB_TYPES.BROWSER', 'PREVIEW_TAB_TYPES.SIMULATOR', 'PREVIEW_TAB_TYPES.SIDE_CHAT'],
+    ['PREVIEW_TAB_TYPES.SIMULATOR', 'PREVIEW_TAB_TYPES.SIDE_CHAT'],
   );
+  assert.match(panelWindow, /export const PANEL_WINDOW_BROWSER_TAB_TYPE = PREVIEW_TAB_TYPES\.BROWSER;/);
+});
+
+// 场景:浏览器页签跟着面板去了面板窗口。
+// 期望:面板页面在挂载前装好内嵌浏览器转发,报到时报能力;重新接上时让浏览器页签把位置
+// 再报一次(原生视图挂在最后报「显示」的窗口里);主窗口选中 Agent 新开的页时不展开自己的
+// 右侧;批注的上报、发送、编辑都在两个窗口之间转(待发卡片和发送在主窗口,批注模式在面板
+// 窗口的浏览器里)。
+run('browser tabs follow the panel window when both pages have the native browser', () => {
+  assert.match(main, /if \(panelWindowHostId\) installPanelAgentBrowserBridge\(\);/);
+  assert.ok(main.indexOf('installPanelAgentBrowserBridge();') < main.indexOf('createRoot('));
+  assert.match(root, /browserCapable: hasNativeAgentBrowser\(\),/);
+  assert.match(root, /if \(welcome\.browser\) window\.dispatchEvent\(new Event\(NATIVE_SURFACE_RECLAIM_EVENT\)\);/);
+  assert.match(root, /installAgentBrowserPageListener\(\);/);
+  assert.match(source('./usePanelWindowHost.js'), /browserCapable: hasNativeAgentBrowser\(\),/);
+  assert.match(source('../components/AgentBrowserPanel.jsx'),
+    /window\.addEventListener\(NATIVE_SURFACE_RECLAIM_EVENT, onNativeSurfaceReclaim\);/);
+  assert.match(chat, /if \(!\(panelWindowRoleRef\.current === 'host' && panelWindowRef\.current\?\.browser === true\)\) \{\s+onRevealPreviewPanel\?\.\(\);/);
+  assert.match(chat, /registerAnnotationSubmitter\(sid, panelWindowRole === 'panel' \? submitAnnotationsInHost : submitWithAnnotations\)/);
+  assert.match(chat, /sendIntent\?\.\('annotationObserve', \[sessionId, report\]\)/);
+  assert.match(chat, /name === 'submitAnnotations' && typeof args\[0\] === 'string'\) return requestAnnotationSubmit\(args\[0\]\);/);
+  assert.match(chat, /panelWindow\.requestIntent\('editAnnotation', \[record\]\)/);
 });
 
 // 场景:面板拉出时终端页签换了窗口。
@@ -82,7 +105,7 @@ run('composer-bound actions in the panel window are forwarded to the host', () =
 // 提到前面。
 run('the host does not reveal its own panel for tabs that live in the panel window', () => {
   assert.equal(chat.split("if (panelWindowRoleRef.current === 'host') return;").length - 1, 4);
-  assert.match(chat, /panelWindowTabs\(visiblePreviewTabs\(state, context\), 'host'\)\.length === 0\) \{\s+panelWindow\.focus\(\);\s+return true;/);
+  assert.match(chat, /panelWindowTabs\(visiblePreviewTabs\(state, context\), 'host', \{ browser: panelWindowBrowser \}\)\.length === 0\) \{\s+panelWindow\.focus\(\);\s+return true;/);
   assert.match(app, /const rightPanelPrefs = panelWindow\.attached \? \{ \.\.\.uiPrefs, sidePanelListCollapsed: true \} : uiPrefs;/);
   assert.match(app, /panelWindow=\{panelWindow\}/);
 });

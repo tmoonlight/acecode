@@ -466,6 +466,15 @@ void hide_agent_browser_widget(HWND widget) {
                        SWP_NOZORDER | SWP_HIDEWINDOW);
 }
 
+void move_agent_browser_widget(HWND widget, HWND parent) {
+    if (!widget || !::IsWindow(widget) || !parent || !::IsWindow(parent)) return;
+    if (::GetParent(widget) == parent) return;
+    hide_agent_browser_widget(widget);
+    // 页面 controller 的父窗口仍是这个子窗口,只是它的祖先换了;显示时
+    // apply_bounds 会调 NotifyParentWindowPositionChanged。
+    ::SetParent(widget, parent);
+}
+
 // A modal WebUI dialog keeps the page painted but must stop it from receiving
 // pointer/keyboard input (no hover outlines or clicks leaking through).
 void set_agent_browser_widget_input_enabled(HWND widget, bool enabled) {

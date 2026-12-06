@@ -7,6 +7,7 @@
 #include "agent_browser_capture_cdp.hpp"
 #include "agent_browser_proxy_request.hpp"
 #include "agent_browser_navigation_state.hpp"
+#include "agent_browser_surface_window.hpp"
 #include "ipc/agent_browser_runtime.hpp"
 #include "ipc/agent_browser_store_state.hpp"
 #include "window_chrome.hpp"
@@ -61,6 +62,7 @@ using namespace agent_browser_windows;
 struct AgentBrowserHost::Impl
     : public std::enable_shared_from_this<AgentBrowserHost::Impl> {
     void* parent_window = nullptr;
+    AgentBrowserSurfaceWindow surface{parent_window};  // 原生视图挂在哪个窗口
     AnnotationPoller annotation_poller;
     std::int64_t desktop_pid = 0;
     std::string desktop_instance_id;
@@ -1955,7 +1957,7 @@ struct AgentBrowserHost::Impl
         if (!page) return;
         const int width = (std::max)(0, page->requested_bounds.width);
         const int height = (std::max)(0, page->requested_bounds.height);
-        const auto parent = static_cast<HWND>(parent_window);
+        const auto parent = static_cast<HWND>(surface.current());
         const bool parent_visible = parent && ::IsWindow(parent) &&
                                     ::IsWindowVisible(parent) &&
                                     !::IsIconic(parent);
@@ -1963,7 +1965,7 @@ struct AgentBrowserHost::Impl
                                     page->state.content_state ==
                                         kAgentBrowserContentStateLive &&
                                     page->requested_bounds.visible &&
-                                    parent_surface_visible &&
+                                    (parent_surface_visible || !surface.in_main()) &&
                                     parent_visible &&
                                     width > 0 && height > 0;
         bool show = false;
@@ -2598,11 +2600,9 @@ bool AgentBrowserHost::set_bounds(const std::string& page_id,
         assign_error(error, "Agent Browser page was not found");
         return false;
     }
-    if (bounds.layout_revision != 0 &&
-        page->requested_bounds.layout_revision != 0 &&
-        bounds.layout_revision < page->requested_bounds.layout_revision) {
-        return true;
-    }
+    const auto route = impl_->surface.route_layout(bounds.surface_window, bounds.visible);
+    if (!route.apply || agent_browser_layout_is_stale(bounds, page->requested_bounds)) return true;
+    if (route.move) move_surface(route.target);
     page->requested_bounds = bounds;
     impl_->apply_bounds(page);
 #endif
@@ -2759,8 +2759,8 @@ void AgentBrowserHost::set_parent_visible(bool visible) {
     refresh_layout();
 }
 
-void AgentBrowserHost::hide(const std::string& page_id) {
-    if (!impl_) return;
+void AgentBrowserHost::hide(const std::string& page_id, void* caller) {
+    if (!impl_ || !impl_->surface.accepts_hide(caller)) return;
 #ifdef _WIN32
     if (!page_id.empty()) {
         if (auto page = impl_->find_page(page_id)) {
@@ -2778,6 +2778,18 @@ void AgentBrowserHost::hide(const std::string& page_id) {
 #else
     (void)page_id;
 #endif
+}
+
+void AgentBrowserHost::move_surface(void* target) {
+    hide({}, impl_->surface.current());  // 旧窗口送来的布局全部作废
+#ifdef _WIN32
+    move_agent_browser_widget(impl_->browser_widget, static_cast<HWND>(target ? target : impl_->surface.main_window()));
+#endif
+    impl_->surface.moved(target);
+}
+
+void AgentBrowserHost::release_surface_window(void* window) {
+    if (impl_ && impl_->surface.release(window)) move_surface(nullptr);
 }
 
 std::string AgentBrowserHost::cookie_mode() const {

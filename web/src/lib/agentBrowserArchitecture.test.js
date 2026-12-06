@@ -739,6 +739,7 @@ run('native Agent Browser layouts reject stale revisions and unsafe windows', ()
   const macHost = readCppSource('desktop/agent_browser_host_mac.mm');
   const desktop = readCppSource('desktop/main.cpp');
   const webHost = readCppSource('desktop/web_host.cpp');
+  const surfaceWindow = readCppSource('desktop/agent_browser_surface_window.cpp');
   const panel = source('web/src/components/AgentBrowserPanel.jsx');
   const desktopCmake = source('cmake/acecode_desktop.cmake');
   const testCmake = source('tests/CMakeLists.txt');
@@ -750,7 +751,10 @@ run('native Agent Browser layouts reject stale revisions and unsafe windows', ()
   assert.match(desktop, /value\.find\("occlusion_rects"\)/);
   assert.match(desktop, /item\.value\("square_corners", 0\)/);
   assert.match(desktop, /"occlusion_rect_count"/);
-  assert.match(host, /bounds\.layout_revision < page->requested_bounds\.layout_revision/);
+  // 修订号只在同一个窗口送来的布局之间比较(面板窗口与主窗口各自分配修订号)。
+  assert.match(surfaceWindow, /incoming\.layout_revision < previous\.layout_revision/);
+  assert.match(surfaceWindow, /if \(incoming\.surface_window != previous\.surface_window\) return false;/);
+  assert.match(host, /agent_browser_layout_is_stale\(bounds, page->requested_bounds\)/);
   assert.match(host, /apply_agent_browser_widget_region/);
   assert.match(host, /::SetWindowRgn/);
   assert.match(host, /::CombineRgn\(visible_region, visible_region, hole, RGN_DIFF\)/);
@@ -770,7 +774,7 @@ run('native Agent Browser layouts reject stale revisions and unsafe windows', ()
   assert.match(macHost, /kCAFillRuleEvenOdd/);
   assert.match(macHost, /NSPointInRect\(local, \[value rectValue\]\)/);
   assert.match(macHost, /\[surface_layer setMask:nil\]/);
-  assert.match(macHost, /bounds\.layout_revision < page->requested_bounds\.layout_revision/);
+  assert.match(macHost, /agent_browser_layout_is_stale\(bounds, page->requested_bounds\)/);
   assert.match(macHost, /bounds\.occlusion_rects/);
   assert.match(desktopCmake, /-framework QuartzCore/);
   assert.match(testCmake, /-framework QuartzCore/);

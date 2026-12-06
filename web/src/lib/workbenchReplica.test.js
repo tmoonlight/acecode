@@ -168,6 +168,39 @@ assert.equal(compareClocks([3, 'host'], undefined), 1);
   assert.equal(previews(host).browserTabsBySession.s1.length, 1);
 }
 
+// 触发场景:浏览器页签跟着面板去了面板窗口,用户在那边开了一个新浏览器页、又关掉一个。
+// 面板窗口先改自己的副本(界面立刻有反应),原生页面随后开好 / 关掉,主窗口按原生页面
+// 列表对账写下新记录。
+// 期望:面板窗口自己的改动不发出去;主窗口对账后的记录同步过来盖掉面板窗口的副本,两边
+// 收敛到同一份;同一次写入里的「当前页签」照常同步。
+{
+  const { host, panel, settle } = pair();
+  host.store.set(OWNER, 'previews', {
+    browserTabsBySession: { s1: [{ key: 'browser:1' }, { key: 'browser:2' }] },
+    activeTabByView: { v: 'browser:1' },
+  });
+  host.replica.setOwner(OWNER);
+  panel.replica.receive(structuredClone(host.replica.snapshot()));
+  panel.replica.setOwner(OWNER);
+
+  panel.store.set(OWNER, 'previews', (state) => ({
+    ...state,
+    browserTabsBySession: { s1: [{ key: 'browser:1' }, { key: 'browser:3', title: '新标签页' }] },
+    activeTabByView: { v: 'browser:3' },
+  }));
+  settle();
+  assert.deepEqual(previews(host).browserTabsBySession.s1.map((tab) => tab.key), ['browser:1', 'browser:2']);
+  assert.equal(previews(host).activeTabByView.v, 'browser:3', '当前页签不是只由主窗口写的部分');
+
+  host.store.set(OWNER, 'previews', (state) => ({
+    ...state,
+    browserTabsBySession: { s1: [{ key: 'browser:1' }, { key: 'browser:3', title: 'Example' }] },
+  }));
+  settle();
+  assert.deepEqual(previews(panel).browserTabsBySession, previews(host).browserTabsBySession);
+  assert.equal(previews(panel).browserTabsBySession.s1[1].title, 'Example');
+}
+
 // ── 其它同步字段、别的会话、没接上时 ─────────────────────────────────────
 // 场景:主窗口请求在文件树里定位一个文件(fileLocate)、改了 Git 比较基线;另外写了别的
 // 会话的状态和一个不同步的字段。

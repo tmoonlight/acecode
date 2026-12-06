@@ -46,6 +46,8 @@
 #include <utility>
 #include <vector>
 
+#include "panel_window_bindings.hpp"
+#include "panel_window_bridge.hpp"
 #ifdef _WIN32
 #  include <windows.h>
 #  include <wrl.h>  // Microsoft::WRL::Callback,挂 WebView2 事件 handler
@@ -74,6 +76,7 @@
 #  import <WebKit/WebKit.h>
 #  include <objc/runtime.h>
 #  include "panel_window_mac.hpp"
+#  include "panel_window_policy.hpp"
 #  include "titlebar_buttons_mac.hpp"
 #  include "window_placement_mac.hpp"
 #endif
@@ -2020,7 +2023,11 @@ struct WebHost::Impl {
         configure_mac_window_chrome(*w);
         install_mac_edit_menu(*w);
         install_mac_microphone_permission(*w);
-        if (auto view = w->widget(); view.ok()) detail::install_mac_panel_windows(static_cast<WKWebView*>(view.value()));
+        if (auto view = w->widget();
+            view.ok() && detail::install_mac_panel_windows(static_cast<WKWebView*>(view.value()))) {
+            // 标记必须经库的 init 注入:库每次 bind 都 removeAllUserScripts,只补回它自己记的脚本。
+            w->init(kPanelWindowHostInitScript);
+        }
         detail::install_mac_invite_events();
         mac_focus_observer = install_mac_focus_existing_observer(*w);
         mac_window_focus = std::make_unique<detail::MacWindowFocusObservers>(*w);
@@ -2066,6 +2073,9 @@ struct WebHost::Impl {
 
     ~Impl() {
         reply_lifetime.revoke();
+#if defined(_WIN32) || defined(__APPLE__)
+        detail::install_panel_window_bridge({});  // 接线里捕获的 this 到此作废
+#endif
 #if !defined(_WIN32) && !defined(__APPLE__)
         linux_focus_receiver.reset();
 #endif
@@ -2159,6 +2169,8 @@ struct WebHost::Impl {
     id mac_exit_fullscreen_observer = nil;
     std::unique_ptr<detail::MacWindowBoundsMemory> mac_bounds;
 #endif
+    // 面板窗口页面也能调用的 binding(内嵌浏览器那一组),UI 线程上读写。
+    PanelBindingRegistry panel_bindings;
     // Async binding replies may arrive from workers; ~Impl revokes this first.
     LifetimeToken reply_lifetime;
 };
@@ -2323,6 +2335,12 @@ void WebHost::eval(const std::string& js) {
         w_ptr->eval(js_copy);
     });
 }
+void WebHost::eval_all_pages(const std::string& js) {
+    eval(js);
+#if defined(_WIN32) || defined(__APPLE__)
+    impl_->w->dispatch([js] { detail::eval_in_panel_windows(js); });
+#endif
+}
 void WebHost::dispatch(std::function<void()> task) {
     if (!task) return;
     impl_->w->dispatch(std::move(task));
@@ -2394,10 +2412,15 @@ bool WebHost::set_background_color(const std::string& color_text) {
     if (!impl_->w) return false;
     apply_window_background(*impl_->w, impl_->hwnd(), *color);
     return true;
+#elif defined(__APPLE__)
+    // 主窗口的标题栏透明、resize 重绘同步,不需要打底色;只给面板窗口的标题栏用。
+    auto color = parse_window_background_color(color_text);
+    if (!color) return false;
+    detail::set_mac_panel_window_background(*color);
+    return true;
 #else
-    // v1 只覆盖 Windows(WebView2 的 resize 黑边是本 bridge 存在的动因;
-    // WKWebView/WebKitGTK 的 resize 重绘同步得多)。非 Windows 返回 false,
-    // 前端 fire-and-forget 静默吞。
+    // WebKitGTK 的 resize 重绘同步得多,不需要打底色。返回 false,前端
+    // fire-and-forget 静默吞。
     (void)color_text;
     return false;
 #endif
@@ -2776,11 +2799,15 @@ void WebHost::request_quit() {
 #endif
 }
 void WebHost::bind(const std::string& name, SyncHandler fn) {
+    impl_->panel_bindings.add(name, [fn](const std::string& req, const PanelBindingRegistry::Reply& reply) {
+        reply(fn(req));
+    });
     impl_->w->bind(name, [fn](const std::string& req) -> std::string {
         return fn(req);
     });
 }
 void WebHost::bind_async(const std::string& name, AsyncHandler fn) {
+    impl_->panel_bindings.add(name, fn);
     Impl* impl = impl_.get();  // The binding is owned by impl->w, so impl outlives it.
     impl->w->bind(name, [impl, fn](const std::string& id, const std::string& req, void*) {
         fn(req, [view = impl->reply_lifetime.ref(*impl->w), id](const std::string& result) {
@@ -2788,6 +2815,35 @@ void WebHost::bind_async(const std::string& name, AsyncHandler fn) {
             view.with([&id, &result](webview::webview& w) { w.resolve(id, 0, result); });
         });
     }, nullptr);
+}
+void WebHost::enable_panel_window_bindings(PanelWindowEvents events) {
+#if defined(_WIN32) || defined(__APPLE__)
+    Impl* impl = impl_.get();  // ~Impl 先撤掉接线,下面捕获的 impl 不会悬空
+    detail::PanelWindowBridge bridge;
+#ifdef _WIN32
+    bridge.init_script = panel_agent_browser_init_script("windows");
+#else
+    bridge.init_script = panel_agent_browser_init_script("macos");
+#endif
+    bridge.release = std::move(events.released);
+    bridge.restored = std::move(events.restored);
+    bridge.call = [impl](void* window, const std::string& name, const std::string& args,
+                         detail::PanelBridgeReply reply) {
+        // 回复可能来自别的线程:投回 UI 线程再交给面板窗口;WebHost 析构后作废。
+        impl->panel_bindings.call(window, name, args,
+            [view = impl->reply_lifetime.ref(*impl->w), reply](const std::string& result) {
+                view.with([&reply, &result](webview::webview& w) {
+                    w.dispatch([reply, result] { reply(result); });
+                });
+            });
+    };
+    detail::install_panel_window_bridge(std::move(bridge));
+#else
+    (void)events;
+#endif
+}
+void* WebHost::binding_caller() const {
+    return impl_->panel_bindings.caller();
 }
 void WebHost::run() {
     impl_->w->run();

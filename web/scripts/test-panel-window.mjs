@@ -22,6 +22,9 @@ const messages = [
 ];
 const errors = [];
 const requests = new Map();
+// 假的桌面壳内嵌浏览器(最后一段才打开):两个页面都调它,它按「调用来自哪个窗口」管原生
+// 视图挂在哪,规则与 src/apps/desktop/agent_browser_surface_window.hpp 相同。
+const native = { owner: 'main', pages: new Map(), layouts: [] };
 let browser;
 try {
   await server.listen();
@@ -30,6 +33,45 @@ try {
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   context.setDefaultTimeout(15000);
   context.on('page', (opened) => opened.on('pageerror', (e) => errors.push(e.message)));
+  const nativeState = (page) => ({ ok: true, supported: true, ready: true, content_state: 'live', ...page });
+  const runNative = (from, name, args) => {
+    const pageId = typeof args[0] === 'string' ? args[0] : String(args[0]?.page_id || '');
+    if (name === 'aceDesktop_agentBrowserListPages') return { ok: true, pages: [...native.pages.values()].map(nativeState) };
+    if (name === 'aceDesktop_agentBrowserGetState') return nativeState(native.pages.get(pageId) || { page_id: pageId });
+    if (name === 'aceDesktop_agentBrowserSetLayout') {
+      const layout = args[0] || {};
+      native.layouts.push({ from, page: layout.page_id, visible: layout.visible === true });
+      if (from !== native.owner && layout.visible === true) native.owner = from;
+      return { ok: true, layout_revision: layout.layout_revision || 0, occlusion_rect_count: (layout.occlusion_rects || []).length };
+    }
+    if (name === 'aceDesktop_agentBrowserGetCookieMode') return { ok: true, mode: 'shared' };
+    if (name === 'aceDesktop_agentBrowserAnnotationCommand') return { ok: false, error: 'fixture' };
+    return { ok: true, page_id: pageId };
+  };
+  // 主窗口:桌面壳直接绑的函数;面板窗口:带回复的消息通道(lib/panelAgentBrowserBridge.js 的 macOS 那条)。
+  await context.exposeBinding('__aceFakeNative', (_source, from, name, args) => JSON.stringify(runNative(from, name, args)));
+  await context.exposeBinding('__aceFakePanelChannel', (_source, raw) => {
+    const call = JSON.parse(raw);
+    return JSON.stringify({ type: 'acecode:panel-agent-browser:reply:v1', id: call.id, result: runNative('panel', call.name, call.args) });
+  });
+  await context.addInitScript(() => {
+    let enabled = false;
+    try { enabled = localStorage.getItem('ace.test.nativeBrowser') === '1'; } catch { /* 空白文档 */ }
+    if (!enabled) return;
+    window.__ACECODE_OS__ = 'macos';
+    // 只为让 hasNativeAgentBrowser 认出内嵌浏览器,不打开桌面壳的整套界面。
+    window.__ACECODE_PANEL_AGENT_BROWSER__ = true;
+    if (new URLSearchParams(location.search).has('ace_panel') || sessionStorage.getItem('ace.panelWindow')) {
+      window.webkit = { messageHandlers: { acecodePanelAgentBrowser: { postMessage: (raw) => window.__aceFakePanelChannel(raw) } } };
+      return;
+    }
+    for (const name of ['GetState', 'CreatePage', 'ListPages', 'SelectPage', 'ClosePage', 'SetLayout', 'Navigate',
+      'SetShared', 'GetConsoleLogs', 'GoBack', 'GoForward', 'Reload', 'Focus', 'ToggleElementSelection',
+      'ToggleDevTools', 'Hide', 'GetCookieMode', 'SetCookieMode', 'ClearBrowsingData', 'AnnotationCommand',
+      'AnnotationScreenshot']) {
+      window[`aceDesktop_agentBrowser${name}`] = (...args) => window.__aceFakeNative('main', `aceDesktop_agentBrowser${name}`, args);
+    }
+  });
   await context.addInitScript(() => {
     class FixtureWebSocket extends EventTarget {
       static OPEN = 1; static CLOSED = 3;
@@ -247,6 +289,72 @@ try {
   await main.locator('.ace-side-panel:visible').waitFor();
   assert.deepEqual((await tabPaths(main)).sort(), ['new-tab', 'side-chat']);
   console.log('[pass] 侧边聊天页签留在主窗口,两边各关各的页签');
+
+  // ── 内嵌浏览器页签跟着面板走 ───────────────────────────────────────────
+  // 两个页面都拿得到桌面壳的内嵌浏览器时,浏览器页签去面板窗口,原生视图挂到最后一个报了
+  // 「显示」的窗口;Agent 新开的页落在面板窗口里;批注的上报转给主窗口的待发卡片;放回后
+  // 视图回到主窗口。
+  const owner = { session_id: session.id, workspace_hash: 'fixture' };
+  const openNativePage = async (pageId, title, extra = {}) => {
+    const page = { page_id: pageId, url: `https://example.test/${pageId}`, title, owner, agent_target: true, ...extra };
+    native.pages.set(pageId, page);
+    for (const target of context.pages()) {
+      await target.evaluate((detail) => window.dispatchEvent(new CustomEvent('acecode:agent-browser-state', { detail })),
+        nativeState(page)).catch(() => {});
+    }
+  };
+  const shownFrom = async (from, pageId) => {
+    for (let i = 0; i < 100; i += 1) {
+      if (native.layouts.some((layout) => layout.from === from && layout.page === pageId && layout.visible)) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`${pageId} 没有在 ${from} 显示:${JSON.stringify(native.layouts.slice(-6))}`);
+  };
+  const browserTab = (page, pageId) => page.locator(`.ace-preview-details-tab[data-desktop-preview-tab-key="browser:${pageId}"]`);
+  await main.evaluate(() => localStorage.setItem('ace.test.nativeBrowser', '1'));
+  await main.reload({ waitUntil: 'commit' });
+  await openSession(session);
+  await openNativePage('page-1', 'One');
+  await browserTab(main, 'page-1').waitFor();
+  await shownFrom('main', 'page-1');
+  assert.equal(native.owner, 'main');
+
+  panel = await popOut();
+  await browserTab(panel, 'page-1').click();
+  await shownFrom('panel', 'page-1');
+  assert.equal(native.owner, 'panel', '视图挂到面板窗口');
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-tab[data-desktop-preview-tab-type="browser"]'));
+  await main.waitForTimeout(300);
+  assert.equal(native.owner, 'panel', '主窗口收起浏览器页签时发来的「不显示」不会把视图要回去');
+  assert.ok(native.layouts.some((layout) => layout.from === 'main' && !layout.visible), '主窗口确实发过「不显示」');
+  console.log('[pass] 浏览器页签和原生视图去了面板窗口');
+
+  await openNativePage('page-2', 'Two');
+  await browserTab(panel, 'page-2').waitFor();
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
+    ?.getAttribute('data-desktop-preview-tab-key') === 'browser:page-2');
+  await shownFrom('panel', 'page-2');
+  assert.equal(await browserTab(main, 'page-2').count(), 0);
+  console.log('[pass] Agent 新开的页落在面板窗口');
+
+  const record = { id: 'r1', number: 1, status: 'pending', valid: true, document_id: 'page-2:document:1',
+    description: '这里改一下', targets: [{ id: 't1', tag: 'DIV', locator: 'div#card', text: '卡片' }] };
+  await openNativePage('page-2', 'Two', { annotations: { revision: 1, document_id: 'page-2:document:1', active: false, records: [record] } });
+  await main.locator('[data-page-annotation-pending="true"]').waitFor();
+  console.log('[pass] 面板窗口里的批注出现在主窗口的待发卡片里');
+
+  await Promise.all([
+    panel.waitForEvent('close'),
+    panel.locator('[data-panel-window-action="dock"]:visible').first().click(),
+  ]);
+  // 桌面壳在面板窗口销毁前把视图收回主窗口(隐藏着),主窗口的页签再报位置让它显示。
+  if (native.owner === 'panel') native.owner = 'main';
+  await browserTab(main, 'page-2').waitFor();
+  native.layouts.length = 0;
+  await browserTab(main, 'page-1').click();
+  await shownFrom('main', 'page-1');
+  assert.equal(native.owner, 'main');
+  console.log('[pass] 放回主窗口后浏览器页签和视图回到主窗口');
 
   // ── 面板窗口作为第二个页面,不该重复做只该做一次的事 ───────────────────
   const panelRequests = [...(requests.get('panel') || [])].sort();

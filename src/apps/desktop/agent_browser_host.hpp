@@ -49,6 +49,10 @@ struct AgentBrowserBounds {
     bool interaction_blocked = false;
     std::uint64_t layout_revision = 0;
     std::vector<AgentBrowserOcclusionRect> occlusion_rects;
+    // 送来这份布局的页面所在的窗口:空 = 主窗口,否则是详情面板拉出的面板窗口
+    // (HWND / NSWindow*)。坐标相对那个窗口里的网页。规则见
+    // agent_browser_surface_window.hpp。
+    void* surface_window = nullptr;
 };
 
 struct AgentBrowserState {
@@ -159,9 +163,14 @@ public:
                              std::string* error = nullptr) const;
     bool open_developer_tools(const std::string& page_id,
                               std::string* error = nullptr);
+    // 主窗口隐藏到托盘 / 最小化。原生视图挂在面板窗口里时不受影响。
     void set_parent_visible(bool visible);
     void refresh_layout();
-    void hide(const std::string& page_id = {});
+    // caller:发起隐藏的页面所在的窗口(空 = 主窗口);原生视图不挂在它上面时忽略。
+    void hide(const std::string& page_id = {}, void* caller = nullptr);
+    // 面板窗口(或它的渲染进程)要没了:原生视图挂在它上面时搬回主窗口并隐藏。
+    // 面板窗口销毁之前调用。
+    void release_surface_window(void* window);
 
     // 「保留 Cookie」档位:"until_quit" / "shared" / "per_session"(没选过 = shared)。
     std::string cookie_mode() const;
@@ -176,6 +185,10 @@ public:
     void set_storage_event_handler(StorageEventHandler handler);
 
 private:
+    // 原生视图搬到 target 窗口(空 = 主窗口):先在原窗口藏起全部页面,由随后的布局
+    // 重新摆放。
+    void move_surface(void* target);
+
     struct Impl;
     std::shared_ptr<Impl> impl_;
 };

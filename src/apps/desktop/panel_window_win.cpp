@@ -4,6 +4,8 @@
 #include "external_url.hpp"
 #include "host_window_icons_win.hpp"
 #include "microphone_permission.hpp"
+#include "panel_window_bindings.hpp"
+#include "panel_window_bridge.hpp"
 #include "panel_window_policy.hpp"
 #include "panel_window_state.hpp"
 #include "renderer_recovery.hpp"
@@ -58,6 +60,7 @@ struct PanelWindow {
     BOOL context_menus = TRUE;
     BOOL accelerator_keys = TRUE;
     bool closing = false;
+    bool minimized = false;
     RendererRecoveryTracker reloads;
 };
 
@@ -70,6 +73,7 @@ struct PanelWindows {
     bool quiet = false;  // 主窗口正在销毁:不再通知主页面
     bool remembered_loaded = false;
     std::optional<SavedDesktopWindowBounds> remembered;
+    PanelWindowBridge bridge;  // 面板页面调用内嵌浏览器 binding 的接线
 };
 
 PanelWindows& panel_windows() {
@@ -107,6 +111,35 @@ std::string take_string(LPWSTR raw) {
     return text;
 }
 
+// 内嵌浏览器的原生视图挂在这个面板窗口上时搬回主窗口(agent_browser_surface_window.hpp)。
+// 必须早于销毁窗口:子窗口会连同全部页面一起被销毁。
+void release_panel_surfaces(HWND hwnd) {
+    const auto release = panel_windows().bridge.release;
+    if (release) release(hwnd);
+}
+
+void destroy_panel(HWND hwnd) {
+    release_panel_surfaces(hwnd);
+    ::DestroyWindow(hwnd);
+}
+
+// 面板页面调用内嵌浏览器那一组 binding(panel_window_bindings.hpp)。
+void forward_bridge_call(const PanelWindow& panel, const PanelBridgeCall& call) {
+    const std::uint64_t serial = panel.serial;
+    PanelBridgeReply reply = [serial, id = call.id](const std::string& result) {
+        PanelWindow* target = find_panel(serial);
+        if (!target || !target->webview) return;
+        target->webview->PostWebMessageAsString(
+            utf8_to_wide(panel_bridge_reply(id, result)).c_str());
+    };
+    const auto handler = panel_windows().bridge.call;
+    if (!handler) {
+        reply(R"({"ok":false,"error":"panel window bridge is unavailable"})");
+        return;
+    }
+    handler(panel.hwnd, call.name, call.args_json, std::move(reply));
+}
+
 void notify_main_page_panel_closed(const std::string& id) {
     const std::wstring script = utf8_to_wide(panel_window_closed_script(id));
     if (script.empty()) return;
@@ -137,7 +170,7 @@ void focus_panel_window(HWND hwnd) {
 // 标题栏关闭按钮 / Alt+F4:先让页面知道,脚本回调后或超时后无条件销毁。
 void request_user_close(HWND hwnd, PanelWindow* panel) {
     if (!panel || !panel->webview || panel->closing) {
-        ::DestroyWindow(hwnd);
+        destroy_panel(hwnd);
         return;
     }
     panel->closing = true;
@@ -150,11 +183,12 @@ void request_user_close(HWND hwnd, PanelWindow* panel) {
                 post_to_panel(serial, kPanelDestroyMessage);
                 return S_OK;
             }).Get());
-    if (FAILED(hr)) ::DestroyWindow(hwnd);
+    if (FAILED(hr)) destroy_panel(hwnd);
 }
 
 void on_panel_destroyed(HWND hwnd) {
     ::KillTimer(hwnd, kPanelCloseTimer);
+    release_panel_surfaces(hwnd);  // 兜底:销毁路径都已先搬过,这里通常什么都不做
     auto& state = panel_windows();
     const auto serial =
         static_cast<std::uint64_t>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -193,6 +227,12 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     }
     case WM_SIZE:
         if (panel && wparam != SIZE_MINIMIZED) resize_panel_webview(*panel);
+        if (panel && panel->minimized != (wparam == SIZE_MINIMIZED)) {
+            panel->minimized = wparam == SIZE_MINIMIZED;
+            // 最小化期间送来的布局把浏览器藏了,恢复后按最后一份布局重新摆放。
+            const auto restored = panel_windows().bridge.restored;
+            if (!panel->minimized && restored) restored(hwnd);
+        }
         return 0;
     case WM_MOVE:
     case WM_MOVING:
@@ -231,7 +271,7 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_TIMER:
         if (wparam == kPanelCloseTimer) {
             ::KillTimer(hwnd, kPanelCloseTimer);
-            ::DestroyWindow(hwnd);
+            destroy_panel(hwnd);
             return 0;
         }
         break;
@@ -241,7 +281,7 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         return 0;
     default:
         if (msg == kPanelDestroyMessage) {
-            ::DestroyWindow(hwnd);
+            destroy_panel(hwnd);
             return 0;
         }
         if (msg == kPanelFocusMessage) {
@@ -250,6 +290,7 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
         if (msg == kPanelReloadMessage) {
             if (panel && panel->webview) {
+                release_panel_surfaces(hwnd);  // 新页面就绪后会重新要回
                 const HRESULT hr = panel->webview->Reload();
                 if (FAILED(hr)) log_webview_setting_failure("panel window Reload", hr);
             }
@@ -431,7 +472,8 @@ void install_panel_handlers(PanelWindow& panel) {
     ICoreWebView2* core = panel.webview.Get();
     EventRegistrationToken token{};
 
-    // 页面 → 原生:关闭 / 提到前台。只认面板自己的源发来的字符串。
+    // 页面 → 原生:关闭 / 提到前台,以及内嵌浏览器那一组 binding 的调用。只认面板
+    // 自己的源发来的字符串;WebMessageReceived 只收顶层文档的消息。
     core->add_WebMessageReceived(
         Callback<ICoreWebView2WebMessageReceivedEventHandler>(
             [serial](ICoreWebView2*,
@@ -446,6 +488,10 @@ void install_panel_handlers(PanelWindow& panel) {
                 const HRESULT message_hr = args->TryGetWebMessageAsString(&raw_message);
                 const std::string message = take_string(raw_message);
                 if (FAILED(message_hr)) return S_OK;
+                if (const auto call = parse_panel_bridge_call(message)) {
+                    forward_bridge_call(*panel, *call);
+                    return S_OK;
+                }
                 switch (parse_panel_window_message(message)) {
                 case PanelWindowCommand::Close:
                     ::PostMessageW(panel->hwnd, kPanelDestroyMessage, 0, 0);
@@ -602,11 +648,16 @@ void navigate_panel(PanelWindow& panel) {
     }
 }
 
-// 注入脚本登记完成后再导航,保证第一个文档就带着 __ACECODE_PANEL_WINDOW_NATIVE__。
+// 注入脚本登记完成后再导航,保证第一个文档就带着 __ACECODE_PANEL_WINDOW_NATIVE__
+// (以及内嵌浏览器可用时 panel_agent_browser_init_script 的标记)。
 void start_panel_navigation(PanelWindow& panel) {
     const std::uint64_t serial = panel.serial;
+    std::string init_script = kPanelWindowInitScript;
+    if (const auto& extra = panel_windows().bridge.init_script; !extra.empty()) {
+        init_script += "\n" + extra;
+    }
     const HRESULT hr = panel.webview->AddScriptToExecuteOnDocumentCreated(
-        utf8_to_wide(kPanelWindowInitScript).c_str(),
+        utf8_to_wide(init_script).c_str(),
         Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
             [serial](HRESULT error, LPCWSTR) -> HRESULT {
                 PanelWindow* panel = find_panel(serial);
@@ -707,7 +758,7 @@ bool open_panel_window(ICoreWebView2& opener,
             }).Get());
     if (FAILED(hr)) {
         log_webview_setting_failure("panel window CreateCoreWebView2Controller", hr);
-        ::DestroyWindow(hwnd);
+        destroy_panel(hwnd);
     }
     return true;
 }
@@ -808,13 +859,24 @@ void close_all_panel_windows() {
     windows.reserve(state.windows.size());
     for (const auto& entry : state.windows) windows.push_back(entry.second->hwnd);
     for (const HWND hwnd : windows) {
-        if (hwnd && ::IsWindow(hwnd)) ::DestroyWindow(hwnd);
+        if (hwnd && ::IsWindow(hwnd)) destroy_panel(hwnd);
     }
     // 兜底:窗口已不在但条目还留着的,也要在 COM 套间退出前把控件关掉。
     for (const auto& entry : state.windows) {
         if (entry.second->controller) entry.second->controller->Close();
     }
     state.windows.clear();
+}
+
+void install_panel_window_bridge(PanelWindowBridge bridge) {
+    panel_windows().bridge = std::move(bridge);
+}
+
+void eval_in_panel_windows(const std::string& js) {
+    const std::wstring script = utf8_to_wide(js);
+    for (const auto& entry : panel_windows().windows) {
+        if (entry.second->webview) entry.second->webview->ExecuteScript(script.c_str(), nullptr);
+    }
 }
 
 } // namespace acecode::desktop::detail
