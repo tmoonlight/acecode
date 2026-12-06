@@ -1,3 +1,5 @@
+import { systemLocaleToSupported, USAGE_TOKEN_UNITS } from '../i18n/locale.js';
+
 function numberValue(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
@@ -34,12 +36,11 @@ function compactTokenValue(value, divisor, suffix) {
   return `${scaled}${suffix}`;
 }
 
-// Token units are technical labels and deliberately stay stable across UI
-// locales so the same usage value always communicates the same magnitude.
-export function formatUsageTokens(value) {
+export function formatUsageTokens(value, locale = 'en-US') {
   const n = numberValue(value);
-  if (n >= 1_000_000) return compactTokenValue(n, 1_000_000, 'M');
-  if (n >= 1_000) return compactTokenValue(n, 1_000, 'K');
+  for (const [divisor, suffix] of USAGE_TOKEN_UNITS[systemLocaleToSupported(locale)]) {
+    if (n >= divisor) return compactTokenValue(n, divisor, suffix);
+  }
   return String(n);
 }
 

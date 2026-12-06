@@ -17,7 +17,7 @@ SectionUsage in SettingsPage.jsx owns a 30-day request and inline bars. The exis
 - Use date-only UTC arithmetic on backend date strings, avoiding a second timezone conversion or DST-induced missing dates. Pad Monday-start weeks with null cells outside the window.
 - Daily/cumulative modes use seven rows. Weekly mode uses one merged vertical cell per week within the same chart area. Cumulative labels explicitly say the displayed window is the source of the running total.
 - Quantize positive values into theme-accent intensity levels; zero uses a neutral surface. No hard-coded palette or third-party chart dependency.
-- Use a body-portal tooltip with measured viewport placement, existing anchoredMenuPosition helper, native-overlay attribute, exact localized numbers, and hover/focus/tap dismissal. Roving keyboard focus avoids hundreds of Tab stops; arrow keys move through dates or weeks.
+- Use a body-portal tooltip with measured viewport placement, existing anchoredMenuPosition helper, native-overlay attribute, localized compact token counts, and hover/focus/tap dismissal. Roving keyboard focus avoids hundreds of Tab stops; arrow keys move through dates or weeks.
 - Put calendar and usage-summary styles alongside the new component to avoid modifying the already-dirty global theme file.
 - Match the corrected reference at a maximum content width of 732px. Render the three existing summary values above their labels in one 62px-high bordered strip, with two vertical dividers and no responsive stacking. Preserve auxiliary information in accessible labels and native tooltips.
 - 使用情况整页通过统一容器共用 Token 活动图的 732px 最大宽度与左右自动外边距，在设置内容区水平居中；标题与刷新按钮、三项摘要、活动图、六项 Token 统计、模型明细、工作区明细及提示状态都保持相同的左右边界。窄窗口下填满可用宽度，保留 Token 统计原有两列/六列断点。
@@ -27,5 +27,5 @@ SectionUsage in SettingsPage.jsx owns a 30-day request and inline bars. The exis
 
 - One additional ledger query per refresh adds work; keep requests bounded and reuse both results while toggling views.
 - Fixed-offset calendar grouping inherits the API's existing behavior across historical DST changes; preserve the authoritative date buckets.
-- Very narrow layouts produce small cells; preserve the full year without horizontal scrolling as explicitly requested, and retain keyboard navigation and exact token tooltips.
+- Very narrow layouts produce small cells; preserve the full year without horizontal scrolling as explicitly requested, and retain keyboard navigation and token tooltips.
 - Tooltips inside settings may otherwise clip; portal them to document.body, dismiss pointer details on viewport/scroll changes, and reposition keyboard details when focus navigation scrolls the calendar. Consume Escape before the settings window's close listener.

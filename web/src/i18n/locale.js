@@ -9,6 +9,11 @@ export const GUI_LOCALE_PREFERENCES = Object.freeze([
 
 export const GUI_LOCALES = Object.freeze(['zh-CN', 'en-US']);
 
+export const USAGE_TOKEN_UNITS = {
+  'zh-CN': [[100_000_000, '亿'], [10_000, '万']],
+  'en-US': [[1_000_000, 'M'], [1_000, 'K']],
+};
+
 export function normalizeLocalePreference(value, fallback = 'zh-CN') {
   const candidate = typeof value === 'string' ? value.trim() : '';
   return GUI_LOCALE_PREFERENCES.includes(candidate) ? candidate : fallback;

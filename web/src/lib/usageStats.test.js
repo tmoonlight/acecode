@@ -86,11 +86,22 @@ run('normalizeUsageStats accepts flat snake_case usage buckets', () => {
   assert.equal(stats.workspaces[0].totals.totalTokens, 2500);
 });
 
-run('formatUsageTokens keeps compact token units identical across locales', () => {
-  for (const locale of ['en-US', 'zh-CN']) {
-    assert.equal(formatUsageTokens(608, locale), '608');
-    assert.equal(formatUsageTokens(79_800, locale), '79.8K');
-    assert.equal(formatUsageTokens(2_847_563, locale), '2.85M');
+run('formatUsageTokens uses the active language to choose units before rounding', () => {
+  for (const [tokens, chinese, english] of [
+    [0, '0', '0'],
+    [1_000, '1000', '1K'],
+    [9_999, '9999', '10K'],
+    [10_000, '1万', '10K'],
+    [79_800, '7.98万', '79.8K'],
+    [1_000_000, '100万', '1M'],
+    [57_901_234, '5790.12万', '57.9M'],
+    [99_999_999, '10000万', '100M'],
+    [100_000_000, '1亿', '100M'],
+    [150_000_000, '1.5亿', '150M'],
+    [1_000_000_000, '10亿', '1000M'],
+  ]) {
+    assert.equal(formatUsageTokens(tokens, 'zh-CN'), chinese);
+    assert.equal(formatUsageTokens(tokens, 'en-US'), english);
   }
 });
 

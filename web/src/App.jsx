@@ -1787,6 +1787,7 @@ export function App() {
 
   // 插件页「添加 > 用对话创建」:新任务输入框预填一句,模型会按 plugin-creator 技能走。
   const startPluginCreation = useStableCallback(() => {
+    setShowSettings(false);
     const current = activeRefRef.current || {};
     const base = homeRefFromWorkspace(current, current, health);
     void refreshWorkspaceGitInfo(createApi(base), base).catch(() => {});
@@ -2566,10 +2567,7 @@ export function App() {
               setShowSettings(false);
               void checkForUpdates();
             }}
-            onOpenPluginsPage={() => {
-              setShowSettings(false);
-              openPluginsPage();
-            }}
+            onCreatePluginWithChat={startPluginCreation}
             initialNavKey={settingsNavKey}
             navigationRequest={settingsNavRequest}
             initialSearch={settingsSearchSeed}
