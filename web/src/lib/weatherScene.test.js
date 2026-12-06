@@ -50,3 +50,39 @@ await run('the composer weather loads on demand and fails silently', () => {
   assert.ok(/catch \{\s*\/\/ Keep whatever was showing\./.test(hook));
   assert.ok(!hook.includes('toast'));
 });
+
+// 场景:系统或浏览器打开了「减少动态效果」(远程桌面会话也会这样报告)。
+// 期望:天气照常播放,不读 prefers-reduced-motion、不退成静止画面;要关只能用 设置 > 外观 > 动态效果。
+// 回归:之前雨和雪在这种环境里只画静止的一帧,远程桌面上的用户看不到天气在动。
+await run('the composer weather keeps animating under reduced motion', () => {
+  const engine = read('./composerWeather/engine.js');
+  const css = read('../styles/composer-weather.css');
+  for (const source of [engine, css]) assert.ok(!source.includes('reduced-motion'));
+  for (const scene of ['rainScene', 'snowScene', 'sunScene', 'cloudScene']) {
+    assert.ok(!read(`./composerWeather/${scene}.js`).includes('env.still'), scene);
+  }
+});
+
+// 场景:鼠标移到首页输入框上,右上角出现「隐藏天气」,用户点它。
+// 期望:按钮只发出隐藏请求并提示去 外观 > 动态效果 重新打开;真正关掉的是 App 里同一个
+// 「动态效果」开关(随外观偏好存进 daemon,换个窗口也保持关闭),而不是只在本页藏起来。
+await run('the hide weather button turns motion effects off app-wide', () => {
+  const component = read('../components/ComposerWeatherEffect.jsx');
+  assert.ok(component.includes('requestHideComposerWeather()'));
+  assert.ok(component.includes('设置 > 外观 > 动态效果'));
+  const app = read('../App.jsx');
+  assert.ok(app.includes('useHideComposerWeather(() => changeAppearance({ themeEffects: false }))'));
+  const css = read('../styles/composer-weather.css');
+  assert.ok(css.includes('.ace-inputbar-hero-card:hover > .ace-weather-hide'));
+});
+
+// 场景:晴天时用户开始在输入框里打字。
+// 期望:斜穿输入框的那串镜头光斑跟着淡出,免得压在文字上;清空输入后再淡回来。
+// 太阳、泛光和光晕不受影响。
+await run('the sunny lens flare fades out while there is text', () => {
+  const sun = read('./composerWeather/sunScene.js');
+  assert.ok(sun.includes('flareLevel += ((env.typing ? 0 : 1) - flareLevel)'));
+  assert.ok(/function drawFlare\(ctx\) \{\s*if \(flareLevel < \.01\) return;/.test(sun));
+  const engine = read('./composerWeather/engine.js');
+  assert.ok(engine.includes('env.typing = length > 0;'));
+});

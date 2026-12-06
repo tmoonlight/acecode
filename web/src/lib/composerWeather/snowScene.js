@@ -126,10 +126,8 @@ export function snowScene(env) {
     },
     drawSky(ctx) {
       ctx.fillStyle = `rgb(${color})`;
-      if (!env.still) {
-        for (const p of flakes) dot(ctx, p, clamp(p.y / 22, 0, .75));
-        for (const p of puffs) dot(ctx, p, Math.max(0, 1 - p.age / p.life) * .8);
-      }
+      for (const p of flakes) dot(ctx, p, clamp(p.y / 22, 0, .75));
+      for (const p of puffs) dot(ctx, p, Math.max(0, 1 - p.age / p.life) * .8);
       ctx.globalAlpha = 1;
       ctx.fillStyle = gradient;
       ctx.beginPath();

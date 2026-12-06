@@ -2,6 +2,8 @@
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '浏览历史': 'Browsing history',
+  '隐藏天气': 'Hide weather',
+  '已隐藏天气效果，可在 设置 > 外观 > 动态效果 中重新打开': 'Weather hidden. Turn it back on in Settings > Appearance > Motion effects.',
   '选区': 'Region',
   '已将选区添加到聊天': 'Region added to chat',
   '移除选区引用': 'Remove region reference',

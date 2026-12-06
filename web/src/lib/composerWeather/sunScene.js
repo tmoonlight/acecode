@@ -69,6 +69,8 @@ export function sunScene(env) {
   const random = Math.random;
   let width = 0, height = 0, inset = 16, pal, dot, disc, ghosts = [];
   let sun = { x: 0, y: 0 }, motes = [], flare = [], glint = null, nextGlint = env.clock + 1.2;
+  // The diagonal flare crosses the text; it fades out while there is text and back when cleared.
+  let flareLevel = env.typing ? 0 : 1;
   let aim = null, target = null;
 
   function theme() {
@@ -169,10 +171,11 @@ export function sunScene(env) {
     }
   }
   function drawFlare(ctx) {
+    if (flareLevel < .01) return;
     for (const g of flare) {
       const art = g.art < 0 ? disc : ghosts[g.art % ghosts.length];
       if (!art) continue;
-      ctx.globalAlpha = pal.ghost * (.65 + .35 * Math.sin(env.clock * .9 + g.phase));
+      ctx.globalAlpha = flareLevel * pal.ghost * (.65 + .35 * Math.sin(env.clock * .9 + g.phase));
       const h = g.size * art.height / art.width;
       ctx.drawImage(art, g.x - g.size / 2, g.y - h / 2, g.size, h);
     }
@@ -195,6 +198,7 @@ export function sunScene(env) {
       placeFlare();
     },
     update(dt) {
+      flareLevel += ((env.typing ? 0 : 1) - flareLevel) * Math.min(1, dt * 6);
       for (const m of motes) {
         m.x += (m.vx + Math.sin(env.clock * .6 + m.phase) * 3) * dt;
         m.y += m.vy * dt;

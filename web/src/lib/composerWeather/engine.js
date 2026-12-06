@@ -1,6 +1,8 @@
 // Drives the weather around the home composer: owns the four canvases, the
 // clock, pointer routing and scene switching. Loaded on demand by
 // ComposerWeatherEffect; everything it starts is undone by dispose().
+// It always animates, also when the system asks for reduced motion (remote
+// desktop sessions report that too); the motion-effects switch is the off button.
 import { BACK_SIDE, BACK_TOP, BAND, DRIP, SKY_PAD, clamp, context } from './common.js';
 import { cloudScene } from './cloudScene.js';
 import { rainScene } from './rainScene.js';
@@ -44,11 +46,10 @@ function reset(ctx) {
 }
 
 export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene: initial, dark = false }) {
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const area = clipArea(card);
   const pointerArea = area || document.documentElement;
   const layers = [back, sky, glass, drip];
-  const env = { width: 0, height: 0, inset: 16, dark, clock: 0, still: motion.matches, strength: 1,
+  const env = { width: 0, height: 0, inset: 16, dark, clock: 0, strength: 1, typing: false,
     pad: { left: 0, right: 0, top: 0, bottom: 0 }, back: null, sky: null, glass: null, drip: null };
   let name = SCENES[initial] ? initial : 'sunny';
   let scene = null;
@@ -86,10 +87,8 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
   function sync() {
     cancelAnimationFrame(frame);
     last = null;
-    env.still = motion.matches;
     if (disposed || !scene || !env.width || document.hidden || !visible) return;
-    if (env.still) draw();
-    else frame = requestAnimationFrame(tick);
+    frame = requestAnimationFrame(tick);
   }
   // How far the back layer may reach past the card on each side without
   // leaving the clipping area. It never reaches below the card, where the
@@ -143,7 +142,7 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
     sync();
   }
   function onScroll() {
-    if (env.width && placeBack() && env.still && scene) draw();
+    if (env.width) placeBack();
   }
   function local(event) {
     const rect = card.getBoundingClientRect();
@@ -158,12 +157,12 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
     else delete pointerArea.dataset.weatherPointer;
   }
   function onMove(event) {
-    if (!scene || env.still) return;
+    if (!scene) return;
     showHint(event.target.closest?.(CONTROLS) ? '' : scene.pointer?.(...local(event)) || '');
   }
   function onDown(event) {
     if (!scene || event.button !== 0 || event.target.closest?.(CONTROLS)) return;
-    if (scene.press?.(...local(event)) && env.still) draw();
+    scene.press?.(...local(event));
   }
   function onLeave() {
     scene?.pointer?.(NaN, NaN, false);
@@ -178,7 +177,6 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
     sync();
   });
   intersection.observe(card);
-  motion.addEventListener('change', sync);
   document.addEventListener('visibilitychange', sync);
   area?.addEventListener('scroll', onScroll, { passive: true });
   pointerArea.addEventListener('pointermove', onMove);
@@ -199,20 +197,21 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
         sync();
         if (env.width) draw();
         for (const layer of layers) layer.classList.remove('is-fading');
-      }, env.still ? 0 : 260);
+      }, 260);
     },
     setDark(next) {
       if (disposed || next === env.dark) return;
       env.dark = next;
       scene?.theme();
-      if (env.still && scene && env.width) draw();
     },
-    // Typing fades the glass layer; each keystroke and clearing the text also
-    // nudge the scene (ripples, a bead knocked loose, a glint, a gust).
+    // Typing fades the glass layer (and the sunny flare, see sunScene); each
+    // keystroke and clearing the text also nudge the scene (ripples, a bead
+    // knocked loose, a glint, a gust).
     setText(length, cleared, quiet = false) {
       env.strength = 1 - .94 * Math.min(1, length / 24);
+      env.typing = length > 0;
       glassBox.style.opacity = String(env.strength);
-      if (!quiet && !env.still && !disposed) scene?.disturb?.(cleared);
+      if (!quiet && !disposed) scene?.disturb?.(cleared);
     },
     dispose() {
       disposed = true;
@@ -220,7 +219,6 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
       clearTimeout(swap);
       resizeObserver.disconnect();
       intersection.disconnect();
-      motion.removeEventListener('change', sync);
       document.removeEventListener('visibilitychange', sync);
       area?.removeEventListener('scroll', onScroll);
       pointerArea.removeEventListener('pointermove', onMove);

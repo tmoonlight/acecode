@@ -421,17 +421,15 @@ export function rainScene(env, { streaks: density, glass: glassRate, wind, storm
     },
     drawSky(ctx) {
       const flash = boltLevel();
-      if (!env.still) {
-        ctx.lineCap = 'round';
-        ctx.lineWidth = storm ? 1 : .9;
-        ctx.strokeStyle = `rgb(${pal.rain})`;
-        for (const s of streaks) {
-          ctx.globalAlpha = s.alpha * clamp(s.y / 34, 0, 1);
-          ctx.beginPath();
-          ctx.moveTo(s.x - s.length * wind, s.y - s.length);
-          ctx.lineTo(s.x, s.y);
-          ctx.stroke();
-        }
+      ctx.lineCap = 'round';
+      ctx.lineWidth = storm ? 1 : .9;
+      ctx.strokeStyle = `rgb(${pal.rain})`;
+      for (const s of streaks) {
+        ctx.globalAlpha = s.alpha * clamp(s.y / 34, 0, 1);
+        ctx.beginPath();
+        ctx.moveTo(s.x - s.length * wind, s.y - s.length);
+        ctx.lineTo(s.x, s.y);
+        ctx.stroke();
       }
       if (bolt) drawBolt(ctx, flash);
       ctx.fillStyle = `rgb(${pal.rain})`;
@@ -548,10 +546,6 @@ export function rainScene(env, { streaks: density, glass: glassRate, wind, storm
       if (!inside || env.strength <= .3) return false;
       const hit = hitDrop(x, y);
       if (!hit) return false;
-      if (env.still) {
-        drops = drops.filter(d => d !== hit);
-        return true;
-      }
       Object.assign(hit, { falling: true, slide: false, wobble: 0, vy: 60, travel: 0 });
       return true;
     },
