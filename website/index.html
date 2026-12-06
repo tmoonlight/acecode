@@ -1,0 +1,258 @@
+<!doctype html>
+<!--
+  ACECode 官网首页。纯静态页面，不需要构建步骤。
+  只加载同源的 CSS / JS / 字体，不写内联脚本和内联样式，可以在
+  default-src 'self'; connect-src 'self' https://acecode.cc 这类 CSP 下运行。
+  data-manifest 指向版本清单，读取失败时保留页面里写好的版本信息。
+-->
+<html lang="zh-CN" data-manifest="https://acecode.cc/aceupdate.json">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>极致轻量、功能全面的通用Agent</title>
+  <meta name="description" content="ACECode 是一个用原生 C++ 写成的通用 Agent。下载约 25 MB，读写代码、操作浏览器、调度多个代理、接入聊天软件，装好就能用。">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="极致轻量、功能全面的通用Agent">
+  <meta property="og:description" content="ACECode：下载约 25 MB 的原生 Agent，桌面、终端、网页和命令行共用一个内核。">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/ace-pixel-cjk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/ace-pixel-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/boot.js"></script>
+  <script src="assets/matrix.js" defer></script>
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <canvas class="matrix-canvas" aria-hidden="true"></canvas>
+
+  <header class="site-header" id="top">
+    <div class="shell header-inner">
+      <a class="brand" href="./" aria-label="ACECode 首页">
+        <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true"><rect x="16" y="16" width="480" height="480" rx="104" fill="#000" stroke="rgba(238,242,246,.22)" stroke-width="12"/><g transform="translate(-10 3)"><path fill="#fff" fill-rule="evenodd" d="M72 380L162 146C167 132 177 126 190 126H222C235 126 245 132 250 146L334 380H268L249 324H158L139 380H72ZM178 270H229L203 202L178 270Z"/><path fill="#3B82F6" d="M350 180L460 256L350 332V286L394 256L350 226V180Z"/></g></svg>
+        <span>ACECode</span>
+      </a>
+      <nav class="site-nav" aria-label="网站导航">
+        <a href="#capabilities">能力</a>
+        <a href="#surfaces">使用方式</a>
+        <a href="#security">安全</a>
+        <a href="https://acecode.cc/key-usage/pricing/">模型价格</a>
+        <a href="https://acecode.cc/acecode/">帮助文档</a>
+        <a class="nav-github" href="https://github.com/tmoonlight/acecode" aria-label="GitHub 开源仓库"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+      </nav>
+      <a class="button button-primary button-small" href="#download">下载</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" data-stage-section="0" aria-labelledby="hero-title">
+      <div class="shell hero-grid">
+        <div class="hero-matrix" data-stage="0">
+          <h1 class="hero-title" id="hero-title"><span>极致轻量、</span><span>功能全面的</span><span>通用Agent</span></h1>
+        </div>
+        <div class="hero-copy">
+          <p class="hero-lead">ACECode 用原生 C++ 写成，下载约 25 MB。读写代码、操作浏览器、调度多个代理、接入聊天软件，装好就能用。</p>
+          <div class="hero-actions">
+            <a class="button button-primary" data-download-primary href="https://acecodedownload.b-cdn.net/v1.0.42/acecode-windows-x64.zip"><span data-download-label>下载 Windows 版</span></a>
+            <a class="button button-ghost" data-download-secondary href="https://acecode.cc/download/">全部平台</a>
+          </div>
+          <p class="hero-meta">当前版本 <span data-version>1.0.42</span>，<span data-release-date>2026 年 12 月 5 日</span>发布</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="light" data-stage-section="1" aria-labelledby="light-title">
+      <div class="shell split">
+        <div class="split-text">
+          <p class="led"><span class="visually-hidden">下载大小 </span><span class="led-face" data-package-size>25 MB</span></p>
+          <h2 id="light-title">原生程序，解压即用</h2>
+          <p class="section-lead">下载约 <span data-package-size-text>25 MB</span>，不打包浏览器内核，运行也不需要另装 Node.js 或 Python。智能体、常用工具和网页界面都编译进了主程序。</p>
+          <dl class="facts">
+            <div><dt>约 43 MB</dt><dd>Windows 版解压后的全部大小，一共 140 个文件。</dd></div>
+            <div><dt>1 个程序</dt><dd>终端界面、后台服务、网页界面和命令行模式，都是同一个 acecode。</dd></div>
+            <div><dt>6 种构建</dt><dd>Windows、macOS、Linux 各有 x64 与 ARM64 版本，另有 UOS / Deepin 专用包。</dd></div>
+          </dl>
+        </div>
+        <div class="split-stage" aria-hidden="true"><div class="stage-sticky" data-stage="1"></div></div>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities" data-stage-section="2" aria-labelledby="capabilities-title">
+      <div class="shell split">
+        <div class="split-text">
+          <h2 id="capabilities-title">该有的，都已经在里面</h2>
+          <p class="section-lead">开箱就是完整的工作台，不用先去找插件拼装。需要更多时，再用技能、MCP 和插件往上加。</p>
+          <ul class="index" data-focus-list="2">
+            <li class="index-row" data-focus-index="0">
+              <h3>读写代码</h3>
+              <p>读懂整个仓库，按差异修改文件，运行命令和测试。改完由 LSP 当场检查错误，大改动可以放进独立的 Git 工作树。</p>
+            </li>
+            <li class="index-row" data-focus-index="1">
+              <h3>多代理并行</h3>
+              <p>一条消息拆成多个子任务，交给子代理同时去做；蜂群里的代理还能互相发消息。也可以按任务派遣专家和专家团。</p>
+            </li>
+            <li class="index-row" data-focus-index="2">
+              <h3>持续推进</h3>
+              <p>长命令和子代理转到后台，完成后自动回报。设定目标让它一直做到完成，定时任务到点自己开工；任务随时恢复，长对话自动压缩。</p>
+            </li>
+            <li class="index-row" data-focus-index="3">
+              <h3>内置浏览器</h3>
+              <p>打开网页、点击、填表、读取内容，登录状态可以共享、按会话隔离或退出即清。在网页上圈出元素写批注，连同截图一起发给它。</p>
+            </li>
+            <li class="index-row" data-focus-index="4">
+              <h3>操作电脑</h3>
+              <p>在 Windows 上观察窗口、操作鼠标和键盘（实验性）；在 Mac 上直接操作 iOS 模拟器。</p>
+            </li>
+            <li class="index-row" data-focus-index="5">
+              <h3>模型自由</h3>
+              <p>自带按量计费的 ACEModel，也能接 OpenAI 兼容接口、Anthropic 和 GitHub Copilot。会看图的模型直接读图，回答里能画交互式图表。</p>
+            </li>
+            <li class="index-row" data-focus-index="6">
+              <h3>随需扩展</h3>
+              <p>技能、MCP 服务器、Hooks 和连接器按需添加；插件可以从文件夹、ZIP 或 Claude Code 导入，按工作区启用。</p>
+            </li>
+            <li class="index-row" data-focus-index="7">
+              <h3>聊天软件</h3>
+              <p>在 QQ、微信、飞书、钉钉、Telegram、Discord、LINE 里直接给它派任务，也能远程控制电脑上的会话。</p>
+            </li>
+          </ul>
+        </div>
+        <div class="split-stage" aria-hidden="true"><div class="stage-sticky" data-stage="2"></div></div>
+      </div>
+    </section>
+
+    <section class="section" id="surfaces" data-stage-section="3" aria-labelledby="surfaces-title">
+      <div class="shell">
+        <div class="surfaces-head">
+          <h2 id="surfaces-title">桌面、终端、网页，同一个内核</h2>
+          <p class="section-lead">几种打开方式共用同一套模型配置、工具、技能和 MCP，在哪儿用都是同一个 ACECode。</p>
+        </div>
+
+        <div class="terminal" data-terminal role="img" aria-label="ACECode 终端界面演示：用户要求把订单导出改成后台任务，ACECode 依次搜索代码、读取文件、派出子代理写测试、修改接口并运行测试，12 个测试全部通过。">
+          <div class="term-bar" aria-hidden="true">
+            <span class="term-tab"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2"/></svg>shop-api</span>
+          </div>
+          <div class="term-body" aria-hidden="true">
+            <div class="term-main">
+              <div class="term-log">
+                <p class="term-line term-user"><span class="term-prompt">&gt;</span> <span data-type-target>订单导出太慢，改成后台任务：接口先返回任务 id，导出完成后推送通知。补上测试。</span></p>
+                <div class="term-line term-tool term-step" data-step="700"><span class="dot">●</span><span class="name">grep<span class="args">("export_orders", src/)</span></span><span class="result">3 处</span></div>
+                <div class="term-line term-tool term-step" data-step="650"><span class="dot">●</span><span class="name">file_read<span class="args">(src/api/orders.py)</span></span><span class="result">142 行</span></div>
+                <div class="term-line term-tool term-step" data-step="750"><span class="dot">●</span><span class="name">spawn_subagent<span class="args">(补导出接口测试)</span></span><span class="result">后台运行</span></div>
+                <div class="term-line term-tool term-step" data-step="900"><span class="dot">●</span><span class="name">file_edit<span class="args">(src/api/orders.py)</span></span><span class="result">+38 −12</span></div>
+                <div class="term-line term-tool term-step" data-step="700"><span class="dot">●</span><span class="name">file_write<span class="args">(src/tasks/export.py)</span></span><span class="result">新建</span></div>
+                <div class="term-line term-tool term-step" data-step="1500" data-running-text="运行中"><span class="dot">●</span><span class="name">bash<span class="args">(pytest tests/test_export.py -q)</span></span><span class="result ok">12 passed</span></div>
+                <div class="term-line term-answer term-step" data-step="500"><span class="star">*</span><span>导出改成了后台任务：接口立即返回 task_id，导出完成后推送通知；子代理补的 12 个测试全部通过。</span></div>
+              </div>
+              <div class="term-input">
+                <div class="term-input-row"><span class="term-prompt">&gt;</span><span><span class="term-caret"></span></span></div>
+                <div class="term-status"><span>shift+tab 切换权限模式</span><span>18.6k/200k <span class="mode">mode: auto</span></span></div>
+              </div>
+            </div>
+            <div class="term-side">
+              <div>
+                <h4>导出改成后台任务</h4>
+                <span>~/work/shop-api</span>
+              </div>
+              <div>
+                <h4>子代理</h4>
+                <ul><li class="term-step" data-side-for="2"><span class="running" data-subagent-state>● 补导出接口测试</span></li></ul>
+              </div>
+              <div>
+                <h4>改动的文件</h4>
+                <ul>
+                  <li class="term-step" data-side-for="3">src/api/orders.py</li>
+                  <li class="term-step" data-side-for="4">src/tasks/export.py</li>
+                  <li class="term-step" data-side-for="2">tests/test_export.py</li>
+                </ul>
+              </div>
+              <div class="foot">acecode v<span data-version>1.0.42</span><br>model: ACEModel</div>
+            </div>
+          </div>
+        </div>
+
+        <ul class="surfaces">
+          <li>
+            <h3>桌面版</h3>
+            <p>多个工作区并排，文件、终端、变更和浏览器都在右侧面板里打开。</p>
+          </li>
+          <li>
+            <h3>终端</h3>
+            <p>在任何终端里用键盘完成全部操作，SSH 到服务器上也一样。</p>
+          </li>
+          <li>
+            <h3>网页</h3>
+            <p>后台服务自带网页界面，另一台电脑或手机的浏览器也能接上。</p>
+          </li>
+          <li>
+            <h3>命令行</h3>
+            <p><code>acecode -p "…"</code> 跑完就退出，适合脚本和持续集成。</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section" id="security" data-stage-section="4" aria-labelledby="security-title">
+      <div class="shell split split-reverse">
+        <div class="split-text">
+          <h2 id="security-title">放手之前，先划好边界</h2>
+          <p class="section-lead">读文件通常自动通过，写文件和执行命令按你选的权限确认。边界分三层，每一层都看得见、改得了。</p>
+          <ul class="index" data-focus-list="4">
+            <li class="index-row" data-focus-index="0">
+              <h3>权限模式</h3>
+              <p>默认权限、自动接收编辑、完全访问权限，在输入框下方随时切换；只做分析的任务可以用计划模式启动，不写任何文件。</p>
+            </li>
+            <li class="index-row" data-focus-index="1">
+              <h3>命令沙盒</h3>
+              <p>开启后，「自动接收编辑」模式下的 Shell 命令在系统沙盒里执行：Windows 用受限令牌，macOS 用 Seatbelt，Linux 用 bubblewrap。</p>
+            </li>
+            <li class="index-row" data-focus-index="2">
+              <h3>安全中心</h3>
+              <p>除只读操作外，每一次放行和拒绝都有记录，可以在安全中心查看，并调整哪些命令直接放行、哪些必须确认。</p>
+            </li>
+          </ul>
+        </div>
+        <div class="split-stage" aria-hidden="true"><div class="stage-sticky" data-stage="4"></div></div>
+      </div>
+    </section>
+
+    <section class="section section-download" id="download" data-stage-section="5" aria-labelledby="download-title">
+      <div class="shell">
+        <div class="download-mark" data-stage="5" aria-hidden="true"></div>
+        <h2 id="download-title">下载 ACECode</h2>
+        <p class="section-lead"><span data-version>1.0.42</span> 版支持 Windows、macOS 和 Linux。</p>
+        <div class="download-actions">
+          <a class="button button-primary" data-download-primary href="https://acecodedownload.b-cdn.net/v1.0.42/acecode-windows-x64.zip"><span data-download-label>下载 Windows 版</span><span class="button-meta" data-download-size>25 MB</span></a>
+          <a class="button button-ghost" data-download-secondary href="https://acecode.cc/download/">其他平台与历史版本</a>
+        </div>
+
+        <div class="acemodel">
+          <div>
+            <h3>还没有模型?</h3>
+            <p>ACEModel 是 ACECode 自带的按量计费模型服务。在用户中心创建 API Key，填进 ACECode 就能用。</p>
+          </div>
+          <div class="acemodel-links">
+            <a class="button button-ghost" href="https://customers.acecode.cc/customerv2?view=register">注册用户中心</a>
+            <a class="button button-ghost" href="https://acecode.cc/key-usage/pricing/">查看模型价格</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>© <span data-year>2026</span> ACECode</span>
+      <nav class="footer-links" aria-label="相关链接">
+        <a href="https://acecode.cc/download/">下载</a>
+        <a href="https://acecode.cc/acecode/">帮助文档</a>
+        <a href="https://acecode.cc/key-usage/guide/">ACEModel 接入指南</a>
+        <a href="https://customers.acecode.cc/customerv2">用户中心</a>
+        <a href="https://github.com/tmoonlight/acecode">GitHub</a>
+        <a href="assets/fonts/LICENSE-ChillBitmap.txt">点阵字体：寒蝉点阵体（SIL OFL）</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
