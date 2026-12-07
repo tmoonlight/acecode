@@ -13,9 +13,19 @@
 //   - 原生 → 主页面:每个文档先注入 kPanelWindowHostInitScript;面板窗口销毁后派发
 //     acecode:panel-window-closed,detail.id 为 ace_panel 的 id。
 //
+// 自己画标题条(网页侧 web/src/lib/panelWindowChrome.js):
+//   - 请求地址的 query 带 ace_panel_chrome=1 表示这份前端会自己画标题条,原生才把窗口
+//     建成没有系统标题栏的(旧前端不带,窗口保留系统标题栏,否则上面一个按钮都没有);
+//   - 建成之后每个文档多注入 panel_window_chrome_init_script(os),页面看到标记才画;
+//   - 面板页面 → 原生的窗口命令:Windows 是 "acecode:panel-window:<命令>:v1",macOS 是
+//     "<命令>";命令有 drag / minimize / toggle-maximize / state / resize:<方向>;
+//   - 原生 → 面板页面:最大化 / 全屏状态变化、或页面发 state 询问时,执行
+//     panel_window_state_script(派发 acecode:panel-window-state)。
+//
 // 平台实现见 panel_window_win.cpp 与 panel_window_mac.mm。
 
 #include "window_background.hpp"
+#include "window_chrome.hpp"
 #include "window_size.hpp"
 
 #include <optional>
@@ -60,11 +70,37 @@ std::string web_origin(std::string_view url);
 std::optional<std::string> panel_window_request_id(std::string_view opener_url,
                                                    std::string_view request_url);
 
-enum class PanelWindowCommand { None, Close, Focus };
-// Windows:chrome.webview.postMessage 的字符串。
-PanelWindowCommand parse_panel_window_message(std::string_view message);
+enum class PanelWindowCommand {
+    None,
+    Close,
+    Focus,
+    // 以下是自己画标题条时的窗口命令。
+    Drag,            // 按在标题条空白处:开始拖动窗口
+    Minimize,
+    ToggleMaximize,  // 最大化 / 还原(macOS 是缩放)
+    QueryState,      // 页面询问当前的最大化 / 全屏状态
+    Resize,          // 从某条边或某个角开始缩放,方向见 PanelWindowMessage::resize
+};
+
+struct PanelWindowMessage {
+    PanelWindowCommand command = PanelWindowCommand::None;
+    // 只在 command == Resize 时有意义;一定是八个缩放方向之一。
+    FramelessHitTestArea resize = FramelessHitTestArea::Client;
+};
+
+// Windows:chrome.webview.postMessage 的字符串。认不出的(包括方向拼错的 resize)一律 None。
+PanelWindowMessage parse_panel_window_message(std::string_view message);
 // macOS:messageHandlers.acecodePanelWindow.postMessage 的字符串。
-PanelWindowCommand parse_panel_window_mac_message(std::string_view body);
+PanelWindowMessage parse_panel_window_mac_message(std::string_view body);
+
+// 请求地址有没有声明「这份前端会自己画标题条」(query 里第一个 ace_panel_chrome 是 1)。
+bool panel_window_wants_custom_chrome(std::string_view request_url);
+
+// 注入面板页面的标记脚本;os 只认 "windows" / "macos",其它返回空串。
+std::string panel_window_chrome_init_script(std::string_view os);
+
+// 在面板页面执行的状态通知脚本。
+std::string panel_window_state_script(bool maximized, bool fullscreen);
 
 // 面板页面的顶层导航:只允许留在自己的源。
 bool panel_window_may_navigate(std::string_view panel_origin, std::string_view target_url);

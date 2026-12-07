@@ -14,6 +14,7 @@
 namespace {
 
 using acecode::desktop::DesktopWindowMonitor;
+using acecode::desktop::FramelessHitTestArea;
 using acecode::desktop::PanelWindowCommand;
 using acecode::desktop::PanelWindowPlacement;
 using acecode::desktop::PanelWindowPlacementRequest;
@@ -21,10 +22,13 @@ using acecode::desktop::SavedDesktopWindowBounds;
 using acecode::desktop::WindowRect;
 using acecode::desktop::is_valid_panel_window_id;
 using acecode::desktop::main_navigation_closes_panel;
+using acecode::desktop::panel_window_chrome_init_script;
 using acecode::desktop::panel_window_closed_script;
 using acecode::desktop::panel_window_may_navigate;
 using acecode::desktop::panel_window_request_id;
+using acecode::desktop::panel_window_state_script;
 using acecode::desktop::panel_window_title;
+using acecode::desktop::panel_window_wants_custom_chrome;
 using acecode::desktop::parse_panel_window_mac_message;
 using acecode::desktop::parse_panel_window_message;
 using acecode::desktop::place_panel_window;
@@ -151,17 +155,87 @@ TEST(PanelWindowRequestTest, RejectsMalformedPanelParameters) {
 // macOS 发 'close' / 'focus'。
 // 期望:只认约定的字符串,别的(包括文件拖放那条消息、大小写不同的)一律忽略。
 TEST(PanelWindowMessageTest, ParsesOnlyTheAgreedCommands) {
-    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:close:v1"), PanelWindowCommand::Close);
-    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:focus:v1"), PanelWindowCommand::Focus);
-    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:close:v2"), PanelWindowCommand::None);
-    EXPECT_EQ(parse_panel_window_message("acecode:native-filesystem-drop:v1"), PanelWindowCommand::None);
-    EXPECT_EQ(parse_panel_window_message("close"), PanelWindowCommand::None);
-    EXPECT_EQ(parse_panel_window_message(""), PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:close:v1").command, PanelWindowCommand::Close);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:focus:v1").command, PanelWindowCommand::Focus);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:close:v2").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:native-filesystem-drop:v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("close").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window::v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:v1").command, PanelWindowCommand::None);
 
-    EXPECT_EQ(parse_panel_window_mac_message("close"), PanelWindowCommand::Close);
-    EXPECT_EQ(parse_panel_window_mac_message("focus"), PanelWindowCommand::Focus);
-    EXPECT_EQ(parse_panel_window_mac_message("Close"), PanelWindowCommand::None);
-    EXPECT_EQ(parse_panel_window_mac_message("acecode:panel-window:close:v1"), PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_mac_message("close").command, PanelWindowCommand::Close);
+    EXPECT_EQ(parse_panel_window_mac_message("focus").command, PanelWindowCommand::Focus);
+    EXPECT_EQ(parse_panel_window_mac_message("Close").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_mac_message("acecode:panel-window:close:v1").command, PanelWindowCommand::None);
+}
+
+// 场景:面板窗口没有系统标题栏,标题条由页面自己画:按在空白处拖动窗口、双击最大化、
+// 点自己画的最小化按钮、从顶边或角上缩放,页面把这些发给原生。
+// 期望:两个平台各自的写法都能认出命令;缩放带着方向,方向只认八个约定的写法;
+//       拼错的(大小写、多余的字段、不存在的方向)一律不执行,而不是猜成别的动作。
+// 回归表现:方向拼错时被当成拖动,用户以为在拉边框,窗口却被拖走了。
+TEST(PanelWindowMessageTest, ParsesWindowChromeCommands) {
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:drag:v1").command, PanelWindowCommand::Drag);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:minimize:v1").command, PanelWindowCommand::Minimize);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:toggle-maximize:v1").command,
+              PanelWindowCommand::ToggleMaximize);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:state:v1").command, PanelWindowCommand::QueryState);
+    EXPECT_EQ(parse_panel_window_mac_message("drag").command, PanelWindowCommand::Drag);
+    EXPECT_EQ(parse_panel_window_mac_message("toggle-maximize").command, PanelWindowCommand::ToggleMaximize);
+    EXPECT_EQ(parse_panel_window_mac_message("state").command, PanelWindowCommand::QueryState);
+
+    const auto top_left = parse_panel_window_message("acecode:panel-window:resize:top-left:v1");
+    EXPECT_EQ(top_left.command, PanelWindowCommand::Resize);
+    EXPECT_EQ(top_left.resize, FramelessHitTestArea::TopLeft);
+    const auto bottom = parse_panel_window_mac_message("resize:bottom");
+    EXPECT_EQ(bottom.command, PanelWindowCommand::Resize);
+    EXPECT_EQ(bottom.resize, FramelessHitTestArea::Bottom);
+
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:resize:v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:resize:Top:v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:resize:caption:v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_message("acecode:panel-window:Drag:v1").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_mac_message("resize:").command, PanelWindowCommand::None);
+    EXPECT_EQ(parse_panel_window_mac_message("maximize").command, PanelWindowCommand::None);
+}
+
+// 场景:新旧前端与新旧桌面壳会错开(用户把前端目录指到开发中的构建)。新前端打开面板窗口的
+// 地址带 ace_panel_chrome=1,表示它会自己画标题条。
+// 期望:只有明确声明了的请求才去掉系统标题栏;没带、值不是 1、只是别的参数名里含这串字的
+//       都保留系统标题栏。
+// 回归表现:旧前端配新桌面壳时面板窗口没有标题栏,上面也没有任何按钮,关不掉也拖不动。
+TEST(PanelWindowChromeTest, OnlyAnExplicitRequestRemovesTheSystemTitleBar) {
+    const std::string base = "http://127.0.0.1:38211/";
+    EXPECT_TRUE(panel_window_wants_custom_chrome(base + "?ace_panel=host01&ace_panel_chrome=1"));
+    EXPECT_TRUE(panel_window_wants_custom_chrome(base + "?ace_panel_chrome=1&ace_webapp=1#top"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "?ace_panel=host01"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "?ace_panel=host01&ace_panel_chrome=0"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "?ace_panel=host01&ace_panel_chrome"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "?ace_panel_chrome=0&ace_panel_chrome=1"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "?x_ace_panel_chrome=1"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base + "#ace_panel_chrome=1"));
+    EXPECT_FALSE(panel_window_wants_custom_chrome(base));
+    // ace_panel 的解析不受新参数影响。
+    EXPECT_EQ(panel_window_request_id(kMain, base + "?ace_panel=host01&ace_panel_chrome=1"), "host01");
+}
+
+// 场景:窗口建成没有标题栏之后,原生告诉页面「可以画自己的标题条」以及窗口当前的状态。
+// 期望:标记脚本只认两个平台名(别的不注入,页面就不画);状态脚本带着最大化 / 全屏两个布尔值。
+TEST(PanelWindowChromeTest, BuildsTheMarkerAndStateScripts) {
+    EXPECT_EQ(panel_window_chrome_init_script("windows"),
+              "window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows';");
+    EXPECT_EQ(panel_window_chrome_init_script("macos"),
+              "window.__ACECODE_PANEL_WINDOW_CHROME__ = 'macos';");
+    EXPECT_TRUE(panel_window_chrome_init_script("linux").empty());
+    EXPECT_TRUE(panel_window_chrome_init_script("';alert(1);'").empty());
+
+    EXPECT_EQ(panel_window_state_script(true, false),
+              "window.dispatchEvent(new CustomEvent('acecode:panel-window-state',"
+              "{detail:{maximized:true,fullscreen:false}}))");
+    EXPECT_EQ(panel_window_state_script(false, true),
+              "window.dispatchEvent(new CustomEvent('acecode:panel-window-state',"
+              "{detail:{maximized:false,fullscreen:true}}))");
 }
 
 // 场景:面板页面的顶层导航。页面自己重载、在同源内跳转是正常的;被拖进来的文件、

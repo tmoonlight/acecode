@@ -554,6 +554,11 @@ function ComposerPlaceholder({ attributes, children, className, suggested, onHei
     <span {...attributes} ref={attach} className={className}
       style={suggested ? { ...attributes.style, opacity: 1 } : attributes.style}>
       {children}
+      {suggested && (
+        <kbd aria-hidden="true" className="ml-1.5 inline-block align-middle whitespace-nowrap rounded border border-border bg-surface-alt px-1 font-sans text-[11px] leading-[14px]">
+          Tab
+        </kbd>
+      )}
     </span>
   );
 }

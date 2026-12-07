@@ -10,6 +10,9 @@
 #include <cpr/cpr.h>
 #include <nlohmann/json.hpp>
 
+// 带 cpr 头,必须排在 crow.h 之后(先于它会让 crow 的 HTTP 方法名编译不过)。
+#include "network/proxy_resolver.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <random>
@@ -33,6 +36,8 @@ public:
             cpr::Header{{"Content-Type", "application/json"}},
             cpr::Body{outbound_message_to_json(msg).dump()},
             cpr::Proxies{{"http", ""}, {"https", ""}},
+            // 地址可以配成 https:TLS 选项与其它出站请求同一口径。
+            network::build_ssl_options(network::ProxyOptions{}),
             cpr::Timeout{3000});
         if (r.error.code != cpr::ErrorCode::OK) {
             if (error) *error = r.error.message;

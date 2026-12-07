@@ -1,0 +1,724 @@
+/* ACECode 首页。颜色取自首屏那张暮色停机坪的照片：天空、跑道、尾焰和跑道灯。 */
+
+@font-face {
+  font-family: "ACE Display";
+  src: url("fonts/ace-display.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg: #1a2332;          /* 湿跑道 */
+  --bg-deep: #131a26;
+  --sky: #2b4363;         /* 暮色天空 */
+  --hull: #eef2f7;        /* 机身高光 */
+  --hull-dim: #bcc6d4;
+  --hull-faint: #8a98ad;
+  --line: rgba(238, 242, 247, .14);
+  --amber: #f3a66a;       /* 跑道灯在湿地面上的反光 */
+  --amber-hot: #ffc590;
+  --flame: #b9a2ff;       /* 尾焰 */
+  --pin: #dc2c31;         /* 保险销飘带 */
+  /* 钛合金调节片受热后的烧色 */
+  --tint: linear-gradient(90deg, #e8b36a, #d9789a 36%, #8c6be0 68%, #4c8ff0);
+
+  --display: "ACE Display", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --text: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+
+  --gutter: clamp(20px, 5vw, 64px);
+  --rail: 176px;
+  --section-gap: clamp(88px, 12vw, 168px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-top: 72px;
+  background: var(--bg);
+}
+
+html.calm { scroll-behavior: auto; }
+
+body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--hull-dim);
+  font: 17px/1.75 var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, p, ul, dl, dd, figure { margin: 0; padding: 0; }
+ul { list-style: none; }
+img, svg, canvas { display: block; }
+img { max-width: 100%; height: auto; }
+a { color: inherit; }
+
+::selection { background: rgba(185, 162, 255, .38); color: #fff; }
+
+:focus-visible {
+  outline: 2px solid var(--flame);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: -80px;
+  z-index: 100;
+  padding: 10px 16px;
+  background: var(--hull);
+  color: var(--bg);
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 4px;
+}
+.skip-link:focus { top: 16px; }
+
+.wrap {
+  width: min(1160px, 100% - 2 * var(--gutter));
+  margin-inline: auto;
+}
+
+/* 标题：粗黑体向前倾，像机身上的喷字被速度拉斜。 */
+.display {
+  font-family: var(--display);
+  font-weight: 900;
+  color: var(--hull);
+  letter-spacing: -.01em;
+  line-height: 1.12;
+  transform: skewX(-8deg);
+  transform-origin: 0 100%;
+}
+h2.display { font-size: clamp(2.1rem, 1.15rem + 3.3vw, 3.9rem); }
+.clause { display: inline-block; }
+
+.lead {
+  margin-top: 1.4rem;
+  max-width: 31em;
+  font-size: clamp(1rem, .96rem + .28vw, 1.14rem);
+  color: #d3dbe6;
+}
+
+/* ---------- 按钮：平行四边形，和标题同一个倾角 ---------- */
+.btn {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: baseline;
+  gap: .65em;
+  padding: .86em 1.6em;
+  color: var(--hull);
+  font: 700 16px/1.2 var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.btn[hidden] { display: none; }
+.btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 3px;
+  transform: skewX(-12deg);
+  transition: background-color .2s, border-color .2s, box-shadow .25s;
+}
+.btn small { font-size: .82em; font-weight: 500; opacity: .74; }
+.btn-primary { color: #17202e; }
+.btn-primary::before { background: var(--amber); }
+.btn-primary:hover::before {
+  background: var(--amber-hot);
+  box-shadow: 0 0 0 1px rgba(255, 197, 144, .45), 0 12px 44px -10px rgba(243, 166, 106, .8);
+}
+.btn-ghost::before {
+  border: 1px solid rgba(238, 242, 247, .42);
+  background: rgba(26, 35, 50, .32);
+}
+.btn-ghost:hover::before { border-color: var(--hull); background: rgba(26, 35, 50, .5); }
+.btn-small { padding: .6em 1.2em; font-size: 14px; }
+.btn:focus-visible { outline-offset: 5px; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 14px 22px; margin-top: 2.1rem; }
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  padding: 13px var(--gutter);
+  transition: background-color .3s, box-shadow .3s;
+}
+.topbar.is-scrolled {
+  background: rgba(26, 35, 50, .8);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: 0 1px 0 var(--line);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: auto;
+  color: var(--hull);
+  font: 900 20px/1 var(--display);
+  letter-spacing: 0;
+  text-decoration: none;
+}
+.brand-mark { width: 30px; height: 30px; }
+.toplinks { display: flex; gap: 30px; font-size: 15px; }
+.toplinks a { color: #d3dbe6; text-decoration: none; }
+.toplinks a:hover { color: #fff; }
+
+/* ---------- 绕机一周：俯视机身当页内导航，机头朝下，和滚动方向一致 ---------- */
+.walk {
+  position: fixed;
+  left: 30px;
+  top: 50%;
+  z-index: 40;
+  display: none;
+  width: 66px;
+  height: 194px;
+  margin-top: -97px;
+}
+.walk-plane { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.walk-hull {
+  fill: rgba(238, 242, 247, .07);
+  stroke: rgba(238, 242, 247, .55);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.walk-fin, .walk-runway {
+  fill: none;
+  stroke: rgba(238, 242, 247, .55);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.walk-runway { stroke-dasharray: 3 4; }
+.walk-canopy { fill: rgba(238, 242, 247, .4); }
+.walk-stop {
+  position: absolute;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  text-decoration: none;
+}
+.walk-stop::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border: 1.5px solid rgba(238, 242, 247, .8);
+  border-radius: 50%;
+  background: var(--bg);
+  transition: background-color .25s, border-color .25s, box-shadow .25s, transform .25s;
+}
+.walk-stop span {
+  position: absolute;
+  left: 48px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--hull-dim);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: 0 1px 10px rgba(15, 22, 34, .9);
+  opacity: 0;
+  transition: opacity .2s, color .2s;
+}
+.walk:hover .walk-stop span, .walk:focus-within .walk-stop span { opacity: .86; }
+.walk-stop:hover span { color: #fff; }
+.walk-stop.is-here::before {
+  border-color: var(--amber);
+  background: var(--amber);
+  box-shadow: 0 0 0 4px rgba(243, 166, 106, .22), 0 0 16px var(--amber);
+  transform: scale(1.25);
+}
+.walk-stop.is-here span { color: var(--hull); opacity: 1; }
+/* 位置对应 SVG 里的尾喷口、机翼、座舱、前起落架和机头前方的跑道 */
+.walk-stop-core { top: 3.4%; }
+.walk-stop-capabilities { top: 34.1%; }
+.walk-stop-surfaces { top: 65.9%; }
+.walk-stop-security { top: 76.2%; }
+.walk-stop-download { top: 95.5%; }
+
+@media (min-width: 1280px) and (min-height: 560px) {
+  .walk { display: block; }
+  .wrap {
+    width: min(1160px, 100% - var(--rail) - var(--gutter));
+    margin-left: max(var(--rail), calc((100% - 1160px) / 2));
+    margin-right: auto;
+  }
+}
+
+/* ---------- 首屏 ---------- */
+.hero {
+  --hh: max(100vh, 640px);
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: var(--hh);
+  overflow: hidden;
+  background: var(--sky);
+}
+@supports (height: 100svh) {
+  .hero { --hh: max(100svh, 640px); }
+}
+/* 舞台始终保持照片的 16:9，并像 object-fit: cover 那样铺满首屏，
+   这样火焰画布和点火闪光可以按百分比对准照片里的喷口。 */
+.hero-stage {
+  --w: max(100vw, calc(var(--hh) * 1.7769));
+  position: absolute;
+  left: calc((100vw - var(--w)) * .8);
+  top: calc((var(--hh) - var(--w) * .5628) * .5);
+  width: var(--w);
+  height: calc(var(--w) * .5628);
+}
+.hero-still { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* 画布只盖住喷口和尾流那一块，范围和 site.js 里的 FLAME_RECT 一致 */
+.hero-flame {
+  position: absolute;
+  left: 26%;
+  top: 25%;
+  width: 54%;
+  height: 47%;
+  opacity: 0;
+  transition: opacity .8s;
+}
+.hero-flame.is-on { opacity: 1; }
+.hero-flash {
+  position: absolute;
+  left: 45%;
+  top: 17%;
+  width: 48%;
+  height: 64%;
+  background: radial-gradient(closest-side, rgba(240, 230, 252, .95), rgba(170, 130, 215, .5) 42%, rgba(170, 130, 215, 0) 72%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+}
+.hero-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(20, 30, 46, .52), rgba(20, 30, 46, 0) 58%),
+    linear-gradient(180deg, rgba(20, 30, 46, .38), rgba(20, 30, 46, 0) 20%, rgba(26, 35, 50, 0) 76%, var(--bg));
+  pointer-events: none;
+}
+.hero-copy { position: relative; z-index: 2; padding-block: 96px 72px; }
+.hero-title {
+  font-size: clamp(3rem, 1.3rem + 6.7vw, 7.6rem);
+  line-height: 1.04;
+  text-shadow: 0 2px 34px rgba(15, 22, 34, .4);
+}
+.hero-title .line { display: block; }
+.hero-lead {
+  margin-top: 1.7rem;
+  max-width: 30em;
+  font-size: clamp(1.02rem, .96rem + .36vw, 1.2rem);
+  color: #dfe6ef;
+  text-shadow: 0 1px 18px rgba(15, 22, 34, .55);
+}
+.hero-meta { margin-top: 1.5rem; font-size: 14px; color: #b3bfd0; }
+
+/* 点火：进页面时发动机压着火，随后加力接通，标题被火光推出来。只在脚本可用时启用。 */
+.js .hero-still, .js .hero-flame {
+  filter: brightness(.36) saturate(.5);
+  transition: filter 1.7s cubic-bezier(.2, .7, .2, 1), opacity .8s;
+}
+.js .hero.is-lit .hero-still, .js .hero.is-lit .hero-flame { filter: none; }
+.js .hero.is-lit .hero-flash { animation: ignite 1.2s ease-out .08s both; }
+@keyframes ignite {
+  0% { opacity: 0; transform: scale(.55); }
+  16% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.3); }
+}
+.js .hero-title .line {
+  clip-path: inset(-.2em 100% -.2em -.2em);
+  transition: clip-path 1s cubic-bezier(.2, .7, .2, 1) .25s;
+}
+.js .hero-title .line + .line { transition-delay: .38s; }
+.js .hero.is-lit .hero-title .line { clip-path: inset(-.2em -1em -.2em -.2em); }
+.js .hero-lead, .js .hero .actions, .js .hero-meta {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity .8s .8s, transform .8s .8s;
+}
+.js .hero.is-lit .hero-lead, .js .hero.is-lit .actions, .js .hero.is-lit .hero-meta {
+  opacity: 1;
+  transform: none;
+}
+.calm .hero.is-lit .hero-flash { animation: none; }
+.hero.no-intro *, .hero.no-intro *::before { transition: none !important; animation: none !important; }
+
+/* ---------- 内核 ---------- */
+.core {
+  position: relative;
+  padding-block: var(--section-gap);
+  isolation: isolate;
+}
+.core-photo {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: -1;
+  width: 52%;
+  overflow: hidden;
+}
+.core-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 84% 50%; }
+.core-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, var(--bg), rgba(26, 35, 50, 0) 46%),
+    linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 20%, rgba(26, 35, 50, 0) 80%, var(--bg));
+}
+.core-copy > * { max-width: min(35rem, 54%); }
+
+/* 数据铭牌：四颗铆钉，上沿一条烧色 */
+.plate {
+  position: relative;
+  margin-top: 2.8rem;
+  border: 1px solid rgba(238, 242, 247, .2);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(40, 54, 76, .82), rgba(30, 41, 58, .82));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.plate::before {
+  content: "";
+  position: absolute;
+  inset: -1px -1px auto -1px;
+  height: 2px;
+  border-radius: 5px 5px 0 0;
+  background: var(--tint);
+}
+.plate::after {
+  --rivet: radial-gradient(circle, rgba(238, 242, 247, .5) 2.1px, rgba(238, 242, 247, 0) 2.8px);
+  content: "";
+  position: absolute;
+  inset: 9px;
+  background:
+    var(--rivet) left top / 6px 6px no-repeat,
+    var(--rivet) right top / 6px 6px no-repeat,
+    var(--rivet) left bottom / 6px 6px no-repeat,
+    var(--rivet) right bottom / 6px 6px no-repeat;
+  pointer-events: none;
+}
+.plate-row {
+  display: grid;
+  grid-template-columns: 4.6em 1fr;
+  gap: 2px 18px;
+  align-items: baseline;
+  padding: 17px 30px;
+}
+.plate-row + .plate-row { border-top: 1px solid var(--line); }
+.plate dt { font-size: 14px; color: var(--hull-faint); }
+.plate dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; }
+.plate b {
+  display: inline-block;
+  flex: 0 0 4.7em;
+  font-size: 1.8rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.plate dd span { flex: 1 1 13em; font-size: 15px; line-height: 1.65; }
+
+/* ---------- 横幅照片：机翼、座舱 ---------- */
+.band {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: clamp(460px, 52vw, 800px);
+  overflow: hidden;
+}
+.band-photo {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.band::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 22%, rgba(26, 35, 50, 0) 74%, var(--bg)),
+    linear-gradient(90deg, rgba(20, 30, 46, .5), rgba(20, 30, 46, 0) 56%);
+}
+.band-copy > * { max-width: 30rem; }
+.band-cockpit::after {
+  background:
+    linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 22%, rgba(26, 35, 50, 0) 74%, var(--bg)),
+    linear-gradient(270deg, rgba(20, 30, 46, .46), rgba(20, 30, 46, 0) 56%);
+}
+.band-cockpit .band-copy { display: flex; flex-direction: column; align-items: flex-end; }
+.band-cockpit .band-copy > * { width: min(30rem, 100%); }
+
+/* ---------- 能力：蒙皮分块线和沉头铆钉 ---------- */
+.caps { padding-bottom: var(--section-gap); }
+.panels {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+.panels li {
+  position: relative;
+  padding: 28px 26px 34px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.panels li::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #93a0b4;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+.panels h3, .layers h3, .seat-list dt, .fuel h3 {
+  color: var(--hull);
+  font: 700 1.16rem/1.4 var(--text);
+}
+.panels h3 { margin-bottom: .6em; }
+.panels p { font-size: 15.5px; line-height: 1.78; }
+
+/* ---------- 使用方式 ---------- */
+.seats { padding-bottom: var(--section-gap); }
+.shots { position: relative; padding-bottom: 9%; }
+.shot {
+  overflow: hidden;
+  border: 1px solid rgba(238, 242, 247, .18);
+  border-radius: 10px;
+  background: #0c1118;
+  box-shadow: 0 44px 90px -34px rgba(6, 10, 18, .9);
+}
+.shot img { width: 100%; }
+.shot-desktop { width: 74%; }
+.shot-tui { position: absolute; right: 0; bottom: 0; width: 50%; }
+.seat-list {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 30px 36px;
+  margin-top: clamp(44px, 6vw, 76px);
+}
+.seat-list dt {
+  margin-bottom: .5em;
+  padding-top: 16px;
+  border-top: 2px solid rgba(238, 242, 247, .32);
+}
+.seat-list dd { font-size: 15.5px; line-height: 1.78; }
+code {
+  padding: .14em .45em;
+  border-radius: 4px;
+  background: rgba(238, 242, 247, .1);
+  color: var(--hull);
+  font: .9em var(--mono);
+  white-space: nowrap;
+}
+
+/* ---------- 安全 ---------- */
+.safety {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: clamp(620px, 58vw, 900px);
+  padding-block: clamp(72px, 9vw, 120px);
+  overflow: hidden;
+}
+.safety-photo { position: absolute; inset: 0; z-index: -2; }
+.safety-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 0 50%; }
+.safety::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 18%, rgba(26, 35, 50, 0) 82%, var(--bg)),
+    linear-gradient(270deg, rgba(22, 31, 45, .78), rgba(22, 31, 45, .5) 44%, rgba(22, 31, 45, 0) 66%);
+}
+.safety-copy { display: flex; flex-direction: column; align-items: flex-end; }
+.safety-copy > * { width: min(33rem, 54%); }
+/* 左边那道红，就是照片里的飘带 */
+.layers {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 2.4rem;
+  padding-left: 24px;
+  border-left: 4px solid var(--pin);
+}
+.layers h3 { margin-bottom: .35em; }
+.layers p { font-size: 15.5px; line-height: 1.78; color: #cdd6e2; }
+
+/* ---------- 下载 ---------- */
+.launch {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: max(100vh, 740px);
+  padding-block: 120px 96px;
+  overflow: hidden;
+}
+.launch-photo {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 72% 50%;
+}
+.launch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 20%),
+    linear-gradient(90deg, rgba(20, 30, 46, .5), rgba(20, 30, 46, 0) 58%);
+}
+.launch-copy h2 { font-size: clamp(2.7rem, 1.2rem + 5.2vw, 5.6rem); }
+.fuel {
+  max-width: 30rem;
+  margin-top: 3.4rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid rgba(238, 242, 247, .26);
+}
+.fuel p { margin-top: .4em; font-size: 15.5px; color: #d3dbe6; }
+.fuel-links { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+.fuel-links a {
+  color: var(--hull);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+.fuel-links a:hover { color: var(--amber-hot); }
+
+/* ---------- 页脚 ---------- */
+.footer { padding-block: 34px 44px; background: var(--bg-deep); font-size: 14px; }
+.footer-inner { display: grid; gap: 14px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.footer-links a { color: var(--hull-dim); text-decoration: none; }
+.footer-links a:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+.footer-note { color: var(--hull-faint); }
+
+/* ---------- 滚动时照片轻微错位（浏览器支持滚动时间线时才有） ---------- */
+@keyframes drift {
+  from { transform: translateY(-3.5%) scale(1.08); }
+  to { transform: translateY(3.5%) scale(1.08); }
+}
+@supports (animation-timeline: view()) {
+  /* 只在照片铺满整段、外面有裁切的宽屏布局里用 */
+  @media (min-width: 901px) {
+    html:not(.calm) .band-photo,
+    html:not(.calm) .launch-photo,
+    html:not(.calm) .safety-photo img,
+    html:not(.calm) .core-photo img {
+      animation: drift linear both;
+      animation-timeline: view();
+    }
+  }
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 1040px) {
+  .panels { grid-template-columns: repeat(2, 1fr); }
+  .seat-list { grid-template-columns: repeat(2, 1fr); }
+  .core-copy > * { max-width: min(35rem, 62%); }
+  .safety-copy > * { width: min(33rem, 58%); }
+}
+
+/* 首屏改成上图下文：窄屏，以及竖着放的大屏 */
+@media (max-width: 900px), (max-aspect-ratio: 4/5) {
+  .hero { align-items: flex-end; }
+  .hero-stage {
+    --w: max(100vw, calc(var(--hh) * .58 * 1.7769));
+    left: max(calc(100vw - var(--w)), calc(50vw - var(--w) * .7));
+    top: 0;
+  }
+  .hero-shade {
+    background: linear-gradient(180deg, rgba(20, 30, 46, .42), rgba(20, 30, 46, 0) 16%, rgba(26, 35, 50, 0) 34%, var(--bg) 57%);
+  }
+  .hero-copy { padding-block: calc(var(--hh) * .47) 44px; }
+}
+
+/* 照片不再垫在文字下面，改成上图下文 */
+@media (max-width: 900px) {
+  .core { padding-top: 0; }
+  .core-photo { position: relative; inset: auto; width: 100%; height: 62vw; margin-bottom: 8px; }
+  .core-photo::after {
+    background: linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 24%, rgba(26, 35, 50, 0) 70%, var(--bg));
+  }
+  .core-copy > * { max-width: 38rem; }
+
+  .band { display: block; min-height: 0; }
+  .band-photo { position: relative; z-index: auto; height: 62vw; object-position: 74% 50%; }
+  .band-cockpit .band-photo { object-position: 22% 50%; }
+  .band::after, .band-cockpit::after {
+    z-index: auto;
+    inset: 0 0 auto 0;
+    height: 62vw;
+    background: linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 26%, rgba(26, 35, 50, 0) 68%, var(--bg));
+  }
+  .band-copy { position: relative; padding-block: 4px 40px; }
+  .band-cockpit .band-copy { align-items: flex-start; }
+
+  .safety { display: block; min-height: 0; padding-top: 0; }
+  .safety-photo { position: relative; z-index: auto; height: 72vw; }
+  .safety-photo img { object-position: 8% 50%; }
+  .safety::after {
+    z-index: auto;
+    inset: 0 0 auto 0;
+    height: 72vw;
+    background: linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 22%, rgba(26, 35, 50, 0) 72%, var(--bg));
+  }
+  .safety-copy { position: relative; align-items: flex-start; padding-top: 8px; }
+  .safety-copy > * { width: min(38rem, 100%); }
+
+  .launch { align-items: flex-end; min-height: 0; padding-block: 60vw 64px; }
+  .launch-photo { height: 86vw; object-position: 80% 0; }
+  .launch::after {
+    inset: 0 0 auto 0;
+    height: 87vw;
+    background: linear-gradient(180deg, var(--bg), rgba(26, 35, 50, 0) 14%, rgba(26, 35, 50, 0) 52%, var(--bg) 92%);
+  }
+}
+
+@media (max-width: 620px) {
+  body { font-size: 16px; }
+  .toplinks { display: none; }
+  .plate-row { grid-template-columns: 1fr; padding: 15px 22px; }
+  .plate b { flex-basis: 100%; }
+  .shots { display: grid; gap: 18px; padding-bottom: 0; }
+  .shot-desktop { width: 100%; }
+  .shot-tui { position: static; width: 100%; }
+  .panels { grid-template-columns: 1fr; }
+  .seat-list { grid-template-columns: 1fr; }
+  .btn { padding: .86em 1.3em; }
+}

@@ -15,30 +15,40 @@ const RESIZE_STRIP_HEIGHT_PX = 6;
 const RESIZE_STRIP_WIDTH_PX = 6;
 const RESIZE_CORNER_SIZE_PX = 10;
 
-function makeStartResize(direction) {
-  return (event) => {
+// bridge:{ startResize(direction, event), toggleMaximize() }。不传时用主窗口的
+// aceDesktop_* bridge;面板窗口没有那组函数,传它自己的(见 PanelWindowChrome.jsx)。
+function makeStartResizeWith(bridge) {
+  return (direction) => (event) => {
     const action = framelessResizeMouseDownAction({
       direction,
       button: event.button,
       detail: event.detail,
-      canToggleMaximize: typeof window.aceDesktop_toggleMaximizeWindow === 'function',
+      canToggleMaximize: bridge
+        ? typeof bridge.toggleMaximize === 'function'
+        : typeof window.aceDesktop_toggleMaximizeWindow === 'function',
     });
     if (action === FRAMELESS_RESIZE_ACTION.IGNORE) return;
     event.preventDefault();
     if (action === FRAMELESS_RESIZE_ACTION.TOGGLE_MAXIMIZE) {
-      window.aceDesktop_toggleMaximizeWindow();
+      if (bridge) bridge.toggleMaximize();
+      else window.aceDesktop_toggleMaximizeWindow();
       return;
     }
     try {
-      window.aceDesktop_startWindowResize(direction, nativePointerEvent(event));
+      if (bridge) bridge.startResize(direction, event);
+      else window.aceDesktop_startWindowResize(direction, nativePointerEvent(event));
     } catch {
       // bridge 异常静默吞,native 自身也只是 ok:false
     }
   };
 }
 
-export function FramelessResizeHandles({ windowState }) {
-  if (!canResizeFramelessWindow(windowState)) return null;
+export function FramelessResizeHandles({ windowState, bridge = null }) {
+  const resizable = bridge
+    ? windowState?.isMaximized === false && windowState?.isFullscreen === false
+    : canResizeFramelessWindow(windowState);
+  if (!resizable) return null;
+  const makeStartResize = makeStartResizeWith(bridge);
   // pointer-events: none 让中间空白区落回到底层内容。各边/角单独打开
   // pointer-events: auto 接 mousedown。
   return (

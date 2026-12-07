@@ -315,9 +315,11 @@ McpManager::ConnectionResult McpManager::connect_entry(ConnectionSnapshot snapsh
                 env_map_to_mcp_json(snapshot.cfg.env));
 #endif
         } else if (snapshot.cfg.transport == McpTransport::Sse) {
+            // 不校验服务器证书,与其它出站 HTTPS 同一口径(openspec permissive-outbound-tls)。
             auto sse = std::make_shared<mcp::sse_client>(
                 snapshot.cfg.url,
-                snapshot.cfg.sse_endpoint);
+                snapshot.cfg.sse_endpoint,
+                /*validate_certificates=*/false);
             for (const auto& [k, v] : snapshot.cfg.headers) {
                 sse->set_header(k, v);
             }
@@ -340,7 +342,8 @@ McpManager::ConnectionResult McpManager::connect_entry(ConnectionSnapshot snapsh
             }
             auto h = std::make_shared<mcp::streamable_http_client>(
                 snapshot.cfg.url,
-                ep);
+                ep,
+                /*validate_certificates=*/false);
             for (const auto& [k, v] : snapshot.cfg.headers) {
                 h->set_header(k, v);
             }

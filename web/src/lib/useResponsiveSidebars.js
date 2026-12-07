@@ -12,6 +12,7 @@ export function useResponsiveSidebars({ shellRef, owner, enabled, setSummaryPane
   const reportContent = useCallback((next) => {
     setContent((old) => old?.owner === owner
       && old.previewAvailable === next.previewAvailable
+      && old.listAvailable === next.listAvailable
       && old.subagentOpen === next.subagentOpen
       && old.summaryAvailable === next.summaryAvailable ? old : { owner, ...next });
   }, [owner]);
@@ -34,6 +35,7 @@ export function useResponsiveSidebars({ shellRef, owner, enabled, setSummaryPane
     ...options, shellWidth, touch, enabled,
     previewAvailable: (content?.owner === owner && content.previewAvailable)
       || (popupState?.owner === owner && popupState.previewRequested),
+    listAvailable: content?.owner === owner ? content.listAvailable !== false : true,
     subagentOpen: content?.owner === owner && content.subagentOpen,
     summaryAvailable: content?.owner === owner && content.summaryAvailable === true,
     previous: previous.current?.owner === owner ? previous.current : {},
@@ -68,6 +70,7 @@ export function useResponsiveSidebars({ shellRef, owner, enabled, setSummaryPane
     const needsPopup = solveResponsiveSidebars({
       ...current,
       previewAvailable: previewRequested || (current.content?.owner === current.owner && current.content.previewAvailable),
+      listAvailable: current.content?.owner === current.owner ? current.content.listAvailable !== false : true,
       subagentOpen: current.content?.owner === current.owner && current.content.subagentOpen,
       summaryAvailable: current.content?.owner === current.owner && current.content.summaryAvailable === true,
     }).rightAutoCollapsed;

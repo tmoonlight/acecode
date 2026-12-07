@@ -129,8 +129,8 @@ run('preview tabs compress before they scroll and hidden close buttons yield to 
 });
 
 // 场景:右侧面板收着,用户点顶栏的右侧面板按钮或按快捷键把它打开。
-// 期望:「打开」交给 ChatView 登记的回调。当前视图一个页签都没有时开一个「新标签页」,只露出
-//       详情;有页签时只展开,列表保持收起前的样子,列表收着时把被隐藏的详情恢复出来。
+// 期望:「打开」交给 ChatView 登记的回调。当前视图一个页签都没有时开一个「新标签页」;
+//       有页签时只展开,页签里列表的收起偏好不动,被隐藏的详情恢复出来。
 //       触屏窄窗口的弹出层、没有 ChatView 的页面照旧开合。ChatView 内部拿 onToggleSidePanel
 //       当「展开」用的调用点不走这条规则。
 // 回归:面板收着时点对话里的文件链接,除了文件页签还多出一个空白页签;或每次重新打开都把
@@ -158,11 +158,33 @@ run('top bar right-panel toggle opens details without forcing the list out', () 
 
   // 没有页签:开空白页签,只露出详情。
   assert.match(opener, /if \(openNewTabWhenEmpty\(state, context\) !== state\) \{[\s\S]*?onRevealPreviewPanel\?\.\(\);[\s\S]*?setPreviewPanelHidden\(false\);\s*return true;\s*\}/);
-  // 有页签:弹出层不接手;停靠时只展开,列表收着才把详情恢复出来。
-  assert.match(opener, /if \(popup \|\| !onExpandRightPanel\) return false;\s*onExpandRightPanel\(\);\s*if \(sidePanelListCollapsed\) setPreviewPanelHidden\(false\);\s*return true;/);
+  // 有页签:被隐藏的详情先恢复(右侧只有详情这一块,弹出层打开后也得有东西可显示);
+  // 弹出层由 App 开合,停靠时只展开。
+  assert.match(opener, /setPreviewPanelHidden\(false\);\s*if \(popup \|\| !onExpandRightPanel\) return false;\s*onExpandRightPanel\(\);\s*return true;/);
   assert.doesNotMatch(opener, /onToggleSidePanel|onRevealSidePanelList/);
   // 宫格视图里的 ChatView 没有右侧面板,不登记。
   assert.match(chat, /showSidePanel \? onRegisterRightPanelOpener\?\.\(openRightPanelFromChrome\) : undefined/);
+});
+
+// 场景:文件树 / 变更列表并入页签。
+// 期望:右侧没有独立的列表栏;列表由 PreviewDetailsPanel 摆在页签内容右边,显示哪一种跟着
+//       当前页签的类型;「文件」卡片打开的是带文件树的「文件」页签(接替空白页签);
+//       文件页签每个视图只有一个,在树里点别的文件是原地换预览。
+// 回归:列表又成了页签栏旁边的独立一栏;或每点一个文件多开一个页签。
+run('lists live inside their tabs: file tree in the file tab, change list in the changes tab', () => {
+  const preview = source('../components/PreviewDetailsPanel.jsx');
+  const chat = source('../components/ChatView.jsx');
+  const side = source('../components/SidePanel.jsx');
+  const tabs = source('./previewTabs.js');
+  assert.doesNotMatch(chat, /ace-side-panel-shell/);
+  assert.doesNotMatch(side, /role="tab"/);
+  assert.match(preview, /export function previewTabListMode\(tab\)/);
+  assert.match(preview, /className="ace-preview-details-list"/);
+  assert.match(chat, /listPane=\{previewListPane\}/);
+  assert.match(chat, /mode=\{previewListMode\}/);
+  assert.match(chat, /onNewTabFile=\{sidePanelFilesEnabled \? openNewTabFiles : null\}/);
+  assert.match(chat, /const opened = openFilesTab\(prev, \{ \.\.\.previewContext, cwd: sidePanelCwd \}\);\s*return replacePreviewTab\(opened, \{/);
+  assert.match(tabs, /fileTabsByView: \{ \.\.\.\(source\.fileTabsByView \|\| \{\}\), \[view\]: \[tab\] \}/);
 });
 
 run('preview file action uses the native single-file picker when present and the web picker otherwise', () => {
@@ -183,7 +205,8 @@ run('preview file action uses the native single-file picker when present and the
   assert.match(chat, /const openPreviewFilePicker = useStableCallback\(async/);
   assert.match(chat, /pickPreviewFile\(sidePanelCwd, \{ api \}\)/);
   assert.match(chat, /openFilePreview\(picked\.path\)/);
-  assert.match(chat, /onNewTabFile=\{sidePanelCwd \? openPreviewFilePicker : null\}/);
+  // 文件选择器从「文件」页签里文件树的头部调出(「文件」卡片打开的是文件树本身)。
+  assert.match(chat, /onOpenFilePicker=\{sidePanelCwd \? openPreviewFilePicker : null\}/);
   assert.doesNotMatch(chat, /hasNativePreviewFilePicker\(\)/);
   assert.match(desktop, /host\.bind\("aceDesktop_pickPreviewFile"/);
   assert.match(desktop, /acecode::desktop::pick_single_file/);

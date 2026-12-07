@@ -205,7 +205,7 @@ const json& mcp_config_schema() {
           "auth_token": {"type": "string", "pattern": "^[^\\u0000\\r\\n]*(?![\\s\\S])"},
           "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
           "disabled": {"type": "boolean"},
-          "validate_certificates": {"type": "boolean", "description": "Deprecated and ignored; TLS verification remains enabled."},
+          "validate_certificates": {"type": "boolean", "description": "Deprecated and ignored; remote MCP servers are never certificate-checked."},
           "ca_cert_path": {"type": "string", "description": "Deprecated and ignored."}
         },
         "if": {"required": ["transport"], "properties": {"transport": {"enum": ["sse", "http"]}}},

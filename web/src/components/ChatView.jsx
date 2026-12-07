@@ -115,7 +115,7 @@ import { mergeWithdrawnContexts, withdrawnSteerComposerState } from '../lib/stee
 import { TranscriptItems } from './TranscriptItems.jsx';
 import { TranscriptHistoryBoundary } from './TranscriptHistoryBoundary.jsx';
 import { useTranscriptHistory } from '../lib/useTranscriptHistory.js';
-import { PreviewDetailsPanel } from './PreviewDetailsPanel.jsx';
+import { PreviewDetailsPanel, previewTabListMode } from './PreviewDetailsPanel.jsx';
 import { Modal } from './Modal.jsx';
 import { CreateProjectModal } from './CreateProjectModal.jsx';
 import { ChangeGlassDock } from './ChangeReview.jsx';
@@ -305,6 +305,7 @@ import {
   defaultBrowserTabTitle,
   discardFileTabDraft,
   openFileTab,
+  openFilesTab,
   openBrowserTab,
   openGitChangesTab,
   openSessionChangesTab,
@@ -321,6 +322,7 @@ import {
   previewSideChatTabKey,
   previewTerminalTabKey,
   replacePreviewTab,
+  resolveSessionChangesTabContent,
   sideChatPreviewTab,
   previewScopeKey,
   previewTabContext,
@@ -338,6 +340,10 @@ import {
 import {
   pickPreviewFile,
 } from '../lib/desktopPreviewFilePicker.js';
+import {
+  SIDE_PANEL_CONTEXT_EFFECTS,
+  sidePanelContextActionEffect,
+} from '../lib/sidePanelContextActions.js';
 import {
   iosSimulatorHostLikelySupported,
   iosSimulatorTabAction,
@@ -361,7 +367,6 @@ import {
 import { useWorkbenchState } from '../lib/useWorkbenchState.js';
 import { ResponsiveSidebar } from './ResponsiveSidebar.jsx';
 import { clampPopupWidth, popupWidthRange } from '../lib/responsiveSidebars.js';
-import { notifyNativeSurfaceOverlayChange } from '../lib/agentBrowserSurfaceCoordinator.js';
 import { transferPreviewTabs } from '../lib/previewTabs.js';
 import {
   focusPanelWindow, panelWindowActiveTab, panelWindowDocumentTitle, panelWindowTabs,
@@ -690,7 +695,7 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
@@ -5866,10 +5871,21 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     onRevealSidePanelList?.();
   }, [fileLocateRequest?.token, onRevealSidePanelList, panelWindowRole, reviewRequest, workbenchOwner]);
 
+  // 把当前页签的列表露出来(定位文件、打开变更列表):展开右侧面板和列表。
+  const revealPreviewList = useStableCallback(() => {
+    if (panelWindowRoleRef.current === 'host') return;
+    revealListPanel();
+    setPopupNavigationCollapsed(false);
+    setPreviewPanelHidden(false);
+  });
+
+  // 变更列表在「变更」页签里:把页签开出来(Git 仓库是 Git 变更,否则是本会话的变更),列表展开。
   const openReviewPanel = useStableCallback(() => {
     if (!showSidePanel || !sid) return;
-    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
     setReviewRequest((n) => n + 1);
+    void Promise.resolve(openNewTabChanges('')).then((opened) => {
+      if (opened) revealPreviewList();
+    });
   });
 
   // 摘要面板的入口:悬浮态先收起自己,再打开目标(右侧「变更」页 / 详情栏「后台任务」页签)。
@@ -5879,8 +5895,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const openSummaryChanges = useStableCallback(() => {
     if (!showSidePanel) return;
     closeSummaryPopup();
-    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
     setReviewRequest((n) => n + 1);
+    void Promise.resolve(openNewTabChanges('')).then((opened) => {
+      if (opened) revealPreviewList();
+    });
   });
   const openSummaryTask = useStableCallback((taskId) => {
     closeSummaryPopup();
@@ -5910,22 +5928,34 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     onEditWorkspace?.(hash);
   });
 
+  // 文件树在「文件」页签里:先把页签开出来(里面开着的文件不动),再在树上定位。
+  const showFilesTab = useStableCallback(() => {
+    if (!previewScope || !sidePanelFilesEnabled) return false;
+    return selectPreview(
+      (prev) => openFilesTab(prev, { ...previewContext, cwd: sidePanelCwd }),
+      revealPreviewList,
+    );
+  });
+
   const locateInFileTree = useStableCallback((path) => {
     if (!showSidePanel || !path) return;
-    if (sidePanelCollapsed || sidePanelListCollapsed) revealListPanel();
-    setFileLocateRequest((prev) => ({ path, includeSelf: true, token: (prev.token || 0) + 1 }));
+    void Promise.resolve(showFilesTab()).then((shown) => {
+      if (!shown) return;
+      setFileLocateRequest((prev) => ({ path, includeSelf: true, token: (prev.token || 0) + 1 }));
+    });
   });
 
   const locatePreviewFile = useStableCallback(({ cwd, path }) => {
     if (!showSidePanel || sessionIsNoWorkspace) return;
     const plan = previewFileLocatePlan({ workspaceCwd: sidePanelCwd, cwd, path });
     if (!plan) return;
-    revealListPanel();
-    setPopupNavigationCollapsed(false);
-    setFileLocateRequest((prev) => ({
-      path: plan.selectedPath, includeSelf: false, emphasize: true,
-      token: (prev.token || 0) + 1,
-    }));
+    void Promise.resolve(showFilesTab()).then((shown) => {
+      if (!shown) return;
+      setFileLocateRequest((prev) => ({
+        path: plan.selectedPath, includeSelf: false, emphasize: true,
+        token: (prev.token || 0) + 1,
+      }));
+    });
   });
 
   const dismissChangeDock = useStableCallback(() => {
@@ -6061,8 +6091,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (previewFileGuardRef.current.isPending()) return false;
     const state = getPreviewTabState();
     const current = activePreviewTab(state, previewContext);
-    const next = activePreviewTab(producer(state), previewContext);
-    const approval = current?.key === next?.key ? true : requestActiveFileLeave();
+    const produced = producer(state);
+    const next = activePreviewTab(produced, previewContext);
+    // 「文件」页签只有一个,换文件就是把原来那个文件换掉:它不是当前页签时也要先问未保存的修改。
+    const kept = new Set(visiblePreviewTabs(produced, previewContext).map((tab) => tab.key));
+    const leaving = new Set(visiblePreviewTabs(state, previewContext)
+      .filter((tab) => !kept.has(tab.key)).map((tab) => tab.key));
+    if (current?.key && current.key !== next?.key) leaving.add(current.key);
+    const approval = leaving.size === 0 ? true : requestPreviewApproval(
+      () => visiblePreviewTabs(getPreviewTabState(), previewContext).filter((tab) => leaving.has(tab.key)),
+    );
     return runAfterFileApproval(approval, () => {
       setPreviewTabState(producer);
       afterSelect?.();
@@ -6087,25 +6125,45 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const popupNavigationWidth = previewPanelVisible ? Math.min(sidePanelWidth, rightPopupWidth) : rightPopupWidth;
   const compactRightPopup = rightPopup && previewPanelVisible
     && rightPopupWidth < MIN_PREVIEW_PANEL_WIDTH + sidePanelWidth;
-  const sidePanelNavigationCollapsed = sidePanelCollapsed || (rightPopup
+  // 列表在页签里面(文件页签的文件树、变更页签的变更列表),没有独立的列表栏。
+  // 「收起」是用户的偏好;弹出层太窄时默认先收着,在弹出层里的开合只管这一次。
+  const sidePanelNavigationCollapsed = rightPopup
     ? (popupNavigationCollapsed ?? (compactRightPopup || sidePanelListCollapsed))
-    : sidePanelListCollapsed);
+    : sidePanelListCollapsed;
   const toggleVisibleSidePanelList = useStableCallback(() => {
     if (rightPopup) setPopupNavigationCollapsed(!sidePanelNavigationCollapsed);
     else onToggleSidePanelList?.();
   });
+  // 开着的页签里有带列表的(文件 / 变更页签)才给列表那一栏留宽度:只有终端、新标签页这类
+  // 页签时面板不白占一栏;有了之后按偏好留位,不随当前页签变,切页签时对话区不抖。
+  const previewListReserved = previewTabs.some((tab) => {
+    const mode = previewTabListMode(tab);
+    return mode === 'changes' || (mode === 'files' && sidePanelFilesEnabled);
+  });
+  const listColumnHidden = sidePanelNavigationCollapsed || !previewListReserved;
+  const previewListMode = previewTabListMode(activePreview);
+  const previewListAvailable = previewPanelVisible
+    && (previewListMode === 'changes' || (previewListMode === 'files' && sidePanelFilesEnabled));
+  // 「文件」页签还没选文件时页签里只有文件树:一直显示,不受收起偏好影响。
+  const previewListForced = previewListAvailable
+    && activePreview?.type === PREVIEW_TAB_TYPES.FILE && !activePreview.path;
+  const previewListVisible = previewListAvailable && (previewListForced || !sidePanelNavigationCollapsed);
+  const sessionChangeList = useMemo(() => (
+    activePreview?.type === PREVIEW_TAB_TYPES.SESSION_CHANGES
+      ? resolveSessionChangesTabContent(activePreview, { changeGroups, changeSummary, turnChangeSets })
+      : null
+  ), [activePreview, changeGroups, changeSummary, turnChangeSets]);
+  // 没有页签就没有东西可显示:弹出层跟着收掉。
   useLayoutEffect(() => {
-    notifyNativeSurfaceOverlayChange();
-  }, [compactRightPopup, sidePanelNavigationCollapsed]);
-  useLayoutEffect(() => {
-    if (rightPopup && !previewPanelVisible && sidePanelNavigationCollapsed) responsiveSidebars.closePopup();
-  }, [rightPopup, previewPanelVisible, sidePanelNavigationCollapsed, responsiveSidebars?.closePopup]);
+    if (rightPopup && !previewPanelVisible) responsiveSidebars.closePopup();
+  }, [rightPopup, previewPanelVisible, responsiveSidebars?.closePopup]);
   useLayoutEffect(() => {
     reportResponsiveContent?.({
       previewAvailable: previewTabsOpen && !previewPanelHidden,
+      listAvailable: previewListReserved,
       summaryAvailable,
     });
-  }, [reportResponsiveContent, previewTabsOpen, previewPanelHidden, summaryAvailable]);
+  }, [reportResponsiveContent, previewTabsOpen, previewPanelHidden, previewListReserved, summaryAvailable]);
   const previewCloseConfirmMessage = previewCloseConfirm
     ? `${previewCloseConfirm.dirtyCount} 个文件有未保存的修改。是否保存后继续？`
     : '';
@@ -6122,8 +6180,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     contentWidth: Math.max(0, layoutWidth - summaryDockedWidth),
     sidePanelWidth,
     previewPanelWidth,
-    sidePanelVisible: sidePanelMounted && rightDocked,
-    sidePanelCollapsed: sidePanelNavigationCollapsed,
+    // 列表占的宽度算在详情面板里(见 previewListReserved)。
+    sidePanelVisible: sidePanelMounted && rightDocked && previewPanelVisible,
+    sidePanelCollapsed: listColumnHidden,
     previewPanelVisible: previewPanelVisible && rightDocked,
     previewPanelMaximized,
     previewPanelAutoFit,
@@ -6135,7 +6194,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     previewPanelMaximized,
     previewPanelVisible,
     previewPanelWidth,
-    sidePanelNavigationCollapsed,
+    listColumnHidden,
     sidePanelMounted,
     sidePanelWidth,
     rightDocked,
@@ -6165,6 +6224,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   useEffect(() => {
     onPreviewPanelVisibleChange?.(previewPanelVisible);
   }, [onPreviewPanelVisibleChange, previewPanelVisible]);
+  useEffect(() => {
+    onPreviewListReservedChange?.(previewListReserved);
+  }, [onPreviewListReservedChange, previewListReserved]);
 
   // line 由聊天正文的文件链接(foo.cpp:42)带入,预览打开后滚动到该行并高亮;
   // 文件树等其它入口不带 line,走原「只打开」语义。
@@ -6186,6 +6248,32 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     });
   }, [previewContext, previewScope, selectPreview, sidePanelCwd, sidePanelCollapsed, onToggleSidePanel, responsiveSidebars?.requestRightPopup]);
 
+  // 变更行 / 文件行的右键动作:预览文件、在文件树中定位。文件树自己处理过的(行上的预览、
+  // 刷新)不重复处理。
+  useEffect(() => {
+    if (!showSidePanel) return undefined;
+    const handler = (event) => {
+      const detail = event.detail || {};
+      if (detail.handled) return;
+      const effect = sidePanelContextActionEffect({
+        action: detail.action,
+        target: detail.target,
+        filesEnabled: sidePanelFilesEnabled,
+        cwd: sidePanelCwd,
+      });
+      if (!effect) return;
+      if (effect.type === SIDE_PANEL_CONTEXT_EFFECTS.OPEN_FILE_PREVIEW) {
+        detail.handled = true;
+        void openFilePreview(effect.normalizedFilePath);
+      } else if (effect.type === SIDE_PANEL_CONTEXT_EFFECTS.LOCATE_IN_FILE_TREE) {
+        detail.handled = true;
+        locateInFileTree(effect.normalizedFilePath);
+      }
+    };
+    window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
+    return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
+  }, [locateInFileTree, openFilePreview, showSidePanel, sidePanelCwd, sidePanelFilesEnabled]);
+
   // transcript 里本地文件链接的兜底入口。assistant 气泡在 Message.jsx 里自带
   // 拦截,但同一片区域还有别的 markdown 渲染位置没有各自的拦截器
   // (ToolBlock 的 task_complete 完成总结、会话摘要),那里的文件链接以前点了
@@ -6204,25 +6292,32 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     else openFilePreview(path, lineAttr ? Number(lineAttr) : null);
   });
 
-  // 有专用原生文件选择器(Desktop 壳)走原生,否则走 web 路径选择器(add-web-path-picker)。
-  // replaceKey:从空白页签的「文件」卡片进来时是那个页签的 key,文件页签接替它的位置;
-  // 取消选择或没开成时空白页签留着。
-  const openPreviewFilePicker = useStableCallback(async (replaceKey = '') => {
+  // 文件树头部的「打开文件」:调出文件选择器(工作区以外的文件也能开),选中的文件在
+  // 「文件」页签里打开。有专用原生文件选择器(Desktop 壳)走原生,否则走 web 路径选择器
+  // (add-web-path-picker)。
+  const openPreviewFilePicker = useStableCallback(async () => {
     if (!sidePanelCwd) return;
     try {
       const picked = await pickPreviewFile(sidePanelCwd, { api });
       if (picked.cancelled || !picked.path) return;
-      const opened = await openFilePreview(picked.path);
-      if (opened && replaceKey) {
-        setPreviewTabState((prev) => replacePreviewTab(prev, {
-          ...previewContext,
-          fromKey: replaceKey,
-          toKey: activePreviewTab(prev, previewContext)?.key,
-        }));
-      }
+      await openFilePreview(picked.path);
     } catch (error) {
       toast({ kind: 'err', text: error?.message || '选择器不可用' });
     }
+  });
+
+  // 「文件」卡片:「文件」页签接替空白页签。页签里右边是文件树,左边等着选文件;
+  // 已经有文件页签时回到它那里(里面开着的文件不动)。
+  const openNewTabFiles = useStableCallback((tabKey) => {
+    if (!previewScope || !sidePanelFilesEnabled) return false;
+    return selectPreview((prev) => {
+      const opened = openFilesTab(prev, { ...previewContext, cwd: sidePanelCwd });
+      return replacePreviewTab(opened, {
+        ...previewContext,
+        fromKey: tabKey,
+        toKey: activePreviewTab(opened, previewContext)?.key,
+      });
+    });
   });
 
   const revealPreviewPanel = useStableCallback(() => {
@@ -6258,9 +6353,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       setPreviewPanelHidden(false);
       return true;
     }
+    // 被「隐藏详情面板」收掉的详情先恢复:右侧只有详情这一块,不恢复的话展开(或弹出层打开)后
+    // 没有东西可显示。弹出层本身由 App 开合。
+    setPreviewPanelHidden(false);
     if (popup || !onExpandRightPanel) return false;
     onExpandRightPanel();
-    if (sidePanelListCollapsed) setPreviewPanelHidden(false);
     return true;
   });
   // 宫格视图里的 ChatView 没有右侧面板,不登记。
@@ -6585,6 +6682,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       setPreviewPanelHidden(false);
     });
   });
+
+  // 变更列表里点文件:页签按回合打开时,仍在那一回合的范围里定位。
+  const openListSessionChange = useStableCallback((filePath) => (
+    openSessionChangePreview(filePath, sessionChangeList?.turnUserMessageId || '')
+  ));
 
   // 后台任务页签(详情栏里每个会话一个)。taskId:字符串 = 定位到该任务(空串 = 任务列表);
   // 不传 = 保留页签里正在看的任务(三点菜单入口)。
@@ -7010,13 +7112,13 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         width: 'auto',
       }
     : {
-        width: rightPopup ? rightPopupWidth - (compactRightPopup || sidePanelNavigationCollapsed ? 0 : sidePanelWidth)
-          : Math.max(0, effectivePreviewPanelWidth),
+        width: rightPopup ? rightPopupWidth
+          : Math.max(0, effectivePreviewPanelWidth
+            + (listColumnHidden ? 0 : effectiveSidePanelWidth)),
       };
-  const sidePanelShellStyle = {
-    width: sidePanelNavigationCollapsed ? 0 : (rightPopup ? popupNavigationWidth
-      : Math.max(0, effectiveSidePanelWidth)),
-  };
+  const previewListWidth = rightPopup ? popupNavigationWidth
+    : Math.max(0, layoutWidth > 0 && !previewPanelMaximized && !listColumnHidden
+      ? effectiveSidePanelWidth : sidePanelWidth);
 
   // 侧边聊天的对话部分:悬浮窗口与详情面板页签共用同一份(同一个控制器)。
   const sideChatViewProps = {
@@ -7075,6 +7177,44 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     onStartSend: sideChat.startSendToMain,
     focusRequest: sideChatFocusRequest,
   };
+  // 面板窗口自己画标题条时(没有系统标题栏),页签栏兼作标题条;「放回主窗口」由窗口外壳画。
+  const panelWindowChrome = panelWindowRole === 'panel' ? (panelWindow?.chrome || null) : null;
+  // 当前页签右侧的列表:文件页签是文件树,变更页签是变更文件列表(PreviewDetailsPanel 摆放)。
+  const activeFilePath = activePreview?.type === PREVIEW_TAB_TYPES.FILE
+    && activePreview.path && (activePreview.cwd || sidePanelCwd) === sidePanelCwd
+    ? activePreview.path : '';
+  const previewListPane = sidePanelMounted && previewListAvailable ? (
+    <SidePanel
+      key={workbenchOwner}
+      owner={workbenchOwner}
+      sessionRef={ref}
+      sessionId={sid}
+      cwd={sidePanelCwd}
+      mode={previewListMode}
+      changesKind={activePreview?.type === PREVIEW_TAB_TYPES.GIT_CHANGES ? 'git' : 'session'}
+      messages={stableChangeMessages}
+      changeGroups={changeGroups}
+      changeSummary={changeSummary}
+      listChangeGroups={sessionChangeList?.groups || null}
+      listChangeSummary={sessionChangeList?.summary || null}
+      fileRefreshKey={fileTreeRefreshKey}
+      fileLocateRequest={fileLocateRequest}
+      filesEnabled={sidePanelFilesEnabled}
+      collapsed={!previewListVisible}
+      busy={busy}
+      onToggleCollapse={previewListForced ? null : toggleVisibleSidePanelList}
+      onOpenFilePicker={sidePanelCwd ? openPreviewFilePicker : null}
+      activeFilePath={activeFilePath}
+      onOpenFilePreview={openFilePreview}
+      onOpenSessionChangePreview={openListSessionChange}
+      onOpenGitChangePreview={openGitChangePreview}
+      onGitBaseChange={updateGitChangeBase}
+      selectedChangeFile={selectedChangeFile}
+      selectedChangeFileRevision={selectedChangeFileRevision}
+      selectedGitChangeFile={selectedGitChangeFile}
+    />
+  ) : null;
+
   // 侧边聊天页签的内容(只在该页签激活时渲染,PreviewDetailsPanel 原样放进页签内容区)。
   const sideChatContent = activePreview?.type === PREVIEW_TAB_TYPES.SIDE_CHAT
     ? <SideChatPanel {...sideChatViewProps} />
@@ -7557,7 +7697,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       )}
       <ResponsiveSidebar side="right" popup={rightPopup}
         onResize={onRightPanelPopupResize} resizeRange={rightPopupRange}
-        hidden={(!previewPanelVisible && sidePanelNavigationCollapsed)
+        hidden={!previewPanelVisible
           || (!!responsiveSidebars?.rightAutoCollapsed && !rightPopup)}
         style={rightPopup ? { width: rightPopupWidth } : (previewPanelMaximized || panelWindowOnly ? { flex: '1 1 auto' } : undefined)}>
       {previewPanelVisible && !previewPanelMaximized && rightDocked && (
@@ -7597,8 +7737,14 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onTogglePresentation={onTogglePreviewPresentation}
             busy={busy}
             selectionContexts={previewSelectionContexts}
-            sidePanelListCollapsed={sidePanelNavigationCollapsed && panelWindowRole !== 'host'}
-            panelWindowAction={sidePanelNavigationCollapsed ? panelWindowAction : null}
+            listPane={previewListPane}
+            listVisible={previewListVisible}
+            listCollapsible={previewListAvailable}
+            listWidth={previewListWidth}
+            onListResizeStart={startSidePanelResize}
+            onListResizeKeyDown={onSidePanelHandleKeyDown}
+            panelWindowAction={panelWindowChrome ? null : panelWindowAction}
+            windowChrome={panelWindowChrome}
             onActivateTab={activatePreview}
             onCloseTab={closePreview}
             onCloseOthers={closeOtherPreviews}
@@ -7613,7 +7759,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onRetargetSimulatorTab={retargetSimulatorPreview}
             onHide={panelWindowOnly ? null : hidePreviewPanel}
             onOpenNewTab={openNewPreviewTab}
-            onNewTabFile={sidePanelCwd ? openPreviewFilePicker : null}
+            onNewTabFile={sidePanelFilesEnabled ? openNewTabFiles : null}
             onNewTabTerminal={health?.console?.available ? openNewTabTerminal : null}
             onNewTabSideChat={titleActionStates.sideChat.enabled && !panelWindowOnly ? openNewTabSideChat : null}
             onNewTabChanges={sid || sidePanelCwd ? openNewTabChanges : null}
@@ -7703,57 +7849,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         }}
         onCancel={dismissSelectionAction}
       />
-      {sidePanelMounted && (
-        <>
-          {!sidePanelNavigationCollapsed && rightDocked && (
-            <div
-              role="separator"
-              aria-label="调整右侧栏宽度"
-              aria-orientation="vertical"
-              tabIndex={0}
-              className="ace-resize-handle ace-resize-handle-right"
-              onPointerDown={startSidePanelResize}
-              onMouseDown={startSidePanelResize}
-              onKeyDown={onSidePanelHandleKeyDown}
-              title="拖动调整右侧栏宽度"
-            />
-          )}
-          <div
-            className={clsx('ace-side-panel-shell', compactRightPopup && 'ace-popup-navigation')}
-            data-ace-native-overlay={compactRightPopup && !sidePanelNavigationCollapsed ? 'overlap' : undefined}
-            data-collapsed={sidePanelNavigationCollapsed ? 'true' : 'false'}
-            data-maximized="false"
-            style={sidePanelShellStyle}
-          >
-            <SidePanel
-              key={workbenchOwner}
-              owner={workbenchOwner}
-              sessionRef={ref}
-              sessionId={sid}
-              cwd={sidePanelCwd}
-              messages={stableChangeMessages}
-              changeGroups={changeGroups}
-              changeSummary={changeSummary}
-              fileRefreshKey={fileTreeRefreshKey}
-              reviewRequest={reviewRequest}
-              fileLocateRequest={fileLocateRequest}
-              filesEnabled={sidePanelFilesEnabled}
-              width={rightPopup ? popupNavigationWidth : sidePanelWidth}
-              collapsed={sidePanelNavigationCollapsed}
-              busy={busy}
-              onToggleCollapse={toggleVisibleSidePanelList}
-              panelWindowAction={panelWindowAction}
-              onOpenFilePreview={openFilePreview}
-              onOpenSessionChangePreview={openSessionChangePreview}
-              onOpenGitChangePreview={openGitChangePreview}
-              onGitBaseChange={updateGitChangeBase}
-              selectedChangeFile={selectedChangeFile}
-              selectedChangeFileRevision={selectedChangeFileRevision}
-              selectedGitChangeFile={selectedGitChangeFile}
-            />
-          </div>
-        </>
-      )}
       </ResponsiveSidebar>
       {expertPickerOpen && (
         <ExpertPickerDialog

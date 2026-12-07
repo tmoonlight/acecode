@@ -123,7 +123,7 @@ export function previewAbsolutePath({ cwd = '', path = '' } = {}) {
 
 export function visiblePreviewTabs(state, { scopeKey = '', sessionId = '' } = {}) {
   const source = state && typeof state === 'object' ? state : {};
-  const fileTabs = source.fileTabsByView?.[viewKey(scopeKey, sessionId)] || [];
+  const fileTabs = singleFileTab(source, scopeKey, sessionId);
   const changeTab = sessionId ? source.changeTabsBySession?.[sessionId] : null;
   const storedBrowserTabs = sessionId ? source.browserTabsBySession?.[sessionId] : null;
   const browserTabs = Array.isArray(storedBrowserTabs)
@@ -144,6 +144,16 @@ export function visiblePreviewTabs(state, { scopeKey = '', sessionId = '' } = {}
 
 function viewKey(scopeKey, sessionId) {
   return JSON.stringify([scopeKey || '', sessionId || '']);
+}
+
+// 「文件」页签每个视图只有一个:文件树和预览都在里面,点别的文件是原地换预览。
+// 旧状态里可能留着多个文件页签(以前一个文件一个):只认当前激活的那个,没有就认最后一个。
+function singleFileTab(source, scopeKey, sessionId) {
+  const stored = source?.fileTabsByView?.[viewKey(scopeKey, sessionId)];
+  if (!Array.isArray(stored) || stored.length === 0) return [];
+  if (stored.length === 1) return stored;
+  const activeKey = source.activeTabByView?.[viewKey(scopeKey, sessionId)];
+  return [stored.find((tab) => tab.key === activeKey) || stored[stored.length - 1]];
 }
 
 function toolTabsForView(source, scopeKey, sessionId) {
@@ -216,7 +226,9 @@ export function transferPreviewTabs(state, from, to, { browserPages = false } = 
       next = openBrowserTab(next, { ...to, pageId: tab.pageId, title: tab.title, favicon: tab.favicon });
       keys.set(tab.key, tab.key);
     } else if (tab.type === PREVIEW_TAB_TYPES.FILE) {
-      next = openFileTab(next, { ...to, cwd: tab.cwd, path: tab.path });
+      next = tab.path
+        ? openFileTab(next, { ...to, cwd: tab.cwd, path: tab.path })
+        : openFilesTab(next, { ...to, cwd: tab.cwd });
       const key = fileTabKey(to.scopeKey, to.sessionId, tab.path);
       keys.set(tab.key, key);
       const owner = viewKey(to.scopeKey, to.sessionId);
@@ -336,45 +348,72 @@ function nextActiveAfterClose(tabs, closedKey, activeKey) {
   return tabs[index + 1]?.key || tabs[index - 1]?.key || '';
 }
 
+// 「文件」页签的键。path 为空 = 还没选文件(页签里只有文件树)。
+export function previewFileTabKey({ scopeKey = '', sessionId = '', path = '' } = {}) {
+  return fileTabKey(scopeKey, sessionId, path);
+}
+
+// 把视图里的「文件」页签换成 tab(每个视图只有一个),排在原来那个的位置上并激活。
+function putFileTab(source, scopeKey, sessionId, tab, previousKey = '') {
+  const view = viewKey(scopeKey, sessionId);
+  let tabOrderByView = source.tabOrderByView;
+  const order = tabOrderByView?.[view];
+  if (previousKey && previousKey !== tab.key && Array.isArray(order) && order.includes(previousKey)) {
+    tabOrderByView = { ...tabOrderByView, [view]: order.map((key) => (key === previousKey ? tab.key : key)) };
+  }
+  return {
+    ...source,
+    fileTabsByView: { ...(source.fileTabsByView || {}), [view]: [tab] },
+    ...(tabOrderByView ? { tabOrderByView } : {}),
+    activeTabByView: { ...(source.activeTabByView || {}), [view]: tab.key },
+  };
+}
+
+// 在「文件」页签里打开一个文件:页签不在就建,在就原地换成这个文件(未保存的修改由调用方
+// 先问过用户,这里直接丢掉旧文件的编辑状态)。
 export function openFileTab(state, { scopeKey = '', sessionId = '', cwd = '', path = '', line = null } = {}) {
   const normalizedPath = normalizeTreePath(path);
   if (!scopeKey || !normalizedPath) return state || {};
   const source = state && typeof state === 'object' ? state : {};
-  const tabs = source.fileTabsByView?.[viewKey(scopeKey, sessionId)] || [];
   const key = fileTabKey(scopeKey, sessionId, normalizedPath);
   // 聊天正文的 foo.cpp:42 链接带行号进来:tab 记录 line + lineRevision(仿
   // expandedFileRevision 模式)。revision 每次带行号打开都递增,让重复点击同一
   // 链接也能触发预览重新滚动。不带行号的打开(文件树点击)不清已有定位。
   const focusLine = Number.isFinite(line) && line > 0 ? Math.floor(line) : null;
-  const existing = tabs.find((tab) => tab.key === key);
-  let nextTabs;
-  if (existing) {
-    nextTabs = focusLine == null ? tabs : tabs.map((tab) => (tab.key === key
-      ? { ...tab, line: focusLine, lineRevision: (tab.lineRevision || 0) + 1 }
-      : tab));
-  } else {
-    nextTabs = [...tabs, {
-      key,
-      type: PREVIEW_TAB_TYPES.FILE,
-      scopeKey,
-      sessionId,
-      cwd,
-      path: normalizedPath,
-      title: normalizedPath.split('/').pop() || normalizedPath,
-      ...(focusLine != null ? { line: focusLine, lineRevision: 1 } : {}),
-    }];
+  const existing = singleFileTab(source, scopeKey, sessionId)[0] || null;
+  if (existing?.key === key) {
+    return putFileTab(source, scopeKey, sessionId, focusLine == null
+      ? existing
+      : { ...existing, line: focusLine, lineRevision: (existing.lineRevision || 0) + 1 });
   }
-  return {
-    ...source,
-    fileTabsByView: {
-      ...(source.fileTabsByView || {}),
-      [viewKey(scopeKey, sessionId)]: nextTabs,
-    },
-    activeTabByView: {
-      ...(source.activeTabByView || {}),
-      [viewKey(scopeKey, sessionId)]: key,
-    },
-  };
+  return putFileTab(source, scopeKey, sessionId, {
+    key,
+    type: PREVIEW_TAB_TYPES.FILE,
+    scopeKey,
+    sessionId,
+    cwd,
+    path: normalizedPath,
+    title: normalizedPath.split('/').pop() || normalizedPath,
+    ...(focusLine != null ? { line: focusLine, lineRevision: 1 } : {}),
+  }, existing?.key || '');
+}
+
+// 打开「文件」页签本身(新标签页的「文件」卡片、在文件列表里定位):已经有就激活它,
+// 里面开着的文件不动;没有就建一个还没选文件的。
+export function openFilesTab(state, { scopeKey = '', sessionId = '', cwd = '' } = {}) {
+  if (!scopeKey) return state || {};
+  const source = state && typeof state === 'object' ? state : {};
+  const existing = singleFileTab(source, scopeKey, sessionId)[0] || null;
+  if (existing) return putFileTab(source, scopeKey, sessionId, existing);
+  return putFileTab(source, scopeKey, sessionId, {
+    key: fileTabKey(scopeKey, sessionId, ''),
+    type: PREVIEW_TAB_TYPES.FILE,
+    scopeKey,
+    sessionId,
+    cwd,
+    path: '',
+    title: '',
+  });
 }
 
 export function updateFileTabDraft(state, {

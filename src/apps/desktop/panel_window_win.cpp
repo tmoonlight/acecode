@@ -6,6 +6,7 @@
 #include "microphone_permission.hpp"
 #include "panel_window_bindings.hpp"
 #include "panel_window_bridge.hpp"
+#include "panel_window_chrome_win.hpp"
 #include "panel_window_policy.hpp"
 #include "panel_window_state.hpp"
 #include "renderer_recovery.hpp"
@@ -42,6 +43,13 @@ constexpr DWORD kPanelWindowExStyle = WS_EX_APPWINDOW;
 constexpr UINT kPanelDestroyMessage = WM_APP + 0x31;
 constexpr UINT kPanelFocusMessage = WM_APP + 0x32;
 constexpr UINT kPanelReloadMessage = WM_APP + 0x33;
+// 页面自己画标题条时发来的窗口命令(panel_window_policy.hpp);拖动 / 缩放会进系统的模态
+// 循环,同样投递到回调返回之后。kPanelResizeMessage 的 wParam 是 FramelessHitTestArea。
+constexpr UINT kPanelDragMessage = WM_APP + 0x34;
+constexpr UINT kPanelResizeMessage = WM_APP + 0x35;
+constexpr UINT kPanelMinimizeMessage = WM_APP + 0x36;
+constexpr UINT kPanelToggleMaximizeMessage = WM_APP + 0x37;
+constexpr UINT kPanelStateMessage = WM_APP + 0x38;
 // 用户点关闭按钮后,等页面处理 acecode:panel-window-closing 的上限。
 constexpr UINT_PTR kPanelCloseTimer = 0xACE5;
 constexpr UINT kPanelCloseTimeoutMs = 100;
@@ -61,6 +69,9 @@ struct PanelWindow {
     BOOL accelerator_keys = TRUE;
     bool closing = false;
     bool minimized = false;
+    // 页面自己画标题条:窗口没有系统标题栏(请求地址带 ace_panel_chrome=1 时)。
+    bool custom_chrome = false;
+    bool maximized = false;  // 上次告诉页面的最大化状态
     RendererRecoveryTracker reloads;
 };
 
@@ -161,6 +172,14 @@ void apply_panel_frame_theme(HWND hwnd) {
     ::DwmSetWindowAttribute(hwnd, kDwmUseImmersiveDarkMode, &dark, sizeof(dark));
 }
 
+// 把最大化状态告诉页面(它据此画「还原」图标、收起顶边的缩放把手)。
+void push_panel_window_state(PanelWindow& panel) {
+    if (!panel.custom_chrome || !panel.webview) return;
+    panel.maximized = ::IsZoomed(panel.hwnd) != FALSE;
+    panel.webview->ExecuteScript(
+        utf8_to_wide(panel_window_state_script(panel.maximized, false)).c_str(), nullptr);
+}
+
 void focus_panel_window(HWND hwnd) {
     show_window_in_foreground(hwnd, [hwnd] {
         ::ShowWindow(hwnd, ::IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
@@ -225,8 +244,18 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
         return 1;
     }
+    case WM_NCCALCSIZE:
+        if (panel && panel->custom_chrome) return panel_frameless_nc_calc(hwnd, wparam, lparam);
+        break;
+    case WM_NCHITTEST:
+        if (panel && panel->custom_chrome) return panel_frameless_hit_test(hwnd, lparam);
+        break;
     case WM_SIZE:
         if (panel && wparam != SIZE_MINIMIZED) resize_panel_webview(*panel);
+        if (panel && panel->custom_chrome && wparam != SIZE_MINIMIZED &&
+            panel->maximized != (wparam == SIZE_MAXIMIZED)) {
+            push_panel_window_state(*panel);
+        }
         if (panel && panel->minimized != (wparam == SIZE_MINIMIZED)) {
             panel->minimized = wparam == SIZE_MINIMIZED;
             // 最小化期间送来的布局把浏览器藏了,恢复后按最后一份布局重新摆放。
@@ -286,6 +315,26 @@ LRESULT CALLBACK panel_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
         if (msg == kPanelFocusMessage) {
             focus_panel_window(hwnd);
+            return 0;
+        }
+        if (msg == kPanelDragMessage) {
+            start_panel_window_drag(hwnd);
+            return 0;
+        }
+        if (msg == kPanelResizeMessage) {
+            start_panel_window_resize(hwnd, static_cast<FramelessHitTestArea>(wparam));
+            return 0;
+        }
+        if (msg == kPanelMinimizeMessage) {
+            minimize_panel_window(hwnd);
+            return 0;
+        }
+        if (msg == kPanelToggleMaximizeMessage) {
+            toggle_panel_window_maximized(hwnd);
+            return 0;
+        }
+        if (msg == kPanelStateMessage) {
+            if (panel) push_panel_window_state(*panel);
             return 0;
         }
         if (msg == kPanelReloadMessage) {
@@ -364,7 +413,8 @@ PanelWindowFeatures read_window_features(ICoreWebView2NewWindowRequestedEventArg
     return features;
 }
 
-PanelWindowPlacement compute_panel_placement(const PanelWindowFeatures& features) {
+PanelWindowPlacement compute_panel_placement(const PanelWindowFeatures& features,
+                                             bool custom_chrome) {
     auto& state = panel_windows();
     if (!state.remembered_loaded) {
         state.remembered = read_panel_window_bounds();
@@ -383,7 +433,11 @@ PanelWindowPlacement compute_panel_placement(const PanelWindowFeatures& features
     request.screen_scale = static_cast<double>(dpi) / 96.0;
     request.content_scale = request.screen_scale * current_main_zoom();
     RECT frame{};
-    if (::AdjustWindowRectExForDpi(&frame, kPanelWindowStyle, FALSE, kPanelWindowExStyle, dpi)) {
+    if (custom_chrome) {
+        // 没有系统标题栏:外框只比内容区多出左 / 右 / 下三条缩放边。
+        request.frame = panel_frameless_frame(dpi);
+    } else if (::AdjustWindowRectExForDpi(&frame, kPanelWindowStyle, FALSE, kPanelWindowExStyle,
+                                          dpi)) {
         request.frame = {-frame.left, -frame.top, frame.right, frame.bottom};
     }
     request.invisible_frame = invisible_resize_frame(dpi);
@@ -492,15 +546,23 @@ void install_panel_handlers(PanelWindow& panel) {
                     forward_bridge_call(*panel, *call);
                     return S_OK;
                 }
-                switch (parse_panel_window_message(message)) {
-                case PanelWindowCommand::Close:
-                    ::PostMessageW(panel->hwnd, kPanelDestroyMessage, 0, 0);
-                    break;
-                case PanelWindowCommand::Focus:
-                    ::PostMessageW(panel->hwnd, kPanelFocusMessage, 0, 0);
-                    break;
-                case PanelWindowCommand::None:
-                    break;
+                const PanelWindowMessage command = parse_panel_window_message(message);
+                UINT posted = 0;
+                switch (command.command) {
+                case PanelWindowCommand::Close: posted = kPanelDestroyMessage; break;
+                case PanelWindowCommand::Focus: posted = kPanelFocusMessage; break;
+                case PanelWindowCommand::Drag: posted = kPanelDragMessage; break;
+                case PanelWindowCommand::Resize: posted = kPanelResizeMessage; break;
+                case PanelWindowCommand::Minimize: posted = kPanelMinimizeMessage; break;
+                case PanelWindowCommand::ToggleMaximize: posted = kPanelToggleMaximizeMessage; break;
+                case PanelWindowCommand::QueryState: posted = kPanelStateMessage; break;
+                case PanelWindowCommand::None: break;
+                }
+                // 窗口命令只在页面自己画标题条的窗口上有效。
+                const bool chrome_command = posted != 0 && posted != kPanelDestroyMessage &&
+                                            posted != kPanelFocusMessage;
+                if (posted != 0 && (!chrome_command || panel->custom_chrome)) {
+                    ::PostMessageW(panel->hwnd, posted, static_cast<WPARAM>(command.resize), 0);
                 }
                 return S_OK;
             }).Get(),
@@ -653,6 +715,7 @@ void navigate_panel(PanelWindow& panel) {
 void start_panel_navigation(PanelWindow& panel) {
     const std::uint64_t serial = panel.serial;
     std::string init_script = kPanelWindowInitScript;
+    if (panel.custom_chrome) init_script += "\n" + panel_window_chrome_init_script("windows");
     if (const auto& extra = panel_windows().bridge.init_script; !extra.empty()) {
         init_script += "\n" + extra;
     }
@@ -720,12 +783,16 @@ bool open_panel_window(ICoreWebView2& opener,
     }
 
     auto& state = panel_windows();
-    const PanelWindowPlacement placement = compute_panel_placement(read_window_features(args));
+    // 这份前端会自己画标题条(地址里声明了)才去掉系统标题栏;旧前端保留系统标题栏。
+    const bool custom_chrome = panel_window_wants_custom_chrome(url);
+    const PanelWindowPlacement placement =
+        compute_panel_placement(read_window_features(args), custom_chrome);
     auto panel = std::make_unique<PanelWindow>();
     panel->serial = state.next_serial++;
     panel->id = id;
     panel->url = url;
     panel->origin = web_origin(url);
+    panel->custom_chrome = custom_chrome;
     read_opener_settings(opener, *panel);
 
     const HWND hwnd = ::CreateWindowExW(
@@ -744,6 +811,8 @@ bool open_panel_window(ICoreWebView2& opener,
     const std::uint64_t serial = panel->serial;
     ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, static_cast<LONG_PTR>(serial));
     state.windows.emplace(serial, std::move(panel));
+    // 建窗口时序号还没挂上,第一次算外框走的是默认处理:挂上之后让系统重新算一次。
+    if (custom_chrome) refresh_panel_frame(hwnd);
     apply_panel_frame_theme(hwnd);
     ::ShowWindow(hwnd, placement.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     ::SetForegroundWindow(hwnd);

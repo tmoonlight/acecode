@@ -5,7 +5,7 @@
 //
 // 约定:
 //   - 代理沿用 ProxyResolver 的判定,直连时显式禁用 libcurl 自己的环境变量代理,
-//     与 cpr 调用点行为一致;TLS 保留 NoRevoke,证书校验交给 TLS 后端。
+//     与 cpr 调用点行为一致;TLS 与 build_ssl_options 同一口径(不校验证书)。
 //   - receive() 只返回重组好的完整消息;ping 由 libcurl 自动回 pong,控制帧不上抛。
 //   - 单条消息超过 max_message_bytes 视为协议错误,连接随即关闭。
 //   - 一个线程 receive、另一个线程 send_text 是允许的(内部串行化 curl 调用);

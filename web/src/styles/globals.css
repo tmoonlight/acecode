@@ -67,6 +67,9 @@
 
 :root {
   --ace-topbar-height: 41px;
+  /* 顶栏按钮的边长;窗口按钮(.ace-window-control)按它画,面板窗口右上角的窗口按钮不在顶栏里,
+     也从这里取同一个值。触屏时顶栏自己放大(@media (pointer: coarse))。 */
+  --ace-topbar-control-size: 24px;
   /* Match the native pointer's fixed contrast edges on either theme. */
   --ace-computer-pointer-outline: #181818;
   --ace-computer-pointer-highlight: #ffffff;
@@ -1829,8 +1832,8 @@ body {
 
 /* Desktop frameless window chrome */
 .ace-topbar {
-  /* Add 5px above and 6px below the original 30px row without enlarging controls. */
-  --ace-topbar-control-size: 24px;
+  /* Add 5px above and 6px below the original 30px row without enlarging controls
+     (--ace-topbar-control-size, 24px, defined on :root). */
   /* Four 24px controls, three 4px gaps, and the topbar's own 8px left padding. */
   --ace-topbar-navigation-min-width: 116px;
   /* Must equal the topbar's own left padding (px-2 in TopBar.jsx; the macOS
@@ -1880,10 +1883,6 @@ body {
 }
 .ace-topbar .ace-session-title-actions > button {
   width: var(--ace-topbar-control-size);
-  height: var(--ace-topbar-control-size);
-}
-.ace-topbar .ace-window-control {
-  width: calc(var(--ace-topbar-control-size) * 1.2);
   height: var(--ace-topbar-control-size);
 }
 .ace-sidebar-fixed-nav {
@@ -1998,12 +1997,13 @@ body {
   gap: 1px;
   margin-left: 4px;
 }
+/* 主窗口顶栏和面板窗口右上角共用这一组(WindowControls.jsx),别在别处另写尺寸。 */
 .ace-window-control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 30px;
+  width: calc(var(--ace-topbar-control-size) * 1.2);
+  height: var(--ace-topbar-control-size);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -2395,9 +2395,12 @@ body {
 }
 /* Claude 风格外壳:侧栏是一整根从窗口顶部通到底部的浅灰色柱子(右边 1px 竖线
    经 .ace-topbar::before 延伸穿过顶栏),顶栏与主内容区同为白色;侧栏/顶栏内
-   的 hover 底色改用 --ace-shell-hi,否则 surface-hi 与 --ace-bg 几乎同色。 */
+   的 hover 底色改用 --ace-shell-hi,否则 surface-hi 与 --ace-bg 几乎同色。
+   面板窗口右上角的窗口按钮与顶栏的是同一组,悬停底色也跟顶栏走(它们下面的页签栏
+   底色就是 surface-hi,不换的话悬停看不出来)。 */
 .ace-sidebar,
-.ace-topbar {
+.ace-topbar,
+.ace-panel-window-controls {
   --ace-surface-hi: var(--ace-shell-hi);
   --ace-surface-hi-rgb: var(--ace-shell-hi-rgb);
 }
@@ -5535,6 +5538,9 @@ a.ace-thread-link:focus-visible {
   align-items: center;
   border-left: 1px solid var(--ace-border);
 }
+.ace-preview-details-actions:empty {
+  display: none;
+}
 .ace-preview-details-add {
   width: 28px;
   height: 32px;
@@ -5573,6 +5579,47 @@ a.ace-thread-link:focus-visible {
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+/* 页签内容与它右侧的列表(文件页签的文件树、变更页签的变更列表)并排;列表属于页签,
+   在页签栏下面,其它类型的页签没有这一栏。 */
+.ace-preview-details-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.ace-preview-details-content {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ace-preview-details-list {
+  flex: 0 1 auto;
+  min-width: 160px;
+  max-width: 70%;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  border-left: 1px solid var(--ace-border);
+}
+.ace-preview-details-list[hidden] {
+  display: none;
+}
+/* 「文件」页签还没选文件:左边空着,文件树在右边。 */
+.ace-preview-files-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ace-fg-mute);
+  font-size: 13px;
+}
+/* 面板窗口没有系统标题栏时页签栏兼作标题条:这一段页签占不到,留给拖动窗口。 */
+.ace-preview-details-drag-gap {
+  flex: 0 0 var(--ace-panel-window-drag-gap, 96px);
 }
 
 /* 加号打开的空白页签(版式照 Codex 的 New Tab「打开」区):一排工具卡片,
@@ -7325,32 +7372,7 @@ a.ace-thread-link:focus-visible {
   }
 }
 
-/* SidePanel — single 视图右侧工作区面板(变更 / 文件) */
-/* shell 接收 inline width 控制占位,展开/收起即时切换。SidePanel 保持挂载,
-   保留内部 tab/cache 状态。 */
-.ace-side-panel-shell {
-  position: relative;
-  z-index: 1;
-  box-shadow: var(--ace-panel-edge-shadow);
-  flex: 0 0 auto;
-  border-top: 1px solid var(--ace-border);
-  border-left: 1px solid var(--ace-border);
-  border-top-left-radius: 12px;
-  display: flex;
-  overflow: hidden;
-  transition: none;
-}
-.ace-side-panel-shell[data-collapsed="true"] {
-  opacity: 0;
-  pointer-events: none;
-}
-/* 右侧卡片的左上圆角只给最靠左的那块:预览面板打开时它在前,右侧列表面板
-   紧贴其后,圆角与顶边线由预览面板承担,列表面板只保留分隔用的左边线。 */
-.ace-preview-details-shell ~ .ace-side-panel-shell {
-  border-top-left-radius: 0;
-  box-shadow: none;
-}
-
+/* 详情面板页签里的列表(文件树 / 变更列表),见 SidePanel.jsx。 */
 .ace-side-panel {
   flex: 1;
   display: flex;
@@ -7358,23 +7380,21 @@ a.ace-thread-link:focus-visible {
   background: var(--ace-surface-alt);
   overflow: hidden;
 }
+/* 列表头部的一行按钮;高度与左边文件预览的面包屑行相同,两条底边连成一线。 */
 .ace-side-tabs {
   display: flex;
   align-items: center;
-  height: 36px;
-  padding: 6px;
+  gap: 2px;
+  height: 33px;
+  padding: 0 6px;
   background: var(--ace-surface-hi);
+  border-bottom: 1px solid var(--ace-border);
   flex-shrink: 0;
   box-sizing: border-box;
 }
-.ace-side-tabs-list {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
+.ace-side-tabs-spacer {
+  flex: 1 1 auto;
   min-width: 0;
-  padding: 0;
 }
 /* Default blue/light chrome shares the sidebar surface, without changing hover
    tokens or other palettes. Missing attributes are the initial light defaults. */
@@ -7382,35 +7402,6 @@ a.ace-thread-link:focus-visible {
   :is(.ace-preview-details-tabs, .ace-agent-browser-toolbar, .ace-side-tabs) {
   background: var(--ace-shell-bg);
 }
-.ace-side-tab {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  height: 24px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ace-fg-mute);
-  font-size: 13px;
-  font-weight: 400;
-  cursor: pointer;
-  transition: color .15s ease, border-color .15s ease, background .15s ease;
-}
-.ace-side-tab:hover {
-  color: var(--ace-fg);
-  background: var(--ace-surface-alt);
-}
-.ace-side-tab[aria-selected="true"] {
-  color: var(--ace-accent);
-  font-weight: 600;
-  border-color: rgba(var(--ace-accent-rgb), 0.42);
-  background: var(--ace-accent-bg);
-}
-.ace-side-tab:focus-visible {
-  outline: 2px solid var(--ace-accent);
-  outline-offset: 1px;
-}
-
 .ace-change-view-toggle {
   display: inline-flex;
   align-items: center;
@@ -7461,7 +7452,6 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn,
 .ace-side-panel-collapse-btn,
 .ace-side-panel-collapse-tree-btn,
-.ace-side-panel-window-btn,
 .ace-side-panel-refresh-btn {
   width: 28px;
   height: 24px;
@@ -7478,7 +7468,6 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn:hover,
 .ace-side-panel-collapse-btn:hover,
 .ace-side-panel-collapse-tree-btn:hover,
-.ace-side-panel-window-btn:hover,
 .ace-side-panel-refresh-btn:hover {
   color: var(--ace-fg);
   background: var(--ace-surface-alt);
@@ -7491,7 +7480,6 @@ a.ace-thread-link:focus-visible {
 .ace-sidebar-heading-collapse-btn:focus-visible,
 .ace-side-panel-collapse-btn:focus-visible,
 .ace-side-panel-collapse-tree-btn:focus-visible,
-.ace-side-panel-window-btn:focus-visible,
 .ace-side-panel-refresh-btn:focus-visible {
   outline: 2px solid var(--ace-accent);
   outline-offset: -2px;

@@ -65,14 +65,14 @@ function Fixture(){
   <aside className="ace-sidebar" style={{width:150,flexShrink:0,padding:12}}>工作区</aside>
   <section style={{width:panelWidth,minWidth:0,display:'flex',flexDirection:'column',border:'1px solid var(--ace-border)'}}>
    <PreviewDetailsPanel owner="breadcrumb-fixture" api={api} cwd={root} workspaceCwd={workspace?root:''}
-    tabs={visiblePreviewTabs(tabState,context)} activeTab={current} sidePanelListCollapsed={true}
+    tabs={visiblePreviewTabs(tabState,context)} activeTab={current} listCollapsible={true} listVisible={false}
     onToggleSidePanelList={()=>{window.listToggles=(window.listToggles||0)+1;}}
     onActivateTab={key=>setTabState(s=>activatePreviewTab(s,{...context,tabKey:key}))}
     onEditFileTab={(key,patch)=>setTabState(s=>updateFileTabDraft(s,{...context,tabKey:key,patch}))}
     onOpenFilePreview={open} onOpenBrowser={url=>{window.openedBrowserUrl=url;}} />
   </section>
   <section data-fixture-chrome style={{width:180,minWidth:0}}>
-   <div className="ace-side-tabs"><button className="ace-side-tab" aria-selected="true">变更</button><button className="ace-side-tab">文件</button></div>
+   <div className="ace-side-tabs"><span className="ace-side-tabs-spacer" /></div>
    <div className="ace-agent-browser-toolbar">浏览器工具栏</div>
   </section>
  </main>;
@@ -119,7 +119,7 @@ try {
       const probe=document.createElement('div');probe.style.background='var(--ace-surface-hi)';document.body.append(probe);
       const high=getComputedStyle(probe).backgroundColor;probe.remove();
       return {sidebar:css('.ace-sidebar'),high,bars:['.ace-preview-details-tabs','.ace-agent-browser-toolbar','.ace-side-tabs'].map(css),
-        selected:getComputedStyle(document.querySelector('.ace-side-tab')).color,accent:getComputedStyle(document.documentElement).getPropertyValue('--ace-accent').trim()};
+        accent:getComputedStyle(document.documentElement).getPropertyValue('--ace-accent').trim()};
     });
     colors.bars.forEach(value=>assert.equal(value,mode==='light'&&color==='blue'?colors.sidebar:colors.high,`${mode}/${color}`));
   }
@@ -128,13 +128,14 @@ try {
   await nav.getByRole('button',{name:'web',exact:true}).click();
   await row('web').waitFor();
   assert.equal(await row('web').getAttribute('aria-selected'),'true');
+  // 「文件」页签只有一个:从面包屑里开别的文件是原地换预览,不多开页签。
   await row('docs').click();await row('docs/guide.md').click();await active('docs/guide.md');
-  assert.equal(await page.getByRole('tab').count(),2);
+  assert.equal(await page.getByRole('tab').count(),1);
   await openRoot();await row('web').click();await row('web/index.html').click();await active('web/index.html');
-  assert.equal(await page.getByRole('tab').count(),2);
-  assert.equal(await page.getByRole('button',{name:'展开列表面板'}).getAttribute('aria-expanded'),'false');
+  assert.equal(await page.getByRole('tab').count(),1);
+  assert.equal(await page.getByRole('button',{name:'展开列表'}).getAttribute('aria-expanded'),'false');
   assert.equal(await page.evaluate(()=>window.listToggles||0),0);
-  console.log('[pass] directory segment browses siblings; nested file opens and existing tab is reused');
+  console.log('[pass] directory segment browses siblings; nested file opens in the single file tab');
   await nav.getByRole('button',{name:'index.html',exact:true}).focus();await page.keyboard.press('ArrowDown');
   await row('web/index.html').waitFor();
   await page.waitForFunction(()=>document.activeElement?.dataset.path==='web/index.html');
@@ -179,7 +180,8 @@ try {
   await nav.getByRole('button',{name:'index.html',exact:true}).click();await row('web/style.css').click();
   await page.waitForFunction(()=>window.fixture.pending?.dirtyCount===1);
   await page.evaluate(()=>window.fixture.choose('discard'));await active('web/style.css');
-  assert.equal(await page.evaluate(()=>window.fixture.tabs.find(t=>t.path==='web/index.html').edit.text), 'original');
+  // 放弃修改后原来那个文件被换掉:文件页签仍然只有一个,旧文件的编辑状态不带到新文件上。
+  assert.deepEqual(await page.evaluate(()=>window.fixture.tabs.map(t=>[t.path,t.edit?.text??null])), [['web/style.css',null]]);
   console.log('[pass] breadcrumb callback respects unsaved-file cancel and discard before switching');
   await page.waitForFunction(()=>document.querySelector('.ace-preview-details-body')?.textContent.includes('Workspace navigation'));
   await openRoot();await row('web').click();await row('web/src').click();await row('web/src/app.js').waitFor();

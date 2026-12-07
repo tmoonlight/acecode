@@ -70,24 +70,30 @@ run('validateUiPrefs accepts old objects without showAceCodeAvatar', () => {
   }), true);
 });
 
-run('right panel restores a separately hidden list without losing layout preferences', () => {
+// 触发场景:右侧面板没收起,但当前没有页签可看(列表在页签里面,没有页签就什么都不显示)。
+// 期望行为:算作隐藏;此时再「打开」不改任何偏好(由调用方开一个空白页签),
+//           列表的收起偏好原样保留。
+// 回归表现:开合右侧面板把用户收起的列表又强制带出来。
+run('right panel without tabs counts as hidden and toggling keeps the list preference', () => {
   const before = { ...DEFAULT_UI_PREFS, sidePanelCollapsed: false, sidePanelListCollapsed: true, sidePanelMaximized: true };
   assert.equal(rightPanelHidden(before, false), true);
-  const after = toggleRightPanel(before, false);
-  assert.equal(after.sidePanelCollapsed, false);
-  assert.equal(after.sidePanelListCollapsed, false);
-  assert.equal(after.sidePanelMaximized, true);
-  assert.equal(before.sidePanelListCollapsed, true);
+  assert.strictEqual(toggleRightPanel(before, false), before);
+  for (const sidePanelListCollapsed of [true, false]) {
+    assert.equal(rightPanelHidden({ ...before, sidePanelListCollapsed }, false), true);
+    assert.equal(rightPanelHidden({ ...before, sidePanelListCollapsed }, true), false);
+  }
 });
 
-run('right panel closes visible details and restores navigation on reopening', () => {
+// 触发场景:右侧面板开着(有页签),用户收起它,之后再打开。
+// 期望行为:收起只动总开关;再打开时列表的收起偏好还是用户原来选的。
+run('right panel closes and reopens without touching the list preference', () => {
   const before = { ...DEFAULT_UI_PREFS, sidePanelCollapsed: false, sidePanelListCollapsed: true };
   assert.equal(rightPanelHidden(before, true), false);
   const closed = toggleRightPanel(before, true);
   assert.equal(closed.sidePanelCollapsed, true);
   assert.equal(closed.sidePanelListCollapsed, true);
   assert.equal(rightPanelHidden(closed, true), true);
-  assert.deepEqual(toggleRightPanel(closed, false), { ...DEFAULT_UI_PREFS, sidePanelCollapsed: false });
+  assert.deepEqual(toggleRightPanel(closed, false), before);
 });
 
 // 触发场景:右侧面板里有页签,用户用顶栏按钮把整个右侧收起,再点一次打开。
@@ -102,17 +108,19 @@ run('reopening the right panel from the top bar keeps the list as it was', () =>
     assert.equal(closed.sidePanelCollapsed, true);
     assert.strictEqual(expandRightPanel(opened), opened);
   }
-  // 列表收着、详情可见:展开后右侧不算隐藏;详情不可见时仍算隐藏,要由调用方把详情露出来。
+  // 展开后有页签可看才不算隐藏;没有页签时仍算隐藏,要由调用方开出页签。
   const detailsOnly = expandRightPanel({ ...DEFAULT_UI_PREFS, sidePanelCollapsed: true, sidePanelListCollapsed: true });
   assert.equal(rightPanelHidden(detailsOnly, true), false);
   assert.equal(rightPanelHidden(detailsOnly, false), true);
 });
 
-run('opening details from a fully hidden right panel keeps the list hidden', () => {
+// 触发场景:右侧面板收着时点了对话里的文件链接,要把详情露出来。
+// 期望行为:只展开总开关;列表(文件树 / 变更列表)的收起偏好原样保留。
+run('opening details from a fully hidden right panel keeps the list preference', () => {
   for (const sidePanelListCollapsed of [false, true, undefined]) {
     const before = { ...DEFAULT_UI_PREFS, sidePanelListCollapsed, sidePanelMaximized: true };
     const after = revealRightPanelDetails(before);
-    assert.deepEqual(after, { ...before, sidePanelCollapsed: false, sidePanelListCollapsed: true });
+    assert.deepEqual(after, { ...before, sidePanelCollapsed: false });
     assert.equal(rightPanelHidden(after, true), false);
     assert.equal(before.sidePanelCollapsed, true);
     assert.strictEqual(revealRightPanelDetails(after), after);

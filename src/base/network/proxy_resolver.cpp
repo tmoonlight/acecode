@@ -152,6 +152,22 @@ std::string pac_failure_key(const ResolvedProxy& system) {
     return std::string(system.pac_auto_detect ? "auto|" : "-|") + system.pac_url;
 }
 
+// 「上次结论」按协议 + 主机记:PAC 脚本看的就是这两样(https 的路径本来也不交给脚本)。
+std::string pac_host_key(const std::string& target_url) {
+    const std::string scheme = scheme_of(target_url);
+    return (scheme.empty() ? std::string("https") : scheme) + "|" + host_of(target_url);
+}
+
+// 记住的主机数上限。到了就整表清空重记,最近一次的代理另存,不受影响。
+constexpr std::size_t kPacKnownResultsMax = 512;
+
+// 不带点的内网短名:按脚本的通行写法(isPlainHostName)一定是直连。私有网段的 IP
+// 在求值 PAC 之前就按 local-direct 直连了,到不了用它的地方。
+bool is_plain_host_name(const std::string& host) {
+    return !host.empty() && host.find('.') == std::string::npos &&
+           host.find(':') == std::string::npos;
+}
+
 // PAC 求值失败或在失败记忆期内:退回 auto_detect() 找到的系统手填代理。
 // 系统设置里的「不走代理的地址」只作用于手填代理(PAC 自己决定直连)。
 ResolvedProxy manual_fallback_for(const ResolvedProxy& system, const std::string& target_host) {
@@ -161,6 +177,14 @@ ResolvedProxy manual_fallback_for(const ResolvedProxy& system, const std::string
 }
 
 } // anonymous namespace
+
+std::chrono::seconds pac_failure_retry_after(bool has_script_url, bool has_fallback_proxy,
+                                             int failure_streak) {
+    if (has_script_url && !has_fallback_proxy && failure_streak <= 1) {
+        return kPacFirstFailureRetryAfter;
+    }
+    return kPacFailureRetryAfter;
+}
 
 void set_system_pac_for_testing(SystemPacFn fn) {
     std::lock_guard<std::mutex> lk(system_pac_fn_mu());
@@ -324,6 +348,7 @@ void ProxyResolver::init(const NetworkConfig& cfg) {
     fallback_original_source_.clear();
     fallback_reason_.clear();
     clear_pac_state_unlocked();
+    forget_pac_results_unlocked();
     rebuild_no_proxy_list_unlocked();
 }
 
@@ -345,6 +370,7 @@ void ProxyResolver::reconfigure(const NetworkConfig& cfg) {
     auto_cache_valid_ = false;
     clear_fallback_unlocked();
     clear_pac_state_unlocked();
+    forget_pac_results_unlocked();
     rebuild_no_proxy_list_unlocked();
     LOG_INFO("[proxy] network settings changed: mode=" + cfg_.proxy_mode);
 }
@@ -352,7 +378,92 @@ void ProxyResolver::reconfigure(const NetworkConfig& cfg) {
 void ProxyResolver::clear_pac_state_unlocked() {
     pac_failure_key_.clear();
     pac_failure_until_ = {};
+    pac_failure_streak_ = 0;
     reset_system_pac_state();
+}
+
+void ProxyResolver::forget_pac_results_unlocked() const {
+    pac_memory_key_.clear();
+    pac_known_results_.clear();
+    pac_last_proxy_ = {};
+    pac_last_proxy_retry_at_ = {};
+}
+
+void ProxyResolver::remember_pac_result_unlocked(const std::string& key,
+                                                 const std::string& target_url,
+                                                 const ResolvedProxy& result) const {
+    if (pac_memory_key_ != key) {
+        forget_pac_results_unlocked();
+        pac_memory_key_ = key;
+    }
+    if (pac_known_results_.size() >= kPacKnownResultsMax) pac_known_results_.clear();
+    pac_known_results_[pac_host_key(target_url)] = ResolvedProxy{result.url, result.source};
+    if (!result.url.empty()) pac_last_proxy_ = ResolvedProxy{result.url, result.source};
+}
+
+ResolvedProxy ProxyResolver::pac_failure_fallback(const ResolvedProxy& system,
+                                                  const std::string& target_url) const {
+    const std::string target_host = host_of(target_url);
+    // 系统里手填了代理:沿用原规则(与 Chromium 一致),不看记忆。
+    if (!system.url.empty()) return manual_fallback_for(system, target_host);
+
+    const std::string key = pac_failure_key(system);
+    const std::string host_key = pac_host_key(target_url);
+    std::string last_proxy;
+    bool probe_enabled = false;
+    int probe_timeout_ms = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pac_memory_key_ != key) return manual_fallback_for(system, target_host);
+        // 这个主机求值成功过:沿用那次的结论。脚本说过直连的内网主机(模型服务多半
+        // 在这里)继续直连,不能因为脚本一时取不到就改走外网代理。
+        if (const auto known = pac_known_results_.find(host_key);
+            known != pac_known_results_.end()) {
+            return {known->second.url, kPacLastKnownSource};
+        }
+        last_proxy = pac_last_proxy_.url;
+        probe_enabled = cfg_.proxy_probe_enabled;
+        probe_timeout_ms = cfg_.proxy_probe_timeout_ms;
+    }
+    if (last_proxy.empty()) return manual_fallback_for(system, target_host);
+
+    // 没求值过的主机:直连连得上就直连(和改动前一样),连不上才用最近一次的代理。
+    // 只配了脚本的内网里公网域名连解析都过不了,这一步很快就有结论。
+    bool direct = is_plain_host_name(target_host);
+    if (!direct && probe_enabled) {
+        const int port = port_of(target_url);
+        direct = port > 0 && current_tcp_probe()(target_host, port, probe_timeout_ms).reason ==
+                                 TcpProbeReason::Ok;
+    }
+    ResolvedProxy guess{direct ? std::string() : last_proxy, kPacLastKnownSource};
+    {
+        // 记下来,失败记忆期内同一主机的后续请求不再探测;下次求值成功会覆盖它。
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pac_memory_key_ == key) {
+            if (pac_known_results_.size() >= kPacKnownResultsMax) pac_known_results_.clear();
+            pac_known_results_[host_key] = guess;
+        }
+    }
+    return guess;
+}
+
+bool ProxyResolver::remembered_pac_proxy_usable_unlocked(const ResolvedProxy& resolved) {
+    if (!cfg_.proxy_probe_enabled) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < pac_last_proxy_retry_at_) return false;
+    const std::string host = host_of(resolved.url);
+    const int port = port_of(resolved.url);
+    if (host.empty() || port <= 0) return true;
+    const auto result = current_tcp_probe()(host, port, cfg_.proxy_probe_timeout_ms);
+    if (result.reason == TcpProbeReason::Ok) return true;
+    // 脚本取不到、上次的代理也连不上:离开了那个网络,或刚唤醒网络还没通。这段时间
+    // 直连;记忆留着,也不置进程级回退 —— 网络恢复后下一次探测通过就接着用,不用等
+    // 用户 /proxy refresh。
+    pac_last_proxy_retry_at_ = now + kPacLastProxyRetryAfter;
+    LOG_INFO("[proxy] last known PAC proxy " + redact_credentials(resolved.url) +
+             " unreachable (" + tcp_probe_reason_name(result.reason) + "); using direct for " +
+             std::to_string(kPacLastProxyRetryAfter.count()) + " seconds");
+    return false;
 }
 
 void ProxyResolver::clear_fallback_unlocked() {
@@ -537,37 +648,51 @@ ResolvedProxy ProxyResolver::effective_unlocked(const std::string& target_url,
 ResolvedProxy ProxyResolver::resolve_pac_outside_lock(const ResolvedProxy& system,
                                                       const std::string& target_url) const {
     const std::string key = pac_failure_key(system);
-    const std::string target_host = host_of(target_url);
     const auto remembered_failure = [this, &key] {
         std::lock_guard<std::mutex> lk(mu_);
         return pac_failure_key_ == key &&
                std::chrono::steady_clock::now() < pac_failure_until_;
     };
-    if (remembered_failure()) return manual_fallback_for(system, target_host);
+    if (remembered_failure()) return pac_failure_fallback(system, target_url);
 
     std::optional<ResolvedProxy> evaluated;
     {
         std::lock_guard<std::mutex> pac_lock(pac_mu_);
         // 排队期间前一个请求可能刚记下失败,不再重复等超时。
-        if (remembered_failure()) return manual_fallback_for(system, target_host);
+        if (remembered_failure()) return pac_failure_fallback(system, target_url);
         evaluated = current_system_pac()(system.pac_auto_detect, system.pac_url, target_url);
     }
     if (evaluated) {
         evaluated->pac_auto_detect = false;
         evaluated->pac_url.clear();
         if (evaluated->source.empty()) evaluated->source = "windows-pac";
+        std::lock_guard<std::mutex> lk(mu_);
+        pac_failure_streak_ = 0;
+        remember_pac_result_unlocked(key, target_url, *evaluated);
         return *evaluated;
     }
+    std::chrono::seconds retry_after = kPacFailureRetryAfter;
+    bool has_last_known = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
+        ++pac_failure_streak_;
+        has_last_known = pac_memory_key_ == key && !pac_last_proxy_.url.empty();
+        retry_after = pac_failure_retry_after(!system.pac_url.empty(),
+                                              !system.url.empty() || has_last_known,
+                                              pac_failure_streak_);
         pac_failure_key_ = key;
-        pac_failure_until_ = std::chrono::steady_clock::now() + kPacFailureRetryAfter;
+        pac_failure_until_ = std::chrono::steady_clock::now() + retry_after;
     }
-    const ResolvedProxy fallback = manual_fallback_for(system, target_host);
-    LOG_INFO("[proxy] PAC unavailable; using " +
-             (fallback.url.empty() ? std::string("direct") : redact_credentials(fallback.url)) +
-             " for " + std::to_string(kPacFailureRetryAfter.count()) + " minutes");
-    return fallback;
+    // 只记结论,不记目标网址。「上次结论」因主机而异(脚本说过直连的继续直连)。
+    std::string using_what = "direct";
+    if (!system.url.empty()) {
+        using_what = redact_credentials(system.url);
+    } else if (has_last_known) {
+        using_what = "the last known results";
+    }
+    LOG_INFO("[proxy] PAC unavailable; using " + using_what + " for " +
+             std::to_string(retry_after.count()) + " seconds");
+    return pac_failure_fallback(system, target_url);
 }
 
 ResolvedProxy ProxyResolver::effective(const std::string& target_url, bool evaluate_pac) const {
@@ -601,6 +726,10 @@ ResolvedProxy ProxyResolver::effective_for_use(const std::string& target_url) {
     if (resolved.url.empty()) return resolved;
     std::lock_guard<std::mutex> lk(mu_);
     if (fallback_active_) return {"", "auto-fallback"};
+    if (resolved.source == kPacLastKnownSource) {
+        if (!remembered_pac_proxy_usable_unlocked(resolved)) return {"", "none"};
+        return resolved;
+    }
     if (probe_resolved_and_maybe_fallback_unlocked(resolved)) {
         return {"", "auto-fallback"};
     }
@@ -640,8 +769,12 @@ ProxyResolver& proxy_resolver() {
 
 cpr::SslOptions build_ssl_options(const ProxyOptions& opts) {
     (void)opts;
-    // 保留既有 cpr::ssl::NoRevoke{true} 语义;证书链与主机名校验交给 TLS 后端。
-    return cpr::Ssl(cpr::ssl::NoRevoke{true});
+    // 出站 HTTPS 不校验服务器证书,也不核对主机名(openspec permissive-outbound-tls)。
+    // 公司网关重签证书、内网站点用自签名或私有 CA 时,macOS / Linux 版内置的 OpenSSL
+    // 不认系统里已经信任的根证书,每个请求都失败在 "unable to get local issuer
+    // certificate";这里与内嵌浏览器同一口径:一律放行,没有开关。
+    return cpr::Ssl(cpr::ssl::VerifyPeer{false}, cpr::ssl::VerifyHost{false},
+                    cpr::ssl::NoRevoke{true});
 }
 
 std::string parse_winhttp_proxy_string(const std::string& raw,

@@ -41,15 +41,6 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.ace-responsive-sidebar-right[data-sidebar-popup] > .ace-side-panel-shell {
-  max-width: 100%;
-}
-.ace-responsive-sidebar-right[data-sidebar-popup] .ace-popup-navigation {
-  position: absolute;
-  inset: 0 0 0 auto;
-  z-index: 2;
-  box-shadow: -4px 0 16px rgba(0, 0, 0, .16);
-}
 /* 摘要面板两种模式是同一个圆角框(照 Claude 桌面版),四周留 8px:停靠时是对话区与
    右侧详情之间的一列,框画在列里面,拖拽柄正好落在左边 8px 空隙上;宽度不够时变成浮动
    卡片,锚点宽 0,框贴着右侧详情左边缘浮在对话区上方(不盖住右侧面板),多一层阴影

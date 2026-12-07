@@ -5134,6 +5134,21 @@ is picked up by the next request: detection, the unreachable-proxy fallback and 
 remembered PAC failure are reset. Proxy credentials stored in the system settings
 are not read; a proxy that needs sign-in goes through the 407 flow below.
 
+When PAC evaluation fails and the system has no manual proxy to fall back to
+(openspec pac-last-known-result, Windows and macOS), each scheme and host reuses the
+result of its last successful evaluation, a direct result included (source
+`pac-last-known`). A host that has not been evaluated connects directly when it is
+reachable directly, and otherwise uses the proxy of the most recent successful
+evaluation; with nothing remembered the request connects directly. These results
+survive `/proxy refresh` and system proxy changes and are dropped when the `network`
+section changes. A remembered proxy that cannot be reached makes requests connect
+directly for 60 seconds without activating the unreachable-proxy fallback. With a
+script URL configured, a first failure that has no proxy to fall back to is retried
+after 30 seconds instead of five minutes.
+
+Outbound HTTPS and WSS requests do not verify the server certificate or host name
+(openspec permissive-outbound-tls); there is no setting for this.
+
 Bypass lists on every platform (`no_proxy`, `NO_PROXY`, the system exceptions) accept
 address blocks (`10.0.0.0/8`, `169.254/16`; matched only against IP-literal hosts)
 and `*` wildcards over the whole host name (`192.168.*`, `*.corp.com`).

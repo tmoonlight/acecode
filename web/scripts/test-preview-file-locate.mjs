@@ -154,9 +154,9 @@ try {
     await page.mouse.click(bounds.left + bounds.width / 2, y, { button: 'right' });
     await confirmQuote(page.getByRole('menuitem', { name: '引用到聊天', exact: true }));
   }
-  // Start from a different list tab and a collapsed list, with no loaded parents.
-  await page.locator('.ace-side-panel').getByRole('tab', { name: '变更', exact: true }).click();
-  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表面板', exact: true }).click();
+  // Start from a collapsed list (the file tree lives inside the file tab), with no loaded parents.
+  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
   const initialPulseCount = await count();
   await page.keyboard.press('Control+BracketLeft');
   await waitPulse(initialPulseCount);
@@ -174,12 +174,15 @@ try {
   await page.keyboard.press('Control+BracketLeft'); await waitPulse(before); await assertVisibleSelected();
   console.log('[pass] shortcut opens list, lazily expands parents, scrolls/selects and restarts visible scale highlight');
 
-  // Right-click a background tab without activating it.
-  await transcript.getByText('other.js', { exact: true }).click();
+  // Right-click the file tab while another tab is in front: the tree lives in the file tab,
+  // so locating brings that tab forward with its file still open.
   const targetTab = page.locator('.ace-preview-details-tab[data-desktop-preview-tab-path="src/deep/target.js"]');
+  await page.getByRole('button', { name: '新标签页', exact: true }).click();
+  await page.locator('.ace-preview-newtab').waitFor();
+  assert.equal(await page.locator('.ace-preview-details-list:visible').count(), 0);
   before = await count(); await menuLocate(targetTab); await waitPulse(before);
-  await assertVisibleSelected(); assert.equal(await activePath(), 'other.js');
-  console.log('[pass] background tab context menu locates its own file and preserves the active preview');
+  await assertVisibleSelected(); assert.equal(await activePath(), 'src/deep/target.js');
+  console.log('[pass] file tab context menu locates its file and brings the tab with its tree forward');
 
   // Content menu, repeated requests, and reduced-motion feedback.
   await targetTab.click();
@@ -201,8 +204,9 @@ try {
 
   // External files must not change the collapsed list, selection, or scroll.
   await transcript.getByText('outside.js', { exact: true }).click();
-  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表面板', exact: true }).click();
-  const state = () => page.evaluate(() => ({ collapsed: document.querySelector('.ace-side-panel-shell')?.dataset.collapsed,
+  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
+  const state = () => page.evaluate(() => ({ collapsed: document.querySelector('.ace-preview-details-list')?.hidden,
     selected: document.querySelector('.ace-file-tree [data-desktop-file-selected="true"]')?.dataset.desktopFilePath,
     scroll: document.querySelector('.ace-file-tree')?.scrollTop, animations: window.locateAnimations.length }));
   const prior = await state();
@@ -218,7 +222,8 @@ try {
   await page.waitForTimeout(350);
   const rightToggle = page.locator('[data-sidebar-toggle="right"]');
   if (await rightToggle.getAttribute('aria-expanded') !== 'true') await rightToggle.click();
-  await targetTab.click();
+  await transcript.getByText('target.js', { exact: true }).click();
+  await page.locator('[data-desktop-preview-path="src/deep/target.js"]').waitFor();
   before = await count(); await page.keyboard.press('Control+BracketLeft'); await waitPulse(before);
   await assertVisibleSelected();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

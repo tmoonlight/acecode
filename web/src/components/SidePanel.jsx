@@ -1,15 +1,12 @@
-// 单会话视图右侧固定 280px 工作区面板。设计稿:
-// project/components/single-session.jsx::FilePanel + Wireframes v2.html L185-207。
+// 详情面板页签里的列表(右侧那一栏)。它不再是独立的面板,而是跟着当前页签走:
+//   - 「文件」页签: lazy 加载的文件树,点文件就在这个页签里原地换预览
+//   - 「变更」页签: 变更文件列表(Git 仓库是 git 级视图,否则是会话内 tool_end.hunks 的聚合;
+//     按回合打开的变更页签只列那一回合的文件),点文件在左边的详情里定位到它
+// 其它类型的页签没有列表。显示哪一种由 mode 决定,见 PreviewDetailsPanel。
+// bash/shell 直接改文件但没有结构化 hunks 时不会进入会话变更列表,空态文案会明示。
 //
-// 右侧工作区面板只负责导航和紧凑信息列表。
-//   - 变更: 当前 session 内 tool_end.hunks 前端聚合的紧凑文件列表
-//   - 文件: lazy 加载文件树,点击文件后通知 ChatView 打开中间预览面板
-// bash/shell 直接改文件但没有结构化 hunks 时不会进入"变更"列表,空态文案会明示。
-//
-// tab、展开项、目录缓存与滚动位置按会话保存；同 cwd 的会话也独立恢复。
-//
-// 仅在 single 视图挂载(由 ChatView 的 showSidePanel prop 控制),grid 视图
-// 整面板不渲染。
+// 展开项、目录缓存与滚动位置按会话保存(sessionWorkbench),同 cwd 的会话也独立恢复;
+// 组件随页签切换卸载再挂载不丢状态。卸载期间错过的文件树刷新在下次挂载时补上。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -46,12 +43,7 @@ import {
 import { toggleFileTreeDirectories } from '../lib/fileTreeSelection.js';
 import { FILE_TREE_SELECTION_DELEGATE, useFileTreeSelection } from '../lib/useFileTreeSelection.js';
 import { clsx } from '../lib/format.js';
-import {
-  SIDE_PANEL_CONTEXT_EFFECTS,
-  sidePanelContextActionEffect,
-} from '../lib/sidePanelContextActions.js';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
-import { PanelWindowButton } from './PanelWindowButton.jsx';
 import { ChangeCompactList } from './ChangeReview.jsx';
 import { openFileTreeBatchMenu } from './fileTreeBatchMenu.js';
 import { GitChangesPanel } from './GitChangesPanel.jsx';
@@ -60,11 +52,6 @@ import { gitInfoCache } from '../lib/gitInfoCache.js';
 import { useWorkbenchState } from '../lib/useWorkbenchState.js';
 import { useWorkbenchScroll } from '../lib/useWorkbenchScroll.js';
 import { sessionWorkbench } from '../lib/sessionWorkbench.js';
-
-const TABS = [
-  { key: 'changes', label: '变更' },
-  { key: 'files',   label: '文件' },
-];
 
 const CHANGE_VIEW_OPTIONS = [
   { key: CHANGE_LIST_VIEW_FLAT, label: '扁平列表', icon: 'list' },
@@ -543,18 +530,26 @@ export function SidePanel({
   sessionRef,
   sessionId,
   cwd,
+  // 'files' | 'changes':跟着当前页签的类型。
+  mode = 'files',
+  // 变更列表的数据源:'git'(Git 变更页签)或 'session'(会话变更页签)。
+  changesKind = 'git',
   messages,
   changeGroups = null,
   changeSummary = null,
+  // 会话变更页签正在看的那一份(按回合打开时只有那一回合);不传就用会话全量。
+  listChangeGroups = null,
+  listChangeSummary = null,
   fileRefreshKey = '',
-  reviewRequest = 0,
   fileLocateRequest = null,
   filesEnabled = true,
-  width = 280,
   collapsed = false,
   busy = false,
   onToggleCollapse,
-  panelWindowAction = null,
+  // 文件树头部的「打开文件」:调出文件选择器(工作区以外的文件也能开)。
+  onOpenFilePicker = null,
+  // 「文件」页签里正在看的文件(相对 cwd);不在这个工作区里时为空。
+  activeFilePath = '',
   onOpenFilePreview,
   onOpenSessionChangePreview,
   onOpenGitChangePreview,
@@ -564,7 +559,7 @@ export function SidePanel({
   selectedGitChangeFile = '',
 }) {
   const api = useMemo(() => createApi(sessionRef || null), [sessionRef?.port, sessionRef?.token, sessionRef?.workspaceHash]);
-  const [activeTab, setActiveTab] = useWorkbenchState(owner, `sidePanelTab:${cwd}`, filesEnabled ? 'files' : 'changes');
+  const activeTab = mode === 'files' && filesEnabled ? 'files' : (mode === 'changes' ? 'changes' : '');
   const [storedChangeListViewsByCwd, setStoredChangeListViewsByCwd] = useWorkbenchState(
     owner, 'changeListViews', DEFAULT_CHANGE_LIST_VIEW_BY_CWD,
   );
@@ -613,11 +608,6 @@ export function SidePanel({
       window.removeEventListener(GIT_STATE_CHANGED_EVENT, handler);
     };
   }, [api, cwd, owner]);
-  const visibleTabs = useMemo(
-    () => TABS.filter((tab) => filesEnabled || tab.key !== 'files'),
-    [filesEnabled],
-  );
-
   // 每会话独立拥有目录缓存；会话内部再按 cwd 分开，支持 worktree 切换。
   const [treeCacheByCwd, setTreeCacheByCwd] = useWorkbenchState(owner, 'treeCache', () => new Map());
   const [expandedDirsByCwd, setExpandedDirsByCwd] = useWorkbenchState(owner, 'expandedDirs', () => new Map());
@@ -666,28 +656,18 @@ export function SidePanel({
     setExpandedDirs((prev) => (prev.size === 0 ? prev : new Set()));
   }, [cwdKey, filesEnabled, setExpandedDirs]);
 
-  const lastFileRefreshKey = useRef(fileRefreshKey);
-  useEffect(() => {
-    if (!filesEnabled && activeTab === 'files') setActiveTab('changes');
-  }, [activeTab, filesEnabled]);
-
+  // 上次处理到的刷新键记在会话工作台里:列表随页签切换卸载期间错过的刷新(智能体新建了
+  // 文件),下次挂载时发现键变了就补一次。
+  const refreshSeenField = `fileRefreshSeen:${cwdKey}`;
   useEffect(() => {
     const nextKey = String(fileRefreshKey || '');
-    if (!nextKey) {
-      lastFileRefreshKey.current = nextKey;
-      return;
-    }
-    if (nextKey === lastFileRefreshKey.current) return;
-    lastFileRefreshKey.current = nextKey;
+    const seen = sessionWorkbench.get(owner, refreshSeenField, null);
+    if (seen === nextKey) return;
+    sessionWorkbench.set(owner, refreshSeenField, nextKey);
+    // 第一次见到(还没有记录)不算错过:文件树挂载时本来就会加载。
+    if (seen === null || !nextKey) return;
     refreshFileTree();
-  }, [fileRefreshKey, refreshFileTree]);
-
-  const previousReviewRequest = useRef(reviewRequest);
-  useEffect(() => {
-    if (!reviewRequest || previousReviewRequest.current === reviewRequest) return;
-    previousReviewRequest.current = reviewRequest;
-    setActiveTab('changes');
-  }, [reviewRequest]);
+  }, [fileRefreshKey, owner, refreshFileTree, refreshSeenField]);
 
   const lastFileLocateToken = useRef(sessionWorkbench.get(owner, `fileLocateApplied:${cwd}`, 0));
   useEffect(() => {
@@ -698,7 +678,6 @@ export function SidePanel({
     if (!plan) return;
     lastFileLocateToken.current = token;
     sessionWorkbench.set(owner, `fileLocateApplied:${cwd}`, token);
-    setActiveTab('files');
     setSelectedPath(plan.selectedPath);
     setExpandedDirs((prev) => {
       const next = new Set(prev);
@@ -707,13 +686,14 @@ export function SidePanel({
     });
   }, [owner, cwd, fileLocateRequest, filesEnabled, setExpandedDirs]);
 
-  const lastSelectedChange = useRef([selectedChangeFile, selectedChangeFileRevision]);
+  // 页签里换了文件(对话里的文件链接、文件选择器):树上的选中行跟过去。挂载时不动,
+  // 「在文件列表中定位」选中的可以是目录,不能被这里盖掉。
+  const lastActiveFilePath = useRef(activeFilePath);
   useEffect(() => {
-    const previous = lastSelectedChange.current;
-    lastSelectedChange.current = [selectedChangeFile, selectedChangeFileRevision];
-    if (!selectedChangeFile || (previous[0] === selectedChangeFile && previous[1] === selectedChangeFileRevision)) return;
-    setActiveTab('changes');
-  }, [selectedChangeFile, selectedChangeFileRevision]);
+    if (lastActiveFilePath.current === activeFilePath) return;
+    lastActiveFilePath.current = activeFilePath;
+    if (activeFilePath) setSelectedPath(activeFilePath);
+  }, [activeFilePath, setSelectedPath]);
 
   // 返回 false = 预览没有打开(被取消),批量预览据此停下。
   const onPickFile = useCallback(async (entry) => {
@@ -723,58 +703,15 @@ export function SidePanel({
     return true;
   }, [filesEnabled, onOpenFilePreview]);
 
-  useEffect(() => {
-    const handler = (event) => {
-      const detail = event.detail || {};
-      const { action, target } = detail;
-      const effect = sidePanelContextActionEffect({ action, target, filesEnabled, cwd });
-      if (!effect) return;
-
-      if (effect.type === SIDE_PANEL_CONTEXT_EFFECTS.OPEN_FILE_PREVIEW) {
-        detail.handled = true;
-        void onPickFile({ path: effect.normalizedFilePath });
-      } else if (effect.type === SIDE_PANEL_CONTEXT_EFFECTS.LOCATE_IN_FILE_TREE) {
-        detail.handled = true;
-        const plan = fileTreeLocatePlan(effect.normalizedFilePath, cwd);
-        if (!plan) return;
-        setSelectedPath(plan.selectedPath);
-        setExpandedDirs((prev) => {
-          const next = new Set(prev);
-          for (const dir of plan.expandedDirs) next.add(dir);
-          return next;
-        });
-        setActiveTab('files');
-      } else if (effect.type === SIDE_PANEL_CONTEXT_EFFECTS.REFRESH_FILE_TREE) {
-        detail.handled = true;
-        refreshFileTree();
-      }
-    };
-    window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
-    return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
-  }, [cwd, filesEnabled, onPickFile, refreshFileTree, setExpandedDirs]);
+  const sessionListGroups = listChangeGroups || effectiveChangeGroups;
+  const sessionListSummary = listChangeGroups
+    ? (listChangeSummary || summarizeChangeGroups(listChangeGroups))
+    : effectiveChangeSummary;
 
   return (
-    // 宽度由父级 wrapper(.ace-side-panel-shell)控制,这里 100% 占满。width prop
-    // 仍接收用于 wrapper 同步(ChatView 把同一值给 wrapper inline style)。
-    <div className="ace-side-panel" style={{ width: '100%', minWidth: 0 }}>
+    // 宽度由 PreviewDetailsPanel 里的列表栏控制,这里 100% 占满。
+    <div className="ace-side-panel" data-list-mode={activeTab || undefined} style={{ width: '100%', minWidth: 0 }}>
       <div className="ace-side-tabs">
-        <div className="ace-side-tabs-list">
-          {visibleTabs.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === t.key}
-              className="ace-side-tab"
-              onClick={() => {
-                if (activeTab === t.key && t.key === 'files') refreshFileTree();
-                setActiveTab(t.key);
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
         {activeTab === 'changes' && (
           <div className="ace-change-view-toggle" role="group" aria-label="变更文件展示方式">
             {CHANGE_VIEW_OPTIONS.map((option) => (
@@ -792,7 +729,19 @@ export function SidePanel({
             ))}
           </div>
         )}
-        {filesEnabled && activeTab === 'files' && (
+        <span className="ace-side-tabs-spacer" />
+        {activeTab === 'files' && onOpenFilePicker && (
+          <button
+            type="button"
+            onClick={() => onOpenFilePicker()}
+            className="ace-side-panel-refresh-btn"
+            title="打开文件"
+            aria-label="打开文件"
+          >
+            <VsIcon name="folderOpen" size={16} />
+          </button>
+        )}
+        {activeTab === 'files' && (
           <button
             type="button"
             onClick={refreshFileTree}
@@ -803,7 +752,7 @@ export function SidePanel({
             <VsIcon name="refresh" size={16} />
           </button>
         )}
-        {filesEnabled && activeTab === 'files' && (
+        {activeTab === 'files' && (
           <button
             type="button"
             onClick={collapseFileTree}
@@ -814,18 +763,15 @@ export function SidePanel({
             <VsIcon name="collapseAll" size={16} />
           </button>
         )}
-        {panelWindowAction && (
-          <PanelWindowButton action={panelWindowAction} className="ace-side-panel-window-btn" size={16} />
-        )}
         {onToggleCollapse && (
           <button
             type="button"
             onClick={onToggleCollapse}
             className="ace-side-panel-collapse-btn ace-list-panel-toggle"
-            title={collapsed ? '展开列表面板' : '收起列表面板'}
-            aria-label={collapsed ? '展开列表面板' : '收起列表面板'}
-            aria-expanded={!collapsed}
-            aria-pressed={!collapsed}
+            title="收起列表"
+            aria-label="收起列表"
+            aria-expanded="true"
+            aria-pressed="true"
           >
             <VsIcon name="listPanel" size={16} />
           </button>
@@ -833,7 +779,7 @@ export function SidePanel({
       </div>
 
       <div className="flex-1 flex flex-col overflow-hidden">
-        {filesEnabled && activeTab === 'files' && (
+        {activeTab === 'files' && (
           <FileTree
             key={cwd}
             owner={owner}
@@ -853,7 +799,7 @@ export function SidePanel({
             reviewStatusByPath={reviewStatusByPath || EMPTY_REVIEW_STATUS}
           />
         )}
-        {activeTab === 'changes' && (gitInfo?.is_repo ? (
+        {activeTab === 'changes' && changesKind === 'git' && gitInfo?.is_repo && (
           <GitChangesPanel
             key={cwd}
             owner={owner}
@@ -868,19 +814,20 @@ export function SidePanel({
             onOpenFilePreview={onOpenFilePreview}
             onBaseChange={onGitBaseChange}
           />
-        ) : (
+        )}
+        {activeTab === 'changes' && changesKind !== 'git' && (
           <ChangesList
             owner={owner}
             messages={messages}
-            groups={effectiveChangeGroups}
-            summary={effectiveChangeSummary}
+            groups={sessionListGroups}
+            summary={sessionListSummary}
             cwd={cwd}
             viewMode={changeListView}
             selectedFile={selectedChangeFile}
             selectedFileRevision={selectedChangeFileRevision}
             onOpenFile={onOpenSessionChangePreview}
           />
-        ))}
+        )}
       </div>
     </div>
   );

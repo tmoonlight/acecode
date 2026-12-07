@@ -1,7 +1,7 @@
 #pragma once
 
 // IM 传输层共用的 HTTP 调用(cpr)。代理与 TLS 选项与仓库其它 cpr 调用点同源
-// (ProxyResolver + NoRevoke);测试连本机假服务时可关闭代理。
+// (ProxyResolver + build_ssl_options);测试连本机假服务时可关闭代理。
 
 #include <chrono>
 #include <cstdint>

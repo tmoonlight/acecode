@@ -4,7 +4,8 @@
 //
 // 职责:把 NetworkConfig + 平台代理来源(Windows: WinHTTP/注册表/env;
 // macOS: env → 系统设置;Linux: env)折叠成 cpr::Proxies / cpr::ProxyAuthentication / SslOptions,
-// 让所有 cpr 调用站点统一继承当前代理策略。证书信任策略不在这里配置。
+// 让所有 cpr 调用站点统一继承当前代理策略。出站 HTTPS 不校验服务器证书
+// (build_ssl_options,openspec permissive-outbound-tls),没有配置项。
 //
 // 调用约定:
 //   network::proxy_resolver().init(cfg.network)   // 启动一次
@@ -20,6 +21,7 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -29,8 +31,8 @@ namespace acecode::network {
 
 // 一次解析的结果。url 为空 = 直连。source 描述来源(用于 /proxy 命令显示):
 //   "windows-system" / "windows-registry" / "windows-pac" / "macos-system" /
-//   "macos-pac" / "env:HTTPS_PROXY" / "manual" / "mode=off" / "session-override" /
-//   "none" / "none-after-error"
+//   "macos-pac" / "pac-last-known" / "env:HTTPS_PROXY" / "manual" / "mode=off" /
+//   "session-override" / "none" / "none-after-error"
 struct ResolvedProxy {
     std::string url;
     std::string source;
@@ -155,13 +157,37 @@ private:
     std::string fallback_original_source_;
     std::string fallback_reason_;
 
-    // PAC 求值失败的记忆:同一组 (自动检测, 脚本地址) 在 until 之前直接退回手填代理,
+    // PAC 求值失败的记忆:同一组 (自动检测, 脚本地址) 在 until 之前直接走失败后的去向,
     // 不再让每个请求都等脚本服务器超时。refresh / reconfigure / init 清空。
     mutable std::string pac_failure_key_;
     mutable std::chrono::steady_clock::time_point pac_failure_until_{};
+    // 连续失败的次数,求值成功或清状态时归零(决定头一次失败后多久重试)。
+    mutable int pac_failure_streak_ = 0;
+
+    // PAC 求值成功过的结论(openspec pac-last-known-result)。同一组 (自动检测, 脚本地址)
+    // 下按「协议|主机」记最近一次的结果(url 为空 = 脚本说直连),另记最近一次给出的
+    // 代理。求值失败、系统里又没有手填代理可退时用它们,不再一律改直连:只配了脚本的
+    // 内网里直连连公网域名都解析不了。
+    // 只在配置变化(init / reconfigure)时丢弃。系统代理变化、refresh 不清:唤醒、
+    // 换 Wi-Fi 之后头一次求值最容易超时,正是要用它的时候。
+    mutable std::string pac_memory_key_;
+    mutable std::map<std::string, ResolvedProxy> pac_known_results_;
+    mutable ResolvedProxy pac_last_proxy_;
+    // 记住的代理探测不通时,在这个时间点之前直连、不再探测(kPacLastProxyRetryAfter)。
+    mutable std::chrono::steady_clock::time_point pac_last_proxy_retry_at_{};
 
     void rebuild_no_proxy_list_unlocked();
     void clear_pac_state_unlocked();
+    void forget_pac_results_unlocked() const;
+    void remember_pac_result_unlocked(const std::string& key, const std::string& target_url,
+                                      const ResolvedProxy& result) const;
+    // 不持有 mu_ 时调用。PAC 求值失败(或仍在失败记忆期内)时这个网址的去向:
+    // 系统手填代理 → 这个主机上次的结论 → 直连连不上时用最近一次的代理 → 直连。
+    ResolvedProxy pac_failure_fallback(const ResolvedProxy& system,
+                                       const std::string& target_url) const;
+    // 持有 mu_ 时调用。记住的代理连不上(换了网络、刚唤醒网络还没通)返回 false,
+    // 调用方这次直连;记忆留着,也不触发进程级回退,过一会儿重新探测。
+    bool remembered_pac_proxy_usable_unlocked(const ResolvedProxy& resolved);
     // auto 模式下系统代理设置变了:丢掉探测缓存、回退状态与 PAC 失败记忆,
     // 这次解析就按新设置来。会话级 override 生效期间不处理(留到 override 解除)。
     void adopt_system_proxy_change_unlocked();
@@ -173,7 +199,7 @@ private:
                                      bool honor_fallback,
                                      bool* needs_pac = nullptr) const;
     // 不持有 mu_ 时调用。求值成功返回 PAC 结果(url 为空 = DIRECT);失败或仍在
-    // 失败记忆期内返回 system 里的手填代理。
+    // 失败记忆期内返回 pac_failure_fallback 的结果。
     ResolvedProxy resolve_pac_outside_lock(const ResolvedProxy& system,
                                            const std::string& target_url) const;
     ResolvedProxy effective_for_use(const std::string& target_url);
@@ -185,6 +211,19 @@ private:
 
 // PAC 求值失败后多久内不再重试(openspec enterprise-system-proxy)。
 inline constexpr std::chrono::minutes kPacFailureRetryAfter{5};
+// 例外:系统里写了脚本地址、头一次失败、又没有任何可退的代理时,只等这么久就再试
+// 一次。这时只能直连,而写了脚本地址的网络里直连多半不通,不值得锁 5 分钟;再失败
+// 才按 5 分钟算(笔记本带回家后脚本服务器一直不在,不能每分钟都等一次超时)。
+inline constexpr std::chrono::seconds kPacFirstFailureRetryAfter{30};
+// 来源标记:结果不是这次求值得到的,而是 PAC 失败时沿用的上次结论。
+inline constexpr char kPacLastKnownSource[] = "pac-last-known";
+// PAC 失败时沿用的代理探测不通后,多久之内直接直连、不再探测。
+inline constexpr std::chrono::seconds kPacLastProxyRetryAfter{60};
+// 这次求值失败之后多久再试(纯判定)。has_script_url = 系统里写了脚本地址(不是只开
+// 自动发现);has_fallback_proxy = 有系统手填代理或上次求值给出的代理可退;
+// failure_streak = 含这次在内的连续失败次数。
+std::chrono::seconds pac_failure_retry_after(bool has_script_url, bool has_fallback_proxy,
+                                             int failure_streak);
 
 // 进程级单例。Meyers singleton + 内部 mutex,跨线程安全。
 ProxyResolver& proxy_resolver();
@@ -194,8 +233,9 @@ inline ProxyOptions proxy_options_for(const std::string& url) {
     return proxy_resolver().options_for(url);
 }
 
-// 把 ProxyOptions 翻译成 cpr::SslOptions。保留既有 NoRevoke{true};
-// ACECode 不暴露 TLS 校验绕过或 CA 注入配置。
+// 所有 cpr 调用点共用的 TLS 选项:不校验服务器证书、不核对主机名、不查吊销
+// (openspec permissive-outbound-tls)。公司网关重签的证书、内网自签名证书都放行,
+// 没有配置项。自己拼 curl 句柄的调用点(websocket_client)要保持同一口径。
 cpr::SslOptions build_ssl_options(const ProxyOptions& opts);
 
 // --- 仅为 Windows 平台暴露,Linux/macOS 上看不见也用不到 ---

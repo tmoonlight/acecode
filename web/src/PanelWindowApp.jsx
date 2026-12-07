@@ -3,12 +3,20 @@
 // 它不是主界面的一个模式,而是另一个很小的外壳:没有顶栏、侧栏、设置、通知这些只该有
 // 一份的东西,只挂一个 ChatView(对话区不显示,面板占满窗口)。显示哪个会话、开着哪些页签
 // 都跟着主窗口走,见 lib/panelWindow.js 与 docs/web-chat/panel-window.md。
+// 桌面壳把窗口建成没有系统标题栏时,页签栏兼作标题条,右上角的窗口按钮由这个外壳画
+// (components/PanelWindowChrome.jsx)。
 // 桌面壳支持时内嵌浏览器页签也跟过来(lib/panelAgentBrowserBridge.js 在入口处装好转发)。
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChatView } from './components/ChatView.jsx';
 import { DesktopContextMenu } from './components/DesktopContextMenu.jsx';
+import {
+  PanelWindowControls,
+  PanelWindowResizeHandles,
+  PanelWindowTitleStrip,
+  usePanelWindowChrome,
+} from './components/PanelWindowChrome.jsx';
 import { SubagentAvatarStyleProvider } from './components/GeometricAvatar.jsx';
 import { SlashCommandsProvider } from './components/SlashCommandsContext.jsx';
 import { Toaster, toast } from './components/Toast.jsx';
@@ -55,6 +63,7 @@ export function PanelWindowApp({ hostId }) {
   const [health, setHealth] = useState(null);
   const [listWidth, setListWidth] = useState(DEFAULT_LIST_WIDTH);
   const [listCollapsed, setListCollapsed] = useState(false);
+  const windowChrome = usePanelWindowChrome();
   const clientRef = useRef(null);
   const intentHandlerRef = useRef(null);
   // 一次页面加载只有一个编号:组件被重新挂载时主窗口认得出还是这个窗口,不会把它当成
@@ -169,12 +178,15 @@ export function PanelWindowApp({ hostId }) {
     };
   }, []);
 
+  const dockPanel = useStableCallback(() => clientRef.current?.dock());
   const panelWindow = useMemo(() => ({
     role: 'panel',
     available: false,
     attached: true,
     browser,
-    dock: () => clientRef.current?.dock(),
+    // 自己画标题条时页签栏兼作标题条(没有时为 null,窗口还带着系统标题栏)。
+    chrome: windowChrome.chrome,
+    dock: dockPanel,
     sendIntent: (name, args) => clientRef.current?.sendIntent(name, args) ?? false,
     requestIntent: (name, args) => (
       clientRef.current?.requestIntent(name, args) ?? Promise.resolve({ ok: false, error: '没有连上主窗口' })
@@ -186,7 +198,7 @@ export function PanelWindowApp({ hostId }) {
         if (intentHandlerRef.current === handler) intentHandlerRef.current = null;
       };
     },
-  }), [browser]);
+  }), [browser, dockPanel, windowChrome.chrome]);
   const resizeList = useStableCallback((next) => {
     const width = typeof next === 'function' ? next(listWidth) : next;
     if (Number.isFinite(width)) setListWidth(Math.min(MAX_LIST_WIDTH, Math.max(MIN_LIST_WIDTH, Math.round(width))));
@@ -197,7 +209,11 @@ export function PanelWindowApp({ hostId }) {
   return (
     <SlashCommandsProvider workspaceHash={view?.workspaceHash || ''}>
       <SubagentAvatarStyleProvider value={appearance.subagentAvatarStyle}>
-        <div className="ace-app-shell ace-panel-window-shell h-full w-full flex flex-col text-fg font-sans bg-bg">
+        <div
+          className="ace-app-shell ace-panel-window-shell h-full w-full flex flex-col text-fg font-sans bg-bg"
+          data-window-chrome={windowChrome.platform || undefined}
+          data-window-fullscreen={windowChrome.state.fullscreen ? 'true' : undefined}
+        >
           {showingSession ? (
             <ChatView
               sessionRef={view}
@@ -213,10 +229,15 @@ export function PanelWindowApp({ hostId }) {
               followUpPrompts={false}
             />
           ) : (
-            <div className="ace-panel-window-placeholder">
-              {ready ? '在主窗口打开一个会话' : (<><span className="ace-spinner mr-2" />正在连接主窗口…</>)}
-            </div>
+            <>
+              <PanelWindowTitleStrip chrome={windowChrome.chrome} />
+              <div className="ace-panel-window-placeholder">
+                {ready ? '在主窗口打开一个会话' : (<><span className="ace-spinner mr-2" />正在连接主窗口…</>)}
+              </div>
+            </>
           )}
+          <PanelWindowControls platform={windowChrome.platform} state={windowChrome.state} onDock={dockPanel} />
+          <PanelWindowResizeHandles platform={windowChrome.platform} state={windowChrome.state} />
         </div>
         <DesktopContextMenu />
         <Toaster />

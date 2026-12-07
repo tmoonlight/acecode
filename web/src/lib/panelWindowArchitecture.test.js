@@ -26,6 +26,9 @@ const chat = source('../components/ChatView.jsx');
 const details = source('../components/PreviewDetailsPanel.jsx');
 const side = source('../components/SidePanel.jsx');
 const panelWindow = source('./panelWindow.js');
+const chrome = source('../components/PanelWindowChrome.jsx');
+const chromeProtocol = source('./panelWindowChrome.js');
+const panelCss = source('../styles/panel-window.css');
 
 // 场景:面板窗口加载应用入口。
 // 期望:挂的是只有面板的小外壳,不是主界面换个模式 —— 主界面里有三十多个只该有一份的全局
@@ -104,26 +107,65 @@ run('composer-bound actions in the panel window are forwarded to the host', () =
 // 期望:主窗口这边不展开右侧(页签出现在那个窗口里);顶栏的右侧面板按钮改为把那个窗口
 // 提到前面。
 run('the host does not reveal its own panel for tabs that live in the panel window', () => {
-  assert.equal(chat.split("if (panelWindowRoleRef.current === 'host') return;").length - 1, 4);
+  assert.equal(chat.split("if (panelWindowRoleRef.current === 'host') return;").length - 1, 5);
   assert.match(chat, /panelWindowTabs\(visiblePreviewTabs\(state, context\), 'host', \{ browser: panelWindowBrowser \}\)\.length === 0\) \{\s+panelWindow\.focus\(\);\s+return true;/);
-  assert.match(app, /const rightPanelPrefs = panelWindow\.attached \? \{ \.\.\.uiPrefs, sidePanelListCollapsed: true \} : uiPrefs;/);
   assert.match(app, /panelWindow=\{panelWindow\}/);
 });
 
 // 场景:按钮的位置。
-// 期望:在列表按钮左边 —— 列表展开时在列表标题行上,列表收起时在详情面板的操作区里。
-run('the pop-out button sits immediately left of the list toggle', () => {
-  const sideButton = side.indexOf('<PanelWindowButton action={panelWindowAction}');
-  const sideToggle = side.indexOf('className="ace-side-panel-collapse-btn ace-list-panel-toggle"');
-  assert.ok(sideButton > 0 && sideButton < sideToggle);
-  // 两者之间只有列表按钮自己的开头标签,没有别的按钮。
-  assert.equal(side.slice(sideButton, sideToggle).split('<button').length - 1, 1);
-  const detailsButton = details.indexOf('<PanelWindowButton action={panelWindowAction}');
-  const detailsToggle = details.indexOf('className="ace-preview-details-action ace-list-panel-toggle"');
-  assert.ok(detailsButton > 0 && detailsButton < detailsToggle);
-  assert.equal(details.slice(detailsButton, detailsToggle).split('<button').length - 1, 1);
-  // 列表展开时按钮只在列表标题行上出现一次。
-  assert.match(chat, /panelWindowAction=\{sidePanelNavigationCollapsed \? panelWindowAction : null\}/);
+// 期望:主窗口里在页签栏最右端(操作区最后一个);面板窗口自己画标题条时由窗口外壳画在
+// 最小化按钮左边,页签栏里不再出现;列表(文件树 / 变更列表)的头部没有这个按钮。
+run('the pop-out button sits at the top-right corner, left of minimize in the panel window', () => {
+  const actions = details.slice(details.indexOf('<div className="ace-preview-details-actions">'));
+  const button = actions.indexOf('<PanelWindowButton action={panelWindowAction}');
+  assert.ok(button > 0);
+  // 按钮之后,操作区里没有别的按钮。
+  assert.equal(actions.slice(button, actions.indexOf('</div>', button)).split('<button').length - 1, 0);
+  assert.doesNotMatch(side, /PanelWindowButton/);
+  assert.match(chat, /panelWindowAction=\{panelWindowChrome \? null : panelWindowAction\}/);
+  // 「放回主窗口」作为 WindowControls 的 children 传进去,WindowControls 把 children 画在最小化前面。
+  assert.match(chrome, /<WindowControls[\s\S]*?>\s*<PanelWindowButton action=\{\{ kind: 'dock', onClick: onDock \}\}[^>]*\/>\s*<\/WindowControls>/);
+  const windowControls = source('../components/WindowControls.jsx');
+  const body = windowControls.slice(windowControls.indexOf('export function WindowControls('));
+  assert.ok(body.indexOf('{children}') > 0 && body.indexOf('{children}') < body.indexOf('type="minimize"'));
+});
+
+// 场景:面板窗口右上角的窗口按钮与主窗口顶栏的长得不一样(曾是 46px 宽、贴满标题条高度的直角方块,
+// 主窗口是 24px 高、圆角 7px 的小按钮),「放回主窗口」又是另一套样式。
+// 期望:两边用同一个组件(WindowControls)、同一条样式(globals.css 的 .ace-window-control),
+// 面板窗口的样式表只管位置,不再改按钮的尺寸、圆角、颜色;「放回主窗口」也套这条样式。
+// 回归表现:浮窗的最小化 / 最大化 / 关闭是 Windows 原生标题栏那种大方块,和主窗口对不上。
+run('the panel window reuses the main window controls instead of restyling them', () => {
+  assert.match(chrome, /import \{ WindowControls, isInteractiveTarget \} from '\.\/WindowControls\.jsx';/);
+  assert.doesNotMatch(chrome, /<WindowControl\s/);
+  assert.match(chrome, /className="ace-window-control" size=\{14\}/);
+  const panelRules = panelCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(panelRules, /\.ace-window-control\b|\.ace-panel-window-control\b/);
+  // 页签栏给按钮让的宽度跟着按钮的尺寸算,不手写像素。
+  assert.match(panelCss, /--ace-panel-window-controls-width: calc\(var\(--ace-panel-window-control-count\) \* \(var\(--ace-topbar-control-size\) \* 1\.2 \+ 1px\)/);
+});
+
+// 场景:面板窗口没有系统标题栏(桌面壳按页面的要求建成无边框窗口),页签栏兼作标题条。
+// 期望:
+//   - 只有桌面壳注入了标记才画自己的窗口按钮(旧桌面壳、普通浏览器的弹出窗口还带着系统
+//     标题栏,再画一份就成了双标题栏);打开窗口的地址带上「我会自己画」的标记,桌面壳据此
+//     才去掉系统标题栏(旧前端不带,窗口上不会一个按钮都没有);
+//   - 窗口按钮和没有页签栏时的拖动条挂在窗口外壳上:连接中、主窗口没开会话时没有页签栏,
+//     窗口也得拖得动、关得掉;
+//   - 页签栏右边留一段页签占不到的空隙拖动窗口,页签像浏览器那样一直压窄;
+//   - 关闭按钮等同放回主窗口(与系统标题栏的关闭按钮一样),不直接销毁窗口。
+// 回归表现:页签开多了铺满整条页签栏,窗口没有地方可以拖。
+run('the frameless panel window draws its own title strip', () => {
+  assert.match(chromeProtocol, /const platform = win\?\.__ACECODE_PANEL_WINDOW_CHROME__;/);
+  assert.match(panelWindow, /\[PANEL_WINDOW_CHROME_QUERY_KEY\]: '1'/);
+  assert.match(root, /<PanelWindowTitleStrip chrome=\{windowChrome\.chrome\} \/>/);
+  assert.match(root, /<PanelWindowControls platform=\{windowChrome\.platform\} state=\{windowChrome\.state\} onDock=\{dockPanel\} \/>/);
+  assert.match(chrome, /commands=\{\{ \.\.\.PANEL_WINDOW_COMMANDS, close: onDock \}\}/);
+  assert.doesNotMatch(chrome, /closePanelWindow/);
+  assert.match(details, /\{windowChrome && <div className="ace-preview-details-drag-gap" aria-hidden="true" \/>\}/);
+  assert.match(details, /onMouseDown=\{windowChrome \? handleStripMouseDown : undefined\}/);
+  assert.match(panelCss, /--ace-panel-window-drag-gap: 96px;/);
+  assert.match(panelCss, /\.ace-panel-window-shell \.ace-preview-details-tab \{\s+min-width: 40px;/);
 });
 
 // 场景:开面板窗口的方式。

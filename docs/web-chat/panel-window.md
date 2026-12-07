@@ -9,7 +9,7 @@
 
 | 项 | 行为 |
 | --- | --- |
-| 按钮 | 列表按钮左边:列表展开时在列表标题行上,列表收起时在详情面板的操作区里。图标是方框里一个指向右上的箭头;面板已经拉出时(两个窗口里)变成指向左下的「放回主窗口」 |
+| 按钮 | 页签栏最右端(右侧面板的右上角)。图标是方框里一个指向右上的箭头;面板已经拉出时(两个窗口里)变成指向左下的「放回主窗口」。面板窗口自己画标题条时,「放回主窗口」在最小化按钮左边(见「标题条」) |
 | 拉出 | 开一个新窗口显示当前会话的面板;主窗口这边右侧让出来 |
 | 主窗口里点文件链接、变更卡片等 | 页签出现在面板窗口里,主窗口这边不再展开右侧 |
 | 面板窗口里引用选中的代码、批注、「发到侧边对话」 | 落到主窗口的输入框 / 侧边聊天上(面板窗口里没有输入框) |
@@ -18,7 +18,8 @@
 | 顶栏的右侧面板按钮 | 面板在别的窗口里时,把那个窗口提到前面 |
 | 放回 | 面板窗口里点「放回主窗口」、主窗口里点「放回主窗口」、直接关掉面板窗口,三者等价 |
 | 面板窗口里一个页签都没有 | 自动补一个空白页签 |
-| 窗口标题 | 「ACECode会话 - 会话标题」(会话标题取 `sessionDisplayTitle` 那一份,随改名实时变);还没显示会话时只有「ACECode会话」。原生窗口的标题栏、任务栏都跟随页面的 `document.title` |
+| 窗口标题 | 「ACECode会话 - 会话标题」(会话标题取 `sessionDisplayTitle` 那一份,随改名实时变);还没显示会话时只有「ACECode会话」。原生窗口的标题跟随页面的 `document.title`:没有系统标题栏时它只出现在任务栏、Alt+Tab 和 macOS 的窗口菜单里 |
+| 标题条 | 桌面壳里窗口没有系统标题栏,页签栏兼作标题条(见下文「标题条」) |
 
 只有会话页能拉出。新建任务页的面板状态挂在本窗口私有的草稿身份上,发出首条消息时还要整份
 移交给新会话,不拉出。
@@ -46,9 +47,41 @@
 iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口的接线),侧边聊天的对话在主页面的
 内存里,这两类页签换不了窗口。面板拉出后:
 
-- 它们留在主窗口的详情面板里(主窗口这边没有列表,操作区里是「放回主窗口」);没有这两类页签时
-  主窗口右侧什么都不显示。
+- 它们留在主窗口的详情面板里(页签栏最右端是「放回主窗口」);没有这两类页签时主窗口右侧
+  什么都不显示。
 - 面板窗口的空白页签上「侧边聊天」卡片不可用。
+
+## 标题条
+
+桌面壳里面板窗口没有系统标题栏(Windows 和 macOS 都是),页签栏兼作标题条,样子照浏览器的
+页签栏:
+
+| 项 | 行为 |
+| --- | --- |
+| 拖动窗口 | 按在页签栏的空白处拖;双击最大化 / 还原(macOS 是缩放)。按在页签、按钮上不拖(页签是拖动排序) |
+| 留给拖动的空隙 | 页签栏右边固定留 96px,页签占不到;页签少时它左边的空白也能拖 |
+| 页签多了 | 一直压窄,压到只剩图标(40px)才横向滚动;当前页签和有未保存修改的页签最窄 72px,留着关闭按钮(圆点)。主窗口里的下限不变(72 / 90px) |
+| 右上角(Windows) | 「放回主窗口」、最小化、最大化 / 还原、关闭。关闭等同放回主窗口。就是主窗口顶栏那组窗口按钮(`web/src/components/WindowControls.jsx`,样式只有 `globals.css` 的 `.ace-window-control` 一份),「放回主窗口」也套这份样式;`panel-window.css` 只管位置,别在那里另写尺寸 |
+| macOS | 左边是系统的红绿灯(页签栏给它留位,全屏时不留),右上角只有「放回主窗口」 |
+| 缩放窗口 | Windows 的顶边和四角由页面上的把手接(网页控件盖住了整个客户区),其余边由系统处理;最大化时把手收起 |
+
+两端的约定(`web/src/lib/panelWindowChrome.js`、`src/apps/desktop/panel_window_policy.hpp`):
+
+- 主页面打开面板窗口的地址多带 `ace_panel_chrome=1`:这份前端会自己画标题条。桌面壳看到它才把
+  窗口建成没有系统标题栏的;旧前端不带,窗口保留系统标题栏(否则上面一个按钮都没有)。
+- 桌面壳照做之后在面板页面里注入 `window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows' | 'macos'`,
+  页面看到它才画自己的窗口按钮。旧桌面壳、普通浏览器的弹出窗口没有这个标记,窗口还带着系统
+  标题栏,页面不画(「放回主窗口」退回到页签栏最右端)。新旧前端与新旧桌面壳怎么配都不会出现
+  双标题栏或没有标题栏。
+- 面板页面 → 桌面壳的窗口命令:`drag`、`minimize`、`toggle-maximize`、`state`、`resize:<方向>`。
+  Windows 经 `chrome.webview.postMessage` 发 `acecode:panel-window:<命令>:v1`,macOS 经
+  `messageHandlers.acecodePanelWindow` 发 `<命令>`。方向只认八个约定的写法,拼错的不发、原生也不认。
+- 桌面壳 → 面板页面:最大化 / 全屏状态变化、或页面发 `state` 询问时,派发
+  `acecode:panel-window-state`(`detail = { maximized, fullscreen }`)。
+
+窗口按钮和没有页签栏时垫在顶上的拖动条挂在窗口外壳上(`web/src/components/PanelWindowChrome.jsx`),
+不在页签栏里:正在连接主窗口、主窗口没开会话时没有页签栏,窗口也得拖得动、关得掉。按钮盖在
+对话框遮罩之上。
 
 ## 两个窗口是怎么回事
 
@@ -143,6 +176,7 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
   `src/apps/desktop/panel_window_bindings.hpp`。
 - 面板页面关自己、把自己提到前面时除了 `window.close()` / `window.focus()` 还会告诉桌面壳
   (Windows 走 `chrome.webview.postMessage`,macOS 走 `messageHandlers.acecodePanelWindow`)。
+- 窗口没有系统标题栏,拖动、最小化、最大化由页面发窗口命令(见「标题条」)。
 
 原生一侧的细节见 [docs/desktop-shell/multi-workspace.md](../desktop-shell/multi-workspace.md) 的
 「面板窗口」一节。
@@ -155,5 +189,8 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
   调用来源与视图归属:`tests/desktop/panel_window_bindings_test.cpp`、
   `tests/desktop/agent_browser_surface_window_test.cpp`。
 - 结构约束:`web/src/lib/panelWindowArchitecture.test.js`。
-- 真浏览器里开两个页面走一遍(不在 `pnpm test` 里):`web/scripts/test-panel-window.mjs`,最后一段
-  用一个假的内嵌浏览器检查页签和视图的去留。改这条链路后要跑。
+- 标题条的约定(标记、窗口命令、状态):`web/src/lib/panelWindowChrome.test.js`;原生一侧的解析
+  在 `tests/desktop/panel_window_policy_test.cpp`。
+- 真浏览器里开两个页面走一遍(不在 `pnpm test` 里):`web/scripts/test-panel-window.mjs`,后面两段
+  用一个假的内嵌浏览器检查页签和视图的去留、用一个假的无标题栏桌面壳检查标题条(窗口按钮的
+  顺序、页签压窄、拖动空隙、发出去的窗口命令)。改这条链路后要跑。

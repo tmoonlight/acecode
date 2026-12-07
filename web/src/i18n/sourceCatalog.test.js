@@ -162,7 +162,7 @@ const moduleScopeFixtures = [
     file: 'components/SettingsPage.jsx',
     copy: ['蓝色', '橙色', '暗黑模式', '小', '中', '大'],
   },
-  { file: 'components/SidePanel.jsx', copy: ['变更'] },
+  { file: 'components/SidePanel.jsx', copy: ['扁平列表', '树状目录'] },
 ];
 
 for (const fixture of moduleScopeFixtures) {

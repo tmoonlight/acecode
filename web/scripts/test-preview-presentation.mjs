@@ -59,11 +59,12 @@ function Fixture(){
   <PreviewDetailsPanel owner={owner} api={api} cwd="C:/fixture" tabs={[tab]} activeTab={tab}
    changeGroups={[{file:'source.js',totalAdditions:1,totalDeletions:1,hunks:[{old_start:1,old_count:1,new_start:1,new_count:1,lines:[{kind:'removed',text:'old text'},{kind:'added',text:'new text'}]}]}]}
    maximized={p.sidePanelMaximized} presenting={active} onTogglePresentation={toggle}
-   sidePanelListCollapsed={p.sidePanelListCollapsed} onToggleSidePanelList={()=>change('sidePanelListCollapsed')}
+   listPane={p.sidePanelListCollapsed?null:<aside id="right" style={{width:'100%'}}>File list</aside>}
+   listVisible={!p.sidePanelListCollapsed} listCollapsible listWidth={140}
+   onToggleSidePanelList={()=>change('sidePanelListCollapsed')}
    onToggleMaximize={()=>change('sidePanelMaximized')} onHide={()=>setVisible(false)} onCloseTab={()=>setVisible(false)}
    onEditFileTab={(_key,patch)=>setTab(t=>{const edit={...t.edit,...patch};return {...t,edit:{...edit,dirty:String(edit.text??'')!==String(edit.baselineText??'')}};})} />
  </section>}
- {!p.sidePanelListCollapsed&&<aside id="right" style={{width:140}}>File list</aside>}
  </main>{dialog&&<div role="dialog">Blocking dialog</div>}<DesktopContextMenu/></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
@@ -123,7 +124,7 @@ try {
  }
  console.log('[pass] eight initial panel combinations restore exactly without persisting presentation');
  await page.evaluate(()=>window.fixture.reset({}));await settle();
- await press();await page.locator('#left-toggle').click();await page.getByRole('button',{name:'展开列表面板',exact:true}).click();
+ await press();await page.locator('#left-toggle').click();await page.getByRole('button',{name:'展开列表',exact:true}).click();
  assert.equal(await page.locator('#left').count(),1);assert.equal(await page.locator('#right').count(),1);
  await page.getByRole('button',{name:'还原预览面板',exact:true}).click();assert.equal(await page.locator('#chat').isVisible(),true);
  await press();assert.equal((await state()).active,false);

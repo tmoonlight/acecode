@@ -14,6 +14,7 @@ import {
   discardFileTabDraft,
   normalizeBrowserTabFavicon,
   openFileTab,
+  openFilesTab,
   openBackgroundTasksTab,
   openBrowserTab,
   openGitChangesTab,
@@ -66,15 +67,20 @@ function run(name, fn) {
   }
 }
 
-run('same workspace A five tabs and B two tabs keep independent order, active item and drafts', () => {
+// 触发场景:同一个工作区里的两个会话 A、B 各开了几个页签(「文件」页签每个视图只有一个,
+// 其余用空白页签凑数),A 的文件页签里有未保存的修改。
+// 期望行为:B 这边排序、激活、关闭都不影响 A 的页签、当前页签和草稿;拿 A 的页签键在 B 里操作无效。
+run('same workspace sessions keep independent order, active item and drafts', () => {
   const a = { scopeKey: 'shared', sessionId: 'a', cwd: '/same' };
   const b = { ...a, sessionId: 'b' };
-  let state = {};
-  for (const path of ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt']) state = openFileTab(state, { ...a, path });
+  let state = openFileTab({}, { ...a, path: '1.txt' });
+  for (let index = 0; index < 4; index += 1) state = openNewTab(state, a);
   assert.equal(visiblePreviewTabs(state, b).length, 0);
-  for (const path of ['1.txt', '2.txt']) state = openFileTab(state, { ...b, path });
+  state = openFileTab(state, { ...b, path: '1.txt' });
+  state = openNewTab(state, b);
   state = updateFileTabDraft(state, { ...a, tabKey: visiblePreviewTabs(state, a)[0].key, patch: { text: 'A edit', baselineText: '' } });
   const originalA = visiblePreviewTabs(state, a);
+  assert.equal(originalA.length, 5);
   const originalActiveA = activePreviewTab(state, a);
   const bTabs = visiblePreviewTabs(state, b);
   for (const operation of [closePreviewTab, closeOtherPreviewTabs, closePreviewTabsToRight, activatePreviewTab]) {
@@ -83,7 +89,7 @@ run('same workspace A five tabs and B two tabs keep independent order, active it
   assert.equal(bTabs[0].edit, undefined);
   state = reorderPreviewTab(state, { ...b, sourceKey: bTabs[1].key, targetKey: bTabs[0].key, placement: 'before' });
   state = activatePreviewTab(state, { ...b, tabKey: bTabs[0].key });
-  assert.deepEqual(visiblePreviewTabs(state, b).map((tab) => tab.path), ['2.txt', '1.txt']);
+  assert.deepEqual(visiblePreviewTabs(state, b).map((tab) => tab.type), ['new-tab', 'file']);
   assert.deepEqual(visiblePreviewTabs(state, a), originalA);
   assert.deepEqual(activePreviewTab(state, a), originalActiveA);
   const rightClosed = closePreviewTabsToRight(state, { ...b, tabKey: bTabs[1].key });
@@ -363,17 +369,18 @@ run('closing one Browser tab preserves sibling Browser and file tabs', () => {
   );
 });
 
+// 触发场景:视图里有「文件」页签和一个会话变更页签,只刷新文件页签。
+// 期望行为:只有文件页签的 reloadRevision 加一,变更页签的不动。
 run('refreshPreviewTab increments only the requested file tab reload revision', () => {
-  let state = {};
-  state = openFileTab(state, { scopeKey: 'w', sessionId: 's1', cwd: 'C:/repo', path: 'a.js' });
-  state = openFileTab(state, { scopeKey: 'w', sessionId: 's1', cwd: 'C:/repo', path: 'b.js' });
-  const before = visiblePreviewTabs(state, { scopeKey: 'w', sessionId: 's1' });
-  const aKey = before.find((tab) => tab.path === 'a.js').key;
+  const context = { scopeKey: 'w', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: 'C:/repo', path: 'a.js' });
+  state = openSessionChangesTab(state, { ...context, expandedFile: 'a.js', fileCount: 1 });
+  const aKey = visiblePreviewTabs(state, context).find((tab) => tab.path === 'a.js').key;
 
-  state = refreshPreviewTab(state, { scopeKey: 'w', sessionId: 's1', tabKey: aKey });
-  const after = visiblePreviewTabs(state, { scopeKey: 'w', sessionId: 's1' });
+  state = refreshPreviewTab(state, { ...context, tabKey: aKey });
+  const after = visiblePreviewTabs(state, context);
   assert.equal(after.find((tab) => tab.path === 'a.js').reloadRevision, 1);
-  assert.equal(after.find((tab) => tab.path === 'b.js').reloadRevision, undefined);
+  assert.equal(after.find((tab) => tab.type === 'session-changes').reloadRevision, 0);
 });
 
 run('refreshPreviewTab increments change-tab revision and preserves it when selecting a file', () => {
@@ -690,10 +697,12 @@ run('file tab can become active when session change tab also exists', () => {
   assert.equal(active.path, 'README.md');
 });
 
+// 触发场景:视图里有「文件」页签和一个空白页签,先关后一个再关前一个。
+// 期望行为:关掉当前页签后激活相邻的那个;全部关完后没有页签、也没有当前页签。
 run('closePreviewTab activates nearest remaining tab and hides when empty', () => {
   let state = {};
   state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'a.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'b.txt' });
+  state = openNewTab(state, { scopeKey: 'workspace-a', sessionId: 's1' });
   const first = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' })[0];
   const second = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' })[1];
 
@@ -855,24 +864,25 @@ run('activatePreviewTab 能在 file 页签之外重新激活 git 变更页签', 
   assert.equal(activePreviewTab(state, { scopeKey: 'workspace-a', sessionId: 's1' }).type, 'git-changes');
 });
 
-run('reorderPreviewTab reorders visible file tabs', () => {
-  let state = {};
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'a.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'b.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'c.txt' });
-  const tabs = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' });
+// 触发场景:视图里依次有「文件」页签和两个空白页签,把最后一个拖到最前面。
+// 期望行为:显示顺序变成 [第三个, 第一个, 第二个]。
+run('reorderPreviewTab reorders visible tabs', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: 'C:/a', path: 'a.txt' });
+  state = openNewTab(state, context);
+  state = openNewTab(state, context);
+  const tabs = visiblePreviewTabs(state, context);
 
   state = reorderPreviewTab(state, {
-    scopeKey: 'workspace-a',
-    sessionId: 's1',
+    ...context,
     sourceKey: tabs[2].key,
     targetKey: tabs[0].key,
     placement: 'before',
   });
 
   assert.deepEqual(
-    visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' }).map((tab) => tab.path),
-    ['c.txt', 'a.txt', 'b.txt'],
+    visiblePreviewTabs(state, context).map((tab) => tab.key),
+    [tabs[2].key, tabs[0].key, tabs[1].key],
   );
 });
 
@@ -904,49 +914,49 @@ run('reorderPreviewTab lets session-change tab participate in visible order', ()
   assert.equal(state.changeTabsBySession.s1.sessionId, 's1');
 });
 
+// 触发场景:拖过顺序之后再激活中间那个页签。
+// 期望行为:激活不改变拖出来的顺序。
 run('activatePreviewTab preserves reordered visible order', () => {
-  let state = {};
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'a.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'b.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'c.txt' });
-  const tabs = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' });
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: 'C:/a', path: 'a.txt' });
+  state = openNewTab(state, context);
+  state = openNewTab(state, context);
+  const tabs = visiblePreviewTabs(state, context);
   state = reorderPreviewTab(state, {
-    scopeKey: 'workspace-a',
-    sessionId: 's1',
+    ...context,
     sourceKey: tabs[2].key,
     targetKey: tabs[0].key,
     placement: 'before',
   });
-  const bKey = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' })
-    .find((tab) => tab.path === 'b.txt').key;
-  state = activatePreviewTab(state, { scopeKey: 'workspace-a', sessionId: 's1', tabKey: bKey });
+  state = activatePreviewTab(state, { ...context, tabKey: tabs[1].key });
 
-  assert.equal(activePreviewTab(state, { scopeKey: 'workspace-a', sessionId: 's1' }).path, 'b.txt');
+  assert.equal(activePreviewTab(state, context).key, tabs[1].key);
   assert.deepEqual(
-    visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' }).map((tab) => tab.path),
-    ['c.txt', 'a.txt', 'b.txt'],
+    visiblePreviewTabs(state, context).map((tab) => tab.key),
+    [tabs[2].key, tabs[0].key, tabs[1].key],
   );
 });
 
+// 触发场景:拖过顺序之后关掉被拖动的那个页签。
+// 期望行为:剩下的页签保持相对顺序,记下的顺序里不再有被关页签的键。
 run('closePreviewTab removes closed keys from stored visible order', () => {
-  let state = {};
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'a.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'b.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'c.txt' });
-  const tabs = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' });
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: 'C:/a', path: 'a.txt' });
+  state = openNewTab(state, context);
+  state = openNewTab(state, context);
+  const tabs = visiblePreviewTabs(state, context);
   state = reorderPreviewTab(state, {
-    scopeKey: 'workspace-a',
-    sessionId: 's1',
+    ...context,
     sourceKey: tabs[2].key,
     targetKey: tabs[0].key,
     placement: 'before',
   });
 
-  state = closePreviewTab(state, { scopeKey: 'workspace-a', sessionId: 's1', tabKey: tabs[2].key });
+  state = closePreviewTab(state, { ...context, tabKey: tabs[2].key });
 
   assert.deepEqual(
-    visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' }).map((tab) => tab.path),
-    ['a.txt', 'b.txt'],
+    visiblePreviewTabs(state, context).map((tab) => tab.key),
+    [tabs[0].key, tabs[1].key],
   );
   assert.equal(
     Object.values(state.tabOrderByView || {}).some((order) => order.includes(tabs[2].key)),
@@ -954,10 +964,12 @@ run('closePreviewTab removes closed keys from stored visible order', () => {
   );
 });
 
+// 触发场景:拖过顺序之后关闭视图里的全部页签。
+// 期望行为:页签清空,记下的顺序也清空。
 run('closeVisiblePreviewTabs clears visible order keys', () => {
   let state = {};
   state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'a.txt' });
-  state = openFileTab(state, { scopeKey: 'workspace-a', sessionId: 's1', cwd: 'C:/a', path: 'b.txt' });
+  state = openNewTab(state, { scopeKey: 'workspace-a', sessionId: 's1' });
   const tabs = visiblePreviewTabs(state, { scopeKey: 'workspace-a', sessionId: 's1' });
   state = reorderPreviewTab(state, {
     scopeKey: 'workspace-a',
@@ -1185,18 +1197,18 @@ run('右侧面板打开时:没有页签才开一个空白页签', () => {
   assert.equal(visiblePreviewTabs(both, context).length, 1);
 });
 
-// 触发场景:页签顺序是 [文件 a, 空白页, 文件 b],在空白页里点卡片打开了一个目标页签。
+// 触发场景:页签顺序是 [文件 a, 空白页, 终端 b],在空白页里点卡片打开了一个目标页签。
 // 期望行为:目标页签接替空白页的位置(排在 a 与 b 之间)并激活,空白页消失。
 // 回归表现:目标页签追加在最右边,空白页还留着。
 run('空白页签里点卡片:目标页签接替空白页签的位置', () => {
   const context = { scopeKey: 'workspace-a', sessionId: 's1' };
   let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
   const a = activePreviewTab(state, context).key;
-  state = openFileTab(state, { ...context, cwd: '/repo', path: 'b.js' });
+  state = openTerminalTab(state, { ...context, ptyId: 'pty-0', title: 'cmd' });
   const b = activePreviewTab(state, context).key;
   state = openNewTab(state, context);
   const blank = activePreviewTab(state, context).key;
-  // 没拖过顺序时文件页签排在前面,这里把空白页拖到 a 与 b 之间。
+  // 把空白页拖到 a 与 b 之间。
   state = reorderPreviewTab(state, { ...context, sourceKey: blank, targetKey: b, placement: 'before' });
   assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.key), [a, blank, b]);
 
@@ -1223,6 +1235,75 @@ run('空白页签里点卡片:目标页签接替空白页签的位置', () => {
   assert.equal(replacePreviewTab(state, { ...context, fromKey: blank, toKey: 'terminal:missing' }), state);
   assert.equal(replacePreviewTab(state, { ...context, fromKey: 'new-tab:999', toKey: a }), state);
   assert.equal(replacePreviewTab(state, { ...context, fromKey: blank, toKey: blank }), state);
+});
+
+// 触发场景:「文件」页签里开着 a.js,页签被拖到空白页签后面;随后在文件树里点了 b.js。
+// 期望行为:视图里仍然只有一个文件页签,内容换成 b.js,排在原来的位置上并且是当前页签;
+//           旧文件的编辑状态不带过来。
+// 回归表现:每点一个文件多出一个页签。
+run('「文件」页签每个视图只有一个:打开别的文件是原地换内容', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
+  const a = activePreviewTab(state, context).key;
+  state = updateFileTabDraft(state, { ...context, tabKey: a, patch: { text: 'edited', baselineText: '' } });
+  state = openNewTab(state, context);
+  const blank = activePreviewTab(state, context).key;
+  state = reorderPreviewTab(state, { ...context, sourceKey: a, targetKey: blank, placement: 'after' });
+  assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.key), [blank, a]);
+
+  state = openFileTab(state, { ...context, cwd: '/repo', path: 'src/b.js', line: 7 });
+  const tabs = visiblePreviewTabs(state, context);
+  assert.deepEqual(tabs.map((tab) => tab.type), ['new-tab', 'file']);
+  assert.equal(tabs[1].path, 'src/b.js');
+  assert.equal(tabs[1].line, 7);
+  assert.equal(tabs[1].edit, undefined);
+  assert.notEqual(tabs[1].key, a);
+  assert.equal(activePreviewTab(state, context).key, tabs[1].key);
+  assert.equal(Object.values(state.tabOrderByView).some((order) => order.includes(a)), false);
+
+  // 再点同一个文件(不带行号):页签对象不换,已有的行定位留着。
+  const again = openFileTab(state, { ...context, cwd: '/repo', path: 'src/b.js' });
+  assert.equal(visiblePreviewTabs(again, context)[1], tabs[1]);
+});
+
+// 触发场景:新标签页的「文件」卡片(或「在文件列表中定位」)要打开「文件」页签本身。
+// 期望行为:还没有文件页签时建一个没选文件的(path 为空,页签里只有文件树);已经有时只激活它,
+//           里面开着的文件不动;在空的文件页签里点了文件,同一个位置换成那个文件。
+run('openFilesTab:没有就建一个空的,有就只激活', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  let state = openNewTab({}, context);
+  const blank = activePreviewTab(state, context).key;
+  state = openFilesTab(state, { ...context, cwd: '/repo' });
+  const empty = activePreviewTab(state, context);
+  assert.equal(empty.type, 'file');
+  assert.equal(empty.path, '');
+  assert.equal(previewTabHasUnsavedDraft(empty), false);
+
+  state = openFileTab(state, { ...context, cwd: '/repo', path: 'a.js' });
+  assert.equal(visiblePreviewTabs(state, context).filter((tab) => tab.type === 'file').length, 1);
+  assert.equal(activePreviewTab(state, context).path, 'a.js');
+
+  state = activatePreviewTab(state, { ...context, tabKey: blank });
+  state = openFilesTab(state, { ...context, cwd: '/repo' });
+  assert.equal(activePreviewTab(state, context).path, 'a.js');
+  assert.equal(openFilesTab({}, { scopeKey: '', sessionId: 's1' }).fileTabsByView, undefined);
+});
+
+// 触发场景:旧版本存下的状态里一个视图有多个文件页签(以前一个文件一个页签)。
+// 期望行为:只显示当前激活的那个;没有激活记录时显示最后一个。
+run('旧状态里的多个文件页签只显示一个', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+  const view = JSON.stringify(['workspace-a', 's1']);
+  const legacy = {
+    fileTabsByView: { [view]: [
+      { key: 'file:x:a.js', type: 'file', path: 'a.js' },
+      { key: 'file:x:b.js', type: 'file', path: 'b.js' },
+      { key: 'file:x:c.js', type: 'file', path: 'c.js' },
+    ] },
+    activeTabByView: { [view]: 'file:x:b.js' },
+  };
+  assert.deepEqual(visiblePreviewTabs(legacy, context).map((tab) => tab.path), ['b.js']);
+  assert.deepEqual(visiblePreviewTabs({ ...legacy, activeTabByView: {} }, context).map((tab) => tab.path), ['c.js']);
 });
 
 // 触发场景:终端页签里的程序改了标题,随后进程退出;另一个视图里也开着终端页签。

@@ -27,6 +27,8 @@ export function solveResponsiveSidebars({
   widths = DEFAULT_SINGLE_LAYOUT,
   preferences = {},
   previewAvailable = false,
+  // 开着的页签里有没有带列表的(文件 / 变更页签):没有时列表那一栏不占宽度。
+  listAvailable = true,
   previewAutoFit = false,
   subagentOpen = false,
   summaryAvailable = false,
@@ -52,7 +54,7 @@ export function solveResponsiveSidebars({
     sidePanelWidth: widths.sidePanel,
     previewPanelWidth: widths.previewPanel,
     sidePanelVisible: rightWanted,
-    sidePanelCollapsed: !!preferences.sidePanelListCollapsed,
+    sidePanelCollapsed: !!preferences.sidePanelListCollapsed || !listAvailable,
     previewPanelVisible: rightWanted && previewAvailable,
     previewPanelAutoFit: previewAutoFit,
     minimumChatWidth: required,

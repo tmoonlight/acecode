@@ -58,7 +58,7 @@ HttpResponse http_send(const HttpRequest& request) {
         session.SetProxyAuth(std::move(options.auth));
     } else {
         session.SetProxies(cpr::Proxies{{"http", ""}, {"https", ""}});
-        session.SetSslOptions(cpr::Ssl(cpr::ssl::NoRevoke{true}));
+        session.SetSslOptions(network::build_ssl_options(network::ProxyOptions{}));
     }
 
     if (request.cancel) {

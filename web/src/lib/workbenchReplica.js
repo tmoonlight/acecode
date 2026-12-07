@@ -11,7 +11,7 @@ export const REPLICATED_FIELD_PREFIXES = Object.freeze(['gitBase:']);
 // 只在接上时带过去一次、之后各管各的字段(文件树展开到哪、列表停在哪一页这类)。
 export const SEEDED_FIELDS = Object.freeze(['expandedDirs', 'fileWrap', 'previewTextZoom']);
 export const SEEDED_FIELD_PREFIXES = Object.freeze([
-  'sidePanelTab:', 'selectedFile:', 'markdownSource:', 'htmlSource:',
+  'selectedFile:', 'markdownSource:', 'htmlSource:',
 ]);
 // 按两层键切开的字段。
 const DEEP_FIELDS = new Set(['previews']);

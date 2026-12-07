@@ -72,6 +72,20 @@ try {
       window[`aceDesktop_agentBrowser${name}`] = (...args) => window.__aceFakeNative('main', `aceDesktop_agentBrowser${name}`, args);
     }
   });
+  // 假的桌面壳「面板窗口没有系统标题栏」(最后一段才打开):注入标记,把页面发给桌面壳的
+  // 窗口命令记下来。
+  await context.addInitScript(() => {
+    let enabled = false;
+    let panel = false;
+    try {
+      enabled = localStorage.getItem('ace.test.panelChrome') === '1';
+      panel = new URLSearchParams(location.search).has('ace_panel') || !!sessionStorage.getItem('ace.panelWindow');
+    } catch { /* 空白文档 */ }
+    if (!enabled || !panel) return;
+    window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows';
+    window.__acePanelNative = [];
+    window.chrome = { ...(window.chrome || {}), webview: { postMessage: (message) => window.__acePanelNative.push(message) } };
+  });
   await context.addInitScript(() => {
     class FixtureWebSocket extends EventTarget {
       static OPEN = 1; static CLOSED = 3;
@@ -146,11 +160,44 @@ try {
   await openSession(session);
   await transcript.getByText('target.js', { exact: true }).click();
   await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
-  // 列表展开时,拉出按钮在列表标题行上、紧挨在列表按钮左边。
-  const order = await main.locator('.ace-side-tabs').evaluate((row) => [...row.querySelectorAll('button')]
-    .map((button) => button.dataset.panelWindowAction || (button.classList.contains('ace-list-panel-toggle') ? 'list' : '')).filter(Boolean));
-  assert.deepEqual(order, ['pop-out', 'list']);
-  console.log('[pass] 拉出按钮在列表按钮左边');
+  // 列表在页签里面:文件页签的右边是文件树,右侧没有独立的列表栏;拉出按钮在页签栏最右端。
+  assert.deepEqual(await main.locator('.ace-preview-details-tab-label').allTextContents(), ['文件']);
+  await main.locator('.ace-preview-details-list .ace-file-tree [data-desktop-file-path="other.js"]').waitFor();
+  const actions = await main.locator('.ace-preview-details-actions').evaluate((row) => [...row.querySelectorAll('button')]
+    .map((button) => button.dataset.panelWindowAction || button.getAttribute('aria-label')));
+  assert.equal(actions.at(-1), 'pop-out');
+  const corner = await main.evaluate(() => {
+    const button = document.querySelector('[data-panel-window-action="pop-out"]').getBoundingClientRect();
+    const panel = document.querySelector('.ace-preview-details-panel').getBoundingClientRect();
+    return { right: Math.round(panel.right - button.right), top: Math.round(button.top - panel.top) };
+  });
+  assert.ok(corner.right <= 1 && corner.top <= 1, `拉出按钮不在右上角:${JSON.stringify(corner)}`);
+  console.log('[pass] 文件树在文件页签里,拉出按钮在页签栏右上角');
+
+  // 在树里点别的文件:原地换预览,不多开页签;收起列表后页签栏上出现展开按钮。
+  await main.locator('.ace-file-tree [data-desktop-file-path="other.js"]').click();
+  await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
+  assert.deepEqual(await tabPaths(main), ['other.js']);
+  await main.locator('.ace-side-tabs .ace-list-panel-toggle').click();
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
+  await main.locator('.ace-preview-details-actions .ace-list-panel-toggle').click();
+  await main.locator('.ace-preview-details-list .ace-file-tree').waitFor();
+  // 新标签页没有列表;「文件」卡片回到文件页签,「变更」卡片打开带变更列表的变更页签。
+  await main.getByRole('button', { name: '新标签页', exact: true }).click();
+  assert.equal(await main.locator('.ace-preview-details-list:visible').count(), 0);
+  await main.locator('.ace-preview-newtab').getByRole('button', { name: '文件' }).click();
+  await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
+  assert.deepEqual(await tabPaths(main), ['other.js']);
+  await main.getByRole('button', { name: '新标签页', exact: true }).click();
+  await main.locator('.ace-preview-newtab').getByRole('button', { name: '变更' }).click();
+  await main.locator('.ace-preview-details-list .ace-side-panel[data-list-mode="changes"]').waitFor();
+  assert.deepEqual(await tabPaths(main), ['other.js', 'session-changes']);
+  await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="session-changes"]').hover();
+  await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="session-changes"] .ace-preview-details-tab-close').click();
+  await transcript.getByText('target.js', { exact: true }).click();
+  await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
+  assert.deepEqual(await tabPaths(main), ['src/target.js']);
+  console.log('[pass] 文件页签只有一个,变更列表在变更页签里');
 
   // ── 拉出 ──────────────────────────────────────────────────────────────
   let panel = await popOut();
@@ -172,12 +219,14 @@ try {
   await transcript.getByText('other.js', { exact: true }).click();
   await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
     ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
-  assert.deepEqual(await tabPaths(panel), ['src/target.js', 'other.js']);
+  assert.deepEqual(await tabPaths(panel), ['other.js']);
   assert.equal(await hostStatus(), 0, '主窗口这边不该再把面板展开');
   console.log('[pass] 主窗口打开的文件出现在面板窗口');
 
-  // ── 面板窗口里切页签 / 从列表开文件 → 主窗口的记录跟着变 ───────────────
-  await panel.locator('.ace-preview-details-tab[data-desktop-preview-tab-path="src/target.js"]').click();
+  // ── 面板窗口里从文件树开文件 → 主窗口的记录跟着变 ──────────────────────
+  await panel.locator('.ace-file-tree [data-desktop-file-path="src"]').click();
+  await panel.locator('.ace-file-tree [data-desktop-file-path="src/target.js"]').click();
+  await panel.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
   const hostActive = () => main.evaluate(async () => {
     const { sessionWorkbench } = await import('/src/lib/sessionWorkbench.js');
     const state = sessionWorkbench.get('session:panel-session', 'previews', () => ({}));
@@ -225,7 +274,9 @@ try {
     throw error;
   }
   await openSession(session);
-  await panel.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 2);
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab')
+    ?.getAttribute('data-desktop-preview-tab-path') === 'src/target.js');
+  assert.deepEqual(await tabPaths(panel), ['src/target.js']);
   assert.equal(await activePath(panel), 'src/target.js');
   console.log('[pass] 面板窗口跟随主窗口当前会话,页签各归各的会话');
 
@@ -246,9 +297,9 @@ try {
     panel.locator('[data-panel-window-action="dock"]:visible').first().click(),
   ]);
   await main.locator('.ace-preview-details-panel').waitFor();
-  assert.deepEqual(await tabPaths(main), ['src/target.js', 'other.js']);
+  assert.deepEqual(await tabPaths(main), ['other.js']);
   assert.equal(await activePath(main), 'other.js');
-  assert.equal(await main.locator('.ace-side-panel:visible').count(), 1);
+  assert.equal(await main.locator('.ace-preview-details-list .ace-side-panel:visible').count(), 1);
   console.log('[pass] 放回主窗口后页签原样回来');
 
   // ── 再拉出,然后直接关掉窗口(用户点了关闭) ─────────────────────────────
@@ -256,7 +307,7 @@ try {
   await main.waitForFunction(() => !document.querySelector('.ace-preview-details-panel'));
   await panel.close({ runBeforeUnload: true });
   await main.locator('.ace-preview-details-panel').waitFor();
-  assert.deepEqual(await tabPaths(main), ['src/target.js', 'other.js']);
+  assert.deepEqual(await tabPaths(main), ['other.js']);
   console.log('[pass] 关掉面板窗口等于放回主窗口');
 
   // ── 换不了窗口的页签(这里用侧边聊天)留在主窗口 ────────────────────────
@@ -264,7 +315,7 @@ try {
   await main.locator('.ace-preview-newtab').getByRole('button', { name: '侧边聊天' }).click();
   await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="side-chat"]').waitFor();
   panel = await popOut();
-  assert.deepEqual(await tabPaths(panel), ['src/target.js', 'other.js']);
+  assert.deepEqual(await tabPaths(panel), ['other.js']);
   assert.equal(await panel.locator('.ace-preview-newtab').count(), 0);
   // 主窗口这边只剩侧边聊天页签:没有列表,操作区里是「放回主窗口」。
   await main.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 1);
@@ -281,12 +332,12 @@ try {
   await panel.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 1
     && document.querySelector('.ace-preview-details-tab')?.getAttribute('data-desktop-preview-tab-type') === 'new-tab');
   assert.deepEqual(await tabPaths(main), ['side-chat']);
-  // 主窗口点「放回主窗口」:面板窗口被关掉,列表回到主窗口。
+  // 主窗口点「放回主窗口」:面板窗口被关掉,它的页签回到主窗口。
   await Promise.all([
     panel.waitForEvent('close'),
     main.locator('.ace-preview-details-actions [data-panel-window-action="dock"]').click(),
   ]);
-  await main.locator('.ace-side-panel:visible').waitFor();
+  await main.waitForFunction(() => document.querySelectorAll('.ace-preview-details-tab').length === 2);
   assert.deepEqual((await tabPaths(main)).sort(), ['new-tab', 'side-chat']);
   console.log('[pass] 侧边聊天页签留在主窗口,两边各关各的页签');
 
@@ -355,6 +406,73 @@ try {
   await shownFrom('main', 'page-1');
   assert.equal(native.owner, 'main');
   console.log('[pass] 放回主窗口后浏览器页签和视图回到主窗口');
+
+  // ── 面板窗口没有系统标题栏:页签栏兼作标题条 ────────────────────────────
+  // 桌面壳把窗口建成无边框后注入标记,页面才画自己的窗口按钮:「放回主窗口」在最小化按钮
+  // 左边;页签多了一直压窄,右边留一段页签占不到的空隙拖动窗口。
+  await main.evaluate(() => {
+    localStorage.removeItem('ace.test.nativeBrowser');
+    localStorage.setItem('ace.test.panelChrome', '1');
+  });
+  native.pages.clear();
+  await main.reload({ waitUntil: 'commit' });
+  await openSession(session);
+  await main.locator('.ace-preview-details-panel').waitFor();
+  panel = await popOut();
+  const controls = await panel.locator('.ace-panel-window-controls button').evaluateAll((buttons) => buttons
+    .map((button) => button.dataset.panelWindowAction || button.getAttribute('aria-label')));
+  assert.deepEqual(controls, ['dock', '最小化', '最大化', '关闭']);
+  // 窗口按钮就是主窗口顶栏那组:同尺寸、同圆角,「放回主窗口」也一样(不是贴满标题条的直角方块)。
+  const controlBoxes = await panel.locator('.ace-panel-window-controls button').evaluateAll((buttons) => buttons
+    .map((button) => {
+      const box = button.getBoundingClientRect();
+      return `${box.width.toFixed(1)}x${box.height.toFixed(1)} r${getComputedStyle(button).borderTopLeftRadius}`;
+    }));
+  assert.deepEqual(controlBoxes, Array(4).fill('28.8x24.0 r7px'));
+  assert.equal(await panel.locator('.ace-preview-details-actions [data-panel-window-action]').count(), 0);
+  for (let index = 0; index < 24; index += 1) {
+    await panel.getByRole('button', { name: '新标签页', exact: true }).click();
+  }
+  const strip = await panel.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const tabs = [...document.querySelectorAll('.ace-preview-details-tab')].map((tab) => tab.getBoundingClientRect());
+    const gap = rect('.ace-preview-details-drag-gap');
+    return {
+      narrowest: Math.round(Math.min(...tabs.map((tab) => tab.width))),
+      lastTabRight: Math.round(Math.max(...tabs.map((tab) => tab.right))),
+      gapLeft: Math.round(gap.left), gapWidth: Math.round(gap.width), gapRight: Math.round(gap.right),
+      gapCenter: [gap.left + gap.width / 2, gap.top + gap.height / 2],
+      controlsLeft: Math.round(rect('.ace-panel-window-controls').left),
+    };
+  });
+  assert.equal(strip.narrowest, 40, '页签压窄到只剩图标');
+  assert.equal(strip.gapWidth, 96);
+  assert.ok(strip.lastTabRight <= strip.gapLeft, `页签占到了拖动空隙:${JSON.stringify(strip)}`);
+  assert.ok(strip.gapRight <= strip.controlsLeft, `拖动空隙被窗口按钮盖住:${JSON.stringify(strip)}`);
+  await panel.evaluate(() => { window.__acePanelNative.length = 0; });
+  await panel.mouse.click(strip.gapCenter[0], strip.gapCenter[1]);
+  assert.deepEqual(await panel.evaluate(() => window.__acePanelNative), ['acecode:panel-window:drag:v1']);
+  await panel.mouse.dblclick(strip.gapCenter[0], strip.gapCenter[1]);
+  assert.equal((await panel.evaluate(() => window.__acePanelNative)).at(-1), 'acecode:panel-window:toggle-maximize:v1');
+  // 按在页签上不拖动窗口(那是拖动排序)。
+  await panel.evaluate(() => { window.__acePanelNative.length = 0; });
+  await panel.locator('.ace-preview-details-tab').first().click();
+  assert.deepEqual(await panel.evaluate(() => window.__acePanelNative), []);
+  // 桌面壳报「已最大化」:按钮变成还原,顶边的缩放把手收起。
+  assert.ok(await panel.locator('[data-frameless-resize-corner="top-left"]').count() > 0);
+  await panel.evaluate(() => window.dispatchEvent(new CustomEvent('acecode:panel-window-state',
+    { detail: { maximized: true, fullscreen: false } })));
+  await panel.getByRole('button', { name: '还原', exact: true }).waitFor();
+  assert.equal(await panel.locator('[data-frameless-resize-corner="top-left"]').count(), 0);
+  await panel.getByRole('button', { name: '最小化', exact: true }).click();
+  assert.equal((await panel.evaluate(() => window.__acePanelNative)).at(-1), 'acecode:panel-window:minimize:v1');
+  // 自己画的关闭按钮等同放回主窗口。
+  await Promise.all([
+    panel.waitForEvent('close'),
+    panel.getByRole('button', { name: '关闭', exact: true }).click(),
+  ]);
+  await main.locator('.ace-preview-details-panel').waitFor();
+  console.log('[pass] 无标题栏的面板窗口:页签栏兼作标题条');
 
   // ── 面板窗口作为第二个页面,不该重复做只该做一次的事 ───────────────────
   const panelRequests = [...(requests.get('panel') || [])].sort();

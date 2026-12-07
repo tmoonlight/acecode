@@ -11,3 +11,60 @@
   color: var(--ace-fg-mute);
   font-size: 13px;
 }
+
+/* 页签栏像浏览器那样:页签多了一直压窄,压到只剩图标才滚动;当前页签和有未保存修改的
+   留着关闭按钮(圆点)的位置。主窗口里的下限不变(globals.css)。 */
+.ace-panel-window-shell .ace-preview-details-tab {
+  min-width: 40px;
+}
+.ace-panel-window-shell .ace-preview-details-tab.is-active,
+.ace-panel-window-shell .ace-preview-details-tab[data-preview-tab-dirty="true"] {
+  min-width: 72px;
+}
+
+/* 自己画标题条(桌面壳把窗口建成没有系统标题栏时,见 lib/panelWindowChrome.js):页签栏兼作
+   标题条。右边给窗口按钮留位,再留一段页签占不到的空隙(.ace-preview-details-drag-gap)
+   拖动窗口;macOS 左边给系统的红绿灯留位,全屏时红绿灯不在,不留。 */
+.ace-panel-window-shell[data-window-chrome] {
+  --ace-panel-window-strip-height: 32px;
+  /* 右上角按钮的个数,页签栏按它们的总宽让位。按钮就是主窗口顶栏的窗口按钮(globals.css
+     .ace-window-controls / .ace-window-control:宽是边长的 1.2 倍、间隔 1px),右边距同主窗口
+     顶栏的 px-2。 */
+  --ace-panel-window-control-count: 1;
+  --ace-panel-window-controls-inset: 8px;
+  --ace-panel-window-controls-width: calc(var(--ace-panel-window-control-count) * (var(--ace-topbar-control-size) * 1.2 + 1px) - 1px + var(--ace-panel-window-controls-inset));
+  --ace-panel-window-leading-inset: 0px;
+  --ace-panel-window-drag-gap: 96px;
+}
+.ace-panel-window-shell[data-window-chrome="windows"] {
+  --ace-panel-window-control-count: 4;
+}
+.ace-panel-window-shell[data-window-chrome="macos"]:not([data-window-fullscreen="true"]) {
+  --ace-panel-window-leading-inset: 76px;
+}
+.ace-panel-window-shell[data-window-chrome] .ace-preview-details-tabs {
+  padding-right: var(--ace-panel-window-controls-width);
+  padding-left: var(--ace-panel-window-leading-inset);
+}
+/* 面板占满窗口时详情外壳没有左上圆角和边线,页签栏贴着窗口顶边。 */
+.ace-panel-window-titlestrip {
+  flex: 0 0 var(--ace-panel-window-strip-height);
+  background: var(--ace-surface-hi);
+  border-bottom: 1px solid var(--ace-border);
+}
+:root:not([data-theme="dark"]):is([data-color-theme="blue"], :not([data-color-theme]))
+  .ace-panel-window-titlestrip {
+  background: var(--ace-shell-bg);
+}
+/* 右上角的「放回主窗口」和窗口按钮:挂在窗口外壳上,不随页签栏出没;盖在对话框遮罩之上,
+   任何时候都能最小化、关掉窗口。按钮的样式全部来自主窗口那组(.ace-window-control),
+   这里只管位置。 */
+.ace-panel-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 1001;
+  height: var(--ace-panel-window-strip-height, 32px);
+  margin: 0;
+  padding-right: var(--ace-panel-window-controls-inset);
+}

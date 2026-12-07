@@ -113,6 +113,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__follow-up-prompts`);
   const editor = page.locator('[data-ace-rich-composer]');
   const ghost = page.locator('[data-slate-placeholder]');
+  const tabHint = ghost.locator('kbd');
   const ghostText = async () => (await ghost.allTextContents()).join('');
   const waitRequest = (sid) => page.waitForFunction(sid=>window.fixture?.requests.some(r=>r.sid===sid&&!r.finished),sid);
   const settle = () => page.evaluate(() => new Promise(resolve=>setTimeout(resolve,80)));
@@ -141,6 +142,7 @@ try {
   assert.equal(await page.evaluate(()=>window.fixture.requests.length),2);
   await editor.click(); await page.keyboard.press('Escape'); await settle();
   assert.doesNotMatch(await ghost.textContent(),/Review/);
+  assert.equal(await tabHint.count(), 0, 'the ordinary placeholder has no shortcut');
   console.log('[pass] whole-turn completion triggers once; reasoning and trailing done do not; Escape dismisses');
 
   await select('loading',false); await settle();
@@ -205,7 +207,8 @@ try {
     await select('visual-'+name); await resolve('visual-'+name,text); await editor.click();
     assert.equal(await value(),'');
     await ghost.waitFor({state:'visible',timeout:3000});
-    assert.equal(await ghostText(),text,'the captured ghost must actually be visible');
+    assert.ok(await tabHint.isVisible());
+    assert.equal(await ghostText(), text + 'Tab', 'the suggestion ends with its Tab keycap');
     const preview=await ghost.boundingBox(),field=await editor.boundingBox();
     assert.ok(preview.y+preview.height<=field.y+field.height+1,'wrapped suggestion fits above the footer');
     assert.equal(await ghost.evaluate(node=>getComputedStyle(node).opacity),'1');

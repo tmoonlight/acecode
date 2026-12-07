@@ -52,27 +52,26 @@ export function summaryPanelHidden(uiPrefs) {
   return uiPrefs?.summaryPanelCollapsed ?? DEFAULT_UI_PREFS.summaryPanelCollapsed;
 }
 
+// 右侧面板只有详情页签这一块(列表在页签里面):总开关收着,或者没有页签可显示,就是看不见。
 export function rightPanelHidden(uiPrefs, previewPanelVisible = false) {
-  return uiPrefs?.sidePanelCollapsed === true
-    || (effectiveSidePanelListCollapsed(uiPrefs) && !previewPanelVisible);
+  return uiPrefs?.sidePanelCollapsed === true || !previewPanelVisible;
 }
 
+// sidePanelListCollapsed 是页签里那一栏列表(文件树 / 变更列表)的收起偏好,开合右侧面板不动它。
 export function toggleRightPanel(uiPrefs, previewPanelVisible = false) {
   return rightPanelHidden(uiPrefs, previewPanelVisible)
-    ? { ...uiPrefs, sidePanelCollapsed: false, sidePanelListCollapsed: false }
+    ? expandRightPanel(uiPrefs)
     : { ...uiPrefs, sidePanelCollapsed: true };
 }
 
-// 顶栏按钮把收着的右侧面板重新打开:只展开总开关,列表保持收起前的样子(之前开着就开着,
-// 收着就收着),不强制带出列表。调用方要保证展开后有东西可看(列表收着时详情得露出来)。
+// 把收着的右侧面板重新打开:只展开总开关。调用方要保证展开后有页签可看。
 export function expandRightPanel(uiPrefs) {
   return uiPrefs?.sidePanelCollapsed === true ? { ...uiPrefs, sidePanelCollapsed: false } : uiPrefs;
 }
 
-// 打开详情时保留列表的实际可见状态；总折叠下的列表也继续收起。
+// 打开详情:与展开相同,列表的收起偏好原样保留。
 export function revealRightPanelDetails(uiPrefs) {
-  if (!uiPrefs?.sidePanelCollapsed) return uiPrefs;
-  return { ...uiPrefs, sidePanelCollapsed: false, sidePanelListCollapsed: true };
+  return expandRightPanel(uiPrefs);
 }
 
 export function effectiveFontSize(uiPrefs) {

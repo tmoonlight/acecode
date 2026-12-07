@@ -97,20 +97,39 @@ export function WindowControl({ type, title, onClick }) {
   );
 }
 
-// 三连组合 — 用得多就直接用这个,不用三连各自写一遍。
-export function WindowControls({ isMaximized }) {
-  // macOS keeps AppKit's native traffic lights in the transparent title bar.
-  if (isMacDesktopShell()) return null;
+// 主窗口的窗口命令走桌面壳直接绑的函数;面板窗口传自己的(PanelWindowChrome.jsx)。
+const MAIN_WINDOW_COMMANDS = Object.freeze({
+  minimize: () => window.aceDesktop_minimizeWindow?.(),
+  toggleMaximize: () => window.aceDesktop_toggleMaximizeWindow?.(),
+  close: () => window.aceDesktop_closeWindow?.(),
+});
+
+// 三连组合:主窗口顶栏和面板窗口共用这一份,样式也只有 globals.css 的 .ace-window-control 一份。
+// children 排在最小化左边、与三连同样式(面板窗口的「放回主窗口」)。
+// captionButtons 为假时不画三连:macOS keeps AppKit's native traffic lights in the transparent title bar.
+export function WindowControls({
+  isMaximized,
+  commands = MAIN_WINDOW_COMMANDS,
+  captionButtons = !isMacDesktopShell(),
+  className,
+  children,
+}) {
+  if (!captionButtons && !children) return null;
 
   return (
-    <div className="ace-window-controls" data-ace-no-window-drag="true">
-      <WindowControl type="minimize" title="最小化" onClick={() => window.aceDesktop_minimizeWindow?.()} />
-      <WindowControl
-        type={isMaximized ? 'restore' : 'maximize'}
-        title={isMaximized ? '还原' : '最大化'}
-        onClick={() => window.aceDesktop_toggleMaximizeWindow?.()}
-      />
-      <WindowControl type="close" title="关闭" onClick={() => window.aceDesktop_closeWindow?.()} />
+    <div className={clsx('ace-window-controls', className)} data-ace-no-window-drag="true">
+      {children}
+      {captionButtons && (
+        <>
+          <WindowControl type="minimize" title="最小化" onClick={commands.minimize} />
+          <WindowControl
+            type={isMaximized ? 'restore' : 'maximize'}
+            title={isMaximized ? '还原' : '最大化'}
+            onClick={commands.toggleMaximize}
+          />
+          <WindowControl type="close" title="关闭" onClick={commands.close} />
+        </>
+      )}
     </div>
   );
 }

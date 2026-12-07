@@ -110,7 +110,7 @@ test('padded title bar keeps its click targets while the footer owns the anchore
   assert.match(css, /--ace-topbar-control-size: 24px;/);
   assert.match(css, /\.ace-topbar\s*\{[^}]*padding-top: 5px;\s*padding-bottom: 6px;/);
   assert.match(css, /\.ace-topbar-action\s*\{\s*width: var\(--ace-topbar-control-size\);\s*height: var\(--ace-topbar-control-size\);/);
-  assert.match(css, /\.ace-topbar \.ace-window-control\s*\{[^}]*height: var\(--ace-topbar-control-size\);/);
+  assert.match(css, /\n\.ace-window-control\s*\{[^}]*height: var\(--ace-topbar-control-size\);/);
   assert.doesNotMatch(topbar, /topbar-quick-actions-menu|aria-haspopup="menu"/);
   assert.match(menu, /<AnchoredMenu\s+anchorRef=\{anchorRef\}/);
   assert.match(topbar, /<VsIcon name="search" size=\{16\}/);

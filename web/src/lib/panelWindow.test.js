@@ -53,14 +53,14 @@ function memoryStorage(initial = {}) {
 }
 
 // 场景:拼面板窗口的地址与窗口参数。
-// 期望:同源、带编号;主窗口是桌面版时带兼容模式标记;尺寸不合理时退回默认值;
+// 期望:同源、带编号和「自己画标题条」的标记;主窗口是桌面版时带兼容模式标记;尺寸不合理时退回默认值;
 // 带 noopener(面板页面要有自己的渲染进程)。
 {
   assert.equal(
     panelWindowUrl({ origin: 'http://127.0.0.1:5000', pathname: '/', hostId: 'host000001', compat: true }),
-    'http://127.0.0.1:5000/?ace_panel=host000001&ace_webapp=1',
+    'http://127.0.0.1:5000/?ace_panel=host000001&ace_panel_chrome=1&ace_webapp=1',
   );
-  assert.equal(panelWindowUrl({ origin: 'http://h', hostId: 'host000001' }), 'http://h/?ace_panel=host000001');
+  assert.equal(panelWindowUrl({ origin: 'http://h', hostId: 'host000001' }), 'http://h/?ace_panel=host000001&ace_panel_chrome=1');
   assert.equal(panelWindowUrl({ origin: 'http://h', hostId: 'x' }), '');
   assert.deepEqual(normalizePanelWindowSize({ width: 100, height: 'abc' }), { width: 980, height: 760 });
   assert.deepEqual(normalizePanelWindowSize({ width: 1200.4, height: 700 }), { width: 1200, height: 700 });

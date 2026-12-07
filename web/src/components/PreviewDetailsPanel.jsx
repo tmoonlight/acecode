@@ -27,6 +27,7 @@ import { GitChangeDetails } from './GitChangeReview.jsx';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
 import { PanelWindowButton } from './PanelWindowButton.jsx';
 import { PreviewNewTab } from './PreviewNewTab.jsx';
+import { isInteractiveTarget } from './WindowControls.jsx';
 
 // 终端页签带着 xterm,第一次打开终端时才加载。
 const PreviewTerminal = lazy(() => import('./PreviewTerminal.jsx')
@@ -53,7 +54,16 @@ function tabLabel(tab) {
   if (tab.type === PREVIEW_TAB_TYPES.TERMINAL) {
     return (terminalTabLabel(tab.title) || '终端') + (tab.exited ? ' (已退出)' : '');
   }
+  // 「文件」页签每个视图只有一个,文件树和预览都在里面;正在看哪个文件看面包屑和树上的选中行。
+  if (tab.type === PREVIEW_TAB_TYPES.FILE) return '文件';
   return tab.title || fileName(tab.path);
+}
+
+// 页签自带右侧列表的类型:文件页签是文件树,变更页签是变更文件列表。
+export function previewTabListMode(tab) {
+  if (tab?.type === PREVIEW_TAB_TYPES.FILE) return 'files';
+  if (tab?.type === PREVIEW_TAB_TYPES.GIT_CHANGES || tab?.type === PREVIEW_TAB_TYPES.SESSION_CHANGES) return 'changes';
+  return '';
 }
 
 // 页签标题前的图标。文件 / 浏览器 / 模拟器各有自己的图标组件,其余按类型取。
@@ -212,6 +222,7 @@ function PreviewTabScrollbar({ scrollRef, onOverflowChange }) {
   return (
     <div
       className="ace-preview-details-tab-scrollbar"
+      data-ace-no-window-drag="true"
       aria-hidden="true"
       onPointerDown={onPointerDown}
     >
@@ -242,9 +253,20 @@ export function PreviewDetailsPanel({
   presenting = false,
   busy = false,
   selectionContexts = [],
-  sidePanelListCollapsed = false,
-  // 列表按钮左边的「拉出窗口 / 放回主窗口」按钮;列表展开时它在列表标题行上,这里不传。
+  // 当前页签右侧的列表(文件树 / 变更列表),由 ChatView 渲染好传进来;listVisible 为假时
+  // 只是藏起来,不卸载。listCollapsible:当前页签有列表可展开(收着时页签栏上出展开按钮)。
+  listPane = null,
+  listVisible = false,
+  listCollapsible = false,
+  listWidth = 280,
+  onListResizeStart,
+  onListResizeKeyDown,
+  // 页签栏最右端的「拉出窗口 / 放回主窗口」按钮。面板窗口自己画标题条时由窗口外壳放在
+  // 最小化按钮左边,这里不传。
   panelWindowAction = null,
+  // 面板窗口没有系统标题栏时页签栏就是标题条:空白处拖动窗口、双击最大化,右边留出一段
+  // 页签占不到的空隙。{ onDragStart(event), onToggleMaximize() }
+  windowChrome = null,
   onActivateTab,
   onCloseTab,
   onCloseOthers,
@@ -456,6 +478,9 @@ export function PreviewDetailsPanel({
           onRefresh={() => onRefreshTab?.(active.key)}
         />
       );
+    }
+    if (active.type === PREVIEW_TAB_TYPES.FILE && !active.path) {
+      return <div className="ace-preview-files-empty">选择一个文件</div>;
     }
     const activeCwd = active.type === PREVIEW_TAB_TYPES.FILE ? (active.cwd || cwd) : cwd;
     return (
@@ -705,7 +730,7 @@ export function PreviewDetailsPanel({
       width: Math.max(104, rect.width || (rect.right - rect.left) || 104),
       label,
       isFileTab,
-      path: isFileTab ? (tab.path || label) : '',
+      path: isFileTab ? (tab.path || '') : '',
       dragging: false,
       autoScrollDir: 0,
       cleanup,
@@ -795,7 +820,7 @@ export function PreviewDetailsPanel({
       width: Math.max(104, rect.width || (rect.right - rect.left) || 104),
       label,
       isFileTab,
-      path: isFileTab ? (tab.path || label) : '',
+      path: isFileTab ? (tab.path || '') : '',
       dragging: false,
       autoScrollDir: 0,
       cleanup,
@@ -836,6 +861,14 @@ export function PreviewDetailsPanel({
 
   if (!active || tabs.length === 0) return null;
 
+  // 面板窗口里页签栏兼作标题条:按在空白处(不是页签、按钮、滚动条)拖动窗口,双击最大化 / 还原。
+  const handleStripMouseDown = (event) => {
+    if (event.button !== 0 || isInteractiveTarget(event.target)) return;
+    event.preventDefault();
+    if (event.detail >= 2) windowChrome?.onToggleMaximize?.();
+    else windowChrome?.onDragStart?.(event);
+  };
+
   // 加号不弹菜单:直接开一个空白页签,由页签里的卡片选要打开什么。
   const addButton = (
     <button
@@ -853,7 +886,11 @@ export function PreviewDetailsPanel({
     <div ref={panelRef} className="ace-preview-details-panel" data-maximized={maximized ? 'true' : 'false'}
       data-preview-presentation={onTogglePresentation ? (presenting ? 'active' : 'available') : undefined}
       style={{ '--ace-preview-text-zoom': textZoom }}>
-      <div className="ace-preview-details-tabs">
+      <div
+        className="ace-preview-details-tabs"
+        data-window-chrome={windowChrome ? 'true' : undefined}
+        onMouseDown={windowChrome ? handleStripMouseDown : undefined}
+      >
         <div
           className={clsx(
             'ace-preview-details-tab-scroll-shell',
@@ -866,11 +903,12 @@ export function PreviewDetailsPanel({
               const selected = active.key === tab.key;
               const label = tabLabel(tab);
               const isFileTab = tab.type === PREVIEW_TAB_TYPES.FILE;
+              const hasFile = isFileTab && !!tab.path;
               const isBrowserTab = tab.type === PREVIEW_TAB_TYPES.BROWSER;
               const isSimulatorTab = tab.type === PREVIEW_TAB_TYPES.SIMULATOR;
               const typeIcon = TAB_TYPE_ICONS[tab.type];
               const dirty = previewTabHasUnsavedDraft(tab);
-              const tabAbsolutePath = isFileTab
+              const tabAbsolutePath = hasFile
                 ? previewAbsolutePath({ cwd: tab.cwd || cwd || '', path: tab.path || '' })
                 : '';
               return (
@@ -882,8 +920,8 @@ export function PreviewDetailsPanel({
                   data-preview-tab-key={tab.key}
                   data-desktop-preview-tab-key={tab.key}
                   data-desktop-preview-tab-type={isFileTab ? 'file' : tab.type}
-                  data-desktop-preview-tab-path={isFileTab ? (tab.path || '') : undefined}
-                  data-desktop-preview-tab-absolute-path={isFileTab ? tabAbsolutePath : undefined}
+                  data-desktop-preview-tab-path={hasFile ? tab.path : undefined}
+                  data-desktop-preview-tab-absolute-path={hasFile ? tabAbsolutePath : undefined}
                   data-desktop-preview-tab-has-others={tabs.length > 1 ? 'true' : 'false'}
                   data-desktop-preview-tab-has-right={tabIndex < tabs.length - 1 ? 'true' : 'false'}
                   data-preview-tab-dirty={dirty ? 'true' : undefined}
@@ -916,12 +954,15 @@ export function PreviewDetailsPanel({
                     onActivateTab?.(tab.key);
                   }}
                 >
-                  {isFileTab && (
+                  {hasFile && (
                     <FileTypeIcon
-                      path={tab.path || label}
+                      path={tab.path}
                       size={20}
                       className="ace-preview-details-tab-icon"
                     />
+                  )}
+                  {isFileTab && !hasFile && (
+                    <VsIcon name="folderOpen" size={16} className="ace-preview-details-tab-icon" />
                   )}
                   {isBrowserTab && (
                     <BrowserTabIcon favicon={tab.favicon} />
@@ -965,6 +1006,7 @@ export function PreviewDetailsPanel({
           />
         </div>
         {tabsOverflow && addButton}
+        {windowChrome && <div className="ace-preview-details-drag-gap" aria-hidden="true" />}
         <div className="ace-preview-details-actions">
           {onToggleMaximize && (
             <button
@@ -989,34 +1031,61 @@ export function PreviewDetailsPanel({
               <VsIcon name="close" size={14} />
             </button>
           )}
-          {panelWindowAction && (
-            <PanelWindowButton action={panelWindowAction} className="ace-preview-details-action" size={16} />
-          )}
-          {sidePanelListCollapsed && onToggleSidePanelList && (
+          {listCollapsible && !listVisible && onToggleSidePanelList && (
             <button
               type="button"
               className="ace-preview-details-action ace-list-panel-toggle"
               onClick={onToggleSidePanelList}
-              title="展开列表面板"
-              aria-label="展开列表面板"
+              title="展开列表"
+              aria-label="展开列表"
               aria-expanded="false"
               aria-pressed="false"
             >
               <VsIcon name="listPanel" size={16} />
             </button>
           )}
+          {panelWindowAction && (
+            <PanelWindowButton action={panelWindowAction} className="ace-preview-details-action" size={16} />
+          )}
         </div>
       </div>
-      {active.type === PREVIEW_TAB_TYPES.FILE && (
-        <div className="ace-file-detail-bar" data-desktop-open-in-explorer-kind="file"
-          data-desktop-open-in-explorer-path={resolveFileLinkAbsolutePath(active.cwd || cwd, active.path)}>
-          <FileBreadcrumbs api={api} workspaceCwd={workspaceCwd} cwd={active.cwd || cwd}
-            path={active.path} onOpenFile={onOpenFilePreview} />
-          <div className="ace-file-detail-actions" ref={setFileActionsHost} />
+      <div className="ace-preview-details-main">
+        <div className="ace-preview-details-content">
+          {active.type === PREVIEW_TAB_TYPES.FILE && active.path && (
+            <div className="ace-file-detail-bar" data-desktop-open-in-explorer-kind="file"
+              data-desktop-open-in-explorer-path={resolveFileLinkAbsolutePath(active.cwd || cwd, active.path)}>
+              <FileBreadcrumbs api={api} workspaceCwd={workspaceCwd} cwd={active.cwd || cwd}
+                path={active.path} onOpenFile={onOpenFilePreview} />
+              <div className="ace-file-detail-actions" ref={setFileActionsHost} />
+            </div>
+          )}
+          <div className="ace-preview-details-body">
+            {renderedBody}
+          </div>
         </div>
-      )}
-      <div className="ace-preview-details-body">
-        {renderedBody}
+        {listPane && listVisible && (
+          <div
+            role="separator"
+            aria-label="调整列表宽度"
+            aria-orientation="vertical"
+            tabIndex={0}
+            className="ace-resize-handle ace-resize-handle-right"
+            onPointerDown={onListResizeStart}
+            onMouseDown={onListResizeStart}
+            onKeyDown={onListResizeKeyDown}
+            title="拖动调整列表宽度"
+          />
+        )}
+        {listPane && (
+          <div
+            className="ace-preview-details-list"
+            data-list-visible={listVisible ? 'true' : 'false'}
+            style={{ width: listWidth }}
+            hidden={!listVisible}
+          >
+            {listPane}
+          </div>
+        )}
       </div>
       {tabDragGhost && createPortal(
         <div
@@ -1028,9 +1097,9 @@ export function PreviewDetailsPanel({
             width: tabDragGhost.width,
           }}
         >
-          {tabDragGhost.isFileTab && (
+          {tabDragGhost.isFileTab && tabDragGhost.path && (
             <FileTypeIcon
-              path={tabDragGhost.path || tabDragGhost.label}
+              path={tabDragGhost.path}
               size={20}
               className="ace-preview-details-tab-icon"
             />

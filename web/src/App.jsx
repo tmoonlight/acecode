@@ -383,6 +383,8 @@ export function App() {
     if (Object.keys(changes).length) setGlobalUiPrefs(changes);
   }, [storedUiPrefs, setPanelPrefs, setGlobalUiPrefs]);
   const [previewPanelVisible, setPreviewPanelVisible] = useWorkbenchState(workbenchOwner, '$previewVisible', false);
+  // 开着的页签里有没有带列表的(文件 / 变更页签);没有时列表那一栏不占宽度。ChatView 上报。
+  const [previewListReserved, setPreviewListReserved] = useState(true);
   const { uiPrefs, setUiPrefs, active: previewPresenting, toggle: togglePreviewPresentation } = usePreviewPresentation(
     workbenchOwner, storedUiPrefs, setStoredUiPrefs, previewPanelVisible,
   );
@@ -465,8 +467,7 @@ export function App() {
     appearance: panelWindowAppearance,
     onOpenFailed: () => toast({ kind: 'err', text: '面板窗口没有打开' }),
   });
-  // 面板在别的窗口里时,主窗口这边没有列表:右侧开合一律按「列表收着」判断。
-  const rightPanelPrefs = panelWindow.attached ? { ...uiPrefs, sidePanelListCollapsed: true } : uiPrefs;
+  const rightPanelPrefs = uiPrefs;
   const applyAppearance = useCallback((next) => {
     setTheme(next.theme);
     setColorTheme(next.colorTheme);
@@ -531,10 +532,12 @@ export function App() {
     remove: (id) => appearanceControllerRef.current.removeColorTheme(id, () => api.deleteTheme(id)),
     forget: forgetTheme,
   });
-  // sidePanelCollapsed 是列表 + 详情的总开关;listCollapsed 只隐藏最右导航列表。
+  // sidePanelCollapsed 是右侧面板的总开关;listCollapsed 只收起页签里的那一栏列表
+  // (文件页签的文件树、变更页签的变更列表)。列表的宽度算在详情面板里。
   const sidePanelCollapsed = uiPrefs.sidePanelCollapsed;
   const sidePanelListCollapsed = effectiveSidePanelListCollapsed(uiPrefs);
-  const sidePanelNavigationCollapsed = sidePanelCollapsed || sidePanelListCollapsed;
+  const sidePanelNavigationCollapsed = sidePanelCollapsed || sidePanelListCollapsed
+    || !previewPanelVisible || !previewListReserved;
   const sidePanelMaximized = !!uiPrefs.sidePanelMaximized;
   const projectSidebarCollapsed = !!uiPrefs.sidebarCollapsed;
   const showAceCodeAvatar = false;
@@ -1561,10 +1564,7 @@ export function App() {
     responsiveSidebars.closePopup();
     const approval = rightPanelHidden(rightPanelPrefs, previewPanelVisible) ? true : requestPreviewLeave();
     return runAfterFileApproval(approval, () => {
-      setUiPrefs((prev) => (panelWindow.attached
-        // 面板在别的窗口里:这里只开合留在主窗口的页签,列表的偏好不动。
-        ? { ...prev, sidePanelCollapsed: !rightPanelHidden(rightPanelPrefs, previewPanelVisible) }
-        : toggleRightPanel(prev, previewPanelVisible)));
+      setUiPrefs((prev) => toggleRightPanel(prev, previewPanelVisible));
     });
   });
 
@@ -2488,8 +2488,9 @@ export function App() {
                 onSummaryPanelResize={setSummaryPanelWidth}
                 onEditWorkspace={requestWorkspaceEdit}
                 onPreviewPanelVisibleChange={setPreviewPanelVisible}
+                onPreviewListReservedChange={setPreviewListReserved}
                 sidePanelCollapsed={rightSidebarPopup ? false : sidePanelCollapsed}
-                sidePanelListCollapsed={panelWindow.attached || (rightSidebarPopup && rightPanelHidden(uiPrefs, previewPanelVisible) ? false : sidePanelListCollapsed)}
+                sidePanelListCollapsed={sidePanelListCollapsed}
                 panelWindow={panelWindow}
                 onToggleSidePanel={toggleSidePanel}
                 onRegisterRightPanelOpener={registerRightPanelOpener}

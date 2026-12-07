@@ -224,7 +224,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
 - (void)showInFront;
 - (void)closeNow;
 - (void)applyFrameTheme;
-- (void)handleCommand:(acecode::desktop::PanelWindowCommand)command
+- (void)handleCommand:(const acecode::desktop::PanelWindowMessage&)message
           fromOrigin:(const std::string&)origin;
 - (BOOL)closesForMainNavigation:(const std::string&)target;
 - (void)forwardBindingCall:(const std::string&)message
@@ -290,6 +290,8 @@ API_AVAILABLE(macos(11.0))
     BOOL _tornDown;
     BOOL _observingTitle;
     BOOL _startMaximized;
+    // 页面自己画标题条:窗口没有系统标题栏,只留红绿灯(请求地址带 ace_panel_chrome=1 时)。
+    BOOL _customChrome;
     acecode::desktop::RendererRecoveryTracker _reloads;
 }
 
@@ -330,6 +332,14 @@ API_AVAILABLE(macos(11.0))
                                initWithSource:ns_string(kPanelWindowInitScript)
                                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                              forMainFrameOnly:NO]];
+    // 这份前端会自己画标题条(地址里声明了)才去掉系统标题栏;旧前端保留系统标题栏。
+    _customChrome = panel_window_wants_custom_chrome(utf8(url.absoluteString)) ? YES : NO;
+    if (_customChrome) {
+        [content addUserScript:[[WKUserScript alloc]
+                                   initWithSource:ns_string(panel_window_chrome_init_script("macos"))
+                                    injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                 forMainFrameOnly:YES]];
+    }
     _bridge = [[ACECodePanelScriptBridge alloc] init];
     _bridge.controller = self;
     [content addScriptMessageHandler:_bridge name:ns_string(kPanelWindowMacMessageHandler)];
@@ -348,8 +358,10 @@ API_AVAILABLE(macos(11.0))
         }
     }
 
-    const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    // 内容区铺到窗口顶边,标题栏透明、不显示标题,只留系统的红绿灯(与主窗口相同的做法)。
+    if (_customChrome) style |= NSWindowStyleMaskFullSizeContentView;
     const PanelWindowPlacement placement =
         compute_panel_placement(features, mainView.window, style);
     _startMaximized = placement.maximized ? YES : NO;
@@ -367,6 +379,11 @@ API_AVAILABLE(macos(11.0))
     _window.title = ns_string(kPanelWindowFallbackTitle);
     _window.contentMinSize =
         NSMakeSize(kMinimumPanelWindowWidthDip, kMinimumPanelWindowHeightDip);
+    if (_customChrome) {
+        _window.titleVisibility = NSWindowTitleHidden;
+        _window.titlebarAppearsTransparent = YES;
+        _window.movableByWindowBackground = NO;
+    }
     _window.delegate = self;
 
     _webView = [[ACECodePanelWebView alloc]
@@ -439,10 +456,37 @@ API_AVAILABLE(macos(11.0))
     [_window close];
 }
 
-- (void)handleCommand:(acecode::desktop::PanelWindowCommand)command
+// 把最大化(缩放)/ 全屏状态告诉页面:全屏时红绿灯不在,页签栏左边不用给它留位。
+- (void)pushWindowStateFullscreen:(BOOL)fullscreen {
+    if (_tornDown || !_customChrome || !_webView) return;
+    const bool zoomed = [_window isZoomed] == YES;
+    [_webView evaluateJavaScript:ns_string(panel_window_state_script(zoomed, fullscreen == YES))
+               completionHandler:nil];
+}
+
+- (BOOL)isFullscreen {
+    return ([_window styleMask] & NSWindowStyleMaskFullScreen) != 0 ? YES : NO;
+}
+
+// 页面按在标题条空白处:交给系统的窗口拖动。脚本消息到达时鼠标按下事件已经过去,
+// 用当前鼠标位置合成一个(与主窗口的 mac_perform_window_drag 相同)。
+- (void)startWindowDrag {
+    NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                        location:[_window mouseLocationOutsideOfEventStream]
+                                   modifierFlags:0
+                                       timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                    windowNumber:[_window windowNumber]
+                                         context:nil
+                                     eventNumber:0
+                                      clickCount:1
+                                        pressure:1.0];
+    if (event) [_window performWindowDragWithEvent:event];
+}
+
+- (void)handleCommand:(const acecode::desktop::PanelWindowMessage&)message
           fromOrigin:(const std::string&)origin {
     if (_tornDown || origin != _origin) return;
-    switch (command) {
+    switch (message.command) {
     case PanelWindowCommand::Close: {
         // 不在脚本消息回调里拆网页视图,推迟到回调返回之后。
         __weak ACECodePanelWindowController* weakSelf = self;
@@ -454,6 +498,24 @@ API_AVAILABLE(macos(11.0))
     case PanelWindowCommand::Focus:
         [self showInFront];
         break;
+    case PanelWindowCommand::Drag:
+        // 全屏的窗口不能拖;窗口命令只在页面自己画标题条的窗口上有效。
+        if (_customChrome && ![self isFullscreen]) [self startWindowDrag];
+        break;
+    case PanelWindowCommand::Minimize:
+        if (_customChrome) [_window miniaturize:nil];
+        break;
+    case PanelWindowCommand::ToggleMaximize:
+        if (_customChrome && ![self isFullscreen]) {
+            [_window zoom:nil];
+            [self pushWindowStateFullscreen:NO];
+        }
+        break;
+    case PanelWindowCommand::QueryState:
+        [self pushWindowStateFullscreen:[self isFullscreen]];
+        break;
+    case PanelWindowCommand::Resize:
+        // 窗口边缘的缩放由系统处理,页面不会发这条。
     case PanelWindowCommand::None:
         break;
     }
@@ -571,6 +633,22 @@ API_AVAILABLE(macos(11.0))
 - (void)windowWillClose:(NSNotification*)notification {
     (void)notification;
     [self tearDown];
+}
+
+// 进全屏时红绿灯收起,退出后回来:页面据此决定页签栏左边留不留位。
+- (void)windowWillEnterFullScreen:(NSNotification*)notification {
+    (void)notification;
+    [self pushWindowStateFullscreen:YES];
+}
+
+- (void)windowDidFailToEnterFullScreen:(NSWindow*)window {
+    (void)window;
+    [self pushWindowStateFullscreen:NO];
+}
+
+- (void)windowDidExitFullScreen:(NSNotification*)notification {
+    (void)notification;
+    [self pushWindowStateFullscreen:NO];
 }
 
 // ── 标题跟随 document.title ─────────────────────────────────────────

@@ -116,6 +116,10 @@ bool WebSocketClient::connect(const WebSocketConnectOptions& options, std::strin
     // 只约束握手阶段;握手完成后清零,后续收发由各自的超时控制。
     curl_easy_setopt(s.curl, CURLOPT_TIMEOUT_MS, static_cast<long>(options.connect_timeout.count()));
     curl_easy_setopt(s.curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NO_REVOKE));
+    // 与 build_ssl_options 同一口径:不校验服务器证书、不核对主机名
+    // (openspec permissive-outbound-tls)。
+    curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYHOST, 0L);
 
     // 代理:与 cpr 调用点同源。直连时必须显式置空,否则 libcurl 会自行读取环境变量。
     std::string proxy;

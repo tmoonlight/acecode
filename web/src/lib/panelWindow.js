@@ -7,6 +7,7 @@
 
 import { isDesktopShell } from './desktopShellMode.js';
 import { isAndroidApp } from './mobileShell.js';
+import { PANEL_WINDOW_CHROME_QUERY_KEY, PANEL_WINDOW_MAC_HANDLER } from './panelWindowChrome.js';
 import { PREVIEW_TAB_TYPES } from './previewTabs.js';
 
 export const PANEL_WINDOW_QUERY_KEY = 'ace_panel';
@@ -20,7 +21,7 @@ export const PANEL_WINDOW_CLOSING_EVENT = 'acecode:panel-window-closing';
 // 面板页面发给桌面壳的消息(Windows 走 chrome.webview,macOS 走 messageHandlers)。
 export const PANEL_WINDOW_NATIVE_CLOSE = 'acecode:panel-window:close:v1';
 export const PANEL_WINDOW_NATIVE_FOCUS = 'acecode:panel-window:focus:v1';
-export const PANEL_WINDOW_MAC_HANDLER = 'acecodePanelWindow';
+export { PANEL_WINDOW_MAC_HANDLER };
 
 export const PANEL_WINDOW_DEFAULT_SIZE = Object.freeze({ width: 980, height: 760 });
 const MIN_SIZE = Object.freeze({ width: 420, height: 320 });
@@ -100,7 +101,9 @@ export function ensurePanelWindowHostId(win = typeof window !== 'undefined' ? wi
 // compat:主窗口是桌面版(或它的兼容模式)时,面板页面按兼容模式跑(本机动作走 daemon)。
 export function panelWindowUrl({ origin = '', pathname = '/', hostId = '', compat = false } = {}) {
   if (!ID_PATTERN.test(hostId)) return '';
-  const query = new URLSearchParams({ [PANEL_WINDOW_QUERY_KEY]: hostId });
+  // ace_panel_chrome:这份前端会自己画标题条,桌面壳可以把窗口建成没有系统标题栏的
+  // (lib/panelWindowChrome.js)。
+  const query = new URLSearchParams({ [PANEL_WINDOW_QUERY_KEY]: hostId, [PANEL_WINDOW_CHROME_QUERY_KEY]: '1' });
   if (compat) query.set('ace_webapp', '1');
   return `${origin}${pathname || '/'}?${query.toString()}`;
 }

@@ -9,6 +9,10 @@ namespace acecode::desktop {
 namespace {
 
 constexpr std::string_view kPanelQueryKey = "ace_panel";
+constexpr std::string_view kPanelChromeQueryKey = "ace_panel_chrome";
+constexpr std::string_view kPanelMessagePrefix = "acecode:panel-window:";
+constexpr std::string_view kPanelMessageSuffix = ":v1";
+constexpr std::string_view kPanelResizePrefix = "resize:";
 // 超出这个范围的 CSS 尺寸 / 坐标只可能是坏数据,直接当作没给。
 constexpr int kMaxPanelCssExtent = 100'000;
 constexpr int kMaxPanelCssCoordinate = 1'000'000;
@@ -141,13 +145,13 @@ std::string web_origin(std::string_view url) {
     return origin;
 }
 
-std::optional<std::string> panel_window_request_id(std::string_view opener_url,
-                                                   std::string_view request_url) {
-    const std::string opener_origin = web_origin(opener_url);
-    if (opener_origin.empty() || web_origin(request_url) != opener_origin) return std::nullopt;
+namespace {
 
-    const std::size_t fragment = request_url.find('#');
-    const std::string_view without_fragment = request_url.substr(0, fragment);
+// query 里第一个名为 key 的参数的值(与 URLSearchParams.get 一样只看第一个);没有则空。
+// 这里用到的值都不含需要转义的字符,不做解码。
+std::optional<std::string_view> first_query_value(std::string_view url, std::string_view key) {
+    const std::size_t fragment = url.find('#');
+    const std::string_view without_fragment = url.substr(0, fragment);
     const std::size_t question = without_fragment.find('?');
     if (question == std::string_view::npos) return std::nullopt;
     std::string_view query = without_fragment.substr(question + 1);
@@ -157,26 +161,70 @@ std::optional<std::string> panel_window_request_id(std::string_view opener_url,
         query = separator == std::string_view::npos ? std::string_view{}
                                                     : query.substr(separator + 1);
         const std::size_t equals = pair.find('=');
-        if (pair.substr(0, equals) != kPanelQueryKey) continue;
-        // 与 URLSearchParams.get 一样只看第一个;合法 id 不含需要转义的字符。
-        const std::string_view value =
-            equals == std::string_view::npos ? std::string_view{} : pair.substr(equals + 1);
-        if (!is_valid_panel_window_id(value)) return std::nullopt;
-        return std::string(value);
+        if (pair.substr(0, equals) != key) continue;
+        return equals == std::string_view::npos ? std::string_view{} : pair.substr(equals + 1);
     }
     return std::nullopt;
 }
 
-PanelWindowCommand parse_panel_window_message(std::string_view message) {
-    if (message == kPanelWindowCloseMessage) return PanelWindowCommand::Close;
-    if (message == kPanelWindowFocusMessage) return PanelWindowCommand::Focus;
-    return PanelWindowCommand::None;
+// 两个平台共用:去掉各自包装之后的命令字符串。
+PanelWindowMessage parse_panel_window_command(std::string_view command) {
+    if (command == "close") return {PanelWindowCommand::Close};
+    if (command == "focus") return {PanelWindowCommand::Focus};
+    if (command == "drag") return {PanelWindowCommand::Drag};
+    if (command == "minimize") return {PanelWindowCommand::Minimize};
+    if (command == "toggle-maximize") return {PanelWindowCommand::ToggleMaximize};
+    if (command == "state") return {PanelWindowCommand::QueryState};
+    if (command.substr(0, kPanelResizePrefix.size()) == kPanelResizePrefix) {
+        // 方向拼错时拒绝而不是猜(同 parse_resize_direction 的约定)。
+        if (const auto area = parse_resize_direction(command.substr(kPanelResizePrefix.size()))) {
+            return {PanelWindowCommand::Resize, *area};
+        }
+    }
+    return {};
 }
 
-PanelWindowCommand parse_panel_window_mac_message(std::string_view body) {
-    if (body == "close") return PanelWindowCommand::Close;
-    if (body == "focus") return PanelWindowCommand::Focus;
-    return PanelWindowCommand::None;
+} // namespace
+
+std::optional<std::string> panel_window_request_id(std::string_view opener_url,
+                                                   std::string_view request_url) {
+    const std::string opener_origin = web_origin(opener_url);
+    if (opener_origin.empty() || web_origin(request_url) != opener_origin) return std::nullopt;
+    const auto value = first_query_value(request_url, kPanelQueryKey);
+    if (!value || !is_valid_panel_window_id(*value)) return std::nullopt;
+    return std::string(*value);
+}
+
+bool panel_window_wants_custom_chrome(std::string_view request_url) {
+    const auto value = first_query_value(request_url, kPanelChromeQueryKey);
+    return value && *value == "1";
+}
+
+PanelWindowMessage parse_panel_window_message(std::string_view message) {
+    if (message.size() <= kPanelMessagePrefix.size() + kPanelMessageSuffix.size() ||
+        message.substr(0, kPanelMessagePrefix.size()) != kPanelMessagePrefix ||
+        message.substr(message.size() - kPanelMessageSuffix.size()) != kPanelMessageSuffix) {
+        return {};
+    }
+    return parse_panel_window_command(message.substr(
+        kPanelMessagePrefix.size(),
+        message.size() - kPanelMessagePrefix.size() - kPanelMessageSuffix.size()));
+}
+
+PanelWindowMessage parse_panel_window_mac_message(std::string_view body) {
+    return parse_panel_window_command(body);
+}
+
+std::string panel_window_chrome_init_script(std::string_view os) {
+    if (os != "windows" && os != "macos") return {};
+    return "window.__ACECODE_PANEL_WINDOW_CHROME__ = '" + std::string(os) + "';";
+}
+
+std::string panel_window_state_script(bool maximized, bool fullscreen) {
+    return std::string("window.dispatchEvent(new CustomEvent('acecode:panel-window-state',"
+                       "{detail:{maximized:") +
+           (maximized ? "true" : "false") + ",fullscreen:" + (fullscreen ? "true" : "false") +
+           "}}))";
 }
 
 bool panel_window_may_navigate(std::string_view panel_origin, std::string_view target_url) {

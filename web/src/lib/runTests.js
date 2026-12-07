@@ -281,6 +281,7 @@ import './previewTabs.test.js';
 import './workbenchReplica.test.js';
 import './panelWindow.test.js';
 import './panelWindowArchitecture.test.js';
+import './panelWindowChrome.test.js';
 import './panelAgentBrowserBridge.test.js';
 import './agentBrowser.test.js';
 import './agentBrowserChatContext.test.js';
