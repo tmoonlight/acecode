@@ -84,12 +84,6 @@ import { SteeredMessages } from './SteeredMessages.jsx';
 import { TaskSuggestionCards } from './TaskSuggestionCards.jsx';
 import { SideChatPanel, SideChatWindow } from './SideChatWindow.jsx';
 import { sideChatSessionKey, sideChatSessions } from '../lib/sideChatSessions.js';
-import { readWithFallback } from '../lib/usePreference.js';
-import {
-  DEFAULT_SIDE_CHAT_RETENTION_MINUTES,
-  isSideChatRetentionMinutes,
-  SIDE_CHAT_RETENTION_KEY,
-} from '../lib/sideChatRetention.js';
 import '../styles/side-chat.css';
 import { GitSessionPill } from './GitSessionPill.jsx';
 import { SessionTitleBar } from './SessionTitleBar.jsx';
@@ -695,7 +689,7 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
@@ -1119,10 +1113,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   );
   // 切回会话时在绘制前检查到期。离开会话不停止侧边回答:控制器在页面级
   // store 里,请求走它自己的连接,在后台继续生成,排队的追问也照常发出。
+  // 保留时间只在切回时读取:停留在会话里改设置不清空眼前的侧聊。
+  const sideChatRetentionRef = useRef(sideChatRetention);
+  sideChatRetentionRef.current = sideChatRetention;
   useLayoutEffect(() => {
-    sideChat.resume(readWithFallback(
-      SIDE_CHAT_RETENTION_KEY, DEFAULT_SIDE_CHAT_RETENTION_MINUTES, isSideChatRetentionMinutes,
-    ));
+    sideChat.resume(sideChatRetentionRef.current);
   }, [sideChat]);
   const turnInterruptInFlightRef = useRef(new Set());
   // GitSessionPill 的待生效意图(worktree 勾选 + 基线分支)。ref 不入 dep:

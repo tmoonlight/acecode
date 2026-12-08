@@ -7,7 +7,7 @@ export function sideChatSessionKey(ref = {}) {
 }
 
 // Temporary side conversations belong to the browser page, independently of
-// ChatView mounts. Only the retention preference is persisted to storage.
+// ChatView mounts. Only the retention preference is persisted (daemon web_ui).
 export function createSideChatSessionStore({ now = Date.now } = {}) {
   const sessions = new Map();
   return {

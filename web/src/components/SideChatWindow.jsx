@@ -571,6 +571,7 @@ export function SideChatWindow({
       aria-modal="false"
       aria-labelledby={titleId}
       data-ace-native-overlay="overlap"
+      data-ace-focus-return="side-chat"
       data-side-chat-window="true"
       data-interacting={interacting ? 'true' : undefined}
       data-motion={motion || undefined}
@@ -676,6 +677,7 @@ export function SideChatPanel({ focusRequest = 0, onClear, ...conversationProps 
   return (
     <section
       className="ace-side-chat-panel"
+      data-ace-focus-return="side-chat"
       data-side-chat-panel="true"
       aria-label="侧边聊天"
       // 与悬浮窗口相同的按键隔离:这里的 Esc / 回车不该落到主会话的处理上。

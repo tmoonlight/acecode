@@ -2399,6 +2399,15 @@ void WebServer::Impl::register_ui_preferences() {
                                     "busy_send_mode must be steer or queue");
                 }
             }
+            if (body.contains("side_chat_retention")) {
+                has_supported_field = true;
+                if (!body["side_chat_retention"].is_string() ||
+                    !is_valid_web_ui_side_chat_retention(
+                        body["side_chat_retention"].get<std::string>())) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "side_chat_retention must be 30m, 1d, or forever");
+                }
+            }
             if (body.contains("code_theme")) {
                 has_supported_field = true;
                 if (!body["code_theme"].is_string() ||
@@ -2470,6 +2479,10 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("busy_send_mode")) {
                 deps.app_config->web_ui.busy_send_mode =
                     body["busy_send_mode"].get<std::string>();
+            }
+            if (body.contains("side_chat_retention")) {
+                deps.app_config->web_ui.side_chat_retention =
+                    body["side_chat_retention"].get<std::string>();
             }
             if (body.contains("code_theme")) {
                 deps.app_config->web_ui.code_theme =

@@ -9,6 +9,7 @@ import {
 } from './uiPrefs.js';
 import { DEFAULT_BUSY_SEND_MODE, normalizeBusySendMode } from './inputBarState.js';
 import { DEFAULT_CODE_THEME, normalizeCodeTheme } from './codeTheme.js';
+import { DEFAULT_SIDE_CHAT_RETENTION, normalizeSideChatRetention } from './sideChatRetention.js';
 
 export const APPEARANCE_THEME_VALUES = Object.freeze(['system', 'light', 'dark']);
 // 设置 > 外观 > 子代理头像:花瓣(geometric,默认)/ 像素小人(pixel)。
@@ -27,6 +28,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   // 桌面版启动注入不带这两项,启动后由 GET 补上。
   followUpPrompts: true,
   busySendMode: DEFAULT_BUSY_SEND_MODE,
+  // 设置 > 常规 > 侧边聊天保留时间:30m / 1d / forever,同样启动后由 GET 补上。
+  sideChatRetention: DEFAULT_SIDE_CHAT_RETENTION,
   // 代码块 / 文件预览的明暗:auto 跟随界面,light / dark 是手动切换的结果(lib/codeTheme.js)。
   codeTheme: DEFAULT_CODE_THEME,
 });
@@ -102,6 +105,10 @@ function inputBusySendMode(value) {
   return normalizeBusySendMode(value?.busy_send_mode ?? value?.busySendMode);
 }
 
+function inputSideChatRetention(value) {
+  return normalizeSideChatRetention(value?.side_chat_retention ?? value?.sideChatRetention);
+}
+
 // 旧 daemon 不返回这个键、或值不认识时按 auto,不拖垮整份外观偏好。
 function inputCodeTheme(value) {
   return normalizeCodeTheme(value?.code_theme ?? value?.codeTheme);
@@ -147,6 +154,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
     busySendMode: inputBusySendMode(value),
+    sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
 }
@@ -172,6 +180,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
     busySendMode: inputBusySendMode(value),
+    sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
 }
@@ -214,6 +223,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     busySendMode: patch?.busySendMode
       ?? patch?.busy_send_mode
       ?? current?.busySendMode,
+    sideChatRetention: patch?.sideChatRetention
+      ?? patch?.side_chat_retention
+      ?? current?.sideChatRetention,
     codeTheme: codeThemeAfterPatch(current, patch),
   }, scope);
 }
@@ -233,6 +245,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     subagent_avatar_style: normalized.subagentAvatarStyle,
     follow_up_prompts: normalized.followUpPrompts,
     busy_send_mode: normalized.busySendMode,
+    side_chat_retention: normalized.sideChatRetention,
     code_theme: normalized.codeTheme,
   };
 }

@@ -238,6 +238,10 @@ struct WebUiPreferencesConfig {
     // What Enter does while a turn is running: `steer` inserts the message into
     // the running turn, `queue` sends it after the turn. Ctrl+Enter does the other.
     std::string busy_send_mode = "steer";   // steer | queue
+    // How long a finished side chat is kept before returning to its session clears
+    // it: half an hour, one day, or never. The WebUI applies it; the transcript
+    // itself lives in the page.
+    std::string side_chat_retention = "30m";   // 30m | 1d | forever
     // Code blocks and source previews: `auto` follows the light/dark theme; `light` /
     // `dark` is the user's manual switch, cleared by the WebUI when the theme changes.
     std::string code_theme = "auto";   // auto | light | dark
@@ -748,6 +752,9 @@ bool is_valid_web_ui_font_size(const std::string& font_size);
 bool is_valid_web_ui_subagent_avatar_style(const std::string& style);
 inline bool is_valid_web_ui_busy_send_mode(const std::string& mode) {
     return mode == "steer" || mode == "queue";
+}
+inline bool is_valid_web_ui_side_chat_retention(const std::string& value) {
+    return value == "30m" || value == "1d" || value == "forever";
 }
 inline bool is_valid_web_ui_code_theme(const std::string& value) {
     return value == "auto" || value == "light" || value == "dark";

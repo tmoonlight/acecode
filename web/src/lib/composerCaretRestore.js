@@ -129,6 +129,26 @@ export function shouldAutoFocusDesktopComposer({
   return desktopMode === 'shell' && !!chatVisible && !blockingSurfaceOpen;
 }
 
+// 侧边聊天(悬浮窗口与详情面板页签)声明了这个属性:窗口失去焦点时光标在里面,
+// 切回窗口就回到原处。终端等其它位置不记,切回一律回主输入框。
+const FOCUS_RETURN_REGION_SELECTOR = '[data-ace-focus-return]';
+// 侧边聊天悬浮窗口是 role="dialog" aria-modal="false",不挡主输入框。
+const BLOCKING_SURFACE_SELECTOR = '[role="dialog"]:not([aria-modal="false"]), .ace-global-find';
+
+function focusReturnRegion(element) {
+  if (!element || typeof element.closest !== 'function') return null;
+  try {
+    return element.closest(FOCUS_RETURN_REGION_SELECTOR);
+  } catch {
+    return null;
+  }
+}
+
+function canReturnFocusTo(element) {
+  return !!element && element.isConnected !== false && !element.disabled
+    && !!focusReturnRegion(element) && typeof element.focus === 'function';
+}
+
 export function bindDesktopComposerAutoFocus({
   enabled = false,
   onFocus,
@@ -144,6 +164,23 @@ export function bindDesktopComposerAutoFocus({
   let composing = false;
   let frame = 0;
   let timer = 0;
+  let returnTarget = null;
+  const rememberFocus = () => {
+    const active = documentRef.activeElement;
+    returnTarget = focusReturnRegion(active) ? active : null;
+  };
+  // 回到窗口失去焦点时所在的侧边聊天;那里已经关掉或看不见(焦点落不上去)就回主输入框。
+  const focusTarget = (canFocus) => {
+    const target = returnTarget;
+    if (canReturnFocusTo(target)) {
+      if (documentRef.activeElement !== target) {
+        try { target.focus({ preventScroll: true }); } catch {}
+      }
+      if (documentRef.activeElement === target) return;
+    }
+    returnTarget = null;
+    onFocus(canFocus);
+  };
   const cancel = () => {
     generation += 1;
     pending = false;
@@ -154,7 +191,7 @@ export function bindDesktopComposerAutoFocus({
   };
   const available = () => (
     !disposed && !composing && documentRef.visibilityState !== 'hidden'
-    && !documentRef.querySelector?.('[role="dialog"], .ace-global-find')
+    && !documentRef.querySelector?.(BLOCKING_SURFACE_SELECTOR)
   );
   const focusIfCurrentWindow = (event) => {
     if (pending) return;
@@ -181,12 +218,12 @@ export function bindDesktopComposerAutoFocus({
       frame = win.requestAnimationFrame(() => {
         frame = 0;
         if (!canFocus()) { cancel(); return; }
-        onFocus(canFocus);
+        focusTarget(canFocus);
         // One bounded retry covers native restore/layout and Slate commit order.
         // Recheck every time; clicks, typing, blur and cleanup cancel this work.
         timer = win.setTimeout(() => {
           timer = 0;
-          if (canFocus()) onFocus(canFocus);
+          if (canFocus()) focusTarget(canFocus);
           pending = false;
         }, 80);
       });
@@ -221,10 +258,14 @@ export function bindDesktopComposerAutoFocus({
     composing = false;
     cancel();
   };
+  const onWindowBlur = () => {
+    rememberFocus();
+    onCompositionEnd();
+  };
 
   // A native blur can end composition without delivering compositionend to a
   // disappearing editor. Do not leave the next window activation blocked.
-  win.addEventListener('blur', onCompositionEnd);
+  win.addEventListener('blur', onWindowBlur);
   documentRef.addEventListener('pointerdown', cancel, true);
   documentRef.addEventListener('keydown', cancel, true);
   // IMEs and native text services can edit without a keydown. MoveFocus during
@@ -240,7 +281,8 @@ export function bindDesktopComposerAutoFocus({
   return () => {
     disposed = true;
     cancel();
-    win.removeEventListener('blur', onCompositionEnd);
+    returnTarget = null;
+    win.removeEventListener('blur', onWindowBlur);
     documentRef.removeEventListener('pointerdown', cancel, true);
     documentRef.removeEventListener('keydown', cancel, true);
     documentRef.removeEventListener('beforeinput', cancel, true);

@@ -340,6 +340,94 @@ run('activation always returns to chat even after using the terminal', () => {
   f.cleanup();
 });
 
+// 侧边聊天里的输入框:closest 只认 data-ace-focus-return 区域;focus() 成功时成为 activeElement。
+function sideChatFocusTarget(documentRef, { connected = true, focusable = true } = {}) {
+  const region = { isConnected: connected };
+  return Object.assign(element('side-chat-input'), {
+    isConnected: connected,
+    focusCalls: 0,
+    closest(selector) {
+      return selector === '[data-ace-focus-return]' ? region : null;
+    },
+    focus(options) {
+      this.focusCalls += 1;
+      this.focusOptions = options;
+      if (focusable) documentRef.activeElement = this;
+    },
+  });
+}
+
+// 场景:侧边聊天(悬浮窗口或页签)的输入框有焦点,用户切到别的程序再切回来。
+// 期望:光标回到侧边聊天输入框,不调用主输入框的聚焦;80ms 后的补一次也不把它抢走。
+// 回归:切回窗口后光标总是跳到主会话输入框。
+run('activation returns to the side chat input that had focus when the window was left', () => {
+  const f = focusFixture();
+  const sideInput = sideChatFocusTarget(f.documentRef);
+  f.documentRef.activeElement = sideInput;
+  f.win.dispatch('blur');
+  // WebView 失去系统焦点后,页面里可能已经没有聚焦元素。
+  f.documentRef.activeElement = null;
+  f.win.dispatch('acecode:desktop-window-focus');
+  f.restore();
+  f.timer();
+  assert.equal(sideInput.focusCalls, 1);
+  assert.deepEqual(sideInput.focusOptions, { preventScroll: true });
+  assert.equal(f.documentRef.activeElement, sideInput);
+  assert.equal(f.calls.length, 0);
+  f.cleanup();
+});
+
+// 场景:窗口失去焦点时光标在主输入框(侧边聊天也开着),或者在终端里。
+// 期望:切回后照旧回主输入框;只有侧边聊天区域里的位置会被记住。
+run('activation still returns to chat when the window was left from the main composer or the terminal', () => {
+  for (const left of ['main', 'terminal']) {
+    const f = focusFixture();
+    const sideInput = sideChatFocusTarget(f.documentRef);
+    f.documentRef.activeElement = sideInput;
+    f.win.dispatch('blur');
+    f.win.dispatch('focus'); f.restore(); f.timer();
+    assert.equal(f.calls.length, 0, left);
+    f.documentRef.activeElement = left === 'terminal' ? terminalFocusTarget() : element('main-editor');
+    f.win.dispatch('blur');
+    f.win.dispatch('acecode:desktop-window-focus');
+    f.restore();
+    assert.equal(f.calls.length, 1, left);
+    // 第一次切回时焦点本来就在侧边输入框,不重复聚焦;之后离开的位置覆盖了它。
+    assert.equal(sideInput.focusCalls, 0, left);
+    f.cleanup();
+  }
+});
+
+// 场景:离开窗口时光标在侧边聊天里,回来之前侧边聊天被最小化 / 页签被关掉,
+// 或者还在但看不见(焦点落不上去)。
+// 期望:不留在一个看不见的位置,回主输入框。
+run('a side chat that closed or cannot take focus falls back to the main composer', () => {
+  for (const options of [{ connected: false }, { focusable: false }]) {
+    const f = focusFixture();
+    const sideInput = sideChatFocusTarget(f.documentRef, options);
+    f.documentRef.activeElement = sideInput;
+    f.win.dispatch('blur');
+    f.documentRef.activeElement = null;
+    f.win.dispatch('focus');
+    f.restore();
+    assert.equal(f.calls.length, 1, JSON.stringify(options));
+    f.cleanup();
+  }
+});
+
+// 场景:侧边聊天悬浮窗口开着(role="dialog" aria-modal="false"),页面上没有别的对话框。
+// 期望:它不算挡住主输入框的模态层,切回窗口照常恢复焦点。
+// 回归:悬浮窗口一开,切回窗口的焦点恢复整段不执行,连 WebView 的键盘焦点也不交还。
+run('the non-modal side chat window does not block activation focus', () => {
+  const f = focusFixture();
+  f.documentRef.querySelector = (selector) => (
+    selector.includes('[role="dialog"]:not([aria-modal="false"])') ? null : { role: 'dialog' }
+  );
+  f.win.dispatch('focus'); f.restore();
+  assert.equal(f.calls.length, 1);
+  f.cleanup();
+});
+
 run('hidden and background pages never restore from visibility alone', () => {
   const f = focusFixture();
   f.documentRef.visibilityState = 'hidden';

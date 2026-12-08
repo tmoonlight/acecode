@@ -11,10 +11,11 @@ import {
 } from './appearancePreferences.js';
 
 // 主题风格与动效开关的默认值:空风格 = 主题的第一个风格,动效默认开;子代理头像默认是花瓣;
-// 输入框默认显示预测消息、回复中 Enter 插话(与加这两项设置之前的行为一致);代码明暗默认跟随主题。
+// 输入框默认显示预测消息、回复中 Enter 插话(与加这两项设置之前的行为一致);侧边聊天保留半小时;
+// 代码明暗默认跟随主题。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, themeSounds: true, subagentAvatarStyle: 'geometric',
-  followUpPrompts: true, busySendMode: 'steer', codeTheme: 'auto',
+  followUpPrompts: true, busySendMode: 'steer', sideChatRetention: '30m', codeTheme: 'auto',
 });
 
 async function run(name, fn) {
@@ -121,6 +122,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     subagent_avatar_style: 'geometric',
     follow_up_prompts: true,
     busy_send_mode: 'steer',
+    side_chat_retention: '30m',
     code_theme: 'auto',
   });
 });
@@ -412,6 +414,34 @@ await run('输入框设置缺省为预测开与插话，经 API 读回并在其�
   assert.equal(saves.at(-1).busy_send_mode, 'steer');
   assert.equal(saves.at(-1).follow_up_prompts, true);
   assert.equal(saves.at(-1).font_size, 'large');
+});
+
+// 场景:设置 > 常规 > 侧边聊天保留时间选「永久」,值存在 daemon 的 web_ui.side_chat_retention 里。
+// 期望:缺省与不认识的值(含旧版本的分钟数)按半小时;接口返回的值能读到;之后改别的外观设置时
+// 随整份快照一起发给 daemon,不会被冲回默认。
+// 回归防护:桌面版启动注入与旧 daemon 的返回里都没有这个键,缺键不能把整份外观偏好判成无效。
+await run('侧边聊天保留时间缺省半小时，经 API 读回并在其它偏好修改后保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).sideChatRetention, '30m');
+  assert.equal(normalizeAppearancePreferences({ side_chat_retention: 45 }).sideChatRetention, '30m');
+  assert.equal(normalizeAppearancePreferences({ side_chat_retention: 'week' }).sideChatRetention, '30m');
+  const legacy = parseAppearancePreferences({ theme: 'dark', color_theme: 'orange', font_size: 'small' });
+  assert.equal(legacy.theme, 'dark');
+  assert.equal(legacy.sideChatRetention, '30m');
+
+  const saves = [];
+  const applied = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: (value) => applied.push(value.sideChatRetention),
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore({ theme: 'system', color_theme: 'blue', font_size: 'medium', side_chat_retention: 'forever' }), true);
+  assert.equal(applied.at(-1), 'forever');
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves[0].side_chat_retention, 'forever');
+  await controller.change({ sideChatRetention: '1d' });
+  assert.equal(saves.at(-1).side_chat_retention, '1d');
+  assert.equal(saves.at(-1).font_size, 'large');
+  assert.equal(applied.at(-1), '1d');
 });
 
 // 场景:代码块 / 文件预览右上角手动切换代码明暗(lib/codeTheme.js),结果和主题一样存在 daemon 的

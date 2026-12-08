@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createSideChatSessionStore, sideChatSessionKey } from './sideChatSessions.js';
 import {
-  DEFAULT_SIDE_CHAT_RETENTION_MINUTES,
-  isSideChatRetentionMinutes,
+  DEFAULT_SIDE_CHAT_RETENTION,
+  normalizeSideChatRetention,
+  SIDE_CHAT_RETENTION_OPTIONS,
   sideChatRetentionMilliseconds,
 } from './sideChatRetention.js';
 
@@ -29,12 +30,17 @@ function setup() {
   return { get, requests, at(value) { time = value; } };
 }
 
-run('defaults to 30 minutes and accepts positive integer minutes only', () => {
-  assert.equal(DEFAULT_SIDE_CHAT_RETENTION_MINUTES, 30);
-  assert.equal(sideChatRetentionMilliseconds(1), 60_000);
-  assert.equal(isSideChatRetentionMinutes(240), true);
-  for (const invalid of [undefined, null, '', '5', 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal(isSideChatRetentionMinutes(invalid), false);
+// 场景:设置里只有三档:半小时 / 一天 / 永久,值与 daemon 的 web_ui.side_chat_retention 相同。
+// 期望:默认半小时;旧版本存的分钟数、不认识的值一律按半小时;永久是无穷长。
+run('offers half an hour, one day and forever, defaulting to half an hour', () => {
+  assert.equal(DEFAULT_SIDE_CHAT_RETENTION, '30m');
+  assert.deepEqual(SIDE_CHAT_RETENTION_OPTIONS.map(({ key, label }) => [key, label]),
+    [['30m', '半小时'], ['1d', '一天'], ['forever', '永久']]);
+  assert.equal(sideChatRetentionMilliseconds('30m'), 30 * 60_000);
+  assert.equal(sideChatRetentionMilliseconds('1d'), 24 * 60 * 60_000);
+  assert.equal(sideChatRetentionMilliseconds('forever'), Infinity);
+  for (const invalid of [undefined, null, '', '5', 30, 1, 'Forever', '1D', 'week']) {
+    assert.equal(normalizeSideChatRetention(invalid), '30m');
     assert.equal(sideChatRetentionMilliseconds(invalid), 30 * 60_000);
   }
 });
@@ -64,7 +70,7 @@ run('switching and remounting restore open state, draft and follow-up history in
   at(30 * 60_000 + 4_999);
   const restored = get('first');
   assert.equal(restored, first);
-  assert.equal(restored.resume(30), false);
+  assert.equal(restored.resume('30m'), false);
   assert.equal(restored.getSnapshot().open, true);
   assert.equal(restored.getSnapshot().draft, 'unsent draft');
   assert.equal(restored.getSnapshot().turns[0].answer, 'first answer');
@@ -81,13 +87,13 @@ run('expiry starts at completion, stays visible until return and includes the ex
   const chat = get('session');
   chat.submit('long answer');
   at(40 * 60_000);
-  assert.equal(chat.resume(30), false, 'a generating request must not expire');
+  assert.equal(chat.resume('30m'), false, 'a generating request must not expire');
   requests[0].onDone({ answer: 'finished after forty minutes' });
   at(70 * 60_000 - 1);
-  assert.equal(get('session').resume(30), false);
+  assert.equal(get('session').resume('30m'), false);
   at(70 * 60_000);
   assert.equal(chat.getSnapshot().turns.length, 1, 'no background timeout clears the visible chat');
-  assert.equal(get('session').resume(30), true);
+  assert.equal(get('session').resume('30m'), true);
   assert.deepEqual(chat.getSnapshot(), { open: false, turns: [], draft: '', busy: false, stopping: false, queued: [], queuePaused: false, composerContent: null, attachments: [], inputHistory: [], modelName: '', reasoningEffort: null });
   chat.open();
   chat.submit('fresh question');
@@ -103,9 +109,9 @@ run('switches, reopening and editing do not extend the end time', () => {
   chat.close();
   chat.open();
   chat.setDraft('new draft');
-  chat.resume(30);
+  chat.resume('30m');
   at(30 * 60_000);
-  assert.equal(chat.resume(30), true);
+  assert.equal(chat.resume('30m'), true);
 });
 
 run('each new completion renews retention and active follow-ups never expire', () => {
@@ -116,12 +122,12 @@ run('each new completion renews retention and active follow-ups never expire', (
   at(29 * 60_000);
   chat.submit('second');
   at(45 * 60_000);
-  assert.equal(chat.resume(30), false);
+  assert.equal(chat.resume('30m'), false);
   requests[1].onDone({ answer: 'second answer' });
   at(75 * 60_000 - 1);
-  assert.equal(chat.resume(30), false);
+  assert.equal(chat.resume('30m'), false);
   at(75 * 60_000);
-  assert.equal(chat.resume(30), true);
+  assert.equal(chat.resume('30m'), true);
 });
 
 // 场景:侧边回答还在生成(已输出一段正文、一个工具在跑),用户切到另一个会话,
@@ -143,7 +149,7 @@ run('leaving a streaming session keeps generating in the background', () => {
   at(40 * 60_000);
   assert.equal(second.getSnapshot(), before, 'background callbacks stay in their own session');
   assert.equal(get('first'), first);
-  assert.equal(first.resume(30), false, 'a generating request must not expire');
+  assert.equal(first.resume('30m'), false, 'a generating request must not expire');
   assert.equal(requests[0].stops, 0);
   assert.equal(requests[0].disposals, 0);
   assert.equal(first.getSnapshot().busy, true);
@@ -155,7 +161,7 @@ run('leaving a streaming session keeps generating in the background', () => {
   assert.equal(first.getSnapshot().busy, false);
   assert.equal(first.getSnapshot().turns[0].status, 'success');
   at(41 * 60_000);
-  assert.equal(first.resume(30), false, 'retention starts when the background answer ends');
+  assert.equal(first.resume('30m'), false, 'retention starts when the background answer ends');
   first.submit('follow-up');
   assert.equal(requests[1].history[1].content, 'partial answer and the rest');
 });
@@ -170,9 +176,9 @@ for (const ending of ['success', 'error', 'stop']) {
     if (ending === 'error') requests[0].onError({ message: 'model error' });
     else requests[0].onDone({ answer: 'answer', cancelled: ending === 'stop' });
     at(40 * 60_000 - 1);
-    assert.equal(chat.resume(30), false);
+    assert.equal(chat.resume('30m'), false);
     at(40 * 60_000);
-    assert.equal(chat.resume(30), true);
+    assert.equal(chat.resume('30m'), true);
   });
 }
 
@@ -182,8 +188,32 @@ run('uses the newest retention setting without rewriting the last end time', () 
   chat.submit('question');
   requests[0].onDone({ answer: 'answer' });
   at(35 * 60_000);
-  assert.equal(chat.resume(60), false);
-  assert.equal(chat.resume(10), true);
+  assert.equal(chat.resume('1d'), false);
+  assert.equal(chat.resume('forever'), false);
+  assert.equal(chat.resume('30m'), true);
+});
+
+// 场景:侧聊报错结束后,用户切到别的会话,隔了一整天(或更久)再切回来。
+// 期望:选「一天」时满 24 小时才清空(差 1 毫秒不清);选「永久」时多久都不清,
+// 报错的那一轮和草稿都还在。
+// 回归:侧聊遇到异常后切走再回来就看不到了(只有固定的 30 分钟可选)。
+run('one day expires at the exact boundary and forever never expires', () => {
+  const { get, requests, at } = setup();
+  const day = get('day');
+  day.submit('question');
+  requests[0].onError({ message: 'model error' });
+  at(24 * 60 * 60_000 - 1);
+  assert.equal(day.resume('1d'), false);
+  at(24 * 60 * 60_000);
+  assert.equal(day.resume('1d'), true);
+  const kept = get('kept');
+  kept.submit('question');
+  requests[1].onError({ message: 'model error' });
+  kept.setDraft('draft after error');
+  at(365 * 24 * 60 * 60_000);
+  assert.equal(kept.resume('forever'), false);
+  assert.equal(kept.getSnapshot().turns[0].status, 'error');
+  assert.equal(kept.getSnapshot().draft, 'draft after error');
 });
 
 run('invalid submissions do not renew the completed conversation', () => {
@@ -195,7 +225,7 @@ run('invalid submissions do not renew the completed conversation', () => {
   assert.equal(chat.submit('x'.repeat(16001)), false);
   assert.equal(requests.length, 1);
   at(30 * 60_000);
-  assert.equal(chat.resume(30), true);
+  assert.equal(chat.resume('30m'), true);
 });
 
 run('minimized windows stay minimized and drafts without a completed chat have no expiry', () => {
@@ -205,7 +235,7 @@ run('minimized windows stay minimized and drafts without a completed chat have n
   chat.setDraft('not sent');
   chat.close();
   at(100 * 60_000);
-  assert.equal(get('draft').resume(1), false);
+  assert.equal(get('draft').resume('30m'), false);
   assert.equal(chat.getSnapshot().open, false);
   assert.equal(chat.getSnapshot().draft, 'not sent');
 });
@@ -220,7 +250,7 @@ run('clear resets the old clock and keeps other sessions intact', () => {
   chat.clear();
   chat.setDraft('fresh draft');
   at(60 * 60_000);
-  assert.equal(chat.resume(30), false);
+  assert.equal(chat.resume('30m'), false);
   assert.equal(chat.getSnapshot().draft, 'fresh draft');
   assert.equal(other.getSnapshot().draft, 'other draft');
 });

@@ -451,6 +451,8 @@ export function App() {
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
+  // 设置 > 常规 > 侧边聊天保留时间(30m / 1d / forever),同样只存在 daemon 配置里。
+  const [sideChatRetention, setSideChatRetention] = useState(initialAppearance.sideChatRetention);
   // 右侧详情面板拉出成独立窗口(lib/panelWindow.js)。面板窗口的外观跟着这里走。
   const panelWindowAppearance = useMemo(() => ({
     theme: themeMode,
@@ -482,6 +484,7 @@ export function App() {
     setSubagentAvatarStyle(next.subagentAvatarStyle);
     setFollowUpPrompts(next.followUpPrompts);
     setBusySendMode(next.busySendMode);
+    setSideChatRetention(next.sideChatRetention);
     setCodeTheme(next.codeTheme);
   }, [setCodeTheme, setColorTheme, setTheme, setThemeEffects, setThemeSounds, setThemeVariant, setUiPrefs]);
   // The persistence controller outlives individual renders. Keep its callback
@@ -504,6 +507,7 @@ export function App() {
         subagentAvatarStyle,
         followUpPrompts,
         busySendMode,
+        sideChatRetention,
         codeTheme: bootstrapAppearance?.codeTheme ?? codeThemePreference,
       },
       apply: (next) => applyAppearanceRef.current(next),
@@ -2507,6 +2511,7 @@ export function App() {
                 messageAutoCollapse={messageAutoCollapse}
                 followUpPrompts={followUpPrompts}
                 busySendMode={busySendMode}
+                sideChatRetention={sideChatRetention}
                 permissionRequests={visiblePermissionEntries}
                 onPermissionDecision={handlePermissionDecision}
                 questionRequest={visibleQuestionReq}
@@ -2598,6 +2603,8 @@ export function App() {
             onFollowUpPromptsChange={(next) => changeAppearance({ followUpPrompts: next })}
             busySendMode={busySendMode}
             onBusySendModeChange={(next) => changeAppearance({ busySendMode: next })}
+            sideChatRetention={sideChatRetention}
+            onSideChatRetentionChange={(next) => changeAppearance({ sideChatRetention: next })}
             onThemeVariantChange={(next) => changeAppearance({ themeVariant: next })}
             onThemeEffectsChange={(next) => changeAppearance({ themeEffects: next })}
           />

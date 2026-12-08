@@ -207,6 +207,8 @@ export function SettingsPage({
   onFollowUpPromptsChange = () => {},
   busySendMode = 'steer',
   onBusySendModeChange = () => {},
+  sideChatRetention = '30m',
+  onSideChatRetentionChange = () => {},
   onThemeVariantChange,
   onThemeEffectsChange,
 }) {
@@ -512,6 +514,8 @@ export function SettingsPage({
               onFollowUpPromptsChange={onFollowUpPromptsChange}
               busySendMode={busySendMode}
               onBusySendModeChange={onBusySendModeChange}
+              sideChatRetention={sideChatRetention}
+              onSideChatRetentionChange={onSideChatRetentionChange}
             />
           )}
           {activeNavKey === 'appearance' && (
@@ -585,6 +589,8 @@ function SectionGeneral({
   onFollowUpPromptsChange,
   busySendMode,
   onBusySendModeChange,
+  sideChatRetention,
+  onSideChatRetentionChange,
 }) {
   const { t } = useTranslation();
   const [uiLocale, setUiLocale] = useState(() => localePreference());
@@ -1181,7 +1187,7 @@ function SectionGeneral({
 
       <div className="h-px bg-border my-5" />
 
-      <SideChatRetentionSettings />
+      <SideChatRetentionSettings value={sideChatRetention} onChange={onSideChatRetentionChange} />
 
       <div
         role="switch"

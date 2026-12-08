@@ -4234,6 +4234,7 @@ Returns:
   "subagent_avatar_style": "geometric",
   "follow_up_prompts": true,
   "busy_send_mode": "steer",
+  "side_chat_retention": "30m",
   "code_theme": "auto"
 }
 ```
@@ -4273,6 +4274,14 @@ send button) does while a turn is running: `steer` inserts the message into the
 running turn, `queue` sends it after the turn; Ctrl+Enter always does the other.
 Both are persisted and rejected with `400` when malformed; they are not part of
 the Desktop appearance bootstrap, so the client applies them after this GET.
+
+`side_chat_retention` is how long a finished side chat is kept (Settings >
+General): `30m` (default), `1d`, or `forever`. The client clears a side chat
+when the user returns to its session after that long since its last answer
+ended; `forever` never clears it. The side chat itself lives in the page, so a
+page reload still starts empty. It is persisted, rejected with `400` when
+malformed, not part of the Desktop appearance bootstrap, and a config file
+without the key or holding an unknown value loads as `30m`.
 
 `code_theme` is the light/dark palette of code blocks and source file previews:
 `auto` (default) follows the interface's light/dark mode, `light` / `dark` is

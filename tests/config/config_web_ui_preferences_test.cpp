@@ -546,3 +546,51 @@ TEST(ConfigWebUiPreferencesComposer, NonDefaultValuesRoundTripAndDefaultsAreOmit
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
+
+// 场景:设置 > 常规 > 侧边聊天保留时间(半小时 / 一天 / 永久)存在 config.json 的 web_ui 里。
+// 期望:默认半小时(30m),与加三档选择之前的默认分钟数一致;旧配置没有这个键、值不认识
+// 或类型不对时按默认加载,不影响同段其他设置;校验函数只认 30m / 1d / forever。
+TEST(ConfigWebUiPreferencesSideChat, RetentionDefaultsToHalfHourAndIgnoresInvalidValues) {
+    EXPECT_EQ(WebUiPreferencesConfig{}.side_chat_retention, "30m");
+    for (const char* valid : {"30m", "1d", "forever"})
+        EXPECT_TRUE(is_valid_web_ui_side_chat_retention(valid)) << valid;
+    for (const char* invalid : {"", "30", "1D", "Forever", "1h", "permanent"})
+        EXPECT_FALSE(is_valid_web_ui_side_chat_retention(invalid)) << invalid;
+
+    const auto path = temp_config_path("side-chat-retention-default");
+    for (const auto& value : {nlohmann::json{{"font_size", "large"}},
+                              nlohmann::json{{"font_size", "large"}, {"side_chat_retention", "week"}},
+                              nlohmann::json{{"font_size", "large"}, {"side_chat_retention", 30}}}) {
+        write_json(path, {{"web_ui", value}});
+        const auto loaded = load_config_from_path(path.string());
+        EXPECT_EQ(loaded.web_ui.side_chat_retention, "30m") << value.dump();
+        EXPECT_EQ(loaded.web_ui.font_size, "large") << value.dump();
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// 场景:用户把侧边聊天保留时间改成一天、再改成永久,最后改回半小时。
+// 期望:非默认值写进 config.json 并能读回(桌面版每次启动端口都变,浏览器本地存储留不住,
+// 只能靠这里跨重启保留);改回默认后这个键不落盘。
+TEST(ConfigWebUiPreferencesSideChat, NonDefaultRetentionRoundTripsAndDefaultIsOmitted) {
+    const auto path = temp_config_path("side-chat-retention-roundtrip");
+    AppConfig cfg;
+    for (const char* value : {"1d", "forever"}) {
+        cfg.web_ui.side_chat_retention = value;
+        save_config(cfg, path.string());
+        {
+            std::ifstream input(path);
+            EXPECT_EQ(nlohmann::json::parse(input)["web_ui"]["side_chat_retention"], value);
+        }
+        EXPECT_EQ(load_config_from_path(path.string()).web_ui.side_chat_retention, value);
+    }
+    cfg.web_ui.side_chat_retention = "30m";
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}

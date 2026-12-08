@@ -506,6 +506,8 @@ std::vector<std::string> validate_config(const AppConfig& cfg) {
         errors.push_back("web_ui.subagent_avatar_style must be one of: geometric, pixel");
     if (!is_valid_web_ui_busy_send_mode(cfg.web_ui.busy_send_mode))
         errors.push_back("web_ui.busy_send_mode must be one of: steer, queue");
+    if (!is_valid_web_ui_side_chat_retention(cfg.web_ui.side_chat_retention))
+        errors.push_back("web_ui.side_chat_retention must be one of: 30m, 1d, forever");
     if (!is_valid_web_ui_code_theme(cfg.web_ui.code_theme))
         errors.push_back("web_ui.code_theme must be one of: auto, light, dark");
     if (!is_valid_web_ui_theme_variant(cfg.web_ui.theme_variant))
@@ -1136,6 +1138,9 @@ static AppConfig load_config_from_path_once(
                     if (uij.contains("busy_send_mode") && uij["busy_send_mode"].is_string() &&
                         is_valid_web_ui_busy_send_mode(uij["busy_send_mode"].get<std::string>()))
                         cfg.web_ui.busy_send_mode = uij["busy_send_mode"].get<std::string>();
+                    if (uij.contains("side_chat_retention") && uij["side_chat_retention"].is_string() &&
+                        is_valid_web_ui_side_chat_retention(uij["side_chat_retention"].get<std::string>()))
+                        cfg.web_ui.side_chat_retention = uij["side_chat_retention"].get<std::string>();
                     if (uij.contains("code_theme") && uij["code_theme"].is_string() &&
                         is_valid_web_ui_code_theme(uij["code_theme"].get<std::string>()))
                         cfg.web_ui.code_theme = uij["code_theme"].get<std::string>();
@@ -2377,6 +2382,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["follow_up_prompts"] = cfg.web_ui.follow_up_prompts;
         if (cfg.web_ui.busy_send_mode != web_ui_d.busy_send_mode)
             web_uij["busy_send_mode"] = cfg.web_ui.busy_send_mode;
+        if (cfg.web_ui.side_chat_retention != web_ui_d.side_chat_retention)
+            web_uij["side_chat_retention"] = cfg.web_ui.side_chat_retention;
         if (cfg.web_ui.code_theme != web_ui_d.code_theme) web_uij["code_theme"] = cfg.web_ui.code_theme;
         if (!web_uij.empty()) j["web_ui"] = std::move(web_uij);
 

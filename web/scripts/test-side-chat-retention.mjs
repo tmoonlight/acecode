@@ -24,16 +24,21 @@ function Harness() {
   const [sid, setSid] = useState('retention-a');
   const [mounted, setMounted] = useState(true);
   const [settings, setSettings] = useState(false);
+  const [retention, setRetention] = useState('30m');
+  const [autoFocus, setAutoFocus] = useState(false);
   const theme = useTheme();
-  window.fixture = {switch: setSid, mount: setMounted, settings: setSettings,
+  window.fixture = {switch: setSid, mount: setMounted, settings: setSettings, autoFocus: setAutoFocus,
+    retention: () => retention,
     theme: theme.set, locale: value => i18n.changeLanguage(value),
     advance: ms => { window.sideChatNow += ms; }};
   return <>
     <div data-fixture-session={sid} className="ace-app-shell font-sans bg-bg text-fg" style={{height:'100vh',display:'flex'}}>
       {mounted && <ChatView sessionRef={{sessionId:sid,workspaceHash:'retention-qa'}} health={{}}
+        sideChatRetention={retention} autoFocusOnDesktopWindowFocus={autoFocus}
         permissionRequests={empty} recentExpertIds={empty} onOpenModelSettings={()=>setSettings(true)}/>}
     </div>
-    {settings && <SettingsPage health={{}} onClose={()=>setSettings(false)}/>}
+    {settings && <SettingsPage health={{}} onClose={()=>setSettings(false)}
+      sideChatRetention={retention} onSideChatRetentionChange={setRetention}/>}
     <DesktopContextMenu/><Toaster/>
   </>;
 }
@@ -174,29 +179,28 @@ try {
     return sockets.at(-1);
   }
   await settings(true);
-  const retention = page.getByRole('spinbutton', { name: '侧边聊天存续时间' });
+  const retention = page.getByRole('group', { name: '侧边聊天保留时间', exact: true });
   await retention.waitFor();
-  assert.equal(await retention.inputValue(), '30');
-  assert.equal(await retention.getAttribute('min'), '1');
-  await retention.fill('2');
-  await retention.press('Tab');
-  await until(() => page.evaluate(() => localStorage.getItem('ace.sideChatRetentionMinutes') === '2'));
-  await retention.fill('');
-  await retention.press('Tab');
-  assert.equal(await retention.inputValue(), '2');
-  await retention.fill('0');
-  await retention.press('Tab');
-  assert.equal(await retention.inputValue(), '2');
+  const chooseRetention = async label => {
+    await retention.getByRole('button', { name: label, exact: true }).click();
+    await until(() => retention.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed').then(value => value === 'true'));
+  };
+  const pressedRetention = () => retention.locator('button[aria-pressed="true"]').innerText();
+  assert.deepEqual(await retention.getByRole('button').allInnerTexts(), ['半小时', '一天', '永久']);
+  assert.equal(await pressedRetention(), '半小时');
+  await chooseRetention('一天');
+  assert.equal(await page.evaluate(() => window.fixture.retention()), '1d');
   await settings(false);
   await settings(true);
   await retention.waitFor();
-  assert.equal(await retention.inputValue(), '2');
+  assert.equal(await pressedRetention(), '一天');
+  await chooseRetention('半小时');
   await page.screenshot({ path: path.join(output, 'settings-light-desktop.png') });
   await page.evaluate(() => window.fixture.theme('dark'));
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await page.setViewportSize({ width: 720, height: 1000 });
   await page.screenshot({ path: path.join(output, 'settings-dark-narrow.png') });
-  const row = retention.locator('xpath=../..');
+  const row = retention.locator('xpath=..');
   assert.equal(await row.evaluate(element => element.scrollWidth <= element.clientWidth), true);
   await settings(false);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -206,6 +210,30 @@ try {
   assert.equal(await toggle.evaluate(el => el.nextElementSibling?.getAttribute('aria-label')), '打开浏览器');
   await open();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  // 窗口失去焦点时光标在侧边聊天里(在 a 与 b 之间):切回窗口后光标回到原处,不跳到主输入框。
+  // 离开时光标在主输入框的,切回仍回主输入框。
+  const mainInput = page.locator('[data-fixture-session] [contenteditable=true]').first();
+  const focusedIn = locator => locator.evaluate(el => el === document.activeElement || el.contains(document.activeElement));
+  const leaveAndReturnToWindow = () => page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    document.activeElement?.blur();
+    window.dispatchEvent(new Event('acecode:desktop-window-focus'));
+  });
+  await page.evaluate(() => { document.hasFocus = () => true; window.fixture.autoFocus(true); });
+  await input.click();
+  await input.pressSequentially('ab');
+  await input.press('ArrowLeft');
+  await leaveAndReturnToWindow();
+  await until(() => focusedIn(input));
+  await page.waitForTimeout(200);
+  assert.equal(await focusedIn(input), true, 'window activation returns to the side chat');
+  assert.equal(await focusedIn(mainInput), false);
+  await page.keyboard.type('c');
+  assert.equal(await draftText(), 'acb', 'the side chat caret position is kept');
+  await mainInput.click();
+  await leaveAndReturnToWindow();
+  await until(() => focusedIn(mainInput));
+  await page.evaluate(() => window.fixture.autoFocus(false));
   await input.fill('第一行');
   const beforeComposition = sockets.length;
   await input.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
@@ -385,7 +413,7 @@ try {
   ]);
   followup.send('side_chat_done', { answer: '续聊回答', cancelled: false });
   await until(() => windowLocator.locator('[data-side-chat-status="success"]').count().then(count => count === 2));
-  await advance(2 * 60_000);
+  await advance(30 * 60_000);
   assert.equal(await windowLocator.locator('.ace-side-chat-turn').count(), 2, 'visible state survives expiry');
   await page.screenshot({ path: path.join(output, 'side-chat-retained.png') });
   await switchTo('retention-b');
@@ -438,27 +466,45 @@ try {
   await switchTo('retention-b');
   await switchTo('retention-a');
   assert.equal(await windowLocator.count(), 0);
+  const returnAndCountTurns = async () => {
+    await switchTo('retention-b');
+    await switchTo('retention-a');
+    await open();
+    const count = await windowLocator.locator('.ace-side-chat-turn').count();
+    await page.getByRole('button', { name: '最小化侧边聊天', exact: true }).click();
+    await until(() => windowLocator.count().then(value => value === 0));
+    return count;
+  };
+  // 「一天」:差一分钟满一天时切回还在。
   await settings(true);
-  await retention.fill('1');
-  await retention.press('Tab');
+  await chooseRetention('一天');
   await settings(false);
-  await advance(60_000);
+  await advance(24 * 60 * 60_000 - 60_000);
+  assert.equal(await returnAndCountTurns(), 1, 'one day keeps it before the boundary');
+  // 「永久」:隔多久切回都还在。
+  await settings(true);
+  await chooseRetention('永久');
+  await settings(false);
+  await advance(400 * 24 * 60 * 60_000);
+  assert.equal(await returnAndCountTurns(), 1, 'forever keeps the side chat');
+  // 改回「一天」:已经超过一天,切回时清空。
+  await settings(true);
+  await chooseRetention('一天');
+  await settings(false);
   await switchTo('retention-b');
   await switchTo('retention-a');
   await open();
   assert.equal(await windowLocator.locator('.ace-side-chat-turn').count(), 0, 'latest preference applies');
   await page.getByRole('button', { name: '最小化侧边聊天', exact: true }).click();
-  await page.reload();
-  await page.locator('[contenteditable=true]').first().waitFor();
   await settings(true);
-  await retention.waitFor();
-  assert.equal(await retention.inputValue(), '1', 'preference survives reload');
   await page.evaluate(() => window.fixture.locale('en-US'));
-  const english = page.getByRole('spinbutton', { name: 'Side chat retention time' });
+  const english = page.getByRole('group', { name: 'Side chat retention time', exact: true });
   await english.waitFor();
-  assert.equal(await english.inputValue(), '1');
+  assert.deepEqual(await english.getByRole('button').allInnerTexts(), ['Half an hour', 'One day', 'Forever']);
+  assert.equal(await english.locator('button[aria-pressed="true"]').innerText(), 'One day');
+  await page.screenshot({ path: path.join(output, 'settings-english.png') });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, coverage: 'real SettingsPage and ChatView; shared rich InputBar, file/image/session drops, independent model/reasoning, rich history, image preview/menu layers; toolbar, multiline/IME, send/queue/stop/resume; session isolation, rich drafts, retention, English, light/dark/narrow', output }));
+  console.log(JSON.stringify({ ok: true, coverage: 'real SettingsPage and ChatView; shared rich InputBar, file/image/session drops, independent model/reasoning, rich history, image preview/menu layers; toolbar, multiline/IME, send/queue/stop/resume; session isolation, rich drafts, retention (half hour / one day / forever), window-activation focus return to the side chat, English, light/dark/narrow', output }));
 } catch (error) {
   console.error(JSON.stringify({ errors, output, session: await page?.evaluate(() => document.querySelector('[data-fixture-session]')?.dataset.fixtureSession) }));
   await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
