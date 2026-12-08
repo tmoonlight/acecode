@@ -160,28 +160,44 @@ try {
   await openSession(session);
   await transcript.getByText('target.js', { exact: true }).click();
   await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
-  // 列表在页签里面:文件页签的右边是文件树,右侧没有独立的列表栏;拉出按钮在页签栏最右端。
+  // 列表在页签里面:文件页签的右边是文件树,右侧没有独立的列表栏;拉出按钮在页签栏操作区第一个。
   assert.deepEqual(await main.locator('.ace-preview-details-tab-label').allTextContents(), ['文件']);
   await main.locator('.ace-preview-details-list .ace-file-tree [data-desktop-file-path="other.js"]').waitFor();
   const actions = await main.locator('.ace-preview-details-actions').evaluate((row) => [...row.querySelectorAll('button')]
     .map((button) => button.dataset.panelWindowAction || button.getAttribute('aria-label')));
-  assert.equal(actions.at(-1), 'pop-out');
-  const corner = await main.evaluate(() => {
+  assert.equal(actions[0], 'pop-out');
+  const place = await main.evaluate(() => {
     const button = document.querySelector('[data-panel-window-action="pop-out"]').getBoundingClientRect();
+    const row = document.querySelector('.ace-preview-details-actions').getBoundingClientRect();
     const panel = document.querySelector('.ace-preview-details-panel').getBoundingClientRect();
-    return { right: Math.round(panel.right - button.right), top: Math.round(button.top - panel.top) };
+    return { left: Math.round(button.left - row.left), top: Math.round(button.top - panel.top) };
   });
-  assert.ok(corner.right <= 1 && corner.top <= 1, `拉出按钮不在右上角:${JSON.stringify(corner)}`);
-  console.log('[pass] 文件树在文件页签里,拉出按钮在页签栏右上角');
+  assert.ok(place.left <= 1 && place.top <= 1, `拉出按钮不在操作区第一个:${JSON.stringify(place)}`);
+  console.log('[pass] 文件树在文件页签里,拉出按钮在页签栏操作区第一个');
 
-  // 在树里点别的文件:原地换预览,不多开页签;收起列表后页签栏上出现展开按钮。
+  // 在树里点别的文件:原地换预览,不多开页签。
   await main.locator('.ace-file-tree [data-desktop-file-path="other.js"]').click();
   await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
   assert.deepEqual(await tabPaths(main), ['other.js']);
-  await main.locator('.ace-side-tabs .ace-list-panel-toggle').click();
+  // 触发场景:列表展开时点页签栏的列表按钮收起,再点同一个按钮展开。
+  // 期望行为:列表按钮只有页签栏这一个(列表头部没有),收起 / 展开前后位置不变,连点两下回到原状。
+  // 回归表现:展开时按钮在文件树头部、收起后跑到页签栏,用户在同一处连点无法来回开合。
+  const listToggle = main.locator('.ace-preview-details-actions .ace-list-panel-toggle');
+  const toggleBox = async () => {
+    const box = await listToggle.boundingBox();
+    return box && Object.fromEntries(Object.entries(box).map(([key, value]) => [key, Math.round(value)]));
+  };
+  assert.equal(await main.locator('.ace-side-tabs .ace-list-panel-toggle').count(), 0);
+  assert.equal(await listToggle.getAttribute('aria-pressed'), 'true');
+  const expandedBox = await toggleBox();
+  await listToggle.click();
   await main.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
-  await main.locator('.ace-preview-details-actions .ace-list-panel-toggle').click();
+  assert.equal(await listToggle.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await toggleBox(), expandedBox);
+  await listToggle.click();
   await main.locator('.ace-preview-details-list .ace-file-tree').waitFor();
+  assert.equal(await listToggle.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await toggleBox(), expandedBox);
   // 新标签页没有列表;「文件」卡片回到文件页签,「变更」卡片打开带变更列表的变更页签。
   await main.getByRole('button', { name: '新标签页', exact: true }).click();
   assert.equal(await main.locator('.ace-preview-details-list:visible').count(), 0);

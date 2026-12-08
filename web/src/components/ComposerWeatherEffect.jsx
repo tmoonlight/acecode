@@ -2,15 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../theme.jsx';
 import { useLiveWeather } from '../lib/useLiveWeather.js';
-import { requestHideComposerWeather } from '../lib/composerWeatherHide.js';
-import { VsIcon } from './Icon.jsx';
-import { toast } from './Toast.jsx';
 import '../styles/composer-weather.css';
 
 // The real outside weather around the new-task home composer. InputBar mounts
 // this for the hero variant only. The drawing code and its art load on demand;
-// nothing is shown, or fetched, while motion effects are off, and nothing is
-// shown while the weather is unknown.
+// nothing is shown, or fetched, while the Appearance weather switch is off, and
+// nothing is shown while the weather is unknown.
 export function ComposerWeatherEffect({ textLength }) {
   const { theme, themeEffects } = useTheme();
   const scene = useLiveWeather(themeEffects);
@@ -65,23 +62,10 @@ function WeatherLayers({ scene, dark, textLength }) {
     previousLength.current = textLength;
   }, [textLength]);
 
-  // Turns motion effects off for good (until switched back on in Appearance).
-  const hide = () => {
-    requestHideComposerWeather();
-    toast({ text: '已隐藏天气效果，可在 设置 > 外观 > 动态效果 中重新打开' });
-  };
-
   return <>
     {host && createPortal(<canvas ref={back} aria-hidden="true" className="ace-weather-back" />, host)}
     <div ref={glassBox} aria-hidden="true" className="ace-weather-glass"><canvas ref={glass} /></div>
     <canvas ref={sky} aria-hidden="true" className="ace-weather-sky" />
     <canvas ref={drip} aria-hidden="true" className="ace-weather-drip" />
-    <div className="ace-weather-hide">
-      <button type="button" onClick={hide}
-        className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full border border-border bg-surface text-[12px] text-fg shadow-sm hover:bg-surface-hi transition-colors">
-        <span>隐藏天气</span>
-        <VsIcon name="close" size={12} />
-      </button>
-    </div>
   </>;
 }

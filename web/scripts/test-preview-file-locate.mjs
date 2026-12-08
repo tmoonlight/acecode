@@ -155,7 +155,7 @@ try {
     await confirmQuote(page.getByRole('menuitem', { name: '引用到聊天', exact: true }));
   }
   // Start from a collapsed list (the file tree lives inside the file tab), with no loaded parents.
-  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表', exact: true }).click();
+  await page.locator('.ace-preview-details-actions').getByRole('button', { name: '收起列表', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
   const initialPulseCount = await count();
   await page.keyboard.press('Control+BracketLeft');
@@ -204,7 +204,7 @@ try {
 
   // External files must not change the collapsed list, selection, or scroll.
   await transcript.getByText('outside.js', { exact: true }).click();
-  await page.locator('.ace-side-panel').getByRole('button', { name: '收起列表', exact: true }).click();
+  await page.locator('.ace-preview-details-actions').getByRole('button', { name: '收起列表', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.ace-preview-details-list:not([hidden])'));
   const state = () => page.evaluate(() => ({ collapsed: document.querySelector('.ace-preview-details-list')?.hidden,
     selected: document.querySelector('.ace-file-tree [data-desktop-file-selected="true"]')?.dataset.desktopFilePath,

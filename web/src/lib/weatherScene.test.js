@@ -36,7 +36,7 @@ await run('unknown or missing weather codes give no scene', () => {
   assert.equal(weatherScene({ weather_code: 95, is_day: false }), 'storm');
 });
 
-// 场景:首页挂载天气效果。期望:绘制代码和贴图按需加载(不进首屏包);只在「动态效果」打开时
+// 场景:首页挂载天气效果。期望:绘制代码和贴图按需加载(不进首屏包);只在「天气效果」打开时
 // 请求天气;请求失败被吞掉,不弹错误提示(旧 daemon 没有这个接口时会 404)。
 // 回归:12 月固定下雪已取消,只看实时天气,不能再按日期挂雪。
 await run('the composer weather loads on demand and fails silently', () => {
@@ -52,7 +52,7 @@ await run('the composer weather loads on demand and fails silently', () => {
 });
 
 // 场景:系统或浏览器打开了「减少动态效果」(远程桌面会话也会这样报告)。
-// 期望:天气照常播放,不读 prefers-reduced-motion、不退成静止画面;要关只能用 设置 > 外观 > 动态效果。
+// 期望:天气照常播放,不读 prefers-reduced-motion、不退成静止画面;要关只能用 设置 > 外观 > 天气效果。
 // 回归:之前雨和雪在这种环境里只画静止的一帧,远程桌面上的用户看不到天气在动。
 await run('the composer weather keeps animating under reduced motion', () => {
   const engine = read('./composerWeather/engine.js');
@@ -63,17 +63,20 @@ await run('the composer weather keeps animating under reduced motion', () => {
   }
 });
 
-// 场景:鼠标移到首页输入框上,右上角出现「隐藏天气」,用户点它。
-// 期望:按钮只发出隐藏请求并提示去 外观 > 动态效果 重新打开;真正关掉的是 App 里同一个
-// 「动态效果」开关(随外观偏好存进 daemon,换个窗口也保持关闭),而不是只在本页藏起来。
-await run('the hide weather button turns motion effects off app-wide', () => {
+// 场景:天气已经显示在首页输入框上。
+// 期望:输入框上没有「隐藏天气」按钮,也不再经事件去关外观开关。要关天气用设置 > 外观 > 天气效果。
+await run('the composer weather has no hide button', () => {
   const component = read('../components/ComposerWeatherEffect.jsx');
-  assert.ok(component.includes('requestHideComposerWeather()'));
-  assert.ok(component.includes('设置 > 外观 > 动态效果'));
+  assert.ok(!component.includes('隐藏天气'));
+  assert.ok(!component.includes('requestHideComposerWeather'));
+  assert.ok(!component.includes('ace-weather-hide'));
   const app = read('../App.jsx');
-  assert.ok(app.includes('useHideComposerWeather(() => changeAppearance({ themeEffects: false }))'));
+  assert.ok(!app.includes('useHideComposerWeather'));
   const css = read('../styles/composer-weather.css');
-  assert.ok(css.includes('.ace-inputbar-hero-card:hover > .ace-weather-hide'));
+  assert.ok(!css.includes('ace-weather-hide'));
+  const settings = read('../components/SettingsPage.jsx');
+  assert.ok(settings.includes('>天气效果</div>'));
+  assert.ok(settings.includes('ariaLabel="天气效果"'));
 });
 
 // 场景:晴天时用户开始在输入框里打字。

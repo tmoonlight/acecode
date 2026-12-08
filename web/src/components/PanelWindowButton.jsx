@@ -1,6 +1,6 @@
 import { VsIcon } from './Icon.jsx';
 
-// 列表按钮左边的那个按钮:把右侧面板拉出成独立窗口,或(已经拉出时)放回主窗口。
+// 页签栏操作区的第一个按钮:把右侧面板拉出成独立窗口,或(已经拉出时)放回主窗口。
 // action:{ kind: 'popOut' | 'dock', onClick }。
 export function PanelWindowButton({ action, className = '', size = 16 }) {
   const dock = action?.kind === 'dock';

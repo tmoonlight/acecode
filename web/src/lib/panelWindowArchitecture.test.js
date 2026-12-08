@@ -113,14 +113,15 @@ run('the host does not reveal its own panel for tabs that live in the panel wind
 });
 
 // 场景:按钮的位置。
-// 期望:主窗口里在页签栏最右端(操作区最后一个);面板窗口自己画标题条时由窗口外壳画在
+// 期望:主窗口里在页签栏操作区第一个(最大化、隐藏、列表按钮的左边);面板窗口自己画标题条时由窗口外壳画在
 // 最小化按钮左边,页签栏里不再出现;列表(文件树 / 变更列表)的头部没有这个按钮。
-run('the pop-out button sits at the top-right corner, left of minimize in the panel window', () => {
+run('the pop-out button is first in the tab-bar actions, left of minimize in the panel window', () => {
   const actions = details.slice(details.indexOf('<div className="ace-preview-details-actions">'));
+  const actionsBody = actions.indexOf('>') + 1;
   const button = actions.indexOf('<PanelWindowButton action={panelWindowAction}');
-  assert.ok(button > 0);
-  // 按钮之后,操作区里没有别的按钮。
-  assert.equal(actions.slice(button, actions.indexOf('</div>', button)).split('<button').length - 1, 0);
+  assert.ok(button > actionsBody);
+  // 这个按钮前面,操作区里没有别的按钮。
+  assert.equal(actions.slice(actionsBody, button).split('<button').length - 1, 0);
   assert.doesNotMatch(side, /PanelWindowButton/);
   assert.match(chat, /panelWindowAction=\{panelWindowChrome \? null : panelWindowAction\}/);
   // 「放回主窗口」作为 WindowControls 的 children 传进去,WindowControls 把 children 画在最小化前面。

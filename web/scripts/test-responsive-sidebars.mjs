@@ -314,7 +314,7 @@ try {
     assert.equal(g.transcript.width, withList.transcript.width);
     await checkLeftThreshold('当前页签不带列表,但开着带列表的页签', DETAILS_MIN + LIST_WIDTH);
     await tab('session-changes').click(); await settle();
-    await page.locator('.ace-side-tabs .ace-list-panel-toggle').click(); await settle();
+    await page.locator('.ace-preview-details-actions .ace-list-panel-toggle').click(); await settle();
     assert.equal(await list(), null);
     assert.equal((await prefs()).panels.sidePanelListCollapsed, true);
     assert.equal(Math.round((await geometry()).right.width), DETAILS_DEFAULT);
@@ -576,7 +576,7 @@ try {
   assert.deepEqual(await touchState(), touchOpened);
   await page.locator('.ace-preview-details-actions .ace-list-panel-toggle').click(); await settle();
   assert.deepEqual(await touchState(), { ...touchOpened, list: { mode: 'files', width: LIST_WIDTH } });
-  await page.locator('.ace-side-tabs .ace-list-panel-toggle').click(); await settle();
+  await page.locator('.ace-preview-details-actions .ace-list-panel-toggle').click(); await settle();
   assert.deepEqual(await touchState(), touchOpened);
   await page.getByRole('button', { name: '隐藏详情面板', exact: true }).click(); await settle();
   assert.deepEqual(await touchState(), touchClosed);

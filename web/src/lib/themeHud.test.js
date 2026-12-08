@@ -245,13 +245,13 @@ await run('composer weather is mounted only on the home hero composer', () => {
 });
 
 // 场景:设置页的风格选择与动效开关。期望:风格选择只在当前主题有风格时渲染,按钮带
-// data-theme-variant-option 便于定位;「动态效果」开关一直显示(它也管首页天气,不只 HUD 动效);
+// data-theme-variant-option 便于定位;「天气效果」开关一直显示(它也管 HUD 动效);
 // 动效层由 ThemeProvider 挂载。
 await run('settings and provider wire the variant picker and motion layer', () => {
   const settings = read('../components/SettingsPage.jsx');
   assert.match(settings, /themeVariantOptions\.length > 0 &&/);
   assert.match(settings, /data-theme-variant-option=\{option\.id\}/);
-  assert.ok(settings.includes('<Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="主题动态效果" />'));
+  assert.ok(settings.includes('<Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="天气效果" />'));
   assert.ok(!settings.includes('winterHoliday'));
   const provider = read('../theme.jsx');
   assert.match(provider, /<HudEffects[\s\S]*chrome=\{themeChrome\}[\s\S]*effects=\{themeEffects\}/);

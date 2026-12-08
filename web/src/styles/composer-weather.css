@@ -85,25 +85,6 @@
   opacity: 0;
 }
 
-/* The hide chip sits just above the card's top-right corner and shows while the
-   pointer is on the card. Its bottom padding reaches down to the card edge, so
-   moving up from the card onto the chip keeps it shown. */
-.ace-weather-hide {
-  position: absolute;
-  right: 14px;
-  bottom: 100%;
-  z-index: 3;
-  padding-bottom: 8px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease-out;
-}
-.ace-inputbar-hero-card:hover > .ace-weather-hide,
-.ace-weather-hide:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-
 /* Over a bead or a cloud the pointer shows it can be clicked. */
 [data-weather-pointer],
 [data-weather-pointer] * {

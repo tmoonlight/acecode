@@ -12,13 +12,15 @@ import { sunScene } from './sunScene.js';
 export { loadArt } from './art.js';
 
 // Slow scenes are drawn at 30 frames a second; rain needs 60 to stay smooth.
+// A `steady` scene keeps its glass layer while there is text: the rain sweeps
+// its drops off the glass at every keystroke instead of fading them.
 const SCENES = {
   sunny: { fps: 30, make: env => sunScene(env) },
   cloudy: { fps: 30, make: env => cloudScene(env) },
-  light: { fps: 60, make: env => rainScene(env, { streaks: 14, glass: 2.5, wind: .16 }) },
-  medium: { fps: 60, make: env => rainScene(env, { streaks: 30, glass: 5, wind: .16 }) },
-  heavy: { fps: 60, make: env => rainScene(env, { streaks: 64, glass: 10, wind: .2 }) },
-  storm: { fps: 60, make: env => rainScene(env, { streaks: 80, glass: 11, wind: .3, storm: true }) },
+  light: { fps: 60, steady: true, make: env => rainScene(env, { streaks: 14, glass: 2.5, wind: .16 }) },
+  medium: { fps: 60, steady: true, make: env => rainScene(env, { streaks: 30, glass: 5, wind: .16 }) },
+  heavy: { fps: 60, steady: true, make: env => rainScene(env, { streaks: 64, glass: 10, wind: .2 }) },
+  storm: { fps: 60, steady: true, make: env => rainScene(env, { streaks: 80, glass: 11, wind: .3, storm: true }) },
   snow: { fps: 30, make: env => snowScene(env) },
 };
 
@@ -83,6 +85,9 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
     env.clock += dt;
     scene.update(dt);
     draw();
+  }
+  function showGlass() {
+    glassBox.style.opacity = String(SCENES[name].steady ? 1 : env.strength);
   }
   function sync() {
     cancelAnimationFrame(frame);
@@ -194,6 +199,7 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
         if (disposed) return;
         scene = SCENES[name].make(env);
         if (env.width) scene.resize();
+        showGlass();
         sync();
         if (env.width) draw();
         for (const layer of layers) layer.classList.remove('is-fading');
@@ -204,13 +210,13 @@ export function mountWeather({ card, back, sky, glassBox, glass, drip }, { scene
       env.dark = next;
       scene?.theme();
     },
-    // Typing fades the glass layer (and the sunny flare, see sunScene); each
-    // keystroke and clearing the text also nudge the scene (ripples, a bead
-    // knocked loose, a glint, a gust).
+    // Typing fades the glass layer (and the sunny flare, see sunScene), except
+    // in the rain; each keystroke and clearing the text also nudge the scene
+    // (ripples, the drops swept off the glass, a glint, a gust).
     setText(length, cleared, quiet = false) {
       env.strength = 1 - .94 * Math.min(1, length / 24);
       env.typing = length > 0;
-      glassBox.style.opacity = String(env.strength);
+      showGlass();
       if (!quiet && !disposed) scene?.disturb?.(cleared);
     },
     dispose() {

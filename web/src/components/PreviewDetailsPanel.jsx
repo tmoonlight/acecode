@@ -254,14 +254,15 @@ export function PreviewDetailsPanel({
   busy = false,
   selectionContexts = [],
   // 当前页签右侧的列表(文件树 / 变更列表),由 ChatView 渲染好传进来;listVisible 为假时
-  // 只是藏起来,不卸载。listCollapsible:当前页签有列表可展开(收着时页签栏上出展开按钮)。
+  // 只是藏起来,不卸载。listCollapsible:当前页签的列表能开合;为真时页签栏右端固定有一个
+  // 列表按钮,展开 / 收起都点它(列表自己的头部不再放这个按钮)。
   listPane = null,
   listVisible = false,
   listCollapsible = false,
   listWidth = 280,
   onListResizeStart,
   onListResizeKeyDown,
-  // 页签栏最右端的「拉出窗口 / 放回主窗口」按钮。面板窗口自己画标题条时由窗口外壳放在
+  // 页签栏操作区第一个按钮:「在新窗口中打开 / 放回主窗口」。面板窗口自己画标题条时由窗口外壳放在
   // 最小化按钮左边,这里不传。
   panelWindowAction = null,
   // 面板窗口没有系统标题栏时页签栏就是标题条:空白处拖动窗口、双击最大化,右边留出一段
@@ -1008,6 +1009,9 @@ export function PreviewDetailsPanel({
         {tabsOverflow && addButton}
         {windowChrome && <div className="ace-preview-details-drag-gap" aria-hidden="true" />}
         <div className="ace-preview-details-actions">
+          {panelWindowAction && (
+            <PanelWindowButton action={panelWindowAction} className="ace-preview-details-action" size={16} />
+          )}
           {onToggleMaximize && (
             <button
               type="button"
@@ -1031,21 +1035,18 @@ export function PreviewDetailsPanel({
               <VsIcon name="close" size={14} />
             </button>
           )}
-          {listCollapsible && !listVisible && onToggleSidePanelList && (
+          {listCollapsible && onToggleSidePanelList && (
             <button
               type="button"
               className="ace-preview-details-action ace-list-panel-toggle"
               onClick={onToggleSidePanelList}
-              title="展开列表"
-              aria-label="展开列表"
-              aria-expanded="false"
-              aria-pressed="false"
+              title={listVisible ? '收起列表' : '展开列表'}
+              aria-label={listVisible ? '收起列表' : '展开列表'}
+              aria-expanded={listVisible ? 'true' : 'false'}
+              aria-pressed={listVisible ? 'true' : 'false'}
             >
               <VsIcon name="listPanel" size={16} />
             </button>
-          )}
-          {panelWindowAction && (
-            <PanelWindowButton action={panelWindowAction} className="ace-preview-details-action" size={16} />
           )}
         </div>
       </div>

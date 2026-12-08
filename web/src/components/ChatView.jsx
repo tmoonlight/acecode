@@ -6864,7 +6864,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (panelWindow?.open?.() === false) toast({ kind: 'err', text: '面板窗口没有打开' });
   });
   const dockPanelWindow = useStableCallback(() => panelWindow?.dock?.());
-  // 列表按钮左边的那个按钮:没拉出时是「拉出」,拉出后(两个窗口里)都是「放回主窗口」。
+  // 页签栏操作区第一个按钮:没拉出时是「拉出」,拉出后(两个窗口里)都是「放回主窗口」。
   const panelWindowAction = useMemo(() => {
     if (panelWindowRole) return { kind: 'dock', onClick: dockPanelWindow };
     return panelWindowAvailable ? { kind: 'popOut', onClick: popOutPanelWindow } : null;
@@ -7197,7 +7197,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       filesEnabled={sidePanelFilesEnabled}
       collapsed={!previewListVisible}
       busy={busy}
-      onToggleCollapse={previewListForced ? null : toggleVisibleSidePanelList}
       onOpenFilePicker={sidePanelCwd ? openPreviewFilePicker : null}
       activeFilePath={activeFilePath}
       onOpenFilePreview={openFilePreview}
@@ -7734,7 +7733,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             selectionContexts={previewSelectionContexts}
             listPane={previewListPane}
             listVisible={previewListVisible}
-            listCollapsible={previewListAvailable}
+            listCollapsible={previewListAvailable && !previewListForced}
             listWidth={previewListWidth}
             onListResizeStart={startSidePanelResize}
             onListResizeKeyDown={onSidePanelHandleKeyDown}

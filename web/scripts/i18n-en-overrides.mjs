@@ -2,8 +2,6 @@
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '浏览历史': 'Browsing history',
-  '隐藏天气': 'Hide weather',
-  '已隐藏天气效果，可在 设置 > 外观 > 动态效果 中重新打开': 'Weather hidden. Turn it back on in Settings > Appearance > Motion effects.',
   '选区': 'Region',
   '已将选区添加到聊天': 'Region added to chat',
   '移除选区引用': 'Remove region reference',
@@ -272,9 +270,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   // Settings > Appearance: variants and motion for themes with the HUD chrome.
   '主题风格': 'Theme style',
   '切换当前主题的配色风格': 'Switch the color style of the current theme',
-  '动态效果': 'Motion effects',
+  '天气效果': 'Weather effects',
   '播放开屏扫描、风格切换过场和霓虹闪烁等主题动画': 'Play theme animations such as the startup scan, style-switch transition and neon flicker',
-  '主题动态效果': 'Theme motion effects',
   '关闭主题音效': 'Mute theme sounds',
   '开启主题音效': 'Unmute theme sounds',
   // Conversation find (Ctrl+F) when a very long session is only partly loaded.

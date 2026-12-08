@@ -545,7 +545,6 @@ export function SidePanel({
   filesEnabled = true,
   collapsed = false,
   busy = false,
-  onToggleCollapse,
   // 文件树头部的「打开文件」:调出文件选择器(工作区以外的文件也能开)。
   onOpenFilePicker = null,
   // 「文件」页签里正在看的文件(相对 cwd);不在这个工作区里时为空。
@@ -761,19 +760,6 @@ export function SidePanel({
             aria-label="全部折叠文件树"
           >
             <VsIcon name="collapseAll" size={16} />
-          </button>
-        )}
-        {onToggleCollapse && (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            className="ace-side-panel-collapse-btn ace-list-panel-toggle"
-            title="收起列表"
-            aria-label="收起列表"
-            aria-expanded="true"
-            aria-pressed="true"
-          >
-            <VsIcon name="listPanel" size={16} />
           </button>
         )}
       </div>

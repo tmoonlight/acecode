@@ -1649,12 +1649,12 @@ function SectionAppearance({
         })}
       </div>
       </>}
-      {/* Always shown: besides HUD motion it also turns the home composer weather on and off. */}
+      {/* Always shown. The label is the home-composer weather; the same switch also gates HUD motion. */}
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mt-3 mb-2 max-w-md">
         <div className="min-w-0">
-          <div className="text-[13px] font-normal">动态效果</div>
+          <div className="text-[13px] font-normal">天气效果</div>
         </div>
-        <Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="主题动态效果" />
+        <Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="天气效果" />
       </div>
 
       {!isInstalledColorTheme(colorTheme) && <>

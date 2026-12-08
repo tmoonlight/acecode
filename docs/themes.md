@@ -89,8 +89,8 @@ AI 主题使用 `ai-<slug>` 标识，允许小写 ASCII 字母、数字及短横
 - `variants` 为 2–6 项，全部合法才生效，任意一项有问题就整组忽略，避免悄悄改变默认项。第一项是默认风格，应与顶层 `colors` 一致；每项都带完整 28 色。`appearance` 按键覆盖顶层外观，`tint` 让三张背景图按 CSS `color` 混合染色：保留图片明暗，换成 tint 的色相，所以一套图片就能对应全部风格。不带 tint 的风格按原图显示。
 - 染色作用于整块背景区域，包括用户消息气泡里图片之外的底色。只要图片顶部纯色与 `user_message_background_color` 亮度一致，长消息就不会出现接缝。
 - 兼容性：两个字段都在顶层，旧版 ACECode 和已部署的工坊校验都会忽略它们，旧版显示为默认风格的普通主题；`appearance` 没有新增键。
-- 设置 → 外观：当前主题带风格时显示「主题风格」，声明 HUD 时显示「动态效果」开关。选择保存在 `config.json` 的 `web_ui.theme_variant` / `web_ui.theme_effects`（见 [Daemon API](daemon-api.md#get-apiconfigui-preferences)），Desktop 首帧注入，换端口不会丢。
-- 动效只在 HUD 主题且「动态效果」开启时运行：
+- 设置 → 外观：当前主题带风格时显示「主题风格」，「天气效果」开关一直显示（同时关掉首页天气和 HUD 动效）。选择保存在 `config.json` 的 `web_ui.theme_variant` / `web_ui.theme_effects`（见 [Daemon API](daemon-api.md#get-apiconfigui-preferences)），Desktop 首帧注入，换端口不会丢。
+- 动效只在 HUD 主题且「天气效果」开启时运行：
   - 主题生效时的一次开屏扫描；
   - 切换风格时的故障横条和三角警告过场，显示在设置窗口之上；
   - 缓慢下移的扫描光带；

@@ -84,7 +84,6 @@ import {
 } from './lib/appearancePreferences.js';
 import { toggledCodeTheme } from './lib/codeTheme.js';
 import { useCodeThemeToggle } from './lib/useCodeThemeToggle.js';
-import { useHideComposerWeather } from './lib/composerWeatherHide.js';
 import {
   DEFAULT_RECENT_EXPERT_IDS,
   RECENT_EXPERTS_STORAGE_KEY,
@@ -523,8 +522,6 @@ export function App() {
   const changeAppearance = useCallback((patch, options) => (
     appearanceControllerRef.current.change(patch, options)
   ), []);
-  // 首页输入框天气的「隐藏天气」:关掉外观里的「动态效果」,同样存进 daemon。
-  useHideComposerWeather(() => changeAppearance({ themeEffects: false }));
   // 代码块 / 文件预览右上角的明暗按钮:全局生效并存进 daemon 外观偏好。
   useCodeThemeToggle(() => changeAppearance({
     codeTheme: toggledCodeTheme({ effective: codeTheme, natural: naturalCodeTheme }),
