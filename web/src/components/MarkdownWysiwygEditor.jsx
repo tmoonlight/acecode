@@ -29,7 +29,10 @@ import { slateSelectionDecorationModel } from '../lib/editablePreviewSelection.j
 import { CLEAR_PREVIEW_SELECTION_EVENT } from '../lib/inactiveSelection.js';
 import { renderMarkdown, renderMarkdownInline } from '../lib/markdown.js';
 import { markdownToSlate, slateToMarkdown } from '../lib/markdownWysiwyg.js';
+import { editorLinkClickUrl, externalHttpUrl, openExternalUrl } from '../lib/externalUrl.js';
+import { tr } from '../i18n/index.js';
 import { CopyableCodeFrame } from './CopyableCodeFrame.jsx';
+import { toast } from './Toast.jsx';
 
 const EDITABLE_BLOCK_TYPES = new Set([
   'paragraph',
@@ -138,6 +141,29 @@ function OpaqueNode({ attributes, children, element, inline = false }) {
   );
 }
 
+function reportExternalLinkFailure(error) {
+  toast({
+    kind: 'err',
+    text: tr('desktop.externalBrowserOpenFailed', { error: error || tr('common.unknown') }),
+  });
+}
+
+function openEditorLink(event, url) {
+  // 编辑区里的 <a> 一律不让浏览器自己导航:相对路径会落到 daemon 的 SPA 兜底页,整个界面重载。
+  event.preventDefault();
+  const selection = typeof window !== 'undefined' ? window.getSelection?.() : null;
+  const target = editorLinkClickUrl(url, {
+    type: event.type,
+    button: event.button,
+    selectionCollapsed: selection ? selection.isCollapsed : true,
+  });
+  if (!target) return;
+  Promise.resolve(openExternalUrl(target)).then(
+    (result) => { if (!result?.ok) reportExternalLinkFailure(result?.error); },
+    (error) => reportExternalLinkFailure(error?.message || String(error)),
+  );
+}
+
 function MarkdownElement({ attributes, children, element, editor }) {
   switch (element.type) {
     case 'heading': {
@@ -207,7 +233,9 @@ function MarkdownElement({ attributes, children, element, editor }) {
           {...attributes}
           href={element.url || '#'}
           title={element.title || element.url || ''}
-          onClick={(event) => event.preventDefault()}
+          data-external-link={externalHttpUrl(element.url) ? 'true' : undefined}
+          onClick={(event) => openEditorLink(event, element.url)}
+          onAuxClick={(event) => openEditorLink(event, element.url)}
         >
           {children}
         </a>

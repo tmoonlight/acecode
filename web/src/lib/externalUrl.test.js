@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {
+  editorLinkClickUrl,
+  externalHttpUrl,
   externalHttpUrlFromNewPageEvent,
   installDesktopExternalLinkRouter,
   openExternalUrl,
@@ -192,4 +194,56 @@ await run('router is not installed outside the Desktop bridge', () => {
   assert.deepEqual(doc.added, []);
   cleanup();
   assert.deepEqual(doc.removed, []);
+});
+
+// 场景:Markdown 文件里的链接地址交给系统浏览器之前先过滤。
+// 期望:只放行 http / https(大小写不限、首尾空白去掉);mailto、相对路径、本地文件、
+// javascript: 一律返回空串——桌面壳的系统浏览器入口只收 http(s),交出去只会弹失败提示。
+await run('external http URL filter only accepts http and https', () => {
+  assert.equal(externalHttpUrl('https://example.com/docs'), 'https://example.com/docs');
+  assert.equal(externalHttpUrl('  HTTP://Example.com/a?b=1#c  '), 'http://example.com/a?b=1#c');
+  assert.equal(externalHttpUrl('mailto:someone@example.com'), '');
+  assert.equal(externalHttpUrl('docs/guide.md'), '');
+  assert.equal(externalHttpUrl('./guide.md#install'), '');
+  assert.equal(externalHttpUrl('C:\\docs\\guide.md'), '');
+  assert.equal(externalHttpUrl('file:///C:/docs/guide.md'), '');
+  assert.equal(externalHttpUrl('javascript:alert(1)'), '');
+  assert.equal(externalHttpUrl('https://'), '');
+  assert.equal(externalHttpUrl(null), '');
+});
+
+// 回归:详情面板里 Markdown 渲染视图(桌面版是所见即所得编辑器)的超链接点了没反应,
+// 编辑器把链接点击一律 preventDefault 掉了。
+// 期望:左键单击、中键单击 http(s) 链接返回要打开的地址;右键、左键发出的 auxclick 不算。
+await run('editor link click opens http links on left or middle click', () => {
+  assert.equal(editorLinkClickUrl('https://example.com/docs'), 'https://example.com/docs');
+  assert.equal(
+    editorLinkClickUrl('https://example.com/docs', { type: 'click', button: 0, selectionCollapsed: true }),
+    'https://example.com/docs',
+  );
+  assert.equal(
+    editorLinkClickUrl('https://example.com/docs', { type: 'auxclick', button: 1 }),
+    'https://example.com/docs',
+  );
+  assert.equal(editorLinkClickUrl('https://example.com/docs', { type: 'click', button: 2 }), '');
+  assert.equal(editorLinkClickUrl('https://example.com/docs', { type: 'auxclick', button: 2 }), '');
+  assert.equal(editorLinkClickUrl('https://example.com/docs', { type: 'auxclick', button: 0 }), '');
+});
+
+// 场景:用户在编辑器里拖选一段跨过链接的文字,松手时浏览器同样派发 click。
+// 期望:选区不是折叠的就不打开浏览器,用户只是在选文字。
+await run('editor link click ignores the click that ends a drag selection', () => {
+  assert.equal(
+    editorLinkClickUrl('https://example.com/docs', { type: 'click', button: 0, selectionCollapsed: false }),
+    '',
+  );
+});
+
+// 场景:Markdown 里的相对路径、本地文件、mailto 链接。
+// 期望:返回空串(调用方仍然 preventDefault,不让浏览器自己导航到 daemon 的 SPA 兜底页)。
+await run('editor link click leaves non-http links alone', () => {
+  assert.equal(editorLinkClickUrl('docs/guide.md'), '');
+  assert.equal(editorLinkClickUrl('#install'), '');
+  assert.equal(editorLinkClickUrl('mailto:someone@example.com'), '');
+  assert.equal(editorLinkClickUrl(''), '');
 });

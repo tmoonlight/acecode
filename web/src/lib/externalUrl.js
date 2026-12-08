@@ -57,6 +57,32 @@ export function externalHttpUrlFromNewPageEvent(event) {
   return /^https?:\/\//i.test(target) ? target : '';
 }
 
+// 只认 http(s):桌面壳的系统浏览器入口(external_url.cpp::is_safe_external_url)也只收这两种,
+// mailto / 相对路径 / 本地文件交出去只会换来一条失败提示。
+export function externalHttpUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!/^https?:\/\//i.test(text)) return '';
+  try {
+    const parsed = new URL(text);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+// Markdown 所见即所得编辑器里的链接是可编辑区域里的普通 <a>,浏览器不会替它导航,
+// 要由编辑器自己决定交不交给系统浏览器:左键单击或中键单击才算;拖选一段跨过链接的
+// 文字、松手时同样会派发 click,这时选区不是折叠的,不能当成点链接。
+export function editorLinkClickUrl(url, { type = 'click', button = 0, selectionCollapsed = true } = {}) {
+  if (type === 'auxclick') {
+    if (button !== 1) return '';
+  } else if (button != null && button !== 0) {
+    return '';
+  }
+  if (selectionCollapsed === false) return '';
+  return externalHttpUrl(url);
+}
+
 function externalLinkFailureMessage(error) {
   if (typeof error === 'string' && error) return error;
   if (error && typeof error.message === 'string' && error.message) return error.message;
