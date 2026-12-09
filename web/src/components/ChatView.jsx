@@ -7050,9 +7050,13 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     },
   });
   // 新标签页和页签右键菜单用:当前视图里还能重新打开的记录(已经开着的不算),最近关的在前。
-  const reopenablePreviews = useMemo(() => closedPreviewTabs(previewTabState, previewContext)
-    .filter((record) => !closedPreviewTabIsOpen(previewTabState, previewContext, record))
-    .reverse(), [previewContext, previewTabState]);
+  // 只在列表真的变了时换新数组:它在详情面板 renderedBody 的依赖里,终端 / 浏览器标题这类与它
+  // 无关的页签状态写入不该让当前页签的内容整块重渲染。
+  const reopenableRecords = closedPreviewTabs(previewTabState, previewContext)
+    .filter((record) => !closedPreviewTabIsOpen(previewTabState, previewContext, record));
+  const reopenableKey = reopenableRecords.map((record) => record.id).join('\n');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reopenablePreviews = useMemo(() => reopenableRecords.slice().reverse(), [reopenableKey]);
 
   // 面板窗口里一个页签都没有时补一个空白页签:窗口里总有东西可点,不会只剩一片空白。
   // 等会话载入完再补(工作目录定下来之前算不出当前视图的页签)。
