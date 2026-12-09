@@ -577,7 +577,6 @@ export function SettingsPage({
 // 真实接入:默认权限模式(api.getDefaultPermissionMode / setDefaultPermissionMode)、
 // Daemon 状态(/api/health 透传 health prop)、工作模式(= daemon 的具体进度提示
 // 开关,lib/workMode.js)。
-// 其余字段(默认打开目标 / 最大轮次)目前是 UI 占位,本地 state。
 
 function SectionGeneral({
   health,
@@ -617,7 +616,6 @@ function SectionGeneral({
   const [closeBehavior, setCloseBehavior] = useState(DESKTOP_CLOSE_BEHAVIORS.ASK);
   const [closeBehaviorBusy, setCloseBehaviorBusy] = useState(closeBehaviorAvailable);
   const [closeBehaviorTrayAvailable, setCloseBehaviorTrayAvailable] = useState(true);
-  const [maxTurns, setMaxTurns] = useState(50);
   // 工作模式 = daemon 的具体进度提示开关(见 lib/workMode.js):「适合日常工作」时
   // loading 只说正在做什么、不带参数。打开设置页时读一次;点选时 PUT,以响应为准,
   // 失败回滚并提示。读取完成前按钮禁用,避免在未知状态上切换。
@@ -718,7 +716,6 @@ function SectionGeneral({
       setInlineVisualsBusy(false);
     }
   };
-  const [openTarget, setOpenTarget] = useState('vscode');
   const [remoteWeb, setRemoteWeb] = useState(
     () => normalizeRemoteWebState(null),
   );
@@ -1196,17 +1193,6 @@ function SectionGeneral({
           ))}
         </select>
       </div>
-      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
-        <div>
-          <div className="text-[13px] font-normal">最大轮次</div>
-        </div>
-        <input
-          type="number"
-          value={maxTurns}
-          onChange={(e) => setMaxTurns(Number(e.target.value) || 50)}
-          className="w-20 h-7 px-2 text-[12px] text-center rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
-        />
-      </div>
 
       <div className="h-px bg-border my-5" />
 
@@ -1370,20 +1356,6 @@ function SectionGeneral({
 
       <div className="text-[14px] font-semibold mb-1">应用</div>
       <InviteClipboardSetting />
-      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
-        <div>
-          <div className="text-[13px] font-normal">默认打开目标</div>
-        </div>
-        <select
-          value={openTarget}
-          onChange={(e) => setOpenTarget(e.target.value)}
-          className="h-7 min-w-36 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
-        >
-          <option value="vscode">VS Code</option>
-          <option value="vim">Vim</option>
-          <option value="terminal">终端</option>
-        </select>
-      </div>
       {onReplayGuidedTour && (
         <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
           <div className="text-[13px] font-normal">新手指引</div>
