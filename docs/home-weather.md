@@ -19,8 +19,10 @@
 ## 绘制
 
 - `web/src/components/ComposerWeatherEffect.jsx` 挂在 InputBar 的 hero 卡片里,绘制代码
-  `web/src/lib/composerWeather/` 与贴图 `web/src/assets/weather/` 按需加载(贴图是 Codex 生成后抠的透明 WebP,
-  daemon 的静态资源类型表要认 `.webp`)。
+  `web/src/lib/composerWeather/` 与贴图 `web/src/assets/weather/` 按需加载(daemon 的静态资源类型表要认 `.webp`)。
+  太阳和光斑是 Codex 生成后抠的透明 WebP。云是 Gemini 直接生成的透明 PNG,经 `scripts/weather/build_cloud_art.py`
+  调淡(颜色往白里提、阴影部分更透)、裁边、缩到 420px 宽后存成 WebP,6 张合计约 110 KB,换图时别超过这个量。
+  旧版云是从黑底图按亮度抠的,抠漏的暗像素在浅色页面上成了云顶的灰黑噪点,换掉了。
 - 四层画布:卡片后面的大背景层(光、天色、云、雷雨乌云)、卡片上方的一条(雨丝、雪、顶边的水膜 / 积雪)、
   卡片表面(水珠、霜、云影;除了雨,打字时淡出)、卡片下方(滴落的水)。
 - **背景层不放在卡片里**,而是挂到 `.ace-home-composer` 上、`z-index: 0`:卡片外层 `.ace-inputbar-hero`
