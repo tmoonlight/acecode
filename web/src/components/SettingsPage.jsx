@@ -80,7 +80,7 @@ import { clsx, formatCount, relativeTime } from '../lib/format.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { buildMcpServerList, countEnabledMcp, applyMcpToggle, mcpConfigErrorMessage } from '../lib/mcpServers.js';
 import { PluginsSettings } from './PluginsSettings.jsx';
-import { PERMISSION_MODES, normalizePermissionMode } from '../lib/permissionMode.js';
+import { PERMISSION_MODES, normalizePermissionMode, permissionModeOption } from '../lib/permissionMode.js';
 import { sessionDisplayTitle } from '../lib/sessionTitle.js';
 import {
   allArchivedSessionsSelected,
@@ -1128,7 +1128,6 @@ function SectionGeneral({
   return (
     <>
       <h2 className="text-xl font-bold mb-5">常规</h2>
-      <InviteClipboardSetting />
 
       <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
         <div>
@@ -1141,7 +1140,7 @@ function SectionGeneral({
           value={uiLocale}
           disabled={uiLocaleBusy}
           onChange={(event) => switchUiLocale(event.target.value)}
-          className="h-8 min-w-36 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
+          className="h-7 min-w-36 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
         >
           <option value="auto">{t('locale.auto')}</option>
           <option value="zh-CN">{t('locale.zhCN')}</option>
@@ -1178,6 +1177,39 @@ function SectionGeneral({
 
       <div className="h-px bg-border my-5" />
 
+      <div className="text-[14px] font-semibold mb-1">Agent</div>
+      <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div>
+          <div className="text-[13px] font-normal">权限模式</div>
+          <div className="text-[11px] text-fg-mute mt-0.5">{permissionModeOption(permMode).hint}</div>
+        </div>
+        <select
+          value={permMode}
+          disabled={permBusy}
+          onChange={(event) => switchPermissionMode(event.target.value)}
+          aria-label="权限模式"
+          data-settings-permission-mode
+          className="h-7 min-w-36 shrink-0 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
+        >
+          {PERMISSION_MODES.map((p) => (
+            <option key={p.id} value={p.id}>{p.label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div>
+          <div className="text-[13px] font-normal">最大轮次</div>
+        </div>
+        <input
+          type="number"
+          value={maxTurns}
+          onChange={(e) => setMaxTurns(Number(e.target.value) || 50)}
+          className="w-20 h-7 px-2 text-[12px] text-center rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
+        />
+      </div>
+
+      <div className="h-px bg-border my-5" />
+
       <ComposerSettings
         followUpPrompts={followUpPrompts}
         onFollowUpPromptsChange={onFollowUpPromptsChange}
@@ -1187,8 +1219,68 @@ function SectionGeneral({
 
       <div className="h-px bg-border my-5" />
 
+      <div className="text-[14px] font-semibold mb-1">对话</div>
+      <div
+        role="switch"
+        aria-checked={inlineVisuals}
+        tabIndex={0}
+        onClick={() => switchInlineVisuals(!inlineVisuals)}
+        onKeyDown={(event) => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault();
+            switchInlineVisuals(!inlineVisuals);
+          }
+        }}
+        className={clsx(
+          'flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 transition',
+          'cursor-pointer hover:bg-surface-hi',
+          inlineVisualsBusy && 'opacity-75 cursor-wait',
+        )}
+      >
+        <div>
+          <div className="text-[13px] font-normal">可视化图表</div>
+        </div>
+        <div onClick={(event) => event.stopPropagation()}>
+          <Toggle
+            on={inlineVisuals}
+            disabled={inlineVisualsBusy}
+            onChange={switchInlineVisuals}
+          />
+        </div>
+      </div>
+      <div
+        role="switch"
+        aria-checked={imageCompression}
+        tabIndex={0}
+        onClick={() => switchImageCompression(!imageCompression)}
+        onKeyDown={(event) => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault();
+            switchImageCompression(!imageCompression);
+          }
+        }}
+        className={clsx(
+          'flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 transition',
+          'cursor-pointer hover:bg-surface-hi',
+          imageCompressionBusy && 'opacity-75 cursor-wait',
+        )}
+      >
+        <div>
+          <div className="text-[13px] font-normal">压缩图片</div>
+        </div>
+        <div onClick={(event) => event.stopPropagation()}>
+          <Toggle
+            on={imageCompression}
+            disabled={imageCompressionBusy}
+            onChange={switchImageCompression}
+          />
+        </div>
+      </div>
       <SideChatRetentionSettings value={sideChatRetention} onChange={onSideChatRetentionChange} />
 
+      <div className="h-px bg-border my-5" />
+
+      <div className="text-[14px] font-semibold mb-1">通知</div>
       <div
         role="switch"
         aria-checked={notificationsEnabled}
@@ -1276,59 +1368,8 @@ function SectionGeneral({
 
       <div className="h-px bg-border my-5" />
 
-      {onReplayGuidedTour && (
-        <>
-          <div className="flex items-center justify-between gap-4 px-3.5 py-3 rounded-md bg-surface border border-border mb-2">
-            <div>
-              <div className="text-[13px] font-normal">新手指引</div>
-              <div className="text-[11px] text-fg-mute mt-0.5">从添加项目、开始新对话到模型设置</div>
-            </div>
-            <button
-              type="button"
-              onClick={onReplayGuidedTour}
-              className="h-8 shrink-0 px-3 rounded-md bg-accent text-white text-[12px] font-normal hover:opacity-90 transition"
-            >
-              重新查看新手指引
-            </button>
-          </div>
-          <div className="h-px bg-border my-5" />
-        </>
-      )}
-
-      <div className="text-[14px] font-semibold mb-1">权限模式</div>
-      <p className="text-[12px] text-fg-mute mb-3">
-        {activeSessionId ? '新建会话默认使用此模式,当前会话会同步切换' : '新建会话默认使用此模式'}
-      </p>
-      {PERMISSION_MODES.map((p, i) => (
-        <div
-          key={i}
-          role="radio"
-          aria-checked={permMode === p.id}
-          tabIndex={0}
-          onClick={() => switchPermissionMode(p.id)}
-          onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); switchPermissionMode(p.id); } }}
-          className={clsx(
-            'flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 transition',
-            'cursor-pointer hover:bg-surface-hi',
-            permBusy && 'opacity-75 cursor-wait',
-          )}
-        >
-          <div>
-            <div className="text-[13px] font-normal">{p.label}</div>
-            <div className="text-[11px] text-fg-mute mt-0.5">{p.hint}</div>
-          </div>
-          <div onClick={(e) => e.stopPropagation()}>
-            <Toggle
-              on={permMode === p.id}
-              disabled={permBusy}
-              onChange={(v) => { if (v) switchPermissionMode(p.id); }}
-            />
-          </div>
-        </div>
-      ))}
-
-      <div className="h-px bg-border my-5" />
-
+      <div className="text-[14px] font-semibold mb-1">应用</div>
+      <InviteClipboardSetting />
       <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
         <div>
           <div className="text-[13px] font-normal">默认打开目标</div>
@@ -1336,90 +1377,25 @@ function SectionGeneral({
         <select
           value={openTarget}
           onChange={(e) => setOpenTarget(e.target.value)}
-          className="h-7 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
+          className="h-7 min-w-36 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
         >
           <option value="vscode">VS Code</option>
           <option value="vim">Vim</option>
           <option value="terminal">终端</option>
         </select>
       </div>
-      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
-        <div>
-          <div className="text-[13px] font-normal">最大轮次</div>
+      {onReplayGuidedTour && (
+        <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+          <div className="text-[13px] font-normal">新手指引</div>
+          <button
+            type="button"
+            onClick={onReplayGuidedTour}
+            className="h-7 shrink-0 px-3 rounded-md border border-border bg-surface-alt text-[12px] font-normal hover:bg-surface-hi transition"
+          >
+            查看
+          </button>
         </div>
-        <input
-          type="number"
-          value={maxTurns}
-          onChange={(e) => setMaxTurns(Number(e.target.value) || 50)}
-          className="w-20 h-7 px-2 text-[12px] text-center rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
-        />
-      </div>
-      <div
-        role="switch"
-        aria-checked={imageCompression}
-        tabIndex={0}
-        onClick={() => switchImageCompression(!imageCompression)}
-        onKeyDown={(event) => {
-          if (event.key === ' ' || event.key === 'Enter') {
-            event.preventDefault();
-            switchImageCompression(!imageCompression);
-          }
-        }}
-        className={clsx(
-          'flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 transition',
-          'cursor-pointer hover:bg-surface-hi',
-          imageCompressionBusy && 'opacity-75 cursor-wait',
-        )}
-      >
-        <div>
-          <div className="text-[13px] font-normal">压缩图片</div>
-        </div>
-        <div onClick={(event) => event.stopPropagation()}>
-          <Toggle
-            on={imageCompression}
-            disabled={imageCompressionBusy}
-            onChange={switchImageCompression}
-          />
-        </div>
-      </div>
-      <div
-        role="switch"
-        aria-checked={inlineVisuals}
-        tabIndex={0}
-        onClick={() => switchInlineVisuals(!inlineVisuals)}
-        onKeyDown={(event) => {
-          if (event.key === ' ' || event.key === 'Enter') {
-            event.preventDefault();
-            switchInlineVisuals(!inlineVisuals);
-          }
-        }}
-        className={clsx(
-          'flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 transition',
-          'cursor-pointer hover:bg-surface-hi',
-          inlineVisualsBusy && 'opacity-75 cursor-wait',
-        )}
-      >
-        <div>
-          <div className="text-[13px] font-normal">可视化图表</div>
-        </div>
-        <div onClick={(event) => event.stopPropagation()}>
-          <Toggle
-            on={inlineVisuals}
-            disabled={inlineVisualsBusy}
-            onChange={switchInlineVisuals}
-          />
-        </div>
-      </div>
-      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
-        <div>
-          <div className="text-[13px] font-normal">后台进程状态</div>
-          <div className="text-[11px] text-fg-mute mt-0.5">{health?.cwd || '—'}</div>
-        </div>
-        <span className="flex items-center gap-1.5 text-[12px] text-ok">
-          <span className="w-2 h-2 rounded-full bg-ok shadow-[0_0_4px_var(--ace-ok)]" />
-          {t('settings.backgroundRunning', { port: health?.port || 28080 })}
-        </span>
-      </div>
+      )}
       {closeBehaviorAvailable && (
         <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
           <div>
@@ -1429,7 +1405,7 @@ function SectionGeneral({
             value={closeBehavior}
             disabled={closeBehaviorBusy}
             onChange={(event) => switchCloseBehavior(event.target.value)}
-            className="h-7 shrink-0 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
+            className="h-7 min-w-36 shrink-0 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
           >
             {DESKTOP_CLOSE_BEHAVIOR_OPTIONS.map((option) => (
               <option
@@ -1476,16 +1452,44 @@ function SectionGeneral({
           </div>
         </div>
       )}
+      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div>
+          <div className="text-[13px] font-normal">后台进程状态</div>
+          <div className="text-[11px] text-fg-mute mt-0.5">{health?.cwd || '—'}</div>
+        </div>
+        <span className="flex items-center gap-1.5 text-[12px] text-ok">
+          <span className="w-2 h-2 rounded-full bg-ok shadow-[0_0_4px_var(--ace-ok)]" />
+          {t('settings.backgroundRunning', { port: health?.port || 28080 })}
+        </span>
+      </div>
 
-      <div className="h-px bg-border my-5" />
-
-      <div
-        data-remote-web-settings
-        className="px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div>
+      <div data-remote-web-settings>
+        <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+          <div className="min-w-0">
             <div className="text-[13px] font-normal">远程 Web 模式</div>
+            <div
+              aria-live="polite"
+              className={clsx(
+                'flex items-center gap-1.5 mt-0.5 text-[11px]',
+                remoteWebProblem
+                  ? 'text-danger'
+                  : ((remoteWebBusy || remoteWeb.applying)
+                    ? 'text-warn'
+                    : (remoteWeb.effectiveEnabled ? 'text-ok' : 'text-fg-mute')),
+              )}
+            >
+              <span
+                className={clsx(
+                  'w-1.5 h-1.5 rounded-full shrink-0',
+                  remoteWebProblem
+                    ? 'bg-danger'
+                    : ((remoteWebBusy || remoteWeb.applying)
+                      ? 'bg-warn'
+                      : (remoteWeb.effectiveEnabled ? 'bg-ok' : 'bg-fg-mute')),
+                )}
+              />
+              {remoteWebProblem || remoteWebStatus}
+            </div>
           </div>
           <Toggle
             on={remoteWeb.configuredEnabled}
@@ -1493,32 +1497,6 @@ function SectionGeneral({
             onChange={switchRemoteWeb}
             ariaLabel="远程 Web 模式"
           />
-        </div>
-
-        <div className="h-px bg-border my-3" />
-
-        <div
-          aria-live="polite"
-          className={clsx(
-            'flex items-center gap-1.5 text-[12px]',
-            remoteWebProblem
-              ? 'text-danger'
-              : ((remoteWebBusy || remoteWeb.applying)
-                ? 'text-warn'
-                : (remoteWeb.effectiveEnabled ? 'text-ok' : 'text-fg-mute')),
-          )}
-        >
-          <span
-            className={clsx(
-              'w-2 h-2 rounded-full shrink-0',
-              remoteWebProblem
-                ? 'bg-danger'
-                : ((remoteWebBusy || remoteWeb.applying)
-                  ? 'bg-warn'
-                  : (remoteWeb.effectiveEnabled ? 'bg-ok' : 'bg-fg-mute')),
-            )}
-          />
-          {remoteWebProblem || remoteWebStatus}
         </div>
 
         {remoteWeb.effectiveEnabled && (

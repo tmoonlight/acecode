@@ -3009,4 +3009,6 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "这个插件会在本机运行程序。": "This plugin runs programs on this computer.",
   "主页": "Homepage",
   "作者": "Author",
+  '通知': 'Notifications',
+  '应用': 'App',
 });
