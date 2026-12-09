@@ -24,7 +24,7 @@ class TuiTurnLifecycle; class TuiAgentBridge; class SubagentHost;
 struct SubagentTaskSnapshot;
 class TuiCommandContextFactory; class ModelPoolMonitorSubscription;
 class SessionFinalizeRegistration; class ConsoleCtrlHandlerRegistration;
-class TuiNotificationBinding; class InboundSubmitRegistration; class McpStatusBinding;
+class TuiNotificationBinding; class McpStatusBinding;
 class UpdateCheckTask; class CopilotAuthTask; class AnimationTicker;
 class TuiEventRouter; class TuiFrameRenderer; class IFullScreenSurfaces; class TuiClipboard;
 struct TuiInputContext;
@@ -123,7 +123,6 @@ private:
     std::unique_ptr<SessionFinalizeRegistration> session_finalize_;
     std::unique_ptr<ConsoleCtrlHandlerRegistration> console_ctrl_;
     std::unique_ptr<TuiNotificationBinding> notifications_;
-    std::unique_ptr<InboundSubmitRegistration> inbound_submit_;
     std::unique_ptr<McpStatusBinding> mcp_status_;
     std::unique_ptr<UpdateCheckTask> update_check_;
     std::unique_ptr<CopilotAuthTask> auth_task_;

@@ -34,7 +34,7 @@ std::vector<rc::RcSessionTarget> build_rc_session_catalog(const std::string& pro
         out.push_back(std::move(target));
     }
     for (const auto& error : catalog.errors) {
-        LOG_WARN("[remote-control] global session catalog " + error.stage + " failed for " + error.project_dir +
+        LOG_WARN("[channels] global session catalog " + error.stage + " failed for " + error.project_dir +
                  ": " + error.message);
     }
     rc::sort_rc_session_targets(out, query.has_value());

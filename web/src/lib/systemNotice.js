@@ -19,7 +19,6 @@ const legacyMessages = new Map([
   ['[Goal] Token budget reached; automatic continuation stopped.', 'goal_budget_reached'],
   ['[Goal] Provider usage limit hit; goal marked usage_limited and automatic continuation stopped. Use /goal resume to continue later.', 'goal_usage_limited'],
   ['[Goal] Turn ended with an error; goal marked blocked and automatic continuation stopped. Use /goal resume to retry.', 'goal_blocked'],
-  ['Remote control is not running.', 'remote_control_not_running'], ['Remote control stopped.', 'remote_control_stopped'],
   ['Compacting conversation...', 'context_compacting'], ['Context compacted', 'context_compacted'],
   ['--- [Compact Checkpoint] ---', 'context_checkpoint'],
   ['[Auto-compact] Context approaching limit, compacting...', 'context_compacting'],
@@ -49,16 +48,12 @@ function legacyNotice(content, metadata) {
   };
   const simple = legacyMessages.get(text);
   if (simple) return { code: simple, params: {}, translated: true };
-  const stop = text.match(/^(Remote control is not running\.|Remote control stopped\.)\nChannel deactivate warning: ([\s\S]*)$/);
-  if (stop) return { code: legacyMessages.get(stop[1]), params: { warning: stop[2] }, translated: true };
   const goalError = text.match(/^Goal error: ([\s\S]+)$/);
   if (goalError) return { code: 'goal_error', params: { error: goalError[1] }, translated: true };
   if (metadata.turn_interrupt === true) return { code: 'turn_interjected', params: {} };
   if (metadata.user_aborted === true) return { code: 'turn_interrupted', params: {} };
   if (metadata.compact_notice === true) return { code: compactCode(metadata), params: {} };
   if (/^\[Conversation summary\]\r?\n/.test(text)) return { code: 'context_compacted', params: {} };
-  if (/^Remote control\s*:/.test(text)) return { code: 'remote_control_status', params: {} };
-  if (/^Channel '.+' connected\./.test(text)) return { code: 'remote_control_connected', params: {} };
   if (/^\[Auto-compact(?: failed)?\]/.test(text)) return { code: 'context_compact_failed', params: {} };
   if (/^\[智能压缩\]/.test(text)) return { code: 'context_compacting', params: {} };
   if (/^\[空回复\]/.test(text)) return { code: 'response_empty_retry', params: {} };
@@ -106,22 +101,6 @@ function legacyDetails(text, t) {
     if (code) return t(`systemNotice.details.${code}`, { defaultValue: t(`systemNotice.titles.${code}`) });
     if (trimmed === '[Conversation summary]') return `${t('systemNotice.fields.summary')}:`;
     if (trimmed === '[Auto-compact] provider unavailable for compaction') return t('systemNotice.providerUnavailable');
-    if (trimmed === 'Run /rc in a session to bind it to the default channel.') return t('systemNotice.remoteHint');
-    const fields = { 'Default channel': 'defaultChannel', 'Active channel': 'activeChannel', 'Bound session': 'boundSession', Inbound: 'inbound', 'Token header': 'tokenHeader', Outbound: 'outbound', Stats: 'stats' };
-    const field = line.match(/^\s*([^:]+?)\s*:\s*(.*)$/);
-    if (field && fields[field[1]]) {
-      let value = field[2];
-      if (value === '(not configured)') value = t('systemNotice.remoteUnconfigured');
-      const stats = value.match(/^in (\d+) ok \/ (\d+) rejected \| out (\d+) sent \/ (\d+) failed \/ (\d+) dropped$/);
-      if (stats) value = t('systemNotice.remoteStats', { accepted: stats[1], rejected: stats[2], sent: stats[3], failed: stats[4], dropped: stats[5] });
-      return `${t(`systemNotice.fields.${fields[field[1]]}`)}: ${value}`;
-    }
-    const status = trimmed.match(/^Remote control\s*: (ON|OFF)$/);
-    if (status) return `${t('systemNotice.titles.remote_control_status')}: ${t(status[1] === 'ON' ? 'systemNotice.remoteOn' : 'systemNotice.remoteOff')}`;
-    const connected = trimmed.match(/^Channel '(.+)' connected\.( Existing runtime reused\.)?$/);
-    if (connected) return t('systemNotice.remoteConnected', { channel: connected[1] }) + (connected[2] ? ` ${t('systemNotice.remoteReused')}` : '');
-    const bound = trimmed.match(/^This session is now bound to the channel(?: \(replaced session (.+)\))?\.$/);
-    if (bound) return t(bound[1] ? 'systemNotice.remoteReplaced' : 'systemNotice.remoteBound', { session: bound[1] });
     return line;
   }).join('\n');
 }
@@ -151,7 +130,6 @@ export function presentSystemNotice(message = {}, t = tr) {
     else if (template) details = template;
     else if (typeof params.error === 'string') details = title;
     if (typeof params.error === 'string' && params.error) details += `\n\n${t('systemNotice.fields.error')}:\n${params.error}`;
-    if (typeof params.warning === 'string' && params.warning) details += `\n\n${t('systemNotice.fields.warning')}:\n${params.warning}`;
     if (Array.isArray(params.entries)) {
       details = params.entries.map((entry) => presentSystemNotice(entry, t).text).join('\n\n');
     }

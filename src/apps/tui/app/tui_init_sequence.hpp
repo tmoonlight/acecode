@@ -3,7 +3,7 @@
 #include <array>
 namespace acecode::tui {
 enum class TuiInitStage {
-    Environment, Services, InitialState, Screen, UpdateCheck, AskAndMcp, CopilotAuth, TokenTracking, AgentAssembly, ModelPool, MainSession, AutoTitle, Subagents, ProcessRegistrations, ResumeStartup, Commands, Notifications, ResumePicker, FinalAgentCallbacks, InboundSubmit, Animation, Components
+    Environment, Services, InitialState, Screen, UpdateCheck, AskAndMcp, CopilotAuth, TokenTracking, AgentAssembly, ModelPool, MainSession, AutoTitle, Subagents, ProcessRegistrations, ResumeStartup, Commands, Notifications, ResumePicker, FinalAgentCallbacks, Animation, Components
 };
 class ITuiApplicationLifecycle : public ITuiShutdownActions {
 public:
@@ -13,7 +13,7 @@ public:
 class TuiInitSequence {
 public:
     bool run(ITuiApplicationLifecycle& app);
-    static const std::array<TuiInitStage, 22> & order();
+    static const std::array<TuiInitStage, 21> & order();
 };
 // Used by the real app and fault-injection fixtures: all early returns and
 // exceptions take the same shutdown path while the owners are still alive.

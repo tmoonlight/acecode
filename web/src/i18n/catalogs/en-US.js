@@ -119,12 +119,7 @@ export const enUS = {
       lsp: 'Show LSP server status (connected, broken, or not installed)',
       sandbox: 'Show sandbox status or turn this session’s sandbox on or off',
       memory: 'List, view, or delete memories; consolidate memory summaries; turn memory off or on for this session',
-      remoteControl: 'Activate a configured channel plugin or manage manual remote-control webhooks',
     },
-  },
-  remoteControl: {
-    connectedSession: '/rc remote control connected',
-    connectedSessionAria: '{{title}}, /rc remote control connected',
   },
   feedbackCommand: {
     requiresSession: 'Open a session before using /feedback.',

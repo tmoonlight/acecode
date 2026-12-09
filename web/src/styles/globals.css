@@ -2687,62 +2687,6 @@ body {
     animation: none;
   }
 }
-/*
- * /rc 绑定态：绑定成功时的亮色 surge 只跑一次；持久态由标题前的电脑图标呈现，
- * 不再给整行增加常驻背景。覆盖层不吃鼠标，也不改变文字语义。
- */
-.ace-sidebar-session-row.is-remote-control-bound > :not(.ace-session-remote-control-surge) {
-  position: relative;
-  z-index: 1;
-}
-.ace-session-remote-control-surge {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.ace-session-remote-control-surge::before {
-  content: "";
-  position: absolute;
-  top: -55%;
-  bottom: -55%;
-  left: -44%;
-  width: 46%;
-  background:
-    linear-gradient(90deg,
-      rgba(var(--ace-accent-rgb), 0) 0%,
-      rgba(var(--ace-accent-rgb), 0.62) 34%,
-      rgba(255, 255, 255, 0.96) 52%,
-      rgba(var(--ace-accent-rgb), 0.72) 66%,
-      rgba(var(--ace-accent-rgb), 0) 100%);
-  clip-path: polygon(0 43%, 43% 34%, 32% 48%, 100% 28%, 62% 52%, 74% 47%, 0 69%);
-  filter:
-    drop-shadow(0 0 3px rgba(var(--ace-accent-rgb), 0.92))
-    drop-shadow(0 0 8px rgba(var(--ace-accent-rgb), 0.52));
-  animation: ace-session-remote-control-surge 900ms cubic-bezier(.18, .74, .2, 1) both;
-}
-@keyframes ace-session-remote-control-surge {
-  0% {
-    opacity: 0;
-    transform: translate3d(-35%, 0, 0) skewX(-12deg) scaleX(.68);
-  }
-  12% {
-    opacity: .68;
-  }
-  38% {
-    opacity: 1;
-    transform: translate3d(165%, 0, 0) skewX(-12deg) scaleX(1.05);
-  }
-  72% {
-    opacity: .82;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(390%, 0, 0) skewX(-12deg) scaleX(.78);
-  }
-}
 @keyframes ace-opencode-import-session-flash {
   0% {
     background-color: rgba(var(--ace-accent-rgb), 0.26);
@@ -2759,11 +2703,6 @@ body {
 }
 .ace-sidebar-session-row.is-opencode-import-highlight {
   animation: ace-opencode-import-session-flash 1800ms ease-out 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ace-session-remote-control-surge {
-    display: none;
-  }
 }
 .ace-sidebar-pinned-session-row,
 .ace-sidebar-workspace-session-row {

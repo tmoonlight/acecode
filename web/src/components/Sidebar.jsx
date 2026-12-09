@@ -98,18 +98,11 @@ import {
 import {
   allowSidebarSessionListRevealExpansion,
   allowSidebarWorkspaceAutoExpand,
-  applyRemoteControlSessionSelection,
-  clearRemoteControlSessionBindings,
-  completeRemoteControlSurgeRequest,
   expandedSessionListsAfterWorkspaceCollapseAll,
   expandedSessionListsAfterWorkspaceDisclosure,
-  nextRemoteControlSurgeRequest,
-  remoteControlSurgeTargetKey,
   sessionListNeedsRevealExpansion,
   sessionMatchesRevealTarget,
   SIDEBAR_SESSION_COLLAPSE_LIMIT,
-  shouldRunRemoteControlForcedSurge,
-  shouldStartRemoteControlSurge,
   sidebarSessionMarker,
   sidebarRevealTarget,
   sidebarRevealTargetKey,
@@ -187,7 +180,6 @@ const SESSION_DRAG_START_PX = 5;
 const SESSION_DRAG_EDGE_SCROLL_PX = 34;
 const SESSION_DRAG_EDGE_SCROLL_STEP = 16;
 const NO_WORKSPACE_SESSION_LIST_KEY = NO_WORKSPACE_PIN_SCOPE;
-const REMOTE_CONTROL_SURGE_FALLBACK_MS = 950;
 const SessionHoverLifecycleContext = createContext({
   activeOwner: '',
   dispatch: () => {},
@@ -289,7 +281,6 @@ function sidebarSessionTarget(workspace = {}, session = {}, resumeResult = {}) {
     model_name: session.model_name,
     model_preset: session.model_preset,
     context_window: session.context_window,
-    remote_control_bound: Boolean(session.remote_control_bound ?? session.remoteControlBound),
     deleted: session.deleted || session.model_deleted || session.modelDeleted || false,
     message_count: session.message_count,
     created_at: session.created_at,
@@ -895,8 +886,6 @@ function SessionRow({
   dragging = false,
   dropPlacement = '',
   importHighlighted = false,
-  remoteControlSurgeRequest = null,
-  onRemoteControlSurgeCompleted,
   treeExpanded = false,
   onToggleTree,
 }) {
@@ -930,10 +919,8 @@ function SessionRow({
     if (click.toggle && onToggleTree?.(s) === false) return;
     if (click.open) onSelect?.(click.open);
   };
-  const remoteControlBound = Boolean(s.remote_control_bound ?? s.remoteControlBound);
-  // 被 QQ / Telegram 会话绑定的会话显示同一个电脑图标;/rc 的专属行为(换绑动画等)仍只看
-  // remoteControlBound(openspec add-desktop-im-channels design D12)。
-  const channelPlatform = remoteControlBound ? '' : channelBoundPlatform(s);
+  // 被 IM 会话绑定的会话显示电脑图标(openspec add-desktop-im-channels design D12)。
+  const channelPlatform = channelBoundPlatform(s);
   const channelLabel = channelBoundLabel(channelPlatform, (s.channel_bound ?? s.channelBound)?.label);
   const hoverDetails = sessionHoverDetails(s);
   const hasHoverDetails = Boolean(hoverDetails);
@@ -945,35 +932,9 @@ function SessionRow({
   const showSessionTime = useContext(SidebarSessionTimeContext);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
-  const [remoteControlSurging, setRemoteControlSurging] = useState(false);
-  const previousRemoteControlBoundRef = useRef(remoteControlBound);
-  const remoteControlSurgeTimerRef = useRef(null);
-  const activeRemoteControlSurgeSequenceRef = useRef(0);
   const committingRef = useRef(false);
   const hoverCardVisible = hasHoverDetails
     && sessionHoverLifecycle.activeOwner === hoverCardId;
-  const remoteControlSurgeSequence = remoteControlSurgeRequest?.targetKey === remoteControlSurgeTargetKey(s)
-    ? Number(remoteControlSurgeRequest.sequence) || 0
-    : 0;
-  const latestRemoteControlBoundRef = useRef(remoteControlBound);
-  const latestRemoteControlSurgeSequenceRef = useRef(remoteControlSurgeSequence);
-  latestRemoteControlBoundRef.current = remoteControlBound;
-  latestRemoteControlSurgeSequenceRef.current = remoteControlSurgeSequence;
-
-  const finishRemoteControlSurge = useCallback((requestedSequence = 0) => {
-    const sequence = Number(requestedSequence) || 0;
-    if (sequence && activeRemoteControlSurgeSequenceRef.current !== sequence) {
-      onRemoteControlSurgeCompleted?.(sequence);
-      return;
-    }
-    if (remoteControlSurgeTimerRef.current) {
-      window.clearTimeout(remoteControlSurgeTimerRef.current);
-      remoteControlSurgeTimerRef.current = null;
-    }
-    activeRemoteControlSurgeSequenceRef.current = 0;
-    setRemoteControlSurging(false);
-    if (sequence) onRemoteControlSurgeCompleted?.(sequence);
-  }, [onRemoteControlSurgeCompleted]);
 
   useEffect(() => {
     if (!editing) setDraft(title);
@@ -996,71 +957,6 @@ function SessionRow({
       owner: hoverCardId,
     });
   }, [hasHoverDetails, hoverCardId, sessionHoverLifecycle.dispatch]);
-
-  useEffect(() => {
-    const wasBound = previousRemoteControlBoundRef.current;
-    previousRemoteControlBoundRef.current = remoteControlBound;
-    if (shouldStartRemoteControlSurge(wasBound, remoteControlBound)) {
-      setRemoteControlSurging(true);
-    } else if (!remoteControlBound) {
-      setRemoteControlSurging(false);
-    }
-  }, [remoteControlBound]);
-
-  // A cross-workspace selection can mount this row already bound.  The normal
-  // false-to-true transition intentionally skips that case, so consume the
-  // one-shot request and replay the existing surge explicitly.
-  useEffect(() => {
-    if (!remoteControlSurgeSequence) return undefined;
-    if (!remoteControlBound) {
-      if (remoteControlSurgeTimerRef.current) {
-        window.clearTimeout(remoteControlSurgeTimerRef.current);
-        remoteControlSurgeTimerRef.current = null;
-      }
-      if (activeRemoteControlSurgeSequenceRef.current === remoteControlSurgeSequence) {
-        activeRemoteControlSurgeSequenceRef.current = 0;
-      }
-      setRemoteControlSurging(false);
-      onRemoteControlSurgeCompleted?.(remoteControlSurgeSequence);
-      return undefined;
-    }
-    let cancelled = false;
-    const scheduledSequence = remoteControlSurgeSequence;
-    const frame = window.requestAnimationFrame(() => {
-      if (cancelled || !shouldRunRemoteControlForcedSurge(
-        latestRemoteControlBoundRef.current,
-        scheduledSequence,
-        latestRemoteControlSurgeSequenceRef.current,
-      )) return;
-      activeRemoteControlSurgeSequenceRef.current = scheduledSequence;
-      setRemoteControlSurging(true);
-      remoteControlSurgeTimerRef.current = window.setTimeout(
-        () => finishRemoteControlSurge(scheduledSequence),
-        REMOTE_CONTROL_SURGE_FALLBACK_MS,
-      );
-    });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(frame);
-      if (remoteControlSurgeTimerRef.current) {
-        window.clearTimeout(remoteControlSurgeTimerRef.current);
-        remoteControlSurgeTimerRef.current = null;
-      }
-      // Completion stays in the unbound branch so a cross-workspace remount
-      // can consume the same one-shot request instead of losing its surge.
-    };
-  }, [
-    finishRemoteControlSurge,
-    onRemoteControlSurgeCompleted,
-    remoteControlBound,
-    remoteControlSurgeSequence,
-  ]);
-
-  useEffect(() => () => {
-    if (remoteControlSurgeTimerRef.current) {
-      window.clearTimeout(remoteControlSurgeTimerRef.current);
-    }
-  }, []);
 
   const commitRename = async () => {
     if (committingRef.current) return;
@@ -1121,7 +1017,6 @@ function SessionRow({
       data-desktop-session-unread={attention === 'unread' ? 'true' : 'false'}
       data-desktop-session-title={title || undefined}
       data-desktop-session-archive={!isGroup ? 'true' : undefined}
-      data-remote-control-bound={remoteControlBound ? 'true' : undefined}
       data-channel-bound={channelPlatform || undefined}
       data-sidebar-pinned-key={pinned ? rowKey || undefined : undefined}
       data-sidebar-pinned-id={pinned ? s.id || undefined : undefined}
@@ -1148,7 +1043,6 @@ function SessionRow({
         selected && 'is-multi-selected',
         hasTreeChildren && 'has-tree-children',
         !pinned && importHighlighted && 'is-opencode-import-highlight',
-        remoteControlBound && 'is-remote-control-bound',
         active
           ? 'bg-accent-soft/50 text-accent'
           : 'text-fg hover:bg-surface-hi',
@@ -1210,13 +1104,6 @@ function SessionRow({
         selectRow(event);
       }}
     >
-      {remoteControlSurging && (
-        <span
-          aria-hidden="true"
-          className="ace-session-remote-control-surge"
-          onAnimationEnd={() => finishRemoteControlSurge(activeRemoteControlSurgeSequenceRef.current)}
-        />
-      )}
       {!pinned && s.sidebar_parent_key && <span className="ace-sidebar-session-tree-connector" aria-hidden="true" />}
       <span className="ace-sidebar-session-tree-indicator relative flex w-6 h-7 items-center justify-center shrink-0">
         {showTreeArrow
@@ -1251,19 +1138,9 @@ function SessionRow({
           aria-pressed={isGroup ? undefined : selected}
           aria-expanded={hasTreeChildren ? treeExpanded : undefined}
           aria-describedby={hoverCardVisible ? hoverCardId : undefined}
-          aria-label={remoteControlBound
-            ? tr('remoteControl.connectedSessionAria', { title })
-            : channelPlatform ? `${title},${channelLabel}` : title}
+          aria-label={channelPlatform ? `${title},${channelLabel}` : title}
           className="ace-sidebar-session-title-button ace-sidebar-tree-content flex min-w-0 w-full items-center gap-1.5 px-0 py-[4.5px] bg-transparent text-left cursor-pointer"
         >
-          {remoteControlBound && (
-            <VsIcon
-              name="computer"
-              size={18}
-              className="text-accent"
-              data-remote-control-session-icon="true"
-            />
-          )}
           {channelPlatform && (
             <span className="inline-flex shrink-0" title={channelLabel}
               data-channel-session-icon={channelPlatform}>
@@ -1584,8 +1461,6 @@ function WorkspaceGroup({
   sessionsLoading = false,
   opencodeImportCount = 0,
   opencodeImportedHighlightKeys = new Set(),
-  remoteControlSurgeRequest = null,
-  onRemoteControlSurgeCompleted,
   expandedSessionGroups,
   onToggleSessionGroup,
   attention = { inProgress: false, unread: false },
@@ -1805,8 +1680,6 @@ function WorkspaceGroup({
                     onArchive={onArchive}
                     onRename={onRenameSession}
                     importHighlighted={opencodeImportedHighlightKeys.has(opencodeImportedSessionHighlightKey(ws.hash, s.id))}
-                    remoteControlSurgeRequest={remoteControlSurgeRequest}
-                    onRemoteControlSurgeCompleted={onRemoteControlSurgeCompleted}
                   />
                 );
               }}</SessionTreeRows>
@@ -1843,8 +1716,6 @@ function NoWorkspaceSessionGroup({
   onRenameSession,
   pendingPermissionSessionIds,
   pendingQuestionSessionIds,
-  remoteControlSurgeRequest = null,
-  onRemoteControlSurgeCompleted,
   expandedSessionGroups,
   onToggleSessionGroup,
   onWorkspacePointerDown,
@@ -1879,8 +1750,6 @@ function NoWorkspaceSessionGroup({
               onTogglePin={onTogglePin}
               onArchive={onArchive}
               onRename={onRenameSession}
-              remoteControlSurgeRequest={remoteControlSurgeRequest}
-              onRemoteControlSurgeCompleted={onRemoteControlSurgeCompleted}
             />
           )}</SessionTreeRows>
           {projectedSessions.collapsible && (
@@ -1906,7 +1775,6 @@ export function Sidebar({
   activeRef,
   onSelect,
   onBeforeNavigate,
-  onActiveRemoteControlBoundChange,
   onSessionLoadStateChange,
   sessionLoadResetSequence = 0,
   collapsed,
@@ -2064,8 +1932,6 @@ export function Sidebar({
   // 已加载的工作区列表共享给摘要面板(自定义图标、附加文件夹),它不另请求 /api/workspaces。
   useEffect(() => { publishWorkspaceDirectory(workspaces); }, [workspaces]);
   const handledSessionLoadResetSequenceRef = useRef(sessionLoadResetSequence);
-  const remoteControlSurgeSequenceRef = useRef(0);
-  const [remoteControlSurgeRequest, setRemoteControlSurgeRequest] = useState(null);
   const [sessionSelectionIntent, setSessionSelectionIntent] = useState(null);
   const sessionSelectionIntentRef = useRef(null);
   const sessionSelectionSequenceRef = useRef(0);
@@ -3251,7 +3117,6 @@ export function Sidebar({
   useEffect(() => {
     const handler = (event) => {
       const detail = normalizeSessionListChangedDetail(event.detail || {});
-      const remoteControlSelection = detail.reason === 'remote-control-session-selected';
       const noWorkspace = !!(
         detail.noWorkspace || detail.session?.noWorkspace || detail.session?.no_workspace
       );
@@ -3260,16 +3125,6 @@ export function Sidebar({
         updateExpanded((prev) => new Set(prev).add(workspaceHash));
         connection.subscribeWorkspaceStatus(workspaceHash);
       }
-      if (detail.reason === 'remote-control-bound' && detail.sessionId) {
-        setSessions((prev) => applyRemoteControlSessionSelection(prev, {
-          ...(detail.session || {}),
-          id: detail.sessionId,
-          workspace_hash: workspaceHash,
-          no_workspace: noWorkspace,
-        }));
-      } else if (detail.reason === 'remote-control-unbound') {
-        setSessions((prev) => clearRemoteControlSessionBindings(prev));
-      }
       if (detail.session) {
         const session = noWorkspace
           ? normalizeNoWorkspaceSession(detail.session)
@@ -3277,33 +3132,14 @@ export function Sidebar({
               ...detail.session,
               workspace_hash: detail.session.workspace_hash || detail.session.workspaceHash || workspaceHash,
             };
-        if (remoteControlSelection) {
-          const targetKey = remoteControlSurgeTargetKey(session);
-          setSessions((prev) => applyRemoteControlSessionSelection(prev, session));
-          if (targetKey) {
-            setRemoteControlSurgeRequest((current) => {
-              if (current?.targetKey === targetKey) return current;
-              remoteControlSurgeSequenceRef.current += 1;
-              return nextRemoteControlSurgeRequest(
-                current,
-                targetKey,
-                remoteControlSurgeSequenceRef.current,
-              );
-            });
-          }
-        } else if (detail.reason !== 'remote-control-bound') {
-          setSessions((prev) => upsertSidebarSession(prev, session, {
-            promoteToTop: detail.reason === 'session-created',
-          }));
-        }
+        setSessions((prev) => upsertSidebarSession(prev, session, {
+          promoteToTop: detail.reason === 'session-created',
+        }));
         setStatusBySession((prev) => applyStatusUpdate(prev, {
           ...session,
           session_id: session.id || detail.sessionId,
           state: session.attention_state || session.read_state || 'read',
         }));
-      }
-      if (detail.reason === 'remote-control-unbound') {
-        setRemoteControlSurgeRequest(null);
       }
       refresh(workspaceHash).catch(() => {});
     };
@@ -3311,30 +3147,10 @@ export function Sidebar({
     return () => window.removeEventListener(SESSION_LIST_CHANGED_EVENT, handler);
   }, [activeWorkspaceHash, refresh, updateExpanded]);
 
-  const completeRemoteControlSurge = useCallback((sequence) => {
-    setRemoteControlSurgeRequest((current) => (
-      completeRemoteControlSurgeRequest(current, sequence)
-    ));
-  }, []);
-
   const renderedSessions = useMemo(
     () => withNewSessionDisplayTitles(mergeSidebarSessionStatuses(sessions, statusBySession)),
     [sessions, statusBySession],
   );
-  useEffect(() => {
-    if (!revealTarget.sessionId || !onActiveRemoteControlBoundChange) return;
-    const activeSession = renderedSessions.find((session) => (
-      sessionMatchesRevealTarget(session, revealTarget)
-    ));
-    if (!activeSession) return;
-    onActiveRemoteControlBoundChange({
-      sessionId: activeSession.id || activeSession.session_id || activeSession.sessionId || '',
-      workspaceHash: activeSession.workspace_hash || activeSession.workspaceHash || '',
-      remoteControlBound: Boolean(
-        activeSession.remote_control_bound ?? activeSession.remoteControlBound
-      ),
-    });
-  }, [onActiveRemoteControlBoundChange, renderedSessions, revealTarget]);
   const noWorkspaceSessions = useMemo(
     () => renderedSessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession),
     [renderedSessions],
@@ -4406,8 +4222,6 @@ export function Sidebar({
                       onTogglePin={togglePinnedSession}
                       onArchive={archiveSession}
                       onRename={renameSession}
-                      remoteControlSurgeRequest={remoteControlSurgeRequest}
-                      onRemoteControlSurgeCompleted={completeRemoteControlSurge}
                     />
                   );
                 })}
@@ -4437,8 +4251,6 @@ export function Sidebar({
                 onRenameSession={renameSession}
                 pendingPermissionSessionIds={pendingPermissionSessionIds}
                 pendingQuestionSessionIds={pendingQuestionSessionIds}
-                remoteControlSurgeRequest={remoteControlSurgeRequest}
-                onRemoteControlSurgeCompleted={completeRemoteControlSurge}
               />
             )}
             <SidebarSectionHeader
@@ -4528,8 +4340,6 @@ export function Sidebar({
                       sessionsLoading={sessionLoadingWorkspaces.has(ws.hash) || !sessionLoadedWorkspaces.has(ws.hash)}
                       opencodeImportCount={opencodeImportPreviews.get(ws.hash)?.count || 0}
                       opencodeImportedHighlightKeys={opencodeImportedHighlightKeys}
-                      remoteControlSurgeRequest={remoteControlSurgeRequest}
-                      onRemoteControlSurgeCompleted={completeRemoteControlSurge}
                     />
                   );
                 })}

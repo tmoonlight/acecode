@@ -119,12 +119,7 @@ export const zhCN = {
       lsp: '显示 LSP 服务器状态（已连接、异常或未安装）',
       sandbox: '显示沙盒状态，或切换本会话的沙盒开关',
       memory: '列出、查看、删除记忆;整理记忆摘要;本会话关闭/开启记忆',
-      remoteControl: '启用已配置的频道插件，或管理手动远程控制 Webhook',
     },
-  },
-  remoteControl: {
-    connectedSession: '/rc 远程控制已连接',
-    connectedSessionAria: '{{title}}，/rc 远程控制已连接',
   },
   feedbackCommand: {
     requiresSession: '请先进入一个会话，再使用 /feedback',

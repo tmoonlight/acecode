@@ -341,12 +341,12 @@ run('qrSvgModel 生成带静区的二维码路径', () => {
   assert.equal(qrSvgModel(''), null);
 });
 
-// 场景:会话列表行带 channel_bound,或只有 /rc 绑定,或平台名未知。
-// 期望:只认 QQ / Telegram;悬停提示写明平台;/rc 绑定不影响这个判定。
+// 场景:会话列表行带 channel_bound,或没有绑定,或平台名未知。
+// 期望:只认 QQ / Telegram;悬停提示写明平台。
 run('channelBoundPlatform 只认消息通道平台', () => {
   assert.equal(channelBoundPlatform({ channel_bound: { platform: 'qq' } }), 'qq');
   assert.equal(channelBoundPlatform({ channelBound: { platform: 'telegram' } }), 'telegram');
-  assert.equal(channelBoundPlatform({ remote_control_bound: true }), '');
+  assert.equal(channelBoundPlatform({}), '');
   assert.equal(channelBoundPlatform({ channel_bound: { platform: 'whatsapp' } }), '');
   assert.equal(channelBoundLabel('qq'), '已绑定到 QQ');
   assert.equal(channelBoundLabel(''), '');
@@ -380,13 +380,12 @@ run('channelErrorText 选择展示文案', () => {
 });
 
 // 场景:侧栏渲染被消息通道绑定的会话。
-// 期望:与 /rc 共用电脑图标并带平台提示;/rc 的换绑动画类名仍只由 remoteControlBound 决定。
+// 期望:无条件按 channelBoundPlatform 显示电脑图标并带平台提示。
 run('Sidebar 用 channelBoundPlatform 显示通道绑定图标', () => {
   const sidebar = readFileSync(new URL('../components/Sidebar.jsx', import.meta.url), 'utf8');
   assert.match(sidebar, /channelBoundPlatform\(s\)/);
   assert.match(sidebar, /data-channel-session-icon=\{channelPlatform\}/);
-  assert.match(sidebar, /remoteControlBound && 'is-remote-control-bound'/);
-  assert.doesNotMatch(sidebar, /channelPlatform && 'is-remote-control-bound'/);
+  assert.match(sidebar, /const channelPlatform = channelBoundPlatform\(s\);/);
 });
 
 // 外部平台插件(openspec add-channel-platform-plugins)的快照样例:本人账号、声明了群聊代答。

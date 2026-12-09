@@ -93,7 +93,7 @@ test('side panel shares Git lookup without losing its session API context', () =
 test('hover card styling escapes sidebar clipping without intercepting controls', () => {
   const styles = source('styles/globals.css');
   const start = styles.indexOf('.ace-session-hover-card {');
-  const end = styles.indexOf('/*\n * /rc 绑定态', start);
+  const end = styles.indexOf('@keyframes ace-opencode-import-session-flash', start);
   assert.ok(start >= 0 && end > start);
   const cardStyles = styles.slice(start, end);
 

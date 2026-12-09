@@ -8,10 +8,6 @@ stdin/stdout. Logging in, the IM connection, message storage and echo
 suppression all stay inside the plugin; ACECode only sees the generic protocol
 below.
 
-This is different from the `/rc` channel plugin protocol
-([channel-plugin-protocol.md](channel-plugin-protocol.md)), which only binds and
-unbinds one session through webhooks. `/rc` is unchanged.
-
 ## Manifest
 
 The daemon scans `<data_dir>/connectors/*/channel-platform.json` once at

@@ -37,30 +37,10 @@ run('structured goal titles and complete details use the current locale without 
   assert.ok(ordered.text.includes(new Date(wireGoal.created_at_ms).toISOString()));
 });
 
-run('historical goal and remote control messages receive meaningful localized titles', () => {
+run('historical goal messages receive meaningful localized titles', () => {
   assert.equal(presentSystemNotice({ content: '[Goal] Started: 打开windows' }, zh).title, '目标开始');
   assert.equal(presentSystemNotice({ content: summary() }, zh).title, '目标概览');
   assert.match(presentSystemNotice({ content: summary() }, zh).text, /已用 tokens: 0/);
-  for (const metadata of [undefined, notice('remote_control_not_running').metadata]) {
-    const result = presentSystemNotice({ content: 'Remote control is not running.', metadata }, zh);
-    assert.equal(result.title, '远程控制未运行');
-    assert.equal(result.text, '远程控制未运行。');
-  }
-  const rawWarning = 'timeout\n'.repeat(300);
-  const stopped = presentSystemNotice(notice('remote_control_stopped', { warning: rawWarning }), zh);
-  assert.equal(stopped.title, '远程控制已停止');
-  assert.ok(stopped.text.endsWith(rawWarning));
-});
-
-run('remote control status fields and connection text are localized with values preserved', () => {
-  const content = "Channel 'demo' connected. Existing runtime reused.\nThis session is now bound to the channel (replaced session old).\nRemote control : ON\nDefault channel: demo\nActive channel : demo\nBound session  : next\nInbound        : POST http://127.0.0.1:9000/rc/send\nOutbound       : (not configured)\nStats          : in 1 ok / 2 rejected | out 3 sent / 4 failed / 5 dropped";
-  const result = presentSystemNotice(notice('remote_control_connected', {}, content), zh);
-  assert.match(result.text, /通道“demo”已连接/);
-  assert.match(result.text, /替换会话 old/);
-  assert.match(result.text, /默认通道: demo/);
-  assert.match(result.text, /出站地址: 未配置/);
-  assert.match(result.text, /1 成功 \/ 2 拒绝/);
-  assert.ok(result.text.includes('http://127.0.0.1:9000/rc/send'));
 });
 
 run('same-operation historical goal duplicates merge and unrelated notices remain independent', () => {
@@ -75,11 +55,11 @@ run('same-operation historical goal duplicates merge and unrelated notices remai
   assert.equal(mergeLegacyGoalNotices([pair[0], msg(3, '[Goal] Started: different')]).length, 2);
   assert.equal(mergeLegacyGoalNotices([pair[0], msg(3, 'other notice'), pair[1]]).length, 3);
   for (const messageAutoCollapse of [false, true]) {
-    const inputs = [...pair, msg(3, 'Remote control is not running.'), { kind: 'msg', id: 4, role: 'assistant', content: 'done' }];
+    const inputs = [...pair, msg(3, 'Goal cleared.'), { kind: 'msg', id: 4, role: 'assistant', content: 'done' }];
     const projected = projectCollapsedTranscriptItems(inputs, { messageAutoCollapse });
     const systems = projected.filter((item) => item.role === 'system');
     assert.equal(systems.length, 2);
-    assert.deepEqual(systems.map((item) => presentSystemNotice(item, zh).title), ['目标开始', '远程控制未运行']);
+    assert.deepEqual(systems.map((item) => presentSystemNotice(item, zh).title), ['目标开始', '目标已清除']);
   }
 });
 
@@ -91,14 +71,14 @@ run('compaction groups only its operation and retains full summary and diagnosti
   const rawError = 'raw diagnostic\n'.repeat(300);
   const entries = [
     compact(1, 'op1', 'progress', 'context_compacting', {}),
-    msg(2, 'Remote control is not running.'),
+    msg(2, 'Goal cleared.'),
     compact(3, 'op1', 'summary', 'context_compacted', { summary: summaryText }, true),
     compact(4, 'op2', 'error', 'context_compact_failed', { error: rawError }),
   ];
   for (const messageAutoCollapse of [false, true]) {
     const result = projectCollapsedTranscriptItems(entries, { messageAutoCollapse });
     assert.equal(result.length, 3);
-    assert.deepEqual(result.map((entry) => presentSystemNotice(entry, zh).title), ['上下文已压缩', '远程控制未运行', '上下文压缩失败']);
+    assert.deepEqual(result.map((entry) => presentSystemNotice(entry, zh).title), ['上下文已压缩', '目标已清除', '上下文压缩失败']);
     assert.ok(presentSystemNotice(result[0], zh).text.includes(summaryText));
     assert.ok(presentSystemNotice(result[2], zh).text.endsWith(rawError));
   }

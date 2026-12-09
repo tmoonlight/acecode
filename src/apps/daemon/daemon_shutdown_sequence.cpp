@@ -1,10 +1,10 @@
 #include "daemon_shutdown_sequence.hpp"
 #include <cstdio>
 namespace acecode::daemon {
-const std::array<DaemonShutdownStep, 15>& DaemonShutdownSequence::order() {
-    static const std::array<DaemonShutdownStep, 15> steps{{
+const std::array<DaemonShutdownStep, 14>& DaemonShutdownSequence::order() {
+    static const std::array<DaemonShutdownStep, 14> steps{{
         DaemonShutdownStep::Channels, DaemonShutdownStep::ImChannels, DaemonShutdownStep::RemoteWeb,
-        DaemonShutdownStep::RemoteControl, DaemonShutdownStep::ConnectorWorkers,
+        DaemonShutdownStep::ConnectorWorkers,
         DaemonShutdownStep::Watchers, DaemonShutdownStep::LoopScheduler,
         DaemonShutdownStep::TaskSuggestions, DaemonShutdownStep::Sessions,
         DaemonShutdownStep::SpawnListener, DaemonShutdownStep::Mcp,

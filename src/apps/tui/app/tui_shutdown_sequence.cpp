@@ -4,15 +4,14 @@ namespace acecode::tui {
 void ITuiShutdownActions::shutdown_error(TuiShutdownStep step) noexcept {
     std::fprintf(stderr, "[tui] shutdown step %d failed\n", static_cast<int>(step));
 }
-const std::array<TuiShutdownStep, 23> & TuiShutdownSequence::order() {
-    static const std::array<TuiShutdownStep, 23> steps{{
+const std::array<TuiShutdownStep, 22> & TuiShutdownSequence::order() {
+    static const std::array<TuiShutdownStep, 22> steps{{
         TuiShutdownStep::ModelPool,
         TuiShutdownStep::AutoTitle,
         TuiShutdownStep::Notifications,
         TuiShutdownStep::ActiveScreen,
         TuiShutdownStep::ConsoleHandler,
         TuiShutdownStep::StopAnimation,
-        TuiShutdownStep::InboundSubmit,
         TuiShutdownStep::AbortAndWake,
         TuiShutdownStep::AgentWorker,
         TuiShutdownStep::Subagents,

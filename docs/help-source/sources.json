@@ -367,15 +367,13 @@
     ]
   },
   {
-    "article": "消息渠道与远程控制",
+    "article": "消息渠道",
     "file": "channels.html",
     "sources": [
-      "src/base/config/config.hpp",
-      "src/apps/tui/commands/remote_control_command.cpp",
-      "src/host/remote_control/session_channel_binder.cpp",
-      "docs/channel-plugin-protocol.md",
       "docs/channels.md",
+      "docs/channel-platform-plugin.md",
       "src/host/channels/core/host.cpp",
+      "src/host/channels/core/plugin_platforms.cpp",
       "web/src/components/ChannelsSettings.jsx"
     ]
   },
@@ -534,8 +532,8 @@
       "src/apps/tui/commands/command_registry.hpp",
       "src/apps/web/handlers/builtin_command_handler.cpp",
       "web/src/lib/builtinCommandRouting.js",
-      "src/host/remote_control/channel_plugin.cpp",
-      "docs/channel-plugin-protocol.md"
+      "src/host/channels/core/plugin_platforms.cpp",
+      "docs/channel-platform-plugin.md"
     ]
   },
   {

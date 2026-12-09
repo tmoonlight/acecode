@@ -176,11 +176,9 @@ Session list endpoints return arrays of objects shaped like:
 ```
 
 Some fields are omitted when empty, especially `worktree`, `todos`, and token
-usage. `remote_control_bound` is `true` only for the session bound by `/rc`.
-A session bound by an IM channel conversation (QQ / Telegram, section 19) also
-carries `"channel_bound": {"platform": "qq"}`; unbound sessions omit the field.
-The sidebar shows the same computer icon for either, but `/rc`-specific
-behavior keys only on `remote_control_bound`. For a managed-worktree session, top-level `cwd` intentionally remains
+usage. A session bound by an IM channel conversation (QQ / Telegram, section 19)
+carries `"channel_bound": {"platform": "qq"}`; unbound sessions omit the field,
+and the sidebar shows a computer icon for bound ones. For a managed-worktree session, top-level `cwd` intentionally remains
 the workspace/session-storage root. `worktree.path` is the active absolute
 working root used by file, Git, LSP, and path-reference surfaces.
 
@@ -2078,7 +2076,7 @@ still unread when the turn ends (stop or error) goes back to the client queue.
 
 Resolves a pending `question_request` with a free-form user message instead of
 an answer. This is what Desktop/Web sends when the user types into the composer
-while an AskUserQuestion picker is open, and what the remote-control channel
+while an AskUserQuestion picker is open, and what an IM channel conversation
 sends for plain (non-`/aq`) text while a question is pending. The body is the
 `/turn/steer` shape plus the required `request_id` of the pending question;
 `expected_turn_id` is optional and validated when present:
@@ -2446,8 +2444,8 @@ Runs daemon-owned builtin slash commands. Body:
 
 `command` can also be slash text like `"/compact"`. Supported commands are
 the daemon builtin commands accepted by `parse_builtin_command_request`:
-`init`, `compact`, `goal`, `plan`, `lsp`, `sandbox`, `memory`, `rc` and
-`remote-control`. Skill slash commands must use
+`init`, `compact`, `goal`, `plan`, `lsp`, `sandbox`, `memory` and `swarm`.
+Skill slash commands must use
 `POST /api/sessions/:id/messages`.
 
 `memory` runs the same text implementation as the TUI `/memory`
@@ -3304,8 +3302,7 @@ empty `commands` array plus enabled global skills only:
     {"name":"init","description":"Analyze this codebase and generate (or improve) AGENTS.md"},
     {"name":"compact","description":"Compress conversation history"},
     {"name":"goal","description":"Create, view, pause, resume, edit, or clear the thread goal"},
-    {"name":"plan","description":"Enter plan mode or start planning a described task"},
-    {"name":"remote-control","description":"...","aliases":["rc"]}
+    {"name":"plan","description":"Enter plan mode or start planning a described task"}
   ],
   "skills": [
     {"name":"my-skill","description":"..."}
@@ -3315,9 +3312,8 @@ empty `commands` array plus enabled global skills only:
 
 A builtin's aliases are listed in its optional `aliases` array instead of as
 separate entries; the slash picker shows one row per command and appends the
-alias in parentheses only when the typed query matches that alias (for example
-`remote-control (rc)`). `POST /api/sessions/:id/commands` still accepts both
-the name and its aliases.
+alias in parentheses only when the typed query matches that alias.
+`POST /api/sessions/:id/commands` accepts both the name and its aliases.
 
 For backward compatibility, omitting the `workspace` query entirely returns
 the builtin-only response and omits both `commands` and `skills`.

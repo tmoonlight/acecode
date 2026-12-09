@@ -578,7 +578,7 @@ TEST(BuiltinCommands, ArchiveCommandsAreRegisteredAndListedInHelp) {
     EXPECT_EQ(help.find("Alias for"), std::string::npos);
 }
 
-// 场景:所有内建别名(new / archieve / side / checkpoint / rc)。
+// 场景:所有内建别名(new / archieve / side / checkpoint)。
 // 期望:都不是 commands() 里的独立条目,各自解析回原名;/help 把它们写在原名
 // 后的括号里。回归:旧实现每个别名单独注册一条,下拉里出现两条描述几乎相同的命令。
 TEST(BuiltinCommands, BuiltinAliasesFoldIntoTheirCanonicalCommand) {
@@ -588,7 +588,6 @@ TEST(BuiltinCommands, BuiltinAliasesFoldIntoTheirCanonicalCommand) {
         {"archieve", "archive"},
         {"side", "btw"},
         {"checkpoint", "rewind"},
-        {"rc", "remote-control"},
     };
     for (const auto& [alias, canonical] : aliases) {
         EXPECT_EQ(h.registry_.commands().count(alias), 0u) << alias;
@@ -600,7 +599,6 @@ TEST(BuiltinCommands, BuiltinAliasesFoldIntoTheirCanonicalCommand) {
     EXPECT_NE(help.find("/clear (new)"), std::string::npos) << help;
     EXPECT_NE(help.find("/btw (side)"), std::string::npos) << help;
     EXPECT_NE(help.find("/rewind (checkpoint)"), std::string::npos) << help;
-    EXPECT_NE(help.find("/remote-control (rc)"), std::string::npos) << help;
 }
 
 // 场景:用户敲别名 /tst(原名 /alias-target),带参数。

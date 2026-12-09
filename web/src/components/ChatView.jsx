@@ -264,7 +264,6 @@ import { consoleCwdForContext, ptyCreateOptions } from '../lib/consoleDock.js';
 import { disposePreviewTerminal } from '../lib/previewTerminalRegistry.js';
 import {
   inputRouteForPayload,
-  remoteControlSessionRefreshForCommand,
   sessionCreateOptionsForText,
 } from '../lib/builtinCommandRouting.js';
 import { buildCurrentSessionDesktopFeedbackPayload } from '../lib/desktopFeedback.js';
@@ -703,7 +702,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const panelWindowBrowser = !!panelWindowRole && panelWindow?.browser === true;
   const workbenchOwner = sessionWorkbench.ownerFor(ref);
   const sessionRuntimeUnavailable = ref?.resumePending === true || ref?.resumeFailed === true;
-  const remoteControlBound = Boolean(ref?.remote_control_bound ?? ref?.remoteControlBound);
   const stagedExpertDraft = expertDispatchDraftFromRef(ref);
   const readOnlyExternalSession = !!(
     ref?.readOnly || ref?.read_only
@@ -3733,21 +3731,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
 
   const executeBuiltinCommand = useCallback((targetSid, command) => (
-    api.executeCommand(targetSid, command).then((result) => {
-      const refreshDetail = remoteControlSessionRefreshForCommand(command, targetSid);
-      if (refreshDetail) {
-        const noWorkspace = sid
-          ? Boolean(ref?.noWorkspace || ref?.no_workspace)
-          : Boolean(selectedHomeWorkspace?.noWorkspace);
-        notifySessionListChanged({
-          ...refreshDetail,
-          workspaceHash: noWorkspace ? '' : commandWorkspaceHash,
-          noWorkspace,
-        });
-      }
-      return result;
-    })
-  ), [api, commandWorkspaceHash, ref?.noWorkspace, ref?.no_workspace, selectedHomeWorkspace?.noWorkspace, sid]);
+    api.executeCommand(targetSid, command)
+  ), [api]);
 
   const retryUserMessageId = trailingUserMessageRetryId({
     sessionId: sid, items, loadState: transcriptLoadState, busy,
@@ -7228,7 +7213,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
   const sessionTitleBar = (
     <SessionTitleBar titleTarget={titleTarget} actionsTarget={actionsTarget}
-      title={title} workspaceLabel={workspaceLabel} remoteControlBound={remoteControlBound}
+      title={title} workspaceLabel={workspaceLabel}
       sessionRef={ref} titleReady={transcriptLoadState === 'loaded'}
       // 共享会话页:顶栏显示对方会话的标题,原本放工作区名的位置放分享者。
       auxiliaryTitle={titleActionStates.session ? null : auxiliaryTitle}

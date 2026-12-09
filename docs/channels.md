@@ -178,14 +178,14 @@ spellings behave the same.
 | `/memory` (`/me`) `[...]` | Same as Desktop `/memory`; owner only, because memory is global |
 | `/lsp` (`/l`) | Language server status |
 | `/approve` (`/a`) `<id>`, `/deny` (`/d`) `<id>` | Decide a permission request once |
-| `/aq ...` | Answer an AskUserQuestion, with the same syntax as `/rc` |
+| `/aq` `<number\|option label\|custom answer>` | Answer an AskUserQuestion (`/aq 1,3` for multiple choice); `/aq --repeat`, `--back`, `--status` and `--cancel` manage the open question |
 
 Lists hold at most 10 rows and about 1800 bytes per message; long command
 output is split the same way, and `/more` pages through the latest one.
 `@<number>` only counts after `@ref` has been sent in that chat, so ordinary text
 such as "@3 meeting" is left alone. Desktop commands run in the daemon exactly
 as when typed in Desktop and their output is sent back as the reply; `/feedback`
-and `/remote-control` are Desktop-only.
+is Desktop-only.
 
 Commands are never sent to the model. Every command works while a session is
 busy, and plain messages queue as usual. `/new` and `/resume` during a turn move
@@ -492,13 +492,12 @@ error, not an excuse to silently replace the binding with a new conversation.
 
 Messages are recorded before dispatch to avoid repeated tool execution. A crash
 between recording and enqueue may require the contact to send a **new** message.
-Outbound delivery uses the bounded RC FIFO; it is not a durable outbox. Unknown
+Outbound delivery uses a bounded in-memory FIFO; it is not a durable outbox. Unknown
 send outcomes are not automatically retried. Inspect `acecode channels sessions` for
 failed/dropped sends and the session transcript before explicitly retrying.
 
 No voice, scheduled/cross-channel delivery, other platforms, Matrix encryption,
-Yuanbao, Signal, BlueBubbles or Photon support is included in this phase. Existing
-`/rc` activation and bindings are unchanged.
+Yuanbao, Signal, BlueBubbles or Photon support is included in this phase.
 
 ### Build And Local Tests
 

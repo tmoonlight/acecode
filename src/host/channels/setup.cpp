@@ -3,7 +3,7 @@
 #include "platform/process/process_runner.hpp"
 #include "platform/process/which.hpp"
 #include "remote_control/rc_session_navigation.hpp"
-#include "remote_control/remote_control_service.hpp"
+#include "random_token.hpp"
 #include "utils/utf8_path.hpp"
 #include <algorithm>
 #include <cctype>
@@ -124,7 +124,7 @@ struct LocalSetup {
         // Pair into a new device profile; never open an existing host's credentials.
         std::filesystem::create_directories(directory / "profiles");
         do {
-            profile = rc::generate_remote_control_token();
+            profile = random_hex_token();
             pairing_directory = directory / "profiles" / profile;
         } while (!std::filesystem::create_directory(pairing_directory));
         created_profile = true;

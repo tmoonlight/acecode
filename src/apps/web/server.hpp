@@ -193,17 +193,8 @@ public:
     void refresh_saved_models_from_disk();
 
     // 持 AppConfig 独占锁(Impl::app_config_mu)执行 fn —— daemon 侧非 web
-    // 组件(remote-control binder 等)读写 cfg_mut 时,借这里与全部 HTTP
-    // 路由 / 钩子刷新互斥。fn 内不得再调 WebServer 会拿该锁的方法(不可重入)。
+    // 组件读写 cfg_mut 时,借这里与全部 HTTP 路由 / 钩子刷新互斥。fn 内不得再调 WebServer 会拿该锁的方法(不可重入)。
     void with_app_config_lock(const std::function<void()>& fn) const;
-
-    void broadcast_remote_control_session_selected(
-        const std::string& session_id,
-        const std::string& workspace_hash,
-        const std::string& cwd,
-        bool no_workspace,
-        const std::string& title,
-        const std::string& updated_at);
 
     // 只推给本机直连的 WS 连接(不含远程 Web 代理转发进来的连接):
     // 消息通道的 channels_state / channels_bind / channels_request 带二维码与联系人信息。

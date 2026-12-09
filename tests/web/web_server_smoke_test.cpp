@@ -2522,54 +2522,21 @@ TEST(WebServerHttp, AttentionPersistenceRetriesFailedFlushAndDrainsOnShutdown) {
         persisted_cursor);
 }
 
-// /rc 的固定会话背景由 session list 的 remote_control_bound 字段恢复。
-// 只允许持久化绑定 id 命中的那一项为 true；off 清空后所有项都必须为 false。
-TEST(WebServerHttp, SessionListMarksOnlyRemoteControlBoundSession) {
+// 场景:旧的 /rc 绑定标记随旧远程控制协议删除。
+// 期望:会话列表的每一项都不再带 remote_control_bound 字段。
+TEST(WebServerHttp, SessionListNoLongerCarriesRemoteControlBound) {
     WebServerFixture fx;
-    const auto create_session = [&]() {
-        auto response = cpr::Post(
-            cpr::Url{fx.url("/api/sessions")},
-            cpr::Header{{"Content-Type", "application/json"}},
-            cpr::Body{R"({})"});
-        EXPECT_EQ(response.status_code, 201) << response.text;
-        return json::parse(response.text).value("session_id", std::string{});
-    };
-
-    const std::string bound_id = create_session();
-    const std::string other_id = create_session();
-    ASSERT_FALSE(bound_id.empty());
-    ASSERT_FALSE(other_id.empty());
-    ASSERT_NE(bound_id, other_id);
-
-    fx.server->with_app_config_lock([&] {
-        fx.cfg.remote_control.bound_session_id = bound_id;
-    });
-
+    auto created = cpr::Post(
+        cpr::Url{fx.url("/api/sessions")},
+        cpr::Header{{"Content-Type", "application/json"}},
+        cpr::Body{R"({})"});
+    ASSERT_EQ(created.status_code, 201) << created.text;
     const auto listed = cpr::Get(cpr::Url{fx.url("/api/sessions")});
     ASSERT_EQ(listed.status_code, 200) << listed.text;
     const auto sessions = json::parse(listed.text);
-    bool saw_bound = false;
-    bool saw_other = false;
+    ASSERT_FALSE(sessions.empty());
     for (const auto& session : sessions) {
-        const std::string id = session.value("id", std::string{});
-        if (id == bound_id) {
-            saw_bound = true;
-            EXPECT_TRUE(session.value("remote_control_bound", false));
-        } else if (id == other_id) {
-            saw_other = true;
-            EXPECT_FALSE(session.value("remote_control_bound", true));
-        }
-    }
-    EXPECT_TRUE(saw_bound);
-    EXPECT_TRUE(saw_other);
-
-    fx.server->with_app_config_lock([&] {
-        fx.cfg.remote_control.bound_session_id.clear();
-    });
-    const auto unbound = cpr::Get(cpr::Url{fx.url("/api/sessions")});
-    ASSERT_EQ(unbound.status_code, 200) << unbound.text;
-    for (const auto& session : json::parse(unbound.text)) {
-        EXPECT_FALSE(session.value("remote_control_bound", true));
+        EXPECT_FALSE(session.contains("remote_control_bound")) << session.dump();
     }
 }
 
@@ -2645,8 +2612,7 @@ TEST(WebServerHttp, ChannelCredentialsAreMaskedAndToggleRoundTrips) {
 }
 
 // 场景:机主在 Telegram 里发出第一条消息,通道为其新建并绑定一个无项目会话。
-// 期望:会话列表里只有这个会话带 channel_bound:{platform:"telegram"},其它会话不带该字段;
-// remote_control_bound 不受影响(/rc 专属行为只看它)。
+// 期望:会话列表里只有这个会话带 channel_bound:{platform:"telegram"},其它会话不带该字段。
 TEST(WebServerHttp, SessionListMarksChannelBoundSessions) {
     WebServerFixture fx;
     fx.channel_host->start();
@@ -2679,7 +2645,6 @@ TEST(WebServerHttp, SessionListMarksChannelBoundSessions) {
             saw_bound = true;
             ASSERT_TRUE(session.contains("channel_bound")) << session.dump();
             EXPECT_EQ(session["channel_bound"].value("platform", ""), "telegram");
-            EXPECT_FALSE(session.value("remote_control_bound", true));
         } else if (id == other_id) {
             saw_other = true;
             EXPECT_FALSE(session.contains("channel_bound"));

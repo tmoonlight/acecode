@@ -18,7 +18,7 @@ function lower(s) {
 }
 
 // 基础 builtin 命令表(也是下拉空查询时的顺序)。别名与 TUI 注册保持一致:
-// /btw 的别名 side,/remote-control 的别名 rc。
+// /btw 的别名 side。
 const BUILTIN_COMMANDS = Object.freeze([
   { name: 'init', descriptionKey: 'init' },
   { name: 'compact', descriptionKey: 'compact' },
@@ -30,7 +30,6 @@ const BUILTIN_COMMANDS = Object.freeze([
   { name: 'lsp', descriptionKey: 'lsp' },
   { name: 'sandbox', descriptionKey: 'sandbox' },
   { name: 'memory', descriptionKey: 'memory' },
-  { name: 'remote-control', descriptionKey: 'remoteControl', aliases: Object.freeze(['rc']) },
 ]);
 
 const BUILTIN_BY_NAME = new Map(BUILTIN_COMMANDS.map((c) => [c.name, c]));
@@ -78,7 +77,7 @@ export function flattenCommands(payload) {
   if (payload && Array.isArray(payload.builtins)) {
     for (const c of payload.builtins) {
       if (!c || !c.name) continue;
-      // 旧 daemon 把别名(如 rc)单列成一条 builtin;它已经挂在原名的 aliases 上,丢掉。
+      // 旧 daemon 把别名单列成一条 builtin;它已经挂在原名的 aliases 上,丢掉。
       if (BUILTIN_BY_ALIAS.has(c.name)) continue;
       const def = BUILTIN_BY_NAME.get(c.name);
       out.push(withAliases({
@@ -153,7 +152,7 @@ function matchCommand(item, query) {
 }
 
 // 下拉行要标出的别名:查询命中别名、且别名比原名(含描述)匹配得更好时返回该别名,
-// 否则返回空串。敲 "rc" → "remote-control (rc)";敲 "re" 或空查询 → 只显示原名。
+// 否则返回空串。敲 "side" → "btw (side)";敲 "b" 或空查询 → 只显示原名。
 export function slashCommandMatchedAlias(item, query) {
   const q = lower(query || '').trim();
   if (!item || !q) return '';
@@ -303,7 +302,7 @@ export function moveAcrossLeadingCommandBlock(value, leading, selectionStart, se
 export function resolveLeadingSlashCommand(text, commands = []) {
   if (typeof text !== 'string' || text.length === 0 || text[0] !== '/') return null;
   const list = Array.isArray(commands) ? commands.filter(Boolean) : [];
-  // 别名同样识别成命令徽标(如 "/rc show"),name 保留用户实际敲的名字。
+  // 别名同样识别成命令徽标(如 "/side 问题"),name 保留用户实际敲的名字。
   const knownNames = list.flatMap((c) => [c.name, ...commandAliases(c)]).filter(Boolean);
   const leading = parseLeadingCommand(text, knownNames);
   if (!leading.name) return null;
@@ -321,7 +320,7 @@ export function resolveLeadingSlashCommand(text, commands = []) {
 
 export function parseExecutableBuiltinCommand(value) {
   const text = typeof value === 'string' ? value.trim() : '';
-  const leading = parseLeadingCommand(text, ['init', 'compact', 'goal', 'plan', 'lsp', 'sandbox', 'memory', 'swarm', 'rc', 'remote-control']);
+  const leading = parseLeadingCommand(text, ['init', 'compact', 'goal', 'plan', 'lsp', 'sandbox', 'memory', 'swarm']);
   if (!leading.name) return null;
   return {
     name: leading.name,

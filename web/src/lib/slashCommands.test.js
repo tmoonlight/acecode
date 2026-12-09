@@ -74,10 +74,10 @@ run('flattenCommands 注入 kind 字段并保留 builtin/skill 顺序', () => {
 
 run('fallbackCommands 返回基础 builtin 命令', () => {
   const r = fallbackCommands();
-  assert.equal(r.length, 11);
+  assert.equal(r.length, 10);
   assert.ok(r.every((x) => x.kind === 'builtin'));
   assert.deepEqual(r.map((x) => x.name), [
-    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory', 'remote-control',
+    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory',
   ]);
 });
 
@@ -124,7 +124,7 @@ run('commandsWithFallback:空响应回退到基础命令', () => {
   const r1 = commandsWithFallback(null);
   const r2 = commandsWithFallback({ builtins: [], skills: [] });
   const expected = [
-    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory', 'remote-control',
+    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory',
   ];
   assert.deepEqual(r1.map((x) => x.name), expected);
   assert.deepEqual(r2.map((x) => x.name), expected);
@@ -151,7 +151,6 @@ run('commandsWithFallback:后端返回 skills 时保留 skill + builtin 组合',
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
-    'builtin:remote-control',
     'skill:calculator',
   ]);
 });
@@ -172,7 +171,6 @@ run('commandsWithFallback:保留 command kind 并放在基础 builtin 后', () =
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
-    'builtin:remote-control',
     'command:opsx-apply',
     'skill:calculator',
   ]);
@@ -193,7 +191,6 @@ run('commandsWithFallback:skills-only 响应也补上基础命令', () => {
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
-    'builtin:remote-control',
     'skill:calculator',
   ]);
 });
@@ -214,7 +211,6 @@ run('commandsWithFallback:partial builtin 响应补齐缺失基础命令', () =>
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
-    'builtin:remote-control',
     'skill:calculator',
   ]);
   assert.equal(r[0].description, '分析此代码库并生成（或改进）AGENTS.md');
@@ -238,7 +234,6 @@ run('commandsWithFallback:额外 builtin 保留在基础命令之后', () => {
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
-    'builtin:remote-control',
     'builtin:custom',
   ]);
 });
@@ -493,22 +488,6 @@ run('parseExecutableBuiltinCommand:识别 init、compact、goal 和 plan', () =>
   assert.equal(parseExecutableBuiltinCommand('plain text'), null);
 });
 
-// 回归:B-Task 8 复审发现 /rc、/remote-control 只进了 parseExecutableBuiltinCommand
-// 的可执行白名单,FALLBACK_BUILTINS 漏加。bug 表现:输入框打 "/r" 时下拉
-// 自动补全里不出现 /rc(rankCommands 的数据源是 fallback/后端 builtin 清单),
-// 完整敲 /rc 功能正常但用户无从发现。
-// 别名合并后:rc 挂在 remote-control 上,下拉只出 remote-control 一行;
-// 敲 "rc" 时它排第一,并标出命中的别名 rc。
-run('rankCommands:rc 作为 remote-control 的别名出现在下拉补全里', () => {
-  const r = rankCommands('r', fallbackCommands());
-  assert.equal(r[0].name, 'remote-control');
-  assert.equal(r.filter((x) => x.name === 'rc').length, 0);
-  assert.equal(slashCommandMatchedAlias(r[0], 'r'), '');
-  const rc = rankCommands('rc', fallbackCommands());
-  assert.equal(rc[0].name, 'remote-control');
-  assert.equal(slashCommandMatchedAlias(rc[0], 'rc'), 'rc');
-});
-
 // 场景:三名命令 generate(别名 new、create),用户分别敲 "new" / "create" / "gen" / 空查询。
 // 期望:generate 只出一行;敲 new 显示 "generate (new)",敲 create 显示
 // "generate (create)";原名命中或空查询不标别名。
@@ -538,68 +517,48 @@ run('fallbackCommands:side 作为 btw 的别名,不单列一条', () => {
   assert.equal(slashCommandMatchedAlias(ranked[0], 'side'), 'side');
 });
 
-// 场景:新 daemon 在 builtin 上带 aliases;旧 daemon 仍把 rc 单列一条 builtin。
-// 期望:两种响应都只得到一条 remote-control(aliases 含 rc),旧响应里单列的 rc 被丢弃。
+// 场景:新 daemon 在 builtin 上带 aliases;旧 daemon 把别名 side 单列一条 builtin。
+// 期望:两种响应都只得到一条 btw(aliases 含 side),旧响应里单列的 side 被丢弃。
 run('flattenCommands:合并后端 aliases,并丢弃旧响应里单列的别名条目', () => {
   const fresh = commandsWithFallback({
-    builtins: [{ name: 'remote-control', description: 'x', aliases: ['rc'] }],
+    builtins: [{ name: 'btw', description: 'x', aliases: ['side'] }],
   });
   const legacy = commandsWithFallback({
     builtins: [
-      { name: 'rc', description: 'Alias for /remote-control' },
-      { name: 'remote-control', description: 'x' },
+      { name: 'side', description: 'Alias for /btw' },
+      { name: 'btw', description: 'x' },
     ],
   });
   for (const list of [fresh, legacy]) {
-    assert.equal(list.filter((x) => x.name === 'rc').length, 0);
-    const rc = list.filter((x) => x.name === 'remote-control');
-    assert.equal(rc.length, 1);
-    assert.deepEqual(rc[0].aliases, ['rc']);
+    assert.equal(list.filter((x) => x.name === 'side').length, 0);
+    const btw = list.filter((x) => x.name === 'btw');
+    assert.equal(btw.length, 1);
+    assert.deepEqual(btw[0].aliases, ['side']);
   }
 });
 
-// 回归:同一漏项的第二个表现 —— 会话转写里已发送的 "/rc off" 不渲染成命令
-// chip(resolveLeadingSlashCommand 在清单里找不到 rc → 返回 null → 回退纯文本)。
-// 期望:fallback 清单即可命中,kind 为 builtin。
-run('resolveLeadingSlashCommand:rc 与 remote-control 渲染成 builtin chip', () => {
+// 场景:会话转写里已发送的 "/side 问题" 与 "/btw 问题"。
+// 期望:别名与原名都渲染成 builtin chip,别名命中时描述取原名那条。
+run('resolveLeadingSlashCommand:别名与原名都渲染成 builtin chip', () => {
   const list = commandsWithFallback(null);
-  const rc = resolveLeadingSlashCommand('/rc off', list);
-  assert.equal(rc.name, 'rc');
-  assert.equal(rc.kind, 'builtin');
-  assert.equal(rc.token, '/rc');
-  assert.equal(rc.rest, ' off');
-  const full = resolveLeadingSlashCommand('/remote-control show', list);
-  assert.equal(full.name, 'remote-control');
-  assert.equal(full.kind, 'builtin');
-  assert.equal(full.token, '/remote-control');
-  // 别名命中时描述取原名那条(rc 不再有自己的条目)。
-  assert.equal(rc.description, full.description);
   const side = resolveLeadingSlashCommand('/side what changed?', list);
   assert.equal(side.name, 'side');
   assert.equal(side.kind, 'builtin');
+  assert.equal(side.token, '/side');
+  assert.equal(side.rest, ' what changed?');
+  const full = resolveLeadingSlashCommand('/btw what changed?', list);
+  assert.equal(full.name, 'btw');
+  assert.equal(full.kind, 'builtin');
+  assert.equal(full.token, '/btw');
+  assert.equal(side.description, full.description);
 });
 
-run('parseExecutableBuiltinCommand:识别 rc 与 remote-control(builtin command HTTP 面白名单)', () => {
-  assert.deepEqual(parseExecutableBuiltinCommand('/rc'), {
-    name: 'rc',
-    args: '',
-    display_text: '/rc',
-  });
-  assert.deepEqual(parseExecutableBuiltinCommand('/rc off'), {
-    name: 'rc',
-    args: 'off',
-    display_text: '/rc off',
-  });
-  assert.deepEqual(parseExecutableBuiltinCommand('/rc show'), {
-    name: 'rc',
-    args: 'show',
-    display_text: '/rc show',
-  });
-  assert.deepEqual(parseExecutableBuiltinCommand('/remote-control show'), {
-    name: 'remote-control',
-    args: 'show',
-    display_text: '/remote-control show',
-  });
+// 场景:远程控制(/rc、/remote-control)已整体移除。
+// 期望:两者都不再进 builtin command HTTP 面白名单,按普通消息发送。
+run('parseExecutableBuiltinCommand:已移除的 rc 与 remote-control 不再可执行', () => {
+  assert.equal(parseExecutableBuiltinCommand('/rc'), null);
+  assert.equal(parseExecutableBuiltinCommand('/rc off'), null);
+  assert.equal(parseExecutableBuiltinCommand('/remote-control show'), null);
 });
 
 await runAsync('已知 builtin 元数据随语言切换，未知后端文案保持原样', async () => {

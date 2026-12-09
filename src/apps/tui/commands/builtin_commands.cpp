@@ -9,7 +9,6 @@
 #include "model_command.hpp"
 #include "models_command.hpp"
 #include "proxy_command.hpp"
-#include "remote_control_command.hpp"
 #include "resume_state_sync.hpp"
 #include "tasks_command.hpp"
 #include "websearch_command.hpp"
@@ -410,7 +409,6 @@ static void cmd_help(CommandContext& ctx, const std::string& /*args*/) {
         {"feedback", "Upload current session and runtime logs to the configured upgrade service"},
         {"models", "Inspect bundled models.dev registry"},
         {"proxy", "Show or switch the HTTP proxy used for LLM/API requests"},
-        {"remote-control", "Activate a configured channel or manage remote-control webhooks"},
         {"desktop", "Open ACECode Desktop"},
         {"title", "Set or show the window title for this session"},
         {"exit", "Exit acecode"},
@@ -1983,7 +1981,6 @@ void register_builtin_commands(CommandRegistry& registry) {
     register_proxy_command(registry);
     register_websearch_command(registry);
     register_lsp_command(registry);
-    register_remote_control_command(registry);
     register_desktop_command(registry);
     registry.register_command({"feedback", "Upload current session and runtime logs to the configured upgrade service", cmd_feedback});
     register_tasks_command(registry);

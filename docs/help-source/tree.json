@@ -41,7 +41,7 @@
     {"slug":"swarm","title":"蜂群模式与子代理","sections":["任务分工与并行执行","查看进度与处理操作确认"]},
     {"slug":"schedules","title":"定时任务","sections":["创建与设置执行时间","查看记录、暂停与管理"]},
     {"slug":"agent-browser","title":"Agent 浏览器"},
-    {"slug":"channels","title":"消息渠道与远程控制"},
+    {"slug":"channels","title":"消息渠道"},
     {"slug":"examples","title":"实战示例","sections":["新项目实战","排查问题与修复缺陷","实现功能与重构代码","审查代码变更"]}
   ]},
   {"title":"帮助与排错","pages":[
@@ -59,7 +59,7 @@
     {"slug":"architecture","title":"架构概览"},
     {"slug":"daemon","title":"Daemon 部署与管理"},
     {"slug":"api","title":"HTTP API 与 WebSocket"},
-    {"slug":"extension-development","title":"扩展开发","sections":["添加工具与命令","渠道插件协议"]},
+    {"slug":"extension-development","title":"扩展开发","sections":["添加工具与命令","平台插件协议"]},
     {"slug":"contributing","title":"参与贡献"}
   ]}
 ]

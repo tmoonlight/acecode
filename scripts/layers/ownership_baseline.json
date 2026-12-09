@@ -390,9 +390,6 @@
     "src/host/loop/loop_types.cpp": {
       "delayed_injection": 1
     },
-    "src/host/remote_control/channel_plugin.cpp": {
-      "delayed_injection": 1
-    },
     "src/host/remote_control/channel_question_bridge.cpp": {
       "delayed_injection": 1
     },
@@ -402,16 +399,6 @@
     },
     "src/host/remote_control/remote_control_hub.hpp": {
       "std_thread": 1
-    },
-    "src/host/remote_control/remote_control_service.cpp": {
-      "std_thread": 2
-    },
-    "src/host/remote_control/session_channel_binder.cpp": {
-      "std_thread": 2,
-      "unsafe_capture": 8
-    },
-    "src/host/remote_control/session_channel_binder.hpp": {
-      "std_thread": 2
     },
     "src/host/session_host/session_registry.cpp": {
       "std_thread": 1,

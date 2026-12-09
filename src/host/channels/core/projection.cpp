@@ -3,7 +3,7 @@
 #include "channels/core/commands.hpp"
 #include "channels/core/paging.hpp"
 #include "remote_control/rc_session_navigation.hpp"
-#include "remote_control/session_channel_binder.hpp"
+#include "remote_control/channel_session_events.hpp"
 #include "session/attachment_store.hpp"
 #include "session/output_attachments.hpp"
 #include "session/session_storage.hpp"
@@ -113,7 +113,7 @@ void Projection::start() {
         if (started_) return;
         started_ = true;
     }
-    hub_.enable("channel-internal", record_.session_id,
+    hub_.enable(record_.session_id,
                 std::make_shared<ImSender>(record_.address, record_.session_id, record_.cwd, deps_.transport));
     std::weak_ptr<Projection> weak = shared_from_this();
     // 先订阅再读快照,避免两者之间产生的请求被漏掉。
@@ -146,7 +146,7 @@ void Projection::stop() {
     if (subscription) deps_.sessions->unsubscribe(record_.session_id, subscription);
     // 后台投影所在的 IM 会话已归别的会话使用,「正在输入」由那边管。
     if (!background) set_typing(false);
-    hub_.clear_inbound_route();
+    hub_.drain_outbound();
     hub_.disable();
 }
 

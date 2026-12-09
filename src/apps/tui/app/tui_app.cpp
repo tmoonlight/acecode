@@ -10,7 +10,6 @@
 #include "tui/app/model_pool_monitor_subscription.hpp"
 #include "tui/app/process_guards.hpp"
 #include "tui/app/tui_notification_binding.hpp"
-#include "tui/app/inbound_submit_registration.hpp"
 #include "tui/app/mcp_status_binding.hpp"
 #include "tui/app/update_check_task.hpp"
 #include "tui/app/copilot_auth_task.hpp"
@@ -185,9 +184,6 @@ bool TuiApp::init_stage(TuiInitStage stage) {
         agent_bridge_->install_progress_callbacks(callbacks_);
         callbacks_.on_busy_changed = turn_lifecycle_->busy_callback();
         agent_loop_->set_callbacks(callbacks_);
-        break;
-    case TuiInitStage::InboundSubmit:
-        inbound_submit_ = std::make_unique<InboundSubmitRegistration>(state_, *screen_host_, viewport_, *submitter_);
         break;
     case TuiInitStage::Animation:
         animation_ = std::make_unique<AnimationTicker>(state_, *screen_host_, viewport_, anim_tick_, conhost_compat_layout_);

@@ -589,46 +589,6 @@ std::vector<std::string> validate_config(const AppConfig& cfg) {
         errors.push_back("upgrade.timeout_ms out of range (1000-120000): " +
                          std::to_string(cfg.upgrade.timeout_ms));
     }
-    if (cfg.remote_control.port < 1 || cfg.remote_control.port > 65535) {
-        errors.push_back("remote_control.port out of range (1-65535): " +
-                         std::to_string(cfg.remote_control.port));
-    }
-    if (!cfg.remote_control.default_channel.empty() &&
-        cfg.remote_control.channels.find(cfg.remote_control.default_channel) ==
-            cfg.remote_control.channels.end()) {
-        errors.push_back("remote_control.default_channel references an undefined channel: " +
-                         cfg.remote_control.default_channel);
-    }
-    for (const auto& [name, channel] : cfg.remote_control.channels) {
-        if (name.empty()) {
-            errors.push_back("remote_control.channels contains an empty channel name");
-            continue;
-        }
-        bool bad_name = false;
-        for (unsigned char ch : name) {
-            if (std::isspace(ch) || ch == '/' || ch == '\\') {
-                bad_name = true;
-                break;
-            }
-        }
-        if (bad_name) {
-            errors.push_back("remote_control.channels." + name +
-                             " must not contain whitespace or path separators");
-        }
-        if (channel.manifest_path.empty()) {
-            errors.push_back("remote_control.channels." + name +
-                             ".manifest_path must not be empty");
-        }
-        if (channel.timeout_ms < 1000 || channel.timeout_ms > 120000) {
-            errors.push_back("remote_control.channels." + name +
-                             ".timeout_ms out of range (1000-120000): " +
-                             std::to_string(channel.timeout_ms));
-        }
-        if (!channel.settings.is_object()) {
-            errors.push_back("remote_control.channels." + name +
-                             ".settings must be a JSON object");
-        }
-    }
     for (const auto& fn : cfg.project_instructions.filenames) {
         if (fn.empty()) {
             errors.push_back("project_instructions.filenames contains empty entry");
@@ -1386,42 +1346,6 @@ static AppConfig load_config_from_path_once(
                     if (v < 500) v = 500;
                     if (v > 30000) v = 30000;
                     cfg.git_context.timeout_ms = v;
-                }
-            }
-
-            if (j.contains("remote_control") && j["remote_control"].is_object()) {
-                const auto& rcj = j["remote_control"];
-                if (rcj.contains("port") && rcj["port"].is_number_integer()) {
-                    int v = rcj["port"].get<int>();
-                    if (v < 1 || v > 65535) {
-                        fatal_config_value(
-                            "remote_control.port out of range (1..65535)");
-                    }
-                    cfg.remote_control.port = v;
-                }
-                if (rcj.contains("token") && rcj["token"].is_string())
-                    cfg.remote_control.token = rcj["token"].get<std::string>();
-                if (rcj.contains("outbound_url") && rcj["outbound_url"].is_string())
-                    cfg.remote_control.outbound_url = rcj["outbound_url"].get<std::string>();
-                if (rcj.contains("default_channel") && rcj["default_channel"].is_string())
-                    cfg.remote_control.default_channel =
-                        rcj["default_channel"].get<std::string>();
-                if (rcj.contains("bound_session_id") && rcj["bound_session_id"].is_string())
-                    cfg.remote_control.bound_session_id =
-                        rcj["bound_session_id"].get<std::string>();
-                if (rcj.contains("channels") && rcj["channels"].is_object()) {
-                    for (const auto& item : rcj["channels"].items()) {
-                        if (!item.value().is_object()) continue;
-                        RemoteControlConfig::ChannelPluginConfig channel;
-                        const auto& cj = item.value();
-                        if (cj.contains("manifest_path") && cj["manifest_path"].is_string())
-                            channel.manifest_path = cj["manifest_path"].get<std::string>();
-                        if (cj.contains("timeout_ms") && cj["timeout_ms"].is_number_integer())
-                            channel.timeout_ms = cj["timeout_ms"].get<int>();
-                        if (cj.contains("settings"))
-                            channel.settings = cj["settings"];
-                        cfg.remote_control.channels[item.key()] = std::move(channel);
-                    }
                 }
             }
 
@@ -2652,35 +2576,6 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
         if (cfg.git_context.timeout_ms != gc_d.timeout_ms)
             gcj["timeout_ms"] = cfg.git_context.timeout_ms;
         if (!gcj.empty()) j["git_context"] = gcj;
-
-        RemoteControlConfig rc_d;
-        nlohmann::json rcj = nlohmann::json::object();
-        if (cfg.remote_control.port != rc_d.port)
-            rcj["port"] = cfg.remote_control.port;
-        if (cfg.remote_control.token != rc_d.token)
-            rcj["token"] = cfg.remote_control.token;
-        if (cfg.remote_control.outbound_url != rc_d.outbound_url)
-            rcj["outbound_url"] = cfg.remote_control.outbound_url;
-        if (cfg.remote_control.default_channel != rc_d.default_channel)
-            rcj["default_channel"] = cfg.remote_control.default_channel;
-        if (cfg.remote_control.bound_session_id != rc_d.bound_session_id)
-            rcj["bound_session_id"] = cfg.remote_control.bound_session_id;
-        if (!cfg.remote_control.channels.empty()) {
-            nlohmann::json channels = nlohmann::json::object();
-            for (const auto& [name, channel] : cfg.remote_control.channels) {
-                RemoteControlConfig::ChannelPluginConfig channel_d;
-                nlohmann::json cj = nlohmann::json::object();
-                if (channel.manifest_path != channel_d.manifest_path)
-                    cj["manifest_path"] = channel.manifest_path;
-                if (channel.timeout_ms != channel_d.timeout_ms)
-                    cj["timeout_ms"] = channel.timeout_ms;
-                if (channel.settings.is_object() && !channel.settings.empty())
-                    cj["settings"] = channel.settings;
-                channels[name] = std::move(cj);
-            }
-            rcj["channels"] = std::move(channels);
-        }
-        if (!rcj.empty()) j["remote_control"] = rcj;
 
         UpgradeConfig up_d;
         nlohmann::json upj = nlohmann::json::object();

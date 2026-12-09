@@ -47,7 +47,7 @@ Tests mirror module paths without the group: engine/agent maps to tests/agent, h
 | base_core | config, image, ipc, platform, utils and workspace; JSON, SQLite and native OS support |
 | base_host | network, pty and environment; depends on base_core and adds CPR/WinPTY or libutil |
 | domain | Domain modules; depends on base_core without CPR, Crow or MCP |
-| adapters / engine / host | Downward chain; adapters owns external integrations, host adds Crow for channels and remote control |
+| adapters / engine / host | Downward chain; adapters owns external integrations, host adds Crow for channels |
 | web / tui / headless | Application libraries over host; web owns embedded assets, tui owns FTXUI and every TUI implementation |
 | daemon / cli | Daemon uses web; CLI assembles daemon, headless and TUI |
 | desktop_support | Reusable Desktop code over base_core; no agent, TUI, Crow or Web asset linkage |

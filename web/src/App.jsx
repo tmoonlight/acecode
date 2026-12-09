@@ -62,12 +62,7 @@ import {
   visibleQuestionRequest,
 } from './lib/pendingQuestions.js';
 import { sessionDisplayTitle } from './lib/sessionTitle.js';
-import {
-  normalizeSessionListChangedDetail,
-  notifySessionListChanged,
-  SESSION_LIST_CHANGED_EVENT,
-} from './lib/sessionListEvents.js';
-import { normalizeRemoteControlSessionSelected } from './lib/remoteControlSessionNavigation.js';
+import { notifySessionListChanged } from './lib/sessionListEvents.js';
 import { channelStateBindingSignature } from './lib/channelsSettings.js';
 import { beginSessionOpen } from './lib/sessionOpenDiagnostics.js';
 import { usePreference, mergeNextValue, readWithFallback } from './lib/usePreference.js';
@@ -768,40 +763,6 @@ export function App() {
     return () => window.removeEventListener(OPEN_SHARED_TASK_EVENT, handler);
   }, [navigateToRef]);
 
-  const syncActiveRemoteControlBound = useCallback((detail = {}) => {
-    const sessionId = String(detail.sessionId || detail.session_id || '').trim();
-    if (!sessionId) return;
-    const current = activeRefRef.current;
-    if (sessionJumpId(current) !== sessionId) return;
-    const workspaceHash = String(detail.workspaceHash || detail.workspace_hash || '').trim();
-    const currentWorkspaceHash = sessionJumpWorkspaceHash(current);
-    if (workspaceHash && currentWorkspaceHash && workspaceHash !== currentWorkspaceHash) return;
-    const remoteControlBound = detail.remoteControlBound === true;
-    const currentBound = Boolean(current?.remote_control_bound ?? current?.remoteControlBound);
-    if (currentBound === remoteControlBound) return;
-    const next = {
-      ...current,
-      remote_control_bound: remoteControlBound,
-      remoteControlBound,
-    };
-    activeRefRef.current = next;
-    setActiveRef(next);
-  }, []);
-
-  useEffect(() => {
-    const handler = (event) => {
-      const detail = normalizeSessionListChangedDetail(event.detail || {});
-      if (detail.reason !== 'remote-control-bound'
-          && detail.reason !== 'remote-control-unbound') return;
-      syncActiveRemoteControlBound({
-        ...detail,
-        remoteControlBound: detail.reason === 'remote-control-bound',
-      });
-    };
-    window.addEventListener(SESSION_LIST_CHANGED_EVENT, handler);
-    return () => window.removeEventListener(SESSION_LIST_CHANGED_EVENT, handler);
-  }, [syncActiveRemoteControlBound]);
-
   const replaceNavigationState = useCallback((nextRef, nextHistory) => {
     return runAfterFileApproval(requestPreviewLeave(nextRef), () => {
       resetSidebarSessionLoading();
@@ -1216,27 +1177,6 @@ export function App() {
       setModelProfileRevision((value) => value + 1);
     });
   }, [authState]);
-
-  // Successful remote-control selections are authoritative on the daemon.
-  // The frontend follows as a best-effort hint and never feeds failures back
-  // into the already committed channel binding.
-  useEffect(() => {
-    if (authState !== 'ok') return undefined;
-    const handler = (event) => {
-      const selected = normalizeRemoteControlSessionSelected(event.detail || {});
-      if (!selected) return;
-      notifySessionListChanged({
-        reason: 'remote-control-session-selected',
-        sessionId: selected.sessionId,
-        workspaceHash: selected.workspaceHash,
-        noWorkspace: selected.noWorkspace,
-        session: selected.session,
-      });
-      resumeAndOpenSession(selected, { allowDesktopActivate: false }).catch(() => {});
-    };
-    connection.addEventListener('message', handler);
-    return () => connection.removeEventListener('message', handler);
-  }, [authState, resumeAndOpenSession]);
 
   // 消息通道(QQ / Telegram):新的配对请求在窗口失焦时弹系统通知,否则页面内提示;
   // 某个平台绑定的会话集合变化时让侧栏立即刷新,电脑图标随之移动。
@@ -2393,7 +2333,6 @@ export function App() {
           activeRef={activeRef}
           onSelect={navigateToRef}
           onBeforeNavigate={requestPreviewLeave}
-          onActiveRemoteControlBoundChange={syncActiveRemoteControlBound}
           onSessionLoadStateChange={setSidebarSessionLoadState}
           sessionLoadResetSequence={sidebarSessionLoadResetSequence}
           collapsed={sidebarCollapsed && !sidebarPopup}

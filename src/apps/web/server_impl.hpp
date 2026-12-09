@@ -662,12 +662,6 @@ struct WebServer::Impl {
     void broadcast_session_status(const nlohmann::json& payload);
     // 返回送达的本机连接数(代理登录据此判断有没有页面能弹窗)。
     int broadcast_local_event(const std::string& type, const nlohmann::json& payload);
-    void broadcast_remote_control_session_selected(const std::string& session_id,
-                                                   const std::string& workspace_hash,
-                                                   const std::string& cwd,
-                                                   bool no_workspace,
-                                                   const std::string& title,
-                                                   const std::string& updated_at);
     void note_session_event_for_attention(const std::string& session_id,
                                            const std::string& workspace_hash,
                                            const std::string& cwd,

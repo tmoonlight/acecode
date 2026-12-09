@@ -20,9 +20,12 @@ INVENTORY = [
     "DesktopSingleInstance.FirstAcquireSucceeds",
     "HookAgentLoop.DispatchesAssistantCompletedAfterTextMessageCommit",
     "SystemPromptTest.EnvironmentIncludesCwdLine",
-    "SessionChannelBinderIntegration.BindRebindOffLifecycle",
     "TextFileBufferTest.ReadsUtf8",
+    "WebServerHttp.ListsSessions",
 ]
+
+# 同时在慢套件表和串行表里的套件:生产表里目前没有这种重叠,测试自己构造一份。
+SERIAL_WITH_SLOW_OVERLAP = rft.SERIAL_SUITES + ["WebServerHttp"]
 
 GTEST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuites tests="3" failures="1" name="AllTests">
@@ -38,10 +41,10 @@ GTEST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 class ShardFilterTest(unittest.TestCase):
     def test_fast_profile_excludes_slow_and_serial_suites(self):
         # 触发场景:快速档、没有正向过滤。期望:正向部分是 *,负向部分同时含慢套件与串行套件,
-        # 这样分片进程既不会跑 139 秒的 channel binder 集成测试,也不会和串行阶段抢命名互斥体。
+        # 这样分片进程既不会跑 34 秒的 WebServerHttp,也不会和串行阶段抢命名互斥体。
         text = rft.build_shard_filter("fast", None, ["DesktopSingleInstance"])
         self.assertTrue(text.startswith("*-"))
-        self.assertIn("SessionChannelBinderIntegration.*", text)
+        self.assertIn("WebServerHttp.*", text)
         self.assertIn("DesktopSingleInstance.*", text)
 
     def test_full_profile_only_excludes_serial_suites_and_keeps_positive_filter(self):
@@ -55,11 +58,11 @@ class PartitionTest(unittest.TestCase):
     def test_fast_profile_reports_not_run_and_rescues_guards(self):
         # 触发场景:快速档跑完整清单。期望:慢套件里的普通用例进 not_run(如实记录,不冒充 SKIP),
         # 同一慢套件里的守护测试进 guards 单独补跑,串行套件进 serial,其余进分片;
-        # 既在慢套件表又在串行表里的 SessionChannelBinderIntegration 按排除处理,不能借串行阶段溜回来。
-        parts = rft.partition_inventory(INVENTORY, "fast", None, rft.SERIAL_SUITES, rft.INVARIANT_GUARDS)
+        # 既在慢套件表又在串行表里的套件按排除处理,不能借串行阶段溜回来。
+        parts = rft.partition_inventory(INVENTORY, "fast", None, SERIAL_WITH_SLOW_OVERLAP, rft.INVARIANT_GUARDS)
         self.assertEqual(["AgentLoopTermination.TextOnlyReplyEndsTurn",
                           "HookAgentLoop.DispatchesAssistantCompletedAfterTextMessageCommit",
-                          "SessionChannelBinderIntegration.BindRebindOffLifecycle"], parts["not_run"])
+                          "WebServerHttp.ListsSessions"], parts["not_run"])
         self.assertEqual(["AgentLoopTermination.RequestPrefixIsByteStableAcrossIterationsInATurn"], parts["guards"])
         self.assertEqual(["DesktopSingleInstance.FirstAcquireSucceeds"], parts["serial"])
         self.assertEqual(["SystemPromptTest.EnvironmentIncludesCwdLine",
@@ -67,13 +70,13 @@ class PartitionTest(unittest.TestCase):
 
     def test_full_profile_has_nothing_not_run(self):
         # 触发场景:全量档。期望:not_run 为空,守护测试留在分片里(不重复跑);串行套件单独跑,
-        # 其中 channel binder 集成测试在全量档不再被排除,但因为绑定固定端口 286xx 必须进串行阶段
-        # (回归表现:6 个分片同时跑它时 10 条用例报 port already in use)。
-        parts = rft.partition_inventory(INVENTORY, "full", None, rft.SERIAL_SUITES, rft.INVARIANT_GUARDS)
+        # 同时在慢表与串行表里的套件在全量档不再被排除,但仍必须进串行阶段
+        # (回归表现:原先占固定端口的集成测试 6 个分片同时跑时报 port already in use)。
+        parts = rft.partition_inventory(INVENTORY, "full", None, SERIAL_WITH_SLOW_OVERLAP, rft.INVARIANT_GUARDS)
         self.assertEqual([], parts["not_run"])
         self.assertEqual([], parts["guards"])
         self.assertEqual(["DesktopSingleInstance.FirstAcquireSucceeds",
-                          "SessionChannelBinderIntegration.BindRebindOffLifecycle"], parts["serial"])
+                          "WebServerHttp.ListsSessions"], parts["serial"])
         self.assertEqual(5, len(parts["sharded"]))
 
     def test_positive_filter_uses_gtest_wildcards_and_still_reruns_guards(self):

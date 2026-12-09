@@ -404,7 +404,6 @@ await run('target navigation preserves real worktree path and excludes source-on
   const source = {
     sessionId: 'source', workspaceHash: 'workspace', cwd: 'C:/repo', workingCwd: 'C:/repo/wt',
     port: 28080, token: 'test', initialDraft: 'old draft', searchMatch: { messageOrdinal: 9 },
-    remote_control_bound: true,
   };
   const target = suggestionTargetRef(suggestion({ target_session: {
     id: 'target', cwd: 'C:/repo', working_cwd: 'C:/repo/new-wt', workspace_hash: 'workspace',
@@ -414,7 +413,6 @@ await run('target navigation preserves real worktree path and excludes source-on
   assert.equal(target.token, 'test');
   assert.equal(target.initialDraft, undefined);
   assert.equal(target.searchMatch, undefined);
-  assert.equal(target.remote_control_bound, undefined);
   assert.equal(suggestionTargetRef(suggestion({ target_session_id: 'target' }), source).workingCwd, 'C:/repo/wt');
   assert.equal(suggestionTargetRef(suggestion({ target_session_id: 'target', target_working_cwd: 'C:/repo/next-wt' }), source).workingCwd, 'C:/repo/next-wt');
 });

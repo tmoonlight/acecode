@@ -118,16 +118,9 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         const auto index = std::find(tree.roots.begin(), tree.roots.end(), root) - tree.roots.begin();
         if (limit > 0) limit = std::max(limit, static_cast<int>((index / 5 + 1) * 5));
     }
-    std::string remote_control_id;
-    if (deps.app_config) {
-        std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
-        remote_control_id = deps.app_config->remote_control.bound_session_id;
-    }
     const auto body_for = [&](const std::string& id) {
-        json body = active_bodies.count(id) ? active_bodies.at(id)
+        return active_bodies.count(id) ? active_bodies.at(id)
             : session_meta_to_json(*by_id.at(id), no_workspace ? std::string{} : ws.hash);
-        body["remote_control_bound"] = !remote_control_id.empty() && remote_control_id == id;
-        return body;
     };
     std::map<std::string, std::string> loop_names;
     if (deps.loop_store) {

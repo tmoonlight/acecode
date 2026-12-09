@@ -47,8 +47,8 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
                                         const AppConfig* cfg) {
     nlohmann::json out;
 
-    // Builtin 白名单:与 src/commands/init_command.cpp / builtin_commands.cpp /
-    // remote_control_command.cpp 中的描述保持一致。新增/修改命令描述时
+    // Builtin 白名单:与 src/commands/init_command.cpp / builtin_commands.cpp
+    // 中的描述保持一致。新增/修改命令描述时
     // grep "init_command" 与 "compact" 同步。
     nlohmann::json builtins = nlohmann::json::array();
     builtins.push_back({
@@ -86,13 +86,6 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
     builtins.push_back({
         {"name", "swarm"},
         {"description", "Show or switch swarm mode: /swarm star|mesh|off"},
-    });
-    // 别名不单列一行,挂在原名的 aliases 上(前端下拉显示成 "remote-control (rc)");
-    // 可执行白名单仍同时接受 rc 与 remote-control,见 builtin_command_handler。
-    builtins.push_back({
-        {"name", "remote-control"},
-        {"description", "Activate a configured channel plugin or manage manual remote-control webhooks"},
-        {"aliases", nlohmann::json::array({"rc"})},
     });
     out["builtins"] = std::move(builtins);
 

@@ -208,7 +208,6 @@ include:
 - `/memory`: inspect or manage persistent memory in the TUI.
 - `/lsp`: inspect language-server integration.
 - `/websearch`: inspect web-search behavior.
-- `/remote-control` or `/rc`: manage remote-control access.
 - `/feedback`: submit product feedback.
 
 Do not assume a slash command is supported merely because it exists in Desktop or

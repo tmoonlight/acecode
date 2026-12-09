@@ -66,7 +66,6 @@ TEST(TuiShutdownSequence, PreservesEveryShutdownStepAndIsIdempotent) {
         TuiShutdownStep::ActiveScreen,
         TuiShutdownStep::ConsoleHandler,
         TuiShutdownStep::StopAnimation,
-        TuiShutdownStep::InboundSubmit,
         TuiShutdownStep::AbortAndWake,
         TuiShutdownStep::AgentWorker,
         TuiShutdownStep::Subagents,

@@ -82,24 +82,16 @@ TEST(BuiltinCommandHandler, RejectsBadJson) {
     EXPECT_NE(parsed.error.find("bad json"), std::string::npos);
 }
 
-// daemon 托管 remote control:/rc 与 /remote-control 必须能通过 HTTP 命令
-// 网关(实际执行由 SessionRegistry 的 external command handler 承接)。
-TEST(BuiltinCommandHandler, ParsesRemoteControlCommands) {
-    auto rc = acecode::web::parse_builtin_command_request(
-        R"({"command":"/rc"})");
-    ASSERT_TRUE(rc.ok) << rc.error;
-    EXPECT_EQ(rc.request.name, "rc");
-    EXPECT_EQ(rc.request.args, "");
-
-    auto rc_off = acecode::web::parse_builtin_command_request(
-        R"({"command":"/rc off"})");
-    ASSERT_TRUE(rc_off.ok) << rc_off.error;
-    EXPECT_EQ(rc_off.request.name, "rc");
-    EXPECT_EQ(rc_off.request.args, "off");
-
-    auto full = acecode::web::parse_builtin_command_request(
-        R"({"command":"/remote-control show"})");
-    ASSERT_TRUE(full.ok) << full.error;
-    EXPECT_EQ(full.request.name, "remote-control");
-    EXPECT_EQ(full.request.args, "show");
+// 场景:旧的远程控制命令 /rc、/remote-control 随旧协议删除。
+// 期望:HTTP 命令网关不再放行,按未知命令拒绝(不会再落到任何宿主处理器)。
+TEST(BuiltinCommandHandler, RejectsRemovedRemoteControlCommands) {
+    for (const char* body : {R"({"command":"/rc"})",
+                             R"({"command":"/rc off"})",
+                             R"({"command":"/remote-control show"})"}) {
+        auto parsed = acecode::web::parse_builtin_command_request(body);
+        EXPECT_FALSE(parsed.ok) << body;
+        EXPECT_EQ(parsed.error, "unsupported command") << body;
+    }
+    EXPECT_FALSE(acecode::web::is_supported_builtin_command("rc"));
+    EXPECT_FALSE(acecode::web::is_supported_builtin_command("remote-control"));
 }

@@ -9,7 +9,6 @@
 #include "tui/model/turn_lifecycle_rules.hpp"
 #include "platform/power_inhibitor.hpp"
 #include "platform/native_ui/notifications.hpp"
-#include "remote_control/remote_control_service.hpp"
 #include "session/session_manager.hpp"
 #include "config/config.hpp"
 using ftxui::Event;
@@ -95,26 +94,6 @@ void TuiTurnLifecycle::busy_changed(bool busy) {
                 }
                 viewport.clamp_focus(state);
             }
-        }
-    }
-    // remote-control 出站:回合结束时把游标之后新增的 assistant 文本逐条
-    // 转发给 IM 桥。挂在回合结束而不是 on_message:流式期间 assistant 气泡
-    // 原地增量更新,逐 delta 转发会把半截文本刷给 IM。游标语义见 hub 注释。
-    if (!busy) {
-        auto& rc_hub = acecode::rc::remote_control_service().hub();
-        if (rc_hub.enabled()) {
-            std::size_t cursor = rc_hub.forward_cursor();
-            // /clear 会缩短 conversation,游标越界时收口,避免越界读。
-            if (cursor > state.conversation.size()) {
-                cursor = state.conversation.size();
-            }
-            for (std::size_t i = cursor; i < state.conversation.size(); ++i) {
-                const auto& m = state.conversation[i];
-                if (m.role == "assistant" && !m.is_tool) {
-                    rc_hub.notify_assistant_text(m.content);
-                }
-            }
-            rc_hub.set_forward_cursor(state.conversation.size());
         }
     }
     if (!busy && !state.pending_queue.empty()) {

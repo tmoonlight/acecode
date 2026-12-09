@@ -7,7 +7,6 @@
 #include "session/session_load_metrics.hpp"
 #include "session/archived_session_index.hpp"
 #include "computer_use/runtime.hpp"
-#include "remote_control_session_event.hpp"
 #include "web/handlers/channels_handler.hpp"
 #include "channels/core/host.hpp"
 #include "session_status_routing.hpp"
@@ -1748,21 +1747,7 @@ json WebServer::Impl::sessions_for_workspace(const acecode::desktop::WorkspaceMe
     }
     page.has_more = emit < rows.size() || !disk_page.exhausted;
 
-    // Desktop 的 /rc 会话背景以 daemon 持久化绑定为权威。只在锁内快照
-    // session id，随后再标注列表，避免序列化每一项时重复持锁，也绝不把
-    // remote-control token / channel 配置暴露给前端。
-    std::string remote_control_session_id;
-    if (deps.app_config) {
-        std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
-        remote_control_session_id = deps.app_config->remote_control.bound_session_id;
-    }
-    for (auto& item : arr) {
-        item["remote_control_bound"] =
-            !remote_control_session_id.empty() &&
-            item.value("id", std::string{}) == remote_control_session_id;
-    }
-    // 消息通道(QQ / Telegram)绑定的会话同样显示电脑图标;/rc 专属行为仍只看
-    // remote_control_bound(design D12)。
+    // 消息通道(QQ / Telegram 等)绑定的会话显示电脑图标。
     if (deps.channel_host) annotate_channel_bound(arr, deps.channel_host->bound_sessions());
     if (page_out) *page_out = page;
     return arr;
@@ -1871,7 +1856,7 @@ json WebServer::Impl::recent_feedback_sessions(
 
 std::optional<SessionMeta>
 WebServer::Impl::find_no_workspace_session_meta(const std::string& id) const {
-    // 逻辑下沉到 session 层与 remote-control binder 的启动重建共用;
+    // 逻辑在 session 层(session_registry.hpp 的同名函数);
     // 空 cache_root 由被调方回退 default_no_workspace_cache_root()。
     return acecode::find_no_workspace_session_meta(id, deps.no_workspace_cache_root);
 }
@@ -2768,24 +2753,6 @@ void WebServer::Impl::broadcast_session_status(const json& payload) {
         const bool wants_session = session_status_matches_subscriptions(
             state->status_sessions, session_id, parent_session_id);
         if (!wants_workspace && !wants_session) continue;
-        try { conn->send_text(text); } catch (...) {}
-    }
-}
-
-void WebServer::Impl::broadcast_remote_control_session_selected(
-    const std::string& session_id,
-    const std::string& workspace_hash,
-    const std::string& cwd,
-    bool no_workspace,
-    const std::string& title,
-    const std::string& updated_at) {
-    if (session_id.empty()) return;
-    const json msg = remote_control_session_selected_event_json(
-        session_id, workspace_hash, cwd, no_workspace, title, updated_at);
-    const auto text = msg.dump();
-    std::lock_guard<std::mutex> lk(ws_mu);
-    for (const auto& [conn, state] : ws_connections) {
-        if (!state) continue;
         try { conn->send_text(text); } catch (...) {}
     }
 }

@@ -508,26 +508,6 @@ struct GitContextConfig {
     int timeout_ms = 3000; // 单条 git 命令超时,clamp [500, 30000]
 };
 
-// TUI /remote-control 基座配置(openspec add-remote-control)。
-// token 持久化后,channel bridge 跨 ACECode 重启无需重新配对;首次
-// /remote-control on 或默认 channel 激活时自动生成并写回。
-struct RemoteControlConfig {
-    struct ChannelPluginConfig {
-        std::string manifest_path;                 // 外部 channel 插件 manifest
-        int timeout_ms = 10000;                    // 激活/解除绑定进程超时
-        nlohmann::json settings = nlohmann::json::object(); // 透传给插件
-    };
-
-    int port = 28190;          // loopback listener 端口(避开 daemon 默认 12399)
-    std::string token;         // 空 = 首次启用时生成并持久化
-    std::string outbound_url;  // manual 出站 webhook;空 = 仅入站/等待插件
-    std::string default_channel;
-    // daemon 托管模式:/rc 绑定的 Web 会话 id。非空且该会话存在时,daemon
-    // worker 启动即自动 start 服务 + 激活默认 channel + 重建绑定。TUI 不读写。
-    std::string bound_session_id;
-    std::map<std::string, ChannelPluginConfig> channels;
-};
-
 struct UpgradeConfig {
     std::string base_url = "http://2017studio.imwork.net:82/aupdate/";
     int timeout_ms = 30000;
@@ -710,7 +690,6 @@ struct AppConfig {
     ComputerUseConfig computer_use;              // Native desktop control, explicitly enabled
     IosSimulatorConfig ios_simulator;            // Xcode 模拟器控制与实时面板(macOS)
     GitContextConfig git_context;                // git 感知(参见 add-git-context)
-    RemoteControlConfig remote_control;          // TUI /remote-control channel 托管
     UpgradeConfig upgrade;                       // explicit self-upgrade command config
     AskConfig ask;                               // AskUserQuestion 跨端题目数量
     TuiConfig tui;                               // 终端渲染策略(legacy fallback 等)

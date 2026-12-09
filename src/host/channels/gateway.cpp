@@ -1,9 +1,9 @@
 #include "gateway.hpp"
 #include "remote_control/channel_question_bridge.hpp"
 #include "remote_control/remote_control_hub.hpp"
-#include "remote_control/remote_control_service.hpp"
 #include "remote_control/rc_session_navigation.hpp"
-#include "remote_control/session_channel_binder.hpp"
+#include "remote_control/channel_session_events.hpp"
+#include "random_token.hpp"
 #include "session/attachment_store.hpp"
 #include "session/output_attachments.hpp"
 #include "session/session_storage.hpp"
@@ -202,7 +202,7 @@ struct Gateway::Impl {
         auto b = std::make_shared<Binding>();
         b->address = address; b->id = *id;
         b->cwd = deps.session_cwd(*id);
-        b->hub.enable("channel-internal", *id,
+        b->hub.enable(*id,
             std::make_shared<Sender>(state, address, deps.request, *id, b->cwd));
         std::weak_ptr<Binding> weak = b;
         b->subscription = deps.sessions.subscribe(*id, [weak](const SessionEvent& e) {
@@ -320,7 +320,7 @@ Json Gateway::receive(const Json& message) {
         for (const auto& pair : g.pairs)
             if (pair.second.address.key() == address.key()) return {{"status", "pairing_required"}};
         if (g.pairs.size() == 64) return {{"status", "pairing_limit"}};
-        const auto code = rc::generate_remote_control_token().substr(0, 10);
+        const auto code = random_hex_token().substr(0, 10);
         g.pairs[code] = {address, now + std::chrono::minutes(10)};
         g.deps.request("send", {{"account", address.account}, {"chat", address.chat}, {"quote_id", id},
             {"text", "ACECode pairing code: " + code +
@@ -439,7 +439,7 @@ void Gateway::shutdown() {
         auto& b = item.second;
         { std::lock_guard<std::recursive_mutex> guard(b->mu); b->closed = true; }
         g.deps.sessions.unsubscribe(b->id, b->subscription);
-        b->hub.clear_inbound_route();
+        b->hub.drain_outbound();
         b->hub.disable();
     }
     g.bindings.clear();

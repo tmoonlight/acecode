@@ -52,12 +52,14 @@ TEST(ChannelBoundaryGuard, ProductSpecificIdentifierDoesNotEnterCoreSurfaces) {
     const fs::path root = acecode::test_support::find_repo_root(__FILE__);
     const std::vector<fs::path> scan_roots = {
         root / "src" / "host" / "remote_control",
-        root / "src" / "apps" / "tui" / "commands" / "remote_control_command.cpp",
-        root / "src" / "apps" / "tui" / "commands" / "remote_control_command.hpp",
+        // 外部平台插件(连接器增量包)只经消息通道接入,核心与插件宿主都不得出现产品名。
+        root / "src" / "host" / "channels",
+        root / "src" / "adapters" / "im",
+        root / "src" / "apps" / "daemon" / "im_channels.cpp",
         root / "src" / "base" / "config" / "config.cpp",
         root / "src" / "base" / "config" / "config.hpp",
         root / "tests" / "remote_control",
-        root / "tests" / "tui" / "commands" / "remote_control_command_test.cpp",
+        root / "tests" / "channels",
         root / "tests" / "config",
         root / "README.md",
         root / "README_CN.md",

@@ -1,6 +1,6 @@
 #include "runtime.hpp"
 #include "platform/process/os_process.hpp"
-#include "remote_control/remote_control_service.hpp"
+#include "random_token.hpp"
 #include "utils/atomic_file.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
@@ -113,7 +113,7 @@ struct Runtime::Impl {
     void host() {
         state.reload_history();
         gateway = std::make_unique<Gateway>(state, deps);
-        const auto token = rc::generate_remote_control_token();
+        const auto token = random_hex_token();
         app = std::make_unique<crow::SimpleApp>();
         CROW_ROUTE((*app), "/channels").methods(crow::HTTPMethod::Post)
             ([this, token](const crow::request& request) {

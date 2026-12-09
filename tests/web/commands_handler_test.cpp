@@ -94,25 +94,23 @@ TEST_F(CommandsHandlerTest, NoWorkspaceCwdOmitsSkillsField) {
     EXPECT_FALSE(payload.contains("skills")) << "缺 workspace_cwd 不应输出 skills 字段";
     EXPECT_FALSE(payload.contains("commands")) << "缺 workspace_cwd 不应输出 commands 字段";
 
-    ASSERT_EQ(payload["builtins"].size(), 10u);
+    ASSERT_EQ(payload["builtins"].size(), 9u);
     EXPECT_EQ(payload["builtins"][0]["name"].get<std::string>(), "init");
     EXPECT_EQ(payload["builtins"][1]["name"].get<std::string>(), "compact");
     EXPECT_EQ(payload["builtins"][2]["name"].get<std::string>(), "feedback");
     EXPECT_EQ(payload["builtins"][3]["name"].get<std::string>(), "goal");
     EXPECT_EQ(payload["builtins"][4]["name"].get<std::string>(), "plan");
     EXPECT_EQ(payload["builtins"][5]["name"].get<std::string>(), "lsp");
-    // 回归:B-Task 8 复审发现 rc/remote-control 只进了可执行白名单
-    // (builtin_command_handler / 前端 parseExecutableBuiltinCommand),
-    // builtins payload 漏加 → Web 输入框打 /r 没有下拉补全。
     EXPECT_EQ(payload["builtins"][6]["name"].get<std::string>(), "sandbox");
     // /memory 与 TUI 同一份文本实现,网页斜杠下拉也要列出(openspec unify-memory-system 6.3)。
     EXPECT_EQ(payload["builtins"][7]["name"].get<std::string>(), "memory");
     // /swarm 切换会话级蜂群模式(openspec add-mesh-swarm-mode),三端同一份实现。
     EXPECT_EQ(payload["builtins"][8]["name"].get<std::string>(), "swarm");
-    // rc 是 remote-control 的别名,挂在 aliases 上而不是单列一条:
-    // 回归:旧响应把两者各列一条,Web 下拉里出现两行几乎相同的命令。
-    EXPECT_EQ(payload["builtins"][9]["name"].get<std::string>(), "remote-control");
-    EXPECT_EQ(payload["builtins"][9]["aliases"], nlohmann::json::array({"rc"}));
+    // 旧的 /rc(/remote-control)已随旧远程控制协议删除,不再出现在下拉里。
+    for (const auto& builtin : payload["builtins"]) {
+        EXPECT_NE(builtin["name"].get<std::string>(), "remote-control");
+        EXPECT_FALSE(builtin.contains("aliases"));
+    }
     for (const auto& builtin : payload["builtins"]) {
         EXPECT_FALSE(builtin["description"].get<std::string>().empty());
     }
@@ -233,8 +231,6 @@ TEST_F(CommandsHandlerTest, BuiltinDescriptionsMatchTuiRegistration) {
               "Enter plan mode or start planning a described task");
     EXPECT_EQ(payload["builtins"][5]["description"].get<std::string>(),
               "Show LSP server status (connected/broken/not installed)");
-    // rc / remote-control 的描述与 src/tui/commands/remote_control_command.cpp
-    // 的 TUI 注册文案保持一致。
     EXPECT_EQ(payload["builtins"][6]["description"].get<std::string>(),
               "Show the bash sandbox status, or /sandbox off|on for this session");
     // /memory 与 src/apps/tui/commands/memory_command.cpp 的 TUI 注册文案一致。
@@ -243,8 +239,6 @@ TEST_F(CommandsHandlerTest, BuiltinDescriptionsMatchTuiRegistration) {
     // /swarm 与 TUI 注册文案一致(src/apps/tui/commands/swarm_mode_command.cpp)。
     EXPECT_EQ(payload["builtins"][8]["description"].get<std::string>(),
               "Show or switch swarm mode: /swarm star|mesh|off");
-    EXPECT_EQ(payload["builtins"][9]["description"].get<std::string>(),
-              "Activate a configured channel plugin or manage manual remote-control webhooks");
 }
 
 // 场景:workspace_cwd 指向某项目时,该项目 .agent/skills 下的 SKILL.md 出现在响应。

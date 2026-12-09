@@ -62,7 +62,7 @@ PAGES = {
         note("勾选“记住我”", "有的网站只在本次打开期间保留登录（没有设置过期时间），这类登录退出 ACECode 后都会失效，与选项无关。登录时勾选网站提供的“记住我”或“保持登录”，下次打开才能保持登录。"))
 ], ["docs/agent-browser.md", "web/src/components/PreviewDetailsPanel.jsx", "web/src/components/SettingsPage.jsx", "web/src/components/AgentBrowserMoreMenu.jsx"]),
 
-"channels": page("在设置里连接 QQ、微信、飞书、钉钉、Telegram、Discord 或 LINE，管理机主与授权；也可使用已有渠道插件和手动 Webhook。", [
+"channels": page("在设置里连接 QQ、微信、飞书、钉钉、Telegram、Discord 或 LINE，管理机主与授权；也可通过连接器增量包接入其他平台。", [
     section("im", "连接 QQ、微信、飞书、钉钉、Telegram、Discord 与 LINE",
         '''<p>在 <strong>设置 &gt; 集成 &gt; 消息通道</strong> 中直接连接 QQ 官方机器人、微信、飞书、钉钉、Telegram、Discord 与 LINE，不需要安装插件或 Node.js；除 LINE 外都由本机主动连出，不需要公网地址，所有连接都跟随 ACECode 的代理设置。页面上每个平台一张卡片：点<strong>连接</strong>，还没配好的平台会弹出三步向导（创建机器人 → 连接 → 绑定机主），配好的直接连上；配置后的<strong>管理</strong>打开详细弹框，取消连接、更换凭据、机主与访问管理、错误提示和收发计数在这里查看。卡片保持简洁，待批准请求徽章位于连接按钮左侧。连接向导和管理弹框使用关闭按钮退出，点击外部不会关闭。更多诊断信息还可在后台进程的日志里查看（数据目录下 <code>logs/daemon-日期.log</code>，带 <code>[channels/…]</code> 前缀）。</p>''',
         table(["平台", "配置方式"], [["QQ", "点<strong>连接</strong>后向导直接显示二维码，用手机 QQ 扫码并确认，机器人会自动创建并配置，扫码人成为机主。也可以改为<strong>手动填写 AppID / AppSecret</strong>，保存前会先验证。未经个人认证的机器人只有管理员本人能使用，并且只能加入管理员担任群主的群。"], ["Telegram", "向导第一步说明如何在 @BotFather 创建机器人，粘贴 Token 后会先验证。连上后在“绑定机主”一步用手机相机扫码（Telegram 自带的扫码只能登录设备，扫不了这个），在 Telegram 里点<strong>开始</strong>即成为机主；电脑上登录了 Telegram 也可以直接点链接，或点<strong>复制链接</strong>。"], ["微信", "点<strong>连接</strong>后用微信扫码并在手机上确认，扫码的微信号自动成为机主，也是唯一能使用它的人。微信机器人只支持私聊；登录失效时卡片会提示，重新扫码即可。"], ["飞书", "在飞书开放平台创建企业自建应用、添加机器人能力并开通 im:message 等权限，填入 App ID 与 App Secret（可选飞书或 Lark）。连上之后回到开放平台，把订阅方式保存为<strong>使用长连接接收事件</strong>、添加<strong>接收消息 v2.0</strong>事件并发布版本（飞书要求长连接在线时才能保存）。"], ["钉钉", "在钉钉开放平台创建企业内部应用、添加机器人并选择 <strong>Stream 模式</strong>，开通机器人发送消息权限后发布，填入 Client ID 与 Client Secret。"], ["Discord", "在 Discord 开发者后台新建应用，在 Bot 页复制 Token 并打开 <strong>Message Content Intent</strong>，粘贴 Token 后用向导给出的邀请链接把机器人拉进服务器。私信与频道里 @机器人 都能用。"], ["LINE", "在 LINE Official Account Manager 建官方账号并启用 Messaging API，填入 Channel ID 与 Channel secret；在控制台打开 Use webhook、关闭自动回应。LINE 只能回调公网地址：公网地址留空时 ACECode 用 cloudflared 自动建立临时隧道（先用 <code>winget install --id Cloudflare.cloudflared</code> 安装），也可以填写自己的 HTTPS 地址。"]]),
@@ -71,19 +71,10 @@ PAGES = {
         '''<p>每个私聊（或群里的每位成员）绑定一个 ACECode 会话，第一条消息会自动新建无项目会话并使用默认权限。被绑定的会话在侧栏显示对应消息平台的图标，同一个 ACECode 会话只能绑定一个 IM 会话；在 Desktop 里向它输入时，回复也会发到聊天。图片和文件会导入会话附件，QQ 语音使用平台识别出的文字。通道由后台进程托管：在“常规”中勾选“退出 ACECode 后继续运行后台进程”时，关闭 Desktop 后通道仍然在线。</p>''',
         note("关于 QQ 回复额度", "QQ 对每条消息的被动回复有次数与时间限制。超出后 ACECode 改发主动消息；仍被拒绝时先暂存，等对方下一条消息时补发。暂存只在内存里，后台进程重启会丢失，但会话记录完整。")),
 
-    section("configure", "通过插件连接其他渠道",
-        '''<p>先按渠道插件的说明安装它的可执行程序、完成平台认证并取得 manifest 文件。ACECode 使用 <code>remote_control.channels</code> 保存插件配置，使用 <code>remote_control.default_channel</code> 指定默认渠道。只输入消息平台名称不会自动安装插件。</p>''',
-        code('{\n  "remote_control": {\n    "default_channel": "my-channel",\n    "channels": {\n      "my-channel": {\n        "manifest_path": "/absolute/path/to/channel-plugin.json",\n        "timeout_ms": 10000,\n        "settings": {}\n      }\n    }\n  }\n}', "JSON · 合并到主配置，路径与 settings 按插件说明填写"),
-        '''<p>在要绑定的会话中提交 <code>/rc</code>，它是 <code>/remote-control</code> 的别名，会激活默认渠道。确认返回已连接状态后，从消息平台发一条简单请求，检查是否进入目标会话并能收到回复。</p>''',
-        figure("AD-09", "渠道绑定与远程消息", "展示 /rc 返回的已连接状态和会话绑定标记，以及一条测试消息的往返；必须遮挡 Token、Webhook 密钥与私人聊天。")),
-    section("sessions", "在渠道中切换会话",
-        '''<p>通过上一节插件方式连接、由 daemon 托管的渠道可使用以下会话导航命令；内置 IM 通道以第一节的命令表和聊天内 <code>/help</code> 为准。这些控制命令由后台处理，不会作为普通问题交给当前模型。</p>''',
-        table(["在渠道发送", "结果"], [["<code>/sessions</code>", "列出最近十个普通、未归档会话。"], ["<code>/sessions more</code> 或 <code>/sessions all</code>", "查看完整目录。"], ["<code>/sessions search 关键词</code>", "搜索最多五个匹配结果。"], ["<code>/sessions 2</code>", "选择最近一次列表中的第 2 个会话。"]]),
-        '''<p><code>/session</code> 和 <code>/resume</code> 是同一组渠道导航的别名。列表包含有工作区与无工作区的普通任务，不包含已归档任务和子代理。切换成功后以确认信息中的会话名称为准，再发送后续工作。</p><p>目标会话无法恢复时，原连接会保留。运行中的控制请求还在处理时，不要连续发送大量列表和切换命令。桌面前端可以收到切换提示，但渠道本身的会话选择不依赖桌面窗口保持打开。</p>'''),
-    section("manage", "查看状态、解绑与手动接入",
-        code("/rc show\n/rc off", "在 ACECode 会话中查看状态与解除绑定"),
-        '''<p>show 展示当前连接、入站与出站状态，内容可能包含认证信息，不要直接公开截图。off 解除当前绑定。daemon 托管模式会保存绑定会话并在后续启动时尝试恢复，单纯关闭桌面窗口不等于主动解绑。</p><p>手动集成使用 <code>/remote-control on</code> 启动本地入站服务，再通过 <code>/remote-control url &lt;webhook-url&gt;</code> 指定出站地址。入站使用 <code>POST /rc/send</code>、<code>X-ACECode-RC-Token</code> 请求头和 <code>{"text":"消息"}</code> 正文；按 show 的实际地址接入。</p><p>远程消息控制与<a href="web.html#remote">远程 Web</a>是两套入口，认证头与端口也不同。需要实现自己的渠道时，参见<a href="extension-development.html#channel">渠道插件协议</a>。</p>''')
-], ["src/base/config/config.hpp", "src/apps/tui/commands/remote_control_command.cpp", "src/host/remote_control/session_channel_binder.cpp", "docs/channel-plugin-protocol.md", "docs/channels.md", "src/host/channels/core/host.cpp", "web/src/components/ChannelsSettings.jsx"]),
+    section("plugins", "通过连接器增量包接入其他平台",
+        '''<p>连接器增量包可以在内置平台旁边加一张自己的平台卡片。增量包把 <code>channel-platform.json</code> 清单和插件程序放进数据目录的 <code>connectors/&lt;目录&gt;/</code>，后台进程启动时登记，所以卡片只在装了增量包时出现。插件作为子进程运行，负责登录、连接和消息存储；会话绑定、聊天命令和回复方式与内置平台相同。</p><p>插件平台使用<strong>本人账号</strong>：插件以你的身份登录，没有机器人，只有你发给自己的消息会进入会话。点<strong>连接</strong>即开启卡片，登录由插件处理；插件报告需要重新登录（例如账号在别的客户端登录）时，卡片显示<strong>需要登录</strong>和<strong>登录</strong>按钮，登录前通道不可用。</p>''',
+        '''<p>声明了群聊能力的插件会在卡片的<strong>管理</strong>里多出<strong>群聊代答</strong>：填写群 ID、轮询间隔、消息前缀和代答提示词。到点且有他人发言时，这些群的消息汇总后交给专门的代答会话；该会话只有只读工具，只能通过 <code>send_to_group_chat</code> 在群里发言（带上你设的前缀，默认无），@你的消息优先处理。代答提示词决定它可以发什么、回应哪些请求。</p><p>需要开发自己的平台插件时，参见<a href="extension-development.html#channel">平台插件协议</a>。</p>''')
+], ["docs/channels.md", "docs/channel-platform-plugin.md", "src/host/channels/core/host.cpp", "src/host/channels/core/plugin_platforms.cpp", "web/src/components/ChannelsSettings.jsx"]),
 
 "examples": page("用四个完整流程练习把目标、范围、执行和验证连在一起。示例提示可直接修改后使用。", [
     section("new-project", "新项目实战",

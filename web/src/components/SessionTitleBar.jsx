@@ -1,8 +1,6 @@
 import { isDismissShortcut } from '../lib/shortcutBindings.js';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { VsIcon } from './Icon.jsx';
-import { tr } from '../i18n/index.js';
 import { SESSION_HEADER_CONTEXT_MENU_DELEGATE } from '../lib/desktopContextMenu.js';
 import { useSessionTitleAnimation } from '../lib/useSessionTitleAnimation.js';
 import { SessionTitleText } from './SessionTitleText.jsx';
@@ -54,7 +52,6 @@ export function SessionTitleBar({
   titleReady: sessionTitleReady = true,
   showLabel = true,
   workspaceLabel: sessionWorkspaceLabel,
-  remoteControlBound: sessionRemoteControlBound,
   auxiliaryTitle = null,
   renaming = false,
   onRenameCommit,
@@ -63,19 +60,14 @@ export function SessionTitleBar({
   children,
 }) {
   // 共享会话页(别人分享给我的会话)不是本机会话:标题与旁边的标签由页面给,
-  // 本机会话的标题、工作区名、远程控制标记在这一页都不适用。
+  // 本机会话的标题、工作区名在这一页都不适用。
   const title = auxiliaryTitle ? auxiliaryTitle.title : sessionTitle;
   const titleReady = auxiliaryTitle ? true : sessionTitleReady;
   const workspaceLabel = auxiliaryTitle ? (auxiliaryTitle.label || '') : sessionWorkspaceLabel;
-  const remoteControlBound = auxiliaryTitle ? false : sessionRemoteControlBound;
   const titleAnimation = useSessionTitleAnimation(sessionRef, title, titleReady);
   const label = showLabel && (
     <div ref={labelRef} className="ace-session-title flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
       <span className="ace-session-title-text flex min-w-0 items-center gap-1.5">
-        {remoteControlBound && (
-          <VsIcon name="computer" size={14} className="text-accent"
-            alt={tr('remoteControl.connectedSession')} data-remote-control-session-icon="true" />
-        )}
         {renaming ? (
           <SessionTitleRenameInput title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (

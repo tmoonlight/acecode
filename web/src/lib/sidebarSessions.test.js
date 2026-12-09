@@ -3,19 +3,12 @@ import {
   SIDEBAR_SESSION_COLLAPSE_LIMIT,
   allowSidebarSessionListRevealExpansion,
   allowSidebarWorkspaceAutoExpand,
-  applyRemoteControlSessionSelection,
-  clearRemoteControlSessionBindings,
-  completeRemoteControlSurgeRequest,
   expandedSessionListsAfterWorkspaceCollapseAll,
   expandedSessionListsAfterWorkspaceDisclosure,
-  nextRemoteControlSurgeRequest,
   reconcileSidebarSessions,
   reorderSidebarWorkspaceSession,
-  remoteControlSurgeTargetKey,
   sessionListNeedsRevealExpansion,
   sessionMatchesRevealTarget,
-  shouldRunRemoteControlForcedSurge,
-  shouldStartRemoteControlSurge,
   sidebarSessionHasWorktree,
   sidebarSessionMarker,
   sidebarRevealTarget,
@@ -61,125 +54,6 @@ test('sidebarSessionMarker gives LOOP alarm priority over worktree', () => {
     loop_execution: {},
     worktree: { name: 'ses-abc' },
   }), 'worktree');
-});
-
-test('remote-control surge starts only on a false-to-true binding transition', () => {
-  assert.equal(shouldStartRemoteControlSurge(false, true), true);
-  assert.equal(shouldStartRemoteControlSurge(undefined, true), true);
-  assert.equal(shouldStartRemoteControlSurge(true, true), false);
-  assert.equal(shouldStartRemoteControlSurge(true, false), false);
-  assert.equal(shouldStartRemoteControlSurge(false, false), false);
-});
-
-test('remote-control selection clears old bindings and keeps the selected row bound', () => {
-  const result = applyRemoteControlSessionSelection([
-    { id: 'old', workspace_hash: 'w1', remote_control_bound: true },
-    { id: 'other', workspace_hash: 'w1' },
-  ], {
-    id: 'target',
-    workspace_hash: 'w2',
-    title: 'Target',
-  });
-
-  assert.deepEqual(result.map((session) => ({
-    id: session.id,
-    workspace: session.workspace_hash,
-    bound: session.remote_control_bound,
-  })), [
-    { id: 'old', workspace: 'w1', bound: false },
-    { id: 'other', workspace: 'w1', bound: undefined },
-    { id: 'target', workspace: 'w2', bound: true },
-  ]);
-});
-
-test('remote-control surge target key distinguishes workspace and no-workspace rows', () => {
-  assert.equal(
-    remoteControlSurgeTargetKey({ id: 's1', workspace_hash: 'w1' }),
-    'workspace\u0000w1\u0000s1',
-  );
-  assert.equal(
-    remoteControlSurgeTargetKey({ id: 's1', no_workspace: true }),
-    'no-workspace\u0000\u0000s1',
-  );
-});
-
-test('authoritative refresh replaces an optimistic remote-control selection', () => {
-  const optimistic = applyRemoteControlSessionSelection([
-    { id: 'a', workspace_hash: 'w1', remote_control_bound: false },
-    { id: 'b', workspace_hash: 'w2', remote_control_bound: true },
-  ], {
-    id: 'a',
-    workspace_hash: 'w1',
-  });
-  const surge = nextRemoteControlSurgeRequest(null, remoteControlSurgeTargetKey(optimistic[0]), 1);
-  const refreshed = reconcileSidebarSessions(optimistic, [
-    { id: 'a', workspace_hash: 'w1', remote_control_bound: false },
-    { id: 'b', workspace_hash: 'w2', remote_control_bound: true },
-  ]);
-
-  assert.deepEqual(refreshed.map((session) => [session.id, session.remote_control_bound]), [
-    ['a', false],
-    ['b', true],
-  ]);
-  assert.equal(completeRemoteControlSurgeRequest(surge, 1), null);
-});
-
-test('duplicate same-target selection coalesces during one surge window', () => {
-  const first = nextRemoteControlSurgeRequest(null, 'workspace\u0000w1\u0000a', 4);
-  const duplicate = nextRemoteControlSurgeRequest(first, 'workspace\u0000w1\u0000a', 5);
-  const laterReplay = nextRemoteControlSurgeRequest(
-    completeRemoteControlSurgeRequest(first, 4),
-    'workspace\u0000w1\u0000a',
-    5,
-  );
-
-  assert.equal(duplicate, first);
-  assert.deepEqual(laterReplay, {
-    targetKey: 'workspace\u0000w1\u0000a',
-    sequence: 5,
-  });
-});
-
-test('authoritative refresh to another binding blocks a stale pre-RAF surge', () => {
-  const optimistic = applyRemoteControlSessionSelection([
-    { id: 'a', workspace_hash: 'w1', remote_control_bound: false },
-    { id: 'b', workspace_hash: 'w2', remote_control_bound: false },
-  ], {
-    id: 'a',
-    workspace_hash: 'w1',
-  });
-  const scheduled = nextRemoteControlSurgeRequest(
-    null,
-    remoteControlSurgeTargetKey(optimistic[0]),
-    7,
-  );
-  const refreshed = reconcileSidebarSessions(optimistic, [
-    { id: 'a', workspace_hash: 'w1', remote_control_bound: false },
-    { id: 'b', workspace_hash: 'w2', remote_control_bound: true },
-  ]);
-  const refreshedA = refreshed.find((session) => session.id === 'a');
-
-  assert.equal(
-    shouldRunRemoteControlForcedSurge(
-      refreshedA.remote_control_bound,
-      scheduled.sequence,
-      scheduled.sequence,
-    ),
-    false,
-  );
-  assert.equal(shouldRunRemoteControlForcedSurge(true, scheduled.sequence, 8), false);
-  assert.equal(shouldRunRemoteControlForcedSurge(true, scheduled.sequence, scheduled.sequence), true);
-  assert.deepEqual(refreshed.map((session) => [session.id, session.remote_control_bound]), [
-    ['a', false],
-    ['b', true],
-  ]);
-});
-
-test('stale surge completion cannot clear a newer target sequence', () => {
-  const newer = nextRemoteControlSurgeRequest(null, 'workspace\u0000w2\u0000b', 8);
-
-  assert.equal(completeRemoteControlSurgeRequest(newer, 7), newer);
-  assert.equal(completeRemoteControlSurgeRequest(newer, 8), null);
 });
 
 test('five or fewer sidebar sessions are not collapsible', () => {
@@ -615,18 +489,6 @@ test('reconcileSidebarSessions keeps backfilled older sessions in time order', (
 
   const withFresh = [...incoming, at('d21', 21)];
   assert.deepEqual(reconcileSidebarSessions(previous, withFresh).map((s) => s.id), ['d21', 'd20', 'd19', 'd18', 'd17', 'd16']);
-});
-
-test('remote-control off clears the bound row without rewriting unrelated sessions', () => {
-  const untouched = { id: 'other', workspace_hash: 'w2' };
-  const result = clearRemoteControlSessionBindings([
-    { id: 'bound', workspace_hash: 'w1', remote_control_bound: true },
-    untouched,
-  ]);
-  assert.equal(result[0].remote_control_bound, false);
-  assert.equal(result[0].remoteControlBound, false);
-  assert.equal(result[1], untouched);
-  assert.equal(clearRemoteControlSessionBindings([untouched])[0], untouched);
 });
 
 test('reorderSidebarWorkspaceSession moves rows within one workspace only', () => {

@@ -5,7 +5,7 @@
 #include "config/config.hpp"
 #include "platform/process/os_process.hpp"
 #include "utils/logger.hpp"
-#include "remote_control/session_channel_binder.hpp"
+#include "remote_control/channel_session_events.hpp"
 #include "session/session_history_page.hpp"
 #include "session/session_storage.hpp"
 #include "session_host/session_registry.hpp"

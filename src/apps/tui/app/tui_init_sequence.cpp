@@ -1,8 +1,8 @@
 #include "tui/app/tui_init_sequence.hpp"
 #include "utils/scope_exit.hpp"
 namespace acecode::tui {
-const std::array<TuiInitStage, 22> & TuiInitSequence::order() {
-    static const std::array<TuiInitStage, 22> stages{{
+const std::array<TuiInitStage, 21> & TuiInitSequence::order() {
+    static const std::array<TuiInitStage, 21> stages{{
         TuiInitStage::Environment,
         TuiInitStage::Services,
         TuiInitStage::InitialState,
@@ -22,7 +22,6 @@ const std::array<TuiInitStage, 22> & TuiInitSequence::order() {
         TuiInitStage::Notifications,
         TuiInitStage::ResumePicker,
         TuiInitStage::FinalAgentCallbacks,
-        TuiInitStage::InboundSubmit,
         TuiInitStage::Animation,
         TuiInitStage::Components,
     }};

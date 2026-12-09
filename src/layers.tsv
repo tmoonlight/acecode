@@ -70,7 +70,7 @@ restrict	src/adapters/computer_use/native_*				R6	computer-helper			-
 restrict	src/adapters/computer_use/macos_*.mm				R6	computer-helper			-
 restrict	src/adapters/computer_use/pointer_*				R6	computer-helper			-
 thirdparty					R7	^(ftxui/|ftxui\.)			tui;cli
-thirdparty					R7	^(crow/|crow\.)			web;daemon;channels;remote_control
+thirdparty					R7	^(crow/|crow\.)			web;daemon;channels
 thirdparty					R7	^(webview/|webview\.)			desktop
 thirdparty					R7	^(mcp/|mcp_|cpp-mcp/)			tool
 thirdparty					R7	^(winpty\.h|winpty/)			pty
@@ -141,7 +141,6 @@ ownership_allow	src/apps/tui/app/animation_ticker.cpp			1	R15:unsafe_capture	ace
 ownership_allow	src/apps/tui/app/copilot_auth_task.cpp			1	R15:unsafe_capture	CopilotAuthTask::CopilotAuthTask	ownership/final-audit		call=JoiningThread; C5 last-member JoiningThread joins before provider snapshot and lifetime token
 ownership_allow	src/apps/tui/app/copilot_auth_task.cpp			1	R15:unsafe_capture	CopilotAuthTask::authenticate	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning
 ownership_allow	src/apps/tui/app/full_screen_surfaces.hpp			2	R15:unsafe_capture	FullScreenSurfaces	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning
-ownership_allow	src/apps/tui/app/inbound_submit_registration.cpp			1	R15:unsafe_capture	InboundSubmitRegistration::InboundSubmitRegistration	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning
 ownership_allow	src/apps/tui/app/mcp_status_binding.cpp			1	R15:unsafe_capture	McpStatusBinding::McpStatusBinding	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning
 ownership_allow	src/apps/tui/app/model_pool_monitor_subscription.cpp			1	R15:unsafe_capture	ModelPoolMonitorSubscription::changed	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning
 ownership_allow	src/apps/tui/app/tui_agent_bridge.hpp			1	R15:unsafe_capture	TuiAgentBridge	ownership/final-audit		call=with; Synchronous borrow; LifetimeRef::with admits and finishes its callback before returning

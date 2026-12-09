@@ -1217,18 +1217,6 @@
     }
   },
   {
-    "article": "消息渠道与远程控制",
-    "file": "channels.html",
-    "id": "AD-09",
-    "title": "渠道绑定与远程消息",
-    "description": "展示 /rc 返回的已连接状态和会话绑定标记，以及一条测试消息的往返；必须遮挡 Token、Webhook 密钥与私人聊天。",
-    "status": "placeholder",
-    "pending": {
-      "reason": "unavailable-state",
-      "note": "未进行消息渠道绑定或向外部聊天发送消息，没有可公开的往返记录。"
-    }
-  },
-  {
     "article": "实战示例",
     "file": "examples.html",
     "id": "AD-10",

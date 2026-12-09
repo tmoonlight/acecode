@@ -44,11 +44,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gtest_inventory import parse_list, parse_xml  # noqa: E402
 
-# 本机 Windows 串行实测(2026-09-28,MSVC 2022 Release,5114 条共 390 秒)的 20 个最慢套件,
+# 本机 Windows 串行实测(2026-09-28,MSVC 2022 Release,5114 条共 390 秒)的最慢套件(原 20 个,
+# 2026-12-09 随旧 /rc 删掉了 SessionChannelBinderIntegration 与 RemoteControlService),
 # 合计约 300 秒(77%)。它们靠固定 sleep、真实网络超时与子进程撑时间,和目录搬迁几乎无关;
 # 改动直接命中这些模块时用 --filter 正向补跑对应套件。值是各套件的秒数,只作记录。
 FAST_EXCLUDED_SUITES = {
-    "SessionChannelBinderIntegration": 139.1,
     "WebServerHttp": 34.0,
     "OpenAiProviderErrorRecovery": 16.4,
     "McpManagerAsync": 15.0,
@@ -65,7 +65,6 @@ FAST_EXCLUDED_SUITES = {
     "GitContextCollectorTest": 4.7,
     "ExpertRegistry": 4.5,
     "WorktreeToolTest": 4.3,
-    "RemoteControlService": 4.3,
     "DefaultSkillSeederTest": 4.3,
     "TaskSuggestionServiceTest": 4.2,
 }
@@ -83,12 +82,9 @@ INVARIANT_GUARDS = [
 
 # 独占机器级资源、不能和别的分片同时跑的套件,分片结束后单独串行跑(快速档排除表优先于这里):
 # - DesktopSingleInstance:命名互斥体;
-# - SessionChannelBinderIntegration:每条用例绑定固定端口 286xx,两个分片同时跑就报 already in use;
 # - ComputerUsePointerOverlay:创建真实顶层窗口做命中测试,并发时互相遮挡。
 # - ManagedRemoteWebProxy:启动真实子进程并等它从 127.0.0.2 回连,6 路并发时 2 秒内等不到,单独跑稳定通过。
-# - RemoteControlService:next_port() 是从 28411 起的进程内固定序列,两个分片各自从头数就撞端口。
-SERIAL_SUITES = ["DesktopSingleInstance", "SessionChannelBinderIntegration", "ComputerUsePointerOverlay",
-                 "ManagedRemoteWebProxy", "RemoteControlService"]
+SERIAL_SUITES = ["DesktopSingleInstance", "ComputerUsePointerOverlay", "ManagedRemoteWebProxy"]
 
 ISOLATED_ENV_KEYS = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
 

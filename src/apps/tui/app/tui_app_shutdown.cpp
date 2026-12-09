@@ -4,7 +4,6 @@
 #include "tui/app/tui_screen_host.hpp"
 #include "tui/app/model_pool_monitor_subscription.hpp"
 #include "tui/app/tui_notification_binding.hpp"
-#include "tui/app/inbound_submit_registration.hpp"
 #include "tui/app/mcp_status_binding.hpp"
 #include "tui/app/animation_ticker.hpp"
 #include "tui/app/copilot_auth_task.hpp"
@@ -19,7 +18,6 @@
 #include "tool/web_search/runtime.hpp"
 #include "utils/abandonable_call.hpp"
 #include "platform/power_inhibitor.hpp"
-#include "remote_control/remote_control_service.hpp"
 #include <iostream>
 namespace acecode::tui {
 void TuiApp::shutdown_step(TuiShutdownStep step) {
@@ -42,10 +40,6 @@ void TuiApp::shutdown_step(TuiShutdownStep step) {
         break;
     case TuiShutdownStep::StopAnimation:
         if (animation_) animation_->request_stop();
-        break;
-    case TuiShutdownStep::InboundSubmit:
-        if (inbound_submit_) inbound_submit_->stop();
-        else if (services_) rc::remote_control_service().stop();
         break;
     case TuiShutdownStep::AbortAndWake: {
         agent_aborting_ = true;
