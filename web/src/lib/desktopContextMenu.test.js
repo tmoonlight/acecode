@@ -1056,3 +1056,21 @@ test('DesktopContextMenu 拼出空菜单时不弹出任何菜单', () => {
   assert.ok(guardAt > itemsAt && openAt > guardAt, '判空必须在拼完菜单之后、打开菜单之前');
   assert.match(menu.slice(guardAt, openAt), /close\(\);\s*return;/);
 });
+
+// 触发场景:在详情面板页签上点右键,当前视图里有 / 没有还能重新打开的已关闭页签。
+// 期望行为:「重新打开关闭的标签页」一直在菜单里(与浏览器的标签页菜单一致),队列空时置灰;
+// 页签上的 data-desktop-preview-tab-can-reopen 读成 canReopen。
+test('预览标签右键菜单带「重新打开关闭的标签页」,队列空时置灰', () => {
+  const reopenItem = (canReopen) => buildDesktopContextMenuItems({
+    allowNativeActions: false,
+    previewTabTarget: { key: 'terminal:1', tabType: 'terminal', canReopen },
+  }).find((item) => item.id === DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB);
+  assert.equal(reopenItem(true).enabled, true);
+  assert.equal(reopenItem(false).enabled, false);
+  const attrs = { 'data-desktop-preview-tab-key': 'terminal:1', 'data-desktop-preview-tab-can-reopen': 'true' };
+  const element = {
+    closest: (selector) => (selector.includes('data-desktop-preview-tab-key') ? element : null),
+    getAttribute: (name) => attrs[name] || '',
+  };
+  assert.equal(contextTargetsFromElement(element).previewTabTarget.canReopen, true);
+});

@@ -72,4 +72,13 @@ assert.deepEqual(shortcutEventVariants(custom), [{ key: 'J', code: 'KeyJ', ctrlK
 for (const [id, code, extra] of [['send', 'Enter', { altKey: false }], ['newline', 'KeyJ', {}], ['save', 'KeyG', {}], ['dismiss', 'KeyQ', {}], ['find', 'KeyF', {}], ['historyPrevious', 'ArrowUp', {}]]) {
   assert.equal(validateShortcut(id, chord(code, extra)), null, id);
 }
+// 触发场景:按 Ctrl+Shift+T / Cmd+Shift+T 重新打开详情面板里关掉的标签页;用户在快捷键设置里
+// 把这一项改走又录回 Ctrl+Shift+T,或想把别的动作设成 Ctrl+Shift+T。
+// 期望行为:默认两个平台都认,不带 Shift 的 Ctrl+T 不算;这一项自己录回去允许,别的动作占用它算浏览器保留键。
+assert.equal(matchesShortcutBinding({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true }, APP_SHORTCUTS.reopenPreviewTab), true);
+assert.equal(matchesShortcutBinding({ key: 'T', code: 'KeyT', metaKey: true, shiftKey: true }, APP_SHORTCUTS.reopenPreviewTab), true);
+assert.equal(matchesShortcutBinding({ key: 't', code: 'KeyT', ctrlKey: true }, APP_SHORTCUTS.reopenPreviewTab), false);
+const reopenChord = chord('KeyT', { altKey: false, shiftKey: true });
+assert.equal(validateShortcut('reopenPreviewTab', reopenChord), null);
+assert.equal(validateShortcut('newSession', reopenChord).reason, 'reserved');
 console.log('[pass] editable shortcuts: persistence, conflicts, reset, storage failure, window sync, corruption, capture and contexts');

@@ -9,6 +9,7 @@ export const APP_SHORTCUTS = Object.freeze({
   toggleRightPanel: binding('KeyE', 'E', { alt: true }),
   previewPresentation: binding('F11', 'F11', { control: true }),
   revealPreviewFile: binding('BracketLeft', '[', { control: true }),
+  reopenPreviewTab: binding('KeyT', 'T', { shift: true }),
   settings: binding('Comma', ','), shortcuts: binding('Slash', '/'),
   stop: binding('Period', '.', { shift: true }),
   forward: binding('Minus', '-'), back: binding('Minus', '-', { shift: true }),
@@ -111,6 +112,8 @@ function validOverride(value) {
 function keyReservation(id, spec) {
   const primary = spec.modifiers?.ctrl || spec.modifiers?.meta;
   const ownHistoryKey = spec.code === 'KeyZ' && ((id === 'undo' && !spec.shift) || (id === 'redo' && spec.shift));
+  // 与浏览器一样用 Ctrl+Shift+T 重新打开关闭的标签页:它自己录回这个组合不算占用浏览器按键。
+  const ownReopenKey = id === 'reopenPreviewTab' && spec.code === 'KeyT' && spec.shift;
   if (!primary && !spec.alt && !/^F\d+$/.test(spec.code)) {
     const allowed = { send: ['Enter'], newline: ['Enter'], historyPrevious: ['ArrowUp', 'ArrowDown'],
       historyNext: ['ArrowUp', 'ArrowDown'], dismiss: ['Escape'] };
@@ -119,7 +122,7 @@ function keyReservation(id, spec) {
   // These chords are browser/OS focus, editing or native-window commands.
   if (spec.code === 'Tab' || (spec.code === 'F11' && !primary && !spec.alt)
       || (spec.alt && spec.code === 'F4') || (spec.modifiers?.meta && !isMacShortcutHost())
-      || (primary && !spec.alt && !ownHistoryKey && ['KeyC', 'KeyV', 'KeyX', 'KeyA', 'KeyZ', 'KeyY', 'KeyL', 'KeyT', 'KeyW', 'KeyN', 'KeyR', 'KeyO'].includes(spec.code))
+      || (primary && !spec.alt && !ownHistoryKey && !ownReopenKey && ['KeyC', 'KeyV', 'KeyX', 'KeyA', 'KeyZ', 'KeyY', 'KeyL', 'KeyT', 'KeyW', 'KeyN', 'KeyR', 'KeyO'].includes(spec.code))
       || (!primary && spec.alt && ['ArrowLeft', 'ArrowRight'].includes(spec.code))) return 'reserved';
   if (spec.code === 'F3' && id !== 'find') return 'reserved';
   return null;

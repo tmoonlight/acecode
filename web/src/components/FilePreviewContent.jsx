@@ -24,6 +24,7 @@ import { CLEAR_PREVIEW_SELECTION_EVENT } from '../lib/inactiveSelection.js';
 import { copyTextToSystemClipboard } from '../lib/systemClipboard.js';
 import { clsx, formatBytes } from '../lib/format.js';
 import { filePreviewKind, isBlobFilePreview } from '../lib/filePreviewKind.js';
+import { isMissingFileError, missingResourceMessage } from '../lib/previewResourceMissing.js';
 import { htmlPreviewFileUrl, isHtmlPreviewPath } from '../lib/htmlPreview.js';
 import {
   editableFileConflict,
@@ -362,7 +363,7 @@ export function FilePreviewContent({
             msg = `读取失败 (HTTP ${err.status})`;
           }
         }
-        setState({ status: 'error', kind: nextKind, text: '', error: msg, lang: '', size: extraSize, previewUrl: '', contentType: '', blob: null });
+        setState({ status: 'error', kind: nextKind, text: '', error: msg, missing: isMissingFileError(err), lang: '', size: extraSize, previewUrl: '', contentType: '', blob: null });
       });
       return () => {
         cancelled = true;
@@ -437,7 +438,7 @@ export function FilePreviewContent({
           msg = `读取失败 (HTTP ${err.status})`;
         }
       }
-      setState({ status: 'error', kind: nextKind, text: '', error: msg, lang: '', size: extraSize, previewUrl: '', contentType: '', blob: null });
+      setState({ status: 'error', kind: nextKind, text: '', error: msg, missing: isMissingFileError(err), lang: '', size: extraSize, previewUrl: '', contentType: '', blob: null });
     });
 
     if ((nextKind === 'text' || nextKind === 'markdown') && isDesktopShell()) {
@@ -565,6 +566,17 @@ export function FilePreviewContent({
   );
   if (state.status === 'loading') {
     return <div className="ace-empty-state" {...previewAttrs}>{renderMenu()}加载中...</div>;
+  }
+  if (state.status === 'error' && state.missing) {
+    // 文件被删掉或挪走了(重新打开关闭的页签、点旧的文件链接时常见):专门的失效页,不当成读取出错。
+    return (
+      <div className="ace-empty-state ace-preview-missing" data-preview-missing="true" {...previewAttrs}>
+        {renderMenu()}
+        <VsIcon name="warningCircle" size={28} className="ace-preview-missing-icon" />
+        <div className="ace-preview-missing-title">{missingResourceMessage(path)}</div>
+        <div className="text-fg-mute text-[10px] opacity-70 break-all">{path}</div>
+      </div>
+    );
   }
   if (state.status === 'error') {
     return (

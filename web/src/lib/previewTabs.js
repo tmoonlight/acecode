@@ -146,6 +146,11 @@ function viewKey(scopeKey, sessionId) {
   return JSON.stringify([scopeKey || '', sessionId || '']);
 }
 
+// 视图键:页签状态里按视图存的各张表(文件页签、工具页签、顺序、最近关闭)都用它。
+export function previewViewKey({ scopeKey = '', sessionId = '' } = {}) {
+  return viewKey(scopeKey, sessionId);
+}
+
 // 「文件」页签每个视图只有一个:文件树和预览都在里面,点别的文件是原地换预览。
 // 旧状态里可能留着多个文件页签(以前一个文件一个):只认当前激活的那个,没有就认最后一个。
 function singleFileTab(source, scopeKey, sessionId) {
@@ -249,8 +254,17 @@ export function transferPreviewTabs(state, from, to, { browserPages = false } = 
   }
   next = closeVisiblePreviewTabs(next, from);
   const target = viewKey(to.scopeKey, to.sessionId);
+  // 最近关闭的页签跟着视图走:新建页发出首条消息后,在新会话里仍能重新打开。
+  const source = viewKey(from.scopeKey, from.sessionId);
+  const closed = next.closedTabsByView?.[source];
+  let closedTabsByView = next.closedTabsByView;
+  if (Array.isArray(closed) && closed.length > 0 && source !== target) {
+    closedTabsByView = { ...closedTabsByView, [target]: [...(closedTabsByView[target] || []), ...closed] };
+    delete closedTabsByView[source];
+  }
   return {
     ...next,
+    ...(closedTabsByView ? { closedTabsByView } : {}),
     tabOrderByView: { ...next.tabOrderByView, [target]: tabs.map((tab) => keys.get(tab.key)).filter(Boolean) },
     activeTabByView: { ...next.activeTabByView, [target]: keys.get(active) || '' },
   };
@@ -767,7 +781,8 @@ export function openNewTabWhenEmpty(state, context = {}) {
   return visiblePreviewTabs(state, context).length > 0 ? state : openNewTab(state, context);
 }
 
-export function openTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = '', title = '' } = {}) {
+// shellId:建终端时选的终端类型(空 = 默认终端),重新打开关闭的终端页签时照它再建一个。
+export function openTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = '', title = '', shellId = '' } = {}) {
   if (!ptyId) return state || {};
   const source = state && typeof state === 'object' ? state : {};
   const key = previewTerminalTabKey(ptyId);
@@ -778,6 +793,7 @@ export function openTerminalTab(state, { scopeKey = '', sessionId = '', ptyId = 
     ptyId: String(ptyId),
     title: String(title || '').trim(),
     exited: false,
+    ...(shellId ? { shellId: String(shellId) } : {}),
   }];
   return {
     ...source,

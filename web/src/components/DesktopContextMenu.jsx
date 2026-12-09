@@ -42,6 +42,8 @@ import { shouldUseNativeContextMenu } from '../lib/mobileShell.js';
 
 const MENU_WIDTH = 176;
 const ICON_MENU_WIDTH = 216;
+// 详情面板页签的右键菜单:「重新打开关闭的标签页」后面跟着 Ctrl+Shift+T,216 放不下一行(Windows 上标签 140px + 快捷键 92px,另给 macOS 字体留余量)。
+const PREVIEW_TAB_MENU_WIDTH = 280;
 const MENU_ROW_HEIGHT = 30;
 const MENU_PADDING = 8;
 
@@ -75,6 +77,7 @@ const ACTION_LABELS = {
   [DESKTOP_CONTEXT_ACTIONS.CLOSE_OTHER_PREVIEW_TABS]: '关闭其他',
   [DESKTOP_CONTEXT_ACTIONS.CLOSE_PREVIEW_TABS_TO_RIGHT]: '关闭右侧标签页',
   [DESKTOP_CONTEXT_ACTIONS.CLOSE_ALL_PREVIEW_TABS]: '全部关闭',
+  [DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB]: '重新打开关闭的标签页',
   [DESKTOP_CONTEXT_ACTIONS.COPY_RELATIVE_PATH]: '复制相对路径',
   [DESKTOP_CONTEXT_ACTIONS.COPY_ABSOLUTE_PATH]: '复制绝对路径',
   [DESKTOP_CONTEXT_ACTIONS.COPY_FILE_NAME]: '复制文件名',
@@ -609,7 +612,8 @@ export function DesktopContextMenu() {
       // 显式打开可以指定宽度(下拉菜单与触发行同宽,如摘要面板的目录行)。
       const width = explicit?.width > 0
         ? Math.round(explicit.width)
-        : (showIcons || contextTargets.previewPresentationTarget ? ICON_MENU_WIDTH : MENU_WIDTH);
+        : (contextTargets.previewTabTarget ? PREVIEW_TAB_MENU_WIDTH
+          : (showIcons || contextTargets.previewPresentationTarget ? ICON_MENU_WIDTH : MENU_WIDTH));
       // 按钮触发时菜单右缘对齐按钮;右键委托(placement=pointer)时像原生右键一样从光标处展开;
       // placement=below 是左缘对齐触发行、向下展开的下拉菜单。
       const x = explicit
@@ -844,6 +848,9 @@ export function DesktopContextMenu() {
           )}
           {action.id === DESKTOP_CONTEXT_ACTIONS.SHOW_IN_FILE_LIST && (
             <span className="ml-auto pl-4 text-fg-mute" aria-hidden="true">{shortcutLabel('revealPreviewFile')}</span>
+          )}
+          {action.id === DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB && (
+            <span className="ml-auto pl-4 text-fg-mute" aria-hidden="true">{shortcutLabel('reopenPreviewTab')}</span>
           )}
           {children && <VsIcon name="expandRight" size={14} className="ace-desktop-context-menu-chevron" />}
         </button>

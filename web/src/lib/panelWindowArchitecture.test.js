@@ -59,7 +59,7 @@ run('tabs are split between the two windows and native tabs stay with the host',
   assert.match(chat, /const panelWindowBrowser = !!panelWindowRole && panelWindow\?\.browser === true;/);
   assert.match(chat, /panelWindowActiveTab\(previewTabs, sharedActivePreview, lastOwnActivePreviewKeyRef\.current\)/);
   assert.match(chat, /if \(!browserSessionId \|\| !browserTabSessionId \|\| hostOwnsNativeTabs\) return;/);
-  assert.match(chat, /if \(panelWindowRole && kind !== 'one'\) \{\s+return affected\.reduce\(/);
+  assert.match(chat, /if \(panelWindowRole && kind !== 'one'\) \{\s+closed = affected\.reduce\(/);
   assert.deepEqual(
     /PANEL_WINDOW_HOST_TAB_TYPES = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(panelWindow)[1].match(/PREVIEW_TAB_TYPES\.\w+/g),
     ['PREVIEW_TAB_TYPES.SIMULATOR', 'PREVIEW_TAB_TYPES.SIDE_CHAT'],

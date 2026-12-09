@@ -72,11 +72,12 @@ run('spawning a subagent does not open the background task panel by itself', () 
   assert.doesNotMatch(taskHook, /tool_start|onSpawnStart/);
   assert.match(chat, /useSubagentTasks\(sid\);/);
   assert.doesNotMatch(chat, /onSpawnStart|openSubagentPanelForSpawn/);
-  // 打开后台任务页签只有一个入口函数,调用点全是用户操作(见上一条测试)。
+  // 打开后台任务页签只有一个入口函数,调用点全是用户操作(见上一条测试;第 4 处是重新打开
+  // 关掉的后台任务页签,Ctrl+Shift+T / 新标签页「最近关闭」)。
   const opens = chat.match(/openBackgroundTasksTab\(/g) || [];
   assert.equal(opens.length, 1);
   const callers = chat.match(/openBackgroundTasksPreview\(/g) || [];
-  assert.equal(callers.length, 3);
+  assert.equal(callers.length, 4);
 });
 
 // 场景:Desktop 的 daemon 同时服务多个工作区,子会话不在内存里(Desktop 重启后、

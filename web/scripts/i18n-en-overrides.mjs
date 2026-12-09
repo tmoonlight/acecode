@@ -3011,4 +3011,12 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "作者": "Author",
   '通知': 'Notifications',
   '应用': 'App',
+  '无法重新打开「{{p0}}」': "Couldn't reopen “{{p0}}”",
+  '「{{p0}}」要在主窗口里重新打开': 'Reopen “{{p0}}” from the main window',
+  '重新打开关闭的标签页': 'Reopen closed tab',
+  '按关闭的先后逐个恢复详情面板里关掉的标签页': 'Bring back closed detail panel tabs one at a time, most recent first',
+  '最近关闭': 'Recently closed',
+  '会话变更': 'Session changes',
+  '「{{p0}}」已经失效,可能已经被移动或移除': '“{{p0}}” is no longer available. It may have been moved or removed.',
+  '资源已经失效,可能已经被移动或移除': 'This resource is no longer available. It may have been moved or removed.',
 });

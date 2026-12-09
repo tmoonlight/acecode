@@ -1,6 +1,7 @@
 // 右侧详情面板加号打开的空白页签(版式照 Codex 桌面版的 New Tab「打开」区):
 // 文件 / 终端 / 侧边聊天 / 变更 / 浏览器。点一张卡片,对应内容就接替这个页签;
-// 没开成(取消选文件、建终端失败)时页签原样留着。
+// 没开成(取消选文件、建终端失败)时页签原样留着。下面的「最近关闭」列出还能重新打开的
+// 页签(与 Ctrl+Shift+T 同一个队列,队列空时不显示)。
 //
 // 每个 onOpen* 传 null 表示当前页面用不了(卡片禁用);浏览器卡片在宿主没有
 // 内嵌浏览器时不显示。
@@ -130,6 +131,9 @@ export function PreviewNewTab({
   onOpenSideChat,
   onOpenChanges,
   onOpenBrowser,
+  // 最近关闭、还能重新打开的页签:[{ id, label, icon }],最近关的在前。点一行,那个页签接替这个空白页签。
+  recentlyClosed = [],
+  onReopenClosed = null,
 }) {
   const rootRef = useRef(null);
   // 有的卡片要等一步(选文件、建终端、建浏览器页):等的时候别的卡片先不可点。
@@ -158,6 +162,25 @@ export function PreviewNewTab({
             <ToolCard icon="globe" label="浏览器" disabled={pending || !onOpenBrowser} onClick={run(onOpenBrowser)} />
           )}
         </div>
+        {recentlyClosed.length > 0 && onReopenClosed && (
+          <>
+            <h3 className="ace-preview-newtab-heading ace-preview-newtab-heading-next">最近关闭</h3>
+            <div className="ace-preview-newtab-recent">
+              {recentlyClosed.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ace-preview-newtab-recent-item"
+                  disabled={pending}
+                  onClick={() => run(onReopenClosed)(item.id)}
+                >
+                  {item.icon}
+                  <span className="ace-preview-newtab-recent-label">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

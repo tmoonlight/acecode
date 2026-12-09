@@ -36,6 +36,7 @@ export const DESKTOP_CONTEXT_ACTIONS = Object.freeze({
   CLOSE_OTHER_PREVIEW_TABS: 'close_other_preview_tabs',
   CLOSE_PREVIEW_TABS_TO_RIGHT: 'close_preview_tabs_to_right',
   CLOSE_ALL_PREVIEW_TABS: 'close_all_preview_tabs',
+  REOPEN_CLOSED_PREVIEW_TAB: 'reopen_closed_preview_tab',
   COPY_RELATIVE_PATH: 'copy_relative_path',
   COPY_ABSOLUTE_PATH: 'copy_absolute_path',
   COPY_FILE_NAME: 'copy_file_name',
@@ -342,6 +343,7 @@ export function buildDesktopContextMenuItems({
     addAction(items, DESKTOP_CONTEXT_ACTIONS.CLOSE_OTHER_PREVIEW_TABS, previewTabTarget, { group: GROUPS.OBJECT, enabled: previewTabTarget.hasOthers });
     addAction(items, DESKTOP_CONTEXT_ACTIONS.CLOSE_PREVIEW_TABS_TO_RIGHT, previewTabTarget, { group: GROUPS.OBJECT, enabled: previewTabTarget.hasRight });
     addAction(items, DESKTOP_CONTEXT_ACTIONS.CLOSE_ALL_PREVIEW_TABS, previewTabTarget, { group: GROUPS.GENERIC });
+    addAction(items, DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB, previewTabTarget, { group: GROUPS.GENERIC, enabled: previewTabTarget.canReopen });
     if (previewPresentationTarget) {
       addAction(items, DESKTOP_CONTEXT_ACTIONS.TOGGLE_PREVIEW_PRESENTATION, previewPresentationTarget, { group: GROUPS.SELECTION });
     }
@@ -721,6 +723,7 @@ export function previewTabTargetFromElement(target) {
     absolutePath: getAttr(el, 'data-desktop-preview-tab-absolute-path', 'desktopPreviewTabAbsolutePath'),
     hasOthers: boolAttr(el, 'data-desktop-preview-tab-has-others', 'desktopPreviewTabHasOthers'),
     hasRight: boolAttr(el, 'data-desktop-preview-tab-has-right', 'desktopPreviewTabHasRight'),
+    canReopen: boolAttr(el, 'data-desktop-preview-tab-can-reopen', 'desktopPreviewTabCanReopen'),
   };
 }
 

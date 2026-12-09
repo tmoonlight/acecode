@@ -18,6 +18,7 @@ import {
   scrollLeftForVisibleTab,
 } from '../lib/previewTabScroll.js';
 import { DESKTOP_CONTEXT_ACTION_EVENT, DESKTOP_CONTEXT_ACTIONS } from '../lib/desktopContextMenu.js';
+import { closedPreviewTabLabel } from '../lib/closedPreviewTabs.js';
 import { detachedPanelWindowPosition, pointerOutsideWindow } from '../lib/previewTabDetach.js';
 import { FilePreviewContent } from './FilePreviewContent.jsx';
 import { FileBreadcrumbs } from './FileBreadcrumbs.jsx';
@@ -76,6 +77,21 @@ const TAB_TYPE_ICONS = {
   [PREVIEW_TAB_TYPES.TERMINAL]: 'terminal',
   [PREVIEW_TAB_TYPES.SIDE_CHAT]: 'chat',
 };
+
+// 新标签页「最近关闭」列表最多列几条;更早的仍可用 Ctrl+Shift+T 逐个打开。
+const RECENTLY_CLOSED_ROWS = 5;
+
+// 「最近关闭」每一行前面的图标,与页签上的一致(浏览器不存图标,用地球)。
+function ClosedTabIcon({ record }) {
+  if (record.type === PREVIEW_TAB_TYPES.FILE) {
+    return record.path
+      ? <FileTypeIcon path={record.path} size={16} />
+      : <VsIcon name="folderOpen" size={16} />;
+  }
+  if (record.type === PREVIEW_TAB_TYPES.SIMULATOR) return <IosSimulatorIcon size={16} />;
+  if (record.type === PREVIEW_TAB_TYPES.BROWSER) return <VsIcon name="globe" size={16} />;
+  return <VsIcon name={TAB_TYPE_ICONS[record.type] || 'newTab'} size={16} />;
+}
 
 function BrowserTabIcon({ favicon }) {
   const [failed, setFailed] = useState(false);
@@ -279,6 +295,10 @@ export function PreviewDetailsPanel({
   onCloseOthers,
   onCloseToRight,
   onCloseAll,
+  // 最近关闭、还能重新打开的页签(最近关的在前,见 lib/closedPreviewTabs.js);
+  // onReopenClosedTab(id, { replaceKey }) id 为空重新打开最近关的那个。
+  reopenableTabs = [],
+  onReopenClosedTab,
   onRefreshTab,
   onEditFileTab,
   onReorderTab,
@@ -374,11 +394,14 @@ export function PreviewDetailsPanel({
       } else if (action === DESKTOP_CONTEXT_ACTIONS.CLOSE_ALL_PREVIEW_TABS) {
         detail.handled = true;
         onCloseAll?.();
+      } else if (action === DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB) {
+        detail.handled = true;
+        void onReopenClosedTab?.();
       }
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
-  }, [cwd, tabs, onLocateFile, onCloseAll, onCloseOthers, onCloseTab, onCloseToRight, onTogglePresentation, panelRef]);
+  }, [cwd, tabs, onLocateFile, onCloseAll, onCloseOthers, onCloseTab, onCloseToRight, onReopenClosedTab, onTogglePresentation, panelRef]);
 
   const renderedBody = useMemo(() => {
     if (!active) return null;
@@ -417,6 +440,12 @@ export function PreviewDetailsPanel({
           onOpenSideChat={onNewTabSideChat && (() => onNewTabSideChat(tabKey))}
           onOpenChanges={onNewTabChanges && (() => onNewTabChanges(tabKey))}
           onOpenBrowser={onNewTabBrowser && (() => onNewTabBrowser(tabKey))}
+          recentlyClosed={reopenableTabs.slice(0, RECENTLY_CLOSED_ROWS).map((record) => ({
+            id: record.id,
+            label: closedPreviewTabLabel(record),
+            icon: <ClosedTabIcon record={record} />,
+          }))}
+          onReopenClosed={onReopenClosedTab && ((id) => onReopenClosedTab(id, { replaceKey: tabKey }))}
         />
       );
     }
@@ -516,7 +545,7 @@ export function PreviewDetailsPanel({
         onRefresh={() => onRefreshTab?.(active.key)}
       />
     );
-  }, [active, agentBrowserActive, api, backgroundTasksContent, browserRecentFiles, busy, changeGroups, changeSummary, cwd, fileActionsHost, nativeSurfacesVisible, newTabBrowserAvailable, onAddBrowserContext, onEditFileTab, onNewTabBrowser, onNewTabChanges, onNewTabFile, onNewTabSideChat, onNewTabTerminal, onOpenBrowser, onOpenFilePreview, onRefreshTab, onReplaceBrowserTabWithFile, onRetargetSimulatorTab, onSelectChangeFile, onSelectGitChangeFile, onTerminalTabChange, owner, selectionContexts, sessionChangesReady, sessionId, setWrapPreview, sideChatContent, textZoom, turnChangeSets, wrapPreview]);
+  }, [active, agentBrowserActive, api, backgroundTasksContent, browserRecentFiles, busy, changeGroups, changeSummary, cwd, fileActionsHost, nativeSurfacesVisible, newTabBrowserAvailable, onAddBrowserContext, onEditFileTab, onNewTabBrowser, onNewTabChanges, onNewTabFile, onNewTabSideChat, onNewTabTerminal, onOpenBrowser, onOpenFilePreview, onRefreshTab, onReopenClosedTab, onReplaceBrowserTabWithFile, onRetargetSimulatorTab, onSelectChangeFile, onSelectGitChangeFile, onTerminalTabChange, owner, reopenableTabs, selectionContexts, sessionChangesReady, sessionId, setWrapPreview, sideChatContent, textZoom, turnChangeSets, wrapPreview]);
 
   const handleTabWheel = useCallback((event) => {
     const el = tabListRef.current;
@@ -952,6 +981,7 @@ export function PreviewDetailsPanel({
                   data-desktop-preview-tab-absolute-path={hasFile ? tabAbsolutePath : undefined}
                   data-desktop-preview-tab-has-others={tabs.length > 1 ? 'true' : 'false'}
                   data-desktop-preview-tab-has-right={tabIndex < tabs.length - 1 ? 'true' : 'false'}
+                  data-desktop-preview-tab-can-reopen={reopenableTabs.length > 0 ? 'true' : 'false'}
                   data-preview-tab-dirty={dirty ? 'true' : undefined}
                   className={clsx(
                     'ace-preview-details-tab',

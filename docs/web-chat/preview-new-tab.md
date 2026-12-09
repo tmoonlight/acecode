@@ -10,6 +10,8 @@ Codex 页面上的搜索栏不做。
 
 整个右侧面板还可以拉出成独立窗口,见 [panel-window.md](panel-window.md)。
 
+关掉的页签可以用 Ctrl+Shift+T 重新打开,新标签页下方列出「最近关闭」,见 [recently-closed-tabs.md](recently-closed-tabs.md)。
+
 ## 行为
 
 | 项 | 行为 |

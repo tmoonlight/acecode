@@ -351,6 +351,16 @@ import {
 } from '../lib/editableFileDraft.js';
 import { createUnsavedFileGuard, runAfterFileApproval } from '../lib/unsavedFileGuard.js';
 import { sessionWorkbench } from '../lib/sessionWorkbench.js';
+import {
+  closedPreviewTabIsOpen,
+  closedPreviewTabLabel,
+  closedPreviewTabs,
+  closedPreviewTabsOverflow,
+  dropClosedPreviewTabs,
+  forgetClosedPreviewTab,
+  placePreviewTabAt,
+  rememberClosedPreviewTabs,
+} from '../lib/closedPreviewTabs.js';
 import { useStableCallback } from '../lib/useStableCallback.js';
 import { useSessionStartMask } from '../lib/useSessionStartMask.js';
 import {
@@ -458,6 +468,14 @@ class ConversationTurnScrubberBoundary extends Component {
 
   render() {
     return this.state.failed ? null : this.props.children;
+  }
+}
+
+// 「最近关闭」整个窗口的上限:逛过的会话越多,工作台里的记录越多(它不随会话关闭收缩),
+// 超出时按关闭时间丢掉最旧的,不管在哪个会话里。
+function trimClosedPreviewHistory() {
+  for (const [owner, ids] of closedPreviewTabsOverflow(sessionWorkbench.entries('previews'))) {
+    sessionWorkbench.set(owner, 'previews', (state) => dropClosedPreviewTabs(state, ids), () => ({}));
   }
 }
 
@@ -6391,7 +6409,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
     // 等的时候视图换了(切会话)或页签切不过去:刚建的终端收掉,不留在后台。
     const shown = workbenchOwnerRef.current === viewOwner && await selectPreview((prev) => replacePreviewTab(
-      openTerminalTab(prev, { ...previewContext, ptyId: info.id, title: info.title }),
+      openTerminalTab(prev, { ...previewContext, ptyId: info.id, title: info.title, shellId }),
       { ...previewContext, fromKey: tabKey, toKey: previewTerminalTabKey(info.id) },
     ));
     if (!shown) {
@@ -6478,8 +6496,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   const browserOpenPendingRef = useRef(false);
   // options.replaceKey:从空白页签的「浏览器」卡片进来时是那个页签的 key,浏览器页签接替它的位置。
+  // 返回值:开成了是页面 id;没开(另一个页面正在开、用户在未保存确认里取消、视图换了)是 false;
+  // 出错(已提示)是 null。重新打开关闭的浏览器页签时按它决定记录留不留。
   const openBrowserPreview = useStableCallback(async (url = '', options = null) => {
-    if (!(sid || homeBrowserAvailable) || !hasNativeAgentBrowser() || browserOpenPendingRef.current) return;
+    if (!(sid || homeBrowserAvailable) || !hasNativeAgentBrowser()) return null;
+    if (browserOpenPendingRef.current) return false;
     const replaceKey = typeof options?.replaceKey === 'string' ? options.replaceKey : '';
     // 视图换了(切会话、新建页已发出首条消息)就不再往原视图开页。
     const viewOwner = workbenchOwner;
@@ -6490,8 +6511,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       if (ownerSessionId !== draftBrowserSessionId) setDraftBrowserSessionId(ownerSessionId);
     }
     browserOpenPendingRef.current = true;
+    let pageId = null;
     try {
-      if (!await requestActiveFileLeave() || !isCurrentView()) return;
+      if (!await requestActiveFileLeave() || !isCurrentView()) return false;
       const created = await createAgentBrowserPage(agentBrowserOwnerForSession({
         sessionId: ownerSessionId,
         workspaceHash: ref?.workspaceHash || '',
@@ -6501,7 +6523,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       }
       if (!isCurrentView()) {
         await closeAgentBrowserPage(created.page_id);
-        return;
+        return false;
       }
       const shown = await showBrowserPage(
         created.page_id,
@@ -6510,8 +6532,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       );
       if (!shown) {
         await closeAgentBrowserPage(created.page_id);
-        return;
+        return false;
       }
+      pageId = created.page_id;
       if (replaceKey) {
         setPreviewTabState((prev) => replacePreviewTab(prev, {
           ...previewContext,
@@ -6525,7 +6548,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         });
         if (ready.cancelled) {
           await closeAgentBrowserPage(created.page_id);
-          return;
+          return false;
         }
         if (ready.ok === false) throw new Error(ready.error || '浏览器操作失败');
         const navigated = await runAgentBrowserBridgeAction('aceDesktop_agentBrowserNavigate', {
@@ -6533,8 +6556,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         });
         if (navigated?.ok === false) throw new Error(navigated.error || '浏览器操作失败');
       }
+      return pageId;
     } catch (error) {
       toast({ kind: 'err', text: error?.message || '浏览器操作失败' });
+      // 页面已经开出来、只是导航失败:页签在,仍算开成了。
+      return pageId;
     } finally {
       browserOpenPendingRef.current = false;
     }
@@ -6813,6 +6839,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const performPreviewClose = useStableCallback((kind, tabKey = '') => {
     const affected = previewTabsForCloseAction(kind, tabKey);
     if (affected.length === 0) return;
+    // 浏览器页的网址只在页面登记表里,页面关掉后就查不到了:先取下来,记进「最近关闭」用。
+    const pages = agentBrowserPageStoreSnapshot()?.pages || {};
+    const browserUrls = new Map(affected
+      .filter((tab) => tab.type === PREVIEW_TAB_TYPES.BROWSER && tab.pageId)
+      .map((tab) => [tab.pageId, pages[tab.pageId]?.url || '']));
     affected.forEach((tab) => {
       if (tab.type === PREVIEW_TAB_TYPES.BROWSER && tab.pageId) {
         void closeAgentBrowserPage(tab.pageId);
@@ -6824,15 +6855,23 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     });
     setPreviewTabState((prev) => {
       const options = { ...previewContext, tabKey };
+      let closed;
       // 面板拉出后本窗口只管自己显示的那部分页签:逐个关,不碰另一个窗口里的。
       if (panelWindowRole && kind !== 'one') {
-        return affected.reduce((next, tab) => closePreviewTab(next, { ...previewContext, tabKey: tab.key }), prev);
-      }
-      if (kind === 'one') return closePreviewTab(prev, options);
-      if (kind === 'others') return closeOtherPreviewTabs(prev, options);
-      if (kind === 'right') return closePreviewTabsToRight(prev, options);
-      return closeVisiblePreviewTabs(prev, options);
+        closed = affected.reduce((next, tab) => closePreviewTab(next, { ...previewContext, tabKey: tab.key }), prev);
+      } else if (kind === 'one') closed = closePreviewTab(prev, options);
+      else if (kind === 'others') closed = closeOtherPreviewTabs(prev, options);
+      else if (kind === 'right') closed = closePreviewTabsToRight(prev, options);
+      else closed = closeVisiblePreviewTabs(prev, options);
+      // 用户自己关掉的页签记进「最近关闭」,Ctrl+Shift+T 逐个重新打开(lib/closedPreviewTabs.js)。
+      return rememberClosedPreviewTabs(closed, {
+        ...previewContext,
+        before: prev,
+        tabKeys: affected.map((tab) => tab.key),
+        browserUrl: (pageId) => browserUrls.get(pageId) || '',
+      });
     });
+    trimClosedPreviewHistory();
     // 关掉侧边聊天页签等同把悬浮窗口最小化:结束正在生成的回答。停靠 / 弹出不走这里。
     if (affected.some((tab) => tab.type === PREVIEW_TAB_TYPES.SIDE_CHAT)) sideChat.close();
     if (affected.length >= previewTabs.length && sidePanelMaximized) {
@@ -6854,6 +6893,166 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const closePreview = useStableCallback((tabKey) => {
     requestPreviewClose('one', tabKey);
   });
+
+  // 重新打开一条「最近关闭」的记录。返回 'opened'(开成了)、'cancelled'(用户在未保存确认里
+  // 取消,或这个窗口开不了:记录留着)、'failed'(开不成:已提示,记录丢掉)。
+  // replaceKey:从新标签页「最近关闭」里点的,恢复出来的页签接替那个空白页签;否则放回原位。
+  const restoreClosedPreview = useStableCallback(async (record, replaceKey = '') => {
+    const context = previewContext;
+    const viewOwner = workbenchOwner;
+    const unavailable = () => {
+      toast({ kind: 'err', text: `无法重新打开「${closedPreviewTabLabel(record)}」` });
+      return 'failed';
+    };
+    const place = (state, key) => {
+      if (!key) return state;
+      return replaceKey
+        ? replacePreviewTab(state, { ...context, fromKey: replaceKey, toKey: key })
+        : placePreviewTabAt(state, context, key, record.index);
+    };
+    const reveal = () => {
+      // 面板在别的窗口里:页签出现在那边,主窗口这边不用展开。
+      if (panelWindowRoleRef.current !== 'host') revealPreviewPanel();
+    };
+    // 同步就能打开的:打开并放回原位在同一次状态更新里完成,经 selectPreview 先问未保存的修改。
+    const openWith = async (producer, after) => {
+      const opened = await selectPreview((prev) => {
+        const next = producer(prev);
+        return place(next, activePreviewTab(next, context)?.key);
+      }, () => {
+        reveal();
+        after?.();
+      });
+      return opened ? 'opened' : 'cancelled';
+    };
+    switch (record.type) {
+      case PREVIEW_TAB_TYPES.FILE:
+        if (!previewScope) return unavailable();
+        return openWith((prev) => (record.path
+          ? openFileTab(prev, { ...context, cwd: record.cwd, path: record.path, line: record.line || null })
+          : openFilesTab(prev, { ...context, cwd: record.cwd })));
+      case PREVIEW_TAB_TYPES.SESSION_CHANGES:
+        if (!sid) return unavailable();
+        return openWith((prev) => openSessionChangesTab(prev, {
+          scopeKey: previewScope,
+          sessionId: sid,
+          expandedFile: record.expandedFile,
+          fileCount: record.fileCount,
+          turnUserMessageId: record.turnUserMessageId,
+        }));
+      case PREVIEW_TAB_TYPES.GIT_CHANGES:
+        if (!context.sessionId) return unavailable();
+        return openWith((prev) => openGitChangesTab(prev, {
+          ...context,
+          cwd: record.cwd || sidePanelCwd,
+          base: record.base,
+          expandedFile: record.expandedFile,
+          fileCount: record.fileCount,
+        }));
+      case PREVIEW_TAB_TYPES.BACKGROUND_TASKS: {
+        // 后台任务页签只有 openBackgroundTasksPreview 一个打开入口(subagentPanelSplitArchitecture.test.js)。
+        if (!sid) return unavailable();
+        if (!await openBackgroundTasksPreview(record.taskId)) return 'cancelled';
+        setPreviewTabState((prev) => place(prev, activePreviewTab(prev, context)?.key));
+        return 'opened';
+      }
+      case PREVIEW_TAB_TYPES.SIMULATOR:
+      case PREVIEW_TAB_TYPES.SIDE_CHAT:
+        // 模拟器和侧边聊天页签只留在主窗口(lib/panelWindow.js),在面板窗口里不开,记录留给主窗口。
+        if (panelWindowOnly) {
+          toast({ kind: 'info', text: `「${closedPreviewTabLabel(record)}」要在主窗口里重新打开` });
+          return 'cancelled';
+        }
+        if (!sid) return unavailable();
+        if (record.type === PREVIEW_TAB_TYPES.SIMULATOR) {
+          return openWith((prev) => openSimulatorTab(prev, {
+            scopeKey: previewScope, sessionId: sid, udid: record.udid, title: record.title,
+          }));
+        }
+        if (!titleActionStates.sideChat.enabled) return unavailable();
+        // 侧边聊天的对话还在页面内存里:停靠回页签,对话原样回来。
+        return openWith((prev) => openSideChatTab(prev, context), () => {
+          setSideChatAnchor(null);
+          sideChat.open();
+        });
+      case PREVIEW_TAB_TYPES.TERMINAL: {
+        // 关页签时终端已经结束:重新打开是在同一个位置开一个同类型的新终端。
+        if (!health?.console?.available) return unavailable();
+        let info;
+        try {
+          info = await api.createPty(ptyCreateOptions({
+            shellId: record.shellId, cwd: sidePanelCwd || consoleCwd, owner: viewOwner,
+          }));
+        } catch (error) {
+          toast({ kind: 'err', text: error?.message || '启动终端失败' });
+          return 'failed';
+        }
+        if (workbenchOwnerRef.current !== viewOwner) {
+          api.deletePty(info.id).catch(() => {});
+          return 'cancelled';
+        }
+        const result = await openWith((prev) => openTerminalTab(prev, {
+          ...context, ptyId: info.id, title: info.title, shellId: record.shellId,
+        }));
+        if (result !== 'opened') api.deletePty(info.id).catch(() => {});
+        return result;
+      }
+      case PREVIEW_TAB_TYPES.BROWSER: {
+        if (!((sid || homeBrowserAvailable) && hasNativeAgentBrowser())) return unavailable();
+        const pageId = await openBrowserPreview(record.url, replaceKey ? { replaceKey } : null);
+        if (pageId === false) return 'cancelled';
+        if (!pageId) return 'failed';
+        if (!replaceKey) {
+          setPreviewTabState((prev) => placePreviewTabAt(prev, context, previewBrowserTabKey(pageId), record.index));
+        }
+        return 'opened';
+      }
+      default:
+        return 'failed';
+    }
+  });
+
+  // Ctrl+Shift+T、页签右键「重新打开关闭的标签页」、新标签页「最近关闭」。id 为空从最近关的开始;
+  // 对应页签已经开着的记录直接丢掉、接着看下一条,保证按一次总有一个页签回来。
+  const reopenClosedPendingRef = useRef(false);
+  const reopenClosedPreview = useStableCallback(async (id = '', { replaceKey = '' } = {}) => {
+    if (reopenClosedPendingRef.current) return false;
+    reopenClosedPendingRef.current = true;
+    const context = previewContext;
+    const viewOwner = workbenchOwner;
+    const forget = (recordId) => {
+      if (workbenchOwnerRef.current !== viewOwner) return;
+      setPreviewTabState((prev) => forgetClosedPreviewTab(prev, context, recordId));
+    };
+    try {
+      for (;;) {
+        const records = closedPreviewTabs(getPreviewTabState(), context);
+        const record = id ? records.find((item) => item.id === id) : records[records.length - 1];
+        if (!record) return false;
+        if (closedPreviewTabIsOpen(getPreviewTabState(), context, record)) {
+          forget(record.id);
+          if (id) return false;
+          continue;
+        }
+        const result = await restoreClosedPreview(record, replaceKey);
+        if (result === 'cancelled') return false;
+        forget(record.id);
+        return result === 'opened';
+      }
+    } finally {
+      reopenClosedPendingRef.current = false;
+    }
+  });
+  useAppShortcuts({
+    reopenPreviewTab: () => {
+      if (!showSidePanel || closedPreviewTabs(getPreviewTabState(), previewContext).length === 0) return false;
+      void reopenClosedPreview();
+    },
+  });
+  // 新标签页和页签右键菜单用:当前视图里还能重新打开的记录(已经开着的不算),最近关的在前。
+  const reopenablePreviews = useMemo(() => closedPreviewTabs(previewTabState, previewContext)
+    .filter((record) => !closedPreviewTabIsOpen(previewTabState, previewContext, record))
+    .reverse(), [previewContext, previewTabState]);
 
   // 面板窗口里一个页签都没有时补一个空白页签:窗口里总有东西可点,不会只剩一片空白。
   // 等会话载入完再补(工作目录定下来之前算不出当前视图的页签)。
@@ -7764,6 +7963,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onCloseOthers={closeOtherPreviews}
             onCloseToRight={closePreviewsToRight}
             onCloseAll={closeAllPreviews}
+            reopenableTabs={reopenablePreviews}
+            onReopenClosedTab={reopenClosedPreview}
             onRefreshTab={refreshPreview}
             onEditFileTab={updateFilePreviewDraft}
             onReorderTab={reorderPreview}

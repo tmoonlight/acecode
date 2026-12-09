@@ -235,6 +235,24 @@ run('details close button hides the panel without closing tabs or Browser pages'
   assert.match(chat, /const showBrowserPage[\s\S]*setPreviewPanelHidden\(false\)/);
 });
 
+// 场景:用户关页签(点叉、中键、关闭其它 / 右侧、全部关闭),之后按 Ctrl+Shift+T。
+// 期望:只在 performPreviewClose 这一处记进「最近关闭」,浏览器网址在关页面之前取;侧边聊天弹出、
+// 空白页签被卡片接替这些内部关闭走 previewTabs.js 的纯函数,不记;快捷键、页签右键、新标签页
+// 「最近关闭」用同一个重新打开入口。
+// 回归:记录点挪进 closePreviewTab(内部关闭也进队列),或页面先关掉导致浏览器页签记不到网址。
+run('user tab closes feed the recently-closed queue that Ctrl+Shift+T reopens', () => {
+  const chat = source('../components/ChatView.jsx');
+  const closeFn = between(chat, 'const performPreviewClose = useStableCallback', 'const requestPreviewClose');
+  assert.match(closeFn, /rememberClosedPreviewTabs\(closed, \{/);
+  assert.ok(closeFn.indexOf('agentBrowserPageStoreSnapshot') < closeFn.indexOf('closeAgentBrowserPage'),
+    'browser URLs are read before the pages close');
+  assert.equal(chat.match(/rememberClosedPreviewTabs\(/g).length, 1);
+  assert.doesNotMatch(source('./previewTabs.js'), /closedPreviewTabs\.js|rememberClosedPreviewTabs/);
+  assert.match(chat, /reopenPreviewTab: \(\) => \{/);
+  assert.match(chat, /onReopenClosedTab=\{reopenClosedPreview\}/);
+  assert.match(source('../components/PreviewDetailsPanel.jsx'), /REOPEN_CLOSED_PREVIEW_TAB[\s\S]{0,80}onReopenClosedTab\?\.\(\)/);
+});
+
 run('middle-click on a preview tab closes it via auxclick and suppresses autoscroll on mousedown', () => {
   const preview = source('../components/PreviewDetailsPanel.jsx');
 
