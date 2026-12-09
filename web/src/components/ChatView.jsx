@@ -6876,9 +6876,13 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   }, [allPreviewTabs, panelWindowRole]);
 
   const panelWindowAvailable = !!panelWindow?.available && !!sid && !panelWindowRole;
-  const popOutPanelWindow = useStableCallback(() => {
-    if (panelWindow?.open?.() === false) toast({ kind: 'err', text: '面板窗口没有打开' });
+  // position:新窗口左上角的屏幕坐标(把页签拖到窗口外松手时给),点按钮时不给。
+  const openPanelWindowAt = useStableCallback((position = null) => {
+    if (panelWindow?.open?.(position) === false) toast({ kind: 'err', text: '面板窗口没有打开' });
   });
+  const popOutPanelWindow = useStableCallback(() => openPanelWindowAt());
+  // 页签拖到窗口外松手 = 点「在新窗口中打开」:整个面板拉出去,窗口摆在松手的地方。
+  const dragPreviewTabOutOfWindow = useStableCallback((_tabKey, position) => openPanelWindowAt(position));
   const dockPanelWindow = useStableCallback(() => panelWindow?.dock?.());
   // 页签栏操作区第一个按钮:没拉出时是「拉出」,拉出后(两个窗口里)都是「放回主窗口」。
   const panelWindowAction = useMemo(() => {
@@ -7763,6 +7767,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onRefreshTab={refreshPreview}
             onEditFileTab={updateFilePreviewDraft}
             onReorderTab={reorderPreview}
+            onDragTabOutOfWindow={panelWindowAvailable ? dragPreviewTabOutOfWindow : null}
             onToggleMaximize={panelWindowOnly ? null : onToggleSidePanelMaximized}
             onToggleSidePanelList={toggleVisibleSidePanelList}
             onOpenBrowser={(sid || homeBrowserAvailable) && hasNativeAgentBrowser() ? openBrowserPreview : null}

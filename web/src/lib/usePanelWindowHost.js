@@ -46,7 +46,7 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
       hostId,
       channel,
       replica,
-      openWindow: (size) => {
+      openWindow: (size, position) => {
         const url = panelWindowUrl({
           origin: window.location.origin,
           pathname: window.location.pathname,
@@ -55,7 +55,7 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
         });
         if (!url) return false;
         // 桌面壳自己接手建窗口,这里拿不到窗口对象;之后只等新页面在通道上报到。
-        window.open(url, panelWindowTarget(hostId), panelWindowFeatures(size));
+        window.open(url, panelWindowTarget(hostId), panelWindowFeatures(size, position));
         return true;
       },
       getToken,
@@ -110,7 +110,8 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
     // 当前页面的面板在不在别的窗口里:拉出了,而且这个页面的面板归面板窗口(是会话页)。
     attached: status === 'attached' && ownsPanel,
     browser: status === 'attached' && browser,
-    open: () => hostRef.current?.open(readPanelWindowSize()) ?? false,
+    // position:新窗口左上角的屏幕坐标(把页签拖到窗口外松手时给),可不给。
+    open: (position = null) => hostRef.current?.open(readPanelWindowSize(), position) ?? false,
     dock: () => hostRef.current?.dock(),
     focus: () => hostRef.current?.focus(),
     // 要在面板窗口里做、等它结果的动作(编辑那边浏览器页签里的批注)。

@@ -126,9 +126,15 @@ export function normalizePanelWindowSize(size) {
 }
 
 // noopener:新页面不和主页面共用渲染进程,也拿不到主页面的 sessionStorage。
-export function panelWindowFeatures(size) {
+// position:{ left, top },新窗口左上角的屏幕坐标(把页签拖到窗口外松手时给);不给时由
+// 浏览器 / 桌面壳按平时的规则摆放。
+export function panelWindowFeatures(size, position = null) {
   const { width, height } = normalizePanelWindowSize(size);
-  return `popup=1,noopener=1,width=${width},height=${height}`;
+  const features = `popup=1,noopener=1,width=${width},height=${height}`;
+  const left = Number(position?.left);
+  const top = Number(position?.top);
+  if (position == null || !Number.isFinite(left) || !Number.isFinite(top)) return features;
+  return `${features},left=${Math.round(left)},top=${Math.round(top)}`;
 }
 
 export function panelWindowTarget(hostId) {
@@ -394,10 +400,11 @@ export function createPanelWindowHost({
     browser: () => status === 'attached' && browser,
     // 页面加载完先喊一声:主页面重载前拉出去的面板窗口还开着的话,会重新报到。
     start() { post('hello'); },
-    open(size) {
+    // position:新窗口左上角放在哪(拖出页签时的落点),可不给。
+    open(size, position = null) {
       if (status === 'attached') { post('focus'); return true; }
       if (status === 'opening') return true;
-      if (openWindow(size) === false) return false;
+      if (openWindow(size, position) === false) return false;
       setStatus('opening');
       openTimer = timers.set(() => {
         openTimer = null;

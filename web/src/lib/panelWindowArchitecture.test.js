@@ -188,7 +188,8 @@ run('the frameless panel window draws its own title strip', () => {
 // 期望:新页面不和主页面共用渲染进程(noopener);主页面卡死或被恢复逻辑结束时面板窗口不受
 // 牵连。桌面壳要自己声明支持才显示按钮(旧版桌面壳会把新窗口交给系统浏览器)。
 run('the panel window is opened as an independent page', () => {
-  assert.match(panelWindow, /return `popup=1,noopener=1,width=\$\{width\},height=\$\{height\}`;/);
+  assert.match(panelWindow, /const features = `popup=1,noopener=1,width=\$\{width\},height=\$\{height\}`;/);
+  assert.match(panelWindow, /return `\$\{features\},left=/);
   assert.match(panelWindow, /if \(isDesktopShell\(win\)\) return win\.__ACECODE_PANEL_WINDOW_HOST__ === true;/);
   assert.doesNotMatch(panelWindow, /window\.opener|\.opener\b/);
 });

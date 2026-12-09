@@ -347,6 +347,74 @@ try {
   assert.deepEqual(await tabPaths(main), ['other.js']);
   console.log('[pass] 关掉面板窗口等于放回主窗口');
 
+  // ── 把页签拖到主窗口外松手 = 拉出整个面板 ─────────────────────────────
+  // 触发场景:面板在主窗口里,用户按住页签一路拖过窗口右边再松手。
+  // 期望行为:和点「在新窗口中打开」一样整个面板拉出去,窗口参数带上松手位置(left / top);
+  // 拖出窗口时不显示插入位置,再拖回来松手仍只是排序、不开窗口;面板窗口里把页签拖出去什么都不发生。
+  await main.evaluate(() => {
+    window.__aceOpenFeatures = [];
+    const open = window.open;
+    window.open = function recordOpen(...args) {
+      window.__aceOpenFeatures.push(String(args[2] || ''));
+      return open.apply(this, args);
+    };
+  });
+  const openFeatures = () => main.evaluate(() => window.__aceOpenFeatures);
+  const dropMarks = (page) => page.locator('.ace-preview-details-tab.is-drop-before, .ace-preview-details-tab.is-drop-after').count();
+  const outsideRight = 1600 + 120;
+  const grabTab = async (page, selector) => {
+    const box = await page.locator(selector).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2, { steps: 4 });
+    return box;
+  };
+  await main.getByRole('button', { name: '新标签页', exact: true }).click();
+  assert.deepEqual(await tabPaths(main), ['other.js', 'new-tab']);
+  const newTabBox = await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="new-tab"]').boundingBox();
+  const otherBox = await grabTab(main, '.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]');
+  await main.mouse.move(outsideRight, otherBox.y + otherBox.height / 2, { steps: 8 });
+  assert.equal(await dropMarks(main), 0, '拖到窗口外时不该还显示插入位置');
+  await main.mouse.move(newTabBox.x + newTabBox.width - 4, newTabBox.y + newTabBox.height / 2, { steps: 8 });
+  assert.equal(await dropMarks(main), 1, '拖回窗口里又显示插入位置');
+  await main.mouse.up();
+  assert.deepEqual(await tabPaths(main), ['new-tab', 'other.js'], '拖回来松手只是排序');
+  assert.deepEqual(await openFeatures(), [], '拖回来松手不该开窗口');
+  await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="new-tab"]').hover();
+  await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="new-tab"] .ace-preview-details-tab-close').click();
+  assert.deepEqual(await tabPaths(main), ['other.js']);
+
+  const dragBox = await grabTab(main, '.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]');
+  await main.mouse.move(outsideRight, 260, { steps: 8 });
+  const releaseScreen = await main.evaluate(() => ({ x: window.screenX, y: window.screenY }));
+  const [detached] = await Promise.all([context.waitForEvent('page'), main.mouse.up()]);
+  await detached.locator('.ace-preview-details-panel').waitFor();
+  panel = detached;
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-panel'));
+  assert.deepEqual(await tabPaths(panel), ['other.js']);
+  const features = await openFeatures();
+  assert.equal(features.length, 1);
+  const placed = /,left=(-?\d+),top=(-?\d+)$/.exec(features[0]);
+  assert.ok(placed, `拖出时窗口参数没带位置:${features[0]}`);
+  // 新窗口左上角 = 松手的屏幕坐标减去按下时指针在页签里的位置(按在页签正中)。
+  assert.equal(Number(placed[1]), Math.round(releaseScreen.x + outsideRight - dragBox.width / 2));
+  assert.equal(Number(placed[2]), Math.round(releaseScreen.y + 260 - dragBox.height / 2));
+
+  // 面板窗口里把页签拖出它的窗口:不放回、不再开窗口。
+  const panelViewport = panel.viewportSize();
+  await grabTab(panel, '.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]');
+  await panel.mouse.move((panelViewport?.width || 980) + 150, 40, { steps: 8 });
+  await panel.mouse.up();
+  await panel.waitForTimeout(500);
+  assert.equal(panel.isClosed(), false);
+  assert.equal(await hostStatus(), 0, '面板窗口里拖出页签不该把面板放回主窗口');
+  assert.equal((await openFeatures()).length, 1);
+  assert.equal(context.pages().length, 2);
+  await clickThatCloses(panel, panel.locator('[data-panel-window-action="dock"]:visible').first());
+  await main.locator('.ace-preview-details-panel').waitFor();
+  assert.deepEqual(await tabPaths(main), ['other.js']);
+  console.log('[pass] 页签拖到主窗口外松手:整个面板拉出到松手的位置');
+
   // ── 面板窗口自己卡住 → 主窗口接回面板,面板窗口醒来后自己关掉 ────────────
   // 触发场景:面板窗口的页面十几秒不回应(这里用空转模拟),主窗口问了几次都没人应。
   // 期望行为:主窗口把面板接回来并点名让那个窗口关掉;它醒来读到点名就关,不会又把面板要回去。

@@ -18,6 +18,7 @@ import {
   scrollLeftForVisibleTab,
 } from '../lib/previewTabScroll.js';
 import { DESKTOP_CONTEXT_ACTION_EVENT, DESKTOP_CONTEXT_ACTIONS } from '../lib/desktopContextMenu.js';
+import { detachedPanelWindowPosition, pointerOutsideWindow } from '../lib/previewTabDetach.js';
 import { FilePreviewContent } from './FilePreviewContent.jsx';
 import { FileBreadcrumbs } from './FileBreadcrumbs.jsx';
 import { AgentBrowserPanel } from './AgentBrowserPanel.jsx';
@@ -112,6 +113,11 @@ function wheelDeltaForTabs(event, pageWidth) {
 const TAB_DRAG_START_PX = 5;
 const TAB_EDGE_SCROLL_PX = 36;
 const TAB_EDGE_SCROLL_STEP = 16;
+
+// 页面铺满整个窗口:越出它就是到了窗口外。
+function windowViewport() {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
 
 function PreviewTabScrollbar({ scrollRef, onOverflowChange }) {
   const dragRef = useRef(null);
@@ -276,6 +282,9 @@ export function PreviewDetailsPanel({
   onRefreshTab,
   onEditFileTab,
   onReorderTab,
+  // 把页签拖到窗口外松手:整个面板拉出成独立窗口。(tabKey, position) position 是新窗口左上角
+  // 的屏幕坐标,可能为 null。只在主窗口、面板还能拉出时传。
+  onDragTabOutOfWindow = null,
   onToggleMaximize,
   onTogglePresentation,
   onToggleSidePanelList,
@@ -633,7 +642,26 @@ export function PreviewDetailsPanel({
     if (dir) ensureTabAutoScroll();
   }, [ensureTabAutoScroll]);
 
-  const finishTabDrag = useCallback((commit) => {
+  // 拖动中指针到了窗口外(面板能拉出时):松手就是拉出整个面板,不显示插入位置、也不滚页签栏。
+  const trackTabDragMove = useCallback((moveEvent) => {
+    const drag = tabDragRef.current;
+    if (!drag) return;
+    updateTabDragGhost(moveEvent.clientX, moveEvent.clientY);
+    if (onDragTabOutOfWindow && pointerOutsideWindow(moveEvent, windowViewport())) {
+      drag.autoScrollDir = 0;
+      if (drag.outside) return;
+      drag.outside = true;
+      setTabDragState({ sourceKey: drag.sourceKey, targetKey: null, placement: 'before' });
+      return;
+    }
+    drag.outside = false;
+    updateDragTarget(moveEvent.clientX);
+    updateTabAutoScroll(moveEvent.clientX);
+  }, [onDragTabOutOfWindow, updateDragTarget, updateTabAutoScroll, updateTabDragGhost]);
+
+  // releaseEvent:松手的那个事件。落在窗口外时拉出整个面板(同步调用,浏览器里打开窗口要趁
+  // 这次按键的用户操作还有效),否则按落点排序。
+  const finishTabDrag = useCallback((commit, releaseEvent = null) => {
     const drag = tabDragRef.current;
     if (!drag) return;
     drag.cleanup?.();
@@ -642,10 +670,13 @@ export function PreviewDetailsPanel({
     setTabDragState(null);
     setTabDragGhost(null);
     if (drag.dragging) suppressNextTabClick();
-    if (commit && drag.dragging && drag.targetKey) {
-      onReorderTab?.(drag.sourceKey, drag.targetKey, drag.placement || 'before');
+    if (!commit || !drag.dragging) return;
+    if (onDragTabOutOfWindow && releaseEvent && pointerOutsideWindow(releaseEvent, windowViewport())) {
+      onDragTabOutOfWindow(drag.sourceKey, detachedPanelWindowPosition(releaseEvent, drag));
+      return;
     }
-  }, [onReorderTab, suppressNextTabClick]);
+    if (drag.targetKey) onReorderTab?.(drag.sourceKey, drag.targetKey, drag.placement || 'before');
+  }, [onDragTabOutOfWindow, onReorderTab, suppressNextTabClick]);
 
   const handleTabPointerDown = useCallback((event, tabKey) => {
     if (event.button !== 0) return;
@@ -701,16 +732,14 @@ export function PreviewDetailsPanel({
       drag.lastClientX = moveEvent.clientX;
       if (!beginDragIfNeeded(moveEvent)) return;
       moveEvent.preventDefault();
-      updateTabDragGhost(moveEvent.clientX, moveEvent.clientY);
-      updateDragTarget(moveEvent.clientX);
-      updateTabAutoScroll(moveEvent.clientX);
+      trackTabDragMove(moveEvent);
     }
 
     function onUp(upEvent) {
       const drag = tabDragRef.current;
       if (!drag || upEvent.pointerId !== pointerId) return;
       if (drag.dragging) upEvent.preventDefault();
-      finishTabDrag(true);
+      finishTabDrag(true, upEvent);
     }
 
     function onCancel(cancelEvent) {
@@ -733,6 +762,7 @@ export function PreviewDetailsPanel({
       isFileTab,
       path: isFileTab ? (tab.path || '') : '',
       dragging: false,
+      outside: false,
       autoScrollDir: 0,
       cleanup,
     };
@@ -743,9 +773,8 @@ export function PreviewDetailsPanel({
     finishTabDrag,
     stopTabAutoScroll,
     tabs,
-    updateDragTarget,
+    trackTabDragMove,
     updateTabDragGhost,
-    updateTabAutoScroll,
   ]);
 
   const handleTabMouseDown = useCallback((event, tabKey) => {
@@ -797,16 +826,14 @@ export function PreviewDetailsPanel({
       drag.lastClientX = moveEvent.clientX;
       if (!beginDragIfNeeded(moveEvent)) return;
       moveEvent.preventDefault();
-      updateTabDragGhost(moveEvent.clientX, moveEvent.clientY);
-      updateDragTarget(moveEvent.clientX);
-      updateTabAutoScroll(moveEvent.clientX);
+      trackTabDragMove(moveEvent);
     }
 
     function onUp(upEvent) {
       const drag = tabDragRef.current;
       if (!drag) return;
       if (drag.dragging) upEvent.preventDefault();
-      finishTabDrag(true);
+      finishTabDrag(true, upEvent);
     }
 
     tabDragRef.current = {
@@ -823,6 +850,7 @@ export function PreviewDetailsPanel({
       isFileTab,
       path: isFileTab ? (tab.path || '') : '',
       dragging: false,
+      outside: false,
       autoScrollDir: 0,
       cleanup,
     };
@@ -832,9 +860,8 @@ export function PreviewDetailsPanel({
     finishTabDrag,
     stopTabAutoScroll,
     tabs,
-    updateDragTarget,
+    trackTabDragMove,
     updateTabDragGhost,
-    updateTabAutoScroll,
   ]);
 
   useEffect(() => () => {

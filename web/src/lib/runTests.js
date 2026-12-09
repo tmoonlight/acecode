@@ -280,6 +280,7 @@ import './backgroundTasks.test.js';
 import './previewTabs.test.js';
 import './workbenchReplica.test.js';
 import './panelWindow.test.js';
+import './previewTabDetach.test.js';
 import './panelWindowArchitecture.test.js';
 import './panelWindowChrome.test.js';
 import './panelAgentBrowserBridge.test.js';

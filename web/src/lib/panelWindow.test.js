@@ -68,6 +68,20 @@ function memoryStorage(initial = {}) {
   assert.equal(panelWindowFeatures({ width: 1000, height: 600 }), 'popup=1,noopener=1,width=1000,height=600');
 }
 
+// 场景:把页签拖到窗口外松手,主窗口带着落点打开面板窗口。
+// 期望:窗口参数多出 left / top(取整,副屏在左边 / 上边时是负数,桌面壳照样认);
+// 落点不全或不是数字时不带位置,和点按钮拉出时完全一样(由浏览器 / 桌面壳按平时的规则摆放)。
+{
+  assert.equal(
+    panelWindowFeatures({ width: 1000, height: 600 }, { left: 1470.4, top: -12.6 }),
+    'popup=1,noopener=1,width=1000,height=600,left=1470,top=-13',
+  );
+  const plain = 'popup=1,noopener=1,width=1000,height=600';
+  assert.equal(panelWindowFeatures({ width: 1000, height: 600 }, null), plain);
+  assert.equal(panelWindowFeatures({ width: 1000, height: 600 }, { left: 10 }), plain);
+  assert.equal(panelWindowFeatures({ width: 1000, height: 600 }, { left: 'a', top: 3 }), plain);
+}
+
 // 场景:哪些环境能拉出窗口。期望:面板窗口自己不能再拉;安卓 App 不能;桌面壳只有声明了
 // 会承接面板窗口的才行(旧版桌面壳会把新窗口丢给系统浏览器,Linux 桌面壳不承接);
 // 普通浏览器可以。
@@ -202,7 +216,7 @@ function scenario({ hostBrowser = false, panelBrowser = false, hostIntent = null
   const clock = fakeTimers();
   const bus = fakeBus();
   const log = {
-    hostStatus: [], openFailed: 0, opened: 0, intents: [], panelIntents: [], views: [], closed: 0, focused: 0, welcome: [],
+    hostStatus: [], openFailed: 0, opened: 0, openArgs: [], intents: [], panelIntents: [], views: [], closed: 0, focused: 0, welcome: [],
   };
   const hostStore = createSessionWorkbench({});
   const makeHost = (writer = 'host') => {
@@ -215,7 +229,7 @@ function scenario({ hostBrowser = false, panelBrowser = false, hostIntent = null
       hostId: 'host000001',
       channel,
       replica,
-      openWindow: () => { log.opened += 1; },
+      openWindow: (size, position) => { log.opened += 1; log.openArgs.push({ size, position }); },
       getToken: () => 'secret',
       getAppearance: () => ({ theme: 'dark' }),
       browserCapable: hostBrowser,
@@ -289,6 +303,7 @@ const VIEW = { sessionId: 's1', workspaceHash: 'w' };
   assert.equal(host.open({ width: 900, height: 700 }), true);
   assert.equal(host.status(), 'opening');
   assert.equal(log.opened, 1);
+  assert.deepEqual(log.openArgs, [{ size: { width: 900, height: 700 }, position: null }], '点按钮拉出不指定位置');
   assert.equal(host.open(), true, '还在打开时再点一次不会开第二个窗口');
   assert.equal(log.opened, 1);
 
@@ -633,4 +648,17 @@ function createReconnectingPanel(previous, browserCapable) {
   assert.equal((await host.requestIntent('editAnnotation', [])).ok, false, '没接上时直接失败');
   assert.equal((await client.requestIntent('submitAnnotations', [])).ok, false);
   assert.ok(PANEL_WINDOW_INTENT_TIMEOUT_MS >= 60000);
+}
+
+// 场景:用户把页签拖到主窗口外松手,主窗口带着落点拉出面板。
+// 期望:落点原样交给开窗口的那一步(由它拼进窗口参数);正在打开时再拖一次不会开第二个窗口。
+{
+  const { log, makeHost } = scenario();
+  const { host } = makeHost();
+  host.start();
+  host.setView(VIEW, OWNER);
+  assert.equal(host.open({ width: 900, height: 700 }, { left: 1470, top: 288 }), true);
+  assert.deepEqual(log.openArgs, [{ size: { width: 900, height: 700 }, position: { left: 1470, top: 288 } }]);
+  assert.equal(host.open({ width: 900, height: 700 }, { left: 10, top: 10 }), true);
+  assert.equal(log.opened, 1);
 }
