@@ -4,9 +4,13 @@
 #include "utils/paths.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <queue>
 #include <set>
 #include <string_view>
@@ -241,39 +245,162 @@ bool write_sidebar_layout(const std::filesystem::path& path, const json& layout,
     return false;
 }
 
-const SidebarMetadataCache::Directory* SidebarMetadataCache::refresh(const std::string& directory) {
-    auto& cache = directories_[directory];
+namespace {
+
+// 落盘的那份只对会话多的目录才值得:小目录直接读 meta 文件也就几次 IO。
+constexpr std::size_t kIndexMinEntries = 32;
+// 攒够这么多个重读过的 meta,或距上次落盘超过这么久,才重写一次。
+constexpr std::size_t kIndexSaveBatch = 16;
+constexpr auto kIndexSaveInterval = std::chrono::minutes(5);
+// 刚改过的文件不记进落盘的那份:文件系统时间戳有粒度,同一个 tick 内再写一次、
+// 大小又没变时,靠(修改时间, 大小)认不出来。进程内缓存一直带着这个假设,落盘之后
+// 它会跨进程保留,所以这段时间内动过的文件留给下次启动重读。
+constexpr auto kIndexFreshWindow = std::chrono::seconds(2);
+constexpr int kIndexVersion = 1;
+
+bool is_meta_filename(const std::string& name) {
+    return name.size() >= 10 && name.compare(name.size() - 10, 10, ".meta.json") == 0;
+}
+
+// 修改时间在索引里记成文件时钟的原始计数(各平台单位、起点不同,只在同一台机器上
+// 比较相等)。统一收成 64 位:libc++ 的计数是 128 位整数,JSON 存不了;现实中的
+// 时间在三个标准库里都落在 64 位以内。
+std::int64_t index_stamp(std::filesystem::file_time_type time) {
+    return static_cast<std::int64_t>(time.time_since_epoch().count());
+}
+
+std::filesystem::file_time_type from_index_stamp(std::int64_t stamp) {
+    using Duration = std::filesystem::file_time_type::duration;
+    return std::filesystem::file_time_type(Duration(static_cast<Duration::rep>(stamp)));
+}
+
+} // namespace
+
+void SidebarMetadataCache::set_index_dir(std::string index_dir) {
+    index_dir_ = std::move(index_dir);
+}
+
+std::shared_ptr<SidebarMetadataCache::Directory> SidebarMetadataCache::directory(const std::string& path) {
+    std::lock_guard<std::mutex> lock(map_mu_);
+    auto& slot = directories_[path];
+    if (!slot) slot = std::make_shared<Directory>();
+    return slot;
+}
+
+std::string SidebarMetadataCache::index_path(const std::string& path) const {
+    if (index_dir_.empty()) return {};
+    const auto name = path_to_utf8(path_from_utf8(path).filename());
+    if (name.empty()) return {};
+    return path_to_utf8(path_from_utf8(index_dir_) / (name + ".json"));
+}
+
+// 落盘的那份只是缓存:任何一处对不上(版本、目录、字段类型)就整份不用,
+// 每个条目还要在 refresh() 里和目录枚举出来的(修改时间, 大小)对上才算数。
+void SidebarMetadataCache::load_index(const std::string& path, Directory& dir) const {
+    const auto file = index_path(path);
+    if (file.empty()) return;
+    std::ifstream input(path_from_utf8(file), std::ios::binary);
+    if (!input) return;
+    Entries loaded;
+    try {
+        const auto document = json::parse(input);
+        if (!document.is_object() || document.value("version", 0) != kIndexVersion
+            || document.value("directory", std::string{}) != path) return;
+        for (const auto& [name, record] : document.at("files").items()) {
+            if (!is_meta_filename(name)) continue;
+            Entry entry;
+            entry.modified = from_index_stamp(record.at("modified").get<std::int64_t>());
+            entry.size = record.at("size").get<std::uintmax_t>();
+            const auto& raw = record.at("meta");
+            if (!raw.is_object()) continue;
+            entry.meta = SessionStorage::meta_from_json(raw);
+            entry.raw = raw.dump(-1, ' ', false, json::error_handler_t::replace);
+            loaded.emplace(name, std::move(entry));
+        }
+    } catch (const json::exception&) {
+        return;
+    }
+    dir.entries = std::move(loaded);
+    dir.saved_at = std::chrono::steady_clock::now();
+}
+
+void SidebarMetadataCache::save_index_if_due(const std::string& path, Directory& dir) const {
+    if (dir.unsaved == 0 || dir.entries.size() < kIndexMinEntries) return;
+    const auto file = index_path(path);
+    if (file.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    const bool never_saved = dir.saved_at == std::chrono::steady_clock::time_point{};
+    if (!never_saved && dir.unsaved < kIndexSaveBatch && now - dir.saved_at < kIndexSaveInterval) return;
+    const auto fresh_after = std::filesystem::file_time_type::clock::now() - kIndexFreshWindow;
+    json files = json::object();
+    std::size_t skipped = 0;
+    for (const auto& [name, entry] : dir.entries) {
+        if (entry.modified > fresh_after) { ++skipped; continue; }
+        // 存原文(解析成 JSON 对象嵌进去)。读不出来的文件不进索引,每次启动重读一个。
+        auto raw = json::parse(entry.raw, nullptr, false);
+        if (!raw.is_object()) continue;
+        files[name] = {{"modified", index_stamp(entry.modified)}, {"size", entry.size},
+                       {"meta", std::move(raw)}};
+    }
+    const json document = {{"version", kIndexVersion}, {"directory", path}, {"files", std::move(files)}};
+    std::error_code ec;
+    std::filesystem::create_directories(path_from_utf8(index_dir_), ec);
+    // 写不进去(只读盘、盘满)不影响列表,只是下次启动还得整读;等下一批再试。
+    atomic_write_file(file, document.dump(-1, ' ', false, json::error_handler_t::replace), false, true);
+    // 这次没记进去的(太新的)文件仍算欠着,过了新鲜窗口后的某次刷新再补写。
+    dir.unsaved = skipped;
+    dir.saved_at = now;
+}
+
+bool SidebarMetadataCache::refresh(const std::string& path, Directory& dir) {
+    if (!dir.index_loaded) {
+        dir.index_loaded = true;
+        if (dir.entries.empty()) load_index(path, dir);
+    }
     std::set<std::string> seen;
     std::error_code ec;
-    auto iterator = std::filesystem::directory_iterator(path_from_utf8(directory), ec);
-    if (ec) return nullptr;
-    for (const auto& file : iterator) {
+    std::filesystem::directory_iterator iterator(path_from_utf8(path), ec);
+    if (ec) return false;
+    for (const std::filesystem::directory_iterator end; iterator != end; iterator.increment(ec)) {
+        const auto& file = *iterator;
         const auto name = path_to_utf8(file.path().filename());
-        if (name.size() < 10 || name.compare(name.size() - 10, 10, ".meta.json") != 0) continue;
-        const auto modified = file.last_write_time(ec);
-        if (ec) { ec.clear(); continue; }
-        const auto size = file.file_size(ec);
-        if (ec) { ec.clear(); continue; }
+        if (!is_meta_filename(name)) continue;
+        std::error_code file_ec;
+        const auto modified = file.last_write_time(file_ec);
+        if (file_ec) continue;
+        const auto size = file.file_size(file_ec);
+        if (file_ec) continue;
         seen.insert(name);
-        auto found = cache.find(name);
-        if (found == cache.end() || found->second.modified != modified || found->second.size != size) {
-            auto meta = SessionStorage::read_meta(path_to_utf8(file.path()));
-            cache[name] = Entry{modified, size, std::move(meta)};
+        const auto found = dir.entries.find(name);
+        if (found == dir.entries.end() || found->second.modified != modified || found->second.size != size) {
+            std::string raw;
+            auto meta = SessionStorage::read_meta(path_to_utf8(file.path()), nullptr,
+                                                  index_dir_.empty() ? nullptr : &raw);
+            dir.entries[name] = Entry{modified, size, std::move(meta), std::move(raw)};
+            ++dir.unsaved;
         }
     }
-    for (auto it = cache.begin(); it != cache.end();) {
-        if (!seen.count(it->first)) it = cache.erase(it);
-        else ++it;
+    // 枚举中途出错时只看到了一部分文件:按它删缓存会把没轮到的会话当成已删除。
+    if (ec) return false;
+    for (auto it = dir.entries.begin(); it != dir.entries.end();) {
+        if (!seen.count(it->first)) {
+            it = dir.entries.erase(it);
+            ++dir.unsaved;
+        } else {
+            ++it;
+        }
     }
-    return &cache;
+    save_index_if_due(path, dir);
+    return true;
 }
 
 std::vector<SessionMeta> SidebarMetadataCache::read(const std::vector<std::string>& directories) {
     std::vector<SessionMeta> result;
-    for (const auto& directory : directories) {
-        const auto* cache = refresh(directory);
-        if (!cache) continue;
-        for (const auto& [name, entry] : *cache) {
+    for (const auto& path : directories) {
+        const auto dir = directory(path);
+        std::lock_guard<std::mutex> lock(dir->mu);
+        if (!refresh(path, *dir)) continue;
+        for (const auto& [name, entry] : dir->entries) {
             if (!entry.meta.id.empty()) result.push_back(entry.meta);
         }
     }
@@ -341,6 +468,17 @@ std::vector<RecentSession> SidebarMetadataCache::recent(
     const std::vector<SessionDirectoryScope>& scopes, std::size_t limit,
     const std::function<bool(const SessionMeta&, const std::string&)>& accept) {
     if (limit == 0) return {};
+    // 候选记的是指向缓存条目的指针,所以整个查询期间一直拿着涉及到的目录的锁。
+    // 按路径顺序依次加锁:两个同时进行的查询加锁顺序一致;read() 一次只拿一个
+    // 目录的锁,不会和这里互相等。
+    std::map<std::string, std::shared_ptr<Directory>> held;
+    for (const auto& scope : scopes) held.emplace(scope.project_dir, nullptr);
+    std::vector<std::unique_lock<std::mutex>> locks;
+    locks.reserve(held.size());
+    for (auto& [path, dir] : held) {
+        dir = directory(path);
+        locks.emplace_back(dir->mu);
+    }
     // 还没读过(或读过之后变了)的 meta 文件。先不打开,见下面的补读。
     struct Unread {
         std::filesystem::file_time_type modified;
@@ -357,18 +495,25 @@ std::vector<RecentSession> SidebarMetadataCache::recent(
         // 每个目录只处理一次:候选记的是指向缓存条目的指针,同一目录再处理一遍
         // 可能删掉条目。新条目插入 std::map 不会挪动已有节点。
         if (!visited.insert(scope.project_dir).second) continue;
-        auto& cache = directories_[scope.project_dir];
+        auto& dir = *held.at(scope.project_dir);
+        if (!dir.index_loaded) {
+            dir.index_loaded = true;
+            if (dir.entries.empty()) load_index(scope.project_dir, dir);
+        }
+        auto& cache = dir.entries;
         std::set<std::string> present;
         std::error_code ec;
-        auto iterator = std::filesystem::directory_iterator(path_from_utf8(scope.project_dir), ec);
+        std::filesystem::directory_iterator iterator(path_from_utf8(scope.project_dir), ec);
         if (ec) continue;
-        for (const auto& file : iterator) {
+        for (const std::filesystem::directory_iterator end; iterator != end; iterator.increment(ec)) {
+            const auto& file = *iterator;
             auto name = path_to_utf8(file.path().filename());
-            if (name.size() < 10 || name.compare(name.size() - 10, 10, ".meta.json") != 0) continue;
-            const auto modified = file.last_write_time(ec);
-            if (ec) { ec.clear(); continue; }
-            const auto size = file.file_size(ec);
-            if (ec) { ec.clear(); continue; }
+            if (!is_meta_filename(name)) continue;
+            std::error_code file_ec;
+            const auto modified = file.last_write_time(file_ec);
+            if (file_ec) continue;
+            const auto size = file.file_size(file_ec);
+            if (file_ec) continue;
             present.insert(name);
             const auto found = cache.find(name);
             if (found != cache.end() && found->second.modified == modified && found->second.size == size) {
@@ -376,8 +521,10 @@ std::vector<RecentSession> SidebarMetadataCache::recent(
                 continue;
             }
             if (found != cache.end()) cache.erase(found);
-            unread.push_back({modified, size, file.path(), std::move(name), &cache, &scope});
+            unread.push_back({modified, size, file.path(), std::move(name), &dir, &scope});
         }
+        // 枚举中途出错时只看到了一部分文件,不能据此删缓存。
+        if (ec) continue;
         for (auto it = cache.begin(); it != cache.end();) {
             if (!present.count(it->first)) it = cache.erase(it);
             else ++it;
@@ -392,9 +539,12 @@ std::vector<RecentSession> SidebarMetadataCache::recent(
     });
     for (auto& file : unread) {
         if (!selection.may_rank(file.modified)) break;
-        auto meta = SessionStorage::read_meta(path_to_utf8(file.path));
-        const auto inserted = file.directory->insert_or_assign(
-            std::move(file.name), Entry{file.modified, file.size, std::move(meta)});
+        std::string raw;
+        auto meta = SessionStorage::read_meta(path_to_utf8(file.path), nullptr,
+                                              index_dir_.empty() ? nullptr : &raw);
+        const auto inserted = file.directory->entries.insert_or_assign(
+            std::move(file.name), Entry{file.modified, file.size, std::move(meta), std::move(raw)});
+        ++file.directory->unsaved;
         selection.consider(inserted.first->second.meta, *file.scope);
     }
 

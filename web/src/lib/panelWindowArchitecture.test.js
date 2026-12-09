@@ -26,6 +26,7 @@ const chat = source('../components/ChatView.jsx');
 const details = source('../components/PreviewDetailsPanel.jsx');
 const side = source('../components/SidePanel.jsx');
 const panelWindow = source('./panelWindow.js');
+const hostHook = source('./usePanelWindowHost.js');
 const chrome = source('../components/PanelWindowChrome.jsx');
 const chromeProtocol = source('./panelWindowChrome.js');
 const panelCss = source('../styles/panel-window.css');
@@ -110,6 +111,20 @@ run('the host does not reveal its own panel for tabs that live in the panel wind
   assert.equal(chat.split("if (panelWindowRoleRef.current === 'host') return;").length - 1, 5);
   assert.match(chat, /panelWindowTabs\(visiblePreviewTabs\(state, context\), 'host', \{ browser: panelWindowBrowser \}\)\.length === 0\) \{\s+panelWindow\.focus\(\);\s+return true;/);
   assert.match(app, /panelWindow=\{panelWindow\}/);
+});
+
+// 触发场景:面板拉出着,主窗口点开一个还要恢复运行时的会话;或者电脑睡眠后唤醒、主页面卡了一阵。
+// 期望:面板始终只在一个地方。会话恢复期间它的面板仍归面板窗口(按页面是什么判,不按面板
+// 窗口此刻显示不显示它);面板窗口还在不在按没人应的 ping 数判,不看主窗口自己的钟。
+// 回归:两处任意一处改回去,主窗口右侧都会长出一份面板,而外面的面板窗口还开着。
+run('the panel lives in exactly one window', () => {
+  assert.match(hostHook, /const ownsPanel = panelWindowOwnsPanel\(activeRef\);/);
+  assert.match(hostHook, /attached: status === 'attached' && ownsPanel,/);
+  assert.doesNotMatch(hostHook, /attached: status === 'attached' && !!viewKey/);
+  assert.match(panelWindow, /if \(unanswered >= PANEL_WINDOW_MISSED_PING_LIMIT\) \{/);
+  assert.doesNotMatch(panelWindow, /Date\.now\(\)\s*-|timers\.now\(\)/);
+  // 放弃一个面板窗口时先点名关掉它,再把面板接回来。
+  assert.match(panelWindow, /dismiss\(panelId\);\s+dockNow\(\);/);
 });
 
 // 场景:按钮的位置。

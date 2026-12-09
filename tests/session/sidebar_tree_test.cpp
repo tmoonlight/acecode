@@ -2,13 +2,17 @@
 
 #include "session/session_load_metrics.hpp"
 #include "session/sidebar_tree.hpp"
+#include "utils/joining_thread.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <random>
 #include <string>
@@ -456,5 +460,192 @@ TEST_F(RecentSessions, ColdListingOpensOnlyFilesRecentEnoughToRank) {
 
     EXPECT_EQ(opened_by([&] { top5 = cache.recent(scopes, 5); }), 0u);
     EXPECT_EQ(ids(top5), (std::vector<std::string>{"new3", "new2", "new1", "old29", "old28"}));
+}
+
+// 落盘索引的测试夹具:一个项目目录 + 一个索引目录,meta 的修改时间统一拨到一分钟前
+// (刚写的文件落在「新鲜窗口」里,按设计不进索引)。
+class SidebarMetaIndex : public RecentSessions {
+protected:
+    void put_settled(const std::string& directory, const std::string& id, const std::string& title) {
+        put(directory, id, "2020-11-01T00:00:00Z", false, title);
+        settle(directory, id);
+    }
+    static void settle(const std::string& directory, const std::string& id) {
+        std::filesystem::last_write_time(
+            path_from_utf8(SessionStorage::meta_path(directory, id)),
+            std::filesystem::file_time_type::clock::now() - std::chrono::minutes(1));
+    }
+    static std::uint64_t opened_by(const std::function<void()>& action) {
+        const auto before = session_read_metrics().files;
+        action();
+        return session_read_metrics().files - before;
+    }
+    static std::string id_of(int index) {
+        return "s" + std::string(index < 10 ? "0" : "") + std::to_string(index);
+    }
+    // 每个 SidebarMetadataCache 对象相当于一次 daemon 进程:内存里的缓存不共享,
+    // 能共享的只有 index_dir 里落盘的那份。
+    static std::vector<SessionMeta> read_as_new_process(const std::string& index_dir,
+                                                        const std::string& directory) {
+        SidebarMetadataCache cache;
+        cache.set_index_dir(index_dir);
+        return cache.read({directory});
+    }
+};
+
+// 场景:一个项目里有 40 个会话。daemon 第一次启动后侧栏读了这个项目;之后 daemon
+// 重启(新的缓存对象,内存里什么都没有),侧栏再读同一个项目;接着其中一个会话被
+// 改名、另一个被删除,daemon 又重启一次。
+// 期望:第一次打开全部 40 个 meta 文件;重启后一个 meta 文件都不打开,结果和第一次
+// 一样;改名、删除之后的那次重启只重读改过的那一个文件,删掉的会话不再出现。
+// 回归:用户反馈「第一次打开时左边的项目长时间显示加载中」—— 每次进程启动都要把
+// 每个可见项目的全部 meta 逐个打开,冷读每个文件 4 到 6 毫秒(实测 5065 个会话的
+// 项目 24 秒),期间这个项目一直显示加载中。
+TEST_F(SidebarMetaIndex, RestartReadsOnlyMetaFilesThatChanged) {
+    const auto project = dir("project");
+    const auto index_dir = path_to_utf8(root_ / "index");
+    for (int index = 0; index < 40; ++index) put_settled(project, id_of(index), "title " + id_of(index));
+
+    std::vector<SessionMeta> first, second, third;
+    EXPECT_EQ(opened_by([&] { first = read_as_new_process(index_dir, project); }), 40u);
+    ASSERT_EQ(first.size(), 40u);
+
+    EXPECT_EQ(opened_by([&] { second = read_as_new_process(index_dir, project); }), 0u);
+    ASSERT_EQ(second.size(), 40u);
+    for (std::size_t index = 0; index < second.size(); ++index) {
+        EXPECT_EQ(second[index].id, first[index].id);
+        EXPECT_EQ(second[index].title, first[index].title);
+        EXPECT_EQ(second[index].updated_at, first[index].updated_at);
+    }
+
+    put_settled(project, id_of(7), "renamed with a longer title");
+    std::filesystem::remove(path_from_utf8(SessionStorage::meta_path(project, id_of(9))));
+    EXPECT_EQ(opened_by([&] { third = read_as_new_process(index_dir, project); }), 1u);
+    ASSERT_EQ(third.size(), 39u);
+    const auto renamed = std::find_if(third.begin(), third.end(),
+                                      [](const SessionMeta& meta) { return meta.id == id_of(7); });
+    ASSERT_NE(renamed, third.end());
+    EXPECT_EQ(renamed->title, "renamed with a longer title");
+    EXPECT_TRUE(std::none_of(third.begin(), third.end(),
+                             [](const SessionMeta& meta) { return meta.id == id_of(9); }));
+}
+
+// 场景:索引文件坏了(半截 JSON),或者是别的目录留下的(同名目录、不同路径),
+// 或者是将来版本写的(版本号不认识)。
+// 期望:三种情况都当索引不存在,老老实实读 meta 文件,结果正确;随后重写出一份
+// 可用的索引(再启动一次不再读 meta)。
+// 索引只是缓存,认不出来就不用,绝不能因为它读出错的会话列表。
+TEST_F(SidebarMetaIndex, UnusableIndexIsIgnoredAndRebuilt) {
+    const auto project = dir("project");
+    const auto index_dir = path_to_utf8(root_ / "index");
+    for (int index = 0; index < 40; ++index) put_settled(project, id_of(index), "title " + id_of(index));
+    ASSERT_EQ(read_as_new_process(index_dir, project).size(), 40u);
+    const auto index_file = root_ / "index" / "project.json";
+    ASSERT_TRUE(std::filesystem::exists(index_file));
+    std::string good;
+    {
+        std::ifstream input(index_file, std::ios::binary);
+        good.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    const auto overwrite = [&](const std::string& content) {
+        std::ofstream output(index_file, std::ios::binary | std::ios::trunc);
+        output << content;
+    };
+    auto other_directory = json::parse(good);
+    other_directory["directory"] = path_to_utf8(root_ / "elsewhere" / "project");
+    auto future_version = json::parse(good);
+    future_version["version"] = 999;
+
+    for (const auto& broken : {good.substr(0, good.size() / 2), other_directory.dump(),
+                               future_version.dump()}) {
+        overwrite(broken);
+        std::vector<SessionMeta> rows;
+        EXPECT_EQ(opened_by([&] { rows = read_as_new_process(index_dir, project); }), 40u);
+        EXPECT_EQ(rows.size(), 40u);
+        EXPECT_EQ(opened_by([&] { rows = read_as_new_process(index_dir, project); }), 0u);
+        EXPECT_EQ(rows.size(), 40u);
+    }
+}
+
+// 场景:meta 文件里有一个当前版本不认识的字段(更新的版本写的)。当前版本读了
+// 这个项目并落了索引;之后用户升级回那个更新的版本,它来读同一份索引。
+// 期望:索引里的条目保留那个字段 —— 索引存的是 meta 文件的原文,不是当前版本
+// 解码后再编码的结果。否则新版本从索引里读到的会话会一直缺字段,直到那个 meta
+// 被重写(文件没变,修改时间和大小都对得上,不会重读)。
+TEST_F(SidebarMetaIndex, IndexKeepsFieldsThisVersionDoesNotKnow) {
+    const auto project = dir("project");
+    const auto index_dir = path_to_utf8(root_ / "index");
+    for (int index = 0; index < 40; ++index) put_settled(project, id_of(index), "title " + id_of(index));
+    {
+        const auto path = path_from_utf8(SessionStorage::meta_path(project, id_of(3)));
+        json document;
+        {
+            std::ifstream input(path, std::ios::binary);
+            document = json::parse(input);
+        }
+        document["written_by_a_newer_version"] = {{"answer", 42}};
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << document.dump(2);
+    }
+    settle(project, id_of(3));
+    ASSERT_EQ(read_as_new_process(index_dir, project).size(), 40u);
+
+    std::ifstream input(root_ / "index" / "project.json", std::ios::binary);
+    const auto index = json::parse(input);
+    const auto& stored = index.at("files").at(id_of(3) + ".meta.json").at("meta");
+    EXPECT_EQ(stored.at("written_by_a_newer_version").at("answer"), 42);
+    EXPECT_EQ(stored.at("title"), "title " + id_of(3));
+}
+
+// 场景:项目里只有 5 个会话;以及一个刚刚(不到两秒前)写过 meta 的大项目。
+// 期望:小项目不落盘索引(直接读就是几次 IO,不值得多一个文件);大项目的索引里
+// 不记刚写过的那个文件 —— 文件系统时间戳有粒度,同一个 tick 内再写一次、大小又
+// 没变时,靠(修改时间, 大小)认不出来,这种文件留给下次启动重读。
+TEST_F(SidebarMetaIndex, SmallDirectoriesAndJustWrittenFilesStayOutOfTheIndex) {
+    const auto small = dir("small");
+    const auto large = dir("large");
+    const auto index_dir = path_to_utf8(root_ / "index");
+    for (int index = 0; index < 5; ++index) put_settled(small, id_of(index), "t");
+    for (int index = 0; index < 40; ++index) put_settled(large, id_of(index), "t");
+    put(large, "fresh", "2020-11-02T00:00:00Z", false, "just written"); // 不拨回修改时间
+
+    ASSERT_EQ(read_as_new_process(index_dir, small).size(), 5u);
+    EXPECT_FALSE(std::filesystem::exists(root_ / "index" / "small.json"));
+
+    ASSERT_EQ(read_as_new_process(index_dir, large).size(), 41u);
+    std::vector<SessionMeta> rows;
+    EXPECT_EQ(opened_by([&] { rows = read_as_new_process(index_dir, large); }), 1u);
+    EXPECT_EQ(rows.size(), 41u);
+}
+
+// 场景:两个线程同时要同一个项目(侧栏列表和状态快照在冷启动时就是这样),
+// 另有一个线程在读别的项目。
+// 期望:同一个项目的 meta 一共只打开一遍(后到的线程等先到的读完,直接用结果),
+// 三个线程都拿到完整的会话列表。
+// 回归:原先侧栏列表、状态快照各走各的路,同一批文件冷读两遍;缓存外面还套着一把
+// 全局锁,一个项目读得慢,所有项目的列表都跟着等。
+TEST_F(SidebarMetaIndex, ConcurrentReadersOfOneDirectoryOpenItsFilesOnce) {
+    const auto shared = dir("shared");
+    const auto other = dir("other");
+    for (int index = 0; index < 60; ++index) put_settled(shared, id_of(index), "t");
+    for (int index = 0; index < 10; ++index) put_settled(other, id_of(index), "t");
+    SidebarMetadataCache cache;
+    std::atomic<std::uint64_t> opened{0};
+    std::atomic<std::size_t> shared_rows{0}, other_rows{0};
+    // 线程体显式列出捕获:都是本测试栈上的对象,线程在下面的花括号结束前汇合。
+    const auto reader = [&cache, &opened](const std::string& directory, std::atomic<std::size_t>& rows) {
+        const auto before = session_read_metrics().files; // 计数器是线程局部的
+        rows += cache.read({directory}).size();
+        opened += session_read_metrics().files - before;
+    };
+    {
+        std::vector<JoiningThread> threads;
+        threads.emplace_back([&reader, &shared, &shared_rows] { reader(shared, shared_rows); });
+        threads.emplace_back([&reader, &shared, &shared_rows] { reader(shared, shared_rows); });
+        threads.emplace_back([&reader, &other, &other_rows] { reader(other, other_rows); });
+    }
+    EXPECT_EQ(opened.load(), 70u);
+    EXPECT_EQ(shared_rows.load(), 120u);
+    EXPECT_EQ(other_rows.load(), 10u);
 }
 } // namespace

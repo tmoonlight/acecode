@@ -20,6 +20,11 @@ namespace acecode {
 std::string normalize_cwd_for_hash(const std::string& cwd);
 
 // 给定任意 cwd 字符串,返回 16 字符小写十六进制 hash。线程安全。
+// 会访问文件系统(第 1 步);路径在连不上的网络位置时,这一次调用可能卡几十秒。
 std::string compute_cwd_hash(const std::string& cwd);
+
+// 跳过第 1 步、完全不访问文件系统的 hash。路径不存在或连不上时,
+// compute_cwd_hash 得到的就是这个值;给不能被磁盘拖住的调用方在探测超时后用。
+std::string compute_cwd_hash_unresolved(const std::string& cwd);
 
 } // namespace acecode

@@ -70,6 +70,32 @@ export function workspaceNeedsInitialSidebarLoad({ hasCachedSessions = false, ha
   return !hasCachedSessions && !hasLoaded;
 }
 
+// 展开的工作区里一行会话都没有时显示什么:'loading' | 'failed' | 'empty'。
+//
+// loading:这个工作区有请求在进行;loaded:至少成功取到过一次列表;
+// failed:最近一次请求失败、之后还没有成功过。
+//
+// 原先只有「加载中 / 暂无任务」两种,判定是 loading || !loaded —— 请求失败时
+// loaded 永远置不上,这一行就一直停在「加载中」,用户分不清是慢还是坏了。
+// 失败过的工作区在重试期间仍显示失败(侧栏每 5 秒自动重试,来回切换文案会闪),
+// 直到某次成功。
+export function workspaceSessionListPlaceholder({ loading = false, loaded = false, failed = false } = {}) {
+  if (failed && !loaded) return 'failed';
+  return loading || !loaded ? 'loading' : 'empty';
+}
+
+// 在「失败过的工作区」集合上记一次请求结果;内容没变时返回原集合(调用方据此
+// 跳过 setState)。
+export function noteWorkspaceSessionLoadResult(failedHashes, hash, ok) {
+  const current = failedHashes instanceof Set ? failedHashes : new Set();
+  const key = String(hash || '').trim();
+  if (!key || current.has(key) === !ok) return current;
+  const next = new Set(current);
+  if (ok) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
 export function settleSidebarWorkspacePage(promise) {
   return Promise.resolve(promise).then(
     (page) => ({ ok: true, page }),

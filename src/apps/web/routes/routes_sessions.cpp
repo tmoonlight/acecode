@@ -410,7 +410,7 @@ WebServer::Impl::parse_session_user_input_request(
         if (!found && !reference.no_workspace) {
             if (auto workspace = resolve_workspace(reference.workspace_hash)) {
                 const auto candidates = SessionStorage::find_session_files(
-                    SessionStorage::get_project_dir(workspace->cwd),
+                    workspace_project_dir(*workspace),
                     reference.session_id);
                 if (!candidates.empty()) {
                     resolved.messages = SessionStorage::load_messages(
@@ -1304,7 +1304,7 @@ void WebServer::Impl::register_sessions() {
             SessionOptions opts;
             opts.cwd = ws.cwd;
             opts.workspace_hash = ws.hash;
-            auto project_dir = SessionStorage::get_project_dir(ws.cwd);
+            auto project_dir = workspace_project_dir(ws);
             auto meta = SessionStorage::read_meta(SessionStorage::meta_path(project_dir, id));
             if (meta.id.empty()) {
                 if (auto no_workspace_meta = find_no_workspace_session_meta(id)) {
@@ -1507,7 +1507,7 @@ void WebServer::Impl::register_sessions() {
                     std::vector<std::string> directories;
                     if (!workspace_hash_hint.empty()) {
                         if (auto workspace = resolve_workspace(workspace_hash_hint)) {
-                            directories.push_back(SessionStorage::get_project_dir(workspace->cwd));
+                            directories.push_back(workspace_project_dir(*workspace));
                         }
                     }
                     directories.push_back(SessionStorage::get_project_dir(deps.cwd));

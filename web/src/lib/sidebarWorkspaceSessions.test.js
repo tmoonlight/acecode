@@ -6,12 +6,14 @@ import {
 } from './sidebarSessions.js';
 import {
   normalizeWorkspaceSessionListResponse,
+  noteWorkspaceSessionLoadResult,
   retainUnrefreshedSidebarSessions,
   settleSidebarWorkspacePage,
   sidebarWorkspacePageIsCurrent,
   sidebarWorkspaceSessionListQuery,
   workspaceHasCachedSidebarSessions,
   workspaceNeedsInitialSidebarLoad,
+  workspaceSessionListPlaceholder,
 } from './sidebarWorkspaceSessions.js';
 
 const pendingTests = [];
@@ -256,6 +258,37 @@ test('sidebarSessionProjection uses reported total when the compact page is shor
   assert.equal(result.action, 'expand');
   assert.equal(result.hiddenCount, 7);
   assert.deepEqual(result.visibleSessions.map((session) => session.id), ['0', '1', '2', '3', '4']);
+});
+
+// 触发场景:展开一个还没有任何会话行的工作区。四种情况:请求还在路上;请求成功、
+// 确实没有会话;请求失败(daemon 报错、超时);失败之后自动重试又在进行中。
+// 期望行为:依次是「加载中」「暂无任务」「加载失败」「加载失败」—— 失败过的工作区
+// 在重试期间不来回切文案,直到某次成功;成功过的工作区后台刷新失败不改口。
+// 回归:原先只按 loading || !loaded 判定,请求一失败 loaded 永远置不上,这一行就
+// 一直显示「加载中」(用户反馈:之前打开过的项目长时间处于加载中)。
+test('workspaceSessionListPlaceholder tells loading, empty and failed apart', () => {
+  assert.equal(workspaceSessionListPlaceholder({ loading: true }), 'loading');
+  assert.equal(workspaceSessionListPlaceholder({}), 'loading');
+  assert.equal(workspaceSessionListPlaceholder({ loaded: true }), 'empty');
+  assert.equal(workspaceSessionListPlaceholder({ failed: true }), 'failed');
+  assert.equal(workspaceSessionListPlaceholder({ failed: true, loading: true }), 'failed');
+  assert.equal(workspaceSessionListPlaceholder({ loaded: true, loading: true }), 'loading');
+  assert.equal(workspaceSessionListPlaceholder({ loaded: true, failed: true }), 'empty');
+});
+
+// 触发场景:某个工作区的列表请求失败,随后重试成功;另一个工作区一直成功。
+// 期望行为:失败的进集合、成功后移出;结果没变时返回同一个 Set 对象
+// (侧栏每 5 秒刷新一次,内容没变就不该触发重新渲染)。
+test('noteWorkspaceSessionLoadResult tracks failures and keeps identity when unchanged', () => {
+  const empty = new Set();
+  assert.equal(noteWorkspaceSessionLoadResult(empty, 'w1', true), empty);
+  const failed = noteWorkspaceSessionLoadResult(empty, 'w1', false);
+  assert.deepEqual([...failed], ['w1']);
+  assert.equal(noteWorkspaceSessionLoadResult(failed, 'w1', false), failed);
+  assert.equal(noteWorkspaceSessionLoadResult(failed, 'w2', true), failed);
+  assert.equal(noteWorkspaceSessionLoadResult(failed, '', false), failed);
+  const recovered = noteWorkspaceSessionLoadResult(failed, 'w1', true);
+  assert.deepEqual([...recovered], []);
 });
 
 await Promise.all(pendingTests);

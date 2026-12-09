@@ -10,6 +10,7 @@ import {
   newPanelWindowId,
   openPanelWindowChannel,
   panelWindowFeatures,
+  panelWindowOwnsPanel,
   panelWindowTarget,
   panelWindowUrl,
   panelWindowView,
@@ -99,11 +100,15 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
     hostRef.current?.sendAppearance(latest.current.appearance || null);
   }, [appearanceKey]);
 
+  // 这个页面的面板归不归面板窗口。不能用「面板窗口此刻显示不显示它」(viewKey)来判:会话
+  // 还在恢复的那一小段时间 viewKey 是空的,主窗口会把面板在自己这边再摆一份。
+  const ownsPanel = panelWindowOwnsPanel(activeRef);
+
   return useMemo(() => ({
     role: 'host',
     available,
-    // 当前页面的面板在不在别的窗口里:拉出了,而且这个页面的面板能拉出(是会话页)。
-    attached: status === 'attached' && !!viewKey,
+    // 当前页面的面板在不在别的窗口里:拉出了,而且这个页面的面板归面板窗口(是会话页)。
+    attached: status === 'attached' && ownsPanel,
     browser: status === 'attached' && browser,
     open: () => hostRef.current?.open(readPanelWindowSize()) ?? false,
     dock: () => hostRef.current?.dock(),
@@ -119,5 +124,5 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
         if (intentHandlerRef.current === handler) intentHandlerRef.current = null;
       };
     },
-  }), [available, browser, status, viewKey]);
+  }), [available, browser, ownsPanel, status]);
 }

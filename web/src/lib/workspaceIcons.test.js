@@ -123,5 +123,7 @@ test('收起选图标层保留编辑项目对话框', () => {
   assert.ok(picker.includes('!isDismissShortcut(event)'));
   const modal = source('components/EditWorkspaceModal.jsx');
   assert.match(modal, /<Modal[\s\S]*?dismissOnBackdrop=\{false\}[\s\S]*?labelledBy="ace-edit-workspace-title"/);
-  assert.ok(modal.includes('setPickerOpen((open) => !open)'));
+  // 名称行(图标按钮 + 选择层)是「编辑项目」「新建项目」共用的组件,开合状态在它里面。
+  assert.ok(modal.includes('<WorkspaceNameField'));
+  assert.ok(source('components/WorkspaceNameField.jsx').includes('setPickerOpen((open) => !open)'));
 });

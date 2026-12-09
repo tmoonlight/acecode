@@ -1402,6 +1402,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '加载中': 'Loading',
   '加载中…': 'Loading…',
   '加载中...': 'Loading...',
+  '加载失败': 'Failed to load',
   '导出 PNG 图片': 'Export PNG image',
   '导出 SVG': 'Export SVG',
   '导出 Mermaid 源码': 'Export Mermaid source',
@@ -2408,6 +2409,9 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '源文件夹': 'Source folders',
   '添加文件夹': 'Add folder',
   '移除本地项目': 'Remove local project',
+  // 「新建项目」对话框:没选源文件夹时的默认位置、主文件夹已是项目时的提示
+  '默认创建在 {{p0}}': 'Created by default in {{p0}}',
+  '该文件夹已是项目「{{p0}}」': 'This folder is already the project "{{p0}}"',
   '选择图标': 'Choose icon',
   '搜索图标': 'Search icons',
   '红色': 'Red',

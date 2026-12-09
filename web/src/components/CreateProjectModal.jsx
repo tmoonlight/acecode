@@ -1,55 +1,72 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
+import { WorkspaceFolderRow } from './WorkspaceFolderRow.jsx';
+import { WorkspaceNameField } from './WorkspaceNameField.jsx';
+import { pickWorkspaceFolder } from '../lib/workspaceFolderPicker.js';
 import {
-  normalizeProjectDirectoryName,
+  addProjectFolder,
+  canCreateProject,
+  createProjectDraft,
+  createProjectFromDraft,
+  defaultProjectLocation,
   projectCreationErrorMessage,
-  projectPathPreview,
+  removeProjectFolder,
 } from '../lib/projectCreation.js';
 
+// 「新建项目」:名称 + 图标 + 源文件夹,版式与「编辑项目」相同。源文件夹可以不选:
+// 不选就在 ACECode 默认项目目录下按项目名建一个空目录;选了,第一个是项目的主文件夹,
+// 其余是附加文件夹。创建的两步编排与「已是项目的文件夹不覆盖」在 lib/projectCreation.js。
 export function CreateProjectModal({ api, onClose, onCreated }) {
-  const inputRef = useRef(null);
-  const [name, setName] = useState('');
+  const [draft, setDraft] = useState(createProjectDraft);
   const [defaultParentDir, setDefaultParentDir] = useState('');
-  const [loadingDefaults, setLoadingDefaults] = useState(true);
+  const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
-  const normalizedName = useMemo(() => normalizeProjectDirectoryName(name), [name]);
-  const busy = loadingDefaults || creating;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+  // 目录已建好但资料没保存上时记下第一步的结果,再点「创建项目」只补保存。
+  const pendingRef = useRef(null);
+  const defaultLocation = defaultProjectLocation(defaultParentDir, draft.name);
 
   useEffect(() => {
     let cancelled = false;
-    setLoadingDefaults(true);
     api.getProjectDefaults()
       .then((result) => {
-        if (cancelled) return;
-        const next = String(result?.parent_dir || '');
-        setDefaultParentDir(next);
+        if (!cancelled) setDefaultParentDir(String(result?.parent_dir || ''));
       })
-      .catch((requestError) => {
-        if (!cancelled) setError(projectCreationErrorMessage(requestError));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDefaults(false);
-      });
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [api]);
 
+  const updateDraft = (change) => {
+    setDraft(change);
+    setError('');
+  };
+
+  const addFolder = async () => {
+    if (adding) return;
+    setAdding(true);
+    try {
+      const picked = await pickWorkspaceFolder({ api });
+      if (picked) updateDraft((prev) => addProjectFolder(prev, picked));
+    } catch (pickError) {
+      setError(projectCreationErrorMessage(pickError));
+    } finally {
+      setAdding(false);
+    }
+  };
+
   const createProject = async (event, close) => {
     event.preventDefault();
-    if (creating || !name.trim()) return;
+    if (creating || !canCreateProject(draft)) return;
     setCreating(true);
     setError('');
     try {
-      const workspace = await api.createProject(name);
+      const workspace = await createProjectFromDraft({ api, draft, pending: pendingRef.current });
+      pendingRef.current = null;
       await onCreated?.(workspace);
       close();
     } catch (requestError) {
+      if (requestError?.pendingProject) pendingRef.current = requestError.pendingProject;
       setError(projectCreationErrorMessage(requestError));
     } finally {
       setCreating(false);
@@ -57,93 +74,97 @@ export function CreateProjectModal({ api, onClose, onCreated }) {
   };
 
   return (
-    <Modal onClose={onClose} width={520} dismissOnBackdrop={!creating}>
+    <Modal
+      onClose={onClose}
+      width={440}
+      dismissOnBackdrop={false}
+      labelledBy="ace-create-project-title"
+    >
       {({ close }) => (
-        <form onSubmit={(event) => createProject(event, close)} className="ace-modal-form">
-          <div className="shrink-0 px-5 py-4 border-b border-border flex items-start gap-3">
-            <div className="w-9 h-9 rounded-lg bg-accent/10 text-accent flex items-center justify-center shrink-0">
-              <VsIcon name="folderAdd" size={19} />
+        <form onSubmit={(event) => createProject(event, close)} className="ace-modal-form ace-create-project-dialog">
+          <div className="px-5 pt-4 pb-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="ace-create-project-title" className="text-[16px] font-semibold text-fg">新建项目</h2>
+              <button
+                type="button"
+                onClick={close}
+                aria-label="关闭"
+                className="w-7 h-7 -mr-1.5 rounded-md flex items-center justify-center text-fg-mute hover:text-fg hover:bg-surface-hi"
+              >
+                <VsIcon name="close" size={16} />
+              </button>
             </div>
-            <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold text-fg">新建项目</h2>
-              <p className="mt-0.5 text-[12px] leading-5 text-fg-mute">
-                创建一个空项目目录，并用于这次新对话。
-              </p>
-            </div>
-          </div>
 
-          <div className="min-h-0 overflow-y-auto ace-scrollbar px-5 py-4 space-y-4">
-            <label className="block">
-              <span className="block mb-1.5 text-[12px] font-medium text-fg">项目名称</span>
-              <input
-                ref={inputRef}
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setError('');
-                }}
-                maxLength={240}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="例如：我的新项目"
-                className="w-full h-9 px-3 rounded-lg border border-border bg-bg text-[13px] text-fg outline-none focus:border-accent focus:ring-1 focus:ring-accent placeholder:text-fg-mute/60"
-                aria-describedby="create-project-name-preview"
-              />
-              {!!name.trim() && (
-                <div id="create-project-name-preview" className="mt-1.5 text-[11px] leading-5 text-fg-mute">
-                  目录名：<span className="font-mono text-fg">{normalizedName.directoryName}</span>
-                  {normalizedName.changed && (
-                    <span className="ml-2 text-accent">已自动兼容系统命名规则</span>
-                  )}
-                </div>
-              )}
-            </label>
+            <WorkspaceNameField
+              name={draft.name}
+              icon={draft.icon}
+              onNameChange={(name) => updateDraft((prev) => ({ ...prev, name }))}
+              onIconChange={(icon) => updateDraft((prev) => ({ ...prev, icon }))}
+            />
 
-            <div>
-              <div className="mb-1.5 text-[12px] font-medium text-fg">默认位置</div>
-              <div className="h-9 px-3 rounded-lg border border-border bg-bg flex items-center gap-2">
-                <VsIcon name="folder" size={15} className="text-fg-mute shrink-0" />
-                <div
-                  className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-mute"
-                  title={defaultParentDir || 'ACECode 全局项目目录'}
+            <div className="mt-4 text-[13px] font-medium text-fg">源文件夹</div>
+            {draft.folders.length === 0 ? (
+              <div className="ace-create-project-empty mt-2 rounded-md border border-border bg-surface px-3 py-5 flex flex-col items-center gap-2.5">
+                {defaultLocation && (
+                  <div className="max-w-full truncate text-[12px] text-fg-mute" title={defaultLocation}>
+                    {`默认创建在 ${defaultLocation}`}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={addFolder}
+                  disabled={adding}
+                  className="h-7 pl-2 pr-2.5 rounded-full bg-surface-hi text-[12.5px] text-fg flex items-center gap-1.5 hover:opacity-80 disabled:opacity-60"
                 >
-                  {loadingDefaults ? '正在读取默认位置…' : (defaultParentDir || 'ACECode 全局项目目录')}
-                </div>
+                  <VsIcon name="folderAdd" size={14} className="shrink-0" />
+                  <span>添加</span>
+                </button>
               </div>
-              {!!name.trim() && (
-                <div
-                  className="mt-1.5 truncate font-mono text-[11px] leading-5 text-fg-mute"
-                  title={projectPathPreview(defaultParentDir, normalizedName.directoryName)}
+            ) : (
+              <div className="ace-edit-workspace-folders mt-2 rounded-md border border-border bg-surface divide-y divide-border">
+                {draft.folders.map((folder) => (
+                  <WorkspaceFolderRow
+                    key={folder}
+                    path={folder}
+                    onRemove={() => updateDraft((prev) => removeProjectFolder(prev, folder))}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={addFolder}
+                  disabled={adding}
+                  className="ace-edit-workspace-folder-row w-full h-[38px] px-3 flex items-center gap-2.5 text-left text-[13px] text-fg hover:bg-surface-hi rounded-b-md disabled:opacity-60"
                 >
-                  {projectPathPreview(defaultParentDir, normalizedName.directoryName)}
-                </div>
-              )}
-            </div>
+                  <VsIcon name="folderAdd" size={14} className="text-fg-mute shrink-0" />
+                  <span>添加文件夹</span>
+                </button>
+              </div>
+            )}
 
             {error && (
-              <div role="alert" className="px-3 py-2 rounded-lg border border-danger/30 bg-surface text-[12px] leading-5 text-danger">
+              <div role="alert" className="mt-3 text-[12px] leading-5 text-danger break-words">
                 {error}
               </div>
             )}
           </div>
 
-          <div className="shrink-0 px-5 py-3 border-t border-border bg-surface-alt flex items-center justify-end gap-2">
+          <div className="px-5 pb-4 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={close}
               disabled={creating}
-              className="h-8 px-3 rounded-lg text-[12px] text-fg hover:bg-surface-hi disabled:opacity-50"
+              className="h-8 px-3 rounded-[5px] text-[12px] text-fg-mute hover:text-fg hover:bg-surface-hi disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
               data-ace-dialog-primary="true"
-              disabled={busy || !name.trim()}
-              className="h-8 min-w-[82px] px-3 rounded-lg bg-accent text-white text-[12px] font-medium hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 flex items-center justify-center gap-1.5"
+              disabled={creating || !canCreateProject(draft)}
+              className="h-8 min-w-[60px] px-3.5 rounded-[5px] bg-fg text-bg text-[12px] font-medium hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               {creating && <span className="ace-spinner w-3 h-3" />}
-              {creating ? '创建中…' : '创建项目'}
+              创建项目
             </button>
           </div>
         </form>

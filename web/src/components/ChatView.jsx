@@ -138,7 +138,8 @@ import {
   buildQueuedMessageItems,
   cancelQueuedInput,
   cancelQueuedSteerSendNow,
-  completeQueuedInputForMessage,
+  cancelSteersPromotedBy,
+  completeQueuedInputsForTranscript,
   createChatInputQueueState,
   enqueueQueuedInput,
   shouldDrainQueuedInput,
@@ -151,6 +152,7 @@ import {
   markQueuedInputFailed,
   markQueuedInputSending,
   markQueuedSteerSendingNow,
+  markSessionSteersPromoted,
   nextQueuedInput,
   pauseQueuedInput,
   QUEUED_INPUT_STATE,
@@ -3421,15 +3423,23 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   // 回合结束时还没被模型读到的插话(服务端在中断 / 出错收尾时丢弃它们)转回排队卡片。
   // 对话里已经出现的(按 client_message_id)直接算完成,不会再发一次。
-  const releaseSteersAfterTurn = useStableCallback(() => {
+  // 只认加载完成的记录:切会话时记录先被清空(busy 落回 false、消息为空),那一帧既不是
+  // 回合结束,也看不到已经送达的消息。unconfirmed = 刚切回来、没亲眼看到回合结束。
+  const releaseSteersAfterTurn = useStableCallback(({ unconfirmed = false } = {}) => {
     const targetSid = sidRef.current;
     if (!targetSid) return;
+    const current = transcript.getState();
+    if (current.loadState !== 'loaded') return;
     const delivered = new Set();
-    for (const item of transcript.getState().items || []) {
+    for (const item of current.items || []) {
       const clientMessageId = item?.metadata?.client_message_id;
       if (clientMessageId) delivered.add(clientMessageId);
     }
-    updateQueueState((prev) => releaseUndeliveredSteers(prev, targetSid, delivered));
+    updateQueueState((prev) => releaseUndeliveredSteers(prev, targetSid, delivered, {
+      busy: !!current.busy,
+      activeTurnId: current.activeTurnId,
+      unconfirmed,
+    }));
   });
 
   // 回复中按 Enter:把刚入队的消息作为软插话插进当前回合(/turn/steer),模型下一步读到;
@@ -3696,10 +3706,17 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const pendingQuestion = questionForView?.request_id
       ? { sid: questionForView.session_id || targetSid, requestId: questionForView.request_id }
       : null;
-    const interruptNow = () => api.interruptTurn(targetSid, {
-      ...requestPayload,
-      expected_turn_id: expectedTurnId,
-    });
+    // 打断被接受时,这个回合里还没读到的插话气泡会一并提成后续回合:先标记,
+    // 回合结束的回退才不会把它们转回排队。
+    const interruptNow = () => {
+      updateQueueState((prev) => markSessionSteersPromoted(prev, targetSid, {
+        turnId: expectedTurnId, by: queuedId,
+      }));
+      return api.interruptTurn(targetSid, {
+        ...requestPayload,
+        expected_turn_id: expectedTurnId,
+      });
+    };
     const submitGuidance = pendingQuestion
       ? api.interjectQuestion(pendingQuestion.sid, {
           ...requestPayload,
@@ -3721,10 +3738,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       })
       .catch((e) => {
         updateQueueState((prev) => finishQueuedGuidance(
-          prev,
+          cancelSteersPromotedBy(prev, queuedId),
           queuedId,
           { succeeded: false },
         ));
+        if (sidRef.current === targetSid && !transcript.getState().busy) releaseSteersAfterTurn();
         toast({ kind: 'err', text: '插话提交失败:' + (e?.message || '未知错误') });
         return false;
       });
@@ -3980,18 +3998,28 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       };
       turnInterruptInFlightRef.current.add(interruptRequestKey);
       setComposerSubmitting(true);
+      const promotedBy = steerPayload.client_message_id;
       // 首页草稿里的粘贴文件块先导入成会话附件(唯一导入点),再提交插话。
       materializeWorkspaceDraftPastes(targetSid, steerPayload)
         // eslint-disable-next-line no-shadow -- 导入后的请求体就是要提交的插话
-        .then((steerPayload) => api.interruptTurn(targetSid, steerPayload)
-          .then(() => {
-            // cwd 历史只记编辑器文本(带 /turn 前缀),不含内联粘贴块正文 —— 否则翻回
-            // 这条历史时整段(含 /turn)被折叠成粘贴块,发出去就不再是插话。
-            if (historyText.trim()) recordInputHistory(historyText);
-            if (clearCurrentSessionDraft({ expectedText: submittedComposerText, expectedContent: submittedComposerContent })) clearComposerExtras();
-            toast({ kind: 'ok', text: '插话已提交，正在打断当前回合' });
-          }))
+        .then((steerPayload) => {
+          // 打断被接受时,这个回合里还没读到的插话气泡会一并提成后续回合:先标记,
+          // 回合结束的回退才不会把它们转回排队。
+          updateQueueState((prev) => markSessionSteersPromoted(prev, targetSid, {
+            turnId: expectedTurnId, by: promotedBy,
+          }));
+          return api.interruptTurn(targetSid, steerPayload)
+            .then(() => {
+              // cwd 历史只记编辑器文本(带 /turn 前缀),不含内联粘贴块正文 —— 否则翻回
+              // 这条历史时整段(含 /turn)被折叠成粘贴块,发出去就不再是插话。
+              if (historyText.trim()) recordInputHistory(historyText);
+              if (clearCurrentSessionDraft({ expectedText: submittedComposerText, expectedContent: submittedComposerContent })) clearComposerExtras();
+              toast({ kind: 'ok', text: '插话已提交，正在打断当前回合' });
+            });
+        })
         .catch((e) => {
+          updateQueueState((prev) => cancelSteersPromotedBy(prev, promotedBy));
+          if (sidRef.current === targetSid && !transcript.getState().busy) releaseSteersAfterTurn();
           toast({ kind: 'err', text: '插话提交失败:' + (e?.message || '未知错误') });
         })
         .finally(() => {
@@ -4447,8 +4475,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     drainRef.current = true;
     let queuedItem = null;
     queueStore.commit((prev) => {
-      queuedItem = nextQueuedInput(prev, targetSid);
-      return queuedItem ? markQueuedInputSending(prev, queuedItem.queued.id) : prev;
+      // 先和对话对一遍:已经在对话里的消息(按 client_message_id)不能再发一次。下面那个
+      // 按 items 完成排队项的 effect 排在出队之后,同一帧里它还没来得及写完成标记。
+      const settled = completeQueuedInputsForTranscript(prev, targetSid, current.items);
+      queuedItem = nextQueuedInput(settled, targetSid);
+      return queuedItem ? markQueuedInputSending(settled, queuedItem.queued.id) : settled;
     });
     if (!queuedItem) {
       drainRef.current = false;
@@ -4486,18 +4517,28 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
 
   const prevBusyRef = useRef(busy);
+  // 已经按加载完成的记录对过插话的会话;切走时清空,切回来加载完成后再对一次。
+  const steerSettledSessionRef = useRef('');
   useEffect(() => {
     const wasBusy = prevBusyRef.current;
     prevBusyRef.current = busy;
+    // 读 store 而不是这一帧的渲染值:切会话后的第一帧,渲染拿到的还是上一个会话的状态。
+    const loadedSid = sid && transcript.getState().loadState === 'loaded' ? sid : '';
+    const justLoaded = !!loadedSid && steerSettledSessionRef.current !== loadedSid;
+    steerSettledSessionRef.current = loadedSid;
     // 回合刚结束:没被模型读到的插话先转回排队,下面的暂停 / 出队判断把它们算进去。
     if (wasBusy && !busy) releaseSteersAfterTurn();
+    // 刚切回这个会话:离开期间插话所属的回合可能已经结束。已经在对话里的算完成;
+    // 回合不在了又找不到消息的转回排队并暂停,不自动重发。
+    if (justLoaded) releaseSteersAfterTurn({ unconfirmed: true });
     // 切会话瞬间 transcript 会 reset 成 busy=false + loadState=loading。
     // 在 loaded 之前禁止 drain,否则排队卡片会在还在运行的会话上被误发并消失。
     if (!shouldDrainQueuedInput({
       sessionId: sid,
       busy,
       loadState: transcriptLoadState,
-      paused: isQueuedInputPaused(queueState, sid),
+      // 读最新的队列状态:上面的对账可能刚把队列暂停,这一帧的渲染值还没跟上。
+      paused: isQueuedInputPaused(queueStore.getState(), sid),
     })) {
       return;
     }
@@ -4518,26 +4559,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
     // drainQueuedInput 身份稳定;它读到的这些值仍要列出,保持原来「会话恢复可用等变化时
     // 再试一次出队」的时机(原先靠回调身份变化触发)。
-  }, [applyEvent, busy, drainQueuedInput, lastTurnOutcome, lastTerminalTurnId, queueState, queueStore,
+    // abortPending:停止确认到达后要再试一次。以前每次对话更新都会换一份队列状态、顺带
+    // 重跑这里;现在队列没变化就不换,这个时机要自己列出来。
+  }, [abortPending, applyEvent, busy, drainQueuedInput, lastTurnOutcome, lastTerminalTurnId, queueState, queueStore,
     sessionRuntimeUnavailable, sid, transcript.getState, transcriptLoadState, updateQueueState]);
 
   useEffect(() => {
     if (!sid || items.length === 0) return;
     // 整轮遍历与写回必须在同一次提交内:拆成"先读引用、后写回"时,这中间新入队
     // 的消息会被这份过期快照覆盖掉。producer 返回同一对象时 store 自动跳过。
-    updateQueueState((prev) => {
-      let nextState = prev;
-      for (const item of items) {
-        if (item.kind !== 'msg' || item.role !== 'user') continue;
-        nextState = completeQueuedInputForMessage(nextState, {
-          sessionId: sid,
-          content: item.content || '',
-          ts: item.ts,
-          clientMessageId: item.metadata?.client_message_id,
-        });
-      }
-      return nextState;
-    });
+    updateQueueState((prev) => completeQueuedInputsForTranscript(prev, sid, items));
   }, [items, sid, updateQueueState]);
 
   const abort = useStableCallback(() => {

@@ -322,4 +322,60 @@ TEST_F(SidebarSessionsHttp, GroupUsesTaskNameLatestTimeAndUnreadAcrossAllMembers
         EXPECT_EQ(row["sidebar_latest_session_id"], "run-1");
     }
 }
+
+// 场景:一个项目登记时用的路径写法和它的真实路径不一样(这里是多了一段 "sub/..";
+// 用户机器上常见的是 junction、subst、映射的网络盘)。项目里有 3 个会话,之后用户
+// 把项目文件夹整个删了,侧栏里这个项目还留着。
+// 期望:工作区列表把它标成 available=false;它的会话列表照常返回那 3 个会话,
+// 归档其中一个也能成功(操作找得到文件)。
+// 回归:项目目录的 hash 只在路径存在时才做规范化。文件夹一删,同一个路径字符串
+// 算出的是另一个 hash,列表去读一个不存在的目录 —— 残留的项目展开后是空的,
+// 对里面的会话做任何操作都报找不到。
+TEST_F(SidebarSessionsHttp, WorkspaceWhoseFolderWasDeletedStillListsItsSessions) {
+    const std::string real = home.workspace_cwd("drift");
+    std::filesystem::create_directories(std::filesystem::u8path(real) / "sub");
+    const std::string registered_cwd = real + "/sub/..";
+    const auto workspace = workspaces.register_new(projects, registered_cwd);
+    const auto hash = workspace.hash;
+    ASSERT_EQ(hash, compute_cwd_hash(real)); // 文件夹还在时,两种写法是同一个项目
+    const auto directory = SessionStorage::get_project_dir(registered_cwd);
+    for (const std::string id : {"run-1", "run-2", "run-3"}) {
+        SessionMeta meta;
+        meta.id = id; meta.cwd = registered_cwd; meta.title = id;
+        meta.created_at = id; meta.updated_at = id;
+        ASSERT_TRUE(SessionStorage::write_meta(SessionStorage::meta_path(directory, id), meta));
+    }
+
+    std::filesystem::remove_all(std::filesystem::u8path(real));
+    ASSERT_FALSE(std::filesystem::exists(std::filesystem::u8path(real)));
+    ASSERT_NE(compute_cwd_hash(registered_cwd), hash); // 删掉之后按路径重算已经对不上了
+
+    const auto listing = cpr::Get(cpr::Url{url("/api/workspaces")}, cpr::Timeout{3000});
+    ASSERT_EQ(listing.status_code, 200) << listing.text;
+    bool found = false;
+    for (const auto& item : json::parse(listing.text)) {
+        if (item["hash"] != hash) continue;
+        found = true;
+        EXPECT_FALSE(item["available"].get<bool>());
+    }
+    EXPECT_TRUE(found);
+
+    const auto sidebar = [&] {
+        const auto response = cpr::Get(
+            cpr::Url{url("/api/workspaces/" + hash + "/session-sidebar")}, cpr::Timeout{3000});
+        EXPECT_EQ(response.status_code, 200) << response.text;
+        return json::parse(response.text);
+    };
+    auto page = sidebar();
+    EXPECT_EQ(page["total"], 3);
+    ASSERT_EQ(page["sessions"].size(), 3u);
+    EXPECT_EQ(page["sessions"][0]["id"], "run-3");
+
+    const auto archived = cpr::Put(
+        cpr::Url{url("/api/workspaces/" + hash + "/sessions/run-2/archive")}, cpr::Timeout{3000});
+    EXPECT_EQ(archived.status_code, 200) << archived.text;
+    page = sidebar();
+    EXPECT_EQ(page["total"], 2);
+    EXPECT_TRUE(SessionStorage::read_meta(SessionStorage::meta_path(directory, "run-2")).archived);
+}
 } // namespace

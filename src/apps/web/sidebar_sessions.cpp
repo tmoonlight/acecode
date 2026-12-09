@@ -17,19 +17,24 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                                            const std::string& reveal,
                                            const json& move) const {
     SessionLoadTimer timer("sidebar_tree", no_workspace ? "no-workspace" : ws.hash);
-    std::lock_guard<std::mutex> lock(sidebar_sessions_mu);
+    // 这里不拿全局锁:读 meta 是整个请求里最慢的一步(冷读每个文件几毫秒),缓存按
+    // 目录各自加锁,一个项目读得慢、或者目录连不上,都不该让别的项目的列表跟着等。
     std::vector<std::string> directories;
+    std::string workspace_dir;
     if (no_workspace) {
+        // 无工作区会话的目录都在数据目录下面,不会连不上,直接算。
         for (const auto& cwd : list_no_workspace_session_cwds(no_workspace_cache_root())) {
             directories.push_back(SessionStorage::get_project_dir(cwd));
         }
     } else {
-        directories.push_back(SessionStorage::get_project_dir(ws.cwd));
+        workspace_dir = workspace_project_dir(ws);
+        directories.push_back(workspace_dir);
     }
     const auto metas = sidebar_metadata_cache.read(directories);
     std::map<std::string, const SessionMeta*> by_id;
     json summaries = json::array();
-    const auto pin_path = no_workspace ? no_workspace_pinned_sessions_path() : pinned_sessions_path_for_cwd(ws.cwd);
+    const auto pin_path = no_workspace ? no_workspace_pinned_sessions_path()
+                                       : path_from_utf8(workspace_dir) / "pinned_sessions.json";
     const auto pins = session_pins::read_pinned_sessions_state(pin_path).session_ids;
     const std::set<std::string> pinned(pins.begin(), pins.end());
     std::map<std::string, json> active_bodies;
@@ -51,7 +56,9 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                 // than the registered workspace path. Preserve its real metadata.
                 auto meta = no_workspace ? find_no_workspace_session_meta(session.id)
                     : std::optional<SessionMeta>{SessionStorage::read_meta(SessionStorage::meta_path(
-                        SessionStorage::get_project_dir(session.cwd.empty() ? ws.cwd : session.cwd), session.id))};
+                        session.cwd.empty() || session.cwd == ws.cwd ? workspace_dir
+                                                                      : project_dir_for_cwd(session.cwd),
+                        session.id))};
                 if (meta && !meta->id.empty()) {
                     if (!acceptable(*meta)) continue;
                     active_metadata[session.id] = std::move(*meta);
@@ -81,6 +88,10 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         summaries.push_back(std::move(summary));
     }
     const auto layout_path = pin_path.parent_path() / "sidebar_sessions.json";
+    // 拖动分组是对布局文件「读出、改、写回」,两个同时进行的拖动要排队;只读的
+    // 列表请求不排队(布局文件是整体替换写入的,读到的总是完整的一份)。
+    std::unique_lock<std::mutex> layout_lock(sidebar_sessions_mu, std::defer_lock);
+    if (move.is_object() && !move.empty()) layout_lock.lock();
     auto layout = read_sidebar_layout(layout_path);
     auto tree = build_sidebar_tree(summaries, layout);
     if (move.is_object() && !move.empty()) {

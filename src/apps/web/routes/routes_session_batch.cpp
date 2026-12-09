@@ -112,7 +112,7 @@ crow::response WebServer::Impl::handle_session_batch(const crow::request& req) {
         }
         auto ws = scope.empty() ? std::nullopt : resolve_workspace(scope);
         if (!ws.has_value()) return false;
-        path = pinned_sessions_path_for_cwd(ws->cwd);
+        path = pinned_sessions_path_for_workspace(*ws);
         available = [this, ws = *ws](const std::vector<std::string>& ids) {
             return session_ids_for_workspace(ws, ids);
         };

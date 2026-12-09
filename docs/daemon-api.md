@@ -2072,6 +2072,27 @@ the turn), and Ctrl+Alt+Enter forks the whole session
 (`POST /fork` with `whole: true`) and sends the message there. A steer that is
 still unread when the turn ends (stop or error) goes back to the client queue.
 
+Client rules that keep one message from appearing twice (once in the
+transcript and once more in the queue, or sent a second time):
+
+- `client_message_id` is persisted with the message, so it must be unique
+  across page loads. A reloaded page restarts its local counter; the id
+  therefore carries a per-load random part.
+- The transcript is authoritative. Once a user message carrying a queued
+  item's `client_message_id` is visible, that item is delivered, whatever local
+  state it is in (queued, failed, sending or steering). The client checks this
+  again right before it sends the next queued item.
+- An accepted `send-now` or `/turn/interrupt` promotes every pending steer of
+  the turn, not only the named one. The client marks all steers of that turn
+  as "sending now" before the request and does not move them back to its queue
+  when the interrupted turn ends.
+- "Still unread when the turn ends" is decided only against a loaded transcript
+  of that session; the frame in which a session switch clears the transcript is
+  not a turn end. After switching away and back, a steer whose turn is still
+  running stays a bubble. A steer whose turn is gone and whose message is not
+  visible goes back to the queue with the queue paused; it is not re-sent
+  automatically.
+
 ### `POST /api/sessions/:id/questions/interject`
 
 Resolves a pending `question_request` with a free-form user message instead of

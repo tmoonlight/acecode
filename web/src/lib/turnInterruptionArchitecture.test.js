@@ -162,3 +162,39 @@ test('busy composer sends steer on Enter, queues on Ctrl+Enter and forks on Ctrl
     '先在新会话发出消息,再切过去');
   assert.match(chat, /forkSendAvailable=\{!!sid && !readOnlyExternalSession && transcriptLoadState === 'loaded'\}/);
 });
+
+// 场景:用户在回复中插话后,(1) 切到别的会话再切回来;(2) 对话末尾还有别的插话气泡时点
+// 「立即发送」、排队卡片的「插入当前回合」或 /turn;(3) 插话请求在本端失败而服务端其实收下了。
+// 期望:回合结束的回退只在记录加载完成后才做判断,并把会话现状(是否在跑、当前回合号)
+// 交给纯函数;切回会话、记录加载完成时再对一次且不自动重发;两条打断路径都在发请求前
+// 标记同一回合的插话气泡、失败时还原;出队前先和对话对一遍,已经上屏的消息不再发。
+// 回归(用户反馈):同一条消息对话里已经上屏,输入框上方的队列里还留着一条。切会话清空
+// 记录的那一帧曾被当成回合结束;打断连带提走的其它插话曾被转回排队。
+test('steers are released only against a loaded transcript and never re-sent once visible', () => {
+  const chat = source('components/ChatView.jsx');
+
+  const release = section(chat, 'const releaseSteersAfterTurn = useStableCallback(', 'const steerQueuedInput = useStableCallback(');
+  assert.ok(release.indexOf("if (current.loadState !== 'loaded') return;") < release.indexOf('releaseUndeliveredSteers('),
+    '记录没加载完时看不到已送达的消息,不能判定');
+  assert.match(release, /busy: !!current\.busy,\s*activeTurnId: current\.activeTurnId,\s*unconfirmed,/);
+
+  const idleFlow = section(chat, 'const prevBusyRef = useRef(busy);', '\n\n  useEffect(() => {\n    if (!sid || items.length === 0)');
+  assert.match(idleFlow, /transcript\.getState\(\)\.loadState === 'loaded' \? sid : ''/);
+  assert.match(idleFlow, /if \(justLoaded\) releaseSteersAfterTurn\(\{ unconfirmed: true \}\);/);
+  assert.ok(idleFlow.indexOf('if (justLoaded) releaseSteersAfterTurn(') < idleFlow.indexOf('shouldDrainQueuedInput({'),
+    '对账在出队判断之前');
+  assert.match(idleFlow, /paused: isQueuedInputPaused\(queueStore\.getState\(\), sid\),/);
+
+  const guideFlow = section(chat, 'const guideQueued = useStableCallback((queuedId) => {', '\n\n  const executeBuiltinCommand');
+  assert.ok(guideFlow.indexOf('markSessionSteersPromoted(prev, targetSid, {') < guideFlow.indexOf('api.interruptTurn(targetSid,'),
+    '先标记被连带提走的插话再发打断请求');
+  assert.match(guideFlow, /cancelSteersPromotedBy\(prev, queuedId\)/);
+  const slashFlow = section(chat, "if (route.kind === 'turn_steer') {", '\n    const isBuiltin');
+  assert.ok(slashFlow.indexOf('markSessionSteersPromoted(prev, targetSid, {') < slashFlow.indexOf('api.interruptTurn(targetSid, steerPayload)'));
+  assert.match(slashFlow, /cancelSteersPromotedBy\(prev, promotedBy\)/);
+
+  const drain = section(chat, 'const drainQueuedInput = useStableCallback(() => {', 'const prevBusyRef = useRef(busy);');
+  assert.ok(drain.indexOf('completeQueuedInputsForTranscript(prev, targetSid, current.items)') < drain.indexOf('nextQueuedInput(settled, targetSid)'),
+    '出队前先和对话对一遍');
+  assert.match(chat, /updateQueueState\(\(prev\) => completeQueuedInputsForTranscript\(prev, sid, items\)\);/);
+});

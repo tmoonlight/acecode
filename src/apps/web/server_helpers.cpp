@@ -991,6 +991,32 @@ std::string WebServer::Impl::no_workspace_cache_root() const {
         : deps.no_workspace_cache_root;
 }
 
+std::string WebServer::Impl::cwd_storage_hash(const std::string& cwd) const {
+    // 无工作区会话每个一个目录,都在本机数据目录下面,不会连不上:直接算。
+    // 走探测缓存的话每个目录第一次都要起一个后台线程,几百个会话就是几百个线程。
+    const std::string root = no_workspace_cache_root();
+    if (!root.empty() && cwd.size() > root.size() && cwd.compare(0, root.size(), root) == 0) {
+        return compute_cwd_hash(cwd);
+    }
+    return cwd_probes.hash(cwd);
+}
+
+std::string WebServer::Impl::project_dir_for_cwd(const std::string& cwd) const {
+    return path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects" / cwd_storage_hash(cwd));
+}
+
+std::string WebServer::Impl::workspace_project_dir(const acecode::desktop::WorkspaceMeta& ws) const {
+    const auto probe = cwd_probes.probe(ws.cwd);
+    // 目录不在(或连不上)时路径没法规范化:经 junction / subst / 映射盘登记的项目
+    // 这时会算出另一个 hash,列表就空了。会话还在登记时的那个目录里。
+    const bool registered_hash = ws.hash.size() == 16 &&
+        std::all_of(ws.hash.begin(), ws.hash.end(), [](unsigned char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        });
+    const std::string& hash = (!probe.is_directory && registered_hash) ? ws.hash : probe.hash;
+    return path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects" / hash);
+}
+
 acecode::desktop::WorkspaceMeta WebServer::Impl::compatibility_workspace() const {
     acecode::desktop::WorkspaceMeta m;
     m.cwd = deps.cwd;
@@ -1115,7 +1141,7 @@ std::vector<UsageLedgerScope> WebServer::Impl::usage_scopes_for_request(
         if (ws.hash.empty() || seen.count(ws.hash)) return;
         seen.insert(ws.hash);
         scopes.push_back(UsageLedgerScope{
-            SessionStorage::get_project_dir(ws.cwd),
+            workspace_project_dir(ws),
             ws.hash,
             ws.name.empty() ? acecode::desktop::default_workspace_name(ws.cwd) : ws.name,
             ws.cwd,
@@ -1172,7 +1198,7 @@ json WebServer::Impl::workspace_to_json(const acecode::desktop::WorkspaceMeta& m
     o["hash"] = m.hash;
     o["cwd"] = m.cwd;
     o["name"] = m.name;
-    o["available"] = cwd_is_directory(m.cwd);
+    o["available"] = cwd_probes.is_directory(m.cwd);
     o["icon"] = m.icon.empty()
         ? json(nullptr)
         : json{{"id", m.icon.id}, {"color", m.icon.color}};
@@ -1248,11 +1274,10 @@ void append_loop_execution(json& target,
     };
 }
 
-std::string existing_session_jsonl_path(const std::string& cwd,
+std::string existing_session_jsonl_path(const std::string& project_dir,
                                         const std::string& session_id) {
-    if (cwd.empty() || session_id.empty()) return {};
-    const std::string path = SessionStorage::session_path(
-        SessionStorage::get_project_dir(cwd), session_id);
+    if (project_dir.empty() || session_id.empty()) return {};
+    const std::string path = SessionStorage::session_path(project_dir, session_id);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path_from_utf8(path), ec) || ec) {
         return {};
@@ -1285,7 +1310,8 @@ json WebServer::Impl::session_info_to_json(const SessionInfo& s, const SessionMe
     // workspace binding. File preview needs the real directory regardless of
     // workspace membership, so it is published separately instead of overloading
     // `cwd` and disturbing workspace attribution.
-    o["session_path"]  = existing_session_jsonl_path(storage_cwd, s.id);
+    o["session_path"]  = existing_session_jsonl_path(
+        storage_cwd.empty() ? std::string{} : project_dir_for_cwd(storage_cwd), s.id);
     o["no_workspace"]  = no_workspace;
     // A user rename persisted by another process (Desktop keeps one daemon per
     // workspace, and only the active one serves the UI) leaves this daemon's
@@ -1402,7 +1428,8 @@ json WebServer::Impl::session_meta_to_json(const SessionMeta& m, const std::stri
     o["workspace_hash"] = effective_workspace_hash;
     o["cwd"]            = effective_cwd;
     o["working_cwd"]    = m.worktree.active() ? m.worktree.worktree_path : m.cwd;
-    o["session_path"]   = existing_session_jsonl_path(m.cwd, m.id);
+    o["session_path"]   = existing_session_jsonl_path(
+        m.cwd.empty() ? std::string{} : project_dir_for_cwd(m.cwd), m.id);
     o["no_workspace"]   = m.no_workspace;
     o["title"]          = m.title;
     o["title_source"]   = m.title_source;
@@ -1594,7 +1621,7 @@ json WebServer::Impl::sessions_for_workspace(const acecode::desktop::WorkspaceMe
     std::vector<SessionInfo> active;
     if (deps.session_client) active = deps.session_client->list_sessions();
 
-    const auto project_dir = SessionStorage::get_project_dir(ws.cwd);
+    const auto project_dir = workspace_project_dir(ws);
 
     // 子会话过滤:常规列表(parent_filter 空)隐藏所有后台任务子会话;
     // 后台任务查询(parent_filter 非空)只保留指定父会话的子会话。
@@ -1610,7 +1637,7 @@ json WebServer::Impl::sessions_for_workspace(const acecode::desktop::WorkspaceMe
     // workspace 的会话 meta 只会读到空,created_at/updated_at 随之为空。
     // 顺带治掉 junction 形态差异(C:\Users\x 与 N:\Users\x 哈希不同)。
     const auto session_project_dir = [&](const SessionInfo& s) {
-        return s.cwd.empty() ? project_dir : SessionStorage::get_project_dir(s.cwd);
+        return s.cwd.empty() || s.cwd == ws.cwd ? project_dir : project_dir_for_cwd(s.cwd);
     };
 
     // 后台任务查询的磁盘枚举同理:子会话跟随父会话归属,已结束的子会话只
@@ -1620,7 +1647,7 @@ json WebServer::Impl::sessions_for_workspace(const acecode::desktop::WorkspaceMe
     if (!parent_filter.empty()) {
         for (const auto& s : active) {
             if (s.id == parent_filter && !s.no_workspace && !s.cwd.empty()) {
-                disk_dir = SessionStorage::get_project_dir(s.cwd);
+                disk_dir = project_dir_for_cwd(s.cwd);
                 break;
             }
         }
@@ -1804,7 +1831,7 @@ json WebServer::Impl::recent_feedback_sessions(
     std::vector<SessionDirectoryScope> scopes;
     std::unordered_map<std::string, std::string> workspace_dirs;
     for (const auto& ws : workspaces) {
-        scopes.push_back({SessionStorage::get_project_dir(ws.cwd), ws.hash, false});
+        scopes.push_back({workspace_project_dir(ws), ws.hash, false});
         workspace_dirs.emplace(ws.hash, scopes.back().project_dir);
     }
     if (deps.session_client) {
@@ -1832,14 +1859,11 @@ json WebServer::Impl::recent_feedback_sessions(
         scopes.push_back({SessionStorage::get_project_dir(cwd), std::string{}, true});
     }
     std::vector<RecentSession> disk;
-    {
-        std::lock_guard<std::mutex> lock(sidebar_sessions_mu);
-        disk = sidebar_metadata_cache.recent(
-            scopes, static_cast<std::size_t>(std::max(limit, 0)),
-            [&seen](const SessionMeta& meta, const std::string& workspace_hash) {
-                return seen.empty() || seen.count(workspace_hash + "::" + meta.id) == 0;
-            });
-    }
+    disk = sidebar_metadata_cache.recent(
+        scopes, static_cast<std::size_t>(std::max(limit, 0)),
+        [&seen](const SessionMeta& meta, const std::string& workspace_hash) {
+            return seen.empty() || seen.count(workspace_hash + "::" + meta.id) == 0;
+        });
     for (const auto& session : disk) add(session_meta_to_json(session.meta, session.workspace_hash));
 
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
@@ -1873,7 +1897,7 @@ std::optional<SessionMeta> WebServer::Impl::find_session_meta_for_workspace(
     const std::string& id) const {
     if (id.empty()) return std::nullopt;
 
-    const auto project_dir = SessionStorage::get_project_dir(ws.cwd);
+    const auto project_dir = workspace_project_dir(ws);
     const auto direct_meta_path = SessionStorage::meta_path(project_dir, id);
     std::error_code ec;
     if (std::filesystem::is_regular_file(path_from_utf8(direct_meta_path), ec)) {
@@ -1967,8 +1991,8 @@ WebServer::Impl::SessionArchiveOutcome WebServer::Impl::apply_session_archive_st
     }
 
     meta.archived = archived;
-    const auto project_dir = SessionStorage::get_project_dir(
-        meta.no_workspace && !meta.cwd.empty() ? meta.cwd : ws.cwd);
+    const auto project_dir = meta.no_workspace && !meta.cwd.empty()
+        ? SessionStorage::get_project_dir(meta.cwd) : workspace_project_dir(ws);
     SessionStorage::write_meta(SessionStorage::meta_path(project_dir, id), meta);
     if (global_session_search) {
         global_session_search->invalidate_project(ws.hash);
@@ -2030,7 +2054,9 @@ crow::response WebServer::Impl::purge_session_data(
         : (meta.archived
             ? ws.cwd
             : (meta.cwd.empty() ? ws.cwd : meta.cwd));
-    const auto project_dir = SessionStorage::get_project_dir(storage_cwd);
+    // 工作区自己的会话走登记的目录(文件夹被删后按 cwd 重算会指到别处,删不到文件)。
+    const auto project_dir = !meta.no_workspace && storage_cwd == ws.cwd
+        ? workspace_project_dir(ws) : SessionStorage::get_project_dir(storage_cwd);
 
     // Child sessions (spawn_subagent tasks, every mesh agent of the tree) have
     // no lifecycle of their own: they go together with their main session.
@@ -2267,8 +2293,8 @@ crow::response WebServer::Impl::set_session_title_response(
     SessionMeta meta = *maybe_meta;
     meta.title = title;
     meta.title_source = title.empty() ? "user-cleared" : "user";
-    const auto project_dir = SessionStorage::get_project_dir(
-        meta.no_workspace && !meta.cwd.empty() ? meta.cwd : ws.cwd);
+    const auto project_dir = meta.no_workspace && !meta.cwd.empty()
+        ? SessionStorage::get_project_dir(meta.cwd) : workspace_project_dir(ws);
     SessionStorage::write_meta(SessionStorage::meta_path(project_dir, id), meta);
     if (global_session_search) {
         global_session_search->invalidate_project(ws.hash);
@@ -2347,8 +2373,8 @@ crow::response WebServer::Impl::set_session_input_draft(
     SessionMeta meta = *maybe_meta;
     meta.input_draft = text;
     meta.input_draft_content = composer_content;
-    const auto project_dir = SessionStorage::get_project_dir(
-        meta.no_workspace && !meta.cwd.empty() ? meta.cwd : ws.cwd);
+    const auto project_dir = meta.no_workspace && !meta.cwd.empty()
+        ? SessionStorage::get_project_dir(meta.cwd) : workspace_project_dir(ws);
     SessionStorage::write_meta(SessionStorage::meta_path(project_dir, id), meta);
     return session_input_draft_response(req, id, text, composer_content);
 }
@@ -2374,15 +2400,15 @@ crow::response WebServer::Impl::clear_session_todos(
 
     SessionMeta meta = *maybe_meta;
     meta.todos.clear();
-    const auto project_dir = SessionStorage::get_project_dir(
-        meta.no_workspace && !meta.cwd.empty() ? meta.cwd : ws.cwd);
+    const auto project_dir = meta.no_workspace && !meta.cwd.empty()
+        ? SessionStorage::get_project_dir(meta.cwd) : workspace_project_dir(ws);
     SessionStorage::write_meta(SessionStorage::meta_path(project_dir, id), meta);
     return session_todos_response(req, ws, id, meta.todos);
 }
 
-std::filesystem::path WebServer::Impl::pinned_sessions_path_for_cwd(const std::string& cwd) const {
-    return path_from_utf8(SessionStorage::get_project_dir(cwd)) /
-           "pinned_sessions.json";
+std::filesystem::path WebServer::Impl::pinned_sessions_path_for_workspace(
+    const acecode::desktop::WorkspaceMeta& ws) const {
+    return path_from_utf8(workspace_project_dir(ws)) / "pinned_sessions.json";
 }
 
 std::filesystem::path WebServer::Impl::no_workspace_pinned_sessions_path() const {
@@ -2396,9 +2422,10 @@ std::filesystem::path WebServer::Impl::pinned_session_order_path() const {
 std::vector<std::string> WebServer::Impl::session_ids_for_workspace(
     const acecode::desktop::WorkspaceMeta& ws,
     const std::vector<std::string>& candidates) const {
+    if (candidates.empty()) return {};
+    const auto project_dir = workspace_project_dir(ws);
     return existing_pinned_session_ids(candidates, [&](const std::string& id) {
-        const auto meta = SessionStorage::read_meta(
-            SessionStorage::meta_path(SessionStorage::get_project_dir(ws.cwd), id));
+        const auto meta = SessionStorage::read_meta(SessionStorage::meta_path(project_dir, id));
         if (!meta.id.empty()) return !meta.archived && !meta.no_workspace && meta.parent_session_id.empty();
         const auto active = deps.session_registry ? deps.session_registry->acquire(id) : nullptr;
         return active && !active->no_workspace && active->parent_session_id.empty() &&
@@ -2438,7 +2465,7 @@ std::vector<PinnedSessionOrderItem> WebServer::Impl::available_pinned_session_or
 
     auto add_workspace = [&](const acecode::desktop::WorkspaceMeta& ws) {
         if (ws.hash.empty()) return;
-        const auto path = pinned_sessions_path_for_cwd(ws.cwd);
+        const auto path = pinned_sessions_path_for_workspace(ws);
         auto state = read_pinned_sessions_state(path);
         const auto pruned = prune_pinned_session_ids(
             state.session_ids, session_ids_for_workspace(ws, state.session_ids));
@@ -2499,8 +2526,10 @@ json WebServer::Impl::pinned_session_order_to_json(
 // Impl member helpers — Attention state
 // =====================================================================
 
-std::string WebServer::Impl::attention_store_path_for_cwd(const std::string& cwd) const {
-    return path_to_utf8(path_from_utf8(SessionStorage::get_project_dir(cwd)) /
+// storage_key 就是会话 cwd 的项目 hash(调用方算好传进来),这里不再从 cwd 重算:
+// 重算要访问磁盘,而且这些函数都在 attention_mu 里。
+std::string WebServer::Impl::attention_store_path_for_key(const std::string& storage_key) const {
+    return path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects" / storage_key /
                         "session_read_state.json");
 }
 
@@ -2511,7 +2540,7 @@ void WebServer::Impl::load_attention_workspace_locked(const std::string& workspa
     if (loaded_attention_workspaces.count(workspace_hash)) return;
     loaded_attention_workspaces.insert(workspace_hash);
 
-    std::ifstream in(path_from_utf8(attention_store_path_for_cwd(cwd)));
+    std::ifstream in(path_from_utf8(attention_store_path_for_key(workspace_hash)));
     if (!in) return;
     try {
         json root = json::parse(in, nullptr, true, true);
@@ -2559,7 +2588,7 @@ void WebServer::Impl::save_attention_workspace_locked(const std::string& workspa
         }
     }
 
-    const auto path = path_from_utf8(attention_store_path_for_cwd(cwd_it->second));
+    const auto path = path_from_utf8(attention_store_path_for_key(workspace_hash));
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     if (ec) {
@@ -2645,8 +2674,9 @@ SessionAttentionRecord WebServer::Impl::attention_record_for_session(
     const std::string& cwd,
     const std::string& session_id,
     bool busy) const {
+    // 路径探测放在锁外:它可能碰磁盘,attention_mu 是每个 token 事件都要拿的锁。
+    const auto storage_key = cwd_storage_hash(cwd);
     std::lock_guard<std::mutex> lk(attention_mu);
-    const auto storage_key = compute_cwd_hash(cwd);
     load_attention_workspace_locked(storage_key, cwd);
     auto record = attention_by_workspace[storage_key][session_id];
     record.busy = busy;
@@ -2812,9 +2842,9 @@ void WebServer::Impl::note_session_event_for_attention(
     if (session_id.empty()) return;
     json payload;
     bool changed = false;
+    const auto storage_key = cwd_storage_hash(cwd);
     {
         std::lock_guard<std::mutex> lk(attention_mu);
-        const auto storage_key = compute_cwd_hash(cwd);
         load_attention_workspace_locked(storage_key, cwd);
         auto& record = attention_by_workspace[storage_key][session_id];
         const auto before_state = session_attention_state_for(record);
@@ -2857,13 +2887,16 @@ std::vector<json> WebServer::Impl::mark_sessions_attention(
     }
     std::vector<json> payloads(marks.size());
     std::vector<std::size_t> changed;
+    std::vector<std::string> storage_keys;
+    storage_keys.reserve(marks.size());
+    for (const auto& mark : marks) storage_keys.push_back(cwd_storage_hash(mark.cwd));
     {
         std::lock_guard<std::mutex> lk(attention_mu);
         std::unordered_set<std::string> dirty;
         const auto now = now_unix_ms();
         for (std::size_t i = 0; i < marks.size(); ++i) {
             const auto& mark = marks[i];
-            const auto storage_key = compute_cwd_hash(mark.cwd);
+            const auto& storage_key = storage_keys[i];
             load_attention_workspace_locked(storage_key, mark.cwd);
             auto& record = attention_by_workspace[storage_key][mark.session_id];
             record.busy = busy[i];
@@ -2912,26 +2945,72 @@ json WebServer::Impl::mark_session_unread_status(
     return mark_sessions_attention({{session_id, workspace_hash, cwd, 0}}, false).front();
 }
 
+// 一个工作区全部未归档主任务的状态。页面给每个工作区(包括折叠着的、目录已经
+// 不在的)都订阅一次,所以这里的成本不能跟着会话数涨:
+//   - meta 取自侧栏那份缓存,同一个目录和侧栏列表只读一遍盘;
+//   - 每条只算状态字段,不走完整的会话序列化(那里每行还要探测文件、查专家)。
+json WebServer::Impl::status_snapshot_sessions(const acecode::desktop::WorkspaceMeta& ws) const {
+    const auto workspace_dir = workspace_project_dir(ws);
+    const auto metas = sidebar_metadata_cache.read({workspace_dir});
+    std::unordered_map<std::string, const SessionMeta*> by_id;
+    by_id.reserve(metas.size());
+    for (const auto& meta : metas) by_id.emplace(meta.id, &meta);
+
+    json sessions = json::array();
+    const auto add = [&](const std::string& id, const std::string& workspace_hash,
+                         const std::string& cwd, bool busy) {
+        const auto record = attention_record_for_session(workspace_hash, cwd, id, busy);
+        const auto payload = attention_payload_for_record(id, workspace_hash, cwd, record);
+        sessions.push_back(json{
+            {"session_id", id},
+            {"workspace_hash", workspace_hash},
+            {"cwd", cwd},
+            {"state", payload["attention_state"]},
+            {"attention_state", payload["attention_state"]},
+            {"read_state", payload["read_state"]},
+            {"busy", payload["busy"]},
+            {"cursor", payload["cursor"]},
+            {"update_cursor", payload["update_cursor"]},
+            {"read_cursor", payload["read_cursor"]},
+            {"manual_unread", payload["manual_unread"]},
+            {"timestamp_ms", payload["timestamp_ms"]},
+        });
+    };
+
+    std::unordered_set<std::string> seen;
+    if (deps.session_client) {
+        for (const auto& s : deps.session_client->list_sessions()) {
+            if (s.no_workspace || !s.parent_session_id.empty() || s.workspace_hash != ws.hash) continue;
+            seen.insert(s.id);
+            // 活跃会话的 meta 在它自己 cwd 的目录里(worktree 会话不在工作区目录下),
+            // 缓存里没有就点读那一个文件。
+            bool archived = false;
+            std::string meta_cwd;
+            if (const auto cached = by_id.find(s.id); cached != by_id.end()) {
+                archived = cached->second->archived;
+                meta_cwd = cached->second->cwd;
+            } else {
+                const auto meta = SessionStorage::read_meta(SessionStorage::meta_path(
+                    s.cwd.empty() || s.cwd == ws.cwd ? workspace_dir : project_dir_for_cwd(s.cwd), s.id));
+                archived = !meta.id.empty() && meta.archived;
+                meta_cwd = meta.cwd;
+            }
+            if (archived) continue;
+            add(s.id, s.workspace_hash, !s.cwd.empty() ? s.cwd : meta_cwd, s.busy);
+        }
+    }
+    for (const auto& meta : metas) {
+        if (seen.count(meta.id)) continue;
+        if (meta.archived || meta.no_workspace || !meta.parent_session_id.empty()) continue;
+        add(meta.id, ws.hash, meta.cwd, false);
+    }
+    return sessions;
+}
+
 void WebServer::Impl::send_status_snapshot(crow::websocket::connection& conn,
                                              const acecode::desktop::WorkspaceMeta& ws) {
     SessionLoadTimer timer("status_snapshot", ws.hash);
-    json sessions = json::array();
-    for (const auto& s : sessions_for_workspace(ws)) {
-        json item;
-        item["session_id"] = s.value("id", std::string{});
-        item["workspace_hash"] = s.value("workspace_hash", ws.hash);
-        item["cwd"] = s.value("cwd", ws.cwd);
-        item["state"] = s.value("attention_state", std::string("read"));
-        item["attention_state"] = item["state"];
-        item["read_state"] = s.value("read_state", item["state"].get<std::string>());
-        item["busy"] = s.value("busy", false);
-        item["cursor"] = s.value("status_cursor", static_cast<std::uint64_t>(0));
-        item["update_cursor"] = s.value("update_cursor", static_cast<std::uint64_t>(0));
-        item["read_cursor"] = s.value("read_cursor", static_cast<std::uint64_t>(0));
-        item["manual_unread"] = s.value("manual_unread", false);
-        item["timestamp_ms"] = s.value("timestamp_ms", static_cast<std::int64_t>(0));
-        sessions.push_back(std::move(item));
-    }
+    json sessions = status_snapshot_sessions(ws);
     json msg;
     msg["type"] = "session_status_snapshot";
     msg["timestamp_ms"] = now_unix_ms();
@@ -3151,7 +3230,7 @@ std::optional<SessionMeta> WebServer::Impl::find_disk_session_meta(
     }
 
     for (const auto& ws : workspaces) {
-        auto project_dir = SessionStorage::get_project_dir(ws.cwd);
+        auto project_dir = workspace_project_dir(ws);
         auto candidates = SessionStorage::find_session_files(project_dir, session_id);
         if (candidates.empty()) continue;
         if (candidates.front().meta_path.empty()) continue;

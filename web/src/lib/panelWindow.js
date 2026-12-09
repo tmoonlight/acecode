@@ -29,9 +29,14 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
 // 窗口没开出来(被浏览器拦了、桌面壳不支持)多久算失败。
 export const PANEL_WINDOW_OPEN_TIMEOUT_MS = 12000;
-// 主窗口每隔这么久问一次面板窗口还在不在;连续这么久没有任何回音就当它没了。
+// 主窗口每隔这么久问一次面板窗口还在不在;连续这么多次问了都没有任何回音才当它没了。
+// 数的是「问出去没人应的次数」,不是主窗口自己的钟走了多久:主页面卡住、电脑睡眠、页面
+// 隐藏后定时器被降频时,回调晚到不等于对面没回应(按钟算会在唤醒的那一下把还开着的面板
+// 窗口当成没了,面板在主窗口里又长出来一份)。
 export const PANEL_WINDOW_PING_INTERVAL_MS = 2000;
-export const PANEL_WINDOW_SILENCE_LIMIT_MS = 9000;
+export const PANEL_WINDOW_MISSED_PING_LIMIT = 4;
+// 点名关掉过的面板窗口最多记这么多个(一次拉出一个,够用)。
+const DISMISSED_PANEL_LIMIT = 32;
 // 主页面离开(重载、切换工作区)后,面板窗口等它回来的时间;等不到就自己关掉。
 export const PANEL_WINDOW_ORPHAN_GRACE_MS = 8000;
 const HELLO_RETRY_MS = 700;
@@ -148,10 +153,19 @@ const TRANSIENT_REF_KEYS = [
   'messagePosition', 'composerFeedback', 'active',
 ];
 
-export function panelWindowView(ref) {
+// 面板拉出后,这个页面的面板是不是归面板窗口(主窗口这边不再显示它)。
+// 会话还在恢复时也算:那一小段时间面板窗口里显示不了它(panelWindowView 给空),但主窗口
+// 不能因此把面板在自己这边再摆一份。按「面板窗口此刻显示不显示它」来判的话,面板拉出后每
+// 点开一个要恢复的会话,主窗口右侧都会闪出一份只有浏览器页签的面板,恢复完又消失。
+// 恢复失败的会话不算:面板窗口一直显示不了它,面板留在主窗口里才看得到。
+export function panelWindowOwnsPanel(ref) {
   const sessionId = ref?.sessionId || ref?.id || '';
-  if (!sessionId || ref.resumePending || ref.resumeFailed) return null;
-  if (ref.peer || ref.loop || ref.plugins || ref.expertComponents) return null;
+  if (!sessionId || ref.resumeFailed) return false;
+  return !(ref.peer || ref.loop || ref.plugins || ref.expertComponents);
+}
+
+export function panelWindowView(ref) {
+  if (!panelWindowOwnsPanel(ref) || ref.resumePending) return null;
   let view;
   try { view = JSON.parse(JSON.stringify(ref)); } catch { return null; }
   for (const key of TRANSIENT_REF_KEYS) delete view[key];
@@ -200,7 +214,6 @@ function envelope(hostId, from, panelId, type, time, payload) {
 const realTimers = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (id) => clearTimeout(id),
-  now: () => Date.now(),
 };
 
 // 结果要能过广播通道(结构化克隆):只留 JSON 能表达的部分。
@@ -280,11 +293,22 @@ export function createPanelWindowHost({
   let view = null;
   let owner = '';
   let browser = false;
-  let lastHeard = 0;
+  // 问出去之后还没听到任何回音的 ping 数;面板窗口说任何一句话都清零。
+  let unanswered = 0;
   let openTimer = null;
   let pingTimer = null;
+  // 已经点名关掉的面板窗口。主窗口把面板接回来之后,这个窗口不能还留在外面等着哪天又被
+  // 接上(那样面板一会儿在里面一会儿在外面):它之后再出声也不接,报到就再点名关一次。
+  const dismissed = new Set();
   const requests = createIntentRequests(timers);
   const post = (type, payload = {}) => channel.post(envelope(hostId, 'host', panelId, type, replica.time(), payload));
+  const dismiss = (id) => {
+    if (!id) return;
+    dismissed.delete(id);
+    dismissed.add(id);
+    if (dismissed.size > DISMISSED_PANEL_LIMIT) dismissed.delete(dismissed.values().next().value);
+    channel.post(envelope(hostId, 'host', id, 'close', replica.time(), {}));
+  };
   const setStatus = (next) => {
     if (status === next) return;
     status = next;
@@ -307,7 +331,14 @@ export function createPanelWindowHost({
     pingTimer = timers.set(() => {
       pingTimer = null;
       if (status !== 'attached') return;
-      if (timers.now() - lastHeard > PANEL_WINDOW_SILENCE_LIMIT_MS) { dockNow(); return; }
+      if (unanswered >= PANEL_WINDOW_MISSED_PING_LIMIT) {
+        // 真的没回应了。先点名让它关掉(它要是只是卡住了,醒来读到这句就自己关),再把面板
+        // 接回来:不留一个还开着、又没人管的面板窗口。
+        dismiss(panelId);
+        dockNow();
+        return;
+      }
+      unanswered += 1;
       post('ping');
       schedulePing();
     }, PANEL_WINDOW_PING_INTERVAL_MS);
@@ -315,7 +346,7 @@ export function createPanelWindowHost({
   const attach = (id, panelBrowser) => {
     stopTimers();
     panelId = id;
-    lastHeard = timers.now();
+    unanswered = 0;
     const nextBrowser = browserCapable === true && panelBrowser === true;
     const browserChanged = browser !== nextBrowser;
     browser = nextBrowser;
@@ -336,20 +367,21 @@ export function createPanelWindowHost({
     if (message?.v !== 1 || message.host !== hostId || message.from !== 'panel' || !message.panel) return;
     replica.observeTime(message.time);
     if (message.type === 'hello') {
-      // 只认一个面板窗口:后来的那个让它自己关掉。
-      if (status === 'attached' && panelId !== message.panel) {
-        channel.post(envelope(hostId, 'host', message.panel, 'close', replica.time(), {}));
+      // 只认一个面板窗口:后来的那个让它自己关掉;点名关掉过的又来报到(没关成)也一样。
+      if (dismissed.has(message.panel) || (status === 'attached' && panelId !== message.panel)) {
+        dismiss(message.panel);
         return;
       }
       attach(message.panel, message.browser);
       return;
     }
     if (message.panel !== panelId || status !== 'attached') {
-      // 被当成没了的面板窗口又有了动静(比如它卡了一阵):让它重新报到。
-      if (status === 'docked' && message.type !== 'bye') post('hello');
+      // 主页面不认识的面板窗口有了动静(主页面被换掉过、它还以为自己接着):让它重新报到。
+      // 点名关掉过的不叫回来。
+      if (status === 'docked' && message.type !== 'bye' && !dismissed.has(message.panel)) post('hello');
       return;
     }
-    lastHeard = timers.now();
+    unanswered = 0;
     if (message.type === 'units') replica.receive(message.batch);
     else if (message.type === 'intent') answerIntent(post, message, onIntent);
     else if (message.type === 'intentResult') requests.settle(message.id, message.result);
@@ -377,7 +409,7 @@ export function createPanelWindowHost({
     },
     dock() {
       if (status === 'docked') return;
-      if (panelId) post('close');
+      dismiss(panelId);
       dockNow();
     },
     focus() { if (status === 'attached') post('focus'); },
@@ -497,7 +529,18 @@ export function createPanelWindowClient({
     else if (message.type === 'focus') focusWindow();
     else if (message.type === 'intent') answerIntent(post, message, onIntent);
     else if (message.type === 'intentResult') requests.settle(message.id, message.result);
-    else if (message.type === 'close') { left = true; requests.failAll(); closeWindow(); }
+    else if (message.type === 'close') {
+      // 主窗口点名让本窗口关掉。照样说一声再见:主窗口这时要是还把本窗口当成接着的,
+      // 立刻把面板接回去,不用等到问不出回音。
+      const alreadyLeft = left;
+      left = true;
+      if (helloTimer !== null) timers.clear(helloTimer);
+      helloTimer = null;
+      clearOrphan();
+      requests.failAll();
+      if (!alreadyLeft) post('bye');
+      closeWindow();
+    }
   });
 
   return {

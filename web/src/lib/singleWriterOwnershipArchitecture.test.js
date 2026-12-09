@@ -103,6 +103,7 @@ run('updateQueueState 只转发 producer 给 store', () => {
 });
 
 // 取件与标记 sending 必须原子:拆开时这中间的取消/编辑会被过期快照覆盖。
+// 取件前先把已经在对话里的消息对掉(settled),这一步也在同一次提交内,取件和标记都基于它。
 run('drainQueuedInput 在单次提交内取件并标记 sending', () => {
   const chatView = source('components/ChatView.jsx');
   const start = chatView.indexOf('const drainQueuedInput = useStableCallback');
@@ -111,6 +112,6 @@ run('drainQueuedInput 在单次提交内取件并标记 sending', () => {
 
   assert.match(
     block,
-    /queueStore\.commit\(\(prev\) => \{[\s\S]*?nextQueuedInput\(prev, targetSid\)[\s\S]*?markQueuedInputSending\(prev, queuedItem\.queued\.id\)/,
+    /queueStore\.commit\(\(prev\) => \{[\s\S]*?const settled = completeQueuedInputsForTranscript\(prev, targetSid, current\.items\);[\s\S]*?nextQueuedInput\(settled, targetSid\)[\s\S]*?markQueuedInputSending\(settled, queuedItem\.queued\.id\)/,
   );
 });

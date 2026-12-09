@@ -14,6 +14,9 @@ export const QUEUED_INPUT_STATE = Object.freeze({
 // 所以队列改为暂停,等用户点「继续」或再次主动发送。
 export const QUEUE_PAUSE_REASON = Object.freeze({
   INTERRUPTED: 'interrupted',
+  // 切回会话时发现插话所属的回合已经不在了,对话里又找不到这条消息:它可能随中断被
+  // 丢弃,也可能早就被读到、只是不在已加载的这一页里。不替用户重发,等用户决定。
+  STEER_UNCONFIRMED: 'steer_unconfirmed',
 });
 
 function normalizeSessionId(sessionId) {
@@ -62,9 +65,20 @@ function nextSequence(state) {
   return Number.isFinite(next) && next > 0 ? next : 1;
 }
 
+// 排队消息的 id 同时是发给服务端的 client_message_id,会落进会话记录,前端靠它认
+// 「这条消息已经在对话里」。序号每次页面加载都从 1 重数,所以 id 里要带一段本次加载
+// 独有的标识:否则重载后的新消息会和记录里上一次加载留下的旧消息撞 id,被当成已送达。
+function createQueueInstanceId() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return uuid.replace(/-/g, '').slice(0, 10);
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const QUEUE_INSTANCE_ID = createQueueInstanceId();
+
 function buildQueuedId(sessionId, sequence) {
   const sid = normalizeSessionId(sessionId).replace(/[^a-zA-Z0-9_-]+/g, '-');
-  return `queued-${sid || 'session'}-${sequence}`;
+  return `queued-${sid || 'session'}-${QUEUE_INSTANCE_ID}-${sequence}`;
 }
 
 export function createChatInputQueueState(overrides = {}) {
@@ -216,59 +230,136 @@ export function finishQueuedGuidance(state, id, { succeeded = false } = {}) {
     delete queued.acceptedAt;
     delete queued.lane;
     delete queued.steerMode;
-    return { ...item, queued };
-  });
-}
-
-// 插话气泡上的「立即发送」已被服务端接受:改成打断送达(steerMode 'now')。回合随后
-// 以中断收尾,这条消息由替换回合提交,所以不能再被 releaseUndeliveredSteers 转回排队。
-export function markQueuedSteerSendingNow(state, id, { now = Date.now() } = {}) {
-  return updateQueuedInput(state, id, (item) => {
-    if (item?.queued?.state !== QUEUED_INPUT_STATE.GUIDING || item.queued.lane !== STEER_LANE) return item;
-    if (item.queued.steerMode === 'now') return item;
-    return { ...item, queued: { ...item.queued, steerMode: 'now', sendNowAt: now, updatedAt: now } };
-  });
-}
-
-// 「立即发送」请求失败(插话已被读到或已不在服务端队列):回到普通插话状态,
-// 由消息事件完成它,或在回合结束时转回排队。
-export function cancelQueuedSteerSendNow(state, id) {
-  return updateQueuedInput(state, id, (item) => {
-    if (item?.queued?.state !== QUEUED_INPUT_STATE.GUIDING || item.queued.steerMode !== 'now'
-        || item.queued.lane !== STEER_LANE) return item;
-    const queued = { ...item.queued, steerMode: 'next', updatedAt: Date.now() };
     delete queued.sendNowAt;
+    delete queued.promotedBy;
     return { ...item, queued };
   });
+}
+
+function isSoftSteer(item, sessionId) {
+  const queued = item?.queued;
+  return queued?.sessionId === sessionId && queued.state === QUEUED_INPUT_STATE.GUIDING
+    && queued.lane === STEER_LANE;
+}
+
+// 打断式送达(插话气泡上的「立即发送」、排队卡片的「插入当前回合」、/turn 命令)一旦被
+// 服务端接受,这个回合里所有还没读到的软插话会一并提成后续回合、随后各自提交
+// (ActiveTurnGate::promise_pending_and_abort_locked),不只是被点的那一条。所以同一回合
+// 的插话气泡都要标成 now:它们没有被丢弃,回合以中断收尾时不能转回排队。
+// 回归:只标被点的那条时,其余气泡在回合结束时被转回排队(中断收尾还会让队列暂停),
+// 随后服务端照常把它们提交,对话里出现一条、队列里又留着同一条,点「继续」还会再发一遍。
+// by 记下是哪次请求标的,请求失败时按它整批还原(cancelSteersPromotedBy)。
+export function markSessionSteersPromoted(
+  state,
+  sessionId,
+  { turnId = '', by = '', only = '', now = Date.now() } = {},
+) {
+  const sid = normalizeSessionId(sessionId);
+  const turn = normalizeText(turnId);
+  const owner = normalizeText(by);
+  const current = createChatInputQueueState(state);
+  let changed = false;
+  const items = current.items.map((item) => {
+    if (!isSoftSteer(item, sid) || item.queued.steerMode !== 'next') return item;
+    const sameTurn = !!turn && item.queued.steerTurnId === turn;
+    if (!sameTurn && item.queued.id !== only) return item;
+    changed = true;
+    return {
+      ...item,
+      queued: { ...item.queued, steerMode: 'now', sendNowAt: now, promotedBy: owner, updatedAt: now },
+    };
+  });
+  if (!changed) return state && typeof state === 'object' ? state : current;
+  return { ...current, items };
+}
+
+// 打断式送达的请求失败:这次请求标成 now 的插话回到普通插话状态,由消息事件完成,
+// 或在回合结束时转回排队。
+export function cancelSteersPromotedBy(state, by) {
+  const owner = normalizeText(by);
+  const current = createChatInputQueueState(state);
+  if (!owner) return state && typeof state === 'object' ? state : current;
+  let changed = false;
+  const items = current.items.map((item) => {
+    const queued = item?.queued;
+    if (queued?.state !== QUEUED_INPUT_STATE.GUIDING || queued.lane !== STEER_LANE
+        || queued.steerMode !== 'now' || queued.promotedBy !== owner) return item;
+    changed = true;
+    const next = { ...queued, steerMode: 'next', updatedAt: Date.now() };
+    delete next.sendNowAt;
+    delete next.promotedBy;
+    return { ...item, queued: next };
+  });
+  if (!changed) return state && typeof state === 'object' ? state : current;
+  return { ...current, items };
+}
+
+// 插话气泡上的「立即发送」:这条和同一回合里其余还没读到的插话一起改成打断送达
+// (steerMode 'now')。回合随后以中断收尾,它们由替换回合提交,不能再被
+// releaseUndeliveredSteers 转回排队。
+export function markQueuedSteerSendingNow(state, id, { now = Date.now() } = {}) {
+  const target = cloneItems(state).find((item) => item?.queued?.id === id);
+  const queued = target?.queued;
+  if (queued?.state !== QUEUED_INPUT_STATE.GUIDING || queued.lane !== STEER_LANE
+      || queued.steerMode === 'now') return state;
+  return markSessionSteersPromoted(state, queued.sessionId, {
+    turnId: queued.steerTurnId, by: id, only: id, now,
+  });
+}
+
+// 「立即发送」请求失败(插话已被读到或已不在服务端队列):这次标记的插话回到普通
+// 插话状态,由消息事件完成它,或在回合结束时转回排队。
+export function cancelQueuedSteerSendNow(state, id) {
+  return cancelSteersPromotedBy(state, id);
 }
 
 // 回合结束时还没被模型读到的软插话(服务端在中断 / 出错收尾时会丢弃它们):转回普通排队,
 // 由排队逻辑决定何时发(用户停止回合后队列暂停,等用户点「继续」)。
 // deliveredIds:对话里已出现的 client_message_id,防止「消息已到、完成标记还没写」时重复发送。
-export function releaseUndeliveredSteers(state, sessionId, deliveredIds = new Set()) {
+// busy / activeTurnId:调用方看到的会话现状(必须来自已加载完成的记录)。插话所属的回合
+// 还在跑时它仍在服务端等着被读,不动;回合号未知时按「还在跑」处理。
+// unconfirmed:调用方没有亲眼看到回合结束(切走又切回来,记录是重新加载的)。这时转回
+// 排队的插话不能自动发出去,队列一并暂停,等用户决定。
+// 回归:切会话时记录先被清空(busy 落回 false、消息为空),旧实现把这一帧当成回合结束,
+// 把仍在服务端等待、甚至已经被读到的插话转回排队,对话里和队列里各有一条。
+export function releaseUndeliveredSteers(
+  state,
+  sessionId,
+  deliveredIds = new Set(),
+  { busy = false, activeTurnId = '', unconfirmed = false, now = Date.now() } = {},
+) {
   const sid = normalizeSessionId(sessionId);
+  const activeTurn = normalizeText(activeTurnId);
   const current = createChatInputQueueState(state);
   let changed = false;
+  let released = false;
   const items = current.items.map((item) => {
     const queued = item?.queued;
-    if (queued?.sessionId !== sid || queued.state !== QUEUED_INPUT_STATE.GUIDING) return item;
-    if (queued.lane !== STEER_LANE || queued.steerMode !== 'next') return item;
+    if (!isSoftSteer(item, sid) || queued.steerMode !== 'next') return item;
     // 请求还没被服务端接受的,由请求结果处理(失败会自己退回排队)。
     if (!queued.acceptedAt) return item;
-    changed = true;
     if (deliveredIds.has(queued.id)) {
-      return { ...item, queued: { ...queued, state: QUEUED_INPUT_STATE.COMPLETED, updatedAt: Date.now() } };
+      changed = true;
+      return { ...item, queued: { ...queued, state: QUEUED_INPUT_STATE.COMPLETED, updatedAt: now } };
     }
-    const next = { ...queued, state: QUEUED_INPUT_STATE.QUEUED, updatedAt: Date.now() };
+    if (busy && (!activeTurn || activeTurn === queued.steerTurnId)) return item;
+    changed = true;
+    released = true;
+    const next = { ...queued, state: QUEUED_INPUT_STATE.QUEUED, updatedAt: now };
     delete next.guidancePreviousState;
     delete next.steerTurnId;
     delete next.acceptedAt;
     delete next.lane;
     delete next.steerMode;
+    delete next.sendNowAt;
+    delete next.promotedBy;
     return { ...item, queued: next };
   });
   if (!changed) return state && typeof state === 'object' ? state : current;
-  return { ...current, items };
+  const next = { ...current, items };
+  return released && unconfirmed
+    ? pauseQueuedInput(next, sid, { reason: QUEUE_PAUSE_REASON.STEER_UNCONFIRMED, now })
+    : next;
 }
 
 // 对话末尾的插话气泡:回复中按 Enter 插进当前回合、模型还没读到的消息。
@@ -409,18 +500,43 @@ export function completeQueuedInputForMessage(
   const matched = current.items.find((item) => {
     if (item?.queued?.sessionId !== sid) return false;
     const queueState = item.queued.state;
-    if (queueState !== QUEUED_INPUT_STATE.SENDING &&
-        queueState !== QUEUED_INPUT_STATE.GUIDING) return false;
-    if (queueState === QUEUED_INPUT_STATE.GUIDING) {
-      return !!correlationId && item.queued.id === correlationId;
-    }
+    if (queueState === QUEUED_INPUT_STATE.COMPLETED ||
+        queueState === QUEUED_INPUT_STATE.CANCELLED) return false;
+    // 对话里已经有带这个 id 的消息 = 这条已经送达,不管它此刻停在哪个状态。排队中 /
+    // 失败的也算:请求在本端失败或超时而服务端其实收下了、插话被别的客户端的打断连带
+    // 提成了后续回合,都会走到这里。留着不管的话对话里一条、队列里一条,还会再发一遍。
     if (correlationId) return item.queued.id === correlationId;
+    if (queueState !== QUEUED_INPUT_STATE.SENDING) return false;
     if (normalizeText(item.content) !== text) return false;
     const sentAt = Number(item.queued.sentAt || 0);
     const messageTs = Number(ts || 0);
     return !messageTs || !sentAt || messageTs >= sentAt - 2000;
   });
-  return matched ? markQueuedInputCompleted(current, matched.queued.id) : current;
+  // 没有命中时原样返回:调用方每次对话更新都会整轮过一遍,不能每次都换一份新状态。
+  if (!matched) return state && typeof state === 'object' ? state : current;
+  const waiting = matched.queued.state === QUEUED_INPUT_STATE.QUEUED ||
+    matched.queued.state === QUEUED_INPUT_STATE.FAILED;
+  const next = markQueuedInputCompleted(current, matched.queued.id);
+  // 与 cancelQueuedInput 同理:最后一张卡片就这样消掉时,暂停标记跟着清掉。
+  return waiting && queuedInputsForSession(next, sid).length === 0
+    ? resumeQueuedInput(next, sid)
+    : next;
+}
+
+// 把对话里的用户消息整轮对一遍,见 completeQueuedInputForMessage。没有变化时原样返回。
+export function completeQueuedInputsForTranscript(state, sessionId, transcriptItems = []) {
+  if (queuedInputsForSession(state, sessionId).length === 0) return state;
+  let next = state;
+  for (const item of Array.isArray(transcriptItems) ? transcriptItems : []) {
+    if (item?.kind !== 'msg' || item.role !== 'user') continue;
+    next = completeQueuedInputForMessage(next, {
+      sessionId,
+      content: item.content || '',
+      ts: item.ts,
+      clientMessageId: item.metadata?.client_message_id,
+    });
+  }
+  return next;
 }
 
 // 输入框上方的排队卡片;插话气泡(STEER_LANE)画在对话末尾,不在这里。

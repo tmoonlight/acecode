@@ -171,7 +171,14 @@ public:
 
     // Read session metadata from a .meta.json file.
     // explicitly_empty is set only after successful decoding of a stored integer zero count.
-    static SessionMeta read_meta(const std::string& meta_path, bool* explicitly_empty = nullptr);
+    // contents receives the file text as read (also when it does not decode).
+    static SessionMeta read_meta(const std::string& meta_path, bool* explicitly_empty = nullptr,
+                                 std::string* contents = nullptr);
+
+    // The JSON form of a meta file, and its decoding. write_meta / read_meta are
+    // these plus the file IO, so a cached copy decodes exactly like the file.
+    static nlohmann::json meta_to_json(const SessionMeta& meta);
+    static SessionMeta meta_from_json(const nlohmann::json& j, bool* explicitly_empty = nullptr);
 
     // List canonical sessions in a project directory, sorted by updated_at descending.
     // PID-suffixed files are incompatible old data and are ignored.

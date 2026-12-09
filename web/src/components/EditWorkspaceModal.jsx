@@ -1,44 +1,22 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Modal } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
-import { WorkspaceIcon } from './WorkspaceIcon.jsx';
-import { WorkspaceIconPicker } from './WorkspaceIconPicker.jsx';
+import { WorkspaceFolderRow } from './WorkspaceFolderRow.jsx';
+import { WorkspaceNameField } from './WorkspaceNameField.jsx';
 import { pickWorkspaceFolder } from '../lib/workspaceFolderPicker.js';
 import {
   addWorkspaceFolder,
   canSaveWorkspaceProfile,
   createWorkspaceProfileDraft,
   removeWorkspaceFolder,
-  workspaceFolderName,
   workspaceProfileSavePayload,
 } from '../lib/workspaceProfile.js';
-
-function FolderRow({ path, onRemove }) {
-  return (
-    <div className="ace-edit-workspace-folder-row h-[38px] px-3 flex items-center gap-2.5 text-[13px] text-fg">
-      <VsIcon name="folder" size={14} className="text-fg-mute shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{workspaceFolderName(path)}</span>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label="移除"
-          className="w-6 h-6 -mr-1 rounded flex items-center justify-center text-fg-mute hover:text-fg hover:bg-surface-hi shrink-0"
-        >
-          <VsIcon name="close" size={12} />
-        </button>
-      )}
-    </div>
-  );
-}
 
 // 「编辑项目」:名称 + 图标 + 源文件夹。主文件夹(workspace.cwd)不可移除;附加文件夹
 // 可自由添加 / 移除。所有改动点「保存」才落盘,取消 / Esc / × 直接放弃。
 export function EditWorkspaceModal({ api, workspace, onClose, onSaved, onRemove }) {
-  const iconButtonRef = useRef(null);
   const [draft, setDraft] = useState(() => createWorkspaceProfileDraft(workspace));
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
@@ -102,42 +80,18 @@ export function EditWorkspaceModal({ api, workspace, onClose, onSaved, onRemove 
                 </button>
               </div>
 
-              <div className="mt-3.5 h-[34px] rounded-md border border-border bg-surface flex items-stretch focus-within:border-fg-mute">
-                <button
-                  ref={iconButtonRef}
-                  type="button"
-                  aria-label="选择图标"
-                  aria-haspopup="dialog"
-                  aria-expanded={pickerOpen}
-                  onClick={() => setPickerOpen((open) => !open)}
-                  className="w-[34px] shrink-0 flex items-center justify-center rounded-l-md border-r border-border text-fg hover:bg-surface-hi"
-                >
-                  <WorkspaceIcon id={draft.icon.id} color={draft.icon.color} open={pickerOpen} size={15} />
-                </button>
-                <input
-                  value={draft.name}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
-                  maxLength={240}
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-label="项目名称"
-                  className="min-w-0 flex-1 px-2.5 bg-transparent text-[13px] text-fg outline-none"
-                />
-              </div>
-              {pickerOpen && (
-                <WorkspaceIconPicker
-                  anchorRef={iconButtonRef}
-                  value={draft.icon}
-                  onChange={(icon) => setDraft((prev) => ({ ...prev, icon }))}
-                  onClose={() => setPickerOpen(false)}
-                />
-              )}
+              <WorkspaceNameField
+                name={draft.name}
+                icon={draft.icon}
+                onNameChange={(name) => setDraft((prev) => ({ ...prev, name }))}
+                onIconChange={(icon) => setDraft((prev) => ({ ...prev, icon }))}
+              />
 
               <div className="mt-4 text-[13px] font-medium text-fg">源文件夹</div>
               <div className="ace-edit-workspace-folders mt-2 rounded-md border border-border bg-surface divide-y divide-border">
-                <FolderRow path={mainFolder} />
+                <WorkspaceFolderRow path={mainFolder} />
                 {draft.extraFolders.map((folder) => (
-                  <FolderRow
+                  <WorkspaceFolderRow
                     key={folder}
                     path={folder}
                     onRemove={() => setDraft((prev) => ({

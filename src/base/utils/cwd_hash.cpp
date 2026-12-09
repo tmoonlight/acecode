@@ -95,6 +95,29 @@ std::optional<std::string> final_path_identity(const std::string& path) {
 }
 #endif
 
+// 只做字符串层面的规范化,不碰文件系统。
+std::string normalize_cwd_text(std::string normalized) {
+    // 1. 反斜杠 → 正斜杠(跨平台一致)
+    for (auto& c : normalized) {
+        if (c == '\\') c = '/';
+    }
+    // 2. 全部小写(Windows / macOS 大小写不敏感的兜底;Linux 严格大小写但路径用户自己掌控)
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // 3. 去尾斜杠("foo/" 与 "foo" 算同一目录)
+    while (normalized.size() > 1 && normalized.back() == '/') {
+        normalized.pop_back();
+    }
+    return normalized;
+}
+
+std::string hash_normalized_cwd(const std::string& normalized) {
+    std::uint64_t h = fnv1a_64(normalized);
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0') << std::setw(16) << h;
+    return oss.str();
+}
+
 } // namespace
 
 std::string normalize_cwd_for_hash(const std::string& cwd) {
@@ -122,27 +145,15 @@ std::string normalize_cwd_for_hash(const std::string& cwd) {
 #endif
     }
 
-    // 1. 反斜杠 → 正斜杠(跨平台一致)
-    for (auto& c : normalized) {
-        if (c == '\\') c = '/';
-    }
-    // 2. 全部小写(Windows / macOS 大小写不敏感的兜底;Linux 严格大小写但路径用户自己掌控)
-    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    // 3. 去尾斜杠("foo/" 与 "foo" 算同一目录)
-    while (normalized.size() > 1 && normalized.back() == '/') {
-        normalized.pop_back();
-    }
-    return normalized;
+    return normalize_cwd_text(std::move(normalized));
 }
 
 std::string compute_cwd_hash(const std::string& cwd) {
-    std::string normalized = normalize_cwd_for_hash(cwd);
+    return hash_normalized_cwd(normalize_cwd_for_hash(cwd));
+}
 
-    std::uint64_t h = fnv1a_64(normalized);
-    std::ostringstream oss;
-    oss << std::hex << std::setfill('0') << std::setw(16) << h;
-    return oss.str();
+std::string compute_cwd_hash_unresolved(const std::string& cwd) {
+    return hash_normalized_cwd(normalize_cwd_text(cwd));
 }
 
 } // namespace acecode

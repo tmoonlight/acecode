@@ -29,7 +29,7 @@ void WebServer::Impl::register_memory() {
         if (hash.empty()) return std::string{};
         const auto workspace = resolve_workspace(hash);
         if (!workspace) return std::nullopt;
-        return SessionStorage::get_project_dir(workspace->cwd);
+        return workspace_project_dir(*workspace);
     };
     const auto query = [](const crow::request& req, const char* key) {
         const char* value = req.url_params.get(key);

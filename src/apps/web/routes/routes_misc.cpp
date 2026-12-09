@@ -412,7 +412,7 @@ void WebServer::Impl::register_feedback() {
             };
             std::vector<Match> matches;
             for (const auto& ws : workspaces) {
-                const std::string project_dir = SessionStorage::get_project_dir(ws.cwd);
+                const std::string project_dir = workspace_project_dir(ws);
                 auto candidates = SessionStorage::find_session_files(project_dir, session_id);
                 const bool jsonl_exists =
                     !candidates.empty() && !candidates.front().jsonl_path.empty();

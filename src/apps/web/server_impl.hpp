@@ -40,6 +40,7 @@
 #include "session/session_outputs_index.hpp"
 #include "session/session_storage.hpp"
 #include "session/sidebar_tree.hpp"
+#include "web/cwd_probe_cache.hpp"
 #include "session/todo_state.hpp"
 #include "session/session_usage_ledger.hpp"
 #include "session/session_writer_lease.hpp"
@@ -456,6 +457,9 @@ struct WebServer::Impl {
               ? *deps.app_config_mutex
               : owned_app_config_mu) {
         subagent_tracker_state->impl = this;
+        // 会话多的项目把读到的 meta 另存一份,下次启动不用再逐个打开上千个文件。
+        sidebar_metadata_cache.set_index_dir(path_to_utf8(
+            path_from_utf8(get_acecode_dir()) / "cache" / "sidebar-meta"));
         start_attention_flusher();
         global_session_search = std::make_shared<GlobalSessionSearchService>(
             projects_dir(), [this] {
@@ -531,8 +535,19 @@ struct WebServer::Impl {
         bool has_more = false;
     };
 
+    // 只串行化侧栏分组布局(sidebar_sessions.json)的「读出、改、写回」。
+    // 读会话 meta 不在这把锁里:缓存自己按目录加锁,见 SidebarMetadataCache。
     mutable std::mutex sidebar_sessions_mu;
     mutable SidebarMetadataCache sidebar_metadata_cache;
+    // 工作目录的磁盘探测(hash、目录还在不在)一律走这里:带缓存、限时,
+    // 连不上的目录不会卡住请求。见 cwd_probe_cache.hpp。
+    mutable CwdProbeCache cwd_probes;
+    // 会话 cwd 的项目 hash / 项目目录:compute_cwd_hash 与
+    // SessionStorage::get_project_dir 的限时版。
+    std::string cwd_storage_hash(const std::string& cwd) const;
+    std::string project_dir_for_cwd(const std::string& cwd) const;
+    // 一个已登记工作区的会话所在目录;目录不在时按登记的 hash 找。
+    std::string workspace_project_dir(const acecode::desktop::WorkspaceMeta& ws) const;
     // GET /api/sessions/:id/outputs 的增量扫描状态(自带锁)。
     SessionOutputsIndex session_outputs_index;
     nlohmann::json sidebar_session_page(const acecode::desktop::WorkspaceMeta& ws,
@@ -614,7 +629,8 @@ struct WebServer::Impl {
     crow::response clear_session_todos(const crow::request& req,
                                         const acecode::desktop::WorkspaceMeta& ws,
                                         const std::string& id);
-    std::filesystem::path pinned_sessions_path_for_cwd(const std::string& cwd) const;
+    std::filesystem::path pinned_sessions_path_for_workspace(
+        const acecode::desktop::WorkspaceMeta& ws) const;
     std::filesystem::path no_workspace_pinned_sessions_path() const;
     std::filesystem::path pinned_session_order_path() const;
     std::vector<std::string> session_ids_for_workspace(
@@ -633,7 +649,7 @@ struct WebServer::Impl {
     // -----------------------------------------------------------------
     // Attention state helper  (defined in server_helpers.cpp)
     // -----------------------------------------------------------------
-    std::string attention_store_path_for_cwd(const std::string& cwd) const;
+    std::string attention_store_path_for_key(const std::string& storage_key) const;
     void load_attention_workspace_locked(const std::string& workspace_hash,
                                           const std::string& cwd) const;
     // 立即整份重写该 workspace 的 attention 文件。成功后清掉脏标记；
@@ -691,6 +707,7 @@ struct WebServer::Impl {
     nlohmann::json mark_session_unread_status(const std::string& session_id,
                                                const std::string& workspace_hash,
                                                const std::string& cwd);
+    nlohmann::json status_snapshot_sessions(const acecode::desktop::WorkspaceMeta& ws) const;
     void send_status_snapshot(crow::websocket::connection& conn,
                                const acecode::desktop::WorkspaceMeta& ws);
 

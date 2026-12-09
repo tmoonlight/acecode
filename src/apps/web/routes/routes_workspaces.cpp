@@ -736,7 +736,7 @@ void WebServer::Impl::register_workspaces() {
                 r.add_header("Content-Type", "application/json");
                 return with_cors(req, std::move(r));
             }
-            const std::string project_dir = SessionStorage::get_project_dir(ws->cwd);
+            const std::string project_dir = workspace_project_dir(*ws);
             auto preview = preview_opencode_import(ws->cwd, project_dir);
             crow::response r(opencode_import_preview_to_json(preview).dump());
             r.add_header("Content-Type", "application/json");
@@ -757,7 +757,7 @@ void WebServer::Impl::register_workspaces() {
             OpencodeImportOptions opts;
             opts.workspace_hash = ws->hash;
             opts.cwd = ws->cwd;
-            opts.project_dir = SessionStorage::get_project_dir(ws->cwd);
+            opts.project_dir = workspace_project_dir(*ws);
             try {
                 const auto body = json::parse(req.body.empty() ? "{}" : req.body);
                 if (auto it = body.find("session_ids"); it != body.end()) {
@@ -967,7 +967,7 @@ void WebServer::Impl::register_workspaces() {
             SessionOptions opts;
             opts.cwd = ws->cwd;
             opts.workspace_hash = ws->hash;
-            auto project_dir = SessionStorage::get_project_dir(ws->cwd);
+            auto project_dir = workspace_project_dir(*ws);
             auto meta = SessionStorage::read_meta(SessionStorage::meta_path(project_dir, id));
             auto active_entry = deps.session_registry
                 ? deps.session_registry->acquire(id)
@@ -1299,7 +1299,7 @@ void WebServer::Impl::register_pinned_sessions() {
                 return with_cors(req, std::move(r));
             }
 
-            const auto path = pinned_sessions_path_for_cwd(ws->cwd);
+            const auto path = pinned_sessions_path_for_workspace(*ws);
             auto state = read_pinned_sessions_state(path);
             const auto pruned = prune_pinned_session_ids(
                 state.session_ids, session_ids_for_workspace(*ws, state.session_ids));
@@ -1346,7 +1346,7 @@ void WebServer::Impl::register_pinned_sessions() {
             const auto next = prune_pinned_session_ids(
                 normalize_pinned_session_ids(ids), session_ids_for_workspace(*ws, ids));
             std::string error;
-            if (!write_pinned_sessions_state(pinned_sessions_path_for_cwd(ws->cwd),
+            if (!write_pinned_sessions_state(pinned_sessions_path_for_workspace(*ws),
                                              PinnedSessionsState{next}, &error)) {
                 crow::response r(500);
                 r.body = json{{"error", "failed to write pinned sessions"},

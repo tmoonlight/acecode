@@ -155,6 +155,12 @@ try {
     await panel.locator('.ace-preview-details-panel').waitFor();
     return panel;
   };
+  // 点一个会让页面自己关掉的按钮。页面在点击动作返回之前就没了时,点击会报「页面已关闭」,
+  // 那正是要的结果,不算失败。
+  const clickThatCloses = (page, target) => Promise.all([
+    page.waitForEvent('close'),
+    target.click().catch((error) => { if (!page.isClosed()) throw error; }),
+  ]);
 
   await main.goto(`${origin}/`, { waitUntil: 'commit' });
   await openSession(session);
@@ -307,11 +313,26 @@ try {
     ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
   console.log('[pass] 主页面重载后面板窗口重新接上');
 
+  // ── 主页面卡住十几秒(电脑睡眠唤醒、长时间卡顿)→ 仍然是拉出状态 ──────────
+  // 触发场景:面板拉出着,主页面有十几秒什么都没跑(这里用空转模拟),面板窗口一直好好的。
+  // 期望行为:醒来后主窗口右侧不长出面板,面板窗口还开着、还接着(主窗口点文件仍开在那边)。
+  // 回归表现:主窗口按自己的钟判定面板窗口没了,把面板接回主窗口,而面板窗口其实还开着:
+  // 里外各一个;之后面板窗口里一有动静,主窗口又把它接上,面板又跑到外面去。
+  await main.evaluate(() => { const end = Date.now() + 10500; while (Date.now() < end) { /* 空转 */ } });
+  await main.waitForTimeout(2500);
+  assert.equal(panel.isClosed(), false);
+  assert.equal(await hostStatus(), 0, '主页面卡顿之后不该把面板接回主窗口');
+  await transcript.getByText('target.js', { exact: true }).click();
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
+    ?.getAttribute('data-desktop-preview-tab-path') === 'src/target.js');
+  await transcript.getByText('other.js', { exact: true }).click();
+  await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
+    ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
+  assert.equal(await hostStatus(), 0);
+  console.log('[pass] 主页面卡住十几秒后面板仍在面板窗口里');
+
   // ── 面板窗口里点「放回主窗口」 ─────────────────────────────────────────
-  await Promise.all([
-    panel.waitForEvent('close'),
-    panel.locator('[data-panel-window-action="dock"]:visible').first().click(),
-  ]);
+  await clickThatCloses(panel, panel.locator('[data-panel-window-action="dock"]:visible').first());
   await main.locator('.ace-preview-details-panel').waitFor();
   assert.deepEqual(await tabPaths(main), ['other.js']);
   assert.equal(await activePath(main), 'other.js');
@@ -325,6 +346,25 @@ try {
   await main.locator('.ace-preview-details-panel').waitFor();
   assert.deepEqual(await tabPaths(main), ['other.js']);
   console.log('[pass] 关掉面板窗口等于放回主窗口');
+
+  // ── 面板窗口自己卡住 → 主窗口接回面板,面板窗口醒来后自己关掉 ────────────
+  // 触发场景:面板窗口的页面十几秒不回应(这里用空转模拟),主窗口问了几次都没人应。
+  // 期望行为:主窗口把面板接回来并点名让那个窗口关掉;它醒来读到点名就关,不会又把面板要回去。
+  // 回归表现:主窗口接回面板时不通知面板窗口,它一直开着;醒来补答一句,主窗口就让它重新接上,
+  // 面板又回到外面的窗口。
+  panel = await popOut();
+  await main.waitForFunction(() => !document.querySelector('.ace-preview-details-panel'));
+  const stalledPanelClosed = panel.waitForEvent('close', { timeout: 40000 });
+  const stall = panel.evaluate(() => { const end = Date.now() + 15000; while (Date.now() < end) { /* 空转 */ } })
+    .catch(() => { /* 页面醒来就关了,结果回不来 */ });
+  await main.locator('.ace-preview-details-panel').waitFor({ timeout: 14000 });
+  assert.equal(panel.isClosed(), false, '面板窗口还卡着,这时还没关');
+  await stalledPanelClosed;
+  await stall;
+  await main.waitForTimeout(1500);
+  assert.equal(await hostStatus(), 1, '面板窗口醒来后不该再把面板要回去');
+  assert.deepEqual(await tabPaths(main), ['other.js']);
+  console.log('[pass] 面板窗口卡住后被接回主窗口,醒来自己关掉');
 
   // ── 换不了窗口的页签(这里用侧边聊天)留在主窗口 ────────────────────────
   await main.getByRole('button', { name: '新标签页', exact: true }).click();
@@ -410,10 +450,7 @@ try {
   await main.locator('[data-page-annotation-pending="true"]').waitFor();
   console.log('[pass] 面板窗口里的批注出现在主窗口的待发卡片里');
 
-  await Promise.all([
-    panel.waitForEvent('close'),
-    panel.locator('[data-panel-window-action="dock"]:visible').first().click(),
-  ]);
+  await clickThatCloses(panel, panel.locator('[data-panel-window-action="dock"]:visible').first());
   // 桌面壳在面板窗口销毁前把视图收回主窗口(隐藏着),主窗口的页签再报位置让它显示。
   if (native.owner === 'panel') native.owner = 'main';
   await browserTab(main, 'page-2').waitFor();
@@ -483,10 +520,7 @@ try {
   await panel.getByRole('button', { name: '最小化', exact: true }).click();
   assert.equal((await panel.evaluate(() => window.__acePanelNative)).at(-1), 'acecode:panel-window:minimize:v1');
   // 自己画的关闭按钮等同放回主窗口。
-  await Promise.all([
-    panel.waitForEvent('close'),
-    panel.getByRole('button', { name: '关闭', exact: true }).click(),
-  ]);
+  await clickThatCloses(panel, panel.getByRole('button', { name: '关闭', exact: true }));
   await main.locator('.ace-preview-details-panel').waitFor();
   console.log('[pass] 无标题栏的面板窗口:页签栏兼作标题条');
 

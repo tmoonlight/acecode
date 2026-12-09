@@ -53,7 +53,7 @@ function fixture({
   const workspace = { hash: 'w', cwd: '/fixture', active: true };
   const state = {
     sessions: initialSessions,
-    loading: new Set(), loaded: new Set(loaded ? ['w'] : []), fullyLoaded: new Set(),
+    loading: new Set(), loaded: new Set(loaded ? ['w'] : []), fullyLoaded: new Set(), failed: new Set(),
     totals: new Map(), statuses: new Map(), workspaces: [workspace, ...otherWorkspaces],
     expandedSessionLists: new Map(),
     retainedSyncs: [],
@@ -114,6 +114,7 @@ function fixture({
   for (const [setter, key, ref, structural] of [
     ['setSessions', 'sessions', 'sessionsRef', true],
     ['setSessionLoadingWorkspaces', 'loading', undefined, true],
+    ['setSessionFailedWorkspaces', 'failed', undefined, true],
     ['setSessionLoadedWorkspaces', 'loaded', 'sessionLoadedWorkspacesRef'],
     ['setSessionFullyLoadedWorkspaces', 'fullyLoaded', 'sessionFullyLoadedWorkspacesRef'],
     ['setSessionListTotals', 'totals', undefined, true],
@@ -146,7 +147,8 @@ function fixture({
     vm.runInContext(source.slice(node.start, node.end), context);
   }
   for (const name of [
-    'setSessionWorkspaceLoading', 'setSessionWorkspacesLoaded', 'markWorkspaceSessionsFullyLoaded',
+    'setSessionWorkspaceLoading', 'noteSessionWorkspaceLoadResult', 'setSessionWorkspacesLoaded',
+    'markWorkspaceSessionsFullyLoaded',
     'applyWorkspaceSessionList', 'loadWorkspaceSessions', 'toggleSessionListExpanded', 'refresh', 'onActivate',
     'invalidateArchiveLists', 'refreshArchivedScope',
   ]) installCallback(context, name);
@@ -501,6 +503,59 @@ test('archive invalidation also rejects pinned metadata collected before the mut
   pinned.resolve({ session_ids: ['session-0'] });
   await refresh;
   assert.deepEqual(context.pinnedByWorkspaceRef.current.get('w'), []);
+});
+
+// 触发场景:工作区第一次加载会话列表就失败(daemon 报错 / 超时),5 秒后的下一轮
+// 刷新成功。
+// 期望行为:失败后这个工作区记为「加载失败」、不再处于加载中(界面显示「加载失败」);
+// 之后成功则移出失败集合并显示会话。
+// 回归:原先失败只清 loading、不留任何痕迹,而界面按「还没成功过」一律显示
+// 「加载中...」,请求失败的项目看起来永远在加载。
+test('a failed first load is recorded as failed until a later load succeeds', async () => {
+  const { context, state, requests } = fixture({ initialSessions: [], loaded: false });
+  const placeholder = () => context.workspaceSessionListPlaceholder({
+    loading: state.loading.has('w'), loaded: state.loaded.has('w'), failed: state.failed.has('w'),
+  });
+  const first = context.refresh();
+  await nextTask();
+  assert.equal(placeholder(), 'loading');
+  requests[0].reject(new Error('unavailable'));
+  await first;
+  assert.equal(state.loading.has('w'), false);
+  assert.equal(state.failed.has('w'), true);
+  assert.equal(placeholder(), 'failed');
+
+  const retry = context.loadWorkspaceSessions('w');
+  assert.equal(placeholder(), 'failed', 'retrying keeps the failed text instead of flickering');
+  requests[1].resolve(sessions(3));
+  await retry;
+  assert.equal(state.failed.has('w'), false);
+  assert.equal(state.sessions.length, 3);
+  assert.equal(placeholder(), 'empty', 'a loaded workspace never falls back to the failed text');
+});
+
+// 触发场景:桌面版里点一个文件夹已经被删掉的项目,桌面壳拒绝切换
+// (workspace path is not available),页面不跳转。
+// 期望行为:提示切换失败;这个项目的加载标记被清掉,并照常取回它的会话列表
+// (会话记录还在,只是文件夹没了)。
+// 回归:原先切换失败直接 return,刚置上的加载标记没人清,要等下一轮 5 秒刷新
+// 才消失;残留项目点一下就一直「加载中」。
+test('a rejected desktop activation clears loading and still loads that workspace', async () => {
+  const { context, state, requests, workspace } = fixture({ initialSessions: [], loaded: false });
+  const toasts = [];
+  context.hasDesktopBridge = () => true;
+  context.parseDesktopResult = (value) => value;
+  context.toast = (item) => toasts.push(item);
+  context.window = { aceDesktop_activateWorkspace: async () => ({ error: 'workspace path is not available: /fixture' }) };
+  await context.onActivate(workspace);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].kind, 'err');
+  assert.equal(requests.length, 1, 'the list is fetched without waiting for the next poll');
+  requests[0].resolve(sessions(2));
+  await nextTask();
+  assert.equal(state.loading.has('w'), false);
+  assert.equal(state.loaded.has('w'), true);
+  assert.equal(state.sessions.length, 2);
 });
 
 let failures = 0;

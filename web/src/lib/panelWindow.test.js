@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {
   PANEL_WINDOW_OPEN_TIMEOUT_MS,
   PANEL_WINDOW_INTENT_TIMEOUT_MS,
+  PANEL_WINDOW_MISSED_PING_LIMIT,
   PANEL_WINDOW_ORPHAN_GRACE_MS,
   PANEL_WINDOW_PING_INTERVAL_MS,
-  PANEL_WINDOW_SILENCE_LIMIT_MS,
   canOpenPanelWindow,
   createPanelWindowClient,
   createPanelWindowHost,
@@ -16,6 +16,7 @@ import {
   panelWindowFeatures,
   panelWindowHostIdFromSearch,
   panelWindowHostTabTypes,
+  panelWindowOwnsPanel,
   panelWindowTabs,
   panelWindowUrl,
   panelWindowView,
@@ -95,6 +96,28 @@ function memoryStorage(initial = {}) {
     panelWindowView({ sessionId: 's1', workspaceHash: 'w', cwd: '/repo', messageOrdinal: 4, restored: true, worktree: { path: '/wt' } }),
     { sessionId: 's1', workspaceHash: 'w', cwd: '/repo', worktree: { path: '/wt' } },
   );
+}
+
+// 触发场景:面板拉出着,在主窗口点开一个还要恢复运行时的会话(侧栏里没在运行的会话都是)。
+// 期望行为:恢复的那一小段时间,面板窗口里显示不了它(视图为空),但它的面板仍然归面板窗口,
+// 主窗口这边不摆;恢复失败的会话面板窗口一直显示不了,面板留在主窗口;新建任务页、共享任务
+// 页等本来就不拉出。
+// 回归表现:按「面板窗口此刻显示不显示它」判归属,恢复期间主窗口右侧闪出一份只有浏览器页签
+// 的面板(浏览器页签按会话记,不等工作目录),外面的面板窗口还开着,恢复完那份又消失。
+{
+  const resuming = { sessionId: 's1', workspaceHash: 'w', resumePending: true };
+  assert.equal(panelWindowView(resuming), null);
+  assert.equal(panelWindowOwnsPanel(resuming), true);
+  assert.equal(panelWindowOwnsPanel({ sessionId: 's1', workspaceHash: 'w' }), true);
+  assert.equal(panelWindowOwnsPanel({ id: 's1' }), true);
+  assert.equal(panelWindowOwnsPanel({ sessionId: 's1', resumeFailed: true }), false);
+  assert.equal(panelWindowOwnsPanel({ workspaceHash: 'w' }), false, '新建任务页');
+  assert.equal(panelWindowOwnsPanel(null), false);
+  for (const key of ['peer', 'loop', 'plugins', 'expertComponents']) {
+    assert.equal(panelWindowOwnsPanel({ sessionId: 's1', [key]: { id: 'x' } }), false, key);
+    assert.equal(panelWindowView({ sessionId: 's1', [key]: { id: 'x' } }), null, key);
+  }
+  assert.equal(panelWindowView({ sessionId: 's1', resumeFailed: true }), null);
 }
 
 // 场景:面板窗口的标题(原生窗口的标题栏、任务栏都跟着它)。
@@ -207,7 +230,24 @@ function scenario({ hostBrowser = false, panelBrowser = false, hostIntent = null
     return { host, replica, channel };
   };
   const makePanel = (panelId = 'panel-1') => {
-    const channel = bus.join();
+    const raw = bus.join();
+    // stall():页面卡住,收到的消息排着队;wake():醒来后按收到的顺序处理。
+    let deliver = null;
+    let held = null;
+    const channel = {
+      post: raw.post,
+      onMessage: (handler) => {
+        deliver = handler;
+        raw.onMessage((message) => (held ? held.push(message) : handler(message)));
+      },
+      close: raw.close,
+    };
+    const stall = () => { held = []; };
+    const wake = () => {
+      const queued = held || [];
+      held = null;
+      queued.forEach((message) => deliver(message));
+    };
     const store = createSessionWorkbench({});
     let client;
     const replica = createWorkbenchReplica({
@@ -229,7 +269,7 @@ function scenario({ hostBrowser = false, panelBrowser = false, hostIntent = null
       },
       timers: clock.api,
     });
-    return { client, store, replica, channel };
+    return { client, store, replica, channel, stall, wake };
   };
   return { clock, log, hostStore, makeHost, makePanel };
 }
@@ -285,7 +325,7 @@ const VIEW = { sessionId: 's1', workspaceHash: 'w' };
   assert.equal(log.views.at(-1), null);
 
   // 心跳照常时一直保持已拉出。
-  clock.advance(PANEL_WINDOW_SILENCE_LIMIT_MS * 3);
+  clock.advance(PANEL_WINDOW_PING_INTERVAL_MS * PANEL_WINDOW_MISSED_PING_LIMIT * 3);
   assert.equal(host.status(), 'attached');
 
   // 面板窗口里点「放回主窗口」→ 主窗口接回面板,窗口关掉。
@@ -336,8 +376,85 @@ const VIEW = { sessionId: 's1', workspaceHash: 'w' };
   client.start();
   assert.equal(host.status(), 'attached');
   live.close();
-  clock.advance(PANEL_WINDOW_SILENCE_LIMIT_MS + PANEL_WINDOW_PING_INTERVAL_MS * 2);
+  // 问了 PANEL_WINDOW_MISSED_PING_LIMIT 次都没人应,再下一次才放弃。
+  clock.advance(PANEL_WINDOW_PING_INTERVAL_MS * PANEL_WINDOW_MISSED_PING_LIMIT);
+  assert.equal(host.status(), 'attached', '还没问够次数,不提前放弃');
+  clock.advance(PANEL_WINDOW_PING_INTERVAL_MS * 2);
   assert.equal(host.status(), 'docked');
+}
+
+// 触发场景:面板拉出着,电脑睡眠后唤醒(或主页面卡住、页面隐藏后定时器被降频):主窗口的
+// 定时器回调晚了很久才到,期间面板窗口一直好好的。
+// 期望行为:仍然是「已拉出」,面板窗口没有被关,也没有在主窗口里再长出一份面板。
+// 回归表现:按主窗口自己的钟算「多久没听到回音」,唤醒后的第一次回调就判定面板窗口没了,
+// 把面板接回主窗口,而面板窗口其实还开着:里外各一个;之后面板窗口里一有动静(AI 回合里
+// 变更数变化、预览自动刷新)主窗口又把它接上,面板又跑到外面去。
+{
+  const { clock, log, makeHost, makePanel } = scenario();
+  const { host } = makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  const { client } = makePanel();
+  client.start();
+  // 钟一步跳 10 分钟,到点的回调只跑一次。
+  clock.advance(10 * 60 * 1000, 10 * 60 * 1000);
+  assert.equal(host.status(), 'attached');
+  assert.equal(client.status(), 'attached');
+  assert.equal(log.closed, 0);
+  // 连着卡几次也一样:每次醒来问一句、对面答一句。
+  for (let round = 0; round < PANEL_WINDOW_MISSED_PING_LIMIT * 3; round += 1) clock.advance(60 * 1000, 60 * 1000);
+  assert.equal(host.status(), 'attached');
+  assert.equal(log.closed, 0);
+  assert.deepEqual(log.hostStatus, ['opening', 'attached'], '中途没有被接回过主窗口');
+}
+
+// 触发场景:面板窗口自己卡住了(页面忙、渲染进程被挂起),问了好几次都没应;主窗口把面板
+// 接回来之后它又醒了,把排着队的消息挨个处理。
+// 期望行为:主窗口放弃时点名让它关掉;它醒来后补答的那几句不会让主窗口再把面板让出去,
+// 读到点名后自己关掉。任何时候都不是「里面一份、外面还开着一份」。
+// 回归表现:主窗口放弃时不通知面板窗口,它一直开着;醒来后一出声主窗口就让它重新报到,
+// 面板又回到外面的窗口。
+{
+  const { clock, log, makeHost, makePanel } = scenario();
+  const { host } = makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  const panel = makePanel();
+  panel.client.start();
+  panel.stall();
+  clock.advance(PANEL_WINDOW_PING_INTERVAL_MS * (PANEL_WINDOW_MISSED_PING_LIMIT + 2));
+  assert.equal(host.status(), 'docked');
+  assert.equal(log.closed, 0, '面板窗口还卡着,没读到点名');
+  panel.wake();
+  assert.equal(log.closed, 1, '醒来读到点名就关掉');
+  assert.equal(host.status(), 'docked', '补答的 pong 不会让主窗口再把面板让出去');
+  assert.deepEqual(log.hostStatus, ['opening', 'attached', 'docked']);
+}
+
+// 触发场景:主窗口点名关掉了面板窗口,但那个窗口没关成(浏览器不让脚本关),之后又来报到
+// 或者继续发消息。
+// 期望行为:不接;报到的再点名一次,其它消息不理(不叫它重新报到)。
+{
+  const { log, hostStore, makeHost, makePanel } = scenario();
+  const { host } = makeHost();
+  host.setView(VIEW, OWNER);
+  host.open();
+  const first = makePanel('panel-1');
+  first.client.start();
+  host.dock();
+  assert.equal(log.closed, 1);
+  // 同一个编号的页面还在,又报到了一次。
+  const stubborn = makePanel('panel-1');
+  stubborn.client.start();
+  assert.equal(host.status(), 'docked');
+  assert.equal(log.closed, 2, '再点名一次');
+  // 另一个页面(新开的面板窗口,编号不同)照常能接上。
+  host.open();
+  const next = makePanel('panel-2');
+  next.client.start();
+  assert.equal(host.status(), 'attached');
+  hostStore.set(OWNER, 'previews', { fileTabsByView: { v: [{ key: 'again' }] } });
+  assert.deepEqual(next.store.get(OWNER, 'previews'), { fileTabsByView: { v: [{ key: 'again' }] } });
 }
 
 // 场景:桌面壳直接告知面板窗口已关闭。期望:立即接回,不等心跳。

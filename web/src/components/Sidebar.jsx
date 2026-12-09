@@ -113,12 +113,14 @@ import {
 } from '../lib/sidebarSessions.js';
 import {
   normalizeWorkspaceSessionListResponse,
+  noteWorkspaceSessionLoadResult,
   retainUnrefreshedSidebarSessions,
   settleSidebarWorkspacePage,
   sidebarWorkspacePageIsCurrent,
   sidebarWorkspaceSessionListQuery,
   workspaceHasCachedSidebarSessions,
   workspaceNeedsInitialSidebarLoad,
+  workspaceSessionListPlaceholder,
 } from '../lib/sidebarWorkspaceSessions.js';
 import {
   opencodePreviewTargets,
@@ -1458,7 +1460,7 @@ function WorkspaceGroup({
   onFolderKeyDown,
   pendingPermissionSessionIds,
   pendingQuestionSessionIds,
-  sessionsLoading = false,
+  sessionsPlaceholder = 'empty',
   opencodeImportCount = 0,
   opencodeImportedHighlightKeys = new Set(),
   expandedSessionGroups,
@@ -1656,7 +1658,7 @@ function WorkspaceGroup({
           {sessions.length === 0 ? (
             <div className="ace-sidebar-tree-row-grid ace-sidebar-meta-text grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[4px] text-[13px] text-fg-mute italic">
               <span aria-hidden="true" />
-              <span>{sessionsLoading ? '加载中...' : '暂无任务'}</span>
+              <span>{sessionsPlaceholder === 'loading' ? '加载中...' : sessionsPlaceholder === 'failed' ? '加载失败' : '暂无任务'}</span>
             </div>
           ) : (
             <>
@@ -1705,7 +1707,7 @@ function WorkspaceGroup({
 
 function NoWorkspaceSessionGroup({
   sessions,
-  sessionsLoading = false,
+  sessionsPlaceholder = 'empty',
   sessionListVisibleLimit,
   onToggleSessionList,
   activeId,
@@ -1728,7 +1730,7 @@ function NoWorkspaceSessionGroup({
       {sessions.length === 0 ? (
         <div className="ace-sidebar-tree-row-grid ace-sidebar-meta-text grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[4px] text-[13px] text-fg-mute italic">
           <span aria-hidden="true" />
-          <span>{sessionsLoading ? '加载中...' : '暂无任务'}</span>
+          <span>{sessionsPlaceholder === 'loading' ? '加载中...' : sessionsPlaceholder === 'failed' ? '加载失败' : '暂无任务'}</span>
         </div>
       ) : (
         <>
@@ -1852,6 +1854,8 @@ export function Sidebar({
   const [pinnedByWorkspace, setPinnedByWorkspace] = useState(() => new Map());
   const [pinnedOrderItems, setPinnedOrderItems] = useState([]);
   const [sessionLoadingWorkspaces, setSessionLoadingWorkspaces] = useStructuralState(() => new Set());
+  // 最近一次列表请求失败、之后还没成功过的工作区:展开后显示「加载失败」而不是一直「加载中」。
+  const [sessionFailedWorkspaces, setSessionFailedWorkspaces] = useStructuralState(() => new Set());
   const [sessionLoadedWorkspaces, setSessionLoadedWorkspaces] = useState(() => new Set());
   const [sessionFullyLoadedWorkspaces, setSessionFullyLoadedWorkspaces] = useState(() => new Set());
   const [sessionListTotals, setSessionListTotals] = useStructuralState(() => new Map());
@@ -2499,6 +2503,10 @@ export function Sidebar({
     });
   }, []);
 
+  const noteSessionWorkspaceLoadResult = useCallback((hash, ok) => {
+    setSessionFailedWorkspaces((prev) => noteWorkspaceSessionLoadResult(prev, hash, ok));
+  }, []);
+
   const setSessionWorkspacesLoaded = useCallback((hashes, loaded) => {
     const normalized = Array.from(new Set(Array.from(hashes || []).filter(Boolean)));
     if (normalized.length === 0) return;
@@ -2548,10 +2556,11 @@ export function Sidebar({
     }));
     setStatusBySession((prev) => applySidebarSessionStatuses(prev, incoming));
     setSessionWorkspacesLoaded([hash], true);
+    noteSessionWorkspaceLoadResult(hash, true);
     // 后端截断时 total 只是上界,拿 length 比它会把「已全量」判错;has_more
     // 才是权威信号。
     markWorkspaceSessionsFullyLoaded(hash, page?.hasMore === false);
-  }, [acceptSidebarTreePage, markWorkspaceSessionsFullyLoaded, setSessionWorkspacesLoaded]);
+  }, [acceptSidebarTreePage, markWorkspaceSessionsFullyLoaded, noteSessionWorkspaceLoadResult, setSessionWorkspacesLoaded]);
 
   const loadWorkspaceSessions = useStableCallback(async (hash, { visibleCount, silent = false } = {}) => {
     const workspaceHash = String(hash || '').trim();
@@ -2585,7 +2594,10 @@ export function Sidebar({
       if (workspaceSessionLoadSeqRef.current.get(workspaceHash) !== sequence) return;
       applyWorkspaceSessionList(workspace, payload, { appendNewSessions });
     } catch {
-      /* 鉴权失败不致命 */
+      // 失败不致命(下一轮刷新会重试),但要记下来:否则这个工作区一直显示「加载中」。
+      if (workspaceSessionLoadSeqRef.current.get(workspaceHash) === sequence) {
+        noteSessionWorkspaceLoadResult(workspaceHash, false);
+      }
     } finally {
       if (pendingWorkspaceLoadsRef.current.get(workspaceHash)?.sequence === sequence) {
         pendingWorkspaceLoadsRef.current.delete(workspaceHash);
@@ -2769,6 +2781,10 @@ export function Sidebar({
             )) {
               applyWorkspaceSessionList(workspace, result.page);
               setSessionWorkspaceLoading([workspace.hash], false);
+            } else if (!result.ok && treeRevision === treeRevisionRef.current && sidebarWorkspacePageIsCurrent(
+              workspaceSessionLoadSeqRef.current.get(workspace.hash), sequence,
+            )) {
+              noteSessionWorkspaceLoadResult(workspace.hash, false);
             }
             return result;
           }),
@@ -2940,7 +2956,7 @@ export function Sidebar({
       pendingRefreshHashRef.current = '';
       if (pendingHash) setTimeout(() => refresh(pendingHash).catch(() => {}), 0);
     }
-  }, [acceptSidebarTreePage, applyWorkspaceSessionList, markWorkspaceSessionsFullyLoaded, refreshOpencodeImportPreview, setPinnedMap, setPinnedOrder, setSessionWorkspaceLoading, setSessionWorkspacesLoaded, sidebarTreeOptions, syncRetainedSessionIds, updateExpanded]);
+  }, [acceptSidebarTreePage, applyWorkspaceSessionList, markWorkspaceSessionsFullyLoaded, noteSessionWorkspaceLoadResult, refreshOpencodeImportPreview, setPinnedMap, setPinnedOrder, setSessionWorkspaceLoading, setSessionWorkspacesLoaded, sidebarTreeOptions, syncRetainedSessionIds, updateExpanded]);
   workspaceOrderRefreshRef.current = refresh;
 
   const invalidateArchiveLists = useCallback((scope) => {
@@ -3668,9 +3684,15 @@ export function Sidebar({
       refresh(ws.hash).catch(() => {});
       return;
     }
+    // 切换没成功(比如项目文件夹已经被删)时页面不会跳转、也没有人再刷新这一行:
+    // 自己清掉上面置的加载标记,并把这个工作区的会话列表取回来。
+    const settleFailedActivation = () => {
+      setSessionWorkspaceLoading([ws.hash], false);
+      loadWorkspaceSessions(ws.hash, { silent: sessionLoadedWorkspacesRef.current.has(ws.hash) }).catch(() => {});
+    };
     try {
       const r = parseDesktopResult(await window.aceDesktop_activateWorkspace(ws.hash));
-      if (r.error) { toast({ kind: 'err', text: '切换失败:' + r.error }); return; }
+      if (r.error) { toast({ kind: 'err', text: '切换失败:' + r.error }); settleFailedActivation(); return; }
       const currentPort = Number(location.port || (location.protocol === 'https:' ? 443 : 80));
       if (r.port && Number(r.port) !== currentPort) {
         location.href = `http://127.0.0.1:${r.port}/?token=${encodeURIComponent(r.token)}`;
@@ -3678,7 +3700,7 @@ export function Sidebar({
         onOpenHome?.({ ...ws, port: r.port || ws.port, token: r.token || ws.token });
         refresh(ws.hash).catch(() => {});
       }
-    } catch (e) { toast({ kind: 'err', text: '切换异常:' + (e.message || '') }); }
+    } catch (e) { toast({ kind: 'err', text: '切换异常:' + (e.message || '') }); settleFailedActivation(); }
   });
 
   useEffect(() => {
@@ -4236,7 +4258,7 @@ export function Sidebar({
             {sidebarSectionIsVisible(sectionCounts.tasks) && sectionExpansion.tasks && (
               <NoWorkspaceSessionGroup
                 sessions={unpinnedNoWorkspaceSessions}
-                sessionsLoading={false}
+                sessionsPlaceholder="empty"
                 sessionListVisibleLimit={expandedSessionLists.get(NO_WORKSPACE_SESSION_LIST_KEY)}
                 expandedSessionGroups={expandedSessionGroups}
                 onToggleSessionGroup={toggleSessionGroup}
@@ -4337,7 +4359,11 @@ export function Sidebar({
                       onFolderKeyDown={folderReorder.onKeyDown}
                       pendingPermissionSessionIds={pendingPermissionSessionIds}
                       pendingQuestionSessionIds={pendingQuestionSessionIds}
-                      sessionsLoading={sessionLoadingWorkspaces.has(ws.hash) || !sessionLoadedWorkspaces.has(ws.hash)}
+                      sessionsPlaceholder={workspaceSessionListPlaceholder({
+                        loading: sessionLoadingWorkspaces.has(ws.hash),
+                        loaded: sessionLoadedWorkspaces.has(ws.hash),
+                        failed: sessionFailedWorkspaces.has(ws.hash),
+                      })}
                       opencodeImportCount={opencodeImportPreviews.get(ws.hash)?.count || 0}
                       opencodeImportedHighlightKeys={opencodeImportedHighlightKeys}
                     />
