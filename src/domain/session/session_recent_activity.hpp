@@ -19,6 +19,9 @@ bool is_recent_user_message(const ChatMessage& message);
 // records successful main-session appends only, never history reads/rewrites.
 // No callbacks or borrowed session state are retained.
 std::uint64_t session_conversation_activity_revision();
+// Unix ms of the latest such message in this process (0 = none yet). Only real
+// conversation counts: titles, summaries, compaction and predictions never do.
+std::int64_t session_conversation_last_activity_ms();
 void note_session_conversation_message(const ChatMessage& message);
 SessionRecentActivity recent_activity_from_messages(const std::vector<ChatMessage>& messages);
 // Reads backwards using the existing bounded JSONL scanner. Does not rewrite

@@ -126,6 +126,43 @@ TEST_F(RecentFixture, ConversationRevisionTracksOnlyNewMainSessionMessages) {
     EXPECT_EQ(session_conversation_activity_revision(), revision + 1);
 }
 
+// 场景:首页任务建议只在「会话还在进行」(最后一条真实消息在 30 分钟内)时自动刷新,
+// 判断依据是这里记下的最后活动时刻。
+// 期望:用户消息与模型回复会把时刻推到现在;回合计时、压缩摘要、系统通知、改标题、
+// 隐藏的目标续跑提示、子代理会话里的消息都不算(用户说的「摘要之类的活动」不算会话活动)。
+// 回归:如果这些也推时刻,挂机时首页建议会被它们不停地重新生成,白白扣费。
+TEST_F(RecentFixture, LastActivityTimeMovesOnlyWithRealConversation) {
+    SessionManager manager;
+    manager.start_session(root.string(), "test", "test");
+    const auto user = input("2026-12-09T09:10:00Z");
+    const auto before_user = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    ASSERT_TRUE(manager.try_on_message(user));
+    const auto after_user = session_conversation_last_activity_ms();
+    EXPECT_GE(after_user, before_user);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    auto reply = user; reply.role = "assistant"; reply.content = "Done";
+    ASSERT_TRUE(manager.try_on_message(reply));
+    const auto after_reply = session_conversation_last_activity_ms();
+    EXPECT_GT(after_reply, after_user);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(manager.try_on_message(make_turn_timing_message({user.uuid, 1, 2, 1, "completed"}, user.timestamp)));
+    auto compact = reply; compact.is_compact_summary = true;
+    ASSERT_TRUE(manager.try_on_message(compact));
+    auto notice = reply; notice.role = "system"; notice.content = "[Interrupted]";
+    ASSERT_TRUE(manager.try_on_message(notice));
+    auto hidden = user; hidden.metadata = {{"hidden_goal_context", true}};
+    ASSERT_TRUE(manager.try_on_message(hidden));
+    manager.set_session_title("renamed");
+    SessionManager child;
+    child.start_session(root.string(), "test", "test");
+    child.set_parent_session_id(manager.current_session_id());
+    ASSERT_TRUE(child.try_on_message(user));
+    ASSERT_TRUE(child.try_on_message(reply));
+    EXPECT_EQ(session_conversation_last_activity_ms(), after_reply);
+}
+
 TEST_F(RecentFixture, GlobalFiveUseUserTimeAcrossProjectsAndExcludeChildrenAndArchive) {
     for (int i = 0; i < 8; ++i) {
         const auto directory = root / (i % 2 == 0 ? "project-a" : "project-b");

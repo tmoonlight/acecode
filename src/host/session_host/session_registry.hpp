@@ -29,6 +29,7 @@
 #include "session/permission_prompter.hpp"
 #include "session/session_client.hpp"
 #include "session/session_manager.hpp"
+#include "follow_up_prompt_service.hpp"
 #include "utils/joining_thread.hpp"
 #include "utils/lifetime_token.hpp"
 
@@ -164,6 +165,9 @@ struct SessionRegistryDeps {
     // configured model provider.
     std::function<std::optional<std::string>(const std::string&)>
                                      auto_title_generator;
+    // Optional composer-prediction generator override for tests whose fake model
+    // counts requests. Empty = the configured summary-model chain.
+    FollowUpPromptService::Generator follow_up_generator;
 };
 
 enum class ExpertSwitchStatus {
@@ -417,6 +421,8 @@ public:
     std::optional<SwarmMode> swarm_mode(const std::string& id) const;
     // 自动模式（试验）:当前配置下的裁决模型(没配置或名字已不存在时 profile 为空)。
     AutoReviewModelChoice auto_review_model_snapshot() const;
+    // 输入框预测消息:回合结束时生成并存盘,打开会话只读(session_registry_follow_up.cpp)。
+    FollowUpPromptService& follow_up_prompts() { return follow_up_prompts_; }
 
     // Request-builder view of a mode: mesh roots are /root, children keep path.
     agent::SwarmContext swarm_context_for(SwarmMode mode, const std::string& agent_path) const;
@@ -439,6 +445,7 @@ private:
     void end_creation();
     void handle_auto_title_turn_finished(const std::string& id,
                                          const std::string& status);
+    void start_follow_up_prompt(const std::string& id, const std::string& status);
 
     SessionRegistryDeps                                          deps_;
     mutable std::mutex                                            mu_;
@@ -458,6 +465,7 @@ private:
     std::unordered_set<std::string>                               resume_inflight_;
     mutable std::mutex swarm_guard_mu_;
     SwarmModeGuard swarm_guard_;
+    FollowUpPromptService follow_up_prompts_;
     ReapingThreadSet title_threads_;
     ReapingThreadSet lifecycle_threads_;
     LifetimeToken lifetime_;

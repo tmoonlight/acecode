@@ -63,6 +63,7 @@ std::optional<FollowUpContext> read_follow_up_context(const std::string& path) {
             if (visible_user(message)) {
                 latest_user = message.uuid;
                 context.completion_key.clear();
+                context.channel_input = message.metadata.is_object() && message.metadata.contains("channel");
                 text = SessionStorage::visible_user_message_text(message);
             } else if (message.role == "assistant" && !message.is_meta &&
                        !message.is_compact_summary && message.subtype.empty()) {
@@ -139,7 +140,7 @@ std::optional<std::string> generate_follow_up_prompt(
 
 std::optional<std::string> generate_session_follow_up_prompt(
     const AppConfig& config, const std::string& session_model_name,
-    const FollowUpContext& context) {
+    const FollowUpContext& context, std::shared_ptr<const std::atomic<bool>> stop) {
     std::optional<ModelProfile> contextual;
     for (const auto& profile : config.saved_models) {
         if (profile.name == session_model_name) { contextual = profile; break; }
@@ -148,8 +149,13 @@ std::optional<std::string> generate_session_follow_up_prompt(
     // Shared only by this request's deadline and owned model work. No session,
     // registry, provider binding or HTTP object survives in the worker.
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
-    JoiningThread deadline([cancelled](StopToken stop) {
-        if (!stop.wait_for(std::chrono::milliseconds(kGenerationBudgetMs))) cancelled->store(true);
+    JoiningThread deadline([cancelled, stop](StopToken token) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kGenerationBudgetMs);
+        while (std::chrono::steady_clock::now() < until) {
+            if (token.wait_for(std::chrono::milliseconds(100))) return;
+            if (stop && stop->load()) break;
+        }
+        cancelled->store(true);
     });
     std::optional<std::string> result;
     SummaryModelFallback(config, config.summary_generation.model_name, contextual).run(

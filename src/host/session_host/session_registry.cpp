@@ -669,7 +669,8 @@ SessionEntry::~SessionEntry() {
 }
 
 SessionRegistry::SessionRegistry(SessionRegistryDeps deps)
-    : deps_(std::move(deps)) {}
+    : deps_(std::move(deps)),
+      follow_up_prompts_(follow_up_prompt_store_path(), deps_.follow_up_generator) {}
 
 SessionRegistry::~SessionRegistry() { shutdown_all(); }
 
@@ -712,6 +713,7 @@ void SessionRegistry::shutdown_all() {
         if (entry && entry->loop) entry->loop->shutdown();
         if (entry && entry->sm) entry->sm->end_current_session();
     }
+    follow_up_prompts_.shutdown();
     title_threads_.shutdown();
     lifecycle_threads_.shutdown();
     lifetime_.revoke();
@@ -1009,6 +1011,7 @@ SessionRegistry::make_entry_locked(const std::string& id,
     empty_cb.on_turn_finished = [ref = lifetime_.ref(*this), id](const std::string& status) {
         ref.with([&](SessionRegistry& registry) {
             registry.handle_auto_title_turn_finished(id, status);
+            registry.start_follow_up_prompt(id, status);
         });
     };
     AgentLoop::ProviderAccessor provider_accessor = [weak = std::weak_ptr<SessionEntry>(entry)]() {

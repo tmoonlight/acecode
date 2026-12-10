@@ -3,6 +3,10 @@ import { apiConnectionScope } from './api.js';
 import { createHomeIntentController, homeIntentErrorMessage, isHomeIntentRefreshShortcut } from './homeIntentPrompts.js';
 import { toast } from '../components/Toast.jsx';
 
+const DISABLED_STATE = Object.freeze({ suggestions: [] });
+
+// `enabled` false (signed out, or Settings turned the generated cards off) stops
+// every request; the home page then falls back to the fixed cards.
 export function useHomeIntentPrompts(api, enabled) {
   const [state, setState] = useState({ suggestions: [] });
   const scope = apiConnectionScope(api);
@@ -31,5 +35,5 @@ export function useHomeIntentPrompts(api, enabled) {
       controller.dispose();
     };
   }, [enabled, scope]);
-  return state;
+  return enabled ? state : DISABLED_STATE;
 }

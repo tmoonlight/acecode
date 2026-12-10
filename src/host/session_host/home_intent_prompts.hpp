@@ -14,6 +14,9 @@
 namespace acecode {
 
 constexpr std::int64_t kHomeIntentRefreshMs = 30 * 60 * 1000;
+// Automatic refreshes only follow conversation that is still going on: once the
+// last real message is older than this, an idle app never spends model tokens.
+constexpr std::int64_t kHomeIntentActiveWindowMs = 30 * 60 * 1000;
 // A transcript's last user message is never meaningfully newer than its metadata
 // update; persisted data shows one-second rounding differences, so allow more.
 constexpr std::int64_t kHomeIntentActivitySlackMs = 10 * 60 * 1000;
@@ -81,8 +84,14 @@ class HomeIntentPromptCache {
 public:
     ~HomeIntentPromptCache() { shutdown(); }
     nlohmann::json snapshot(std::uint64_t activity_revision) const;
+    // Without a batch yet (first request in this process) it generates at once.
+    // After that an automatic request generates only when conversation changed
+    // since the last batch and the latest real message (`last_activity_ms`, Unix
+    // ms, 0 = none) is within kHomeIntentActiveWindowMs. `force` (manual refresh)
+    // skips both checks.
     std::shared_ptr<std::atomic<bool>> begin(bool force, std::int64_t now_ms,
-                                           std::uint64_t activity_revision);
+                                           std::uint64_t activity_revision,
+                                           std::int64_t last_activity_ms);
     void finish(const std::shared_ptr<std::atomic<bool>>& request,
                 const nlohmann::json& suggestions, const std::string& model,
                 const std::string& error, std::int64_t now_ms);
@@ -96,6 +105,7 @@ private:
     std::int64_t next_refresh_at_ms_ = 0;
     std::optional<std::uint64_t> generated_activity_revision_;
     std::uint64_t request_activity_revision_ = 0;
+    bool attempted_ = false;
     bool stopped_ = false;
     // Shared by the host, synchronous HTTP waiter, timeout and provider worker.
     std::shared_ptr<std::atomic<bool>> request_;

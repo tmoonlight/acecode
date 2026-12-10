@@ -7,10 +7,12 @@
 #include "turn_timing.hpp"
 #include "utils/encoding.hpp"
 #include <atomic>
+#include <chrono>
 
 namespace acecode {
 namespace {
 std::atomic<std::uint64_t> conversation_activity_revision{0};
+std::atomic<std::int64_t> conversation_last_activity_ms{0};
 
 bool consume(const ChatMessage& message, SessionRecentActivity& result) {
     if (result.last_turn_outcome.empty() && is_turn_timing_message(message)) {
@@ -33,11 +35,18 @@ std::uint64_t session_conversation_activity_revision() {
     return conversation_activity_revision.load();
 }
 
+std::int64_t session_conversation_last_activity_ms() {
+    return conversation_last_activity_ms.load();
+}
+
 void note_session_conversation_message(const ChatMessage& message) {
     if (message.is_meta || message.is_compact_summary || !message.subtype.empty()) return;
     const bool reply = message.role == "assistant" &&
         (!message.content.empty() || (message.content_parts.is_array() && !message.content_parts.empty()));
-    if (is_recent_user_message(message) || reply) ++conversation_activity_revision;
+    if (!is_recent_user_message(message) && !reply) return;
+    ++conversation_activity_revision;
+    conversation_last_activity_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
 SessionRecentActivity recent_activity_from_messages(const std::vector<ChatMessage>& messages) {

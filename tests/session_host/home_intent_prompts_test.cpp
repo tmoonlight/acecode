@@ -413,22 +413,22 @@ TEST(HomeIntentPrompts, WorkspaceComesFromSourceAndNoWorkspaceNeverLeaksCwd) {
 
 TEST(HomeIntentPrompts, CacheDeduplicatesKeepsFailureAndIgnoresShutdownResults) {
     HomeIntentPromptCache cache;
-    const auto first = cache.begin(false, 100, 0);
+    const auto first = cache.begin(false, 100, 0, 0);
     ASSERT_TRUE(first);
-    EXPECT_FALSE(cache.begin(true, 101, 0));
+    EXPECT_FALSE(cache.begin(true, 101, 0, 0));
     cache.finish(first, json::array({draft()}), "last", "", 110);
-    EXPECT_FALSE(cache.begin(false, 100 + kHomeIntentRefreshMs - 1, 0));
-    const auto retry = cache.begin(true, 111, 0);
+    EXPECT_FALSE(cache.begin(false, 100 + kHomeIntentRefreshMs - 1, 0, 0));
+    const auto retry = cache.begin(true, 111, 0, 0);
     ASSERT_TRUE(retry);
     cache.finish(retry, json::array(), "summary", "INVALID_RESPONSE", 112);
     EXPECT_EQ(cache.snapshot(0)["suggestions"].size(), 1u);
     EXPECT_EQ(cache.snapshot(0)["model"], "last");
     EXPECT_EQ(cache.snapshot(0)["generated"], true);
-    const auto running = cache.begin(true, 113, 0);
+    const auto running = cache.begin(true, 113, 0, 0);
     ASSERT_TRUE(running); cache.shutdown(); EXPECT_TRUE(running->load());
     cache.finish(running, json::array(), "summary", "", 114);
     EXPECT_EQ(cache.snapshot(0)["suggestions"].size(), 1u);
-    EXPECT_FALSE(cache.begin(true, 115, 0));
+    EXPECT_FALSE(cache.begin(true, 115, 0, 0));
 }
 
 // Empty suggestions are still a successful generation. Idle timers and other
@@ -436,49 +436,92 @@ TEST(HomeIntentPrompts, CacheDeduplicatesKeepsFailureAndIgnoresShutdownResults) 
 TEST(HomeIntentPrompts, GeneratedActivitySkipsIdleCyclesUntilNewMessage) {
     HomeIntentPromptCache cache;
     EXPECT_EQ(cache.snapshot(7)["generated"], false);
-    const auto first = cache.begin(false, 100, 7);
+    const auto first = cache.begin(false, 100, 7, 0);
     ASSERT_TRUE(first);
     cache.finish(first, json::array(), "summary", "", 110);
     for (int cycle = 1; cycle <= 5; ++cycle) {
         const auto now = 100 + cycle * kHomeIntentRefreshMs;
-        EXPECT_FALSE(cache.begin(false, now, 7));
+        EXPECT_FALSE(cache.begin(false, now, 7, now - 1000));
         EXPECT_EQ(cache.snapshot(7)["generated"], true);
         EXPECT_EQ(cache.snapshot(7)["next_refresh_at_ms"], now + kHomeIntentRefreshMs);
-        EXPECT_FALSE(cache.begin(false, now, 7)); // A second window.
+        EXPECT_FALSE(cache.begin(false, now, 7, now - 1000)); // A second window.
     }
     EXPECT_EQ(cache.snapshot(8)["generated"], false);
-    EXPECT_FALSE(cache.begin(false, 100 + 6 * kHomeIntentRefreshMs - 1, 8));
-    const auto next = cache.begin(false, 100 + 6 * kHomeIntentRefreshMs, 8);
+    const auto due = 100 + 6 * kHomeIntentRefreshMs;
+    EXPECT_FALSE(cache.begin(false, due - 1, 8, due - 1000));
+    const auto next = cache.begin(false, due, 8, due - 1000);
     ASSERT_TRUE(next);
-    cache.finish(next, json::array({draft()}), "summary", "", 111 + 6 * kHomeIntentRefreshMs);
+    cache.finish(next, json::array({draft()}), "summary", "", due + 11);
     EXPECT_EQ(cache.snapshot(8)["generated"], true);
 }
 
+// 场景:生成期间又有新消息;下一次定时检查时会话仍在进行(最后一条消息在 30 分钟内)。
+// 期望:沿用原逻辑,新消息没被上一批覆盖,所以照常重新生成;失败了下一次仍会重试。
 TEST(HomeIntentPrompts, ActivityDuringGenerationRemainsPendingAndFailureDoesNotCoverIt) {
     HomeIntentPromptCache cache;
-    const auto first = cache.begin(false, 100, 1);
+    const auto first = cache.begin(false, 100, 1, 50);
     ASSERT_TRUE(first);
-    EXPECT_FALSE(cache.begin(true, 105, 2));
+    EXPECT_FALSE(cache.begin(true, 105, 2, 105));
     cache.finish(first, json::array({draft()}), "summary", "", 110);
     EXPECT_EQ(cache.snapshot(2)["generated"], false);
-    const auto retry = cache.begin(false, 100 + kHomeIntentRefreshMs, 2);
+    const auto tick = 100 + kHomeIntentRefreshMs;
+    const auto retry = cache.begin(false, tick, 2, tick - 60'000);
     ASSERT_TRUE(retry);
-    cache.finish(retry, json::array(), "summary", "INVALID_RESPONSE", 110 + kHomeIntentRefreshMs);
+    cache.finish(retry, json::array(), "summary", "INVALID_RESPONSE", tick + 10);
     EXPECT_EQ(cache.snapshot(2)["generated"], false);
     EXPECT_EQ(cache.snapshot(2)["suggestions"].size(), 1u);
-    EXPECT_TRUE(cache.begin(false, 100 + 2 * kHomeIntentRefreshMs, 2));
+    const auto next_tick = 100 + 2 * kHomeIntentRefreshMs;
+    EXPECT_TRUE(cache.begin(false, next_tick, 3, next_tick - 60'000));
+}
+
+// 场景:首页已经有一批建议;之后用户聊过一会儿就去做别的,桌面版挂着不动。
+// 期望:会话最后一条真实消息超过 30 分钟后,定时检查一律不再调模型,哪怕还有没
+// 覆盖到的新消息;之后用户再聊起来(30 分钟内有消息)又恢复原来的刷新。
+// 回归:原来只要「上一批之后有过新消息」就生成,上一次生成失败时更是每 30 分钟重试
+// 一次,用户什么都不做也在扣费。
+TEST(HomeIntentPrompts, IdleConversationStopsAutomaticRefresh) {
+    HomeIntentPromptCache cache;
+    const auto first = cache.begin(false, 100, 1, 50);
+    ASSERT_TRUE(first);
+    cache.finish(first, json::array({draft()}), "summary", "", 110);
+    // 生成之后又聊了一句(revision 2),然后就没人再说话了。
+    const std::int64_t last_message = 200;
+    for (int cycle = 1; cycle <= 6; ++cycle) {
+        const auto now = last_message + kHomeIntentActiveWindowMs + cycle * kHomeIntentRefreshMs;
+        EXPECT_FALSE(cache.begin(false, now, 2, last_message)) << "cycle " << cycle;
+        EXPECT_EQ(cache.snapshot(2)["refreshing"], false);
+    }
+    EXPECT_EQ(cache.snapshot(2)["suggestions"].size(), 1u);
+    // 用户回来接着聊:最后一条消息就在刚才,下一次检查照常生成。
+    const auto back = last_message + kHomeIntentActiveWindowMs + 7 * kHomeIntentRefreshMs;
+    EXPECT_TRUE(cache.begin(false, back, 3, back - 5 * 60'000));
+}
+
+// 场景:daemon 启动后首页第一次请求,但第一批生成失败了(模型返回无法识别),
+// 之后没有任何会话活动。
+// 期望:首页没有建议时立刻生成一次;失败后不会因为定时检查而反复重试,手动刷新仍可用。
+TEST(HomeIntentPrompts, FirstBatchIsImmediateButAFailureIsNotRetriedWhileIdle) {
+    HomeIntentPromptCache cache;
+    const auto first = cache.begin(false, 100, 0, 0);
+    ASSERT_TRUE(first);
+    cache.finish(first, json::array(), "summary", "INVALID_RESPONSE", 110);
+    EXPECT_EQ(cache.snapshot(0)["generated"], false);
+    for (int cycle = 1; cycle <= 4; ++cycle) {
+        EXPECT_FALSE(cache.begin(false, 100 + cycle * kHomeIntentRefreshMs, 0, 0)) << "cycle " << cycle;
+    }
+    EXPECT_TRUE(cache.begin(true, 100 + 5 * kHomeIntentRefreshMs, 0, 0));
 }
 
 TEST(HomeIntentPrompts, ManualRefreshBypassesGeneratedStateAndCancelledResultDoesNotCoverActivity) {
     HomeIntentPromptCache cache;
-    const auto first = cache.begin(false, 100, 0);
+    const auto first = cache.begin(false, 100, 0, 0);
     ASSERT_TRUE(first);
     cache.finish(first, json::array({draft()}), "summary", "", 110);
-    const auto forced = cache.begin(true, 111, 0);
+    const auto forced = cache.begin(true, 111, 0, 0);
     ASSERT_TRUE(forced);
     cache.finish(forced, json::array(), "summary", "", 112);
     EXPECT_EQ(cache.snapshot(0)["generated"], true);
-    const auto cancelled = cache.begin(true, 113, 1);
+    const auto cancelled = cache.begin(true, 113, 1, 113);
     ASSERT_TRUE(cancelled);
     cancelled->store(true);
     cache.finish(cancelled, json::array({draft()}), "summary", "", 114);

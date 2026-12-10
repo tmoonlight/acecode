@@ -206,6 +206,8 @@ export function SettingsPage({
   onSubagentAvatarStyleChange = () => {},
   followUpPrompts = true,
   onFollowUpPromptsChange = () => {},
+  homeIntentPrompts = true,
+  onHomeIntentPromptsChange = () => {},
   busySendMode = 'steer',
   onBusySendModeChange = () => {},
   sideChatRetention = '30m',
@@ -515,6 +517,8 @@ export function SettingsPage({
               onReplayGuidedTour={onReplayGuidedTour}
               followUpPrompts={followUpPrompts}
               onFollowUpPromptsChange={onFollowUpPromptsChange}
+              homeIntentPrompts={homeIntentPrompts}
+              onHomeIntentPromptsChange={onHomeIntentPromptsChange}
               busySendMode={busySendMode}
               onBusySendModeChange={onBusySendModeChange}
               sideChatRetention={sideChatRetention}
@@ -591,6 +595,8 @@ function SectionGeneral({
   onReplayGuidedTour,
   followUpPrompts,
   onFollowUpPromptsChange,
+  homeIntentPrompts,
+  onHomeIntentPromptsChange,
   busySendMode,
   onBusySendModeChange,
   sideChatRetention,
@@ -1204,6 +1210,8 @@ function SectionGeneral({
       <ComposerSettings
         followUpPrompts={followUpPrompts}
         onFollowUpPromptsChange={onFollowUpPromptsChange}
+        homeIntentPrompts={homeIntentPrompts}
+        onHomeIntentPromptsChange={onHomeIntentPromptsChange}
         busySendMode={busySendMode}
         onBusySendModeChange={onBusySendModeChange}
       />

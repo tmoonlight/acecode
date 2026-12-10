@@ -238,6 +238,9 @@ struct WebUiPreferencesConfig {
     std::string subagent_avatar_style = "geometric";   // geometric | pixel
     // Composer: predicted next message after a completed turn (Tab accepts).
     bool follow_up_prompts = true;
+    // Home page task cards generated from recent sessions by the summary model.
+    // Off: never calls a model for them; the home page shows the fixed cards.
+    bool home_intent_prompts = true;
     // What Enter does while a turn is running: `steer` inserts the message into
     // the running turn, `queue` sends it after the turn. Ctrl+Enter does the other.
     std::string busy_send_mode = "steer";   // steer | queue
