@@ -2,6 +2,7 @@
 const names = {
   file_read: ['读取文件', 'Read File'], file_write: ['写入文件', 'Write File'],
   file_edit: ['编辑文件', 'Edit File'], apply_patch: ['应用补丁', 'Apply Patch'],
+  pptx_read: ['读取 PPT', 'Read Presentation'], pptx_edit: ['修改 PPT', 'Edit Presentation'],
   grep: ['搜索内容', 'Search Content'], glob: ['查找文件', 'Find Files'],
   bash: ['执行命令', 'Run Command'], askuserquestion: ['询问用户', 'Ask User'],
   todowrite: ['更新待办', 'Update Todos'], task_complete: ['完成任务', 'Complete Task'],
@@ -71,6 +72,7 @@ const fields = {
   truncated: ['输出截断', 'Output Truncated'], mode: ['模式', 'Mode'], hint: ['提示', 'Hint'],
   sandbox: ['沙箱', 'Sandbox'], timeout: ['超时', 'Timeout'], aborted: ['已中止', 'Aborted'],
   branch: ['分支', 'Branch'], quality: ['质量', 'Quality'], model: ['模型', 'Model'],
+  slides: ['页面', 'Slides'], edits: ['修改', 'Edits'],
   total: ['总数', 'Total'], done: ['完成数', 'Completed'], count: ['数量', 'Count'],
   results: ['结果数', 'Results'], sources: ['来源数', 'Sources'], images: ['图片数', 'Images'],
   width: ['宽度', 'Width'], height: ['高度', 'Height'], format: ['格式', 'Format'],

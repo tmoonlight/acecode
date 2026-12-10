@@ -69,3 +69,14 @@ TEST(SlidesXmlSpans, EscapesTextForXml) {
     EXPECT_EQ(xml_escape_text(std::string("a\x01<b>&\tc", 8)), "a&lt;b&gt;&amp;\tc");
     EXPECT_EQ(xml_unescape("&#x4E2D;&#25991;&unknown;&amp;lt;"), "中文&unknown;&lt;");
 }
+
+// 场景:元素用了没声明的前缀。期望:只在最外层补一次,里面的不重复;文档别处声明过的按那个含义补;
+// 都齐全时一个字节不动。
+TEST(SlidesXmlSpans, DeclaresMissingPrefixesOnTheOutermostElement) {
+    const std::string complete = "<p:x xmlns:p=\"P\"><p:y/></p:x>";
+    EXPECT_EQ(declare_prefixes(complete), complete);
+    const std::string broken = "<p:x xmlns:p=\"P\"><q:a xmlns:q=\"Q\"/><q:b><q:c q:d=\"1\"/></q:b></p:x>";
+    EXPECT_EQ(undeclared_prefixes(*XmlDocument::parse(broken)), std::vector<std::string>{"q"});
+    EXPECT_EQ(declare_prefixes(broken),
+              "<p:x xmlns:p=\"P\"><q:a xmlns:q=\"Q\"/><q:b xmlns:q=\"Q\"><q:c q:d=\"1\"/></q:b></p:x>");
+}

@@ -149,7 +149,7 @@ export function PermissionCard({ request, onDecision, originLabel = '' }) {
             {preview.tool.kind === 'file' ? (
               <div className="min-w-0 px-3 py-2.5">
                 <div className="break-all text-[12px] text-fg-2">{preview.tool.filePath}</div>
-                <div className="mt-0.5 text-[11px] text-fg-mute">{preview.tool.detail}</div>
+                <div className="mt-0.5 whitespace-pre-line text-[11px] text-fg-mute">{preview.tool.detail}</div>
               </div>
             ) : (
               <pre

@@ -1,0 +1,30 @@
+#pragma once
+
+// 页面级的修改:新建、复制、删除、换位置、写备注。页码都从 0 数。
+// 失败时 error 写原因(英文,给模型看);包可能已改了一半,调用方应整份丢弃。
+
+#include "pptx_package.hpp"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace acecode::slides {
+
+// 在第 after 页后面加一页(after 等于页数时不合法)。layout 为空时沿用第 after 页的版式。
+// texts 依次填进新页面的占位符。
+bool add_slide(PptxPackage& package, std::size_t after, const std::string& layout,
+               const std::vector<std::string>& texts, std::string& error);
+// 副本紧跟在原页后面,备注一起复制,批注不复制。
+bool duplicate_slide(PptxPackage& package, std::size_t index, std::string& error);
+// 一起去掉只有这一页用到的部件、别的页跳到它的链接。至少留一页。
+bool delete_slide(PptxPackage& package, std::size_t index, std::string& error);
+// 移动之后它是第 to 页。
+bool move_slide(PptxPackage& package, std::size_t from, std::size_t to, std::string& error);
+
+bool set_notes(PptxPackage& package, std::size_t index, const std::string& text, std::string& error);
+
+// 生成的 XML 用的是过渡版命名空间;严格版文件不支持加新内容。
+bool is_transitional(const PptxPackage& package);
+
+} // namespace acecode::slides

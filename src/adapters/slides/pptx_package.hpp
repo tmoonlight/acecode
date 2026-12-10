@@ -36,7 +36,7 @@ public:
     bool has(const std::string& part) const;
     std::vector<std::string> parts() const;
     std::optional<std::string> read(const std::string& part) const;
-    void write(const std::string& part, std::string content);
+    void write(const std::string& part, std::string content); // 内容与现在相同时什么都不做
     void remove(const std::string& part);
     bool changed() const { return !written_.empty() || !removed_.empty(); }
 

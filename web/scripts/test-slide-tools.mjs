@@ -1,0 +1,235 @@
+// 对话里改 PPT 的端到端核对:真实 daemon(桌面版托管、隔离的用户目录)+ 假模型服务 + 完整的 ACECode 页面。
+// 不在 pnpm test 里。先 `pnpm build`,再在 web 目录运行:
+//   ACE_DAEMON_BINARY=<acecode(.exe)> ACE_PLAYWRIGHT_MODULE=<playwright/index.mjs> [ACE_CHROMIUM_EXECUTABLE=…] \
+//     node scripts/test-slide-tools.mjs [--embedded] [--keep=<目录>]
+// ACE_WEB_DIST 指定前端构建目录(默认 web/dist);--embedded 改用程序自带的前端,连同引擎文件是否完整一起核对。
+// --keep 留下截图和改过的 pptx,拿去用真 PowerPoint 打开。
+//   1. 从文件树打开 PPT,默认面板宽度下缩略图看得见;
+//   2. 模型先读后改,默认权限弹确认框,逐条写明要改什么;拒绝后文件不变;
+//   3. 同意后文件改好,开着的编辑器自己换成新内容,工具行显示中文名和文件名;
+//   4. 编辑器里「加入对话」写出的编号,工具按它能改到同一个对象;
+//   5. 按检查点还原,文件逐字节回到改之前。
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const web = fileURLToPath(new URL('../', import.meta.url));
+const repo = path.resolve(web, '..');
+const binary = process.env.ACE_DAEMON_BINARY;
+if (!binary) throw new Error('ACE_DAEMON_BINARY is required');
+const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
+  ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
+const keep = process.argv.find((arg) => arg.startsWith('--keep='))?.slice(7) || '';
+const embedded = process.argv.includes('--embedded');
+const dist = path.resolve(process.env.ACE_WEB_DIST || path.join(web, 'dist'));
+if (keep) fs.mkdirSync(keep, { recursive: true });
+
+let failed = 0;
+const check = (name, ok, detail = '') => {
+  console.log(`[${ok ? 'pass' : 'FAIL'}] ${name}${ok ? '' : ` :: ${JSON.stringify(detail).slice(0, 700)}`}`);
+  if (!ok) failed += 1;
+};
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const freePort = () => new Promise((resolve) => {
+  const server = net.createServer();
+  server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+async function until(read, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await read();
+    if (value || Date.now() > deadline) return value;
+    await sleep(100);
+  }
+}
+
+const TOKEN = 'slide-tools-fixture';
+const root = fs.mkdtempSync(path.join(process.platform === 'win32' ? path.parse(path.resolve(binary)).root : fs.realpathSync(os.tmpdir()), 'ace-slide-tools-'));
+const workspace = path.join(root, 'workspace');
+const profile = path.join(root, 'profile');
+for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
+const deck = path.join(workspace, 'deck.pptx');
+fs.copyFileSync(path.join(repo, 'tests/fixtures/slides/features.pptx'), deck);
+const original = fs.readFileSync(deck);
+
+// 假模型:用户消息里 CALL 后面的 JSON 是要依次调用的工具;调完回一句话。
+const requests = [];
+const contentText = (content) => (typeof content === 'string' ? content
+  : Array.isArray(content) ? content.map((part) => part?.text || '').join('') : '');
+const model = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (chunk) => { raw += chunk; });
+  req.on('end', () => {
+    const body = JSON.parse(raw || '{}');
+    const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+    if (!body.stream) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'x', object: 'chat.completion', model: 'main-model', usage,
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }));
+      return;
+    }
+    requests.push(body);
+    const messages = body.messages || [];
+    let asked = -1;
+    let plan = [];
+    messages.forEach((message, index) => {
+      const at = message.role === 'user' ? contentText(message.content).indexOf('CALL ') : -1;
+      if (at < 0) return;
+      asked = index;
+      plan = JSON.parse(contentText(message.content).slice(at + 5).split('\n')[0]);
+    });
+    const answered = messages.slice(asked + 1).filter((message) => message.role === 'tool').length;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk',
+      model: 'main-model', ...(finish ? { usage } : {}), choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    const call = plan[answered];
+    if (call) {
+      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function',
+        function: { name: call[0], arguments: JSON.stringify(call[1]) } }] });
+    } else {
+      chunk({ role: 'assistant', content: `finished ${requests.length}` });
+    }
+    chunk({}, call ? 'tool_calls' : 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+});
+const modelPort = await freePort();
+await new Promise((resolve) => { model.listen(modelPort, '127.0.0.1', resolve); });
+fs.writeFileSync(path.join(profile, '.acecode/config.json'), JSON.stringify({
+  saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model' }],
+  default_model_name: 'main', network: { proxy_mode: 'off' }, web_ui: { follow_up_prompts: false, home_intent_prompts: false },
+}));
+const port = await freePort();
+const url = `http://127.0.0.1:${port}`;
+const log = fs.openSync(path.join(root, 'daemon.log'), 'w');
+const daemon = spawn(binary, ['daemon', '--foreground', `--port=${port}`, `--token=${TOKEN}`, `--cwd=${workspace}`,
+  `--run-dir=${path.join(root, 'run')}`, '--supervised', '--guid=slide-tools-fixture', '--desktop-managed', '--desktop-protocol=1',
+  `--desktop-owner-pid=${process.pid}`, '--desktop-owner-instance=slide-tools-fixture', ...(embedded ? [] : [`--static-dir=${dist}`])], {
+  cwd: workspace,
+  stdio: ['ignore', log, log],
+  env: { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
+    LOCALAPPDATA: path.join(profile, 'AppData'), NO_PROXY: '127.0.0.1', HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '',
+    ACECODE_MODELS_DEV_DIR: path.join(repo, 'assets/models_dev') },
+});
+
+let browser;
+try {
+  if (!await until(() => fetch(`${url}/api/health`).then((r) => r.ok, () => false), 40000)) throw new Error('daemon did not start');
+  const headers = { 'X-ACECode-Token': TOKEN, 'Content-Type': 'application/json' };
+  const api = async (method, route, body) => {
+    const response = await fetch(url + route, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    return [response.status, await response.json().catch(() => null)];
+  };
+  if (embedded) {
+    for (const name of fs.readdirSync(path.join(dist, 'assets')).filter((file) => file.endsWith('.wasm'))) {
+      const response = await fetch(`${url}/assets/${name}`, { headers });
+      const body = Buffer.from(await response.arrayBuffer());
+      check(`embedded ${name} is complete`, response.headers.get('content-type') === 'application/wasm'
+        && body.equals(fs.readFileSync(path.join(dist, 'assets', name))), [response.status, body.length]);
+    }
+  }
+  const [, created] = await api('POST', '/api/sessions', { permission_mode: 'default', model: 'main' });
+  const sid = created.session_id || created.id;
+  const send = (text) => api('POST', `/api/sessions/${sid}/messages`, { text });
+  const idle = () => until(async () => (await api('GET', `/api/sessions/${sid}/messages`))[1]?.busy === false, 60000);
+
+  browser = await chromium.launch({ headless: true, ...(process.env.ACE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.ACE_CHROMIUM_EXECUTABLE } : { channel: 'msedge' }) });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, locale: 'zh-CN' });
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  const outside = [];
+  page.on('pageerror', (error) => errors.push(error.stack || error.message));
+  page.on('request', (request) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(request.url())) outside.push(request.url()); });
+  await page.addInitScript(() => { window.__ACECODE_DESKTOP_SHELL__ = true; });
+  const shot = async (name) => { if (keep) await page.screenshot({ path: path.join(keep, `${name}.png`) }); };
+  await page.goto(`${url}/?token=${TOKEN}&open=${sid}`);
+  await page.locator('[data-main-composer="true"] [data-slate-editor="true"]').waitFor();
+
+  // 1
+  await page.locator('button[aria-label^="展开整个右侧面板"]').first().click();
+  await page.getByRole('button', { name: /^文件/ }).first().click();
+  await page.getByText('deck.pptx').first().click();
+  await page.locator('.ace-slide-overlay').waitFor({ timeout: 30000 });
+  await page.locator('.ace-slide-thumb').nth(1).waitFor();
+  const canvas = await page.locator('.ace-slide-page').boundingBox();
+  const thumb = await page.locator('.ace-slide-thumb').nth(0).boundingBox();
+  check('the default panel shows the slide and the thumbnails', canvas.width > 400 && thumb.y > canvas.y + canvas.height, { canvas, thumb });
+  await shot('1-open');
+
+  // 2
+  const edits = [{ action: 'set_text', slide: 1, shape: 2, text: '对话里改的标题' }, { action: 'duplicate_slide', slide: 6 }];
+  const plan = [['pptx_read', { file_path: 'deck.pptx', slides: '1' }], ['pptx_edit', { file_path: 'deck.pptx', edits }]];
+  await send(`请改标题 CALL ${JSON.stringify(plan)}`);
+  await page.getByText('第 1 页 改文字').first().waitFor();
+  check('the confirmation says what will change', await page.getByText('对话里改的标题').count() > 0 && await page.getByText('第 6 页 复制页面').count() > 0);
+  const toolNames = (requests.at(-1).tools || []).map((tool) => tool.function?.name);
+  check('the model is offered both tools', toolNames.includes('pptx_read') && toolNames.includes('pptx_edit'), toolNames);
+  const reading = requests.at(-1).messages.filter((message) => message.role === 'tool').map((message) => contentText(message.content)).join('\n');
+  check('reading returns ids and text', reading.includes('- shape 2 "标题 1"') && reading.includes('2026 年第四季度经营回顾'), reading);
+  await shot('2-confirm');
+  await page.getByRole('button', { name: /^(拒绝|不允许)/ }).first().click();
+  await idle();
+  check('a refused change leaves the file alone', fs.readFileSync(deck).equals(original));
+
+  // 3
+  await send(`再来一次 CALL ${JSON.stringify(plan)}`);
+  await page.getByText('第 1 页 改文字').first().waitFor();
+  await page.getByRole('button', { name: /^(允许一次|允许|仅此一次)/ }).first().click();
+  await idle();
+  check('an approved change is on disk', !fs.readFileSync(deck).equals(original));
+  if (keep) fs.copyFileSync(deck, path.join(keep, 'tool-edit.pptx'));
+  check('the open editor picks up the change', await until(async () => await page.locator('.ace-slide-thumb').count() === 7, 10000),
+    await page.locator('.ace-slide-thumb').count());
+  check('there is no conflict question', await page.getByText('这个文件刚在别处被改过').count() === 0);
+  await page.waitForTimeout(800);
+  await shot('3-edited');
+  await page.getByText(/^已处理/).last().click();
+  await page.waitForTimeout(500);
+  const transcript = await page.evaluate(() => document.body.innerText);
+  check('the folded work is named in plain words', transcript.includes('修改 PPT') || transcript.includes('已编辑 1 个文件'), transcript.slice(0, 900));
+  await shot('3-expanded');
+
+  // 4
+  const [, history] = await api('GET', `/api/sessions/${sid}/messages`);
+  const user = history.messages.filter((message) => message.role === 'user').at(-1);
+  await page.mouse.click(canvas.x + canvas.width / 2, (await page.locator('.ace-slide-page').boundingBox()).y + canvas.height * 0.46);
+  await page.locator('.ace-slide-overlay').click({ button: 'right', position: { x: canvas.width / 2, y: canvas.height * 0.46 } });
+  await page.getByRole('menuitem', { name: /加入对话/ }).click();
+  await page.locator('[data-main-composer="true"] [data-slate-editor="true"]').click();
+  const second = [['pptx_edit', { file_path: 'deck.pptx', edits: [{ action: 'format', slide: 1, shape: 2, bold: true }] }]];
+  await page.keyboard.insertText(`把这个加粗 CALL ${JSON.stringify(second)}`);
+  await page.keyboard.press('Enter');
+  await page.getByText('第 1 页 改样式').first().waitFor();
+  const pinned = contentText(requests.at(-1).messages.filter((message) => message.role === 'user').at(-1).content);
+  check('"add to chat" gives the model the same slide and shape numbers', pinned.includes('Slide 1') && pinned.includes('shape id 2 "标题 1"'), pinned);
+  await page.getByRole('button', { name: /^(允许一次|允许|仅此一次)/ }).first().click();
+  await idle();
+  await shot('4-second');
+
+  // 5
+  const target = user.id || user.uuid || user.message_id;
+  const [status, restored] = await api('POST', `/api/sessions/${sid}/file-checkpoints/${encodeURIComponent(target)}/restore`, {});
+  check('restoring the checkpoint brings back the exact file', status === 200 && fs.readFileSync(deck).equals(original), [status, restored]);
+  check('the editor follows the restored file', await until(async () => await page.locator('.ace-slide-thumb').count() === 6, 10000));
+  check('no page errors', errors.length === 0, errors);
+  check('no requests leave this machine', outside.length === 0, outside);
+} catch (error) {
+  failed += 1;
+  console.error(error);
+  const page = browser?.contexts()[0]?.pages()[0];
+  if (keep) await page?.screenshot({ path: path.join(keep, 'failure.png') }).catch(() => {});
+} finally {
+  await browser?.close();
+  daemon.kill();
+  model.close();
+  model.closeAllConnections?.();
+  await sleep(800);
+  fs.closeSync(log);
+  if (failed && keep) fs.copyFileSync(path.join(root, 'daemon.log'), path.join(keep, 'daemon.log'));
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+}
+process.exitCode = failed ? 1 : 0;

@@ -570,7 +570,8 @@ std::string ToolExecutor::build_tool_call_preview(const std::string& tool_name,
                 return tool_name + "  " + cmd;
             }
         } else if (tool_name == "file_read" || tool_name == "file_write" ||
-                   tool_name == "file_edit") {
+                   tool_name == "file_edit" || tool_name == "pptx_read" ||
+                   tool_name == "pptx_edit") {
             if (j.contains("file_path") && j["file_path"].is_string()) {
                 std::string p = j["file_path"].get<std::string>();
                 // Tail-truncate long paths so the filename stays visible.

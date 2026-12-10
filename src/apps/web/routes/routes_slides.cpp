@@ -2,14 +2,11 @@
 
 #include "session_host/slide_edit_suggestion.hpp"
 #include "slides/pptx_check.hpp"
-#include "slides/slides_file.hpp"
 #include "slides/system_fonts.hpp"
-#include "tool/mtime_tracker.hpp"
+#include "tool/slides_document.hpp"
 #include "utils/base64.hpp"
 #include "utils/sha256.hpp"
 
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <system_error>
@@ -22,23 +19,8 @@ using nlohmann::json;
 
 namespace {
 
-constexpr std::uint64_t kMaxSlidesBytes = 200ull * 1024 * 1024;
 constexpr std::size_t kMaxFontFaces = 64;
 constexpr std::size_t kMaxEditRequestBytes = 2 * 1024 * 1024;
-
-std::optional<std::string> read_whole_file(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) return std::nullopt;
-    return bytes;
-}
-
-bool is_pptx(const std::filesystem::path& path) {
-    auto extension = path_to_utf8(path.extension());
-    for (auto& c : extension) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return extension == ".pptx";
-}
 
 // 页面每两秒问一次「文件变没变」。大小和修改时间没变就不重算内容哈希。
 std::optional<std::string> file_revision(const std::filesystem::path& path) {
@@ -109,7 +91,7 @@ void WebServer::Impl::register_slides() {
         target.path = std::get<std::filesystem::path>(resolved);
         std::error_code ec;
         if (!std::filesystem::is_regular_file(target.path, ec) || ec) return Target{{}, 404, "not found"};
-        if (!is_pptx(target.path)) return Target{{}, 415, "unsupported file type"};
+        if (!is_slides_path(path_to_utf8(target.path))) return Target{{}, 415, "unsupported file type"};
         const auto size = std::filesystem::file_size(target.path, ec);
         if (ec) return Target{{}, 500, "io error"};
         if (size > kMaxSlidesBytes) return Target{{}, 415, "file too large"};
@@ -127,8 +109,7 @@ void WebServer::Impl::register_slides() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
-        auto guard = MtimeTracker::instance().acquire_write_guard(path_to_utf8(target.path));
-        auto bytes = read_whole_file(target.path);
+        auto bytes = read_slides_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         std::string problem;
         std::string font;
@@ -172,24 +153,25 @@ void WebServer::Impl::register_slides() {
         if (!expected || !*expected) return respond(req, 400, {{"error", "revision parameter required"}});
         if (req.body.size() > kMaxSlidesBytes) return respond(req, 413, {{"error", "file too large"}});
 
-        const std::string path = path_to_utf8(target.path);
-        auto guard = MtimeTracker::instance().acquire_write_guard(path);
-        const auto current = read_whole_file(target.path);
-        if (!current) return respond(req, 500, {{"error", "io error"}});
-        const auto current_revision = sha256_hex(*current);
-        if (current_revision != expected) {
-            return respond(req, 409, {{"error", "file changed"}, {"revision", current_revision}});
+        SlidesUpdateRequest update;
+        update.path = path_to_utf8(target.path);
+        update.expected_revision = expected;
+        update.change = [&req](const std::string&, std::string&) { return std::optional<std::string>(req.body); };
+        const auto result = update_slides_file(update);
+        switch (result.status) {
+            case SlidesUpdate::Status::Saved:
+                return respond(req, 200, {{"revision", result.revision}});
+            case SlidesUpdate::Status::Conflict:
+                return respond(req, 409, {{"error", "file changed"}, {"revision", result.revision}});
+            case SlidesUpdate::Status::Declined:
+            case SlidesUpdate::Status::Rejected:
+                return respond(req, 422, {{"error", "PowerPoint could not open the result"}, {"detail", result.detail}});
+            case SlidesUpdate::Status::Busy:
+                return respond(req, 423, {{"error", "file is in use"}});
+            case SlidesUpdate::Status::IoError:
+                break;
         }
-        auto prepared = slides::prepare_for_save(req.body, *current);
-        if (!prepared.problems.empty() || prepared.bytes.empty()) {
-            const auto detail = prepared.problems.empty() ? prepared.error : prepared.problems.front();
-            LOG_WARN("[slides] refused to save " + path + ": " + detail);
-            return respond(req, 422, {{"error", "PowerPoint could not open the result"}, {"detail", detail}});
-        }
-        if (prepared.bytes != *current && !slides::replace_slides_file(path, prepared.bytes)) {
-            return respond(req, 423, {{"error", "file is in use"}});
-        }
-        return respond(req, 200, {{"revision", sha256_hex(prepared.bytes)}});
+        return respond(req, 500, {{"error", "io error"}});
     });
 
     // 一次要齐一份文件用到的全部字体。找不到的那几个 found 为 false,由页面换别的字体再要。

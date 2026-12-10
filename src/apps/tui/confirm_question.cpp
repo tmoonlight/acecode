@@ -219,6 +219,26 @@ std::string build_confirm_question(const std::string& tool_name,
             }
         }
 
+        if (tool_name == "pptx_edit" && j.contains("file_path") && j["file_path"].is_string()) {
+            std::string out = "Do you want to edit " + truncate_path(j["file_path"].get<std::string>()) + "?";
+            const auto edits = j.contains("edits") && j["edits"].is_array() ? j["edits"] : nlohmann::json::array();
+            constexpr size_t kMaxLines = 6;
+            for (size_t i = 0; i < edits.size() && i < kMaxLines; ++i) {
+                const auto& edit = edits[i];
+                if (!edit.is_object()) continue;
+                out += "\n  ";
+                if (edit.contains("slide") && edit["slide"].is_number_integer()) {
+                    out += "slide " + std::to_string(edit["slide"].get<int>()) + " ";
+                }
+                for (const char* key : {"action", "find", "text", "replace", "image"}) {
+                    if (!edit.contains(key) || !edit[key].is_string()) continue;
+                    out += (std::string(key) == "action" ? "" : ": ") + truncate_first_line(edit[key].get<std::string>());
+                }
+            }
+            if (edits.size() > kMaxLines) out += "\n  ... " + std::to_string(edits.size() - kMaxLines) + " more";
+            return out;
+        }
+
         if (tool_name == "apply_patch") {
             // 一份补丁可能改多个文件:列出每个文件与操作(A 新建 / M 修改 /
             // D 删除,Move 单独标出),最多 6 行,其余折叠成计数。

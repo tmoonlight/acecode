@@ -1,4 +1,6 @@
-# 幻灯片编辑器
+# 幻灯片
+
+两个入口:文件详情里的编辑器,和对话里模型用的 `pptx_read` / `pptx_edit`。两边改的是同一个文件,存盘走同一段代码。
 
 文件详情打开 `.pptx` 时是一个可以直接改的编辑器。只有桌面版、且文件在已登记的工作区里才能改,其它情况只读显示(与文本文件编辑同一条规矩)。
 
@@ -11,7 +13,9 @@
 | 引擎 | npm 包 `@betteroffice/pptx`(Apache-2.0,WebAssembly) | 解析、排版、画到画布、修改、撤销 |
 | 逻辑 | [web/src/lib/slides/](../web/src/lib/slides) | 状态、自动保存、吸附、改字、AI 指令;纯函数加真引擎的单测 |
 | 界面 | [web/src/components/slides/](../web/src/components/slides) | 画布、缩略图、浮动工具栏、属性栏 |
-| 后台 | [src/adapters/slides/](../src/adapters/slides)、[routes_slides.cpp](../src/apps/web/routes/routes_slides.cpp) | 读写文件、存盘前修补和检查、本机字体、把「让 AI 改」转给模型 |
+| 后台 | [src/adapters/slides/](../src/adapters/slides)、[routes_slides.cpp](../src/apps/web/routes/routes_slides.cpp) | 包读写、存盘前修补和检查、本机字体、把「让 AI 改」转给模型 |
+| 存盘 | [slides_document.cpp](../src/adapters/tool/slides_document.cpp) | 文件锁、版本比对、修补检查、整份替换;编辑器和工具共用 |
+| 对话工具 | [slides_tool.cpp](../src/adapters/tool/slides_tool.cpp)、`src/adapters/slides/deck_*.cpp` | 读 PPT、按指令改 PPT |
 
 引擎只在打开 PPT 时加载(约 7 MB,压缩后 2.8 MB)。打包由 [slides-engine-vite.mjs](../web/scripts/slides-engine-vite.mjs) 处理:包里默认带的 CDN 字体、精简版引擎和后台 Worker 都挡掉,升级后代码形状变了构建直接失败。
 
@@ -29,7 +33,7 @@
 - 复制带图表的页、复制带 SmartArt 的页:两页指向同一份数据。后一页复制一份自己的,连同样式、配色和内嵌 Excel。
 - 删掉带动画的形状:动画还指着它。只删那几步动画,整段都空了才去掉整段。
 
-修补在 [pptx_check.cpp](../src/adapters/slides/pptx_check.cpp),后台统一做,页面不重复实现。之后再核对部件、关系、内容类型、动画目标,**比原文件多出新问题就拒绝保存**;原文件本来就有的毛病不拦。
+修补在 [pptx_check.cpp](../src/adapters/slides/pptx_check.cpp),后台统一做,页面和工具都不重复实现。之后再核对部件、关系、内容类型、动画目标,**比原文件多出新问题就拒绝保存**;原文件本来就有的毛病不拦。
 
 改这一块必须用真 PowerPoint 打开存出的文件,自己渲染看不出损坏。
 
@@ -56,6 +60,20 @@
 
 右键「加入对话」把选中的对象(页码、文件里的形状编号、位置、文字)放进对话输入框。
 
+## 对话里改 PPT
+
+`pptx_read` 列出每页的对象:编号、种类、位置、文字,加上表格、图表数据、SmartArt 文字和备注。`pptx_edit` 执行一串指令,有一条不行就整批不存。两个工具三个入口都有(`register_session_builtin_tools`),不用先加载技能。
+
+- **后台没有引擎,用 C++ 直接改 XML**。把引擎的 Rust 源码裁剪后编进来,压缩后也要 1.2 MB 左右,而且各平台的构建和离线依赖包都要多一套 Rust 工具链;C++ 版只用现有的包读写和检查。代价是没有排版:模型看到的是结构,不是画面,文字溢出、互相遮挡它发现不了。
+- **对象用「页码 + `p:cNvPr` 的 id」指定**,与编辑器「加入对话」写出来的相同(`selectionContext.js`),「把这个改一下」才对得上。改其中一边要同时改另一边。
+- **改字按段落对齐**(`deck_text.cpp`):没变的段落逐字节不动,改过的段落只换不同的那几个字,粗体、颜色、超链接留在原处;新加的段落沿用前一段的格式。行首的制表符个数是大纲级别。
+- **做不稳的不做**:图表和 SmartArt 的内容、组合里单个对象的位置、表格的行列和尺寸,都报清楚原因。兼容写法(AlternateContent)里的对象有两份内容,只许删除。
+- **命名空间前缀要在用到的地方有声明**:Open XML SDK 生成的文件把声明写在每个小元素上,往旁边加一个元素就缺,PowerPoint 整份打不开。写回时统一补(`declare_prefixes`),存盘检查也拦。改这一块后拿别的软件生成的 PPT 批量试(单测 `SlidesDeckSamples`,`ACE_SLIDES_DECKS=<目录>`),只用一份 PowerPoint 样例测不出来。
+- 删页面、删对象时一起去掉只有它用到的部件,以及别的页跳到它的链接;复制页面时图表、SmartArt、备注各复制一份,批注不复制。
+- 没有备注母版的文件(很多不是 PowerPoint 生成的)第一次写备注时补一个最简单的母版。
+- 权限与 `file_write` 同一张表:默认要确认,自动放行,计划模式要确认,写边界照样管。确认框逐条写明第几页、做什么。写盘前存检查点,回退能逐字节还原。
+- 不能从零新建 PPT,只改已有的文件;新建仍由模型写脚本生成,生成后可以接着用这两个工具改。
+
 ## 现在做不到的
 
 - 显示:图表纵轴的自动起点恒为 0;文字透明度、立体效果、艺术字变形不画;SmartArt 的换行可能不同。文件里的这些内容都还在。
@@ -65,6 +83,7 @@
 ## 测试
 
 - `pnpm test`:`slides/slideEditor.test.js` 在 Node 里跑真引擎。
-- 单测 `Slides*`:包读写、修补、检查、字体。
+- 单测 `Slides*`:包读写、修补、检查、字体、对话指令、工具。设 `ACE_SLIDES_OUT=<目录>` 时对话指令的用例把存出的文件留在那里。
 - [web/scripts/test-slide-editor.mjs](../web/scripts/test-slide-editor.mjs):真浏览器加真 daemon,不在 pnpm test 里;加 `--keep=<目录>` 留下每一步存出的文件,拿去用 PowerPoint 打开。
+- [web/scripts/test-slide-tools.mjs](../web/scripts/test-slide-tools.mjs):完整的 ACECode 页面里,假模型调工具改 PPT、编辑器跟着换、按检查点还原;`--embedded` 另外核对程序自带的引擎文件。
 - 样例 `tests/fixtures/slides/features.pptx` 由 PowerPoint 生成,带动画、切换、SmartArt、组合、表格、图表和分节。

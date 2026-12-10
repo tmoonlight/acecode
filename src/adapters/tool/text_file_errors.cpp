@@ -1,6 +1,7 @@
 #include "text_file_errors.hpp"
 
 #include "llm/tool_protocol_names.hpp"
+#include "slides_document.hpp"
 
 namespace acecode {
 namespace {
@@ -42,6 +43,11 @@ TextEncodeResult with_text_file_tool_errors(TextEncodeResult result) {
         result.error = format_text_file_error(result.error_kind, result.error);
     }
     return result;
+}
+
+std::string with_reader_hint(const std::string& error, const std::string& path) {
+    if (!is_slides_path(path)) return error;
+    return error + " Read this presentation with " + model_tool_name_for_native("pptx_read") + ".";
 }
 
 } // namespace acecode

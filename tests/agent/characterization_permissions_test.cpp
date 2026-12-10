@@ -100,6 +100,12 @@ std::vector<PermissionCase> permission_cases() {
         {"HookAllowBeforeHeadless", M::Default, "file_write", "none", false, true, "allow", A::Deny, "hook_allow"},
         {"HookDenyBeforeUserAllow", M::Default, "file_write", "none", false, false, "deny", A::Allow, "hook_deny"},
         {"HeadlessBeforeInteractive", M::Default, "file_write", "none", false, true, "none", A::Allow, "headless"},
+        // pptx_edit 与 file_write 同一张表:默认要确认,自动放行,计划模式仍要确认,无人应答时拒绝,受保护目录一律不许。
+        {"DefaultSlidesEditAsks", M::Default, "pptx_edit", "none", false, false, "none", A::Deny, "interactive_deny"},
+        {"AutoSlidesEditIsAllowed", M::Auto, "pptx_edit", "none", false, true, "deny", A::Deny, "auto_file"},
+        {"PlanSlidesEditStillConfirms", M::Plan, "pptx_edit", "none", false, false, "none", A::Deny, "interactive_deny"},
+        {"HeadlessSlidesEditIsDenied", M::Default, "pptx_edit", "none", false, true, "none", A::Allow, "headless"},
+        {"ProtectedSlidesEdit", M::Yolo, "pptx_edit", "protected", true, true, "allow", A::Allow, "protected"},
         {"NonExecImplicitEmbedding", M::Default, "write_probe", "none", false, false, "none", std::nullopt, "implicit"},
         {"ExecKnownSafeBeforeHook", M::Auto, "bash", "none", false, true, "deny", A::Deny, "exec_safe", "git status"},
         {"ExecDangerousInteractiveDeny", M::Auto, "bash", "none", false, false, "none", A::Deny, "exec_danger_deny", "rm -rf output"},
@@ -199,7 +205,7 @@ TEST_P(AgentLoopPermissionGolden, PreservesDecisionAuditHookAndGrantSequence) {
         EXPECT_EQ(audit.source, expected.source);
         EXPECT_EQ(audit.reason, expected.reason);
         EXPECT_EQ(audit.tool, test.tool);
-        EXPECT_EQ(audit.category, shell ? "command" : std::string(test.tool) == "file_write" ? "file" : "tool");
+        EXPECT_EQ(audit.category, shell ? "command" : std::string(test.tool) == "write_probe" ? "tool" : "file");
         EXPECT_EQ(audit.target, shell ? std::string(test.command) : path);
         EXPECT_EQ(audit.cwd, acecode::path_to_utf8(h.cwd));
         EXPECT_EQ(audit.session_id, h.session->current_session_id());

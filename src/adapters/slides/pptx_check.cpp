@@ -1,7 +1,8 @@
 #include "pptx_check.hpp"
 
+#include "package_parts.hpp"
+
 #include <algorithm>
-#include <cctype>
 #include <map>
 #include <set>
 
@@ -123,54 +124,6 @@ bool drop_dead_animations(PptxPackage& package, const std::string& part) {
 
 // ---- 共用的图表 / SmartArt ----
 
-std::string next_part_name(const PptxPackage& package, const std::string& part) {
-    const auto dot = part.rfind('.');
-    const std::string extension = dot == std::string::npos ? "" : part.substr(dot);
-    std::string stem = dot == std::string::npos ? part : part.substr(0, dot);
-    while (!stem.empty() && std::isdigit(static_cast<unsigned char>(stem.back()))) stem.pop_back();
-    for (int n = 1;; ++n) {
-        auto name = stem + std::to_string(n) + extension;
-        if (!package.has(name)) return name;
-    }
-}
-
-void register_content_type(PptxPackage& package, const std::string& from, const std::string& to) {
-    const auto raw = package.read("[Content_Types].xml");
-    const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
-    if (!doc) return;
-    for (const int index : doc->children(doc->root(), "Override")) {
-        const auto& node = doc->node(index);
-        if (node.value("PartName") != "/" + from) continue;
-        // 照抄原来那条登记,只换部件名。
-        auto copy = raw->substr(node.begin, node.end - node.begin);
-        const auto* name = node.attribute("PartName");
-        copy.replace(name->begin - node.begin, name->end - name->begin,
-                     "PartName=\"/" + xml_escape_attribute(to) + "\"");
-        if (auto next = apply_xml_edits(*raw, {{node.end, node.end, std::move(copy)}})) {
-            package.write("[Content_Types].xml", std::move(*next));
-        }
-        return;
-    }
-    // 没有单独登记的靠扩展名默认类型(如内嵌的 xlsx),同扩展名不用再登记。
-}
-
-// 把 part 的关系表里某条指向改掉。
-void retarget(PptxPackage& package, const std::string& part, const std::map<std::string, std::string>& targets) {
-    const auto name = relationships_part(part);
-    const auto raw = package.read(name);
-    const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
-    if (!doc) return;
-    std::vector<XmlEdit> edits;
-    for (const int index : doc->children(doc->root(), "Relationship")) {
-        const auto& node = doc->node(index);
-        const auto found = targets.find(node.value("Id"));
-        if (found != targets.end()) {
-            edits.push_back(set_attribute_edit(node, "Target", relative_target(part, found->second)));
-        }
-    }
-    if (auto next = apply_xml_edits(*raw, std::move(edits))) package.write(name, std::move(*next));
-}
-
 bool give_each_slide_its_own_parts(PptxPackage& package) {
     std::map<std::string, std::string> owner;
     bool changed = false;
@@ -189,7 +142,7 @@ bool give_each_slide_its_own_parts(PptxPackage& package) {
             targets[link.id] = copy->second;
         }
         if (targets.empty()) continue;
-        retarget(package, slide, targets);
+        retarget_relationships(package, slide, targets);
         changed = true;
     }
     return changed;
@@ -204,6 +157,7 @@ void check_part(const PptxPackage& package, const std::string& part, std::vector
         problems.push_back("unreadable XML: " + part);
         return;
     }
+    for (const auto& prefix : undeclared_prefixes(*doc)) problems.push_back("undeclared prefix: " + part + " " + prefix);
     const auto links = package.relationships(part);
     std::set<std::string> ids;
     for (const auto& link : links) {
@@ -242,24 +196,6 @@ void check_animations(const PptxPackage& package, const std::string& part, std::
 
 } // namespace
 
-std::string clone_part(PptxPackage& package, const std::string& part) {
-    const auto content = package.read(part);
-    if (!content) return part;
-    const auto to = next_part_name(package, part);
-    package.write(to, *content);
-    register_content_type(package, part, to);
-    if (const auto links = package.read(relationships_part(part))) {
-        const auto original = package.relationships(part);
-        package.write(relationships_part(to), *links);
-        std::map<std::string, std::string> targets;
-        for (const auto& link : original) {
-            if (!link.external && package.has(link.target)) targets[link.id] = clone_part(package, link.target);
-        }
-        retarget(package, to, targets);
-    }
-    return to;
-}
-
 bool repair_for_powerpoint(PptxPackage& package) {
     bool changed = give_each_slide_its_own_parts(package);
     for (const auto& slide : slide_parts(package)) changed = drop_dead_animations(package, slide) || changed;
@@ -296,6 +232,9 @@ std::vector<std::string> package_problems(const PptxPackage& package) {
         check_part(package, slide, problems);
         check_animations(package, slide, problems);
         for (const auto& link : package.relationships(slide)) {
+            if (!link.external && ends_with(link.type, "/notesSlide") && package.has(link.target)) {
+                check_part(package, link.target, problems);
+            }
             if (link.external || !is_owned_by_one_slide(link.type)) continue;
             const auto [it, first] = owner.emplace(link.target, slide);
             if (!first && it->second != slide) problems.push_back("part shared by two slides: " + link.target);

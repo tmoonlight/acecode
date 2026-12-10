@@ -131,6 +131,25 @@ run('apply_patch 列出补丁涉及的文件与操作', () => {
   assert.equal(buildPermissionToolPreview('apply_patch', { input: 'garbage' }).kind, 'json');
 });
 
+// 场景:pptx_edit 请求确认,参数是一串修改指令。
+// 期望:一条一行说清第几页、做什么、新的文字;太长的折成「另外 N 处」;不把整段 JSON 丢给用户看。
+run('pptx_edit 逐条说明要改什么', () => {
+  const view = buildPermissionToolPreview('pptx_edit', {
+    file_path: 'C:/work/deck.pptx',
+    edits: [
+      { action: 'set_text', slide: 2, shape: 3, text: '第一行\n第二行' },
+      { action: 'replace_text', find: '2026', replace: '2027' },
+      { action: 'delete_slide', slide: 4 },
+    ],
+  });
+  assert.equal(view.kind, 'file');
+  assert.equal(view.filePath, 'C:/work/deck.pptx');
+  assert.equal(view.detail, '第 2 页 改文字：第一行 第二行\n全部页面 替换文字：2026 → 2027\n第 4 页 删除页面');
+  const many = buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx', edits: Array(10).fill({ action: 'delete_slide', slide: 1 }) });
+  assert.equal(many.detail.split('\n').at(-1), '另外 2 处');
+  assert.equal(buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx' }).kind, 'json');
+});
+
 // 场景:bash 请求确认 —— 命令本身就是用户要审的内容。
 // 期望:kind='command',原样透出 command(截断由渲染层负责)。
 run('bash 透出命令本体', () => {

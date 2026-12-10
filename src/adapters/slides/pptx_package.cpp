@@ -207,6 +207,7 @@ std::optional<std::string> PptxPackage::read(const std::string& part) const {
 }
 
 void PptxPackage::write(const std::string& part, std::string content) {
+    if (const auto current = read(part); current && *current == content) return;
     removed_.erase(part);
     cache_.erase(part);
     written_[part] = std::move(content);

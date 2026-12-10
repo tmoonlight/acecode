@@ -16,6 +16,7 @@
 #include "lsp_tool.hpp"
 #include "plan_mode_tool.hpp"
 #include "show_image_tool.hpp"
+#include "slides_tool.hpp"
 #include "stop_background_task_tool.hpp"
 #include "task_complete_tool.hpp"
 #include "theme_create_tool.hpp"
@@ -38,6 +39,8 @@ inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig&
     // 只把其中一套放进模型侧工具表(model_family::filter_tool_definitions_for_model)。
     tools.register_tool(create_apply_patch_tool());
     tools.register_tool(create_show_image_tool());
+    tools.register_tool(create_pptx_read_tool());
+    tools.register_tool(create_pptx_edit_tool());
     tools.register_tool(create_grep_tool());
     tools.register_tool(create_glob_tool());
     tools.register_tool(create_task_complete_tool());

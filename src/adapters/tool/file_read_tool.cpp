@@ -763,7 +763,7 @@ ToolResult execute_file_read(
         ? with_text_file_tool_errors(read_text_file_buffer(request.file_path, true))
         : read_file_probe(request.file_path, file_size);
     if (!probe_result.success) {
-        return ToolResult{probe_result.error, false};
+        return ToolResult{with_reader_hint(probe_result.error, request.file_path), false};
     }
 
     FileReadEditMetadata metadata;

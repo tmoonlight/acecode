@@ -1,0 +1,514 @@
+#include "deck_text.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace acecode::slides {
+namespace {
+
+constexpr char kLineBreak = '\v';
+constexpr std::size_t kMaxAlignedParagraphs = 2000;
+constexpr int kMaxLevel = 8;
+
+const std::vector<std::string_view> kRunOrder{
+    "ln", "noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill", "effectLst", "effectDag", "highlight",
+    "uLnTx", "uLn", "uFillTx", "uFill", "latin", "ea", "cs", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"};
+
+struct Piece {
+    enum class Kind { Run, Break, Field, Other };
+    Kind kind = Kind::Run;
+    std::string properties; // 完整的 rPr 元素,没有就是空串
+    std::string text;       // Break 是一个 U+000B;Other 没有文字
+    std::string raw;        // 没动过时原样写回;空串表示要重新生成
+};
+
+struct Paragraph {
+    std::string prefix;
+    std::string open;        // 开始标签
+    std::string properties;  // 完整的 pPr 元素
+    std::string end_properties;
+    std::vector<Piece> pieces;
+    std::string raw;
+    bool changed = false;
+
+    int level() const;
+    std::string text() const {
+        std::string out;
+        for (const auto& piece : pieces) out += piece.text;
+        return out;
+    }
+    std::string line() const { return std::string(static_cast<std::size_t>(level()), '\t') + text(); }
+};
+
+int Paragraph::level() const {
+    const auto doc = properties.empty() ? std::nullopt : XmlDocument::parse(properties);
+    if (!doc) return 0;
+    const auto value = doc->node(0).value("lvl");
+    return value.size() == 1 && value[0] >= '0' && value[0] <= '8' ? value[0] - '0' : 0;
+}
+
+Paragraph read_paragraph(const XmlDocument& doc, int index) {
+    const auto& node = doc.node(index);
+    Paragraph out;
+    out.prefix = name_prefix(node);
+    out.raw = node_xml(doc, index);
+    out.open = doc.text().substr(node.begin, node.open_end - node.begin);
+    if (node.self_closing) out.open = out.open.substr(0, out.open.rfind('/')) + ">"; // 属性(可能有命名空间声明)要留着
+    for (const int child : node.children) {
+        const auto& item = doc.node(child);
+        if (item.local == "pPr") {
+            out.properties = node_xml(doc, child);
+            continue;
+        }
+        if (item.local == "endParaRPr") {
+            out.end_properties = node_xml(doc, child);
+            continue;
+        }
+        Piece piece;
+        piece.raw = node_xml(doc, child);
+        piece.kind = item.local == "r" ? Piece::Kind::Run : item.local == "br" ? Piece::Kind::Break
+            : item.local == "fld" ? Piece::Kind::Field : Piece::Kind::Other;
+        if (const int properties = doc.child(child, "rPr"); properties >= 0) piece.properties = node_xml(doc, properties);
+        if (piece.kind == Piece::Kind::Break) {
+            piece.text = kLineBreak;
+        } else if (piece.kind != Piece::Kind::Other) {
+            if (const int text = doc.child(child, "t"); text >= 0) piece.text = doc.text_of(text);
+        }
+        out.pieces.push_back(std::move(piece));
+    }
+    return out;
+}
+
+std::string piece_xml(const Piece& piece, const std::string& prefix) {
+    if (!piece.raw.empty()) return piece.raw;
+    if (piece.kind == Piece::Kind::Break) return "<" + prefix + "br>" + piece.properties + "</" + prefix + "br>";
+    return "<" + prefix + "r>" + piece.properties + "<" + prefix + "t>" + xml_escape_text(piece.text) +
+           "</" + prefix + "t></" + prefix + "r>";
+}
+
+std::string paragraph_xml(const Paragraph& paragraph) {
+    if (!paragraph.changed) return paragraph.raw;
+    std::string out = paragraph.open + paragraph.properties;
+    for (const auto& piece : paragraph.pieces) {
+        if (piece.kind == Piece::Kind::Run && piece.text.empty() && piece.raw.empty()) continue;
+        out += piece_xml(piece, paragraph.prefix);
+    }
+    return out + paragraph.end_properties + "</" + paragraph.prefix + "p>";
+}
+
+std::vector<int> paragraph_nodes(const XmlDocument& doc, int body) { return doc.children(body, "p"); }
+
+// endParaRPr 与 rPr 的内容模型相同,空段落里打第一个字就用它的格式。
+std::string run_properties_from_end(const std::string& end, const std::string& prefix) {
+    if (end.empty()) return {};
+    const auto doc = XmlDocument::parse(end);
+    if (!doc) return {};
+    const auto& node = doc->node(0);
+    const std::string name = prefix + "rPr";
+    std::string out = "<" + name + end.substr(1 + node.name.size(), node.open_end - 1 - node.name.size());
+    if (!node.self_closing) out += std::string(doc->inner(0)) + "</" + name + ">";
+    return out;
+}
+
+bool is_continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+// 把 [begin, end) 换成 insert。新文字用被换掉那截的格式;纯插入时用前一截的,在开头则用后一截的。
+// 范围里夹着认不出的内容(公式)时没法知道它该放哪边,返回 false。
+bool replace_range(Paragraph& paragraph, std::size_t begin, std::size_t end, const std::string& insert) {
+    std::vector<Piece> before;
+    std::vector<Piece> after;
+    std::optional<std::string> replaced_style;
+    std::optional<std::string> before_style;
+    std::optional<std::string> after_style;
+    std::size_t at = 0;
+    for (const auto& piece : paragraph.pieces) {
+        const auto from = at;
+        const auto to = at + piece.text.size();
+        at = to;
+        if (piece.text.empty()) {
+            if (from > begin && from < end) {
+                if (piece.kind == Piece::Kind::Other) return false;
+                continue;
+            }
+            if (from <= begin && piece.kind == Piece::Kind::Run) before_style = piece.properties;
+            (from <= begin ? before : after).push_back(piece);
+            continue;
+        }
+        if (to <= begin) {
+            before_style = piece.properties;
+            before.push_back(piece);
+            continue;
+        }
+        if (from >= end) {
+            if (!after_style) after_style = piece.properties;
+            after.push_back(piece);
+            continue;
+        }
+        if (!replaced_style) replaced_style = piece.properties;
+        if (begin > from) before.push_back({Piece::Kind::Run, piece.properties, piece.text.substr(0, begin - from), {}});
+        if (end < to) after.push_back({Piece::Kind::Run, piece.properties, piece.text.substr(end - from), {}});
+    }
+    const auto style = replaced_style ? *replaced_style : before_style ? *before_style : after_style ? *after_style
+        : run_properties_from_end(paragraph.end_properties, paragraph.prefix);
+    for (std::size_t start = 0; start < insert.size();) {
+        const auto stop = std::min(insert.find(kLineBreak, start), insert.size());
+        if (stop > start) before.push_back({Piece::Kind::Run, style, insert.substr(start, stop - start), {}});
+        if (stop < insert.size()) before.push_back({Piece::Kind::Break, style, std::string(1, kLineBreak), {}});
+        start = stop + 1;
+    }
+    before.insert(before.end(), after.begin(), after.end());
+    // 紧挨着、格式相同的两截并成一截,免得改几次之后碎成很多段。
+    paragraph.pieces.clear();
+    for (auto& piece : before) {
+        auto* last = paragraph.pieces.empty() ? nullptr : &paragraph.pieces.back();
+        if (last && last->kind == Piece::Kind::Run && piece.kind == Piece::Kind::Run &&
+            (last->raw.empty() || piece.raw.empty()) && last->properties == piece.properties) {
+            last->text += piece.text;
+            last->raw.clear();
+            continue;
+        }
+        paragraph.pieces.push_back(std::move(piece));
+    }
+    paragraph.changed = true;
+    return true;
+}
+
+// 跟在 model 后面的新段落:格式相同、没有内容,也不带上它的超链接。
+Paragraph blank_like(const Paragraph& model) {
+    Paragraph out = model;
+    auto style = run_properties_from_end(model.end_properties, model.prefix);
+    for (const auto& piece : model.pieces) {
+        if (piece.kind == Piece::Kind::Other) continue;
+        style = piece.properties;
+        break;
+    }
+    if (const auto doc = style.empty() ? std::nullopt : XmlDocument::parse(style)) {
+        std::vector<XmlEdit> edits;
+        for (const int child : doc->node(0).children) {
+            const auto& node = doc->node(child);
+            if (node.local == "hlinkClick" || node.local == "hlinkMouseOver") edits.push_back(remove_node_edit(node));
+        }
+        style = apply_xml_edits(style, std::move(edits)).value_or(style);
+    }
+    out.pieces = {{Piece::Kind::Run, style, {}, {}}};
+    out.changed = true;
+    return out;
+}
+
+bool set_paragraph_text(Paragraph& paragraph, const std::string& text) {
+    const auto old = paragraph.text();
+    if (old == text) return true;
+    std::size_t head = 0;
+    const auto shorter = std::min(old.size(), text.size());
+    while (head < shorter && old[head] == text[head]) ++head;
+    while (head > 0 && ((head < old.size() && is_continuation(old[head])) ||
+                        (head < text.size() && is_continuation(text[head])))) --head;
+    std::size_t tail = 0;
+    while (tail < shorter - head && old[old.size() - 1 - tail] == text[text.size() - 1 - tail]) ++tail;
+    while (tail > 0 && is_continuation(old[old.size() - tail])) --tail;
+    return replace_range(paragraph, head, old.size() - tail, text.substr(head, text.size() - tail - head));
+}
+
+void set_level(Paragraph& paragraph, int level) {
+    if (paragraph.level() == level) return;
+    if (paragraph.properties.empty()) paragraph.properties = "<" + paragraph.prefix + "pPr/>";
+    const auto doc = XmlDocument::parse(paragraph.properties);
+    if (!doc) return;
+    // 直接写在段落上的缩进会盖过级别自带的缩进,换级别时一起去掉。
+    std::vector<XmlEdit> edits;
+    for (const auto name : {"marL", "indent"}) {
+        if (const auto* attribute = doc->node(0).attribute(name)) edits.push_back({attribute->begin, attribute->end, {}});
+    }
+    if (auto next = apply_xml_edits(paragraph.properties, std::move(edits))) paragraph.properties = std::move(*next);
+    paragraph.properties = with_attribute(paragraph.properties, "lvl", std::to_string(level));
+    paragraph.changed = true;
+}
+
+struct Line {
+    int level = 0;
+    std::string text;
+    std::string whole;
+};
+
+std::vector<Line> split_lines(const std::string& text) {
+    std::vector<Line> out;
+    std::size_t at = 0;
+    while (true) {
+        const auto stop = std::min(text.find('\n', at), text.size());
+        auto whole = text.substr(at, stop - at);
+        if (!whole.empty() && whole.back() == '\r') whole.pop_back();
+        const auto tabs = std::min(whole.find_first_not_of('\t'), whole.size());
+        out.push_back({static_cast<int>(std::min<std::size_t>(tabs, kMaxLevel)), whole.substr(tabs), whole});
+        if (stop == text.size()) return out;
+        at = stop + 1;
+    }
+}
+
+// 最长公共子序列:返回每个新段落对应的旧段落,没有就是 -1。
+std::vector<int> align(const std::vector<std::string>& before, const std::vector<Line>& after) {
+    std::vector<int> match(after.size(), -1);
+    const auto rows = before.size();
+    const auto columns = after.size();
+    if (rows > kMaxAlignedParagraphs || columns > kMaxAlignedParagraphs) return match;
+    std::vector<std::vector<std::uint16_t>> best(rows + 1, std::vector<std::uint16_t>(columns + 1, 0));
+    for (std::size_t i = rows; i-- > 0;) {
+        for (std::size_t j = columns; j-- > 0;) {
+            best[i][j] = before[i] == after[j].whole ? static_cast<std::uint16_t>(best[i + 1][j + 1] + 1)
+                                                     : std::max(best[i + 1][j], best[i][j + 1]);
+        }
+    }
+    for (std::size_t i = 0, j = 0; i < rows && j < columns;) {
+        if (before[i] == after[j].whole) match[j++] = static_cast<int>(i++);
+        else if (best[i + 1][j] >= best[i][j + 1]) ++i;
+        else ++j;
+    }
+    return match;
+}
+
+// 把原来的段落换成 paragraphs;段落之外的内容(bodyPr、lstStyle)不动。
+std::string body_with_paragraphs(const XmlDocument& doc, int body, const std::vector<Paragraph>& paragraphs) {
+    const auto& node = doc.node(body);
+    const auto nodes = paragraph_nodes(doc, body);
+    const auto begin = nodes.empty() ? node.close_begin : doc.node(nodes.front()).begin;
+    const auto end = nodes.empty() ? node.close_begin : doc.node(nodes.back()).end;
+    std::string out = doc.text().substr(node.begin, begin - node.begin);
+    for (const auto& paragraph : paragraphs) out += paragraph_xml(paragraph);
+    return out + doc.text().substr(end, node.end - end);
+}
+
+std::vector<Paragraph> read_paragraphs(const XmlDocument& doc, int body) {
+    std::vector<Paragraph> out;
+    for (const int index : paragraph_nodes(doc, body)) out.push_back(read_paragraph(doc, index));
+    return out;
+}
+
+std::string formatted_properties(std::string properties, const std::string& prefix, const TextFormat& format) {
+    if (properties.empty()) properties = "<" + prefix + "rPr/>";
+    if (format.bold) properties = with_attribute(properties, "b", *format.bold ? "1" : "0");
+    if (format.italic) properties = with_attribute(properties, "i", *format.italic ? "1" : "0");
+    if (format.underline) properties = with_attribute(properties, "u", *format.underline ? "sng" : "none");
+    if (format.size) properties = with_attribute(properties, "sz", std::to_string(std::lround(*format.size * 100)));
+    if (format.color) {
+        properties = with_child(properties, kRunOrder, fill_kinds(), "solidFill", solid_fill(prefix, *format.color));
+    }
+    if (format.font) {
+        for (const std::string_view kind : {"latin", "ea"}) {
+            properties = with_child(properties, kRunOrder, {kind}, kind,
+                "<" + prefix + std::string(kind) + " typeface=\"" + xml_escape_attribute(*format.font) + "\"/>");
+        }
+    }
+    return properties;
+}
+
+// 把盖住 [begin, end) 的文字改成新格式,边界落在一截中间就切开。
+void format_range(Paragraph& paragraph, std::size_t begin, std::size_t end, const TextFormat& format) {
+    std::vector<Piece> next;
+    std::size_t at = 0;
+    for (auto& piece : paragraph.pieces) {
+        const auto from = at;
+        at += piece.text.size();
+        if (piece.kind == Piece::Kind::Other || piece.text.empty() || at <= begin || from >= end) {
+            next.push_back(std::move(piece));
+            continue;
+        }
+        const auto head = begin > from ? begin - from : 0;
+        const auto tail = std::min(piece.text.size(), end - from);
+        const auto add = [&next, &piece, &paragraph, &format](std::size_t start, std::size_t stop, bool styled) {
+            if (start >= stop) return;
+            Piece part = piece;
+            part.text = piece.text.substr(start, stop - start);
+            if (styled) part.properties = formatted_properties(part.properties, paragraph.prefix, format);
+            // 页码、日期这类自动更新的文字只换格式,不变成普通文字。
+            if (piece.kind == Piece::Kind::Field && part.text.size() == piece.text.size() && styled) {
+                const auto field = XmlDocument::parse(piece.raw);
+                if (!field) return;
+                const int old = field->child(0, "rPr");
+                const auto at_start = field->node(0).open_end;
+                const XmlEdit edit = old >= 0
+                    ? XmlEdit{field->node(old).begin, field->node(old).end, part.properties}
+                    : XmlEdit{at_start, at_start, part.properties};
+                if (auto raw = apply_xml_edits(piece.raw, {edit})) part.raw = std::move(*raw);
+            } else {
+                if (part.kind == Piece::Kind::Field) part.kind = Piece::Kind::Run;
+                part.raw.clear();
+            }
+            next.push_back(std::move(part));
+        };
+        add(0, head, false);
+        add(head, tail, true);
+        add(tail, piece.text.size(), false);
+    }
+    paragraph.pieces = std::move(next);
+    paragraph.changed = true;
+}
+
+} // namespace
+
+std::string name_prefix(const XmlNode& node) {
+    return std::string(node.name.substr(0, node.name.size() - node.local.size()));
+}
+
+std::string node_xml(const XmlDocument& doc, int index) {
+    const auto& node = doc.node(index);
+    return doc.text().substr(node.begin, node.end - node.begin);
+}
+
+const std::vector<std::string_view>& fill_kinds() {
+    static const std::vector<std::string_view> kinds{"noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"};
+    return kinds;
+}
+
+std::string solid_fill(const std::string& prefix, const std::string& rgb) {
+    return "<" + prefix + "solidFill><" + prefix + "srgbClr val=\"" + rgb + "\"/></" + prefix + "solidFill>";
+}
+
+std::string with_attribute(const std::string& element, std::string_view name, const std::string& value) {
+    const auto doc = XmlDocument::parse(element);
+    if (!doc) return element;
+    return apply_xml_edits(element, {set_attribute_edit(doc->node(0), name, value)}).value_or(element);
+}
+
+std::string with_child(const std::string& element, const std::vector<std::string_view>& order,
+                       const std::vector<std::string_view>& replaces, std::string_view local, const std::string& child) {
+    const auto doc = XmlDocument::parse(element);
+    if (!doc) return element;
+    const auto& node = doc->node(0);
+    if (node.self_closing) {
+        const auto slash = element.rfind('/');
+        return element.substr(0, slash) + ">" + child + "</" + std::string(node.name) + ">";
+    }
+    const auto rank = [&order](std::string_view name) {
+        return std::find(order.begin(), order.end(), name) - order.begin();
+    };
+    std::vector<XmlEdit> edits;
+    auto place = node.close_begin;
+    for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
+        const auto& item = doc->node(*it);
+        const bool replaced = std::find(replaces.begin(), replaces.end(), item.local) != replaces.end();
+        if (replaced) edits.push_back(remove_node_edit(item));
+        if (replaced || rank(item.local) > rank(local)) place = item.begin;
+    }
+    // 插入点可能正好是被去掉的那个元素的起点,并成一处修改。
+    for (auto& edit : edits) {
+        if (edit.begin != place) continue;
+        edit.replacement = child;
+        return apply_xml_edits(element, std::move(edits)).value_or(element);
+    }
+    edits.push_back({place, place, child});
+    return apply_xml_edits(element, std::move(edits)).value_or(element);
+}
+
+std::string body_text(const XmlDocument& doc, int body) {
+    std::string out;
+    bool first = true;
+    for (const auto& paragraph : read_paragraphs(doc, body)) {
+        if (!first) out += '\n';
+        first = false;
+        out += paragraph.line();
+    }
+    return out;
+}
+
+std::optional<std::string> body_with_text(const XmlDocument& doc, int body, const std::string& text, std::string* error) {
+    auto before = read_paragraphs(doc, body);
+    const auto after = split_lines(text);
+    if (before.empty()) {
+        Paragraph blank;
+        blank.prefix = "a:";
+        for (const int child : doc.node(body).children) blank.prefix = name_prefix(doc.node(child));
+        blank.open = "<" + blank.prefix + "p>";
+        blank.changed = true;
+        before.push_back(std::move(blank));
+    }
+    std::vector<std::string> lines;
+    for (const auto& paragraph : before) lines.push_back(paragraph.line());
+    auto match = align(lines, after);
+    // 两个对上的段落之间,剩下的新旧段落按先后配对改写。
+    std::size_t next_old = 0;
+    for (std::size_t j = 0; j < after.size(); ++j) {
+        if (match[j] >= 0) {
+            next_old = static_cast<std::size_t>(match[j]) + 1;
+            continue;
+        }
+        std::size_t limit = before.size();
+        for (std::size_t k = j + 1; k < after.size(); ++k) {
+            if (match[k] < 0) continue;
+            limit = static_cast<std::size_t>(match[k]);
+            break;
+        }
+        if (next_old < limit) match[j] = static_cast<int>(next_old++);
+    }
+    std::vector<Paragraph> result;
+    for (std::size_t j = 0; j < after.size(); ++j) {
+        Paragraph paragraph;
+        if (match[j] >= 0) {
+            paragraph = before[static_cast<std::size_t>(match[j])];
+        } else {
+            paragraph = blank_like(result.empty() ? before.front() : result.back());
+        }
+        set_level(paragraph, after[j].level);
+        if (!set_paragraph_text(paragraph, after[j].text)) {
+            if (error) *error = "paragraph " + std::to_string(j + 1) + " contains an equation or another object and cannot be rewritten";
+            return std::nullopt;
+        }
+        result.push_back(std::move(paragraph));
+    }
+    return body_with_paragraphs(doc, body, result);
+}
+
+std::optional<std::string> body_with_replacement(const XmlDocument& doc, int body, const std::string& find,
+                                                 const std::string& replacement, int& count, std::string* error) {
+    auto paragraphs = read_paragraphs(doc, body);
+    for (auto& paragraph : paragraphs) {
+        const auto text = paragraph.text();
+        std::vector<std::size_t> hits;
+        for (auto at = text.find(find); at != std::string::npos; at = text.find(find, at + find.size())) hits.push_back(at);
+        for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+            if (!replace_range(paragraph, *it, *it + find.size(), replacement)) {
+                if (error) *error = "the text to replace runs across an equation or another object";
+                return std::nullopt;
+            }
+            ++count;
+        }
+    }
+    return body_with_paragraphs(doc, body, paragraphs);
+}
+
+std::string body_with_format(const XmlDocument& doc, int body, const TextFormat& format,
+                             const std::string& match, int& count) {
+    auto paragraphs = read_paragraphs(doc, body);
+    for (auto& paragraph : paragraphs) {
+        const auto text = paragraph.text();
+        std::vector<std::pair<std::size_t, std::size_t>> ranges;
+        if (match.empty()) {
+            ranges.emplace_back(0, text.size());
+        } else {
+            for (auto at = text.find(match); at != std::string::npos; at = text.find(match, at + match.size())) {
+                ranges.emplace_back(at, at + match.size());
+            }
+        }
+        if (ranges.empty()) continue;
+        count += static_cast<int>(ranges.size());
+        if (format.changes_runs()) {
+            for (const auto& [begin, end] : ranges) {
+                if (end > begin) format_range(paragraph, begin, end, format);
+            }
+            // 整段都改时,接着往下打的字也用新格式。
+            if (match.empty()) {
+                const auto name = paragraph.prefix + "endParaRPr";
+                if (paragraph.end_properties.empty()) paragraph.end_properties = "<" + name + "/>";
+                paragraph.end_properties = formatted_properties(paragraph.end_properties, paragraph.prefix, format);
+                paragraph.changed = true;
+            }
+        }
+        if (format.align) {
+            if (paragraph.properties.empty()) paragraph.properties = "<" + paragraph.prefix + "pPr/>";
+            paragraph.properties = with_attribute(paragraph.properties, "algn", *format.align);
+            paragraph.changed = true;
+        }
+    }
+    return body_with_paragraphs(doc, body, paragraphs);
+}
+
+} // namespace acecode::slides

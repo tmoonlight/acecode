@@ -2,6 +2,18 @@
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   // 幻灯片编辑器
+  '复制页面': 'Duplicate slide',
+  '改文字': 'Change text',
+  '改样式': 'Change style',
+  '加图片': 'Add picture',
+  '加形状': 'Add shape',
+  '另外 {{p0}} 处': '{{p0}} more',
+  '全部页面': 'All slides',
+  '删除对象': 'Delete object',
+  '替换文字': 'Replace text',
+  '写备注': 'Write notes',
+  '移动': 'Move',
+  '移动页面': 'Move slide',
   '保留我的': 'Keep mine',
   '备注': 'Notes',
   '层级': 'Order',

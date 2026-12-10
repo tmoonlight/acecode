@@ -162,11 +162,11 @@ std::size_t category_index(const std::string& key) {
 
 // 工具名只按原生名判(AgentLoop 传进来的已经过 resolve_model_tool_name_to_native)。
 std::size_t category_of(const std::string& name) {
-    if (name == "file_read") return category_index("read");
+    if (name == "file_read" || name == "pptx_read") return category_index("read");
     if (name == "grep" || name == "lsp") return category_index("search");
     if (name == "glob") return category_index("find");
     if (name == "bash") return category_index("command");
-    if (name == "file_edit" || name == "apply_patch") return category_index("edit");
+    if (name == "file_edit" || name == "apply_patch" || name == "pptx_edit") return category_index("edit");
     if (name == "file_write") return category_index("write");
     if (name == "web_search") return category_index("web_search");
     if (name == "web_fetch") return category_index("web_fetch");

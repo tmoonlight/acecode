@@ -252,7 +252,7 @@ function countTranscriptOnlyTools(items) {
 
 function isFileToolName(name) {
   return name === 'file_read' || name === 'file_edit' || name === 'file_write'
-    || name === 'apply_patch';
+    || name === 'apply_patch' || name === 'pptx_read' || name === 'pptx_edit';
 }
 
 function summarizeToolItems(items) {
@@ -298,10 +298,10 @@ function summarizeToolItems(items) {
         countObject(edited, 'edited', index, object);
       }
       countedAsFile = true;
-    } else if (name === 'file_edit' || name === 'apply_patch') {
+    } else if (name === 'file_edit' || name === 'apply_patch' || name === 'pptx_edit') {
       countObject(edited, 'edited', index, object);
       countedAsFile = true;
-    } else if (name === 'file_read') {
+    } else if (name === 'file_read' || name === 'pptx_read') {
       countObject(read, 'read', index, object);
       countedAsFile = true;
     }

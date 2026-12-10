@@ -94,4 +94,10 @@ std::optional<std::string> apply_xml_edits(const std::string& text, std::vector<
 XmlEdit set_attribute_edit(const XmlNode& node, std::string_view name, std::string_view value);
 XmlEdit remove_node_edit(const XmlNode& node);
 
+// 用到了、但在那个位置没有声明的命名空间前缀。有一个 PowerPoint 就打不开整份文件。
+// Open XML SDK 生成的文件把声明写在每个小元素上,往旁边加一个同前缀的元素就会缺。
+std::vector<std::string> undeclared_prefixes(const XmlDocument& doc);
+// 给缺声明的元素补上声明:先用文档别处对同一前缀的声明,没有就用 a / p / r 的惯用含义。
+std::string declare_prefixes(std::string xml);
+
 } // namespace acecode::slides

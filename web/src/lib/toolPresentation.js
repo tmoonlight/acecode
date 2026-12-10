@@ -13,7 +13,7 @@ const ALIASES = {
   ask_user_question: 'askuserquestion', todo_write: 'todowrite', skill: 'skill_view',
   view_image: 'show_image', shell: 'bash', exec_command: 'bash', execute_command: 'bash',
 };
-const FILE_TOOLS = new Set(['file_read', 'file_write', 'file_edit', 'show_image', 'vision_analyze', 'lsp']);
+const FILE_TOOLS = new Set(['file_read', 'file_write', 'file_edit', 'pptx_read', 'pptx_edit', 'show_image', 'vision_analyze', 'lsp']);
 const PATH_KEYS = new Set(['file_path', 'path', 'image_path', 'app_path', 'project', 'workspace', 'cwd', 'output_path']);
 const ARG_LABELS = {
   file_path: 'path', image_path: 'path', app_path: 'path', output_path: 'path',

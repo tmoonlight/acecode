@@ -62,6 +62,27 @@ function patchTextFromArgs(a) {
   return '';
 }
 
+const SLIDE_ACTIONS = {
+  set_text: '改文字', replace_text: '替换文字', format: '改样式', set_position: '移动', add_shape: '加形状',
+  add_picture: '加图片', delete_shape: '删除对象', set_notes: '写备注', add_slide: '新建页面',
+  duplicate_slide: '复制页面', delete_slide: '删除页面', move_slide: '移动页面',
+};
+const MAX_SLIDE_EDIT_LINES = 8;
+
+// 一条修改一行:第几页、做什么、新的文字。
+function slideEditLines(edits) {
+  const lines = edits.slice(0, MAX_SLIDE_EDIT_LINES).map((edit) => {
+    const action = SLIDE_ACTIONS[edit?.action] || String(edit?.action || '');
+    const place = Number.isInteger(edit?.slide) ? `第 ${edit.slide} 页` : '全部页面';
+    const content = edit?.action === 'replace_text' ? `${edit.find} → ${edit.replace}`
+      : Array.isArray(edit?.texts) ? edit.texts.join(' / ') : edit?.text ?? edit?.image ?? '';
+    const text = String(content).replace(/\s+/g, ' ').trim();
+    return `${place} ${action}${text ? `：${text.length > 60 ? `${text.slice(0, 60)}…` : text}` : ''}`;
+  });
+  if (edits.length > MAX_SLIDE_EDIT_LINES) lines.push(`另外 ${edits.length - MAX_SLIDE_EDIT_LINES} 处`);
+  return lines;
+}
+
 const PATCH_KIND_MARK = { add: 'A', update: 'M', delete: 'D' };
 
 // 返回 { toolLabel, kind, ... }:
@@ -109,6 +130,10 @@ export function buildPermissionToolPreview(tool, args) {
     }
     if (a.replace_all === true) detail += '(所有匹配)';
     return { toolLabel, kind: 'file', filePath: a.file_path, detail };
+  }
+
+  if (tool === 'pptx_edit' && a && typeof a.file_path === 'string' && a.file_path && Array.isArray(a.edits)) {
+    return { toolLabel, kind: 'file', filePath: a.file_path, detail: slideEditLines(a.edits).join('\n') };
   }
 
   if (tool === 'bash' && a && typeof a.command === 'string') {

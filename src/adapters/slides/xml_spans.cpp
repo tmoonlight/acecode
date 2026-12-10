@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <set>
 
 namespace acecode::slides {
 namespace {
@@ -347,5 +349,83 @@ XmlEdit set_attribute_edit(const XmlNode& node, std::string_view name, std::stri
 }
 
 XmlEdit remove_node_edit(const XmlNode& node) { return {node.begin, node.end, {}}; }
+
+namespace {
+
+struct MissingPrefix {
+    int node = -1;
+    std::string prefix;
+};
+
+constexpr std::string_view kDeclaration = "xmlns:";
+
+std::string_view prefix_of(std::string_view name) {
+    const auto colon = name.find(':');
+    return colon == std::string_view::npos ? std::string_view{} : name.substr(0, colon);
+}
+
+// 每处缺失只报最外层的那个元素:补在它上面,里面的就都有了。
+std::vector<MissingPrefix> missing_prefixes(const XmlDocument& doc) {
+    const auto& nodes = doc.nodes();
+    // scope[i]:离 i 最近、带声明的元素(含自己),顺着它往外跳,不用逐层翻属性。
+    std::vector<int> scope(nodes.size(), -1);
+    std::map<int, std::set<std::string_view>> declared;
+    std::vector<MissingPrefix> out;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        const int index = static_cast<int>(i);
+        if (node.parent >= 0) scope[i] = scope[static_cast<std::size_t>(node.parent)];
+        for (const auto& attribute : node.attributes) {
+            if (attribute.name.substr(0, kDeclaration.size()) != kDeclaration) continue;
+            declared[index].insert(attribute.name.substr(kDeclaration.size()));
+            scope[i] = index;
+        }
+        const auto need = [&nodes, &scope, &declared, &out, index](std::string_view prefix) {
+            if (prefix.empty() || prefix == "xml" || prefix == "xmlns") return;
+            for (int at = scope[static_cast<std::size_t>(index)]; at >= 0;) {
+                if (declared[at].count(prefix)) return;
+                const int parent = nodes[static_cast<std::size_t>(at)].parent;
+                at = parent < 0 ? -1 : scope[static_cast<std::size_t>(parent)];
+            }
+            out.push_back({index, std::string(prefix)});
+            declared[index].insert(prefix);
+            scope[static_cast<std::size_t>(index)] = index;
+        };
+        need(prefix_of(node.name));
+        for (const auto& attribute : node.attributes) need(prefix_of(attribute.name));
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<std::string> undeclared_prefixes(const XmlDocument& doc) {
+    std::vector<std::string> out;
+    for (auto& item : missing_prefixes(doc)) out.push_back(std::move(item.prefix));
+    return out;
+}
+
+std::string declare_prefixes(std::string xml) {
+    const auto doc = XmlDocument::parse(xml);
+    const auto missing = doc ? missing_prefixes(*doc) : std::vector<MissingPrefix>{};
+    if (missing.empty()) return xml;
+    std::map<std::string, std::string> meaning{
+        {"a", "http://schemas.openxmlformats.org/drawingml/2006/main"},
+        {"p", "http://schemas.openxmlformats.org/presentationml/2006/main"},
+        {"r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}};
+    for (const auto& node : doc->nodes()) {
+        for (const auto& attribute : node.attributes) {
+            if (attribute.name.substr(0, kDeclaration.size()) != kDeclaration) continue;
+            meaning[std::string(attribute.name.substr(kDeclaration.size()))] = xml_unescape(attribute.raw_value);
+        }
+    }
+    std::vector<XmlEdit> edits;
+    for (const auto& item : missing) {
+        const auto found = meaning.find(item.prefix);
+        if (found == meaning.end()) continue;
+        edits.push_back(set_attribute_edit(doc->node(item.node), std::string(kDeclaration) + item.prefix, found->second));
+    }
+    return apply_xml_edits(xml, std::move(edits)).value_or(xml);
+}
 
 } // namespace acecode::slides

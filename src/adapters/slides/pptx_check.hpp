@@ -29,9 +29,6 @@ struct PreparedPackage {
 // 把要保存的字节修补好并检查。baseline 是磁盘上现有的文件,用来排除原本就有的问题。
 PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline);
 
-// 复制一个部件(连同它引用的部件)并登记内容类型,返回新部件名。
-std::string clone_part(PptxPackage& package, const std::string& part);
-
 // 整份文件里用得最多的中文字体名;没有中文或没设置时返回主题的中文正文字体,都没有为空。
 std::string main_east_asian_font(const PptxPackage& package);
 
