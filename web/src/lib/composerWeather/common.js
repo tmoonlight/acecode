@@ -1,4 +1,4 @@
-// Shared geometry and helpers for the home composer weather.
+// Shared geometry and helpers for the composer weather.
 // All sizes are CSS pixels. The layers share one coordinate idea:
 //   back  - behind the card, reaching past it on three sides; drawn in card coordinates
 //   sky   - strip above the card; y = SKY is the card's outer top edge
@@ -55,12 +55,12 @@ function hexRgb(hex) {
   return `${n >> 16 & 255},${n >> 8 & 255},${n & 255}`;
 }
 
-// One elliptical wash of sky colour, centred on the card left-to-right.
-export function drawSkyWash(ctx, width, tune) {
+// One elliptical wash of sky colour, centred on the card left-to-right unless told otherwise.
+export function drawSkyWash(ctx, width, tune, centre = .5) {
   const r = width * tune.width;
   const rgb = hexRgb(tune.color);
   ctx.save();
-  ctx.translate(width / 2, tune.y);
+  ctx.translate(width * centre, tune.y);
   ctx.scale(1, tune.height);
   const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
   fill.addColorStop(0, `rgba(${rgb},${tune.alpha})`);

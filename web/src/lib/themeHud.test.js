@@ -236,12 +236,23 @@ await run('themeHud.css scrollbar rules avoid the :root prefix', () => {
 });
 
 // 场景:新建任务首页的输入框(hero)发出第一条消息后,会话页底部换成普通输入框。
-// 期望:天气效果只挂在 hero 输入框上;会话页底部的主输入框同样带 mainComposer,但不挂。
-// 回归:之前按 mainComposer 挂载,会话页底部输入框上也会下雪、角上也有霜。
-await run('composer weather is mounted only on the home hero composer', () => {
+// 期望:完整的天气效果只挂在 hero 输入框上;会话页底部的主输入框挂右上角的安静版;
+// 侧边聊天的输入框(没有 mainComposer)什么都不挂。
+// 回归:最早按 mainComposer 挂载,会话页底部输入框用的是整套首页效果,雪和雨会压到对话文字上。
+await run('the home composer gets the full weather, the session composer only the quiet corner', () => {
   const inputBar = read('../components/InputBar.jsx');
   assert.ok(inputBar.includes('{isHero && <ComposerWeatherEffect '));
   assert.ok(!inputBar.includes('mainComposer && <ComposerWeatherEffect'));
+  assert.ok(inputBar.includes('{mainComposer && !isHero && <ComposerCornerWeather '));
+});
+
+// 场景:HUD 主题下输入框右侧的顶边比卡片的盒子低一截(中间有凸起的缺口造型)。
+// 期望:会话页的水膜 / 积雪跟着看得见的顶边下移,卡片里的天空也从那条边开始。
+// 回归:水线按盒子顶边画,悬在边框上方 6px。
+await run('the session weather follows the notched HUD composer edge', () => {
+  const hud = read('../styles/themeHud.css');
+  assert.ok(hud.includes(':root[data-theme-chrome="hud"] .ace-weather-edge'));
+  assert.ok(hud.includes('top: calc(var(--n) - 9px);'));
 });
 
 // 场景:设置页的风格选择与动效开关。期望:风格选择只在当前主题有风格时渲染,按钮带

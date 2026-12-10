@@ -1,4 +1,5 @@
-/* Weather around the new-task home composer (ComposerWeatherEffect).
+/* Weather around the composer (ComposerWeatherEffect): the full version on the
+   new-task home, a quiet corner of sky in an open session (last section).
    None of the layers ever takes the pointer. */
 .ace-weather-back,
 .ace-weather-sky,
@@ -89,4 +90,55 @@
 [data-weather-pointer],
 [data-weather-pointer] * {
   cursor: pointer !important;
+}
+
+/* Session composer: a patch of sky in the card's top-right corner, fading out
+   toward the text on the left and the controls below. The edge strip above it
+   stays within the room the dock leaves over the card, so neither ever touches
+   the conversation, the controls or the branch row.
+   z-index 1 is deliberate: a canvas underneath moves the composer's text to a
+   layer of its own, and on a 100% scale screen it loses ClearType and looks
+   blurry. On top it overlaps nothing, since the weather makes way for text. */
+.ace-weather-corner {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.ace-weather-corner canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  -webkit-mask-image: var(--weather-corner-fade),
+    linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--weather-corner-fade),
+    linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-composite: intersect;
+}
+.ace-weather-edge {
+  position: absolute;
+  top: -9px;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+  -webkit-mask-image: var(--weather-corner-fade),
+    linear-gradient(to bottom, transparent, #000 5px);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--weather-corner-fade),
+    linear-gradient(to bottom, transparent, #000 5px);
+  mask-composite: intersect;
+}
+.ace-weather-edge[hidden] {
+  display: none;
+}
+.ace-weather-corner,
+.ace-weather-edge {
+  /* Eased by hand: a plain two-stop fade shows where it starts. */
+  --weather-corner-fade: linear-gradient(to right, transparent, rgba(0, 0, 0, .05) 10%, rgba(0, 0, 0, .25) 24%,
+    rgba(0, 0, 0, .62) 42%, rgba(0, 0, 0, .9) 58%, #000 72%);
+  opacity: 0;
+  transition: opacity 480ms ease-out;
 }

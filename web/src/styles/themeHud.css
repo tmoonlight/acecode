@@ -525,6 +525,14 @@ html[data-theme-chrome="hud"] .ace-chat-transcript-scroll::-webkit-scrollbar-tra
   --l: rgba(var(--ace-accent-rgb), .95);
   filter: drop-shadow(0 0 4px rgba(var(--ace-accent-rgb), .55));
 }
+/* Right of the notch the visible top edge sits lower than the card's box; the
+   session composer's weather follows it. */
+:root[data-theme-chrome="hud"] .ace-weather-corner {
+  clip-path: inset(var(--n) 0 0);
+}
+:root[data-theme-chrome="hud"] .ace-weather-edge {
+  top: calc(var(--n) - 9px);
+}
 /* The send button keeps the secondary color even while empty (dimmed), as in
    the reference; the stop action switches to the accent so it reads as busy. */
 :root[data-theme-chrome="hud"] .ace-composer-send {

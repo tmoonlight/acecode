@@ -5,13 +5,61 @@ import { useLiveWeather } from '../lib/useLiveWeather.js';
 import '../styles/composer-weather.css';
 
 // The real outside weather around the new-task home composer. InputBar mounts
-// this for the hero variant only. The drawing code and its art load on demand;
+// this for the hero variant; the composer of an open session gets the quiet
+// ComposerCornerWeather below. The drawing code and its art load on demand;
 // nothing is shown, or fetched, while the Appearance weather switch is off, and
 // nothing is shown while the weather is unknown.
 export function ComposerWeatherEffect({ textLength }) {
   const { theme, themeEffects } = useTheme();
   const scene = useLiveWeather(themeEffects);
   return themeEffects && scene ? <WeatherLayers scene={scene} dark={theme === 'dark'} textLength={textLength} /> : null;
+}
+
+// The quiet version for the composer under a conversation: a small patch of sky
+// in the card's empty top-right corner (see composerWeather/corner.js). `text` is
+// whatever the editor shows, so the weather can step aside before text reaches
+// it; `edge` is false while something else sits right on the card's top edge.
+export function ComposerCornerWeather({ text, edge }) {
+  const { theme, themeEffects } = useTheme();
+  const scene = useLiveWeather(themeEffects);
+  return themeEffects && scene ? <CornerLayers scene={scene} dark={theme === 'dark'} text={text} edge={edge} /> : null;
+}
+
+function CornerLayers({ scene, dark, text, edge }) {
+  const box = useRef(null);
+  const sky = useRef(null);
+  const top = useRef(null);
+  const engine = useRef(null);
+  const latest = useRef(null);
+  latest.current = { scene, dark, text };
+
+  useEffect(() => {
+    let disposed = false;
+    let instance = null;
+    import('../lib/composerWeather/corner.js').then(async ({ loadArt, mountCornerWeather }) => {
+      await loadArt();
+      if (disposed || !box.current) return;
+      const now = latest.current;
+      instance = mountCornerWeather({ card: box.current.parentElement, box: box.current, sky: sky.current,
+        edge: top.current }, { scene: now.scene, dark: now.dark });
+      instance.setText(now.text);
+      instance.start();
+      engine.current = instance;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      engine.current = null;
+      instance?.dispose();
+    };
+  }, []);
+  useEffect(() => { engine.current?.setScene(scene); }, [scene]);
+  useEffect(() => { engine.current?.setDark(dark); }, [dark]);
+  useEffect(() => { engine.current?.setText(text); }, [text]);
+
+  return <>
+    <div ref={box} aria-hidden="true" className="ace-weather-corner"><canvas ref={sky} /></div>
+    <canvas ref={top} aria-hidden="true" className="ace-weather-edge" hidden={!edge} />
+  </>;
 }
 
 function WeatherLayers({ scene, dark, textLength }) {

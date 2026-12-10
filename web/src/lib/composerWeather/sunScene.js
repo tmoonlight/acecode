@@ -65,7 +65,9 @@ function neutralBokeh(image, tint) {
   return canvas;
 }
 
-export function sunScene(env) {
+// `corner`: the session composer's small sky. Only the sun and its halo, no flare
+// and no sparkles, and the blue gathers behind the sun.
+export function sunScene(env, { corner = false } = {}) {
   const random = Math.random;
   let width = 0, height = 0, inset = 16, pal, dot, disc, ghosts = [];
   let sun = { x: 0, y: 0 }, motes = [], flare = [], glint = null, nextGlint = env.clock + 1.2;
@@ -105,7 +107,7 @@ export function sunScene(env) {
   // Blue sky: an ellipse centred on the card (symmetric left and right) at the
   // sun's height, fading out well before the layer's edges.
   function skyPatch(ctx) {
-    drawSkyWash(ctx, width, SKY_TUNE.sunny[env.dark ? 'dark' : 'light']);
+    drawSkyWash(ctx, width, SKY_TUNE.sunny[env.dark ? 'dark' : 'light'], corner ? .72 : .5);
   }
   // The halo: a wide, faint ring, warm on its inner side and diffusing outward,
   // uneven around its circumference (parts of it all but vanish). Rendered once
@@ -219,6 +221,7 @@ export function sunScene(env) {
       skyPatch(ctx);
       drawRing(ctx);
       drawSun(ctx);
+      if (corner) return;
       drawFlare(ctx);
       for (const m of motes) {
         ctx.globalAlpha = .25 + .6 * (.5 + .5 * Math.sin(env.clock * 2.2 + m.phase));

@@ -1,7 +1,9 @@
-// 覆盖首页输入框的实时天气:WMO 天气代码到七种效果的映射,以及挂载方式上的几条约束
-// (按需加载绘制代码、取天气失败不打扰用户、不再有 12 月固定下雪)。
+// 覆盖输入框的实时天气:WMO 天气代码到七种效果的映射,挂载方式上的几条约束
+// (按需加载绘制代码、取天气失败不打扰用户、不再有 12 月固定下雪),以及会话页右上角
+// 那块安静版天气不妨碍文字的规则。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { textReaches } from './composerWeather/textReach.js';
 import { sceneForWeatherCode, weatherScene } from './weatherScene.js';
 
 async function run(name, fn) { await fn(); console.log(`[pass] ${name}`); }
@@ -88,4 +90,47 @@ await run('the sunny lens flare fades out while there is text', () => {
   assert.ok(/function drawFlare\(ctx\) \{\s*if \(flareLevel < \.01\) return;/.test(sun));
   const engine = read('./composerWeather/engine.js');
   assert.ok(engine.includes('env.typing = length > 0;'));
+});
+
+// 场景:会话页输入框右上角有一小块天空,左边留给文字的宽度是 room。每个字按 10 像素算,room = 200,
+// 即一行最多 20 个字。期望:空的、短的、正好放得下的文字不影响天气;任何一行写到天空那里就让开。
+await run('session weather makes way only when a line of text reaches it', () => {
+  const measure = line => line.length * 10;
+  assert.equal(textReaches('', 200, measure), false);
+  assert.equal(textReaches('短句', 200, measure), false);
+  assert.equal(textReaches('字'.repeat(20), 200, measure), false);
+  assert.equal(textReaches('字'.repeat(21), 200, measure), true);
+  // 多行时看最长的一行,不是把各行加起来。
+  assert.equal(textReaches(Array(5).fill('字'.repeat(10)).join('\n'), 200, measure), false);
+  assert.equal(textReaches(`短\n${'字'.repeat(30)}`, 200, measure), true);
+});
+
+// 场景:草稿很长(粘进来几十行,或一行上千字)。期望:直接算作写到了天空那里,并且只量开头一段。
+// 阈值:输入框最多显示 8 行,超过就滚动;单行超过 400 字必然写满,不用量。
+await run('session weather makes way for a long draft without measuring all of it', () => {
+  let measured = 0;
+  const measure = (line) => { measured += line.length; return line.length; };
+  assert.equal(textReaches(Array(9).fill('短').join('\n'), 200, measure), true);
+  assert.equal(textReaches('a'.repeat(100000), 1e9, measure), true);
+  assert.equal(measured, 0);
+});
+
+// 场景:用户在会话页读对话、选中文字、写消息。
+// 期望:安静版天气按需加载、不监听鼠标、不随按键扰动、雷雨不打闪,按需要的帧率唤醒页面;
+// 图层叠在文字之上(z-index: 1)。
+// 回归:图层垫在文字下面时,100% 缩放的屏幕上输入框和按钮的文字会丢掉 ClearType、变虚。
+await run('the session weather stays out of the way of reading and typing', () => {
+  const component = read('../components/ComposerWeatherEffect.jsx');
+  assert.ok(component.includes("import('../lib/composerWeather/corner.js')"));
+  const corner = read('./composerWeather/corner.js');
+  assert.ok(!corner.includes("addEventListener('pointer"));
+  assert.ok(!corner.includes('disturb'));
+  assert.ok(corner.includes('storm: true, lightning: false'));
+  assert.ok(corner.includes('wake = setTimeout('));
+  const css = read('../styles/composer-weather.css');
+  for (const layer of ['.ace-weather-corner {', '.ace-weather-edge {']) {
+    const rule = css.slice(css.indexOf(layer), css.indexOf('}', css.indexOf(layer)));
+    assert.ok(rule.includes('z-index: 1;'), layer);
+    assert.ok(rule.includes('pointer-events: none;'), layer);
+  }
 });

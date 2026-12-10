@@ -18,7 +18,7 @@ import { FileTypeIcon, VsIcon } from './Icon.jsx';
 import { SelectionAnnotationBadge } from './SelectionAnnotationBadge.jsx';
 import { ComposerSessionControls } from './ComposerSessionControls.jsx';
 import { ComposerActionButton } from './ComposerActionButton.jsx';
-import { ComposerWeatherEffect } from './ComposerWeatherEffect.jsx';
+import { ComposerCornerWeather, ComposerWeatherEffect } from './ComposerWeatherEffect.jsx';
 import { ExpertAvatar, compactExpertSummary } from './ExpertCatalog.jsx';
 import { GoalStatusBar } from './GoalStatusBar.jsx';
 import { ImageLightbox } from './ImageLightbox.jsx';
@@ -1727,6 +1727,7 @@ export const InputBar = forwardRef(function InputBar({
       onDrop={fileDropManagedExternally ? undefined : handleDrop}
       >
         {isHero && <ComposerWeatherEffect textLength={value.length} />}
+        {mainComposer && !isHero && <ComposerCornerWeather text={value || ghostPrompt || placeholder} edge={!goal} />}
         {isHero && <span ref={attentionRingRef} className="ace-composer-attention-ring" aria-hidden="true" />}
         {activePathDropdown && (
           <PathReferenceDropdown

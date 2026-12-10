@@ -1,7 +1,7 @@
 import { BAND, SKY, TAU, clamp, context, seeded } from './common.js';
 
 // Snow: falling flakes, a snow cap that grows on the top edge, and frost in
-// two corners of the card.
+// two corners of the card (the session composer leaves out the lower one).
 
 export function paintFrost(canvas, seed, dark, width, height) {
   const ctx = context(canvas, width, height);
@@ -59,7 +59,7 @@ export function paintFrost(canvas, seed, dark, width, height) {
   }
 }
 
-export function snowScene(env) {
+export function snowScene(env, { lowerFrost = true } = {}) {
   const SPACING = 3;
   const MAX_DEPTH = 5.5;
   const random = Math.random;
@@ -93,8 +93,14 @@ export function snowScene(env) {
     frost = { upper, lower };
   }
 
+  function drawFall(ctx) {
+    ctx.fillStyle = `rgb(${color})`;
+    for (const p of flakes) dot(ctx, p, clamp(p.y / 22, 0, .75));
+  }
+
   return {
     theme,
+    drawFall,
     resize() {
       width = env.width;
       height = env.height;
@@ -125,8 +131,7 @@ export function snowScene(env) {
       }
     },
     drawSky(ctx) {
-      ctx.fillStyle = `rgb(${color})`;
-      for (const p of flakes) dot(ctx, p, clamp(p.y / 22, 0, .75));
+      drawFall(ctx);
       for (const p of puffs) dot(ctx, p, Math.max(0, 1 - p.age / p.life) * .8);
       ctx.globalAlpha = 1;
       ctx.fillStyle = gradient;
@@ -144,6 +149,7 @@ export function snowScene(env) {
       ctx.scale(-1, 1);
       ctx.drawImage(frost.upper, 0, 0, w, w * 120 / 220);
       ctx.restore();
+      if (!lowerFrost) return;
       const lw = Math.min(88, width * .22);
       ctx.save();
       ctx.translate(0, height);

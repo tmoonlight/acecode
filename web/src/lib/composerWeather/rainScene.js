@@ -50,7 +50,7 @@ function rainPalette(dark, storm) {
   };
 }
 
-export function rainScene(env, { streaks: density, glass: glassRate, wind, storm = false }) {
+export function rainScene(env, { streaks: density, glass: glassRate, wind, storm = false, lightning = storm }) {
   const STEP = 3;          // width of one water-film column
   const FILM = 2.2;        // resting thickness of the water film
   const random = Math.random;
@@ -521,8 +521,30 @@ export function rainScene(env, { streaks: density, glass: glassRate, wind, storm
     stamp(ctx, sprites.fast, ratio, x, d.y + r, rx, r * aspect * (1 - squash), alpha * quick);
   }
 
+  // Each streak is drawn twice, the lower half again on top, so it reads as
+  // a drop with a fading tail rather than a ruled line.
+  function drawFall(ctx) {
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgb(${pal.rain})`;
+    for (const s of streaks) {
+      const alpha = s.alpha * clamp(s.y / 34, 0, 1);
+      ctx.lineWidth = (storm ? 1.15 : 1.05) * s.near;
+      ctx.globalAlpha = alpha * .45;
+      ctx.beginPath();
+      ctx.moveTo(s.x - s.length * wind, s.y - s.length);
+      ctx.lineTo(s.x, s.y);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * .7;
+      ctx.beginPath();
+      ctx.moveTo(s.x - s.length * wind * .45, s.y - s.length * .45);
+      ctx.lineTo(s.x, s.y);
+      ctx.stroke();
+    }
+  }
+
   return {
     theme,
+    drawFall,
     resize() {
       width = env.width;
       height = env.height;
@@ -550,7 +572,7 @@ export function rainScene(env, { streaks: density, glass: glassRate, wind, storm
         physicsDebt -= 1 / 60;
       }
       updateSky(dt);
-      if (storm) {
+      if (lightning) {
         if (bolt && (bolt.age += dt) > .4) bolt = null;
         if (env.clock >= nextBolt) strike();
         if (env.clock >= thunderAt) {
@@ -562,26 +584,8 @@ export function rainScene(env, { streaks: density, glass: glassRate, wind, storm
       updateDrips(dt);
     },
     drawSky(ctx) {
-      const flash = boltLevel();
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = `rgb(${pal.rain})`;
-      // Each streak is drawn twice, the lower half again on top, so it reads as
-      // a drop with a fading tail rather than a ruled line.
-      for (const s of streaks) {
-        const alpha = s.alpha * clamp(s.y / 34, 0, 1);
-        ctx.lineWidth = (storm ? 1.15 : 1.05) * s.near;
-        ctx.globalAlpha = alpha * .45;
-        ctx.beginPath();
-        ctx.moveTo(s.x - s.length * wind, s.y - s.length);
-        ctx.lineTo(s.x, s.y);
-        ctx.stroke();
-        ctx.globalAlpha = alpha * .7;
-        ctx.beginPath();
-        ctx.moveTo(s.x - s.length * wind * .45, s.y - s.length * .45);
-        ctx.lineTo(s.x, s.y);
-        ctx.stroke();
-      }
-      if (bolt) drawBolt(ctx, flash);
+      drawFall(ctx);
+      if (bolt) drawBolt(ctx, boltLevel());
       ctx.fillStyle = `rgb(${pal.rain})`;
       for (const p of splashes) {
         ctx.globalAlpha = .6 * (1 - p.age / .45);

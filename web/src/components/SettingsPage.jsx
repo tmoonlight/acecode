@@ -1599,7 +1599,7 @@ function SectionAppearance({
         })}
       </div>
       </>}
-      {/* Always shown. The label is the home-composer weather; the same switch also gates HUD motion. */}
+      {/* Always shown. The label is the composer weather (home and session); the same switch also gates HUD motion. */}
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mt-3 mb-2 max-w-md">
         <div className="min-w-0">
           <div className="text-[13px] font-normal">天气效果</div>
