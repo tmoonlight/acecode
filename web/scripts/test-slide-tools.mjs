@@ -6,7 +6,7 @@
 // --keep 留下截图和改过的 pptx,拿去用真 PowerPoint 打开。
 //   1. 从文件树打开 PPT,默认面板宽度下缩略图看得见;
 //   2. 模型先读后改,默认权限弹确认框,逐条写明要改什么;拒绝后文件不变;
-//   3. 同意后文件改好,开着的编辑器自己换成新内容,工具行显示中文名和文件名;
+//   3. 同意后文件改好,开着的编辑器自己换成新内容;在编辑器里撤销能退回改之前,重做再回来;
 //   4. 编辑器里「加入对话」写出的编号,工具按它能改到同一个对象;
 //   5. 按检查点还原,文件逐字节回到改之前。
 import { spawn } from 'node:child_process';
@@ -192,6 +192,13 @@ try {
   const transcript = await page.evaluate(() => document.body.innerText);
   check('the folded work is named in plain words', transcript.includes('修改 PPT') || transcript.includes('已编辑 1 个文件'), transcript.slice(0, 900));
   await shot('3-expanded');
+
+  await page.getByRole('button', { name: '撤销' }).first().click();
+  check('undo in the editor takes back the change made in the chat',
+    await until(async () => fs.readFileSync(deck).equals(original) && await page.locator('.ace-slide-thumb').count() === 6, 10000));
+  await page.getByRole('button', { name: '重做' }).first().click();
+  check('redo brings it back', await until(async () => await page.locator('.ace-slide-thumb').count() === 7, 10000));
+  await page.waitForTimeout(500);
 
   // 4
   const [, history] = await api('GET', `/api/sessions/${sid}/messages`);

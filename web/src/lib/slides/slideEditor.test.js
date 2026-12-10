@@ -149,6 +149,48 @@ await run('a file changed elsewhere is reloaded when clean and asked about when 
   store.dispose();
 });
 
+// 场景:对话里的 AI 改了开着的文件,编辑器换成新内容;用户按撤销、重做,再撤销后自己接着改。
+// 期望:撤销把文件退回改之前的原字节,重做再换回来;自己改过之后不能再重做;期间文件又被别处改了就不覆盖。
+await run('undo goes back to the version before the file was changed elsewhere', async () => {
+  const { api, store } = await openStore();
+  const settle = async () => { while (store.restoring) await new Promise((resolve) => { setTimeout(resolve, 5); }); };
+  const changed = openPresentation(fixture);
+  changed.duplicateSlide(changed.snapshot().slides[0].id, 1);
+  const theirs = changed.save();
+  Object.assign(api, { bytes: theirs, revision: 'theirs' });
+  assert.equal(store.canUndo, false);
+  await store.checkRevision();
+  while (store.revision !== 'theirs') await new Promise((resolve) => { setTimeout(resolve, 5); });
+  assert.equal(store.snapshot.slides.length, 7);
+  assert.equal(store.canUndo, true);
+  store.undo();
+  assert.equal(store.canUndo, false, 'one press, one version');
+  await settle();
+  assert.equal(store.snapshot.slides.length, 6);
+  assert.deepEqual(api.bytes, fixture);
+  store.redo();
+  await settle();
+  assert.equal(store.snapshot.slides.length, 7);
+  assert.deepEqual(api.bytes, theirs);
+  store.undo();
+  await settle();
+  store.newSlide();
+  assert.equal(store.canRedo, false, 'a new edit drops the other branch');
+  store.undo();
+  await store.save();
+  assert.equal(store.canUndo, false);
+
+  Object.assign(api, { bytes: theirs, revision: 'again' });
+  await store.checkRevision();
+  while (store.revision !== 'again') await new Promise((resolve) => { setTimeout(resolve, 5); });
+  Object.assign(api, { revision: 'third' });
+  store.undo();
+  await settle();
+  assert.equal(api.revision, 'third', 'a file that changed again is not overwritten');
+  assert.equal(store.canUndo, true);
+  store.dispose();
+});
+
 await run('a late answer about the revision before our own save is not a foreign change', async () => {
   const { api, store } = await openStore();
   let answer;

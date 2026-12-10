@@ -368,6 +368,11 @@ try {
     if (keep) await narrow.screenshot({ path: path.join(keep, 'narrow.png') });
     await narrow.mouse.up();
     check('slides are reordered by dragging sideways', await name(2) === moved);
+    await narrow.getByRole('button', { name: '属性' }).first().click();
+    await narrow.waitForTimeout(400);
+    if (keep) await narrow.screenshot({ path: path.join(keep, 'narrow-inspector.png') });
+    const squeezed = await narrow.locator('.ace-slide-page').boundingBox();
+    check('the slide stays usable next to the format panel', squeezed.width >= 240, squeezed);
     await narrow.close();
   }
   // 本机一个字体都没有时,引擎会想去网上取自带的字体包;打包时那个模块已经换掉,这里守着它不回来。

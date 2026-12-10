@@ -8,6 +8,8 @@ import { correctGradients, describeText, textBoxesOf } from './frame.js';
 import { planDelete, stepCharacter, stepWord, storyText } from './text.js';
 import { describeSlideForAi, parseAiEdit, selectedRefs } from './aiEdit.js';
 
+const MAX_VERSIONS = 10;
+const MAX_VERSION_BYTES = 50 * 1024 * 1024;
 const SAVE_DELAY_MS = 600;
 const RETRY_DELAY_MS = 5000;
 const TYPING_MERGE_MS = 1000;
@@ -49,6 +51,12 @@ export class SlideEditorStore {
     this.review = null;
     this.slideVersions = new Map();
     this.generation = 0;
+    // 文件在别处被改过(对话里的 AI、PowerPoint)时,改之前的整份内容。引擎自己的撤销历史跟着旧内容没了,
+    // 撤销到头就接着退回这里的版本。
+    this.diskBytes = null;
+    this.earlier = [];
+    this.later = [];
+    this.restoring = false;
   }
 
   subscribe = (listener) => {
@@ -74,8 +82,12 @@ export class SlideEditorStore {
         deck.dispose();
         return;
       }
+      if (this.deck && !this.restoring && file.revision !== this.revision) {
+        this.rememberVersion(this.dirty ? this.deck.handle.save() : this.diskBytes);
+      }
       this.deck?.dispose();
       this.deck = deck;
+      this.diskBytes = file.bytes;
       this.snapshot = deck.handle.snapshot();
       this.revision = file.revision;
       this.editable = file.editable;
@@ -158,11 +170,42 @@ export class SlideEditorStore {
   }
 
   get canUndo() {
-    return this.editable && !this.review && this.deck.handle.canUndo();
+    return this.editable && !this.review && !this.restoring && (this.deck.handle.canUndo() || this.earlier.length > 0);
   }
 
   get canRedo() {
-    return this.editable && !this.review && this.deck.handle.canRedo();
+    return this.editable && !this.review && !this.restoring && (this.deck.handle.canRedo() || this.later.length > 0);
+  }
+
+  rememberVersion(bytes) {
+    this.later = [];
+    if (!bytes || bytes.length > MAX_VERSION_BYTES) {
+      this.earlier = []; // 中间缺一版,再往前退就跳过了它
+      return;
+    }
+    this.earlier = [...this.earlier, bytes].slice(-MAX_VERSIONS);
+  }
+
+  // 整份换回另一个版本。照常带着版本号存:期间文件又变了就不换。
+  async restoreVersion(from, to) {
+    this.restoring = true;
+    this.finishTextEdit();
+    this.emit();
+    try {
+      await this.save();
+      if (this.dirty || this.conflict || this.disposed) return;
+      const bytes = this[from].at(-1);
+      const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
+      this[from] = this[from].slice(0, -1);
+      this[to] = [...this[to], this.diskBytes];
+      this.revision = revision;
+      await this.load({ keepPlace: true });
+    } catch (error) {
+      if (error?.status !== 409) this.error = error?.body?.detail || slideErrorMessage(error);
+    } finally {
+      this.restoring = false;
+      this.emit();
+    }
   }
 
   undo() {
@@ -177,6 +220,10 @@ export class SlideEditorStore {
     const { handle } = this.deck;
     handle.addUndoBoundary();
     if (!(direction === 'undo' ? this.canUndo : this.canRedo)) return;
+    if (!(direction === 'undo' ? handle.canUndo() : handle.canRedo())) {
+      this.restoreVersion(...(direction === 'undo' ? ['earlier', 'later'] : ['later', 'earlier']));
+      return;
+    }
     const before = this.snapshot;
     handle[direction]();
     this.refreshSnapshot(true);
@@ -196,13 +243,14 @@ export class SlideEditorStore {
         ? { ...this.editing, anchor: Math.min(this.editing.anchor, length), focus: Math.min(this.editing.focus, length) }
         : null;
     }
-    this.markDirty();
+    this.markDirty({ keepLater: true });
     this.emit();
   }
 
   // ---- 保存 ----------------------------------------------------------------------
 
-  markDirty() {
+  markDirty({ keepLater = false } = {}) {
+    if (!keepLater) this.later = [];
     this.dirty = true;
     this.saveState = 'saving';
     this.scheduleSave(SAVE_DELAY_MS);
@@ -227,6 +275,7 @@ export class SlideEditorStore {
         const bytes = this.deck.handle.save();
         const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
         this.revision = revision;
+        this.diskBytes = bytes;
         this.saveState = this.dirty ? 'saving' : 'saved';
       } catch (error) {
         this.dirty = true;
@@ -249,7 +298,7 @@ export class SlideEditorStore {
 
   // 文件在别处变了:没有自己的修改就直接读新的,有就停下来让用户选。
   noticeRevision(revision) {
-    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving) return;
+    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.restoring) return;
     if (this.dirty || this.editing || this.review) {
       if (this.conflict === revision) return;
       clearTimeout(this.saveTimer);
@@ -261,7 +310,7 @@ export class SlideEditorStore {
   }
 
   async checkRevision() {
-    if (this.status !== 'ready' || this.saving || this.checking) return;
+    if (this.status !== 'ready' || this.saving || this.checking || this.restoring) return;
     this.checking = true;
     const asked = this.revision;
     try {
