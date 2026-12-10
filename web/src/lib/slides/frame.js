@@ -19,7 +19,8 @@ export function layerOf(frame, belongs) {
   return { ...frame, background: null, primitives: frame.primitives.filter((item) => belongs(item.shapeId ?? '')) };
 }
 
-export const isWithin = (shapeId, ownerId) => shapeId === ownerId || shapeId.startsWith(`${ownerId}.`);
+// 组合的成员编号接「.」,SmartArt、图表画出来的各部分接「:」。
+export const isWithin = (shapeId, ownerId) => shapeId === ownerId || shapeId.startsWith(`${ownerId}.`) || shapeId.startsWith(`${ownerId}:`);
 
 const PROMPTS = Object.freeze({ title: '单击添加标题', ctrTitle: '单击添加标题', subTitle: '单击添加副标题', pic: '单击添加图片' });
 

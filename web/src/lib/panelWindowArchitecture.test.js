@@ -35,12 +35,19 @@ const panelCss = source('../styles/panel-window.css');
 // 期望:挂的是只有面板的小外壳,不是主界面换个模式 —— 主界面里有三十多个只该有一份的全局
 // 副作用(通知、提示音、更新检查、权限请求、托盘…),在第二个窗口里再跑一遍就会重复。
 run('the panel window mounts its own root instead of the main app', () => {
-  assert.match(main, /const panelWindowHostId = installPanelWindowFlag\(\);/);
+  assert.match(main, /const panelWindowHostId = showId \? '' : installPanelWindowFlag\(\);/);
   assert.match(main, /panelWindowHostId \? <PanelWindowApp hostId=\{panelWindowHostId\} \/> : <App \/>/);
   assert.doesNotMatch(root, /from '\.\/App\.jsx'/);
   assert.doesNotMatch(root, /<(TopBar|Sidebar|ConsoleDock|SettingsPage|SearchPalette)\b/);
   // 预测消息要调模型:第二个窗口不能再请求一遍。
   assert.match(root, /followUpPrompts=\{false\}/);
+});
+
+// 场景:先把详情面板拉出去,再开、关放映的观众窗口(桌面壳也用面板窗口的建法开它)。
+// 期望:桌面壳报「某个窗口关了」时只认面板自己的编号,拉出去的面板不被当成没了收回主窗口。
+run('closing another native window does not dock the panel', () => {
+  const hook = source('./usePanelWindowHost.js');
+  assert.match(hook, /const onClosed = \(event\) => \{ if \(!event\.detail\?\.id \|\| event\.detail\.id === hostId\) host\.notifyClosed\(\); \};/);
 });
 
 // 场景:面板窗口里的 ChatView。

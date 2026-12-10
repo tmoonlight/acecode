@@ -70,7 +70,8 @@ export function usePanelWindowHost({ activeRef, appearance, onOpenFailed }) {
     });
     hostRef.current = host;
     host.start();
-    const onClosed = () => host.notifyClosed();
+    // 放映的观众窗口也是桌面壳建的独立窗口,关掉时同样有这个事件;只认自己的编号。
+    const onClosed = (event) => { if (!event.detail?.id || event.detail.id === hostId) host.notifyClosed(); };
     const onLeave = () => host.leave();
     window.addEventListener(PANEL_WINDOW_CLOSED_EVENT, onClosed);
     window.addEventListener('pagehide', onLeave);

@@ -36,7 +36,7 @@
 - 停手 600 毫秒自动保存。页面把整份 pptx 交给 `PUT /api/slides/document`,带着打开时的版本号;磁盘上的内容对不上就回 409,**绝不覆盖**。
 - **两边同时改会合并**(`POST /api/slides/merge`,[deck_merge.cpp](../src/adapters/slides/deck_merge.cpp)):拿「分开之前、我的、现在磁盘上的」三份比,不同部件各取改过的那份,同一页里按对象取;用户正在打字时 AI 改了别处,合好后光标还在原处。改了同一个对象、都增删了页面、都往同一页加了图片才停下来让用户选「用新的 / 保留我的」。
 - 别处改了文件(对话里的 AI、PowerPoint):页面可见时每两秒问一次版本,没有自己的修改就直接换成新的,留在原来那页、保持选中和光标。正在拖动或组字时先不换。换过之后底部说明哪几页刚被改,可以看修改前后、一键退回;自己接着改就自动收起。查询发出后自己又存过的,那次答案作废,否则会把自己的保存当成别处的修改。
-- 整份换内容时(别处改的、交给后台做的),换之前的那一份连同它自己的撤销历史留着(最多 30 版、共 64 MB):当前这份的撤销到头之后接着退回上一版,重做再换回来。网页里没有别的地方能撤掉对话对 PPT 的修改,**不要**去掉它。
+- 整份换内容时(别处改的、交给后台做的),换之前的那一份连同它自己的撤销历史留着(最多 30 版、共 64 MB):当前这份的撤销到头之后接着退回上一版,重做再换回来。网页里没有别的地方能撤掉对话对 PPT 的修改,**不要**去掉它。只有最近两版留着引擎对象,更早的只留文件内容、退回时重新打开,它们各自的撤销历史只剩「撤到头」的样子:一个引擎对象占的内存是文件的十几倍,WebAssembly 的内存又只涨不落。即便这样,大文件连着交给后台改很多次,页面内存仍会涨(15 MB 的文件改 30 次约 1.2 GB,1 MB 的约 0.45 GB)。
 - PowerPoint 开着同一个文件时换不上去(423),显示占用并每 5 秒重试。
 
 ### 存盘前的修补和检查
@@ -66,6 +66,19 @@
 - 引擎不能跨段删除。跨段时用整段重写接口把首尾两段接起来(`planDelete`),它按内容对齐原段落,其余段的格式和缩进不变。
 
 按键只在焦点落在编辑器里时才处理,不监听 window:任意可打印键都会触发改字,挂在外层会抢对话输入框的字。有选中内容时 Ctrl+K 是「让 AI 改」,其它时候仍是全局搜索。
+
+## 放映
+
+工具栏的放映按钮和 Shift+F5 从当前页放,F5 从头放;缩略图右键可以从那一页放。放映期间不换内容、不产生修改。**先盖住屏幕、要全屏,再存盘、读动画**:浏览器只在单击之后的一小会儿里答应全屏,存得慢就要不到了。
+
+- **动画照文件里写的算,不按效果名字一个个做**。PowerPoint 的每种效果在文件里都是几条「某个属性怎么变」(位置算式、大小、旋转、遮罩、动作路径);后台 [deck_playback.cpp](../src/adapters/slides/deck_playback.cpp) 原样读出来(`GET /api/slides/playback`),网页 [playback.js](../web/src/lib/slides/playback.js) 给定「第几步、过了多久」算出每个对象的样子。认不出的遮罩按淡入淡出,**播完一定在该在的地方**,不会有对象一直不出来。
+- 画面拆层([showPainter.js](../web/src/lib/slides/showPainter.js)):不动的内容合成一层,会动的对象或段落各一层,先画好再逐帧拼。进度控制在 [showPlayer.js](../web/src/lib/slides/showPlayer.js),时钟由外面给,单测不等真实时间;下一页没画好时表停住,不吞掉切换。
+- 放映期间在 window 的捕获阶段收下全部按键,不往外传,底下的输入框和快捷键都没有反应。
+- 演讲者视图:当前页、再按一下会看到什么、备注、计时。「观众窗口」是同一个应用的另一个页面(地址带 `ace_show=1`),自己打开文件自己画,只从演讲者窗口拿进度([showChannel.js](../web/src/lib/slides/showChannel.js));接了第二块屏幕时开在那边(要浏览器给「窗口管理」权限,桌面版对自己的页面直接放行;没有第二块屏幕实测过)。两边靠浏览器的锁知道对方还在不在,**不要**改成定时问答:窗口被挡住时定时器会慢到一分钟一次,会把好好的放映关掉。
+- **真全屏要桌面壳配合**:网页要求全屏时 WebView2 只铺满控件所在的窗口,[window_fullscreen_win.cpp](../src/apps/desktop/window_fullscreen_win.cpp) 让窗口去掉边框盖住整块屏幕,退出时恢复(最大化的仍是最大化)。macOS 交给网页控件自己全屏,没在 Mac 上验证过。
+- 不放:声音、视频、点某个对象才触发的动画(那些对象一直显示)、页面里的链接。立体的切换(棋盘、百叶窗的翻转版本、涡流之类)用平面的或淡出代替。
+
+对照基准是 PowerPoint 自己:样例的时间轴与 PowerPoint 报出来的逐条相同(`SlidesPlayback` 单测);28 种进入 / 强调 / 路径 / 退出效果和 14 种切换与 PowerPoint 导出的视频逐帧看过。改这一块后用 `Presentation.CreateVideo` 再导一份比。
 
 ## 让 AI 改
 
@@ -100,9 +113,12 @@
 
 ## 测试
 
-- `pnpm test`:`slides/slideEditor.test.js`、`slideActions.test.js` 在 Node 里跑真引擎。
+- `pnpm test`:`slides/slideEditor.test.js`、`slideActions.test.js` 在 Node 里跑真引擎;`playback.test.js` 是放映的纯计算。
 - 单测 `Slides*`:包读写、修补、检查、字体、对话指令、工具。设 `ACE_SLIDES_OUT=<目录>` 时对话指令的用例把存出的文件留在那里。
 - [web/scripts/test-slide-editor.mjs](../web/scripts/test-slide-editor.mjs):真浏览器加真 daemon,不在 pnpm test 里;加 `--keep=<目录>` 留下每一步存出的文件,拿去用 PowerPoint 打开。
 - [web/scripts/test-slide-design.mjs](../web/scripts/test-slide-design.mjs):同上,测表格、图表、裁剪、旋转、组合、粘贴、外观、批注、前后对比、逐条取舍。
+- [web/scripts/test-slide-show.mjs](../web/scripts/test-slide-show.mjs):放映、演讲者视图、观众窗口。
+- [web/scripts/test-slide-show-desktop.mjs](../web/scripts/test-slide-show-desktop.mjs):在正式的桌面窗口宿主里放映,核对真全屏(Windows,要先编 `window_fullscreen_smoke`)。
 - [web/scripts/test-slide-tools.mjs](../web/scripts/test-slide-tools.mjs):完整的 ACECode 页面里,假模型调工具改 PPT 和从零新建、编辑器跟着换、按检查点还原、「幻灯片」卡片;`--embedded` 另外核对程序自带的引擎文件。
+- 样例 `tests/fixtures/slides/playback.pptx` 由 PowerPoint 生成,`playback.json` 是它报出来的时间轴。
 - 样例 `tests/fixtures/slides/features.pptx` 由 PowerPoint 生成,带动画、切换、SmartArt、组合、表格、图表和分节。

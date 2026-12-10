@@ -4,6 +4,7 @@
 #include "slides/chart_parts.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_merge.hpp"
+#include "slides/deck_playback.hpp"
 #include "slides/deck_template.hpp"
 #include "slides/pptx_check.hpp"
 #include "slides/system_fonts.hpp"
@@ -88,6 +89,8 @@ void WebServer::Impl::register_slides() {
     CROW_ROUTE(app, "/api/slides/chart").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/paste").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/playback").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/font-file").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
@@ -352,6 +355,18 @@ void WebServer::Impl::register_slides() {
             series.push_back({{"name", item.name}, {"values", std::move(values)}});
         }
         return respond(req, 200, {{"categories", data->categories}, {"series", std::move(series)}});
+    });
+
+    // 放映要用的切换和动画。编辑器先存好再要,页数和顺序与页面里的一致。
+    CROW_ROUTE(app, "/api/slides/playback").methods(crow::HTTPMethod::GET)
+    ([this, respond, locate](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, {{"error", target.error}});
+        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
+        if (!package) return respond(req, 415, {{"error", "unreadable presentation"}});
+        return respond(req, 200, {{"revision", sha256_hex(*bytes)}, {"slides", slides::deck_playback(*package)}});
     });
 
     // 一次要齐一份文件用到的全部字体。找不到的那几个 found 为 false,由页面换别的字体再要。

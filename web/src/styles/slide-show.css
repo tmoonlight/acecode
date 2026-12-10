@@ -1,0 +1,77 @@
+/* 放映。画面外一律黑色,不跟主题走。 */
+.ace-show {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  background: #000;
+  color: #e5e7eb;
+  font-size: 14px;
+  outline: none;
+  user-select: none;
+}
+.ace-show[data-idle="true"] { cursor: none; }
+.ace-show-canvas { display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.ace-show-end { position: absolute; top: 24px; left: 0; width: 100%; margin: 0; color: #9ca3af; text-align: center; }
+.ace-show-hint {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(31, 41, 55, 0.9);
+  translate: -50%;
+  pointer-events: none;
+}
+.ace-show button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ace-show button:hover:not(:disabled),
+.ace-show button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); }
+.ace-show button:focus-visible { outline: 2px solid #60a5fa; }
+.ace-show button:disabled { opacity: 0.6; cursor: default; }
+.ace-show-controls {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(31, 41, 55, 0.92);
+  transition: opacity 0.2s;
+}
+.ace-show-controls > span { padding: 0 8px; font-variant-numeric: tabular-nums; }
+.ace-show[data-idle="true"] .ace-show-controls { opacity: 0; pointer-events: none; }
+
+/* 演讲者视图 */
+.ace-show.is-presenter { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) minmax(260px, 34%); gap: 16px; padding: 16px; background: #111827; }
+.ace-show-current { min-width: 0; min-height: 0; background: #000; cursor: pointer; }
+.ace-show-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
+.ace-show .ace-show-timer { align-self: flex-start; height: auto; padding: 2px 8px; margin-left: -8px; font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ace-show h2 { display: flex; align-items: center; gap: 4px; min-height: 28px; margin: 0 0 6px; color: #9ca3af; font-size: 13px; font-weight: 500; }
+.ace-show-next { flex: none; }
+.ace-show-next .ace-show-canvas { aspect-ratio: 16 / 9; height: auto; background: #000; }
+.ace-show-notes { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.ace-show-notes h2 button { min-width: 28px; height: 28px; padding: 0 6px; }
+.ace-show-notes h2 button:first-of-type { margin-left: auto; }
+.ace-show-notes p { flex: 1; min-height: 0; margin: 0; overflow: auto; line-height: 1.6; white-space: pre-wrap; user-select: text; }
+.ace-show.is-presenter .ace-show-controls { position: static; grid-column: 1 / -1; justify-self: start; background: rgba(255, 255, 255, 0.06); }
+@media (max-width: 720px) {
+  .ace-show.is-presenter { grid-template: minmax(0, 1fr) minmax(0, 1fr) auto / minmax(0, 1fr); }
+}

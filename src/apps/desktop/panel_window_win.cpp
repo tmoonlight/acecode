@@ -13,6 +13,7 @@
 #include "web_host_browser_win.hpp"
 #include "web_host_chrome_win.hpp"
 #include "window_foreground.hpp"
+#include "window_fullscreen_win.hpp"
 #include "window_placement_win.hpp"
 
 #include "utils/encoding.hpp"
@@ -217,11 +218,13 @@ void on_panel_destroyed(HWND hwnd) {
     const std::unique_ptr<PanelWindow> panel = std::move(it->second);
     state.windows.erase(it);
 
-    if (const auto bounds = capture_plain_window_bounds(hwnd)) {
+    const bool remembers = !panel_window_is_slide_show(panel->url);
+    if (const auto bounds = remembers ? capture_plain_window_bounds(hwnd) : std::nullopt) {
         state.remembered = bounds;
         state.remembered_loaded = true;
         write_panel_window_bounds(*bounds);
     }
+    forget_window_fullscreen(hwnd);
     if (panel->controller) panel->controller->Close();
     panel->webview.Reset();
     panel->controller.Reset();
@@ -414,7 +417,7 @@ PanelWindowFeatures read_window_features(ICoreWebView2NewWindowRequestedEventArg
 }
 
 PanelWindowPlacement compute_panel_placement(const PanelWindowFeatures& features,
-                                             bool custom_chrome) {
+                                             bool custom_chrome, bool use_remembered) {
     auto& state = panel_windows();
     if (!state.remembered_loaded) {
         state.remembered = read_panel_window_bounds();
@@ -451,7 +454,7 @@ PanelWindowPlacement compute_panel_placement(const PanelWindowFeatures& features
                               static_cast<int>(dpi)};
     ::EnumDisplayMonitors(nullptr, nullptr, collect_monitor,
                           reinterpret_cast<LPARAM>(&request.monitors));
-    request.remembered = state.remembered;
+    if (use_remembered) request.remembered = state.remembered;
     request.open_panels = static_cast<int>(state.windows.size());
     return place_panel_window(request);
 }
@@ -521,10 +524,27 @@ void configure_panel_settings(PanelWindow& panel) {
     }
 }
 
+// 页面里的元素进出全屏(放映幻灯片)时,整个窗口跟着进出。
+void follow_element_fullscreen(ICoreWebView2* core, HWND window) {
+    EventRegistrationToken token{};
+    const HRESULT hr = core->add_ContainsFullScreenElementChanged(
+        Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
+            [window](ICoreWebView2* sender, IUnknown*) -> HRESULT {
+                BOOL fullscreen = FALSE;
+                if (sender && SUCCEEDED(sender->get_ContainsFullScreenElement(&fullscreen))) {
+                    set_window_fullscreen(window, fullscreen != FALSE);
+                }
+                return S_OK;
+            }).Get(),
+        &token);
+    if (FAILED(hr)) log_webview_setting_failure("add_ContainsFullScreenElementChanged", hr);
+}
+
 void install_panel_handlers(PanelWindow& panel) {
     const std::uint64_t serial = panel.serial;
     ICoreWebView2* core = panel.webview.Get();
     EventRegistrationToken token{};
+    follow_element_fullscreen(core, panel.hwnd);
 
     // 页面 → 原生:关闭 / 提到前台,以及内嵌浏览器那一组 binding 的调用。只认面板
     // 自己的源发来的字符串;WebMessageReceived 只收顶层文档的消息。
@@ -785,8 +805,8 @@ bool open_panel_window(ICoreWebView2& opener,
     auto& state = panel_windows();
     // 这份前端会自己画标题条(地址里声明了)才去掉系统标题栏;旧前端保留系统标题栏。
     const bool custom_chrome = panel_window_wants_custom_chrome(url);
-    const PanelWindowPlacement placement =
-        compute_panel_placement(read_window_features(args), custom_chrome);
+    const PanelWindowPlacement placement = compute_panel_placement(
+        read_window_features(args), custom_chrome, !panel_window_is_slide_show(url));
     auto panel = std::make_unique<PanelWindow>();
     panel->serial = state.next_serial++;
     panel->id = id;
@@ -863,6 +883,7 @@ void install_panel_window_host(ICoreWebView2Controller* controller, ICoreWebView
     HWND parent = nullptr;
     if (SUCCEEDED(controller->get_ParentWindow(&parent)) && parent) {
         state.main_window = ::GetAncestor(parent, GA_ROOT);
+        follow_element_fullscreen(core, state.main_window);
     }
     double zoom = 1.0;
     if (SUCCEEDED(controller->get_ZoomFactor(&zoom)) && zoom > 0.0) state.zoom = zoom;

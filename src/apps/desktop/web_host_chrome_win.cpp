@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "window_chrome.hpp"
+#include "window_fullscreen_win.hpp"
 #include <winternl.h>
 #include <algorithm>
 
@@ -145,7 +146,7 @@ int window_shape_cut(HWND hwnd) {
 
 void apply_window_shape_region(HWND hwnd) {
     auto& shape = g_window_shape;
-    if (!shape.chamfer || ::IsZoomed(hwnd)) {
+    if (!shape.chamfer || ::IsZoomed(hwnd) || window_before_fullscreen(hwnd)) {
         if (shape.region_set) {
             ::SetWindowRgn(hwnd, nullptr, TRUE);
             shape.region_set = false;
@@ -198,7 +199,8 @@ ShadowStyle window_shadow_style(HWND hwnd) {
 }
 
 void update_window_shape_shadow(HWND hwnd) {
-    if (g_window_shape.chamfer && ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) && !::IsZoomed(hwnd)) {
+    if (g_window_shape.chamfer && ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) && !::IsZoomed(hwnd) &&
+        !window_before_fullscreen(hwnd)) {
         // 外侧把手与切角时去掉的隐形缩放边一样厚,角上沿边延伸到与页面里的角把手相接。
         const UINT dpi = ::GetDpiForWindow(hwnd);
         const int grip = ::GetSystemMetricsForDpi(SM_CXFRAME, dpi) +

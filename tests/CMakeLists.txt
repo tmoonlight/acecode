@@ -223,6 +223,19 @@ if(WIN32 AND ACECODE_BUILD_DESKTOP)
             MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
     endif()
 
+    # Opt-in: web/scripts/test-slide-show-desktop.mjs runs a slide show in it and
+    # checks that the window really covers the screen.
+    add_executable(window_fullscreen_smoke EXCLUDE_FROM_ALL
+        ${ACECODE_WINDOW_FULLSCREEN_SMOKE_SOURCES})
+    target_link_libraries(window_fullscreen_smoke PRIVATE
+        acecode_include_roots acecode_desktop_support acecode_base_core
+        webview::core nlohmann_json::nlohmann_json
+        ole32 shell32 user32 gdi32 dwmapi)
+    if(MSVC)
+        set_target_properties(window_fullscreen_smoke PROPERTIES
+            MSVC_RUNTIME_LIBRARY "${ACECODE_MSVC_RUNTIME_LIBRARY}")
+    endif()
+
     add_executable(agent_browser_host_smoke EXCLUDE_FROM_ALL
         ${ACECODE_AGENT_BROWSER_HOST_SMOKE_SOURCES}
     )

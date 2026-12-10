@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import '../../styles/slide-editor.css';
 import { CONTEXT_MENU_DELEGATE_EVENT, openDesktopContextMenu } from '../../lib/desktopContextMenu.js';
+import { getToken } from '../../lib/auth.js';
 import { editingHistoryAction } from '../../lib/editingHistoryShortcuts.js';
 import { isWindowsRedoKey } from '../../lib/htmlPageFrame.js';
 import {
@@ -10,6 +11,7 @@ import {
 import { rectBounds, shapeRect, unionRects } from '../../lib/slides/geometry.js';
 import { allShapes } from '../../lib/slides/versions.js';
 import { pinSlideSelection } from '../../lib/slides/selectionContext.js';
+import { showSource } from '../../lib/slides/showSource.js';
 import { slideDocuments } from '../../lib/slides/slideDocuments.js';
 import { isDismissShortcut, isMacShortcutHost, isShortcut } from '../../lib/shortcutBindings.js';
 import { useWorkbenchState } from '../../lib/useWorkbenchState.js';
@@ -20,6 +22,7 @@ import { SlideButton, SlidePopover } from './SlideControls.jsx';
 import { SlideInsert } from './SlideInsert.jsx';
 import { SlideInspector } from './SlideInspector.jsx';
 import { SlideRail } from './SlideRail.jsx';
+import { SlideShow } from './SlideShow.jsx';
 import { MAX_ZOOM, MIN_ZOOM, SlideStage } from './SlideStage.jsx';
 
 const CHECK_INTERVAL_MS = 2000;
@@ -87,6 +90,7 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
   const [asking, setAsking] = useState(''); // 浮动工具栏正在写什么:'ai' 或 'note'
   const [cropping, setCropping] = useState(false);
   const [chart, setChart] = useState(null); // 正在改数据的图表
+  const [show, setShow] = useState(null); // 正在放映:{ source, start, welcome }
   const [pins, setPins] = useState([]); // 写过的批注:{ number, note, part, shapes, ids, generation },AI 改过文件后清掉
   const ready = store.status === 'ready';
   const generation = ready ? store.generation : 0;
@@ -125,6 +129,27 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
     store.select([]);
   };
 
+  // 先存好再放:动画从文件里读,观众窗口打开的也是文件。没存上也照样放,只是刚改的那点动画不准。
+  const present = async (start) => {
+    if (show || store.busy) return;
+    store.finishTextEdit();
+    store.presenting = true; // 放映期间不换内容
+    // 先盖住屏幕、要全屏:等存盘的时候用户的单击已经不算数了。
+    setShow({ source: null, start: start ?? 0, welcome: { token: getToken(), cwd: store.cwd, path: store.path } });
+    await store.save();
+    const { deck, snapshot: { slides } } = store;
+    const source = await showSource(store.api, store.cwd, store.path, { deck, slides, saved: store.inFile().slides });
+    const first = Math.max(0, start ?? source.playback.findIndex((slide) => !slide.hidden));
+    setShow((current) => current && { ...current, source, start: first });
+  };
+  const endShow = (slide) => {
+    setShow(null);
+    store.presenting = false;
+    store.goTo(slide);
+    void store.checkRevision();
+  };
+  useEffect(() => () => { store.presenting = false; }, [store]);
+
   useEffect(() => {
     const onDelegate = (event) => {
       const { detail } = event;
@@ -134,6 +159,7 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
       if (thumb) {
         const index = Number(thumb.dataset.slideIndex);
         store.goTo(index);
+        items.push({ id: 'slide_show', label: '从这一页放映', group: 'slides-show', onSelect: () => { void present(index); } });
         if (store.editable) {
           items.push(
             { id: 'slide_new', label: '在下方新建', group: 'slides', onSelect: () => store.newSlide() },
@@ -183,6 +209,12 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
 
   // 只在焦点落在编辑器里时才收到按键,不抢输入框和其它面板的。
   const onKeyDown = (event) => {
+    if (event.key === 'F5' && !event.ctrlKey && !event.metaKey && !event.altKey) { // 与 PowerPoint 相同:F5 从头放,Shift+F5 从当前页
+      event.preventDefault();
+      event.stopPropagation();
+      void present(event.shiftKey ? slideIndex : undefined);
+      return;
+    }
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const field = event.target.closest('input, textarea');
     const inText = field?.dataset.slideTextInput === 'true';
@@ -308,6 +340,7 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
         <button type="button" className="ace-slide-btn ace-slide-zoom" title="适应窗口" aria-label="适应窗口" onClick={() => setZoom(1)}>
           {Math.round(zoom * 100)}%
         </button>
+        <SlideButton icon="PlaySlides" label="从当前页放映" onClick={() => { void present(slideIndex); }} />
         <SlideButton icon="SlideNotes" label="备注" pressed={notesOpen} onClick={() => setNotesOpen((open) => !open)} />
         {editable && <SlideButton icon="sliders" label="属性" pressed={inspectorOpen} onClick={() => setInspectorOpen((open) => !open)} />}
       </div>
@@ -383,6 +416,7 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
         </div>
         {editable && inspectorOpen && <SlideInspector store={store} />}
       </div>
+      {show && <SlideShow {...show} onExit={endShow} />}
       {chart && <SlideChartDialog store={store} shape={chart} onClose={() => setChart(null)} />}
     </div>
   );

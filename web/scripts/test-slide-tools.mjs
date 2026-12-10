@@ -170,6 +170,8 @@ try {
   check('the confirmation says what will change', await page.getByText('对话里改的标题').count() > 0 && await page.getByText('第 6 页 复制页面').count() > 0);
   const toolNames = (requests.at(-1).tools || []).map((tool) => tool.function?.name);
   check('the model is offered both tools', toolNames.includes('pptx_read') && toolNames.includes('pptx_edit'), toolNames);
+  const sizes = (requests.at(-1).tools || []).filter((tool) => tool.function?.name?.startsWith('pptx_')).map((tool) => `${tool.function.name} ${JSON.stringify(tool).length} B`);
+  console.log(`[measure] ${sizes.join(', ')}`);
   const reading = requests.at(-1).messages.filter((message) => message.role === 'tool').map((message) => contentText(message.content)).join('\n');
   check('reading returns ids and text', reading.includes('- shape 2 "标题 1"') && reading.includes('2026 年第四季度经营回顾'), reading);
   await shot('2-confirm');

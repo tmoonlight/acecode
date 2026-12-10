@@ -307,6 +307,7 @@ import './officePreviewInteractions.test.js';
 import './officePreviewZoom.test.js';
 import './slides/slideEditor.test.js';
 import './slides/slideActions.test.js';
+import './slides/playback.test.js';
 import './slides/slidesArchitecture.test.js';
 import './api.test.js';
 import './externalUrl.test.js';

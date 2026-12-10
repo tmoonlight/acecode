@@ -386,6 +386,7 @@ download when nothing changed.
 | POST | `/api/slides/paste` | paste copied shapes, also from another file |
 | POST | `/api/slides/merge` | merge unsaved changes with a file changed elsewhere |
 | GET | `/api/slides/chart` | the data of one chart |
+| GET | `/api/slides/playback` | transitions and animations for a slide show |
 | POST | `/api/slides/edit-suggestion` | ask the model how to change one slide |
 | GET | `/api/fs/roots` | browsable roots for the Web path picker |
 | GET | `/api/fs/list` | list any absolute directory for the Web path picker |
@@ -3182,6 +3183,26 @@ result, `409` when both sides changed the same thing.
 `GET /api/slides/chart?cwd=&path=&part=` returns
 `{"categories":[...],"series":[{"name","values":[number|null]}]}` for a chart
 part such as `ppt/charts/chart1.xml`, or `404` for kinds that are not supported.
+
+`GET /api/slides/playback?cwd=&path=` returns `{"revision","slides":[...]}`, one
+entry per slide in order:
+
+```json
+{
+  "part": "ppt/slides/slide1.xml", "hidden": false,
+  "transition": {"kind": "push", "attributes": {"dir": "u"}, "duration": 1000, "click": true, "after": null},
+  "steps": [{"auto": false, "effects": [{
+    "shape": 2, "start": 0, "kind": "entr", "hold": true,
+    "behaviors": [{"type": "filter", "filter": "wipe(left)", "out": false, "start": 0, "duration": 500}]
+  }]}]
+}
+```
+
+A step is everything one click plays; an `auto` step starts with the slide. Times
+are milliseconds from the start of the step. `kind` is `entr`, `exit`, `emph` or
+`path`; `paragraphs: [first, last]` limits an effect to part of the text. The
+behaviors are the file's own description of what changes and are interpreted by
+the page. Animations triggered by clicking another object are left out.
 
 `POST /api/slides/fonts` with `{"faces":[{"family","bold","italic"}]}` (at most
 64) returns the faces in the same order. `found:false` means the font is not

@@ -144,7 +144,8 @@ BOOL drag_has_file_urls(id<NSDraggingInfo> sender) {
 
 PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
                                              NSWindow* main_window,
-                                             NSWindowStyleMask style) {
+                                             NSWindowStyleMask style,
+                                             bool use_remembered) {
     if (!g_remembered_loaded) {
         g_remembered = read_panel_window_bounds();
         g_remembered_loaded = true;
@@ -179,7 +180,7 @@ PanelWindowPlacement compute_panel_placement(WKWindowFeatures* features,
         request.monitors.push_back(
             {top_left_rect([each visibleFrame], primary_top), kLogicalDesktopWindowDpi});
     }
-    request.remembered = g_remembered;
+    if (use_remembered) request.remembered = g_remembered;
     request.open_panels = static_cast<int>(g_panels.count);
     return place_panel_window(request);
 }
@@ -292,6 +293,7 @@ API_AVAILABLE(macos(11.0))
     BOOL _startMaximized;
     // 页面自己画标题条:窗口没有系统标题栏,只留红绿灯(请求地址带 ace_panel_chrome=1 时)。
     BOOL _customChrome;
+    BOOL _slideShow;  // 放映的观众窗口,不动记住的面板位置
     acecode::desktop::RendererRecoveryTracker _reloads;
 }
 
@@ -334,6 +336,7 @@ API_AVAILABLE(macos(11.0))
                              forMainFrameOnly:NO]];
     // 这份前端会自己画标题条(地址里声明了)才去掉系统标题栏;旧前端保留系统标题栏。
     _customChrome = panel_window_wants_custom_chrome(utf8(url.absoluteString)) ? YES : NO;
+    _slideShow = panel_window_is_slide_show(utf8(url.absoluteString)) ? YES : NO;
     if (_customChrome) {
         [content addUserScript:[[WKUserScript alloc]
                                    initWithSource:ns_string(panel_window_chrome_init_script("macos"))
@@ -363,7 +366,7 @@ API_AVAILABLE(macos(11.0))
     // 内容区铺到窗口顶边,标题栏透明、不显示标题,只留系统的红绿灯(与主窗口相同的做法)。
     if (_customChrome) style |= NSWindowStyleMaskFullSizeContentView;
     const PanelWindowPlacement placement =
-        compute_panel_placement(features, mainView.window, style);
+        compute_panel_placement(features, mainView.window, style, _slideShow == NO);
     _startMaximized = placement.maximized ? YES : NO;
     const CocoaWindowFrame cocoa =
         cocoa_frame_from_top_left_rect(placement.rect, primary_screen_top());
@@ -553,6 +556,7 @@ API_AVAILABLE(macos(11.0))
 }
 
 - (void)rememberFrame {
+    if (_slideShow) return;
     if (!_window || ([_window styleMask] & NSWindowStyleMaskFullScreen) != 0) return;
     SavedDesktopWindowBounds bounds;
     bounds.dpi = kLogicalDesktopWindowDpi;

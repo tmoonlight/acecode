@@ -12,6 +12,9 @@ import { allShapes, changedSlides } from './versions.js';
 
 const MAX_VERSIONS = 30;
 const MAX_VERSION_BYTES = 64 * 1024 * 1024;
+// 最近这几版留着引擎对象(连同各自的撤销历史),更早的只留文件内容:一个引擎对象占的内存是文件的十几倍,
+// 而且 WebAssembly 的内存只涨不落。
+const LIVE_VERSIONS = 2;
 const SAVE_DELAY_MS = 600;
 const RETRY_DELAY_MS = 5000;
 const TYPING_MERGE_MS = 1000;
@@ -74,6 +77,7 @@ export class SlideEditorStore {
     this.diskBytes = null;
     this.busy = false; // 正在整份换内容:期间不接受修改
     this.hold = false; // 正在拖动或组字:这时不换内容,等下一次检查
+    this.presenting = false; // 正在放映:别处改了文件也等放完再换
     this.outside = null; // 别处刚改过,可以对比前后:{ deck, slides, showBefore }
   }
 
@@ -97,8 +101,9 @@ export class SlideEditorStore {
     try {
       const file = await this.api.readSlides(this.cwd, this.path);
       const deck = await this.openDeck(this.api, file.bytes, file.eastAsianFont);
+      this.eastAsianFont = file.eastAsianFont;
       // 读的这会儿又改了东西:不能换掉它,留给保存去合并。
-      if (this.loadToken !== token || this.disposed || (foreign && (this.dirty || this.hold))) {
+      if (this.loadToken !== token || this.disposed || (foreign && (this.dirty || this.hold || this.presenting))) {
         deck.dispose();
         return;
       }
@@ -273,12 +278,30 @@ export class SlideEditorStore {
   rememberVersion() {
     this.forgetLater();
     this.earlier.push({ deck: this.deck, bytes: this.dirty ? null : this.diskBytes });
-    const size = () => this.earlier.length * this.diskBytes.length;
-    while (this.earlier.length > 1 && (this.earlier.length > MAX_VERSIONS || size() > MAX_VERSION_BYTES)) this.earlier.shift().deck.dispose();
+    this.shelve('earlier');
+    const size = () => this.earlier.reduce((sum, item) => sum + (item.bytes?.length ?? this.diskBytes.length), 0);
+    while (this.earlier.length > 1 && (this.earlier.length > MAX_VERSIONS || size() > MAX_VERSION_BYTES)) this.earlier.shift().deck?.dispose();
+  }
+
+  // 较早的版本放下引擎对象,只留文件内容。它自己的撤销历史只留「撤到头」的样子,作为更早的一版。
+  shelve(stack) {
+    const live = this[stack].filter((item) => item.deck);
+    for (const item of live.slice(0, Math.max(0, live.length - LIVE_VERSIONS))) {
+      const { handle } = item.deck;
+      const bytes = item.bytes ?? handle.save();
+      let start = null;
+      if (stack === 'earlier' && handle.canUndo()) {
+        while (handle.canUndo()) handle.undo();
+        start = handle.save();
+      }
+      item.deck.dispose();
+      const at = this[stack].indexOf(item);
+      this[stack].splice(at, 1, ...(start ? [{ deck: null, bytes: start }] : []), { deck: null, bytes });
+    }
   }
 
   forgetLater() {
-    this.later.forEach((item) => item.deck.dispose());
+    this.later.forEach((item) => item.deck?.dispose());
     this.later = [];
   }
 
@@ -287,9 +310,11 @@ export class SlideEditorStore {
     await this.exclusively(async () => {
       const item = this[from].at(-1);
       const bytes = item.bytes ?? item.deck.handle.save();
+      item.deck ??= await this.openDeck(this.api, bytes, this.eastAsianFont);
       const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
       this[from].pop();
       this[to].push({ deck: this.deck, bytes: this.diskBytes });
+      this.shelve(to);
       this.adopt(item.deck, { bytes, revision }, true);
     });
   }
@@ -439,7 +464,7 @@ export class SlideEditorStore {
 
   // 文件在别处变了:没有自己的修改就直接读新的,有就合并;合不了才停下来让用户选。
   noticeRevision(revision) {
-    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.busy || this.review || this.hold) return;
+    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.busy || this.review || this.hold || this.presenting) return;
     if (this.dirty) void this.save(); // 存的时候发现变了,就走合并
     else void this.load({ keepPlace: true, foreign: true });
   }
@@ -910,7 +935,7 @@ export class SlideEditorStore {
   dispose() {
     this.disposed = true;
     clearTimeout(this.saveTimer);
-    [...this.earlier, ...this.later].forEach((item) => item.deck.dispose());
+    [...this.earlier, ...this.later].forEach((item) => item.deck?.dispose());
     this.earlier = [];
     this.later = [];
     this.deck?.dispose();

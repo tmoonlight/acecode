@@ -49,6 +49,7 @@ WindowFrameInsets panel_frameless_frame(UINT dpi) {
 
 LRESULT panel_frameless_nc_calc(HWND hwnd, WPARAM wparam, LPARAM lparam) {
     if (!wparam || !lparam) return ::DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+    if ((::GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) return 0; // 网页全屏,没有边框
     const FrameMetrics metrics = frame_metrics(::GetDpiForWindow(hwnd));
     auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
     RECT& client = params->rgrc[0];

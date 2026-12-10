@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "web_host_chrome_win.hpp"
+#include "window_fullscreen_win.hpp"
 
 namespace acecode::desktop::detail {
 
@@ -68,9 +69,12 @@ std::optional<SavedDesktopWindowBounds> capture_plain_window_bounds(HWND hwnd) {
     WINDOWPLACEMENT placement{};
     placement.length = sizeof(placement);
     if (!::GetWindowPlacement(hwnd, &placement)) return std::nullopt;
+    // 正在全屏:记的是全屏之前的样子。
+    const auto* before = window_before_fullscreen(hwnd);
+    if (before) placement = before->placement;
 
     const bool minimized = ::IsIconic(hwnd) != FALSE;
-    const bool maximized = ::IsZoomed(hwnd) != FALSE;
+    const bool maximized = before ? before->maximized : ::IsZoomed(hwnd) != FALSE;
     // 普通状态直接取窗口矩形:贴边分屏后 rcNormalPosition 还是分屏前的旧值。
     RECT rect{};
     if (minimized || maximized) {
@@ -82,6 +86,8 @@ std::optional<SavedDesktopWindowBounds> capture_plain_window_bounds(HWND hwnd) {
             ::OffsetRect(&rect, info.rcWork.left - info.rcMonitor.left,
                          info.rcWork.top - info.rcMonitor.top);
         }
+    } else if (before) {
+        rect = before->rect;
     } else if (!::GetWindowRect(hwnd, &rect)) {
         return std::nullopt;
     }

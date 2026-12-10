@@ -26,8 +26,10 @@ inline HRESULT install_microphone_permission_handler(
             [trusted_origin](ICoreWebView2* sender,
                              ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
                 COREWEBVIEW2_PERMISSION_KIND kind{};
+                // 第二项是查看屏幕布局:放映时把观众窗口开到另一块屏幕上。
                 if (FAILED(args->get_PermissionKind(&kind)) ||
-                    kind != COREWEBVIEW2_PERMISSION_KIND_MICROPHONE) return S_OK;
+                    (kind != COREWEBVIEW2_PERMISSION_KIND_MICROPHONE &&
+                     kind != COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT)) return S_OK;
                 LPWSTR request = nullptr;
                 LPWSTR current = nullptr;
                 const HRESULT request_result = args->get_Uri(&request);

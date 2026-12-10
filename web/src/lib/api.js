@@ -1123,6 +1123,7 @@ export function createApi(base = null) {
     // source 是复制那一刻的整份内容。
     pasteSlides: (cwd, path, revision, source, query) =>
       binaryRequest('POST', `/api/slides/paste?${slidesQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
+    slidesPlayback: (cwd, path) => request('GET', `/api/slides/playback?${slidesQuery(cwd, path)}`, undefined, base),
     slidesChart: (cwd, path, part) =>
       request('GET', `/api/slides/chart?${slidesQuery(cwd, path)}&part=${encodeURIComponent(part)}`, undefined, base),
     slidesFonts: (faces) => request('POST', '/api/slides/fonts', { faces }, base, { timeoutMs: 60000 }),

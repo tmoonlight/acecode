@@ -10,6 +10,7 @@ namespace {
 
 constexpr std::string_view kPanelQueryKey = "ace_panel";
 constexpr std::string_view kPanelChromeQueryKey = "ace_panel_chrome";
+constexpr std::string_view kSlideShowQueryKey = "ace_show";
 constexpr std::string_view kPanelMessagePrefix = "acecode:panel-window:";
 constexpr std::string_view kPanelMessageSuffix = ":v1";
 constexpr std::string_view kPanelResizePrefix = "resize:";
@@ -197,6 +198,11 @@ std::optional<std::string> panel_window_request_id(std::string_view opener_url,
 
 bool panel_window_wants_custom_chrome(std::string_view request_url) {
     const auto value = first_query_value(request_url, kPanelChromeQueryKey);
+    return value && *value == "1";
+}
+
+bool panel_window_is_slide_show(std::string_view request_url) {
+    const auto value = first_query_value(request_url, kSlideShowQueryKey);
     return value && *value == "1";
 }
 

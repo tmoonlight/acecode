@@ -28,6 +28,7 @@ using acecode::desktop::panel_window_may_navigate;
 using acecode::desktop::panel_window_request_id;
 using acecode::desktop::panel_window_state_script;
 using acecode::desktop::panel_window_title;
+using acecode::desktop::panel_window_is_slide_show;
 using acecode::desktop::panel_window_wants_custom_chrome;
 using acecode::desktop::parse_panel_window_mac_message;
 using acecode::desktop::parse_panel_window_message;
@@ -198,6 +199,16 @@ TEST(PanelWindowMessageTest, ParsesWindowChromeCommands) {
     EXPECT_EQ(parse_panel_window_message("acecode:panel-window:Drag:v1").command, PanelWindowCommand::None);
     EXPECT_EQ(parse_panel_window_mac_message("resize:").command, PanelWindowCommand::None);
     EXPECT_EQ(parse_panel_window_mac_message("maximize").command, PanelWindowCommand::None);
+}
+
+// 场景:放映幻灯片的观众窗口借用面板窗口的建法,地址多带 ace_show=1。
+// 期望:只有明确声明的才算;它仍然是合法的面板窗口请求,只是不用、也不改记住的面板位置。
+TEST(PanelWindowRequestTest, SlideShowWindowsAreRecognised) {
+    const std::string base = "http://127.0.0.1:38211/";
+    EXPECT_TRUE(panel_window_is_slide_show(base + "?ace_panel=host01&ace_show=1"));
+    EXPECT_FALSE(panel_window_is_slide_show(base + "?ace_panel=host01&ace_show=0"));
+    EXPECT_FALSE(panel_window_is_slide_show(base + "?ace_panel=host01&x_ace_show=1"));
+    EXPECT_EQ(panel_window_request_id(kMain, base + "?ace_panel=host01&ace_show=1"), "host01");
 }
 
 // 场景:新旧前端与新旧桌面壳会错开(用户把前端目录指到开发中的构建)。新前端打开面板窗口的

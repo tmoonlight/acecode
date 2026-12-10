@@ -99,6 +99,34 @@ await run('undo runs through remote edits and the engine history behind them', a
   store.dispose();
 });
 
+// 场景:先打字,再连着交给后台改五次,然后一路撤销、再一路重做。
+// 期望:只有最近两版留着引擎对象(省内存);更早的从文件内容重新打开;最后仍能撤到打字之前,重做能回到最新。
+await run('older versions are kept as file content and still undo all the way', async () => {
+  const { store } = await open();
+  const original = store.snapshot.slides[0].notes;
+  store.setNotes('先打的字');
+  await settle(store);
+  for (let i = 0; i < 5; i += 1) {
+    store.select([store.slide.shapes[0].id]);
+    await actions.rotate(store, 10 + i);
+  }
+  assert.ok(store.earlier.filter((item) => item.deck).length <= 2);
+  assert.ok(store.earlier.length >= 6, store.earlier.length);
+  const latest = store.snapshot.slides[0].notes;
+  const steps = async (move, can) => {
+    let n = 0;
+    while (store[can] && n < 50) { store[move](); await settle(store); n += 1; }
+    return n;
+  };
+  assert.ok(await steps('undo', 'canUndo') >= 6);
+  assert.equal(store.snapshot.slides[0].notes, original);
+  assert.ok(store.later.filter((item) => item.deck).length <= 2);
+  await steps('redo', 'canRedo');
+  assert.equal(store.snapshot.slides[0].notes, latest);
+  assert.equal(store.later.length, 0);
+  store.dispose();
+});
+
 // 场景:后台拒绝(图表的数据表里有公式)。期望:内容不变,给一句中文说明,不把英文原因丢给用户。
 await run('a refused remote edit explains itself and changes nothing', async () => {
   const { api, store } = await open();

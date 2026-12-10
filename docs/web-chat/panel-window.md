@@ -68,6 +68,8 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
 
 两端的约定(`web/src/lib/panelWindowChrome.js`、`src/apps/desktop/panel_window_policy.hpp`):
 
+- 放映幻灯片的观众窗口也借这套建法(地址带 `ace_panel=` 和 `ace_show=1`,有系统标题栏),不参与这里的状态同步,
+  也不用、不改记住的面板位置,见 [slides.md](../slides.md) 的「放映」。
 - 主页面打开面板窗口的地址多带 `ace_panel_chrome=1`:这份前端会自己画标题条。桌面壳看到它才把
   窗口建成没有系统标题栏的;旧前端不带,窗口保留系统标题栏(否则上面一个按钮都没有)。
 - 桌面壳照做之后在面板页面里注入 `window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows' | 'macos'`,

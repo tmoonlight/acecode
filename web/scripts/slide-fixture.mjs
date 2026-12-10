@@ -13,7 +13,7 @@ export const web = fileURLToPath(new URL('../', import.meta.url));
 const repo = path.resolve(web, '..');
 const binary = process.env.ACE_DAEMON_BINARY;
 if (!binary) throw new Error('ACE_DAEMON_BINARY is required');
-const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
+export const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
   ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
 export const keep = process.argv.find((arg) => arg.startsWith('--keep='))?.slice(7) || '';
 if (keep) fs.mkdirSync(keep, { recursive: true });
@@ -107,6 +107,7 @@ const vite = await createServer({
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url?.split('?')[0] !== '/__slide-editor') return next();
+        if (req.url.includes('ace_show=1')) { req.url = `/index.html?${req.url.split('?')[1]}`; return next(); } // 放映的观众窗口用真正的入口
         res.setHeader('Content-Type', 'text/html');
         return res.end(html);
       });
@@ -141,11 +142,12 @@ export async function runSlideChecks(work) {
     const outside = [];
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     page.on('request', (request) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(request.url())) outside.push(request.url()); });
+    const urlOf = (file) => `http://127.0.0.1:${vite.httpServer.address().port}/__slide-editor?${new URLSearchParams({ token: TOKEN, cwd: workspace, path: file })}`;
     const open = async (file) => {
-      await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__slide-editor?${new URLSearchParams({ token: TOKEN, cwd: workspace, path: file })}`);
+      await page.goto(urlOf(file));
       await page.locator('.ace-slide-overlay').waitFor({ timeout: 60000 });
     };
-    await work({ page, browser, check, errors, outside, open, daemonPort, TOKEN });
+    await work({ page, context, browser, check, errors, outside, open, urlOf, daemonPort, TOKEN });
     check('no page errors', errors.length === 0, errors);
     check('no requests leave this machine', outside.length === 0, outside);
   } catch (error) {

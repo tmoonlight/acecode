@@ -96,6 +96,10 @@ PanelWindowMessage parse_panel_window_mac_message(std::string_view body);
 // 请求地址有没有声明「这份前端会自己画标题条」(query 里第一个 ace_panel_chrome 是 1)。
 bool panel_window_wants_custom_chrome(std::string_view request_url);
 
+// 放映幻灯片的观众窗口(query 里第一个 ace_show 是 1):借用面板窗口的建法,但每次按网页给的
+// 位置和大小摆,也不改记住的面板位置。
+bool panel_window_is_slide_show(std::string_view request_url);
+
 // 注入面板页面的标记脚本;os 只认 "windows" / "macos",其它返回空串。
 std::string panel_window_chrome_init_script(std::string_view os);
 
