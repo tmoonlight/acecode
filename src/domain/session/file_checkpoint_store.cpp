@@ -417,8 +417,10 @@ TurnNetDiffRecord FileCheckpointStore::build_active_turn_net_diff(
         TurnNetDiffFile file;
         file.file = turn_diff_display_path(tracking_path, workspace_root, worktree_root);
         if (!is_binary(old_content) && !is_binary(new_content)) {
-            // 记录只能存 UTF-8;GBK 之类的源文件转过来再比。
-            file.hunks = generate_structured_diff(ensure_utf8(old_content), ensure_utf8(new_content), file.file);
+            // 记录只能存 UTF-8;GBK 之类的源文件转过来再比。转不了的(非 Windows 上认不出旧编码)只记改过。
+            const auto before = ensure_utf8(old_content);
+            const auto after = ensure_utf8(new_content);
+            if (before != after) file.hunks = generate_structured_diff(before, after, file.file);
         }
         count_hunk_lines(file.hunks, file.additions, file.deletions);
         record.files.push_back(std::move(file));

@@ -224,7 +224,8 @@ TEST(FileCheckpointStore, SnapshotCapEvictsOldestMetadata) {
 }
 
 // 场景:一轮里同时改了 PPT(二进制)、GBK 编码的文本和普通文本。
-// 期望:PPT 只记「改过」、没有逐行内容;其它文件照常;整条记录能写成 JSON。
+// 期望:PPT 只记「改过」、没有逐行内容;GBK 文本在 Windows 上按系统编码转过来比,别的系统上认不出就只记改过;
+// 普通文本照常;整条记录能写成 JSON。
 // 回归:以前把 PPT 当文本比,比出来的内容不是 UTF-8,整条「本轮改动」写不进会话记录,同一轮的其它文件也跟着丢。
 TEST(FileCheckpointStore, ActiveTurnNetDiffSkipsBinaryContent) {
     auto project = make_temp_dir("turn_net_binary");
@@ -246,7 +247,10 @@ TEST(FileCheckpointStore, ActiveTurnNetDiffSkipsBinaryContent) {
     ASSERT_EQ(diff.files.size(), 3u);
     EXPECT_EQ(diff.files[0].file, "deck.pptx");
     EXPECT_TRUE(diff.files[0].hunks.empty());
+#ifdef _WIN32
     EXPECT_EQ(diff.files[1].additions, 1);
+#endif
+    EXPECT_EQ(diff.files[1].file, "gbk.txt");
     EXPECT_EQ(diff.files[2].additions, 1);
     EXPECT_NO_THROW(encode_turn_net_diff(diff).dump());
     const auto stats = store.diff_stats("u1");
