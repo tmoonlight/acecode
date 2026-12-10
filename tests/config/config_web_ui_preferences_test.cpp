@@ -379,6 +379,43 @@ TEST(ConfigWebUiPreferencesCodeTheme, ManualValueRoundTripsAndInvalidFallsBackTo
     std::filesystem::remove(path, ec);
 }
 
+// 场景:设置 > 外观 > 天气效果的「显示位置」(web_ui.weather_placement)。
+// 期望:默认 home(只在新建任务首页显示)且不落盘;session / both 写进去能读回;旧配置没有这个键、
+// 值不认识或类型不对时按 home 加载,不影响同段的其它外观设置;校验函数只认这三个值。
+TEST(ConfigWebUiPreferencesWeatherPlacement, DefaultsToHomeAndRoundTripsOtherPlaces) {
+    EXPECT_EQ(WebUiPreferencesConfig{}.weather_placement, "home");
+    for (const char* good : {"home", "session", "both"}) EXPECT_TRUE(is_valid_web_ui_weather_placement(good)) << good;
+    for (const char* bad : {"", "Home", "none"}) EXPECT_FALSE(is_valid_web_ui_weather_placement(bad)) << bad;
+
+    const auto path = temp_config_path("weather-placement");
+    AppConfig cfg;
+    for (const char* place : {"session", "both"}) {
+        cfg.web_ui.weather_placement = place;
+        save_config(cfg, path.string());
+        {
+            std::ifstream input(path);
+            EXPECT_EQ(nlohmann::json::parse(input)["web_ui"]["weather_placement"], place);
+        }
+        EXPECT_EQ(load_config_from_path(path.string()).web_ui.weather_placement, place);
+    }
+    cfg.web_ui.weather_placement = "home";
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    for (const auto& value : {nlohmann::json{{"font_size", "large"}},
+                              nlohmann::json{{"font_size", "large"}, {"weather_placement", "none"}},
+                              nlohmann::json{{"font_size", "large"}, {"weather_placement", true}}}) {
+        write_json(path, {{"web_ui", value}});
+        const auto loaded = load_config_from_path(path.string());
+        EXPECT_EQ(loaded.web_ui.weather_placement, "home") << value.dump();
+        EXPECT_EQ(loaded.web_ui.font_size, "large") << value.dump();
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // 场景:主题风格 ID 的格式校验(配置文件、REST 与前端共用同一规则)。
 // 期望:空串表示主题默认风格;只接受 1-24 位小写字母数字、单个连字符分隔的词。
 // 大写、首尾或连续连字符、超长、非 ASCII 都拒绝——它会直接写进 HTML 属性。

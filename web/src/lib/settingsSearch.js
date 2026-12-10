@@ -19,6 +19,7 @@ export function settingsSearchEntries(developerModeUnlocked = false) {
     ['general', '关闭窗口时', 'close window tray exit'],
     ['general', '远程 Web 模式', 'remote web network port bind'],
     ['appearance', '主题', 'theme accent blue orange color'],
+    ['appearance', '天气效果', 'weather effects rain snow sun cloud home session composer placement 天气 下雨 下雪 首页 会话页 显示位置'],
     ['appearance', '暗黑模式', 'dark light mode'],
     ['appearance', '字体大小', 'font size'],
     ['appearance', '显示任务时间', 'sidebar task time timestamp'],

@@ -10,6 +10,7 @@ import {
 import { DEFAULT_BUSY_SEND_MODE, normalizeBusySendMode } from './inputBarState.js';
 import { DEFAULT_CODE_THEME, normalizeCodeTheme } from './codeTheme.js';
 import { DEFAULT_SIDE_CHAT_RETENTION, normalizeSideChatRetention } from './sideChatRetention.js';
+import { DEFAULT_WEATHER_PLACEMENT, normalizeWeatherPlacement } from './weatherPlacement.js';
 
 export const APPEARANCE_THEME_VALUES = Object.freeze(['system', 'light', 'dark']);
 // 设置 > 外观 > 子代理头像:花瓣(geometric,默认)/ 像素小人(pixel)。
@@ -22,6 +23,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   messageAutoCollapse: true,
   themeVariant: '',
   themeEffects: true,
+  // 天气效果显示在哪里:默认只在新建任务首页(lib/weatherPlacement.js)。
+  weatherPlacement: DEFAULT_WEATHER_PLACEMENT,
   themeSounds: true,
   subagentAvatarStyle: 'geometric',
   // 设置 > 常规 > 输入框:显示预测消息 / 后续消息处理方式。与外观一起存在 daemon 的 web_ui 里,
@@ -82,6 +85,10 @@ function inputThemeVariant(value) {
 // that do not return the key keep the default instead of failing the parse.
 function inputThemeEffects(value) {
   return (value?.theme_effects ?? value?.themeEffects) !== false;
+}
+
+function inputWeatherPlacement(value) {
+  return normalizeWeatherPlacement(value?.weather_placement ?? value?.weatherPlacement);
 }
 
 // Sound effects of themes that declare them; same default-on rule.
@@ -150,6 +157,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     messageAutoCollapse: inputMessageAutoCollapse(value),
     themeVariant: inputThemeVariant(value),
     themeEffects: inputThemeEffects(value),
+    weatherPlacement: inputWeatherPlacement(value),
     themeSounds: inputThemeSounds(value),
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
@@ -176,6 +184,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     messageAutoCollapse: inputMessageAutoCollapse(value),
     themeVariant: inputThemeVariant(value),
     themeEffects: inputThemeEffects(value),
+    weatherPlacement: inputWeatherPlacement(value),
     themeSounds: inputThemeSounds(value),
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
@@ -211,6 +220,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     themeEffects: patch?.themeEffects
       ?? patch?.theme_effects
       ?? current?.themeEffects,
+    weatherPlacement: patch?.weatherPlacement
+      ?? patch?.weather_placement
+      ?? current?.weatherPlacement,
     themeSounds: patch?.themeSounds
       ?? patch?.theme_sounds
       ?? current?.themeSounds,
@@ -241,6 +253,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     message_auto_collapse: normalized.messageAutoCollapse,
     theme_variant: normalized.themeVariant,
     theme_effects: normalized.themeEffects,
+    weather_placement: normalized.weatherPlacement,
     theme_sounds: normalized.themeSounds,
     subagent_avatar_style: normalized.subagentAvatarStyle,
     follow_up_prompts: normalized.followUpPrompts,

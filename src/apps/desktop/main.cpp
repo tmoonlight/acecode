@@ -2247,6 +2247,7 @@ int main(int argc, char** argv) {
         {"message_auto_collapse", desktop_cfg.web_ui.message_auto_collapse},
         {"theme_variant", desktop_cfg.web_ui.theme_variant},
         {"theme_effects", desktop_cfg.web_ui.theme_effects},
+        {"weather_placement", desktop_cfg.web_ui.weather_placement},
         {"theme_sounds", desktop_cfg.web_ui.theme_sounds},
         {"subagent_avatar_style", desktop_cfg.web_ui.subagent_avatar_style},
         {"code_theme", desktop_cfg.web_ui.code_theme},

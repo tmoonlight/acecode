@@ -4247,6 +4247,7 @@ Returns:
   "message_auto_collapse": true,
   "theme_variant": "",
   "theme_effects": true,
+  "weather_placement": "home",
   "theme_sounds": true,
   "subagent_avatar_style": "geometric",
   "follow_up_prompts": true,
@@ -4276,6 +4277,12 @@ off and does not follow the OS reduced-motion setting. `theme_sounds` (default
 `true`) is the title bar's mute button for themes that declare sound effects.
 All three are persisted, included in the Desktop appearance bootstrap, and
 rejected with `400` when malformed.
+
+`weather_placement` is where the live weather is drawn while `theme_effects` is
+on (Settings > Appearance): `home` (default, the new-task home page), `session`
+(the composer of an open session), or `both`. It is persisted, included in the
+Desktop appearance bootstrap, and any other value is rejected with `400`; a
+config file without the key or holding an unknown value loads as `home`.
 
 `subagent_avatar_style` is `geometric` (default, a generated petal rosette) or
 `pixel` (the Agent Office character): the portrait drawn for sub-agents that
@@ -7166,7 +7173,7 @@ Open-Meteo 取当前天气;坐标只保留两位小数。结果写进 `state.jso
 daemon 共用:位置 6 小时、天气 15 分钟内有效,一次失败后 5 分钟内不再请求,期间返回 2 小时内的
 旧结果。网络走普通代理设置,不带保存的代理登录凭据,也不弹代理登录框。实现在
 `src/adapters/weather/weather_client.cpp`,首次查询可能要几秒,前端请求超时 20 秒、每 15 分钟刷新,
-首页和会话页的输入框共用一份结果,只在「天气效果」打开时请求。
+首页和会话页的输入框共用一份结果,只在「天气效果」打开、且当前页面在「显示位置」之内时请求。
 
 ## 主页意图提示
 

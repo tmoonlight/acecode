@@ -9723,6 +9723,34 @@ TEST(WebServerHttp, UiPreferencesSubagentAvatarStyleRoundTrips) {
     EXPECT_EQ(fx.cfg.web_ui.subagent_avatar_style, "geometric");
 }
 
+// 场景:设置 > 外观里选择天气效果显示在首页、会话还是两处都显示。
+// 期望:GET 默认返回 home(只在首页);单字段 PUT both 只改这一项并落盘,之后改别的外观设置不会把它
+// 冲回默认;不认识的值或非字符串整笔 400,内存配置保持原值;还能改回 home。
+TEST(WebServerHttp, UiPreferencesWeatherPlacementRoundTrips) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    EXPECT_EQ(json::parse(cpr::Get(url).text)["weather_placement"], "home");
+    auto both = cpr::Put(url, headers, cpr::Body{R"({"weather_placement":"both"})"});
+    ASSERT_EQ(both.status_code, 200) << both.text;
+    EXPECT_EQ(json::parse(both.text)["weather_placement"], "both");
+    EXPECT_EQ(json::parse(both.text)["theme_effects"], true);
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["weather_placement"], "both");
+    EXPECT_EQ(acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string()).web_ui.weather_placement, "both");
+    for (const char* body : {R"({"weather_placement":"none"})", R"({"weather_placement":false})",
+                             R"({"weather_placement":"Home","font_size":"small"})"}) {
+        auto rejected = cpr::Put(url, headers, cpr::Body{body});
+        EXPECT_EQ(rejected.status_code, 400) << body << " " << rejected.text;
+    }
+    EXPECT_EQ(fx.cfg.web_ui.weather_placement, "both");
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+    auto home = cpr::Put(url, headers, cpr::Body{R"({"weather_placement":"home"})"});
+    ASSERT_EQ(home.status_code, 200) << home.text;
+    EXPECT_EQ(fx.cfg.web_ui.weather_placement, "home");
+}
+
 // 场景:在代码块或文件预览右上角切换代码明暗,前端把结果经外观偏好接口存进 daemon。
 // 期望:GET 默认返回 auto;单字段 PUT dark 只改这一项并落盘,之后改别的外观设置不会把它冲回;
 // 不认识的值或非字符串整笔 400,内存配置保持原值;还能改回 auto。

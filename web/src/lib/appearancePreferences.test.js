@@ -12,9 +12,9 @@ import {
 
 // 主题风格与动效开关的默认值:空风格 = 主题的第一个风格,动效默认开;子代理头像默认是花瓣;
 // 输入框默认显示预测消息、回复中 Enter 插话(与加这两项设置之前的行为一致);侧边聊天保留半小时;
-// 代码明暗默认跟随主题。
+// 代码明暗默认跟随主题;天气效果默认只在新建任务首页。
 const THEME_STYLE_DEFAULTS = Object.freeze({
-  themeVariant: '', themeEffects: true, themeSounds: true, subagentAvatarStyle: 'geometric',
+  themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
   followUpPrompts: true, busySendMode: 'steer', sideChatRetention: '30m', codeTheme: 'auto',
 });
 
@@ -119,6 +119,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     theme_variant: '',
     theme_effects: true,
     theme_sounds: true,
+    weather_placement: 'home',
     subagent_avatar_style: 'geometric',
     follow_up_prompts: true,
     busy_send_mode: 'steer',
@@ -288,6 +289,32 @@ await run('子代理头像缺省是花瓣，像素小人经启动注入、API、
   await switching;
   assert.equal(saves.at(-1).subagent_avatar_style, 'geometric');
   assert.equal(saves.at(-1).font_size, 'large');
+});
+
+// 场景:设置 > 外观 > 天气效果的「显示位置」(首页 / 会话页 / 都显示),存在 daemon 配置里。
+// 期望:缺省、不认识的值、旧 daemon 不返回这个键时都是 home(只在首页);both 经启动注入和接口都能读到,
+// 改别的外观设置时随整份快照一起发出,不会被冲回默认;切换立即生效。
+await run('天气显示位置缺省只在首页，选择经启动注入、API、其它偏好修改后保持', async () => {
+  const canonical = { theme: 'system', color_theme: 'blue', font_size: 'medium', weather_placement: 'both' };
+  assert.equal(normalizeAppearancePreferences({}).weatherPlacement, 'home');
+  assert.equal(normalizeAppearancePreferences({ weather_placement: 'none' }).weatherPlacement, 'home');
+  assert.equal(parseAppearancePreferences({ theme: 'dark', color_theme: 'orange', font_size: 'small' }).weatherPlacement, 'home');
+  assert.equal(initialAppearancePreferences({ __ACECODE_APPEARANCE__: canonical }).weatherPlacement, 'both');
+
+  const saves = [];
+  const applied = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: (value) => applied.push(value.weatherPlacement),
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore(canonical), true);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves[0].weather_placement, 'both');
+  const switching = controller.change({ weatherPlacement: 'session' });
+  assert.equal(applied.at(-1), 'session');
+  await switching;
+  assert.equal(saves.at(-1).weather_placement, 'session');
+  assert.equal(controller.confirmed().weatherPlacement, 'session');
 });
 
 await run('消息折叠切换立即更新，保存失败恢复确认值，连续切换按最后选择落盘', async () => {

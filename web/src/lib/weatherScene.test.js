@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { textReaches } from './composerWeather/textReach.js';
 import { sceneForWeatherCode, weatherScene } from './weatherScene.js';
+import { normalizeWeatherPlacement, weatherShownAt } from './weatherPlacement.js';
 
 async function run(name, fn) { await fn(); console.log(`[pass] ${name}`); }
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -45,7 +46,8 @@ await run('the composer weather loads on demand and fails silently', () => {
   const component = read('../components/ComposerWeatherEffect.jsx');
   assert.ok(component.includes("import('../lib/composerWeather/engine.js')"));
   assert.ok(!component.includes("from '../lib/composerWeather/engine.js'"));
-  assert.ok(component.includes('useLiveWeather(themeEffects)'));
+  assert.ok(component.includes('place) && themeEffects;'));
+  assert.ok(component.includes('useLiveWeather(shown)'));
   assert.ok(!component.includes('Winter'));
   const hook = read('./useLiveWeather.js');
   assert.ok(hook.includes('api.getWeather()'));
@@ -63,6 +65,27 @@ await run('the composer weather keeps animating under reduced motion', () => {
   for (const scene of ['rainScene', 'snowScene', 'sunScene', 'cloudScene']) {
     assert.ok(!read(`./composerWeather/${scene}.js`).includes('env.still'), scene);
   }
+});
+
+// 场景:设置 > 外观 > 天气效果打开后,用户选择显示位置。
+// 期望:默认(以及不认识的值)只在新建任务首页;「会话页」只在会话页;「都显示」两处都有。
+// 两处输入框各自按自己的位置判断,没选中的那一处不显示也不请求天气;开关关掉时设置里不出现这一行。
+await run('the weather shows only at the places chosen in settings', () => {
+  const shown = placement => ['home', 'session'].filter(place => weatherShownAt(placement, place)).join();
+  assert.equal(shown(undefined), 'home');
+  assert.equal(shown('none'), 'home');
+  assert.equal(shown('home'), 'home');
+  assert.equal(shown('session'), 'session');
+  assert.equal(shown('both'), 'home,session');
+  assert.equal(normalizeWeatherPlacement('Both'), 'home');
+  const component = read('../components/ComposerWeatherEffect.jsx');
+  assert.ok(component.includes("useWeatherAt('home')"));
+  assert.ok(component.includes("useWeatherAt('session')"));
+  const app = read('../App.jsx');
+  assert.ok(app.includes('<WeatherPlacementProvider value={weatherPlacement}>'));
+  assert.ok(app.includes('onWeatherPlacementChange={(next) => changeAppearance({ weatherPlacement: next })}'));
+  const settings = read('../components/SettingsPage.jsx');
+  assert.ok(settings.includes('{themeEffects && <WeatherPlacementSetting '));
 });
 
 // 场景:天气已经显示在首页输入框上。

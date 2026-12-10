@@ -120,6 +120,7 @@ import { ResponsiveSidebar } from './components/ResponsiveSidebar.jsx';
 import { Toaster, toast } from './components/Toast.jsx';
 import { PluginEffectsLayer } from './components/PluginEffectsLayer.jsx';
 import { SlashCommandsProvider } from './components/SlashCommandsContext.jsx';
+import { WeatherPlacementProvider } from './components/ComposerWeatherEffect.jsx';
 import { SubagentAvatarStyleProvider } from './components/GeometricAvatar.jsx';
 import { FramelessResizeHandles } from './components/FramelessResizeHandles.jsx';
 import { useFramelessWindowState } from './components/WindowControls.jsx';
@@ -442,6 +443,8 @@ export function App() {
   const messageAutoCollapse = effectiveMessageAutoCollapse(uiPrefs);
   // 设置 > 外观 > 子代理头像。只存在 daemon 配置里(桌面版每次启动端口都变,本地存储留不住)。
   const [subagentAvatarStyle, setSubagentAvatarStyle] = useState(initialAppearance.subagentAvatarStyle);
+  // 设置 > 外观 > 天气效果的显示位置(home / session / both),同样只存在 daemon 配置里。
+  const [weatherPlacement, setWeatherPlacement] = useState(initialAppearance.weatherPlacement);
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
@@ -476,6 +479,7 @@ export function App() {
       messageAutoCollapse: next.messageAutoCollapse,
     });
     setSubagentAvatarStyle(next.subagentAvatarStyle);
+    setWeatherPlacement(next.weatherPlacement);
     setFollowUpPrompts(next.followUpPrompts);
     setBusySendMode(next.busySendMode);
     setSideChatRetention(next.sideChatRetention);
@@ -497,6 +501,7 @@ export function App() {
         messageAutoCollapse: bootstrapAppearance?.messageAutoCollapse ?? messageAutoCollapse,
         themeVariant: bootstrapAppearance?.themeVariant ?? themeVariant,
         themeEffects: bootstrapAppearance?.themeEffects ?? themeEffects,
+        weatherPlacement,
         themeSounds: bootstrapAppearance?.themeSounds ?? themeSounds,
         subagentAvatarStyle,
         followUpPrompts,
@@ -2283,6 +2288,7 @@ export function App() {
   return (
     <SlashCommandsProvider workspaceHash={commandWorkspaceHash}>
     <SubagentAvatarStyleProvider value={subagentAvatarStyle}>
+    <WeatherPlacementProvider value={weatherPlacement}>
     <div
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',
@@ -2543,6 +2549,8 @@ export function App() {
             onSideChatRetentionChange={(next) => changeAppearance({ sideChatRetention: next })}
             onThemeVariantChange={(next) => changeAppearance({ themeVariant: next })}
             onThemeEffectsChange={(next) => changeAppearance({ themeEffects: next })}
+            weatherPlacement={weatherPlacement}
+            onWeatherPlacementChange={(next) => changeAppearance({ weatherPlacement: next })}
           />
         )}
         <ThemeDownloadFailureDialog failure={themeDownloads.failure} onClose={() => themeDownloads.controller.dismissFailure()} />
@@ -2620,6 +2628,7 @@ export function App() {
       <PluginEffectsLayer />
       <Toaster />
     </div>
+    </WeatherPlacementProvider>
     </SubagentAvatarStyleProvider>
     </SlashCommandsProvider>
   );

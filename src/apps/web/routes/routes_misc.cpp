@@ -2408,6 +2408,14 @@ void WebServer::Impl::register_ui_preferences() {
                                     "side_chat_retention must be 30m, 1d, or forever");
                 }
             }
+            if (body.contains("weather_placement")) {
+                has_supported_field = true;
+                if (!body["weather_placement"].is_string() ||
+                    !is_valid_web_ui_weather_placement(body["weather_placement"].get<std::string>())) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "weather_placement must be home, session, or both");
+                }
+            }
             if (body.contains("code_theme")) {
                 has_supported_field = true;
                 if (!body["code_theme"].is_string() ||
@@ -2483,6 +2491,10 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("side_chat_retention")) {
                 deps.app_config->web_ui.side_chat_retention =
                     body["side_chat_retention"].get<std::string>();
+            }
+            if (body.contains("weather_placement")) {
+                deps.app_config->web_ui.weather_placement =
+                    body["weather_placement"].get<std::string>();
             }
             if (body.contains("code_theme")) {
                 deps.app_config->web_ui.code_theme =

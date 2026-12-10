@@ -227,6 +227,9 @@ struct WebUiPreferencesConfig {
     std::string theme_variant;
     // Motion for themes that declare an animated chrome style; default on.
     bool theme_effects = true;
+    // Where the live weather is drawn while `theme_effects` is on: the new-task
+    // home page, the composer of an open session, or both.
+    std::string weather_placement = "home";   // home | session | both
     // Sound effects for themes that declare a sound style; default on. The
     // title bar's mute button writes this.
     bool theme_sounds = true;
@@ -737,6 +740,9 @@ inline bool is_valid_web_ui_side_chat_retention(const std::string& value) {
 }
 inline bool is_valid_web_ui_code_theme(const std::string& value) {
     return value == "auto" || value == "light" || value == "dark";
+}
+inline bool is_valid_web_ui_weather_placement(const std::string& value) {
+    return value == "home" || value == "session" || value == "both";
 }
 // Empty, or 1-24 chars of lowercase ASCII words joined by single hyphens.
 bool is_valid_web_ui_theme_variant(const std::string& variant);

@@ -1,18 +1,30 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../theme.jsx';
 import { useLiveWeather } from '../lib/useLiveWeather.js';
+import { DEFAULT_WEATHER_PLACEMENT, weatherShownAt } from '../lib/weatherPlacement.js';
 import '../styles/composer-weather.css';
+
+// Where Settings > Appearance puts the weather: the home composer (the default),
+// the session composer, or both. App provides it.
+const WeatherPlacementContext = createContext(DEFAULT_WEATHER_PLACEMENT);
+export const WeatherPlacementProvider = WeatherPlacementContext.Provider;
+
+function useWeatherAt(place) {
+  const { theme, themeEffects } = useTheme();
+  const shown = weatherShownAt(useContext(WeatherPlacementContext), place) && themeEffects;
+  const scene = useLiveWeather(shown);
+  return { scene: shown ? scene : null, dark: theme === 'dark' };
+}
 
 // The real outside weather around the new-task home composer. InputBar mounts
 // this for the hero variant; the composer of an open session gets the quiet
 // ComposerCornerWeather below. The drawing code and its art load on demand;
-// nothing is shown, or fetched, while the Appearance weather switch is off, and
-// nothing is shown while the weather is unknown.
+// nothing is shown, or fetched, while the Appearance weather switch is off or set
+// to the other place, and nothing is shown while the weather is unknown.
 export function ComposerWeatherEffect({ textLength }) {
-  const { theme, themeEffects } = useTheme();
-  const scene = useLiveWeather(themeEffects);
-  return themeEffects && scene ? <WeatherLayers scene={scene} dark={theme === 'dark'} textLength={textLength} /> : null;
+  const { scene, dark } = useWeatherAt('home');
+  return scene ? <WeatherLayers scene={scene} dark={dark} textLength={textLength} /> : null;
 }
 
 // The quiet version for the composer under a conversation: a small patch of sky
@@ -20,9 +32,8 @@ export function ComposerWeatherEffect({ textLength }) {
 // whatever the editor shows, so the weather can step aside before text reaches
 // it; `edge` is false while something else sits right on the card's top edge.
 export function ComposerCornerWeather({ text, edge }) {
-  const { theme, themeEffects } = useTheme();
-  const scene = useLiveWeather(themeEffects);
-  return themeEffects && scene ? <CornerLayers scene={scene} dark={theme === 'dark'} text={text} edge={edge} /> : null;
+  const { scene, dark } = useWeatherAt('session');
+  return scene ? <CornerLayers scene={scene} dark={dark} text={text} edge={edge} /> : null;
 }
 
 function CornerLayers({ scene, dark, text, edge }) {

@@ -508,6 +508,8 @@ std::vector<std::string> validate_config(const AppConfig& cfg) {
         errors.push_back("web_ui.busy_send_mode must be one of: steer, queue");
     if (!is_valid_web_ui_side_chat_retention(cfg.web_ui.side_chat_retention))
         errors.push_back("web_ui.side_chat_retention must be one of: 30m, 1d, forever");
+    if (!is_valid_web_ui_weather_placement(cfg.web_ui.weather_placement))
+        errors.push_back("web_ui.weather_placement must be one of: home, session, both");
     if (!is_valid_web_ui_code_theme(cfg.web_ui.code_theme))
         errors.push_back("web_ui.code_theme must be one of: auto, light, dark");
     if (!is_valid_web_ui_theme_variant(cfg.web_ui.theme_variant))
@@ -1101,6 +1103,9 @@ static AppConfig load_config_from_path_once(
                     if (uij.contains("side_chat_retention") && uij["side_chat_retention"].is_string() &&
                         is_valid_web_ui_side_chat_retention(uij["side_chat_retention"].get<std::string>()))
                         cfg.web_ui.side_chat_retention = uij["side_chat_retention"].get<std::string>();
+                    if (uij.contains("weather_placement") && uij["weather_placement"].is_string() &&
+                        is_valid_web_ui_weather_placement(uij["weather_placement"].get<std::string>()))
+                        cfg.web_ui.weather_placement = uij["weather_placement"].get<std::string>();
                     if (uij.contains("code_theme") && uij["code_theme"].is_string() &&
                         is_valid_web_ui_code_theme(uij["code_theme"].get<std::string>()))
                         cfg.web_ui.code_theme = uij["code_theme"].get<std::string>();
@@ -2308,6 +2313,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["busy_send_mode"] = cfg.web_ui.busy_send_mode;
         if (cfg.web_ui.side_chat_retention != web_ui_d.side_chat_retention)
             web_uij["side_chat_retention"] = cfg.web_ui.side_chat_retention;
+        if (cfg.web_ui.weather_placement != web_ui_d.weather_placement)
+            web_uij["weather_placement"] = cfg.web_ui.weather_placement;
         if (cfg.web_ui.code_theme != web_ui_d.code_theme) web_uij["code_theme"] = cfg.web_ui.code_theme;
         if (!web_uij.empty()) j["web_ui"] = std::move(web_uij);
 

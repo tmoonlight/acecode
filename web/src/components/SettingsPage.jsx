@@ -76,6 +76,7 @@ import { SideChatRetentionSettings } from './SideChatRetentionSettings.jsx';
 import { ComposerSettings } from './ComposerSettings.jsx';
 import { MemorySettings } from './MemorySettings.jsx';
 import { SubagentAvatarStyleCards } from './SubagentAvatarStyleCards.jsx';
+import { WeatherPlacementSetting } from './WeatherPlacementSetting.jsx';
 import { clsx, formatCount, relativeTime } from '../lib/format.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { buildMcpServerList, countEnabledMcp, applyMcpToggle, mcpConfigErrorMessage } from '../lib/mcpServers.js';
@@ -211,6 +212,8 @@ export function SettingsPage({
   onSideChatRetentionChange = () => {},
   onThemeVariantChange,
   onThemeEffectsChange,
+  weatherPlacement = 'home',
+  onWeatherPlacementChange = () => {},
 }) {
   const {
     theme,
@@ -540,6 +543,8 @@ export function SettingsPage({
               themeChrome={themeChrome}
               themeEffects={themeEffects}
               onThemeEffectsChange={setThemeEffects}
+              weatherPlacement={weatherPlacement}
+              onWeatherPlacementChange={onWeatherPlacementChange}
             />
           )}
           {activeNavKey === 'config' && <SettingsConfigSection skillPathsFocusRequest={skillPathsFocusRequest} />}
@@ -1556,6 +1561,8 @@ function SectionAppearance({
   themeChrome = null,
   themeEffects = true,
   onThemeEffectsChange = () => {},
+  weatherPlacement,
+  onWeatherPlacementChange,
 }) {
   return (
     <>
@@ -1599,13 +1606,14 @@ function SectionAppearance({
         })}
       </div>
       </>}
-      {/* Always shown. The label is the composer weather (home and session); the same switch also gates HUD motion. */}
+      {/* Always shown. The label is the composer weather; the same switch also gates HUD motion. */}
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mt-3 mb-2 max-w-md">
         <div className="min-w-0">
           <div className="text-[13px] font-normal">天气效果</div>
         </div>
         <Toggle on={themeEffects} onChange={onThemeEffectsChange} ariaLabel="天气效果" />
       </div>
+      {themeEffects && <WeatherPlacementSetting placement={weatherPlacement} onPlacementChange={onWeatherPlacementChange} />}
 
       {!isInstalledColorTheme(colorTheme) && <>
       <div className="h-px bg-border my-5" />

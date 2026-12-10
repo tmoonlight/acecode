@@ -128,6 +128,7 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"message_auto_collapse", cfg.message_auto_collapse},
         {"theme_variant", cfg.theme_variant},
         {"theme_effects", cfg.theme_effects},
+        {"weather_placement", cfg.weather_placement},
         {"theme_sounds", cfg.theme_sounds},
         {"subagent_avatar_style", cfg.subagent_avatar_style},
         {"follow_up_prompts", cfg.follow_up_prompts},
