@@ -194,7 +194,7 @@ function askUserQuestionItems(result) {
 function AskUserQuestionDetails({ items }) {
   const { t } = useTranslation();
   return (
-    <div className="ace-qa-inline-list w-full min-w-0 max-w-[88%] pb-2 pl-5 pt-0.5">
+    <div className="ace-qa-inline-list w-full min-w-0 pb-2 pl-5 pt-0.5">
       {items.map((item, index) => (
         <div key={index} className="ace-qa-inline-item py-1">
           <div className="ace-qa-question text-[12px] leading-snug text-fg-mute break-words">
@@ -432,7 +432,7 @@ export const ToolBlock = memo(function ToolBlock({
           preserveLabel
         />
         <div
-          className="ace-md ace-task-complete-md min-w-0 max-w-[88%] pb-1"
+          className="ace-md ace-task-complete-md min-w-0 pb-1"
           onClick={handleMarkdownCodeCopy}
           dangerouslySetInnerHTML={taskCompleteHtml}
         />
@@ -487,7 +487,7 @@ export const ToolBlock = memo(function ToolBlock({
             ariaLabel={askCancelled ? undefined : toggleLabel}
           />
           {askCancelled ? (
-            <div className="max-w-[88%] pb-1 pl-5 text-[12px] text-fg-mute">{translate('用户已取消回答')}</div>
+            <div className="pb-1 pl-5 text-[12px] text-fg-mute">{translate('用户已取消回答')}</div>
           ) : askExpanded ? <>{detailMetadata}<AskUserQuestionDetails items={askItems} /></> : null}
         </div>
       );
@@ -547,7 +547,7 @@ export const ToolBlock = memo(function ToolBlock({
           ariaLabel={toggleLabel}
         />
         {expanded && (shellDetails || createdFile || diffHtml || fullToolOutput || detailMetadata) && (
-          <div className={clsx('w-full min-w-0 pb-2 pt-1', !shellDetails && 'max-w-[88%]')}>
+          <div className="w-full min-w-0 pb-2 pt-1">
             {shellDetails || (createdFile ? (
               <CreatedFileFrame source={createdFile} metadata={detailMetadata} />
             ) : skillDocument ? (
@@ -563,7 +563,7 @@ export const ToolBlock = memo(function ToolBlock({
           </div>
         )}
         {attachmentItems.length > 0 && (
-          <div className="w-full min-w-0 max-w-[88%] pb-2 pt-1">
+          <div className="w-full min-w-0 pb-2 pt-1">
             <AttachmentStrip attachments={attachmentItems} align="left" compact />
           </div>
         )}
@@ -605,7 +605,7 @@ export const ToolBlock = memo(function ToolBlock({
         ariaLabel={hasExpandableContent ? toggleLabel : undefined}
       />
       {expanded && hasExpandableContent && (
-        <div className={clsx('w-full min-w-0 pb-1.5 pt-1', !shellDetails && 'max-w-[88%]')}>
+        <div className="w-full min-w-0 pb-1.5 pt-1">
           {shellDetails || <ToolTextFrame text={progressFrameText} metadata={detailMetadata} />}
         </div>
       )}

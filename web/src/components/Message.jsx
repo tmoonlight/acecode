@@ -508,7 +508,7 @@ function AssistantBubble({
   }, [onLocateInFileTree, onOpenFilePreview]);
   // ACECode 头像永久隐藏;不再保留空白占位,让左右外边距保持一致。
   return (
-    <div className={`flex min-w-0 ${chrome.gapClass} max-w-[88%] group relative`}>
+    <div className={`flex min-w-0 ${chrome.gapClass} group relative`}>
       {chrome.showAvatarPlaceholder ? (
         <div className="w-6 shrink-0" aria-hidden="true" />
       ) : chrome.showAvatar ? (
@@ -587,7 +587,7 @@ function SystemRow({ role, content, metadata }) {
         ariaLabel={t(expanded ? 'systemNotice.collapse' : 'systemNotice.expand', { title: label })}
       />
       {expanded && (
-        <div className="w-full min-w-0 max-w-[88%] pb-1.5 pt-1">
+        <div className="w-full min-w-0 pb-1.5 pt-1">
           <CopyableCodeFrame
             text={text}
             className="ace-system-copy-frame overflow-hidden rounded-xl border border-border bg-surface text-fg-2"
@@ -615,7 +615,7 @@ function ErrorRow({
   showFooter,
 }) {
   return (
-    <div className="group self-stretch max-w-[88%] flex flex-col gap-0.5">
+    <div className="group self-stretch flex flex-col gap-0.5">
       <div className="ace-chat-message-content rounded-md border border-danger/30 bg-danger-bg px-3 py-2 text-[12px] leading-5 text-danger whitespace-pre-wrap break-words">
         {content || '[Error]'}
       </div>

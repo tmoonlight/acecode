@@ -1,6 +1,5 @@
 .ace-shell-command-card {
   width: 100%;
-  max-width: 88%;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--ace-border);

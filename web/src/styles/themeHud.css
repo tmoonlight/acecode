@@ -444,8 +444,6 @@ html[data-theme-chrome="hud"] .ace-chat-transcript-scroll::-webkit-scrollbar-tra
 :root[data-theme-chrome="hud"] .ace-tool-activity {
   position: relative;
   isolation: isolate;
-  /* Same right edge as the assistant text (.ace-chat-row-assistant-gutter). */
-  max-width: 88%;
   margin: 3px 0;
   padding: 1px 8px;
   --hud-cut: 7px;

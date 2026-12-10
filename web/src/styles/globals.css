@@ -3991,11 +3991,10 @@ a.ace-thread-link:focus-visible {
   .ace-provider-picker[data-narrow-pane="providers"] .ace-provider-picker-options [role="option"] { height: 44px; }
   .ace-provider-picker[data-narrow-pane="details"] > .ace-provider-picker-details { padding: 0; }
 }
-/* 手机竖屏:对话区不留桌面的 35px 左槽,回复占满整行;宽表格改为横向滚动,
+/* 手机竖屏:对话区不留桌面的 35px 左槽;宽表格改为横向滚动,
    列不再被挤到单词中间断开(GitHub / ChatGPT 手机版同样的做法)。 */
 @media (max-width: 599px) {
   .ace-chat-transcript-scroll { padding-left: 12px; padding-right: 12px; }
-  .ace-chat-row .max-w-\[88\%\] { max-width: 100%; }
   .ace-md table { display: block; max-width: 100%; overflow-x: auto; }
   .ace-md :is(th, td) { min-width: 6em; overflow-wrap: break-word; word-break: normal; }
 }
@@ -9051,9 +9050,10 @@ div.ace-markdown-opaque > div.ace-markdown-opaque-rendered {
 .ace-chat-row-assistant-gutter {
   align-items: flex-start;
 }
+/* 助手侧各行与用户气泡共用右边界;max-width 同时盖过卡片自带的像素上限。 */
 .ace-chat-row-assistant-gutter > * {
   width: 100%;
-  max-width: 88%;
+  max-width: 100%;
 }
 
 /* ── 控制台停靠区(add-console-dock) ──────────────────────────────── */

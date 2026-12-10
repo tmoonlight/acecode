@@ -291,7 +291,7 @@ run('Created 源码框随窄聊天容器收缩且只在 pre 内横向滚动', ()
     'utf8',
   );
 
-  assert.match(toolBlockSource, /className="w-full min-w-0 max-w-\[88%\] pb-2 pt-1"/);
+  assert.match(toolBlockSource, /className="w-full min-w-0 pb-2 pt-1"/);
   assert.match(
     stylesSource,
     /\.ace-tool-created-code\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;/,

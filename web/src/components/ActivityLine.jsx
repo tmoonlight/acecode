@@ -107,7 +107,7 @@ export function ActivityLine({
     </>
   );
   const sharedClassName = clsx(
-    'group/activity flex h-7 w-full min-w-0 max-w-[88%] items-center gap-1.5 overflow-hidden whitespace-nowrap px-0 py-0 text-left text-fg-mute',
+    'group/activity flex h-7 w-full min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap px-0 py-0 text-left text-fg-mute',
     interactive && 'cursor-pointer rounded-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-accent/60',
   );
 

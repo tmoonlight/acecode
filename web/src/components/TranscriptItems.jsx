@@ -184,7 +184,7 @@ export function MediaGroupBlock({ item, collapsed, onToggle, messageAutoCollapse
         ariaLabel={messageAutoCollapse ? toggleHint : undefined}
       />
       {!collapsed && (
-        <div className="mt-1 max-w-[88%]">
+        <div className="mt-1">
           <AttachmentStrip attachments={attachments} align="left" compact />
         </div>
       )}
@@ -222,7 +222,7 @@ export function CompletionSummaryBlock({
 
   return (
     <div
-      className="group max-w-[88%] px-1 py-0.5 text-fg break-words"
+      className="group px-1 py-0.5 text-fg break-words"
       title={item?.title || `总结：${summaryText}`}
     >
       <div className="text-[12px] font-semibold text-fg-mute mb-0.5">总结</div>
@@ -268,7 +268,7 @@ export function TerminationNoticeBlock({
 }) {
   const content = item?.content || '任务已终止';
   return (
-    <div className="group max-w-[88%] px-1 py-0.5">
+    <div className="group px-1 py-0.5">
       <div className="text-[12px] leading-5 text-danger whitespace-pre-wrap break-words">
         {content}
       </div>
