@@ -12,7 +12,6 @@
 #include "session/global_session_catalog.hpp"
 #include "session/session_rewind.hpp"
 #include "session/session_trajectory.hpp"
-#include "session_host/follow_up_prompt.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -2441,7 +2440,9 @@ void WebServer::Impl::register_sessions() {
                                {"message", delivery.message}});
         });
 
-        // Optional composer suggestion; no tools or main-session mutation.
+        // Optional composer suggestion. It is generated once when a turn completes
+        // (SessionRegistry::start_follow_up_prompt) and stored; this route only
+        // reads that result and never calls a model, so opening an old session is free.
         CROW_ROUTE(app, "/api/sessions/<string>/follow-up-prompt").methods(crow::HTTPMethod::POST)
         ([this](const crow::request& req, const std::string& id) {
             if (auto rej = require_auth(req)) return std::move(*rej);
@@ -2461,35 +2462,22 @@ void WebServer::Impl::register_sessions() {
             if (!deps.session_registry || !deps.app_config) {
                 return reply(503, {{"error", "FOLLOW_UP_UNAVAILABLE"}});
             }
-            // The synchronous handler retains the entry. Detached provider work
-            // receives owned context/config only and cannot access this entry.
             const auto entry = deps.session_registry->acquire(id);
             if (!entry || !entry->loop || !entry->sm) return reply(404, {{"error", "UNKNOWN_SESSION"}});
-            const auto path = SessionStorage::session_path(SessionStorage::get_project_dir(entry->cwd), id);
+            bool enabled = false;
+            {
+                std::shared_lock<std::shared_mutex> lock(app_config_mu);
+                enabled = deps.app_config->web_ui.follow_up_prompts;
+            }
+            // Settings > General turned predictions off: show nothing.
+            if (!enabled) return reply(200, {{"completion_key", key}, {"prompt", ""}});
             try {
-                if (entry->loop->is_busy()) return reply(409, {{"error", "STALE_COMPLETION"}});
-                const auto context = read_follow_up_context(path);
-                if (!context || context->completion_key != key || entry->loop->is_busy()) {
-                    return reply(409, {{"error", "STALE_COMPLETION"}});
-                }
-                AppConfig config;
-                {
-                    std::shared_lock<std::shared_mutex> lock(app_config_mu);
-                    config = *deps.app_config;
-                }
-                // Settings > General turned predictions off: never call a model.
-                if (!config.web_ui.follow_up_prompts) return reply(200, {{"completion_key", key}, {"prompt", ""}});
-                const auto model = entry->model_binding ? entry->model_binding->state_snapshot().name : std::string{};
-                const auto prompt = generate_session_follow_up_prompt(config, model, *context);
-                const auto latest = read_follow_up_context(path);
-                if (entry->loop->is_busy() || !latest || latest->completion_key != key ||
-                    deps.session_registry->acquire(id) != entry) {
-                    return reply(409, {{"error", "STALE_COMPLETION"}});
-                }
-                return reply(200, {{"completion_key", key}, {"prompt", prompt.value_or("")}});
+                // A turn that just ended may still be generating; wait for it
+                // (15 s model budget plus reading), then read the stored result.
+                const auto prompt = deps.session_registry->follow_up_prompts().lookup(
+                    id, key, std::chrono::seconds(20));
+                return reply(200, {{"completion_key", key}, {"prompt", prompt}});
             } catch (const std::exception&) {
-                // This optional assistance never produces a transcript error or
-                // exposes provider responses/configuration to the browser.
                 return reply(200, {{"completion_key", key}, {"prompt", ""}});
             }
         });

@@ -398,13 +398,22 @@ json HomeIntentPromptCache::snapshot(std::uint64_t activity_revision) const {
 }
 
 std::shared_ptr<std::atomic<bool>> HomeIntentPromptCache::begin(
-    bool force, std::int64_t now_ms, std::uint64_t activity_revision) {
+    bool force, std::int64_t now_ms, std::uint64_t activity_revision, std::int64_t last_activity_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stopped_ || request_ || (!force && now_ms < next_refresh_at_ms_)) return {};
+    if (stopped_ || request_) return {};
+    // The home page has no batch yet: generate one right away. Only the first
+    // attempt in this process; a failure does not retry on an idle timer.
+    const bool first = !attempted_;
+    if (!force && !first && now_ms < next_refresh_at_ms_) return {};
     // Even a cache-only check advances the deadline: clients schedule their
     // next POST from this value and must not spin on an expired deadline.
     next_refresh_at_ms_ = now_ms + kHomeIntentRefreshMs;
-    if (!force && generated_activity_revision_ == activity_revision) return {};
+    if (!force && !first) {
+        if (generated_activity_revision_ == activity_revision) return {};
+        // Conversation stopped more than 30 minutes ago: keep the batch shown.
+        if (last_activity_ms <= 0 || now_ms - last_activity_ms > kHomeIntentActiveWindowMs) return {};
+    }
+    attempted_ = true;
     request_ = std::make_shared<std::atomic<bool>>(false);
     request_activity_revision_ = activity_revision;
     error_.clear();

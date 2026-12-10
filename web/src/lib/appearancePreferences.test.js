@@ -15,7 +15,7 @@ import {
 // 代码明暗默认跟随主题;天气效果默认只在新建任务首页。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
-  followUpPrompts: true, busySendMode: 'steer', sideChatRetention: '30m', codeTheme: 'auto',
+  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', sideChatRetention: '30m', codeTheme: 'auto',
 });
 
 async function run(name, fn) {
@@ -122,6 +122,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     weather_placement: 'home',
     subagent_avatar_style: 'geometric',
     follow_up_prompts: true,
+    home_intent_prompts: true,
     busy_send_mode: 'steer',
     side_chat_retention: '30m',
     code_theme: 'auto',
@@ -440,6 +441,27 @@ await run('输入框设置缺省为预测开与插话，经 API 读回并在其�
   await controller.change({ busySendMode: 'steer', followUpPrompts: true });
   assert.equal(saves.at(-1).busy_send_mode, 'steer');
   assert.equal(saves.at(-1).follow_up_prompts, true);
+  assert.equal(saves.at(-1).font_size, 'large');
+});
+
+// 场景:设置 > 常规 > 输入框 关掉「生成首页任务建议」(daemon 的 web_ui.home_intent_prompts)。
+// 期望:缺省与非布尔值都按开(旧 daemon 不返回这个键);关掉后读回为关,随后改别的外观设置时
+// 一起发给 daemon,不会被冲回默认。
+// 回归防护:这个开关是用户为了「什么都不做也扣费」要的,被冲回默认等于又开始生成。
+await run('首页任务建议开关缺省为开，关掉后在其它偏好修改时保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).homeIntentPrompts, true);
+  assert.equal(normalizeAppearancePreferences({ home_intent_prompts: 'off' }).homeIntentPrompts, true);
+  assert.equal(parseAppearancePreferences({ theme: 'dark', color_theme: 'orange', font_size: 'small' }).homeIntentPrompts, true);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {},
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore({ theme: 'system', color_theme: 'blue', font_size: 'medium', home_intent_prompts: false }), true);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves.at(-1).home_intent_prompts, false);
+  await controller.change({ homeIntentPrompts: true });
+  assert.equal(saves.at(-1).home_intent_prompts, true);
   assert.equal(saves.at(-1).font_size, 'large');
 });
 

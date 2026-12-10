@@ -9,8 +9,10 @@ export function useFollowUpPrompt({ sessionRef, transcript, api, enabled = true,
   const subscribe = useCallback((notify) => followUpPromptStore.subscribe(scope, completion, notify), [scope, completion]);
   const getSnapshot = useCallback(() => followUpPromptStore.get(scope, completion), [scope, completion]);
   const record = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  // One gate covers both the first loaded idle view and a live turn ending,
-  // including tool-only endings. No focus listener, debounce or polling.
+  // The daemon generates the prediction once when the turn completes and stores
+  // it; this request only reads it (waiting briefly for a turn that just ended),
+  // so opening an old session never spends model tokens. No focus listener,
+  // debounce or polling.
   useEffect(() => {
     if (!completion) return;
     followUpPromptStore.ensure(scope, completion, (key) => api.followUpPrompt(sid, key), { draftReady, hasDraft });

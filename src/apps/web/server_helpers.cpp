@@ -132,6 +132,7 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"theme_sounds", cfg.theme_sounds},
         {"subagent_avatar_style", cfg.subagent_avatar_style},
         {"follow_up_prompts", cfg.follow_up_prompts},
+        {"home_intent_prompts", cfg.home_intent_prompts},
         {"busy_send_mode", cfg.busy_send_mode},
         {"side_chat_retention", cfg.side_chat_retention},
         {"code_theme", cfg.code_theme},

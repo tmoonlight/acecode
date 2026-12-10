@@ -1097,6 +1097,8 @@ static AppConfig load_config_from_path_once(
                     // Invalid composer preferences keep their defaults.
                     if (uij.contains("follow_up_prompts") && uij["follow_up_prompts"].is_boolean())
                         cfg.web_ui.follow_up_prompts = uij["follow_up_prompts"].get<bool>();
+                    if (uij.contains("home_intent_prompts") && uij["home_intent_prompts"].is_boolean())
+                        cfg.web_ui.home_intent_prompts = uij["home_intent_prompts"].get<bool>();
                     if (uij.contains("busy_send_mode") && uij["busy_send_mode"].is_string() &&
                         is_valid_web_ui_busy_send_mode(uij["busy_send_mode"].get<std::string>()))
                         cfg.web_ui.busy_send_mode = uij["busy_send_mode"].get<std::string>();
@@ -2309,6 +2311,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["subagent_avatar_style"] = cfg.web_ui.subagent_avatar_style;
         if (cfg.web_ui.follow_up_prompts != web_ui_d.follow_up_prompts)
             web_uij["follow_up_prompts"] = cfg.web_ui.follow_up_prompts;
+        if (cfg.web_ui.home_intent_prompts != web_ui_d.home_intent_prompts)
+            web_uij["home_intent_prompts"] = cfg.web_ui.home_intent_prompts;
         if (cfg.web_ui.busy_send_mode != web_ui_d.busy_send_mode)
             web_uij["busy_send_mode"] = cfg.web_ui.busy_send_mode;
         if (cfg.web_ui.side_chat_retention != web_ui_d.side_chat_retention)

@@ -584,6 +584,32 @@ TEST(ConfigWebUiPreferencesComposer, NonDefaultValuesRoundTripAndDefaultsAreOmit
     std::filesystem::remove(path, ec);
 }
 
+// 场景:设置 > 常规 > 输入框「生成首页任务建议」存在 config.json 的 web_ui.home_intent_prompts。
+// 期望:默认开(与加开关之前一致);旧配置没有这个键或类型不对按开加载;关掉后写盘并能读回,
+// 改回开后这个键不落盘。
+TEST(ConfigWebUiPreferencesComposer, HomeIntentPromptsSwitchRoundTrips) {
+    EXPECT_TRUE(WebUiPreferencesConfig{}.home_intent_prompts);
+    const auto path = temp_config_path("home-intent-switch");
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"home_intent_prompts", "off"}}}});
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.home_intent_prompts);
+    AppConfig cfg;
+    cfg.web_ui.home_intent_prompts = false;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_EQ(nlohmann::json::parse(input)["web_ui"]["home_intent_prompts"], false);
+    }
+    EXPECT_FALSE(load_config_from_path(path.string()).web_ui.home_intent_prompts);
+    cfg.web_ui.home_intent_prompts = true;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // 场景:设置 > 常规 > 侧边聊天保留时间(半小时 / 一天 / 永久)存在 config.json 的 web_ui 里。
 // 期望:默认半小时(30m),与加三档选择之前的默认分钟数一致;旧配置没有这个键、值不认识
 // 或类型不对时按默认加载,不影响同段其他设置;校验函数只认 30m / 1d / forever。

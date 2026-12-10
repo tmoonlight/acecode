@@ -287,7 +287,9 @@ export function App() {
   useEffect(() => installNativeFileDropRouter(), []);
 
   const [authState, setAuthState] = useState('checking'); // 'checking' | 'ok' | 'need-token'
-  const homeIntentState = useHomeIntentPrompts(api, authState === 'ok');
+  // 设置 > 常规 > 输入框「生成首页任务建议」:关掉时不请求、不调模型,首页只显示固定卡片。
+  const [homeIntentPrompts, setHomeIntentPrompts] = useState(initialAppearance.homeIntentPrompts);
+  const homeIntentState = useHomeIntentPrompts(api, authState === 'ok' && homeIntentPrompts);
   const computerUseScope = apiConnectionScope(api);
   useEffect(() => {
     if (authState !== 'ok') return undefined;
@@ -481,6 +483,7 @@ export function App() {
     setSubagentAvatarStyle(next.subagentAvatarStyle);
     setWeatherPlacement(next.weatherPlacement);
     setFollowUpPrompts(next.followUpPrompts);
+    setHomeIntentPrompts(next.homeIntentPrompts);
     setBusySendMode(next.busySendMode);
     setSideChatRetention(next.sideChatRetention);
     setCodeTheme(next.codeTheme);
@@ -505,6 +508,7 @@ export function App() {
         themeSounds: bootstrapAppearance?.themeSounds ?? themeSounds,
         subagentAvatarStyle,
         followUpPrompts,
+        homeIntentPrompts,
         busySendMode,
         sideChatRetention,
         codeTheme: bootstrapAppearance?.codeTheme ?? codeThemePreference,
@@ -2543,6 +2547,8 @@ export function App() {
             onSubagentAvatarStyleChange={(next) => changeAppearance({ subagentAvatarStyle: next })}
             followUpPrompts={followUpPrompts}
             onFollowUpPromptsChange={(next) => changeAppearance({ followUpPrompts: next })}
+            homeIntentPrompts={homeIntentPrompts}
+            onHomeIntentPromptsChange={(next) => changeAppearance({ homeIntentPrompts: next })}
             busySendMode={busySendMode}
             onBusySendModeChange={(next) => changeAppearance({ busySendMode: next })}
             sideChatRetention={sideChatRetention}

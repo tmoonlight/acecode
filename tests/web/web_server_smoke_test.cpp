@@ -629,6 +629,13 @@ struct WebServerFixture {
         deps.expert_registry = expert_registry.get();
         deps.template_permissions = &template_perm;
         deps.hook_manager = hook_manager.get();
+        // 回合结束会生成输入框预测;这里的假模型按请求数断言,预测不能混进去
+        // (预测本身在 follow_up_prompt_route_test.cpp 里测)。
+        deps.follow_up_generator = [](const acecode::AppConfig&, const std::string&,
+                                      const acecode::FollowUpContext&,
+                                      std::shared_ptr<const std::atomic<bool>>) {
+            return std::optional<std::string>{};
+        };
         registry = std::make_unique<acecode::SessionRegistry>(std::move(deps));
         client = session_client_factory
             ? session_client_factory(*registry)
@@ -11707,6 +11714,65 @@ TEST(WebServerHttp, HomeIntentPromptsGeneratedStateResetsOnlyForNewConversationC
     reply_during_generation.store(true);
     EXPECT_EQ(refresh(true)["generated"], false); // Do not swallow an in-flight reply.
     EXPECT_EQ(calls.load(), 3);
+}
+
+// 场景:设置 > 常规 > 输入框 关掉「生成首页任务建议」;旧页面仍按定时器、或按 Ctrl+Y 请求刷新。
+// 期望:开关经 PUT 落进配置(类型不对 400);关掉期间自动刷新和强制刷新都不调模型;重新打开后
+// 进程里第一次请求照常立刻生成。
+// 回归:原来这个功能没有开关,用户什么都不做也会因为它扣费。
+TEST(WebServerHttp, HomeIntentPromptsSwitchStopsEveryModelCall) {
+    WebServerFixture fx;
+    ScopedHomeOverride isolated_home(fx.tmp_dir / "home");
+    acecode::SessionManager conversation;
+    conversation.start_session(fx.cwd, "test", "test");
+    acecode::ChatMessage user; user.role = "user"; user.content = "Review the pending work";
+    user.timestamp = acecode::SessionStorage::now_iso8601();
+    ASSERT_TRUE(conversation.try_on_message(user));
+    const auto source_dir = fx.projects_dir / "intent_switch";
+    std::filesystem::create_directories(source_dir);
+    const auto meta = conversation.load_session_meta(conversation.current_session_id());
+    ASSERT_TRUE(acecode::SessionStorage::write_meta(
+        acecode::SessionStorage::meta_path(source_dir.string(), meta.id), meta));
+    ASSERT_TRUE(acecode::SessionStorage::append_message(
+        acecode::SessionStorage::session_path(source_dir.string(), meta.id), user));
+    std::atomic<int> calls{0};
+    LocalUpdateServer upstream([&](httplib::Server& server) {
+        server.Post("/v1/chat/completions", [&](const httplib::Request&, httplib::Response& response) {
+            ++calls;
+            response.set_content(json{{"choices", json::array({
+                {{"message", {{"role", "assistant"}, {"content", R"({"suggestions":[]})"}}},
+                 {"finish_reason", "stop"}}
+            })}}.dump(), "application/json");
+        });
+    });
+    {
+        std::lock_guard<std::shared_mutex> lock(fx.app_config_mu);
+        acecode::ModelProfile profile;
+        profile.name = "intent-switch"; profile.provider = "openai"; profile.model = profile.name;
+        profile.base_url = upstream.base_url() + "v1"; profile.api_key = "local-test-key";
+        fx.cfg.saved_models.push_back(profile);
+        fx.cfg.summary_generation.model_name = profile.name;
+    }
+    const auto prefs = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    EXPECT_EQ(json::parse(cpr::Get(prefs).text)["home_intent_prompts"], true);
+    EXPECT_EQ(cpr::Put(prefs, headers, cpr::Body{R"({"home_intent_prompts":"off"})"}).status_code, 400);
+    const auto off = cpr::Put(prefs, headers, cpr::Body{R"({"home_intent_prompts":false})"});
+    ASSERT_EQ(off.status_code, 200) << off.text;
+    EXPECT_EQ(json::parse(off.text)["home_intent_prompts"], false);
+    EXPECT_FALSE(fx.cfg.web_ui.home_intent_prompts);
+    const auto url = cpr::Url{fx.url("/api/home/intent-prompts")};
+    for (const char* body : {R"({})", R"({"force":true})"}) {
+        const auto response = cpr::Post(url, cpr::Body{body}, cpr::Timeout{10000});
+        ASSERT_EQ(response.status_code, 200) << response.text;
+        EXPECT_EQ(json::parse(response.text)["refreshing"], false) << body;
+    }
+    EXPECT_EQ(calls.load(), 0);
+    ASSERT_EQ(cpr::Put(prefs, headers, cpr::Body{R"({"home_intent_prompts":true})"}).status_code, 200);
+    const auto on = cpr::Post(url, cpr::Body{"{}"}, cpr::Timeout{10000});
+    ASSERT_EQ(on.status_code, 200) << on.text;
+    EXPECT_EQ(json::parse(on.text)["error"], "") << on.text;
+    EXPECT_EQ(calls.load(), 1);
 }
 
 // 场景：会话元数据是旧格式(没有 last_user_message_at)，最近一条用户消息只记在 JSONL 里。

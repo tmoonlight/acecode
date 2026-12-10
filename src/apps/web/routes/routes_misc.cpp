@@ -2390,6 +2390,13 @@ void WebServer::Impl::register_ui_preferences() {
                                     "follow_up_prompts must be a boolean");
                 }
             }
+            if (body.contains("home_intent_prompts")) {
+                has_supported_field = true;
+                if (!body["home_intent_prompts"].is_boolean()) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "home_intent_prompts must be a boolean");
+                }
+            }
             if (body.contains("busy_send_mode")) {
                 has_supported_field = true;
                 if (!body["busy_send_mode"].is_string() ||
@@ -2483,6 +2490,10 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("follow_up_prompts")) {
                 deps.app_config->web_ui.follow_up_prompts =
                     body["follow_up_prompts"].get<bool>();
+            }
+            if (body.contains("home_intent_prompts")) {
+                deps.app_config->web_ui.home_intent_prompts =
+                    body["home_intent_prompts"].get<bool>();
             }
             if (body.contains("busy_send_mode")) {
                 deps.app_config->web_ui.busy_send_mode =

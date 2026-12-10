@@ -64,7 +64,16 @@ void WebServer::Impl::register_home_intent_prompts() {
         if (!body.is_object() || (body.contains("force") && !body["force"].is_boolean()))
             return respond(req, 400, {{"error", "BAD_REQUEST"}});
         const bool force = body.value("force", false);
-        auto cancellation = home_intent_prompts.begin(force, now_unix_ms(), session_conversation_activity_revision());
+        bool enabled = false;
+        {
+            std::shared_lock<std::shared_mutex> lock(app_config_mu);
+            enabled = deps.app_config->web_ui.home_intent_prompts;
+        }
+        // Settings > General turned the generated home cards off: never call a model,
+        // not even for a manual refresh from an older page.
+        if (!enabled) return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
+        auto cancellation = home_intent_prompts.begin(force, now_unix_ms(), session_conversation_activity_revision(),
+                                                      session_conversation_last_activity_ms());
         if (!cancellation)
             return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
         // Shutdown and the model deadline set `cancellation`; preparation stops on

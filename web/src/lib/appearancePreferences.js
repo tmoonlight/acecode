@@ -30,6 +30,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   // 设置 > 常规 > 输入框:显示预测消息 / 后续消息处理方式。与外观一起存在 daemon 的 web_ui 里,
   // 桌面版启动注入不带这两项,启动后由 GET 补上。
   followUpPrompts: true,
+  // 同组:首页任务建议是否由模型按最近会话生成;关掉时首页只显示固定卡片,不调模型。
+  homeIntentPrompts: true,
   busySendMode: DEFAULT_BUSY_SEND_MODE,
   // 设置 > 常规 > 侧边聊天保留时间:30m / 1d / forever,同样启动后由 GET 补上。
   sideChatRetention: DEFAULT_SIDE_CHAT_RETENTION,
@@ -108,6 +110,10 @@ function inputFollowUpPrompts(value) {
   return (value?.follow_up_prompts ?? value?.followUpPrompts) !== false;
 }
 
+function inputHomeIntentPrompts(value) {
+  return (value?.home_intent_prompts ?? value?.homeIntentPrompts) !== false;
+}
+
 function inputBusySendMode(value) {
   return normalizeBusySendMode(value?.busy_send_mode ?? value?.busySendMode);
 }
@@ -161,6 +167,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     themeSounds: inputThemeSounds(value),
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
+    homeIntentPrompts: inputHomeIntentPrompts(value),
     busySendMode: inputBusySendMode(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
@@ -188,6 +195,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     themeSounds: inputThemeSounds(value),
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
+    homeIntentPrompts: inputHomeIntentPrompts(value),
     busySendMode: inputBusySendMode(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
@@ -232,6 +240,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     followUpPrompts: patch?.followUpPrompts
       ?? patch?.follow_up_prompts
       ?? current?.followUpPrompts,
+    homeIntentPrompts: patch?.homeIntentPrompts
+      ?? patch?.home_intent_prompts
+      ?? current?.homeIntentPrompts,
     busySendMode: patch?.busySendMode
       ?? patch?.busy_send_mode
       ?? current?.busySendMode,
@@ -257,6 +268,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     theme_sounds: normalized.themeSounds,
     subagent_avatar_style: normalized.subagentAvatarStyle,
     follow_up_prompts: normalized.followUpPrompts,
+    home_intent_prompts: normalized.homeIntentPrompts,
     busy_send_mode: normalized.busySendMode,
     side_chat_retention: normalized.sideChatRetention,
     code_theme: normalized.codeTheme,

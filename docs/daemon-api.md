@@ -334,7 +334,7 @@ download when nothing changed.
 | GET | `/api/sessions/:id/attachments/:attachment_id/blob` | download attachment bytes |
 | POST | `/api/sessions/:id/commands` | run daemon builtin slash command |
 | POST | `/api/sessions/:id/side-question` | run isolated one-turn `/btw` question |
-| POST | `/api/sessions/:id/follow-up-prompt` | generate one tool-free composer suggestion for a completed turn |
+| POST | `/api/sessions/:id/follow-up-prompt` | read the composer suggestion stored when a turn completed (never calls a model) |
 | POST | `/api/sessions/:id/side-chat/send` | send a side chat message to the main session (steer or new turn) |
 | PUT | `/api/sessions/:id/expert` | switch the active session expert for subsequent turns |
 | DELETE | `/api/sessions/:id/expert` | clear the persisted/UI expert binding without rebuilding live context |
@@ -2138,20 +2138,33 @@ is missing. All other codes match `/turn/steer`.
 
 ### `POST /api/sessions/:id/follow-up-prompt`
 
-Requests an optional next user message for an active, idle session. The body is
+Reads the optional next user message stored for a completed turn. The body is
 `{"completion_key":"<user_message_uuid>:<completed_at_ms>"}`, using the latest
-persisted `turn_timing` record with `status: "completed"`. Loading/running,
-aborted and failed turns are ineligible. The server checks the identity both
-before and after generation and returns `409 STALE_COMPLETION` if it changed.
-Invalid keys return 400; unknown active sessions return 404.
+persisted `turn_timing` record with `status: "completed"`. Invalid keys return
+400; unknown active sessions return 404. **This endpoint never calls a model.**
+
+The prediction is generated once, when the turn completes normally
+(`SessionRegistry::start_follow_up_prompt` → `FollowUpPromptService`), and
+stored in `<data_dir>/follow-up-prompts.sqlite3` (one row per session, the
+latest completed turn wins; not written to the transcript and not touching the
+session's `updated_at`). Only daemon main sessions get one: sub-agent,
+scheduled-task (LOOP) and headless sessions do not, nor turns whose last user
+message came from a message channel (`metadata.channel`). Goal-continuation and
+background-task wake turns write no completed `turn_timing`, so they never
+produce one either. Generation
+is skipped while `web_ui.follow_up_prompts` is `false`, and the result is
+discarded when a new user message arrived meanwhile. It uses bounded recent
+visible messages, the summary-model fallback chain (with the current session
+model as context), a separate tool-free provider request and a 15-second model
+budget; it does not call tools, append messages, change the main provider or
+start a turn.
 
 A successful response is `{"completion_key":"...","prompt":"Run the tests."}`.
-The prompt can be empty when context or a usable model answer is unavailable,
-or when `web_ui.follow_up_prompts` is `false` (no model is called then).
-Generation uses bounded recent visible messages, the summary-model fallback
-chain (with the current session model as context), a separate tool-free provider
-request and a 15-second model budget. It does not call tools, append messages,
-change the main provider or start a turn. No transcript/provider text is included
+If that session is still generating (a turn that just ended) the request waits
+up to 20 seconds for it. The prompt is empty when nothing was stored for that
+completion (an old turn, a different completion, a failed or empty generation)
+or when `web_ui.follow_up_prompts` is `false`, so opening an old session costs
+no model tokens. No transcript/provider text is included
 in errors. Before calling this endpoint, clients wait for successful current-session
 draft restoration and skip that completion if there is unsent text (including
 whitespace), structured draft content, attachments or context. Clearing that draft
@@ -4251,6 +4264,7 @@ Returns:
   "theme_sounds": true,
   "subagent_avatar_style": "geometric",
   "follow_up_prompts": true,
+  "home_intent_prompts": true,
   "busy_send_mode": "steer",
   "side_chat_retention": "30m",
   "code_theme": "auto"
@@ -4298,6 +4312,12 @@ send button) does while a turn is running: `steer` inserts the message into the
 running turn, `queue` sends it after the turn; Ctrl+Enter always does the other.
 Both are persisted and rejected with `400` when malformed; they are not part of
 the Desktop appearance bootstrap, so the client applies them after this GET.
+
+`home_intent_prompts` (boolean, default `true`) is the composer row "生成首页任务建议"
+under Settings > General. Off, the client stops requesting home task cards and
+shows the fixed ones, and `POST /api/home/intent-prompts` returns the cached
+snapshot without calling a model (including `force: true`). Persisted, rejected
+with `400` when not a boolean, not part of the Desktop appearance bootstrap.
 
 `side_chat_retention` is how long a finished side chat is kept (Settings >
 General): `30m` (default), `1d`, or `forever`. The client clears a side chat
@@ -7185,10 +7205,25 @@ daemon 共用:位置 6 小时、天气 15 分钟内有效,一次失败后 5 分�
 
 `generated: true` 表示当前主会话活动已成功生成过建议（包含空建议）。仅当主会话
 成功记入新的真实用户提问或助手可见回复时重置为 false；工具、思考、元数据修改、
-草稿和历史读取/恢复/重写不重置。自动 POST 同时检查截止时间和该状态；已生成时
-不扫描会话、不调用模型，仅返回缓存并将下次检查推迟 30 分钟。此状态与缓存共用
-进程生命周期，多窗口共享；`force: true` 可主动绕过时间与活动限制。生成过程中
-到达的新消息仍保持待生成，失败保留旧建议及旧成功版本。
+草稿和历史读取/恢复/重写不重置。此状态与缓存共用进程生命周期，多窗口共享。
+
+`web_ui.home_intent_prompts` 为 `false`(设置 > 常规 > 输入框「生成首页任务建议」关掉)时,
+POST 直接返回缓存、任何情况下都不调模型(包括 `force: true`),前端也不再请求。
+
+自动 POST 何时真正调模型(`HomeIntentPromptCache::begin`):
+
+- 进程里第一次请求(首页还没有一批建议)立刻生成,不看截止时间与活动;只试这一次,
+  失败不会在空闲时按 30 分钟重试。
+- 之后每 30 分钟一次检查,两个条件都满足才生成:上一批之后有新的真实会话消息
+  (`generated: false`),并且最后一条真实会话消息在 30 分钟内
+  (`session_conversation_last_activity_ms`,会话还在进行)。会话停下超过 30 分钟就
+  不再生成,继续显示上一批,直到再有人聊天。
+- 「真实会话消息」只算主会话里新记入的用户提问和助手可见回复;回合计时、压缩摘要、
+  系统通知、改标题、隐藏的目标续跑提示、子代理消息,以及预测消息、标题、记忆摘要
+  这类生成活动都不算。
+- 不生成时不扫描会话、不调用模型，仅返回缓存并将下次检查推迟 30 分钟。
+  `force: true` 可主动绕过时间与活动限制。生成过程中到达的新消息仍保持待生成，
+  失败保留旧建议及旧成功版本。
 
 建议包含 `category`（writing / exploration / execution / thinking）、`title`、
 `description`、`prompt`、`source_session_id`、`workspace: {hash,cwd,name,noWorkspace}`。
