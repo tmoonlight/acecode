@@ -137,7 +137,7 @@ await run('a file changed elsewhere is reloaded when clean and asked about when 
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   assert.equal(store.revision, 'other');
   assert.equal(store.slideIndex, 4, 'reloading keeps the current slide');
-  store.newSlide();
+  await store.newSlide();
   api.revision = 'other2';
   await store.save();
   assert.equal(store.conflict, 'other2');
@@ -153,7 +153,7 @@ await run('a file changed elsewhere is reloaded when clean and asked about when 
 // 期望:撤销把文件退回改之前的原字节,重做再换回来;自己改过之后不能再重做;期间文件又被别处改了就不覆盖。
 await run('undo goes back to the version before the file was changed elsewhere', async () => {
   const { api, store } = await openStore();
-  const settle = async () => { while (store.restoring) await new Promise((resolve) => { setTimeout(resolve, 5); }); };
+  const settle = async () => { while (store.busy) await new Promise((resolve) => { setTimeout(resolve, 5); }); };
   const changed = openPresentation(fixture);
   changed.duplicateSlide(changed.snapshot().slides[0].id, 1);
   const theirs = changed.save();
@@ -164,9 +164,10 @@ await run('undo goes back to the version before the file was changed elsewhere',
   assert.equal(store.snapshot.slides.length, 7);
   assert.equal(store.canUndo, true);
   store.undo();
-  assert.equal(store.canUndo, false, 'one press, one version');
+  store.undo(); // 还在换内容时又按了一下:不算
   await settle();
   assert.equal(store.snapshot.slides.length, 6);
+  assert.equal(store.canUndo, false);
   assert.deepEqual(api.bytes, fixture);
   store.redo();
   await settle();
@@ -174,7 +175,7 @@ await run('undo goes back to the version before the file was changed elsewhere',
   assert.deepEqual(api.bytes, theirs);
   store.undo();
   await settle();
-  store.newSlide();
+  await store.newSlide();
   assert.equal(store.canRedo, false, 'a new edit drops the other branch');
   store.undo();
   await store.save();
@@ -196,7 +197,7 @@ await run('a late answer about the revision before our own save is not a foreign
   let answer;
   api.slidesRevision = () => new Promise((resolve) => { answer = resolve; });
   const check = store.checkRevision();
-  store.newSlide();
+  await store.newSlide();
   await store.save();
   const { generation } = store;
   answer({ revision: 'r0' });
@@ -210,7 +211,7 @@ await run('a locked file is retried and other failures keep the edit', async () 
   const { api, store } = await openStore();
   const save = api.saveSlides;
   api.saveSlides = async () => { throw Object.assign(new Error('locked'), { status: 423 }); };
-  store.newSlide();
+  await store.newSlide();
   await store.save();
   assert.equal(store.saveState, 'busy');
   assert.equal(store.dirty, true);
@@ -224,7 +225,7 @@ await run('a read-only deck refuses every change', async () => {
   const api = fakeApi();
   api.editable = false;
   const { store } = await openStore(api);
-  store.newSlide();
+  await store.newSlide();
   assert.equal(store.snapshot.slides.length, 6);
   assert.equal(store.startTextEdit(store.slide.shapes[0].id), false);
   store.dispose();

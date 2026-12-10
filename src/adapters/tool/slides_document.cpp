@@ -7,8 +7,10 @@
 #include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 
 namespace acecode {
 namespace {
@@ -66,6 +68,24 @@ SlidesUpdate update_slides_file(const SlidesUpdateRequest& request) {
         out.revision = sha256_hex(prepared.bytes);
     }
     out.status = SlidesUpdate::Status::Saved;
+    return out;
+}
+
+SlidesUpdate create_slides_file(const std::string& path, const std::string& bytes, const std::function<void()>& before_write) {
+    const auto guard = MtimeTracker::instance().acquire_write_guard(path);
+    SlidesUpdate out;
+    std::error_code ec;
+    if (std::filesystem::exists(path_from_utf8(path), ec)) {
+        out.status = SlidesUpdate::Status::Conflict;
+        return out;
+    }
+    if (bytes.empty()) return out;
+    if (before_write) before_write();
+    std::filesystem::create_directories(path_from_utf8(path).parent_path(), ec);
+    if (!slides::replace_slides_file(path, bytes)) return out;
+    out.status = SlidesUpdate::Status::Saved;
+    out.written = true;
+    out.revision = sha256_hex(bytes);
     return out;
 }
 

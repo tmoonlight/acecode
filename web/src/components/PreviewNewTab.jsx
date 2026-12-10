@@ -1,5 +1,5 @@
 // 右侧详情面板加号打开的空白页签(版式照 Codex 桌面版的 New Tab「打开」区):
-// 文件 / 终端 / 侧边聊天 / 变更 / 浏览器。点一张卡片,对应内容就接替这个页签;
+// 文件 / 幻灯片 / 终端 / 侧边聊天 / 变更 / 浏览器。点一张卡片,对应内容就接替这个页签;
 // 没开成(取消选文件、建终端失败)时页签原样留着。下面的「最近关闭」列出还能重新打开的
 // 页签(与 Ctrl+Shift+T 同一个队列,队列空时不显示)。
 //
@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildShellMenuItems, normalizeShells } from '../lib/consoleShells.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
+import { SLIDE_THEMES } from '../lib/slides/themes.js';
 import { GitBashPathDialog } from './GitBashPathDialog.jsx';
 import { VsIcon } from './Icon.jsx';
 
@@ -18,6 +19,47 @@ function ToolCard({ icon, label, disabled, onClick }) {
       <VsIcon name={icon} size={16} />
       <span>{label}</span>
     </button>
+  );
+}
+
+// 幻灯片卡片:点卡片本身在工作目录里新建一份空白 PPT 并打开;右侧箭头选外观。只有桌面版能改文件,
+// 别处不显示。
+function SlidesCard({ api, disabled, onOpen }) {
+  const cardRef = useRef(null);
+  const [editable, setEditable] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.health?.().then((health) => { if (alive) setEditable(health?.desktop_managed === true); }, () => {});
+    return () => { alive = false; };
+  }, [api]);
+
+  if (!editable) return null;
+  const blocked = disabled || !onOpen;
+  return (
+    <div ref={cardRef} className="ace-preview-newtab-card ace-preview-newtab-split">
+      <button type="button" className="ace-preview-newtab-split-main" disabled={blocked} onClick={() => onOpen()}>
+        <VsIcon name="Slides" size={16} />
+        <span>幻灯片</span>
+      </button>
+      <button type="button" className="ace-preview-newtab-split-caret" title="选择外观" aria-label="选择外观"
+        aria-haspopup="menu" aria-expanded={menuOpen} disabled={blocked} onClick={() => setMenuOpen((value) => !value)}>
+        <VsIcon name="expandDown" size={14} />
+      </button>
+      {menuOpen && (
+        <AnchoredMenu anchorRef={cardRef} onClose={() => setMenuOpen(false)} width={184} align="end"
+          className="ace-console-shell-menu" role="menu">
+          {SLIDE_THEMES.map((theme) => (
+            <button key={theme.id} type="button" role="menuitem" className="ace-console-shell-item"
+              onClick={() => { setMenuOpen(false); onOpen(theme.id); }}>
+              <span className="ace-slide-theme-dot" style={{ background: theme.back, color: theme.accents[0] }} />
+              <span className="ace-console-shell-label">{theme.name}</span>
+            </button>
+          ))}
+        </AnchoredMenu>
+      )}
+    </div>
   );
 }
 
@@ -127,6 +169,7 @@ export function PreviewNewTab({
   api,
   browserAvailable = false,
   onOpenFile,
+  onOpenSlides,
   onOpenTerminal,
   onOpenSideChat,
   onOpenChanges,
@@ -155,6 +198,7 @@ export function PreviewNewTab({
         <h3 className="ace-preview-newtab-heading">打开</h3>
         <div className="ace-preview-newtab-grid">
           <ToolCard icon="folderOpen" label="文件" disabled={pending || !onOpenFile} onClick={run(onOpenFile)} />
+          <SlidesCard api={api} disabled={pending} onOpen={onOpenSlides ? run(onOpenSlides) : null} />
           <TerminalCard api={api} disabled={pending} onOpen={onOpenTerminal ? run(onOpenTerminal) : null} />
           <ToolCard icon="chat" label="侧边聊天" disabled={pending || !onOpenSideChat} onClick={run(onOpenSideChat)} />
           <ToolCard icon="diff" label="变更" disabled={pending || !onOpenChanges} onClick={run(onOpenChanges)} />

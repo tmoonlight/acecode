@@ -22,7 +22,8 @@ double number(const XmlNode& node, std::string_view name) { return std::strtod(n
 struct Frame {
     ShapeRect rect;
     std::optional<ShapeRect> inner; // 组合内部的坐标系
-    bool rotated = false;
+    double rotation = 0;
+    bool flipped = false;
 };
 
 std::optional<Frame> read_frame(const XmlDocument& doc, int transform) {
@@ -32,7 +33,8 @@ std::optional<Frame> read_frame(const XmlDocument& doc, int transform) {
     Frame out;
     out.rect = {number(doc.node(offset), "x"), number(doc.node(offset), "y"),
                 number(doc.node(extent), "cx"), number(doc.node(extent), "cy")};
-    out.rotated = std::fmod(number(doc.node(transform), "rot"), 21600000.0) != 0;
+    out.rotation = std::fmod(number(doc.node(transform), "rot") / 60000.0 + 360.0, 360.0);
+    out.flipped = doc.node(transform).value("flipH") == "1" || doc.node(transform).value("flipV") == "1";
     const int child_offset = doc.child(transform, "chOff");
     const int child_extent = doc.child(transform, "chExt");
     if (child_offset >= 0 && child_extent >= 0) {
@@ -40,14 +42,6 @@ std::optional<Frame> read_frame(const XmlDocument& doc, int transform) {
                               number(doc.node(child_extent), "cx"), number(doc.node(child_extent), "cy")};
     }
     return out;
-}
-
-// 形状自己的 xfrm 元素;没有返回 -1。
-int transform_of(const XmlDocument& doc, int shape) {
-    const auto local = doc.node(shape).local;
-    if (local == "graphicFrame") return doc.child(shape, "xfrm");
-    const int properties = doc.child(shape, local == "grpSp" ? "grpSpPr" : "spPr");
-    return properties < 0 ? -1 : doc.child(properties, "xfrm");
 }
 
 int non_visual(const XmlDocument& doc, int shape) {
@@ -82,7 +76,7 @@ std::optional<Frame> inherited_frame(const PptxPackage& package, const std::stri
         for (const int holder : doc->descendants(doc->root(), "ph")) {
             if (!accepts(doc->node(holder))) continue;
             const int shape = doc->node(doc->node(doc->node(holder).parent).parent).parent;
-            if (auto frame = read_frame(*doc, transform_of(*doc, shape))) return frame;
+            if (auto frame = read_frame(*doc, transform_node(*doc, shape))) return frame;
         }
         return std::nullopt;
     };
@@ -130,13 +124,13 @@ struct Mapping { // 组合内部坐标 → 页面坐标
 };
 
 void collect(const PptxPackage& package, SlideModel& model, int parent, int depth, const Mapping& mapping,
-             int container) {
+             int container, int group) {
     const auto& doc = model.doc;
     for (const int child : doc.node(parent).children) {
         const auto local = doc.node(child).local;
         if (local == "AlternateContent") {
             if (const int choice = doc.child(child, "Choice"); choice >= 0) {
-                collect(package, model, choice, depth, mapping, container >= 0 ? container : child);
+                collect(package, model, choice, depth, mapping, container >= 0 ? container : child, group);
             }
             continue;
         }
@@ -146,6 +140,11 @@ void collect(const PptxPackage& package, SlideModel& model, int parent, int dept
         info.container = container >= 0 ? container : child;
         info.alternate = container >= 0;
         info.depth = depth;
+        info.parent = group;
+        info.origin_x = mapping.x;
+        info.origin_y = mapping.y;
+        info.scale_x = mapping.sx;
+        info.scale_y = mapping.sy;
         if (const int wrapper = non_visual(doc, child); wrapper >= 0) {
             if (const int names = doc.child(wrapper, "cNvPr"); names >= 0) {
                 info.id = std::atoi(doc.node(names).value("id").c_str());
@@ -160,12 +159,13 @@ void collect(const PptxPackage& package, SlideModel& model, int parent, int dept
             info.placeholder = doc.node(holder).value("type");
             if (info.placeholder.empty()) info.placeholder = "content";
         }
-        auto frame = read_frame(doc, transform_of(doc, child));
+        auto frame = read_frame(doc, transform_node(doc, child));
         if (!frame && holder >= 0) frame = inherited_frame(package, model.layout_part, doc.node(holder));
         Mapping next = mapping;
         if (frame) {
             info.rect = mapping.apply(frame->rect);
-            info.rotated = frame->rotated;
+            info.rotation = frame->rotation;
+            info.flipped = frame->flipped;
             if (frame->inner) {
                 next.sx = mapping.sx * (frame->inner->w > 0 ? frame->rect.w / frame->inner->w : 1);
                 next.sy = mapping.sy * (frame->inner->h > 0 ? frame->rect.h / frame->inner->h : 1);
@@ -174,7 +174,7 @@ void collect(const PptxPackage& package, SlideModel& model, int parent, int dept
             }
         }
         model.shapes.push_back(std::move(info));
-        if (local == "grpSp") collect(package, model, child, depth + 1, next, container);
+        if (local == "grpSp") collect(package, model, child, depth + 1, next, container, static_cast<int>(model.shapes.size()) - 1);
     }
 }
 
@@ -313,6 +313,13 @@ const ShapeInfo* SlideModel::find(int id) const {
     return nullptr;
 }
 
+int transform_node(const XmlDocument& doc, int shape) {
+    const auto local = doc.node(shape).local;
+    if (local == "graphicFrame") return doc.child(shape, "xfrm");
+    const int properties = doc.child(shape, local == "grpSp" ? "grpSpPr" : "spPr");
+    return properties < 0 ? -1 : doc.child(properties, "xfrm");
+}
+
 std::string related_part(const PptxPackage& package, const std::string& part, std::string_view suffix) {
     if (part.empty()) return {};
     for (const auto& link : package.relationships(part)) {
@@ -328,17 +335,15 @@ std::optional<SlideModel> load_slide(const PptxPackage& package, const std::stri
     SlideModel model{part, related_part(package, part, "/slideLayout"), std::move(*doc), {}};
     const int tree = model.doc.descendant(model.doc.root(), "spTree");
     if (tree < 0) return std::nullopt;
-    collect(package, model, tree, 0, {}, -1);
+    collect(package, model, tree, 0, {}, -1, -1);
     return model;
 }
 
 std::vector<LayoutInfo> layouts(const PptxPackage& package) {
     std::vector<LayoutInfo> out;
-    for (const auto& master : package.relationships(package.presentation_part())) {
-        if (master.external || !ends_with(master.type, "/slideMaster")) continue;
-        for (const auto& link : package.relationships(master.target)) {
-            if (link.external || !ends_with(link.type, "/slideLayout") || !package.has(link.target)) continue;
-            out.push_back({link.target, layout_name(package, link.target)});
+    for (const auto& master : package.listed(package.presentation_part(), "sldMasterIdLst", "sldMasterId")) {
+        for (const auto& part : package.listed(master, "sldLayoutIdLst", "sldLayoutId")) {
+            if (package.has(part)) out.push_back({part, layout_name(package, part)});
         }
     }
     return out;
@@ -383,7 +388,7 @@ std::string describe_slide(const PptxPackage& package, std::size_t index) {
             out += " [" + px(shape.rect->x) + ", " + px(shape.rect->y) + ", " + px(shape.rect->w) + ", " +
                    px(shape.rect->h) + "]";
         }
-        if (shape.rotated) out += " rotated";
+        if (shape.rotation != 0) out += " rotated " + std::to_string(std::lround(shape.rotation)) + " degrees";
         out += '\n';
         const auto inner = indent + "    ";
         if (shape.table >= 0) describe_table(*slide, shape, inner, out);

@@ -4,145 +4,14 @@
 //     node scripts/test-slide-editor.mjs [--keep=<目录>]
 // --keep 把每一步存出的 pptx 和截图留在目录里,拿去用真 PowerPoint 打开(自己渲染看不出文件损坏)。
 // --measure=<pptx> 另外打开这份文件,打印打开耗时、拖动一步的耗时和页面内存。
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createServer } from 'vite';
+import { deck, keep, modelReplies, modelRequests, runSlideChecks, sample, temporary, web, workspace } from './slide-fixture.mjs';
 
-const web = fileURLToPath(new URL('../', import.meta.url));
-const repo = path.resolve(web, '..');
-const binary = process.env.ACE_DAEMON_BINARY;
-if (!binary) throw new Error('ACE_DAEMON_BINARY is required');
-const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
-  ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
-const keep = process.argv.find((arg) => arg.startsWith('--keep='))?.slice(7) || '';
 const measure = process.argv.find((arg) => arg.startsWith('--measure='))?.slice(10) || '';
-if (keep) fs.mkdirSync(keep, { recursive: true });
 
-const TOKEN = 'slide-editor-fixture';
-const temporary = fs.mkdtempSync(path.join(process.platform === 'win32' ? path.parse(binary).root : os.tmpdir(), 'ace-slides-'));
-const workspace = path.join(temporary, 'workspace');
-const profile = path.join(temporary, 'profile');
-const deck = path.join(workspace, '演示.pptx');
-const sample = path.join(repo, 'tests/fixtures/slides/features.pptx');
-for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
-fs.copyFileSync(sample, deck);
-
-const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
-let modelReply = '{}';
-const modelRequests = [];
-const model = http.createServer((req, res) => {
-  let body = '';
-  req.on('data', (chunk) => { body += chunk; });
-  req.on('end', () => {
-    modelRequests.push(body);
-    const payload = {
-      id: 'x', object: 'chat.completion', model: 'main-model', usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: modelReply } }],
-    };
-    setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(payload)); }, 400);
-  });
-});
-const modelPort = await listen(model);
-const reserve = http.createServer();
-const daemonPort = await listen(reserve);
-await new Promise((resolve) => { reserve.close(resolve); });
-fs.writeFileSync(path.join(profile, '.acecode/config.json'), JSON.stringify({
-  saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model', api_protocol: 'chat_completions' }],
-  default_model_name: 'main', sandbox: { enabled: false }, network: { proxy_mode: 'off' },
-}));
-const log = fs.openSync(path.join(temporary, 'daemon.log'), 'w');
-const daemon = spawn(binary, ['daemon', '--foreground', `--port=${daemonPort}`, `--token=${TOKEN}`, `--cwd=${workspace}`,
-  `--run-dir=${path.join(temporary, 'run')}`, '--supervised', '--guid=slide-editor-fixture', '--desktop-managed',
-  '--desktop-protocol=1', `--desktop-owner-pid=${process.pid}`, '--desktop-owner-instance=slide-editor-fixture'], {
-  cwd: workspace,
-  stdio: ['ignore', log, log],
-  env: { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
-    LOCALAPPDATA: path.join(profile, 'AppData'), NO_PROXY: '127.0.0.1', HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '',
-    ACECODE_MODELS_DEV_DIR: path.join(repo, 'assets/models_dev') },
-});
-
-const fixture = String.raw`
-import React,{useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {PreviewDetailsPanel} from '/src/components/PreviewDetailsPanel.jsx';
-import {DesktopContextMenu} from '/src/components/DesktopContextMenu.jsx';
-import {createApi} from '/src/lib/api.js';
-import {DESKTOP_CONTEXT_ACTION_EVENT} from '/src/lib/desktopContextMenu.js';
-import {PREVIEW_TAB_TYPES} from '/src/lib/previewTabs.js';
-import {slideDocuments} from '/src/lib/slides/slideDocuments.js';
-import {useAppShortcuts} from '/src/lib/useAppShortcuts.js';
-import '/src/styles/globals.css';
-window.__ACECODE_DESKTOP_SHELL__=true;
-window.searchOpened=0;window.chatContexts=[];
-window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT,e=>{if(e.detail.selectionContext){window.chatContexts.push(e.detail.selectionContext);e.detail.handled=true;}});
-const params=new URLSearchParams(location.search);
-const api=createApi({origin:'',token:params.get('token')});
-const acquire=slideDocuments.acquire;slideDocuments.acquire=(...args)=>{const lease=acquire(...args);window.store=lease.store;return lease;};
-function Fixture(){
- const [visible,setVisible]=useState(true);
- window.fixture={setVisible};
- useAppShortcuts({search:()=>{window.searchOpened++;}});
- const tab={key:'deck',type:PREVIEW_TAB_TYPES.FILE,path:params.get('path')};
- return <><main style={{display:'flex',height:'100vh'}}><textarea id="composer" style={{width:120}}/>
-  {visible&&<section style={{display:'flex',flex:1,minWidth:0}}><PreviewDetailsPanel owner="slides" api={api} sessionId="" cwd={params.get('cwd')} tabs={[tab]} activeTab={tab} onCloseTab={()=>{}} onEditFileTab={()=>{}}/></section>}
- </main><DesktopContextMenu/></>;
-}
-createRoot(document.getElementById('root')).render(<Fixture/>);
-`;
-const virtual = path.join(web, '__slide-editor.jsx').replaceAll('\\', '/');
-const html = `<html data-theme="light" data-color-theme="blue"><body style="margin:0"><div id="root"></div><script type="module">
-import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);
-window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
-</script><script type="module" src="/__slide-editor.jsx"></script></body></html>`;
-const vite = await createServer({
-  root: web,
-  configFile: path.join(web, 'vite.config.js'),
-  logLevel: 'error',
-  cacheDir: path.join(temporary, 'vite'),
-  plugins: [{
-    name: 'slide-editor-fixture',
-    enforce: 'pre',
-    resolveId: (id) => (id === '/__slide-editor.jsx' ? virtual : undefined),
-    load: (id) => (id.replaceAll('\\', '/') === virtual ? fixture : undefined),
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (req.url?.split('?')[0] !== '/__slide-editor') return next();
-        res.setHeader('Content-Type', 'text/html');
-        return res.end(html);
-      });
-    },
-  }],
-  server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { '/api': { target: `http://127.0.0.1:${daemonPort}`, changeOrigin: true } } },
-});
-
-let browser;
-let failed = 0;
-try {
-  for (let i = 0; ; i += 1) {
-    const ok = await fetch(`http://127.0.0.1:${daemonPort}/api/health`).then((r) => r.ok, () => false);
-    if (ok) break;
-    if (i > 200 || daemon.exitCode !== null) throw new Error(`daemon did not start (exit ${daemon.exitCode})`);
-    await new Promise((resolve) => { setTimeout(resolve, 200); });
-  }
-  await vite.listen();
-  browser = await chromium.launch({ headless: true, ...(process.env.ACE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.ACE_CHROMIUM_EXECUTABLE } : { channel: 'msedge' }) });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  const errors = [];
-  const outside = [];
-  page.on('pageerror', (error) => errors.push(error.stack || error.message));
-  page.on('request', (request) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(request.url())) outside.push(request.url()); });
-  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__slide-editor?${new URLSearchParams({ token: TOKEN, cwd: workspace, path: '演示.pptx' })}`);
-  await page.locator('.ace-slide-overlay').waitFor({ timeout: 60000 });
-
-  const check = (name, value, detail = '') => {
-    console.log(`[${value ? 'pass' : 'FAIL'}] ${name}${value ? '' : ` ${JSON.stringify(detail)}`}`);
-    if (!value) failed += 1;
-  };
+await runSlideChecks(async ({ page, browser, check, errors, outside, open, daemonPort, TOKEN }) => {
+  await open('演示.pptx');
   const store = (fn, arg) => page.evaluate(`(${fn})(window.store, ${JSON.stringify(arg ?? null)})`);
   const at = async (x, y) => {
     const box = await page.locator('.ace-slide-page').boundingBox();
@@ -253,7 +122,10 @@ try {
   check('an animated shape is deleted', (await store('s=>s.slide.shapes.length')) === 1);
   await saved();
   snapshot('delete-animated');
+  const pages = await store('s=>s.snapshot.slides.length');
   await page.locator('.ace-slide-rail-add').click();
+  await page.waitForFunction((n) => !window.store.busy && window.store.snapshot.slides.length > n, pages);
+  check('a new slide has placeholders to fill in', await page.locator('.is-prompt').count() === 2);
   const from = await thumb(1).boundingBox();
   const to = await thumb(4).boundingBox();
   await drag([from.x + 80, from.y + 40], [from.x + 80, to.y + to.height - 6]);
@@ -273,8 +145,8 @@ try {
   await page.getByLabel('横向位置').fill('100');
   await page.keyboard.press('Enter');
   check('the inspector sets exact positions', Math.abs(await store('s=>s.selectedShapes[0].x/9525') - 100) < 0.2);
-  await page.locator('input[type=file]').setInputFiles(path.join(web, 'public/acecode-logo.png')).catch(async () => {
-    await page.locator('input[type=file]').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP8z4APMOGVHbHSAEEsAROxCnMTAAAAAElFTkSuQmCC', 'base64') });
+  await page.locator('input[type=file]').first().setInputFiles(path.join(web, 'public/acecode-logo.png')).catch(async () => {
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP8z4APMOGVHbHSAEEsAROxCnMTAAAAAElFTkSuQmCC', 'base64') });
   });
   await page.waitForFunction(() => window.store.selectedShapes[0]?.kind === 'picture');
   check('a picture is inserted', true);
@@ -291,7 +163,7 @@ try {
   await page.mouse.click(...await at(640, 300), { button: 'right' });
   await page.getByRole('menuitem', { name: '加入对话' }).click();
   check('a selection can be added to the chat', /^Slide 1\n- shape id \d+/.test(await page.evaluate(() => window.chatContexts[0]?.text || '')), await page.evaluate(() => window.chatContexts));
-  modelReply = '{"note":"已缩短标题","edits":[{"op":"text","story":"s1.t1","paragraphs":["四季度回顾"]}]}';
+  modelReplies.text = '{"note":"已缩短标题","edits":[{"op":"text","story":"s1.t1","paragraphs":["四季度回顾"]}]}';
   await page.locator('.ace-slide-float').getByRole('button', { name: '让 AI 改' }).click();
   await page.locator('.ace-slide-ask input').fill('短一点');
   await page.keyboard.press('Enter');
@@ -323,16 +195,32 @@ try {
   await thumb(1).click();
   await page.mouse.dblclick(...await at(300, 100));
   await page.keyboard.insertText('我');
-  fs.appendFileSync(deck, Buffer.alloc(0));
-  const other = fs.readFileSync(sample);
-  fs.writeFileSync(deck, Buffer.concat([other.subarray(0, other.length - 2), Buffer.from([1, 0]), Buffer.from('x')])); // 换了内容(zip 注释)
-  await page.locator('.ace-slide-notice [class=ace-slide-primary], .ace-slide-notice .ace-slide-primary').first().waitFor({ timeout: 8000 });
+  // 没存的时候别处(对话里的 AI)也改了:改的不是同一处就合在一起,改了同一个标题才停下来问。
+  const elsewhereEdit = async (edits) => {
+    const revision = (await (await fetch(`http://127.0.0.1:${daemonPort}/api/slides/revision?${new URLSearchParams({ cwd: workspace, path: '演示.pptx' })}`, { headers: { 'X-ACECode-Token': TOKEN } })).json()).revision;
+    const response = await fetch(`http://127.0.0.1:${daemonPort}/api/slides/edit`, {
+      method: 'POST', headers: { 'X-ACECode-Token': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwd: workspace, path: '演示.pptx', revision, edits }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  };
+  await elsewhereEdit([{ action: 'set_text', slide: 2, shape: 3, text: 'AI 写的正文' }, { action: 'set_notes', slide: 5, text: 'AI 写的备注' }]);
+  await page.waitForFunction(() => window.store.snapshot.slides[4].notes === 'AI 写的备注', null, { timeout: 8000 });
+  check('a change made elsewhere is merged with unsaved typing', await store("s=>s.textOf(s.editing.storyId).includes('我')&&JSON.stringify(s.slide).includes('AI 写的正文')"));
+  await page.keyboard.insertText('接着打');
+  check('typing goes on at the same place', await store("s=>/我接着打/.test(s.textOf(s.editing.storyId))"));
+  await saved();
+  await page.keyboard.insertText('！');
+  await elsewhereEdit([{ action: 'set_text', slide: 2, shape: 2, text: 'AI 也改了标题' }]);
+  await page.getByRole('button', { name: '保留我的' }).waitFor({ timeout: 8000 });
   await shot('conflict');
-  check('a conflict asks instead of overwriting', fs.readFileSync(deck).at(-1) === 'x'.charCodeAt(0));
+  const asked = fs.readFileSync(deck);
+  await page.waitForTimeout(900);
+  check('a conflict asks instead of overwriting', fs.readFileSync(deck).equals(asked));
   await page.getByRole('button', { name: '保留我的' }).click();
   await page.keyboard.press('Escape');
   await saved();
-  check('keeping mine saves', fs.readFileSync(deck).at(-1) !== 'x'.charCodeAt(0));
+  check('keeping mine saves', !fs.readFileSync(deck).equals(asked) && await store("s=>JSON.stringify(s.slide).includes('接着打')"));
 
   // ---- 后台的把关 ----
   const revision = await store('s=>s.revision');
@@ -424,19 +312,4 @@ try {
     if (process.env.ACE_MEASURE_HOLD) await new Promise((resolve) => { setTimeout(resolve, Number(process.env.ACE_MEASURE_HOLD)); });
     await other2.close();
   }
-  check('no page errors', errors.length === 0, errors);
-  check('no requests leave this machine', outside.length === 0, outside);
-} catch (error) {
-  failed += 1;
-  console.error(error);
-  console.error(fs.readFileSync(path.join(temporary, 'daemon.log'), 'utf8').slice(-2000));
-} finally {
-  await browser?.close();
-  await vite.close();
-  daemon.kill();
-  model.close();
-  await new Promise((resolve) => { if (daemon.exitCode !== null) resolve(); else daemon.once('exit', resolve); });
-  fs.closeSync(log);
-  fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-}
-assert.equal(failed, 0, `${failed} checks failed`);
+});

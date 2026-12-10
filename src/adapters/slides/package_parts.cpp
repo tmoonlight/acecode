@@ -12,6 +12,11 @@ constexpr const char* kEmptyRelationships =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>";
 
+std::string lowered(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
 // 往根元素末尾加一个子元素。
 void append_to_root(PptxPackage& package, const std::string& part, const std::string& raw, const XmlDocument& doc,
                     const std::string& element) {
@@ -30,17 +35,27 @@ void add_type_entry(PptxPackage& package, std::string_view kind, std::string_vie
     const auto raw = package.read(kTypesPart);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
     if (!doc) return;
-    const auto lower = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return text;
-    };
     for (const int index : doc->children(doc->root(), kind)) {
-        if (lower(doc->node(index).value(attribute)) == lower(name)) return;
+        if (lowered(doc->node(index).value(attribute)) == lowered(name)) return;
     }
     const auto& root = doc->node(doc->root());
     const auto prefix = std::string(root.name.substr(0, root.name.size() - root.local.size()));
     append_to_root(package, kTypesPart, *raw, *doc, "<" + prefix + std::string(kind) + " " + std::string(attribute) + "=\"" +
         xml_escape_attribute(name) + "\" ContentType=\"" + std::string(type) + "\"/>");
+}
+
+std::string content_type(const PptxPackage& package, const std::string& part) {
+    const auto raw = package.read(kTypesPart);
+    const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
+    if (!doc) return {};
+    for (const int index : doc->children(doc->root(), "Override")) {
+        if (doc->node(index).value("PartName") == "/" + part) return doc->node(index).value("ContentType");
+    }
+    const auto extension = lowered(part.substr(part.rfind('.') + 1));
+    for (const int index : doc->children(doc->root(), "Default")) {
+        if (lowered(doc->node(index).value("Extension")) == extension) return doc->node(index).value("ContentType");
+    }
+    return {};
 }
 
 } // namespace
@@ -84,7 +99,8 @@ void add_extension_type(PptxPackage& package, std::string_view extension, std::s
     add_type_entry(package, "Default", "Extension", std::string(extension), type);
 }
 
-std::string add_relationship(PptxPackage& package, const std::string& part, std::string_view type, const std::string& target) {
+std::string add_relationship(PptxPackage& package, const std::string& part, std::string_view type, const std::string& target,
+                             bool external) {
     const auto name = relationships_part(part);
     const auto raw = package.read(name).value_or(kEmptyRelationships);
     const auto doc = XmlDocument::parse(raw);
@@ -97,7 +113,8 @@ std::string add_relationship(PptxPackage& package, const std::string& part, std:
     const auto& root = doc->node(doc->root());
     const auto prefix = std::string(root.name.substr(0, root.name.size() - root.local.size()));
     append_to_root(package, name, raw, *doc, "<" + prefix + "Relationship Id=\"" + id + "\" Type=\"" + std::string(type) +
-        "\" Target=\"" + xml_escape_attribute(relative_target(part, target)) + "\"/>");
+        "\" Target=\"" + xml_escape_attribute(external ? target : relative_target(part, target)) + "\"" +
+        (external ? " TargetMode=\"External\"" : "") + "/>");
     return id;
 }
 
@@ -145,6 +162,31 @@ std::string clone_part(PptxPackage& package, const std::string& part) {
         }
         retarget_relationships(package, to, targets);
     }
+    return to;
+}
+
+std::string import_part(const PptxPackage& source, const std::string& part, PptxPackage& package, bool reuse) {
+    const auto content = source.read(part);
+    if (!content) return {};
+    if (reuse && package.read(part) == content) return part;
+    const auto to = package.has(part) ? next_part_name(package, part) : part;
+    package.write(to, *content);
+    const auto type = content_type(source, part);
+    if (type != content_type(package, to)) add_content_type(package, to, type);
+    const auto links = source.relationships(part);
+    if (links.empty()) return to;
+    package.write(relationships_part(to), *source.read(relationships_part(part)));
+    std::map<std::string, std::string> targets;
+    for (const auto& link : links) {
+        if (link.external) continue;
+        // 图表、SmartArt 牵着的都是自己的部件;牵到页面的会把整页带过来。
+        const auto kind = link.type.substr(link.type.rfind('/') + 1);
+        if (kind.rfind("slide", 0) == 0 || kind == "notesSlide") return {};
+        const auto target = import_part(source, link.target, package, kind == "image");
+        if (target.empty()) return {};
+        targets[link.id] = target;
+    }
+    retarget_relationships(package, to, targets);
     return to;
 }
 

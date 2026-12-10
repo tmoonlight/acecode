@@ -2,13 +2,17 @@
 //
 // 页面内容由引擎画在 canvas 上,选框、参考线、光标画在上面一层 svg 里。改字时字也由引擎画,
 // 一个看不见的输入框跟着光标走,只负责接键盘和输入法;这样换行和存盘后的样子一致。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { rectBounds, rectContains, resizeRect, scaleRectInBox, shapeRect, unionRects } from '../../lib/slides/geometry.js';
-import { caretX, lineForPosition, positionAtPoint, selectionRects, textBoxesOf, verticalPosition } from '../../lib/slides/frame.js';
+import {
+  caretX, emptyPlaceholders, isWithin, layerOf, lineForPosition, positionAtPoint, selectionRects, textBoxesOf, verticalPosition,
+} from '../../lib/slides/frame.js';
+import { canRotate, rotate, selectedMember } from '../../lib/slides/actions.js';
 import { snapMove, snapResize } from '../../lib/slides/snapping.js';
 import { stepCharacter, stepWord, wordAt } from '../../lib/slides/text.js';
 import { useLatest } from './SlideControls.jsx';
+import { SlideCrop } from './SlideCrop.jsx';
 import { SlideToolbar } from './SlideToolbar.jsx';
 
 const HANDLES = Object.freeze([
@@ -17,6 +21,8 @@ const HANDLES = Object.freeze([
 const HANDLE_ANGLE = Object.freeze({ n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 });
 const RESIZE_CURSORS = ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'];
 const HANDLE_SIZE = 8;
+const ROTATE_DISTANCE = 24;
+const ROTATE_SNAP_DEG = 15;
 const DRAG_THRESHOLD_PX = 3;
 const SNAP_PX = 6;
 export const MIN_ZOOM = 0.25;
@@ -25,7 +31,21 @@ export const MAX_ZOOM = 5;
 const resizeCursor = (handle, rotation) => RESIZE_CURSORS[Math.round(((HANDLE_ANGLE[handle] + rotation) % 180) / 45) % 4];
 const isLine = (shape) => shape.geometry === 'line' || /connector/i.test(shape.geometry || '');
 
-export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, onAsk }) {
+// 拖动引擎改不了的东西(旋转、组合成员)时,把它单独画成一层跟着走,松手才真正去改。
+function DragGhost({ store, frame, shapeId, rect, from, scale }) {
+  const ref = useRef(null);
+  const layer = useMemo(() => layerOf(frame, (id) => isWithin(id, shapeId)), [frame, shapeId]);
+  useLayoutEffect(() => { void store.deck.paint(ref.current, layer, scale, { transparent: true }); }, [layer, scale, store]);
+  const transform = [
+    `translate(${(rect.x + rect.w / 2 - from.x - from.w / 2) * scale}px, ${(rect.y + rect.h / 2 - from.y - from.h / 2) * scale}px)`,
+    `rotate(${rect.rot - from.rot}deg)`,
+    `scale(${rect.w / Math.max(1, from.w)}, ${rect.h / Math.max(1, from.h)})`,
+  ].join(' ');
+  const origin = `${(from.x + from.w / 2) * scale}px ${(from.y + from.h / 2) * scale}px`;
+  return <canvas ref={ref} width={1} height={1} aria-hidden="true" className="ace-slide-ghost" style={{ transform, transformOrigin: origin }} />;
+}
+
+export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, onAsk, cropping, onCroppingChange, onEditChart, onReplacePicture, pins = [] }) {
   const hostRef = useRef(null);
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -38,7 +58,11 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
   const [hoverId, setHoverId] = useState('');
 
   const review = store.review?.slideId === store.slide.id ? store.review : null;
-  const frame = review?.showAfter ? review.frame : store.frame();
+  // 看「修改前」时画的是换内容之前的那一份,只能看不能改;那时还没有这一页就是空白。
+  const view = store.view();
+  const viewingOld = view.deck !== store.deck;
+  const frame = view.frame ?? store.frame();
+  const locked = !!review || viewingOld || !!cropping;
   const fit = size.w ? Math.max(0.05, Math.min((size.w - 48) / frame.width, (size.h - 96) / frame.height)) : 0;
   const scale = fit * zoom;
   const { editing } = store;
@@ -48,6 +72,20 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     ? { x: caretX(line, editing.focus), y: line.y, h: line.height }
     : { x: (box?.x ?? 0) + 8, y: (box?.y ?? 0) + 4, h: 24 };
   const px = (value) => value * scale;
+  const single = store.selectedShapes.length === 1 ? store.selectedShapes[0] : null;
+
+  // 正在拖或正在裁剪的那个对象单独画在上面,底下这层先不画它。内容换过之后底下已经是改好的样子,照常全画。
+  const ghost = live?.ghost ? { rect: live.ghost, ...(live.settling ?? dragRef.current?.ghost) } : null;
+  const cropRef = useRef(null);
+  if (!cropping) cropRef.current = null;
+  else if (single) cropRef.current ??= { id: single.id, frame, shape: single };
+  const lifted = cropRef.current ?? ghost;
+  const liftedId = lifted?.frame === frame ? lifted.id : '';
+  const paintedRef = useRef(null);
+  // 等改好并画出来再撤掉上面那层,不会闪回原来的样子。
+  const settle = (done, close) => {
+    Promise.resolve(done).finally(() => setTimeout(() => Promise.resolve(paintedRef.current).finally(close), 0));
+  };
 
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
@@ -57,8 +95,10 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
 
   useLayoutEffect(() => {
     if (!scale) return;
-    void store.deck.paint(canvasRef.current, frame, scale);
-  }, [frame, scale, store.deck]);
+    const shown = view.frame ?? { ...frame, background: null, primitives: [] };
+    paintedRef.current = view.deck.paint(canvasRef.current, liftedId
+      ? { ...shown, primitives: shown.primitives.filter((item) => !isWithin(item.shapeId ?? '', liftedId)) } : shown, scale);
+  }, [frame, liftedId, scale, view.deck, view.frame]);
 
   const latestZoom = useLatest(onZoomChange);
   useEffect(() => {
@@ -101,16 +141,17 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     });
     return near ? { shapeId: near.id } : null;
   };
+  const prompts = store.editable && !review && !viewingOld && !cropping ? emptyPlaceholders(store.slide, frame) : [];
   const otherBounds = (ids) => store.slide.shapes.filter((shape) => !ids.includes(shape.id)).map((shape) => rectBounds(shapeRect(shape)));
 
   const onPointerDown = (event) => {
-    if (event.button !== 0 || review) return;
+    if (event.button !== 0 || locked || store.busy) return;
     const point = pointOf(event);
     const handle = event.target.dataset?.handle;
     const hit = handle ? null : hitAt(point);
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (asking) onAskingChange(false);
+    if (asking) onAskingChange('');
     if (box && hit?.storyId === editing.storyId) {
       goalXRef.current = null;
       store.moveCaret(positionAtPoint(box, point), event.shiftKey);
@@ -118,20 +159,31 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
       inputRef.current?.focus({ preventScroll: true });
       return;
     }
-    if (handle) {
+    const member = selectedMember(store);
+    if (handle === 'rotate') {
+      const [[id, rect]] = store.selectedRects();
+      dragRef.current = { kind: 'rotate', point, ghost: { id, from: rect, frame } };
+    } else if (handle) {
       const items = store.selectedRects();
       dragRef.current = {
-        kind: 'resize', handle, point, items,
+        kind: 'resize', handle, point, items, ghost: member && { id: member.id, from: items[0][1], frame },
         box: items.length > 1 ? { ...unionRects(items.map(([, rect]) => rectBounds(rect))), rot: 0 } : items[0][1],
       };
     } else if (hit) {
-      const id = store.topShapeId(hit.shapeId);
+      const top = store.topShapeId(hit.shapeId);
+      const onMember = member && isWithin(hit.shapeId, member.id);
+      // 组合已经选中时再点一下(没有拖动),选中点到的那个成员。
+      const inner = top !== hit.shapeId && !onMember && (store.selection.includes(top) || (member && isWithin(member.id, top)))
+        ? hit.shapeId : '';
+      const id = onMember ? member.id : top;
       if (event.shiftKey || event.ctrlKey || event.metaKey) {
         store.select(store.selection.includes(id) ? store.selection.filter((item) => item !== id) : [...store.selection, id]);
       } else if (!store.selection.includes(id) || editing) {
         store.select([id]);
       }
-      dragRef.current = store.editable ? { kind: 'move', point, items: store.selectedRects() } : null;
+      const items = store.selectedRects();
+      const prompt = !event.shiftKey && !event.ctrlKey && !event.metaKey && prompts.find((item) => item.shape.id === id)?.shape;
+      dragRef.current = store.editable ? { kind: 'move', point, items, inner, prompt, ghost: onMember && { id, from: items[0][1], frame } } : null;
     } else {
       dragRef.current = { kind: 'marquee', point, base: event.shiftKey ? store.selection : [] };
       if (!event.shiftKey) store.select([]);
@@ -143,7 +195,7 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     const drag = dragRef.current;
     const point = pointOf(event);
     if (!drag) {
-      const hit = review || event.target.dataset?.handle ? null : hitAt(point);
+      const hit = locked || event.target.dataset?.handle ? null : hitAt(point);
       const id = hit ? store.topShapeId(hit.shapeId) : '';
       if (id !== hoverId) setHoverId(id);
       return;
@@ -157,7 +209,19 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     if (!drag.started) {
       if (Math.hypot(dx, dy) * scale < DRAG_THRESHOLD_PX) return;
       drag.started = true;
-      if (drag.items) store.deck.handle.addUndoBoundary();
+      store.hold = true;
+      if (drag.items && !drag.ghost) store.deck.handle.addUndoBoundary();
+    }
+    if (drag.kind === 'rotate') {
+      const { from } = drag.ghost;
+      const center = { x: from.x + from.w / 2, y: from.y + from.h / 2 };
+      const angle = Math.atan2(point.y - center.y, point.x - center.x) * 180 / Math.PI - 90; // 手柄在下方
+      const step = event.shiftKey ? ROTATE_SNAP_DEG : 1;
+      const turned = (Math.round(angle / step) * step + 360) % 360;
+      // 接近水平、竖直时贴上去。
+      const square = Math.round(turned / 90) * 90;
+      setLive({ ghost: { ...from, rot: Math.abs(turned - square) <= 2 && !event.altKey ? square % 360 : turned } });
+      return;
     }
     if (drag.kind === 'marquee') {
       const area = { x: Math.min(point.x, drag.point.x), y: Math.min(point.y, drag.point.y), w: Math.abs(dx), h: Math.abs(dy) };
@@ -178,6 +242,11 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
       const snap = snapMove({ ...start, x: start.x + dx, y: start.y + dy }, others, page, tolerance);
       const mx = dx + (event.shiftKey && !dx ? 0 : snap.dx);
       const my = dy + (event.shiftKey && !dy ? 0 : snap.dy);
+      if (drag.ghost) {
+        const { from } = drag.ghost;
+        setLive({ lines: snap.lines, gaps: snap.gaps, ghost: { ...from, x: from.x + mx, y: from.y + my } });
+        return;
+      }
       store.setRects(drag.items.map(([id, rect]) => [id, { ...rect, x: rect.x + mx, y: rect.y + my }]), { boundary: false });
       setLive({ lines: snap.lines, gaps: snap.gaps });
       return;
@@ -187,6 +256,10 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     const next = resizeRect(drag.box, drag.handle, snap.dx, snap.dy, {
       keepRatio: event.shiftKey !== keepRatioByDefault, fromCenter: event.ctrlKey || event.metaKey,
     });
+    if (drag.ghost) {
+      setLive({ lines: snap.lines, size: next, ghost: next });
+      return;
+    }
     store.setRects(drag.items.length === 1
       ? [[drag.items[0][0], next]]
       : drag.items.map(([id, rect]) => [id, scaleRectInBox(rect, drag.box, next)]), { boundary: false });
@@ -196,25 +269,47 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
   const finishDrag = () => {
     const drag = dragRef.current;
     dragRef.current = null;
+    store.hold = false;
+    if (drag?.ghost && drag.started && live?.ghost) {
+      const done = drag.kind === 'rotate' ? rotate(store, live.ghost.rot) : store.setRects([[drag.ghost.id, live.ghost]]);
+      setLive({ ghost: live.ghost, settling: drag.ghost });
+      settle(done, () => setLive(null));
+      return;
+    }
     setLive(null);
     if (drag?.started && drag.items) store.deck.handle.addUndoBoundary();
+    else if (drag && !drag.started && drag.inner) store.select([drag.inner]);
+    else if (drag && !drag.started && drag.prompt) {
+      if (drag.prompt.placeholder.placeholderType === 'pic') onReplacePicture();
+      else store.startTextEdit(drag.prompt.id);
+    }
   };
   const cancelDrag = () => {
     const drag = dragRef.current;
     if (!drag) return false;
+    if (drag.ghost) {
+      dragRef.current = null;
+      store.hold = false;
+      setLive(null);
+      return true;
+    }
     if (drag.started && drag.items) store.setRects(drag.items, { boundary: false });
     finishDrag();
     return true;
   };
 
   const onDoubleClick = (event) => {
-    if (review) return;
+    if (locked || store.busy) return;
     const point = pointOf(event);
     const hit = hitAt(point);
     if (!hit) return;
     if (box && hit.storyId === editing.storyId) {
       const [from, to] = wordAt(store.textOf(editing.storyId), positionAtPoint(box, point));
       store.selectText(from, to);
+      return;
+    }
+    if (!hit.storyId && store.slide.shapes.find((shape) => shape.id === hit.shapeId)?.kind === 'picture') {
+      onCroppingChange(true);
       return;
     }
     const storyId = hit.storyId ?? textBoxesOf(frame).find((item) => item.shapeId === hit.shapeId)?.storyId;
@@ -279,9 +374,9 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
   const outline = (rect, className, key) => (
     <rect key={key} className={className} x={px(rect.x)} y={px(rect.y)} width={px(rect.w)} height={px(rect.h)} transform={rotation(rect)} />
   );
-  const selected = review ? [] : store.selectedRects().map(([, rect]) => rect);
+  const selected = review || viewingOld ? [] : store.selectedRects().map(([, rect]) => rect);
   const selectionBox = selected.length > 1 ? { ...unionRects(selected.map(rectBounds)), rot: 0 } : selected[0] ?? null;
-  const hovered = !live && !review && hoverId && !store.selection.includes(hoverId)
+  const hovered = !live && !locked && hoverId && !store.selection.includes(hoverId)
     ? store.slide.shapes.find((shape) => shape.id === hoverId) : null;
   const working = store.aiJob?.slideId === store.slide.id
     ? store.slide.shapes.filter((shape) => store.aiJob.shapeIds.includes(shape.id)).map(shapeRect) : [];
@@ -309,12 +404,24 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
             onPointerUp={finishDrag} onPointerCancel={cancelDrag} onPointerLeave={() => setHoverId('')}
             onDoubleClick={store.editable ? onDoubleClick : undefined}>
             <rect width="100%" height="100%" fill="transparent" />
+            {prompts.map((item) => outline(shapeRect(item.shape), 'is-empty', item.shape.id))}
+            {prompts.filter((item) => !editing || !store.selection.includes(item.shape.id)).map((item) => (
+              <text key={item.shape.id} className="is-prompt" x={px(item.x)} y={px(item.y)} fontSize={px(item.size)} textAnchor={item.anchor}>{item.text}</text>
+            ))}
             {hovered && outline(shapeRect(hovered), 'is-hover')}
             {working.map((rect, i) => outline(rect, 'is-working', i))}
             {changed.map((rect, i) => outline(rect, 'is-changed', i))}
             {selected.length > 1 && selected.map((rect, i) => outline(rect, 'is-member', i))}
-            {selectionBox && outline(selectionBox, editing ? 'is-selected is-editing' : 'is-selected')}
-            {selectionBox && !live?.lines && (
+            {selectionBox && !cropping && outline(ghost?.rect ?? selectionBox, editing ? 'is-selected is-editing' : 'is-selected')}
+            {selectionBox && single && canRotate(single) && !selectedMember(store) && !live && !editing && !cropping && (
+              <g transform={rotation(selectionBox)}>
+                <line className="is-stem" x1={px(selectionBox.x + selectionBox.w / 2)} x2={px(selectionBox.x + selectionBox.w / 2)}
+                  y1={px(selectionBox.y + selectionBox.h)} y2={px(selectionBox.y + selectionBox.h) + ROTATE_DISTANCE} />
+                <circle data-handle="rotate" className="is-handle is-rotate" r={5.5}
+                  cx={px(selectionBox.x + selectionBox.w / 2)} cy={px(selectionBox.y + selectionBox.h) + ROTATE_DISTANCE} />
+              </g>
+            )}
+            {selectionBox && !live && !cropping && (
               <g transform={rotation(selectionBox)}>
                 {visibleHandles.map(([name, fx, fy]) => (
                   <rect key={name} data-handle={name} className="is-handle" rx={2} width={HANDLE_SIZE} height={HANDLE_SIZE}
@@ -346,6 +453,18 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
             )))}
             {live?.marquee && outline(live.marquee, 'is-marquee')}
           </svg>
+          {ghost?.id && <DragGhost store={store} frame={ghost.frame} shapeId={ghost.id} rect={ghost.rect} from={ghost.from} scale={scale} />}
+          {ghost && dragRef.current?.kind === 'rotate' && (
+            <div className="ace-slide-size" style={{ left: px(ghost.rect.x + ghost.rect.w / 2), top: px(ghost.rect.y + ghost.rect.h) + 8 }}>
+              {Math.round(ghost.rect.rot)}°
+            </div>
+          )}
+          {cropRef.current && (
+            <SlideCrop store={store} {...cropRef.current} scale={scale} onClose={(done) => settle(done, () => onCroppingChange(false))} />
+          )}
+          {pins.map((pin) => (
+            <span key={pin.number} className="ace-slide-pin" title={pin.note} style={{ left: px(pin.rect.x + pin.rect.w), top: px(pin.rect.y) }}>{pin.number}</span>
+          ))}
           {live?.size && (
             <div className="ace-slide-size" style={{ left: px(live.size.x + live.size.w / 2), top: px(live.size.y + live.size.h) + 8 }}>
               {Math.round(live.size.w)} × {Math.round(live.size.h)}
@@ -359,9 +478,14 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
               onCompositionStart={() => {
                 if (editing.anchor !== editing.focus) store.typeText('');
                 composingRef.current = { at: store.editing.focus, length: 0 };
+                store.hold = true; // 组字时换内容会打断输入法
               }}
               onCompositionUpdate={(event) => updateComposition(event.data, false)}
-              onCompositionEnd={(event) => { updateComposition(event.data, true); event.currentTarget.value = ''; }}
+              onCompositionEnd={(event) => {
+                store.hold = false;
+                updateComposition(event.data, true);
+                event.currentTarget.value = '';
+              }}
               onInput={(event) => {
                 if (event.nativeEvent.isComposing || composingRef.current) return;
                 const { value } = event.currentTarget;
@@ -375,8 +499,8 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
                 if (text) store.typeText(text);
               }} />
           )}
-          {anchorBounds && !live && store.editable && (
-            <SlideToolbar store={store} hostRef={hostRef} pageRef={pageRef} asking={asking} onAskingChange={onAskingChange} onAsk={onAsk}
+          {anchorBounds && !live && !cropping && store.editable && (
+            <SlideToolbar store={store} onCrop={() => onCroppingChange(true)} onEditChart={onEditChart} onReplacePicture={onReplacePicture} hostRef={hostRef} pageRef={pageRef} asking={asking} onAskingChange={onAskingChange} onAsk={onAsk}
               anchor={{ center: px(anchorBounds.x + anchorBounds.w / 2), top: px(anchorBounds.y), bottom: px(anchorBounds.y + anchorBounds.h) }} />
           )}
         </div>

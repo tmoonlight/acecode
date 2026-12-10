@@ -4,84 +4,18 @@
 #include "slides/deck_model.hpp"
 #include "slides/package_parts.hpp"
 #include "slides/pptx_check.hpp"
+#include "test_support/slides_fixture.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <iostream>
 
 using namespace acecode::slides;
+using namespace acecode_test::slides;
 using nlohmann::json;
-
-namespace {
-
-std::string read_bytes(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
-std::string fixture() {
-    return read_bytes(std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures/slides/features.pptx");
-}
-
-// 2 x 1 像素的 PNG。
-std::string tiny_png() {
-    const unsigned char bytes[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 2, 0, 0, 0, 1,
-        8, 2, 0, 0, 0, 0x7B, 0x40, 0xE8, 0xDD, 0, 0, 0, 0x0F, 'I', 'D', 'A', 'T', 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x44, 0xFF,
-        0x01, 0x08, 0x00, 0x01, 0xFF, 0xB2, 0xDA, 0x0B, 0x5C, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
-    return std::string(reinterpret_cast<const char*>(bytes), sizeof(bytes));
-}
-
-struct Edited {
-    DeckEditResult result;
-    std::unique_ptr<PptxPackage> package; // 存盘前的修补做完、重新打开的样子
-};
-
-// 照工具的做法:执行指令 → 存 → 修补检查 → 重新打开。
-Edited edit(const std::string& source, const json& edits) {
-    Edited out;
-    auto package = PptxPackage::open(source);
-    EXPECT_TRUE(package);
-    DeckEditOptions options;
-    options.read_image = [](const std::string& path, std::string& error) -> std::optional<std::string> {
-        if (path == "logo.png") return tiny_png();
-        error = "picture not found: " + path;
-        return std::nullopt;
-    };
-    out.result = apply_deck_edits(*package, edits, options);
-    if (!out.result.ok) return out;
-    const auto saved = package->save();
-    EXPECT_TRUE(saved);
-    const auto prepared = prepare_for_save(*saved, source);
-    EXPECT_TRUE(prepared.problems.empty()) << prepared.problems.front();
-    EXPECT_FALSE(prepared.bytes.empty()) << prepared.error;
-    if (const char* folder = std::getenv("ACE_SLIDES_OUT")) {
-        const auto* test = testing::UnitTest::GetInstance()->current_test_info();
-        std::ofstream(std::filesystem::path(folder) / (std::string(test->name()) + ".pptx"), std::ios::binary) << prepared.bytes;
-    }
-    out.package = PptxPackage::open(prepared.bytes);
-    EXPECT_TRUE(out.package);
-    return out;
-}
-
-Edited edit(const json& edits) { return edit(fixture(), edits); }
-
-SlideModel slide(const PptxPackage& package, std::size_t number) {
-    auto model = load_slide(package, package.slides().at(number - 1));
-    EXPECT_TRUE(model);
-    return std::move(*model);
-}
-
-int count(const std::string& text, const std::string& wanted) {
-    int total = 0;
-    for (auto at = text.find(wanted); at != std::string::npos; at = text.find(wanted, at + wanted.size())) ++total;
-    return total;
-}
-
-} // namespace
 
 // 场景:读整份文件。期望:每个对象有编号、种类、像素位置;占位符没写位置时用版式的;表格、图表、SmartArt、备注的
 // 文字都读得到 —— 模型靠这份说明决定改哪里。
@@ -201,7 +135,7 @@ TEST(SlidesDeckText, EditsOneTableCell) {
     EXPECT_NE(whole.result.error.find("give row and column"), std::string::npos);
 }
 
-// 场景:图表、SmartArt 的文字,组合里的对象的位置 —— 按位置改不稳的都不做。期望:报清楚原因。
+// 场景:图表、SmartArt 的文字 —— 改不稳的都不做。期望:报清楚原因。
 TEST(SlidesDeckEdit, RefusesWhatItCannotDoSafely) {
     const auto package = PptxPackage::open(fixture());
     const auto first = [&package](std::size_t number, const std::string& kind) {
@@ -212,11 +146,6 @@ TEST(SlidesDeckEdit, RefusesWhatItCannotDoSafely) {
         .result.error.find("is a smartart"), std::string::npos);
     EXPECT_NE(edit({{{"action", "set_text"}, {"slide", 6}, {"shape", first(6, "chart")}, {"text", "x"}}})
         .result.error.find("is a chart"), std::string::npos);
-    int inside = -1;
-    for (const auto& shape : slide(*package, 4).shapes) if (shape.depth > 0) inside = shape.id;
-    ASSERT_GT(inside, 0);
-    EXPECT_NE(edit({{{"action", "set_position"}, {"slide", 4}, {"shape", inside}, {"x", 1}}})
-        .result.error.find("inside a group"), std::string::npos);
     const auto unknown = edit({{{"action", "set_text"}, {"slide", 1}, {"shape", 77}, {"text", "x"}}});
     EXPECT_EQ(unknown.result.error, "edit 1: slide 1 has no shape 77; it has 2, 3");
     EXPECT_NE(edit({{{"action", "explode"}}}).result.error.find("unknown action"), std::string::npos);
@@ -309,6 +238,14 @@ TEST(SlidesDeckPages, AddsSlideFromLayout) {
     const auto text = describe_slide(*edited.package, 2);
     EXPECT_NE(text.find("| 新的一页\n"), std::string::npos) << text;
     EXPECT_NE(text.find("    | 第一点\n    | \t细节\n    | 第二点\n"), std::string::npos) << text;
+    // 没说用哪个版式:封面后面用排在后面的版式,普通页后面沿用它的。
+    const auto followed = edit({{{"action", "add_slide"}, {"slide", 6}}, {{"action", "add_slide"}, {"slide", 1}}});
+    ASSERT_TRUE(followed.result.ok) << followed.result.error;
+    const auto layout_of = [&followed](std::size_t index) {
+        return related_part(*followed.package, followed.package->slides()[index], "/slideLayout");
+    };
+    EXPECT_EQ(layout_of(1), names[1].part);
+    EXPECT_EQ(layout_of(7), layout_of(6));
     const auto wrong = edit({{{"action", "add_slide"}, {"slide", 1}, {"layout", "没有这个"}}});
     EXPECT_NE(wrong.result.error.find("available: \""), std::string::npos);
 }
@@ -444,7 +381,7 @@ TEST(SlidesDeckSamples, EditsEveryDeckInAFolder) {
         SCOPED_TRACE(entry.path().filename().u8string());
         const auto source = read_bytes(entry.path());
         const auto package = PptxPackage::open(source);
-        if (!package || layouts(*package).empty()) continue; // 加密、损坏,或没有版式(PowerPoint 也打不开)
+        if (!package || layouts(*package).empty() || related_part(*package, package->presentation_part(), "/slideMaster").empty()) continue; // 加密、损坏,或没有版式(PowerPoint 也打不开)
         const auto count = package->slides().size();
         ASSERT_FALSE(describe_deck(*package, {}, 1 << 24).empty());
         json edits = json::array();
@@ -465,8 +402,49 @@ TEST(SlidesDeckSamples, EditsEveryDeckInAFolder) {
         edits.push_back({{"action", "add_picture"}, {"slide", 2}, {"image", "logo.png"}, {"x", 400}, {"y", 50}, {"width", 80}});
         edits.push_back({{"action", "move_slide"}, {"slide", last + 2}, {"to", 1}});
         if (count > 2) edits.push_back({{"action", "delete_slide"}, {"slide", 4}});
-        const auto edited = edit(source, edits);
+        auto edited = edit(source, edits);
+        // 没有主题的母版 PowerPoint 也打不开,写不了备注属正常。
+        if (edited.result.error.find("no slide master") != std::string::npos) continue;
         EXPECT_TRUE(edited.result.ok) << edited.result.error;
+        if (!edited.package) continue;
+        // 一条条往上加;拒绝的(合并单元格、散点图……)跳过,做了的都要留下好文件。
+        json more = json::array();
+        for (std::size_t number = 1; number <= edited.package->slides().size(); ++number) {
+            const auto model = slide(*edited.package, number);
+            for (const auto& shape : model.shapes) {
+                if (shape.depth > 0) continue;
+                const json at{{"slide", number}, {"shape", shape.id}};
+                const auto add = [&more, &at](json item) { item.update(at); more.push_back(std::move(item)); };
+                if (shape.kind == "table") {
+                    add({{"action", "add_table_row"}, {"texts", {"新", "行"}}});
+                    add({{"action", "add_table_column"}, {"texts", {"新", "列"}}});
+                }
+                if (shape.kind == "chart") {
+                    add({{"action", "set_chart_data"}, {"categories", {"a", "b"}}, {"series", {{{"name", "x"}, {"values", {1, 2}}}, {{"name", "y"}, {"values", {3, 4}}}}}});
+                }
+                if (shape.kind == "picture") add({{"action", "crop_picture"}, {"crop_left", 10}});
+                if (shape.kind == "group") add({{"action", "ungroup"}});
+                add({{"action", "copy_shape"}, {"to", 1}});
+                add({{"action", "set_position"}, {"rotation", 15}});
+            }
+            if (number >= 4) break;
+        }
+        more.push_back({{"action", "set_theme"}, {"theme", "warm"}});
+        more.push_back({{"action", "set_layout"}, {"slide", 1}, {"layout", layouts(*package).back().name}});
+        more.push_back({{"action", "add_table"}, {"slide", 1}, {"x", 10}, {"y", 10}, {"width", 400}, {"rows", json::array({json::array({"a", "b"}), json::array({"1", "2"})})}});
+        more.push_back({{"action", "add_chart"}, {"slide", 1}, {"chart", "line"}, {"x", 500}, {"y", 10}, {"width", 400}, {"height", 300},
+                        {"categories", {"a", "b"}}, {"series", {{{"name", "x"}, {"values", {1, 2}}}}}});
+        int done = 0;
+        for (const auto& item : more) {
+            auto next = edit(*edited.package->save(), json::array({item}));
+            if (!next.result.ok) {
+                std::cout << entry.path().filename().string() << ": " << next.result.error << "\n";
+                continue;
+            }
+            edited = std::move(next);
+            ++done;
+        }
+        std::cout << entry.path().filename().string() << ": " << done << " of " << more.size() << "\n";
         if (const char* out = std::getenv("ACE_SLIDES_OUT"); out && edited.package) {
             std::ofstream(std::filesystem::path(out) / entry.path().filename(), std::ios::binary) << *edited.package->save();
         }

@@ -8,6 +8,7 @@
 
 #include "pptx_package.hpp"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,9 @@ namespace acecode::slides {
 
 // 就地修补,返回是否改了东西。没有上面这些情况时一个字节都不动。
 bool repair_for_powerpoint(PptxPackage& package);
+
+// 去掉一页里这些对象的动画(组合之后成员不能单独有动画)。
+void drop_animations(PptxPackage& package, const std::string& slide, const std::set<int>& shapes);
 
 // 包里会让 PowerPoint 打不开或要求修复的问题,每条一句英文。
 // 原文件可能本来就有几条(别的软件生成的),调用方只该拒绝「改完之后多出来的」。

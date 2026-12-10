@@ -1,18 +1,23 @@
 #include "web/server_impl.hpp"
 
 #include "session_host/slide_edit_suggestion.hpp"
+#include "slides/chart_parts.hpp"
+#include "slides/deck_edit.hpp"
+#include "slides/deck_merge.hpp"
+#include "slides/deck_template.hpp"
 #include "slides/pptx_check.hpp"
 #include "slides/system_fonts.hpp"
 #include "tool/slides_document.hpp"
 #include "utils/base64.hpp"
 #include "utils/sha256.hpp"
 
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <system_error>
 
 // 幻灯片编辑器的接口(docs/slides.md、docs/daemon-api.md 的 /api/slides)。
-// 编辑全部发生在网页里的引擎,这里只负责读写文件、给字体、把「让 AI 改」转给模型。
+// 多数编辑发生在网页里的引擎;这里读写文件、给字体、把「让 AI 改」转给模型,并做引擎做不了的修改。
 
 namespace acecode::web {
 using nlohmann::json;
@@ -21,6 +26,16 @@ namespace {
 
 constexpr std::size_t kMaxFontFaces = 64;
 constexpr std::size_t kMaxEditRequestBytes = 2 * 1024 * 1024;
+
+std::optional<std::string> edited(const std::string& current, const json& edits, const slides::DeckEditOptions& options,
+                                  slides::DeckEditResult& applied, std::string& error) {
+    const auto package = slides::PptxPackage::open(current, &error);
+    if (!package) return std::nullopt;
+    applied = slides::apply_deck_edits(*package, edits, options);
+    if (applied.ok) return package->save(&error);
+    error = applied.error;
+    return std::nullopt;
+}
 
 // 页面每两秒问一次「文件变没变」。大小和修改时间没变就不重算内容哈希。
 std::optional<std::string> file_revision(const std::filesystem::path& path) {
@@ -64,6 +79,16 @@ void WebServer::Impl::register_slides() {
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/fonts").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/new").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/edit").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/merge").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/chart").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/slides/paste").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/font-file").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/edit-suggestion").methods(crow::HTTPMethod::Options)
@@ -102,6 +127,24 @@ void WebServer::Impl::register_slides() {
         if (!deps.desktop_managed) return false;
         return std::holds_alternative<std::filesystem::path>(resolve_editable_path(
             req.url_params.get("cwd"), req.url_params.get("path"), allowed_file_cwds()));
+    };
+
+    // 没存成时回给页面的状态码。
+    const auto failed = [respond](const crow::request& req, const SlidesUpdate& result) {
+        switch (result.status) {
+            case SlidesUpdate::Status::Saved:
+            case SlidesUpdate::Status::Conflict:
+                return respond(req, 409, {{"error", "file changed"}, {"revision", result.revision}});
+            case SlidesUpdate::Status::Declined:
+                return respond(req, 422, {{"error", "cannot be done"}, {"detail", result.detail}});
+            case SlidesUpdate::Status::Rejected:
+                return respond(req, 422, {{"error", "PowerPoint could not open the result"}, {"detail", result.detail}});
+            case SlidesUpdate::Status::Busy:
+                return respond(req, 423, {{"error", "file is in use"}});
+            case SlidesUpdate::Status::IoError:
+                break;
+        }
+        return respond(req, 500, {{"error", "io error"}});
     };
 
     CROW_ROUTE(app, "/api/slides/document").methods(crow::HTTPMethod::GET)
@@ -144,7 +187,7 @@ void WebServer::Impl::register_slides() {
     // PUT 正文就是整份 pptx;revision 是页面打开时(或上次保存后)拿到的版本,
     // 与磁盘上现在的不一致就回 409,绝不覆盖别处的修改。
     CROW_ROUTE(app, "/api/slides/document").methods(crow::HTTPMethod::PUT)
-    ([this, respond, locate, editable](const crow::request& req) {
+    ([this, respond, failed, locate, editable](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
@@ -158,20 +201,157 @@ void WebServer::Impl::register_slides() {
         update.expected_revision = expected;
         update.change = [&req](const std::string&, std::string&) { return std::optional<std::string>(req.body); };
         const auto result = update_slides_file(update);
-        switch (result.status) {
-            case SlidesUpdate::Status::Saved:
-                return respond(req, 200, {{"revision", result.revision}});
-            case SlidesUpdate::Status::Conflict:
-                return respond(req, 409, {{"error", "file changed"}, {"revision", result.revision}});
-            case SlidesUpdate::Status::Declined:
-            case SlidesUpdate::Status::Rejected:
-                return respond(req, 422, {{"error", "PowerPoint could not open the result"}, {"detail", result.detail}});
-            case SlidesUpdate::Status::Busy:
-                return respond(req, 423, {{"error", "file is in use"}});
-            case SlidesUpdate::Status::IoError:
-                break;
+        if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}});
+        return failed(req, result);
+    });
+
+    // {cwd, name, theme?}:在 cwd 里新建一份空白的,重名时依次加 (2)、(3)。
+    CROW_ROUTE(app, "/api/slides/new").methods(crow::HTTPMethod::POST)
+    ([this, respond](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (!deps.desktop_managed) return respond(req, 403, {{"error", "slides are read-only here"}});
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object()) return respond(req, 400, {{"error", "body must be an object"}});
+        const auto cwd = body.value("cwd", std::string{});
+        const auto name = body.value("name", std::string{});
+        const auto* theme = slides::find_deck_theme(body.value("theme", std::string("plain")));
+        if (cwd.empty() || !theme || name.empty() || name.size() > 120 || name.find_first_of("/\\:*?\"<>|") != std::string::npos) {
+            return respond(req, 400, {{"error", "cwd, name and a known theme are required"}});
         }
-        return respond(req, 500, {{"error", "io error"}});
+        const auto bytes = slides::new_deck(*theme);
+        for (int number = 1; number <= 200; ++number) {
+            const auto file = name + (number == 1 ? std::string{} : " (" + std::to_string(number) + ")") + ".pptx";
+            const auto target = resolve_editable_path(cwd.c_str(), file.c_str(), allowed_file_cwds());
+            if (!std::holds_alternative<std::filesystem::path>(target)) return respond(req, 403, {{"error", "this folder is not writable here"}});
+            const auto path = path_to_utf8(std::get<std::filesystem::path>(target));
+            const auto created = create_slides_file(path, bytes);
+            if (created.status == SlidesUpdate::Status::Conflict) continue;
+            if (!created.written) break;
+            return respond(req, 200, {{"path", file}, {"revision", created.revision}});
+        }
+        return respond(req, 500, {{"error", "the file could not be created"}});
+    });
+
+    // {cwd, path, revision, edits}:执行与对话工具相同的指令并存盘。页面里的引擎做不了的修改走这里,
+    // 存完页面重新读。图片用 data: 地址直接带过来。
+    CROW_ROUTE(app, "/api/slides/edit").methods(crow::HTTPMethod::POST)
+    ([this, respond, failed](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (req.body.size() > kMaxSlidesBytes) return respond(req, 413, {{"error", "request is too large"}});
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("edits")) return respond(req, 400, {{"error", "edits required"}});
+        const auto cwd = body.value("cwd", std::string{});
+        const auto file = body.value("path", std::string{});
+        const auto revision = body.value("revision", std::string{});
+        if (cwd.empty() || file.empty() || revision.empty()) return respond(req, 400, {{"error", "cwd, path and revision required"}});
+        const auto target = resolve_editable_path(cwd.c_str(), file.c_str(), allowed_file_cwds());
+        if (!deps.desktop_managed || !std::holds_alternative<std::filesystem::path>(target)) {
+            return respond(req, 403, {{"error", "slides are read-only here"}});
+        }
+        slides::DeckEditOptions options;
+        options.read_image = [](const std::string& source, std::string& error) -> std::optional<std::string> {
+            const auto comma = source.find(";base64,");
+            if (source.rfind("data:image/", 0) == 0 && comma != std::string::npos) return base64_decode(source.substr(comma + 8));
+            error = "the picture must be a data: address";
+            return std::nullopt;
+        };
+        slides::DeckEditResult applied;
+        SlidesUpdateRequest update;
+        update.path = path_to_utf8(std::get<std::filesystem::path>(target));
+        update.expected_revision = revision;
+        update.change = [&body, &applied, &options](const std::string& current, std::string& error) {
+            return edited(current, body["edits"], options, applied, error);
+        };
+        const auto result = update_slides_file(update);
+        if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}, {"shapes", applied.created}});
+        return failed(req, result);
+    });
+
+    // 粘贴形状。正文是复制那一刻的整份 pptx(同一份、已经剪掉的、另一份都行);from 和 shapes 指其中哪一页的哪些对象,
+    // to 是贴到本份的第几页,at 是错开多少像素。
+    CROW_ROUTE(app, "/api/slides/paste").methods(crow::HTTPMethod::POST)
+    ([this, respond, failed, locate, editable](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, {{"error", target.error}});
+        if (!editable(req)) return respond(req, 403, {{"error", "slides are read-only here"}});
+        if (req.body.size() > kMaxSlidesBytes) return respond(req, 413, {{"error", "file too large"}});
+        const auto number = [&req](const char* name) {
+            const char* text = req.url_params.get(name);
+            return text ? static_cast<int>(std::strtol(text, nullptr, 10)) : 0;
+        };
+        const char* revision = req.url_params.get("revision");
+        const char* list = req.url_params.get("shapes");
+        if (!revision || !*revision || !list) return respond(req, 400, {{"error", "revision and shapes parameters required"}});
+        json shapes = json::array();
+        for (const char* at = list; *at;) {
+            char* end = nullptr;
+            shapes.push_back(static_cast<int>(std::strtol(at, &end, 10)));
+            at = end == at || !*end ? "" : end + 1;
+        }
+        std::string problem;
+        const auto origin = slides::PptxPackage::open(req.body, &problem);
+        if (!origin) return respond(req, 422, {{"error", "cannot be done"}, {"detail", problem}});
+        slides::DeckEditOptions options;
+        options.copied_from = origin.get();
+        const auto edits = json::array({json{{"action", "copy_shape"}, {"slide", number("from")}, {"shapes", shapes}, {"to", number("to")},
+                                             {"dx", number("at")}, {"dy", number("at")}}});
+        slides::DeckEditResult applied;
+        SlidesUpdateRequest update;
+        update.path = path_to_utf8(target.path);
+        update.expected_revision = revision;
+        update.change = [&edits, &applied, &options](const std::string& current, std::string& error) {
+            return edited(current, edits, options, applied, error);
+        };
+        const auto result = update_slides_file(update);
+        if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}, {"shapes", applied.created}});
+        return failed(req, result);
+    });
+
+    // 页面有没存的修改,文件又在别处变了:正文是「分开之前的内容」紧接着「页面现在的内容」,base 是前一段的长度。
+    // 改的不是同一处就合并存盘;合不了回 409,由用户选。
+    CROW_ROUTE(app, "/api/slides/merge").methods(crow::HTTPMethod::POST)
+    ([this, respond, failed, locate, editable](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, {{"error", target.error}});
+        if (!editable(req)) return respond(req, 403, {{"error", "slides are read-only here"}});
+        const char* text = req.url_params.get("base");
+        const auto size = text ? std::strtoull(text, nullptr, 10) : 0;
+        if (!size || size >= req.body.size() || req.body.size() > 2 * kMaxSlidesBytes) return respond(req, 400, {{"error", "base length required"}});
+        SlidesUpdateRequest update;
+        update.path = path_to_utf8(target.path);
+        update.change = [&req, size](const std::string& current, std::string& error) {
+            auto merged = slides::merge_decks(req.body.substr(0, size), req.body.substr(size), current);
+            if (!merged) error = "both sides changed the same thing";
+            return merged;
+        };
+        const auto result = update_slides_file(update);
+        if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}});
+        if (result.status == SlidesUpdate::Status::Declined) return respond(req, 409, {{"error", "file changed"}, {"revision", result.revision}});
+        return failed(req, result);
+    });
+
+    // 图表现在的数据,给「编辑数据」用:{categories, series:[{name, values}]}。
+    CROW_ROUTE(app, "/api/slides/chart").methods(crow::HTTPMethod::GET)
+    ([this, respond, locate](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, {{"error", target.error}});
+        const char* part = req.url_params.get("part");
+        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
+        const auto raw = package && part ? package->read(part) : std::nullopt;
+        std::string error;
+        const auto data = raw ? slides::read_chart_data(*raw, error) : std::nullopt;
+        if (!data) return respond(req, 404, {{"error", error.empty() ? "chart not found" : error}});
+        json series = json::array();
+        for (const auto& item : data->series) {
+            json values = json::array();
+            for (const auto& value : item.values) values.push_back(value ? json(*value) : json());
+            series.push_back({{"name", item.name}, {"values", std::move(values)}});
+        }
+        return respond(req, 200, {{"categories", data->categories}, {"series", std::move(series)}});
     });
 
     // 一次要齐一份文件用到的全部字体。找不到的那几个 found 为 false,由页面换别的字体再要。

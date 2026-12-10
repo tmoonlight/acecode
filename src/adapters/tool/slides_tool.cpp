@@ -3,6 +3,8 @@
 #include "llm/tool_icons.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_model.hpp"
+#include "slides/deck_template.hpp"
+#include "slides/pptx_check.hpp"
 #include "slides_document.hpp"
 #include "tool_args_parser.hpp"
 #include "tool_errors.hpp"
@@ -28,12 +30,18 @@ struct ResolvedPath {
 };
 
 // 相对路径按会话目录算:daemon 进程自己的当前目录与会话无关。
-ResolvedPath resolve_file(const std::string& given, const ToolContext& ctx) {
+ResolvedPath resolve_path(const std::string& given, const ToolContext& ctx) {
     const auto alias = ctx.resolve_scratch_path_alias(given);
     if (!alias.success) return {{}, alias.error};
     auto path = path_from_utf8(alias.path);
     if (path.is_relative() && !ctx.cwd.empty()) path = path_from_utf8(ctx.cwd) / path;
-    path = path.lexically_normal();
+    return {path_to_utf8(path.lexically_normal()), {}};
+}
+
+ResolvedPath resolve_file(const std::string& given, const ToolContext& ctx) {
+    const auto resolved = resolve_path(given, ctx);
+    if (!resolved.error.empty()) return resolved;
+    const auto path = path_from_utf8(resolved.path);
     std::error_code ec;
     if (!fs::exists(path, ec)) return {{}, ToolErrors::file_not_found(path_to_utf8(path), ctx.cwd)};
     if (!fs::is_regular_file(path, ec)) return {{}, ToolErrors::path_not_regular_file(path_to_utf8(path))};
@@ -109,16 +117,67 @@ ToolResult execute_read(const std::string& arguments, const ToolContext& ctx) {
     return result;
 }
 
+std::string report(const slides::DeckEditResult& applied) {
+    std::string text;
+    for (const auto& line : applied.done) text += "- " + line + "\n";
+    for (const auto& line : applied.warnings) text += "Warning: " + line + "\n";
+    for (const auto& page : applied.added) text += "\n" + page;
+    return text;
+}
+
+void save_checkpoint(const ToolContext& ctx, const std::string& path) {
+    if (!ctx.track_file_write_before) return;
+    try {
+        ctx.track_file_write_before(path);
+    } catch (const std::exception& e) {
+        LOG_WARN(std::string("pptx_edit checkpoint hook failed: ") + e.what());
+    }
+}
+
+// 先在内存里做好整份再落盘:中途有一条不行,就不会留下半成品。
+ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits, const slides::DeckEditOptions& options,
+                       const ToolContext& ctx) {
+    const auto* theme = slides::find_deck_theme(parser.get_or<std::string>("create", ""));
+    if (!theme) return ToolResult{ToolErrors::invalid_parameter("create", "use one of the listed themes"), false};
+    const auto given = parser.get_or<std::string>("file_path", "");
+    if (given.empty()) return ToolResult{ToolErrors::missing_parameter("file_path"), false};
+    const auto target = resolve_path(given, ctx);
+    if (!target.error.empty()) return ToolResult{target.error, false};
+    if (!is_slides_path(target.path)) return ToolResult{"[Error] The file name must end in .pptx: " + target.path, false};
+    auto bytes = slides::new_deck(*theme);
+    slides::DeckEditResult applied;
+    if (edits.is_array() && !edits.empty()) {
+        std::string error;
+        const auto package = slides::PptxPackage::open(bytes, &error);
+        if (package) applied = slides::apply_deck_edits(*package, edits, options);
+        if (!applied.ok) return ToolResult{"[Error] " + (applied.error.empty() ? error : applied.error) + ". Nothing was created.", false};
+        const auto saved = package->save(&error);
+        auto prepared = slides::prepare_for_save(saved.value_or(std::string{}), bytes);
+        if (prepared.bytes.empty()) return ToolResult{"[Error] The presentation could not be written: " + prepared.error, false};
+        bytes = std::move(prepared.bytes);
+    }
+    const auto created = create_slides_file(target.path, bytes, [&ctx, &target] { save_checkpoint(ctx, target.path); });
+    if (created.status == SlidesUpdate::Status::Conflict) {
+        return ToolResult{"[Error] " + target.path + " already exists. Leave out create to change it, or choose another name.", false};
+    }
+    if (!created.written) return ToolResult{ToolErrors::cannot_write_file(target.path), false};
+    ToolResult result{"Created " + target.path + "\n" + report(applied), true};
+    const auto package = slides::PptxPackage::open(bytes);
+    result.summary = summary_of("Created", target.path, "slides", package ? package->slides().size() : 1, "file_write");
+    mark_workspace_scratch_change(result, ctx);
+    return result;
+}
+
 ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
     ToolArgsParser parser(arguments);
     if (parser.has_error()) return ToolResult{parser.error(), false};
-    const auto target = resolve_deck(parser, ctx);
-    if (!target.error.empty()) return ToolResult{target.error, false};
     const auto input = nlohmann::json::parse(arguments, nullptr, false);
     const auto edits = input.is_object() && input.contains("edits") ? input["edits"] : nlohmann::json{};
-
     slides::DeckEditOptions options;
     options.read_image = [&ctx](const std::string& path, std::string& error) { return read_picture(path, ctx, error); };
+    if (!parser.get_or<std::string>("create", "").empty()) return create_deck(parser, edits, options, ctx);
+    const auto target = resolve_deck(parser, ctx);
+    if (!target.error.empty()) return ToolResult{target.error, false};
     slides::DeckEditResult applied;
     SlidesUpdateRequest request;
     request.path = target.path;
@@ -132,14 +191,7 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
         }
         return package->save(&error);
     };
-    request.before_write = [&ctx, &target] {
-        if (!ctx.track_file_write_before) return;
-        try {
-            ctx.track_file_write_before(target.path);
-        } catch (const std::exception& e) {
-            LOG_WARN(std::string("pptx_edit checkpoint hook failed: ") + e.what());
-        }
-    };
+    request.before_write = [&ctx, &target] { save_checkpoint(ctx, target.path); };
     const auto update = update_slides_file(request);
     using Status = SlidesUpdate::Status;
     if (update.status != Status::Saved) {
@@ -155,10 +207,8 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
         }
         return ToolResult{"[Error] " + message, false};
     }
-    std::string text = update.written ? "Saved " + target.path + "\n" : "The file already looked like this; nothing was written.\n";
-    for (const auto& line : applied.done) text += "- " + line + "\n";
-    for (const auto& page : applied.added) text += "\n" + page;
-    ToolResult result{std::move(text), true};
+    const std::string head = update.written ? "Saved " + target.path + "\n" : "The file already looked like this; nothing was written.\n";
+    ToolResult result{head + report(applied), true};
     result.summary = summary_of("Edited", target.path, "edits", applied.done.size(), "file_edit");
     mark_workspace_scratch_change(result, ctx);
     return result;
@@ -222,16 +272,22 @@ ToolImpl create_pptx_read_tool() {
 }
 
 ToolImpl create_pptx_edit_tool() {
+    auto themes = nlohmann::json::array();
+    for (const auto& theme : slides::deck_themes()) themes.push_back(theme.id);
     ToolImpl tool;
     tool.definition.name = "pptx_edit";
     tool.definition.description =
-        "Change an existing PowerPoint .pptx file in place. Everything that is not edited stays exactly as it was, "
-        "including animations, charts and masters, so prefer this over rewriting the file with a script. Read the slides "
-        "first with pptx_read to get shape ids. Edits run in order and slide numbers mean "
-        "the deck as it is at that step; if one edit fails, nothing is saved.";
+        "Change a PowerPoint .pptx file in place, or make a new one with create. Everything that is not edited stays exactly as "
+        "it was, including animations, charts and masters, so prefer this over a script. Read the slides first with pptx_read to "
+        "get shape ids. Edits run in order and slide numbers mean the deck as it is at that step; if one edit fails, nothing is "
+        "saved. A new deck is 1280 x 720 px with one title slide (title is shape 2, subtitle shape 3) and the layouts 标题幻灯片, "
+        "标题和内容, 节标题, 两栏内容, 比较, 三个重点, 图片和文字, 引用, 仅标题, 空白; vary them, keep text short, and use tables "
+        "and charts on 仅标题.";
     tool.definition.parameters = {
         {"type", "object"},
-        {"properties", {{"file_path", file_path_property()}, {"edits", slides::deck_edit_schema()}}},
+        {"properties", {{"file_path", file_path_property()},
+                        {"create", {{"type", "string"}, {"enum", themes}, {"description", "Make a new file with this look. It must not exist yet."}}},
+                        {"edits", slides::deck_edit_schema()}}},
         {"required", nlohmann::json::array({"file_path", "edits"})}};
     tool.execute = execute_edit;
     return tool;

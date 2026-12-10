@@ -118,8 +118,19 @@ export const controlIcons = {
   User: [c(10, 6, 3.2), p('M3.5 17v-.9q0-4.1 6.5-4.1t6.5 4.1v.9')],
   ZoomIn: [...search, p('M8.7 5.8v5.8M5.8 8.7h5.8')],
   ZoomOut: [...search, p('M5.8 8.7h5.8')],
-  // HTML visual editing toolbar. Colour glyphs keep y > 13.5 empty for the swatch bar drawn by the component.
   // 幻灯片编辑器(docs/slides.md)。
+  Slides: [p('M2.8 4h14.4M4.2 4v8.6h11.6V4M10 12.6v2.2M7 17.2l3-2.4 3 2.4M7.6 9.8V8M10 9.8V6.4M12.4 9.8V7.4')],
+  Crop: [p('M5.5 2.5v10.2q0 1.8 1.8 1.8h10.2M2.500 5.500h10.200q1.800 0 1.800 1.800v10.200')],
+  Table: [r(3, 3.5, 14, 13, 1.8), p('M3 8h14M3 12.300h14M8 3.500v13')],
+  ChartColumn: [p('M3.500 3v12.200q0 1.300 1.300 1.300H17M7.500 13.500v-3.500M11 13.500V6M14.500 13.500V8.500')],
+  ChartBar: [p('M3.500 3v12.200q0 1.300 1.300 1.300H17M6.500 5.500h5M6.500 9h8.500M6.500 12.500h3.500')],
+  ChartLine: [p('M3.500 3v12.200q0 1.300 1.300 1.300H17M6.500 12l3-3.800 2.800 2.300 4-5')],
+  ChartArea: [p('M3.500 3v12.200q0 1.300 1.300 1.300H17'), p('M6 13.800v-2.800l3.500-4 3 2.500 4-4v8.300Z', { fill: 'currentColor', fillOpacity: .14 })],
+  ChartPie: [p('M10 3a7 7 0 1 0 7 7h-7Z'), p('M13 2.800A7 7 0 0 1 17.200 7H13Z')],
+  ChartDoughnut: [c(10, 10, 7), c(10, 10, 3), p('M10 3v4M16 13.600l-3.400-2')],
+  FlipHorizontal: [p('M10 3v14M7.500 5.500v9h-5ZM12.500 5.500v9h5Z')],
+  FlipVertical: [p('M3 10h14M5.500 7.500h9v-5ZM5.500 12.500h9v5Z')],
+  PlaySlides: [r(2.800, 3.800, 14.400, 10, 1.600), p('M8.600 6.800v4l3.500-2ZM7 16.800h6')],
   Undo: [p('M6.8 4.2 3.5 7.5l3.3 3.3M3.8 7.5h7.9a4.4 4.4 0 0 1 0 8.8H8')],
   Redo: [p('M13.2 4.2l3.3 3.3-3.3 3.3M16.2 7.5H8.3a4.4 4.4 0 0 0 0 8.8H12')],
   TextBox: [r(3, 3.5, 14, 13, 1.8), p('M7 8V7h6v1M10 7v6.2M8.8 13.2h2.4')],
@@ -143,6 +154,7 @@ export const controlIcons = {
   ShapeArrow: [p('M3 8h7.500V4.800L17 10l-6.500 5.200V12H3Z')],
   ShapeChevron: [p('M3 5h9.500l4.500 5-4.500 5H3l4.500-5Z')],
   ShapeStar: [p('M10 3l2.100 4.700 5.100.5-3.800 3.400 1.100 5L10 14l-4.500 2.600 1.100-5L2.800 8.200l5.100-.5Z')],
+  // HTML visual editing toolbar. Colour glyphs keep y > 13.5 empty for the swatch bar drawn by the component.
   AiEdit: [p('M7.3 12.6 14.4 5.5q.7-.7 1.4 0l1.7 1.7q.7.7 0 1.4l-7.1 7.1q-.2.2-.6.3l-2.9.6q-.5.1-.4-.4l.5-3q.1-.4.3-.6ZM13.2 6.7l3.1 3.1'), p('M6 2.6q.4 2.9 3.3 3.3Q6.4 6.3 6 9.2 5.6 6.3 2.7 5.9 5.6 5.5 6 2.6ZM15.6 13.7v2.8M14.2 15.1h2.8')],
   TextBold: [p('M5.8 3.5h4.7a3.1 3.1 0 0 1 0 6.2H5.8h5.5a3.4 3.4 0 0 1 0 6.8H5.8ZM7.1 3.5v13')],
   TextItalic: [p('M8.6 3.5h6M5.4 16.5h6M11.6 3.5 8.4 16.5')],

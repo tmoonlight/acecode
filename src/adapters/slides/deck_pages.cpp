@@ -104,18 +104,6 @@ bool holds_text(const std::string& type) {
     return type == "title" || type == "ctrTitle" || type == "subTitle" || type == "body" || type == "content" || type == "obj";
 }
 
-std::string placeholder_shape(const XmlNode& holder, int id, const std::string& name) {
-    std::string attributes;
-    for (const auto wanted : {"type", "orient", "sz", "idx"}) {
-        if (const auto* found = holder.attribute(wanted)) {
-            attributes += " " + std::string(wanted) + "=\"" + std::string(found->raw_value) + "\"";
-        }
-    }
-    return "<p:sp><p:nvSpPr><p:cNvPr id=\"" + std::to_string(id) + "\" name=\"" + xml_escape_attribute(name) +
-           "\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph" + attributes +
-           "/></p:nvPr></p:nvSpPr><p:spPr/>" + kEmptyBody + "</p:sp>";
-}
-
 bool write_body(PptxPackage& package, const std::string& part, int shape_id, const std::string& text, std::string& error) {
     const auto slide = load_slide(package, part);
     const auto* shape = slide ? slide->find(shape_id) : nullptr;
@@ -204,6 +192,18 @@ void drop_links(PptxPackage& package, const std::string& part, const std::set<st
 
 } // namespace
 
+std::string placeholder_shape(const XmlNode& holder, int id, const std::string& name) {
+    std::string attributes;
+    for (const auto wanted : {"type", "orient", "sz", "idx"}) {
+        if (const auto* found = holder.attribute(wanted)) {
+            attributes += " " + std::string(wanted) + "=\"" + std::string(found->raw_value) + "\"";
+        }
+    }
+    return "<p:sp><p:nvSpPr><p:cNvPr id=\"" + std::to_string(id) + "\" name=\"" + xml_escape_attribute(name) +
+           "\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph" + attributes +
+           "/></p:nvPr></p:nvSpPr><p:spPr/>" + kEmptyBody + "</p:sp>";
+}
+
 bool is_transitional(const PptxPackage& package) {
     const auto raw = package.read(package.presentation_part());
     return raw && raw->find("http://schemas.openxmlformats.org/presentationml/2006/main") != std::string::npos;
@@ -219,6 +219,13 @@ bool add_slide(PptxPackage& package, std::size_t after, const std::string& layou
     std::string chosen;
     if (layout.empty()) {
         chosen = related_part(package, parts[after], "/slideLayout");
+        // 封面后面接着的不会又是封面:用母版里排在它后面的那个版式。
+        const auto current = load_slide(package, chosen);
+        const bool cover = current && std::any_of(current->shapes.begin(), current->shapes.end(),
+                                                  [](const ShapeInfo& shape) { return shape.placeholder == "ctrTitle"; });
+        const auto all = layouts(package);
+        const auto at = std::find_if(all.begin(), all.end(), [&chosen](const auto& item) { return item.part == chosen; });
+        if (cover && at != all.end() && at + 1 != all.end()) chosen = (at + 1)->part;
     } else {
         std::string names;
         for (const auto& item : layouts(package)) {

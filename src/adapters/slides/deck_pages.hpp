@@ -24,6 +24,9 @@ bool move_slide(PptxPackage& package, std::size_t from, std::size_t to, std::str
 
 bool set_notes(PptxPackage& package, std::size_t index, const std::string& text, std::string& error);
 
+// 照版式里的一个占位符(ph 元素)做一个空的。用 a: / p: 前缀。
+std::string placeholder_shape(const XmlNode& holder, int id, const std::string& name);
+
 // 生成的 XML 用的是过渡版命名空间;严格版文件不支持加新内容。
 bool is_transitional(const PptxPackage& package);
 

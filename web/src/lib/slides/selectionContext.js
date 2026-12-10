@@ -5,7 +5,8 @@ import { shapeRect } from './geometry.js';
 import { storyText } from './text.js';
 
 // 给模型看的说明:第几页、每个对象在文件里的编号(p:cNvPr 的 id)、位置和文字。对话里的改稿工具按这个编号找对象。
-export function describeSlideSelection(slideIndex, shapes) {
+// note 是用户对这处内容写的批注。
+export function describeSlideSelection(slideIndex, shapes, note = '', sourceOf = (shape) => shape.sourceId) {
   const lines = shapes.map((shape) => {
     const rect = shapeRect(shape);
     const place = [rect.x, rect.y, rect.w, rect.h].map(Math.round).join(', ');
@@ -15,12 +16,12 @@ export function describeSlideSelection(slideIndex, shapes) {
       item.children.forEach(collect);
     };
     collect(shape);
-    return `- shape id ${shape.sourceId} "${shape.name}" (${shape.kind}) at [${place}] px${texts.length ? `:\n${texts.join('\n')}` : ''}`;
+    return `- shape id ${sourceOf(shape)} "${shape.name}" (${shape.kind}) at [${place}] px${texts.length ? `:\n${texts.join('\n')}` : ''}`;
   });
-  return [`Slide ${slideIndex + 1}`, ...lines].join('\n');
+  return [`Slide ${slideIndex + 1}`, ...lines, ...(note ? [`Comment from the user: ${note}`] : [])].join('\n');
 }
 
-export function pinSlideSelection(store, path, target = window) {
+export function pinSlideSelection(store, path, note = '', target = window) {
   const shapes = store.selectedShapes;
   if (!shapes.length) return false;
   const detail = {
@@ -28,7 +29,7 @@ export function pinSlideSelection(store, path, target = window) {
     target: null,
     handled: false,
     selectionContext: createSelectionContext({
-      text: describeSlideSelection(store.slideIndex, shapes), path, kind: 'presentation', view: 'slide',
+      text: describeSlideSelection(store.slideIndex, shapes, note, (shape) => store.sourceOf(shape.id)), path, kind: 'presentation', view: 'slide',
     }),
   };
   target.dispatchEvent(new CustomEvent(DESKTOP_CONTEXT_ACTION_EVENT, { detail }));

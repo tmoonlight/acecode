@@ -121,6 +121,37 @@ TEST_F(SlidesTool, WritingTheSameTextDoesNotTouchTheFile) {
     EXPECT_EQ(fs::last_write_time(deck), before);
 }
 
+// 场景:从零做一份新的;再对同一个文件名新建;新建时有一条指令不行。
+// 期望:做好才落盘,检查点在写之前触发(那时还没有文件,还原就是删掉);已有的文件绝不覆盖;
+// 失败不留下半成品;工具行写「Created」,这样会进会话的产物列表。
+TEST_F(SlidesTool, MakesANewDeckWithoutEverOverwriting) {
+    const auto made = root / path_from_utf8("年终.pptx");
+    bool existed_at_checkpoint = true;
+    context.track_file_write_before = [&made, &existed_at_checkpoint](const std::string&) { existed_at_checkpoint = fs::exists(made); };
+    const auto create = [this](const std::string& theme, const json& edits) {
+        return create_pptx_edit_tool().execute(json{{"file_path", "年终.pptx"}, {"create", theme}, {"edits", edits}}.dump(), context);
+    };
+    auto broken = new_title("年终汇报");
+    broken.push_back({{"action", "delete_slide"}, {"slide", 60}});
+    EXPECT_FALSE(create("dark", broken).success);
+    EXPECT_FALSE(create("pink", new_title("年终汇报")).success);
+    EXPECT_FALSE(fs::exists(made));
+
+    const auto result = create("dark", new_title("年终汇报"));
+    ASSERT_TRUE(result.success) << result.output;
+    EXPECT_FALSE(existed_at_checkpoint);
+    ASSERT_TRUE(result.summary);
+    EXPECT_EQ(result.summary->verb, "Created");
+    EXPECT_NE(run_read({{"file_path", "年终.pptx"}}).output.find("| 年终汇报"), std::string::npos);
+
+    const auto kept = read(made);
+    const auto again = create("plain", new_title("盖掉它"));
+    EXPECT_FALSE(again.success);
+    EXPECT_NE(again.output.find("already exists"), std::string::npos) << again.output;
+    EXPECT_EQ(read(made), kept);
+    EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator{}), 2);
+}
+
 // 场景:路径不对、不是 pptx、内容不是 pptx、缺 edits。期望:都是说得清原因的错误,不抛异常。
 TEST_F(SlidesTool, ReportsUnusableInput) {
     std::ofstream(root / "notes.txt") << "hello";

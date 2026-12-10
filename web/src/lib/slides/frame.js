@@ -1,4 +1,6 @@
 // 引擎排好的一页(画什么、在哪)上的查询:文字框、光标、选区,以及画之前的修正。
+import { shapeRect } from './geometry.js';
+import { storyText } from './text.js';
 
 export function textBoxesOf(frame) {
   const out = [];
@@ -10,6 +12,35 @@ export function textBoxesOf(frame) {
   };
   walk(frame.primitives);
   return out;
+}
+
+// 只留下某些对象(连同组合里的成员)的一页,没有背景。
+export function layerOf(frame, belongs) {
+  return { ...frame, background: null, primitives: frame.primitives.filter((item) => belongs(item.shapeId ?? '')) };
+}
+
+export const isWithin = (shapeId, ownerId) => shapeId === ownerId || shapeId.startsWith(`${ownerId}.`);
+
+const PROMPTS = Object.freeze({ title: '单击添加标题', ctrTitle: '单击添加标题', subTitle: '单击添加副标题', pic: '单击添加图片' });
+
+// 还空着的占位符在画布上给一句提示,放映和存出的文件里没有。返回 { shape, text, x, y, size, anchor }。
+export function emptyPlaceholders(slide, frame) {
+  return slide.shapes.flatMap((shape) => {
+    const type = shape.placeholder?.placeholderType;
+    if (!shape.placeholder || shape.kind !== 'shape' || ['dt', 'ftr', 'sldNum'].includes(type)) return [];
+    if (shape.textStories.some((story) => storyText(story))) return [];
+    const box = frame.primitives.find((item) => item.kind === 'textBox' && item.shapeId === shape.id);
+    const line = box?.lines[0];
+    const text = PROMPTS[type] ?? '单击添加文字';
+    if (type === 'pic') {
+      const rect = shapeRect(shape);
+      return [{ shape, text, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, size: 24, anchor: 'middle' }];
+    }
+    if (!line) return [];
+    const at = (line.x - box.x) / Math.max(1, box.w);
+    const anchor = at > 0.4 && at < 0.6 ? 'middle' : at > 0.9 ? 'end' : 'start';
+    return [{ shape, text, x: line.x, y: line.y + line.height / 2, size: line.height * 0.75, anchor }];
+  });
 }
 
 // 引擎画线性渐变时按对角线长度铺开,两头的颜色会被冲淡;PowerPoint 按渐变方向上的投影长度铺开。

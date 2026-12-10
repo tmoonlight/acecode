@@ -3,6 +3,8 @@
 // (src/tui/tool_row_format.cpp),file_write/file_edit 只提示
 // 「改哪个文件、多少行」,不再把参数 JSON(含完整文件内容)糊进弹窗。
 
+import { SLIDE_THEMES } from './slides/themes.js';
+
 // 对齐 C++ pascal_case_tool_name:下划线作分词符丢弃,词首小写字母转大写,
 // 已是驼峰的名字(AskUserQuestion / EnterWorktree)原样保留。
 export function pascalCaseToolName(name) {
@@ -62,12 +64,17 @@ function patchTextFromArgs(a) {
   return '';
 }
 
-const SLIDE_ACTIONS = {
+// 与后台的指令一一对应(slidesArchitecture.test.js 守着)。
+export const SLIDE_ACTIONS = {
   set_text: '改文字', replace_text: '替换文字', format: '改样式', set_position: '移动', add_shape: '加形状',
-  add_picture: '加图片', delete_shape: '删除对象', set_notes: '写备注', add_slide: '新建页面',
-  duplicate_slide: '复制页面', delete_slide: '删除页面', move_slide: '移动页面',
+  delete_shape: '删除对象', copy_shape: '复制对象', group: '组合', ungroup: '取消组合', add_picture: '加图片', crop_picture: '裁剪图片',
+  add_table: '加表格', add_table_row: '加一行', delete_table_row: '删一行', add_table_column: '加一列', delete_table_column: '删一列',
+  add_chart: '加图表', set_chart_data: '改图表数据', set_theme: '换主题', set_background: '改背景', set_layout: '换版式',
+  set_notes: '写备注', add_slide: '新建页面', duplicate_slide: '复制页面', delete_slide: '删除页面', move_slide: '移动页面',
 };
 const MAX_SLIDE_EDIT_LINES = 8;
+
+const themeName = (id) => SLIDE_THEMES.find((theme) => theme.id === id)?.name ?? id;
 
 // 一条修改一行:第几页、做什么、新的文字。
 function slideEditLines(edits) {
@@ -75,7 +82,9 @@ function slideEditLines(edits) {
     const action = SLIDE_ACTIONS[edit?.action] || String(edit?.action || '');
     const place = Number.isInteger(edit?.slide) ? `第 ${edit.slide} 页` : '全部页面';
     const content = edit?.action === 'replace_text' ? `${edit.find} → ${edit.replace}`
-      : Array.isArray(edit?.texts) ? edit.texts.join(' / ') : edit?.text ?? edit?.image ?? '';
+      : Array.isArray(edit?.texts) ? edit.texts.join(' / ')
+        : Array.isArray(edit?.rows) ? edit.rows.flat().join(' / ')
+          : edit?.text ?? edit?.image ?? edit?.title ?? themeName(edit?.theme) ?? edit?.layout ?? '';
     const text = String(content).replace(/\s+/g, ' ').trim();
     return `${place} ${action}${text ? `：${text.length > 60 ? `${text.slice(0, 60)}…` : text}` : ''}`;
   });
@@ -133,7 +142,7 @@ export function buildPermissionToolPreview(tool, args) {
   }
 
   if (tool === 'pptx_edit' && a && typeof a.file_path === 'string' && a.file_path && Array.isArray(a.edits)) {
-    return { toolLabel, kind: 'file', filePath: a.file_path, detail: slideEditLines(a.edits).join('\n') };
+    return { toolLabel, kind: 'file', filePath: a.file_path, detail: [...(a.create ? [`新建 PPT：${themeName(a.create)}`] : []), ...slideEditLines(a.edits)].join('\n') };
   }
 
   if (tool === 'bash' && a && typeof a.command === 'string') {

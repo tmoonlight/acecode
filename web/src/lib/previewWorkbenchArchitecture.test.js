@@ -25,7 +25,7 @@ function run(name, fn) {
 }
 
 // 场景:点详情面板页签栏的加号。
-// 期望:不弹菜单,直接开一个空白页签;页签里是「打开」区的五张卡片,顺序固定。
+// 期望:不弹菜单,直接开一个空白页签;页签里是「打开」区的六张卡片,顺序固定。
 // 回归:加号又变回下拉菜单,或卡片在别处另开页签而不是接替这个空白页签。
 run('preview plus button opens a blank tab whose cards replace that tab', () => {
   const preview = source('../components/PreviewDetailsPanel.jsx');
@@ -41,15 +41,15 @@ run('preview plus button opens a blank tab whose cards replace that tab', () => 
 
   const grid = between(newTab, '<div className="ace-preview-newtab-grid">', '</div>');
   assert.deepEqual(
-    [...grid.matchAll(/<TerminalCard\b|<ToolCard icon="[^"]+" label="([^"]+)"/g)]
-      .map((match) => match[1] || '终端'),
-    ['文件', '终端', '侧边聊天', '变更', '浏览器'],
+    [...grid.matchAll(/<(Terminal|Slides)Card\b|<ToolCard icon="[^"]+" label="([^"]+)"/g)]
+      .map((match) => match[2] || { Terminal: '终端', Slides: '幻灯片' }[match[1]]),
+    ['文件', '幻灯片', '终端', '侧边聊天', '变更', '浏览器'],
   );
   // 浏览器卡片只在宿主有内嵌浏览器时出现;页面不带搜索栏。
   assert.match(grid, /\{browserAvailable && \(/);
   assert.doesNotMatch(newTab, /<input\b/);
   // 卡片回调都带上空白页签自己的 key,目标内容接替它的位置。
-  for (const action of ['File', 'Terminal', 'SideChat', 'Changes', 'Browser']) {
+  for (const action of ['File', 'Slides', 'Terminal', 'SideChat', 'Changes', 'Browser']) {
     assert.match(preview, new RegExp(`onNewTab${action}\\(tabKey`));
   }
   assert.match(chat, /replacePreviewTab\(/);

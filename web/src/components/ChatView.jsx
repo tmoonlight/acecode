@@ -5806,7 +5806,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     () => dismissedDockSignatureFor(dismissedDockSignatures, changeDockDismissalKey),
     [changeDockDismissalKey, dismissedDockSignatures],
   );
-  const fileTreeRefreshKey = useMemo(() => fileTreeRefreshKeyFromItems(items), [items]);
+  const [createdDecks, setCreatedDecks] = useState(0); // 从卡片新建过几份 PPT,文件树要跟着刷新
+  const fileTreeRefreshKey = useMemo(() => `${fileTreeRefreshKeyFromItems(items)}#${createdDecks}`, [createdDecks, items]);
   // todo 环的下一轮自动收起:提交时记录的快照签名仍与当前一致 → 抑制;
   // agent 更新 todo(签名变化)或切换会话后自动解除。
   const todoSignature = useMemo(() => todoDockSignature(todos, todoSummary), [todos, todoSummary]);
@@ -6341,6 +6342,30 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (!previewScope || !sidePanelFilesEnabled) return false;
     return selectPreview((prev) => {
       const opened = openFilesTab(prev, { ...previewContext, cwd: sidePanelCwd });
+      return replacePreviewTab(opened, {
+        ...previewContext,
+        fromKey: tabKey,
+        toKey: activePreviewTab(opened, previewContext)?.key,
+      });
+    });
+  });
+
+  // 「幻灯片」卡片:在工作目录里新建一份空白 PPT,「文件」页签打开它并接替空白页签。
+  const openNewTabSlides = useStableCallback(async (tabKey, theme = 'plain') => {
+    const viewOwner = workbenchOwner;
+    const cwd = sidePanelCwd;
+    if (!previewScope || !cwd) return false;
+    let created;
+    try {
+      created = await api.newSlides(cwd, '演示文稿', theme);
+    } catch (error) {
+      toast({ kind: 'err', text: error?.status === 404 ? '当前后台版本不支持新建 PPT，请重启 ACECode' : '新建 PPT 失败' });
+      return false;
+    }
+    setCreatedDecks((count) => count + 1);
+    if (workbenchOwnerRef.current !== viewOwner) return false;
+    return selectPreview((prev) => {
+      const opened = openFileTab(prev, { ...previewContext, cwd, path: created.path });
       return replacePreviewTab(opened, {
         ...previewContext,
         fromKey: tabKey,
@@ -7980,6 +8005,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onHide={panelWindowOnly ? null : hidePreviewPanel}
             onOpenNewTab={openNewPreviewTab}
             onNewTabFile={sidePanelFilesEnabled ? openNewTabFiles : null}
+            onNewTabSlides={sidePanelFilesEnabled ? openNewTabSlides : null}
             onNewTabTerminal={health?.console?.available ? openNewTabTerminal : null}
             onNewTabSideChat={titleActionStates.sideChat.enabled && !panelWindowOnly ? openNewTabSideChat : null}
             onNewTabChanges={sid || sidePanelCwd ? openNewTabChanges : null}

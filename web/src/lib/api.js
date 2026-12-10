@@ -1110,6 +1110,21 @@ export function createApi(base = null) {
       const url = `/api/slides/document?${slidesQuery(cwd, path)}&revision=${encodeURIComponent(revision)}`;
       return (await binaryRequest('PUT', url, bytes, base)).json();
     },
+    // 在 cwd 里新建一份空白的,返回 { path, revision };重名时后台自己加序号。
+    newSlides: (cwd, name, theme) => request('POST', '/api/slides/new', { cwd, name, theme }, base),
+    // 引擎做不了的修改交给后台:指令与对话里的 pptx_edit 相同,改完直接存盘,返回 { revision, done }。
+    editSlides: (cwd, path, revision, edits) =>
+      request('POST', '/api/slides/edit', { cwd, path, revision, edits }, base, { timeoutMs: 60000 }),
+    // 页面和别处同时改了文件时合并:before 是分开之前的内容,mine 是页面现在的。合不了抛 409。
+    mergeSlides: async (cwd, path, before, mine) => {
+      const url = `/api/slides/merge?${slidesQuery(cwd, path)}&base=${before.length}`;
+      return (await binaryRequest('POST', url, new Blob([before, mine]), base)).json();
+    },
+    // source 是复制那一刻的整份内容。
+    pasteSlides: (cwd, path, revision, source, query) =>
+      binaryRequest('POST', `/api/slides/paste?${slidesQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
+    slidesChart: (cwd, path, part) =>
+      request('GET', `/api/slides/chart?${slidesQuery(cwd, path)}&part=${encodeURIComponent(part)}`, undefined, base),
     slidesFonts: (faces) => request('POST', '/api/slides/fonts', { faces }, base, { timeoutMs: 60000 }),
     slidesFontFile: async ({ family, bold, italic }) => {
       const query = `family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`;

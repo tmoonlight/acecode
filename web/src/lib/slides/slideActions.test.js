@@ -1,0 +1,311 @@
+// 交给后台做的修改、图表数据表格、前后对比。后台用替身:只核对发出去的指令和换内容之后的状态。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { initWasm, openPresentation } from '@betteroffice/pptx';
+import { dragCrop } from '../../components/slides/cropMath.js';
+import * as actions from './actions.js';
+import { chartFromGrid, gridFromChart, parseNumber, pasteIntoGrid } from './chartGrid.js';
+import { SlideDeck } from './deck.js';
+import { SlideEditorStore } from './editorStore.js';
+import { emptyPlaceholders } from './frame.js';
+import { describeSlideSelection } from './selectionContext.js';
+import { changedSlides } from './versions.js';
+
+const fixture = new Uint8Array(fs.readFileSync(new URL('../../../../tests/fixtures/slides/features.pptx', import.meta.url)));
+await initWasm(fs.readFileSync(new URL('../../../node_modules/@betteroffice/pptx/dist/generated/pptx_wasm_bg.wasm', import.meta.url)));
+
+async function run(name, fn) {
+  try {
+    await fn();
+    console.log(`[pass] ${name}`);
+  } catch (error) {
+    console.error(`[fail] ${name}`);
+    throw error;
+  }
+}
+
+const change = (bytes, apply) => {
+  const handle = openPresentation(bytes);
+  apply(handle, handle.snapshot());
+  const out = handle.save();
+  handle.dispose();
+  return out;
+};
+
+// 后台的替身:edit 用引擎做一处能看出来的修改,merge 由用例给结果。
+async function open() {
+  const api = {
+    bytes: fixture, revision: 'r0', count: 0, edits: [], pastes: [], created: [], merged: null,
+    next(bytes) { api.bytes = bytes; api.count += 1; api.revision = `r${api.count}`; return { revision: api.revision }; },
+    readSlides: async () => ({ bytes: api.bytes, revision: api.revision, editable: true, eastAsianFont: '' }),
+    slidesRevision: async () => ({ revision: api.revision }),
+    saveSlides: async (_cwd, _path, revision, bytes) => {
+      if (revision !== api.revision) throw Object.assign(new Error('changed'), { status: 409, body: { revision: api.revision } });
+      return api.next(bytes);
+    },
+    editSlides: async (_cwd, _path, revision, edits) => {
+      assert.equal(revision, api.revision, 'edits are sent for the saved file');
+      api.edits.push(...edits);
+      return { ...api.next(change(api.bytes, (h, s) => {
+        if (edits[0].action === 'add_slide') h.insertSlide(edits[0].slide);
+        else h.setSlideNotes(s.slides[0].id, `edit ${api.count}`);
+      })), shapes: api.created };
+    },
+    pasteSlides: async (_cwd, _path, revision, source, query) => {
+      assert.equal(revision, api.revision);
+      api.pastes.push({ ...query, source });
+      return { ...api.next(change(api.bytes, (h, s) => h.setSlideNotes(s.slides[0].id, `paste ${api.count}`))), shapes: api.created };
+    },
+    mergeSlides: async (_cwd, _path, before, mine) => {
+      if (!api.merged) throw Object.assign(new Error('clash'), { status: 409 });
+      return api.next(api.merged(before, mine, api.bytes));
+    },
+  };
+  const store = new SlideEditorStore(api, 'C:/w', 'deck.pptx', { openDeck: async (_api, bytes) => new SlideDeck(openPresentation(bytes), () => undefined) });
+  await store.load();
+  return { api, store };
+}
+const settle = async (store) => { do await new Promise((resolve) => { setTimeout(resolve, 5); }); while (store.busy || store.saving); };
+const named = (store, name) => store.slide.shapes.find((shape) => shape.name === name);
+
+// 场景:先移动一个形状(引擎做),再旋转它(后台做),然后连着撤销两次、重做两次。
+// 期望:旋转前先存盘;换内容后选中不丢;撤销先退回旋转,再退回移动,引擎自己的撤销历史没有断。
+await run('undo runs through remote edits and the engine history behind them', async () => {
+  const { api, store } = await open();
+  store.goTo(3);
+  store.select([named(store, 'LinkBox').id]);
+  const start = named(store, 'LinkBox').x;
+  store.nudge(10, 0);
+  const done = actions.rotate(store, 33.333);
+  assert.equal(store.busy, true);
+  assert.equal(store.change((h) => h.addUndoBoundary()), false, 'nothing else changes meanwhile');
+  assert.equal(await done, true);
+  assert.deepEqual(api.edits, [{ action: 'set_position', slide: 4, shape: 7, rotation: 33.3 }]);
+  assert.equal(api.count, 2, 'saved first, then edited');
+  assert.equal(store.selectedShapes[0].name, 'LinkBox');
+  assert.equal(store.slideIndex, 3);
+  assert.equal(store.outside, null, 'our own edit is not announced');
+  store.undo();
+  await settle(store);
+  assert.equal(store.snapshot.slides[0].notes, openPresentation(fixture).snapshot().slides[0].notes);
+  assert.equal(named(store, 'LinkBox').x, start + 10 * 9525);
+  assert.equal(store.canUndo, true);
+  store.undo();
+  assert.equal(named(store, 'LinkBox').x, start);
+  store.redo();
+  store.redo();
+  await settle(store);
+  assert.equal(store.snapshot.slides[0].notes, 'edit 1');
+  store.dispose();
+});
+
+// 场景:后台拒绝(图表的数据表里有公式)。期望:内容不变,给一句中文说明,不把英文原因丢给用户。
+await run('a refused remote edit explains itself and changes nothing', async () => {
+  const { api, store } = await open();
+  api.editSlides = async () => { throw Object.assign(new Error('x'), { status: 422, body: { detail: 'edit 1: slide 6 shape 4 has a data sheet with formulas or several sheets' } }); };
+  store.goTo(5);
+  assert.equal(await actions.setChartData(store, store.slide.shapes.find(actions.isChart), { categories: [], series: [] }), false);
+  assert.match(store.error, /公式/);
+  assert.equal(store.revision, 'r0');
+  store.dispose();
+});
+
+// 场景:刚插入的形状(内存里还没有文件编号)马上旋转,再加入对话;新插的页也一样。
+// 期望:发给后台和模型的是存盘后分到的编号,不是 0;换内容后仍选中它。
+await run('an object added a moment ago is addressed by the number it gets in the file', async () => {
+  const { api, store } = await open();
+  store.goTo(3);
+  store.insertShape('rect');
+  assert.equal(store.selectedShapes[0].sourceId, 0);
+  assert.match(describeSlideSelection(3, store.selectedShapes, '', (shape) => store.sourceOf(shape.id)), /shape id 10 /);
+  await actions.rotate(store, 15);
+  assert.equal(api.edits[0].shape, 10);
+  assert.equal(store.selectedShapes[0].sourceId, 10);
+  api.editSlides = ((send) => async (...args) => { if (args[3][0].action === 'add_slide') throw new Error('no'); return send(...args); })(api.editSlides);
+  await store.newSlide(); // 后台做不了,由引擎加一页:这一页也还没有文件里的名字
+  assert.equal(store.slide.sourcePartPath ?? null, null);
+  store.insertShape('ellipse');
+  const at = store.slideIndex;
+  await actions.rotate(store, 15);
+  assert.equal(store.slideIndex, at);
+  assert.equal(store.selectedShapes[0].sourceId, api.edits[1].shape);
+  assert.equal(store.outside, null);
+  store.dispose();
+});
+
+// 场景:复制两个形状,同一页贴两次,再到别的页贴;剪切后贴回来;贴到另一份 PPT。
+// 期望:每次都从复制那一刻的内容里取;同一页错开,别的页和剪切后贴在原位;别的文字不会被当成形状。
+await run('copied shapes are taken from the content at the time of copying', async () => {
+  const { api, store } = await open();
+  store.goTo(3);
+  store.select([named(store, 'LinkBox').id, named(store, 'Gradient').id]);
+  const token = actions.copySelection(store);
+  assert.ok(actions.canPaste(token));
+  assert.ok(!actions.canPaste('hello') && actions.isSlideClipboard(token));
+  api.created = [5];
+  await actions.paste(store);
+  assert.deepEqual(store.selectedShapes.map((shape) => shape.sourceId), [5], 'the new object is selected');
+  await actions.paste(store);
+  store.goTo(0);
+  await actions.paste(store);
+  assert.deepEqual(api.pastes.map(({ from, to, at }) => [from, to, at]), [[4, 4, 20], [4, 4, 40], [4, 1, 40]]);
+  assert.deepEqual(api.pastes[0].shapes.split(',').map(Number).sort(), [5, 7]);
+  assert.deepEqual(api.pastes[0].source, fixture);
+
+  store.goTo(3);
+  store.select([named(store, 'LinkBox').id]);
+  const kept = store.deck.handle.save();
+  actions.cutSelection(store);
+  assert.equal(named(store, 'LinkBox'), undefined);
+  await actions.paste(store);
+  assert.deepEqual([api.pastes.at(-1).shapes, api.pastes.at(-1).at], ['7', 0]);
+  assert.deepEqual(api.pastes.at(-1).source, kept);
+
+  const { api: other, store: second } = await open();
+  second.path = 'other.pptx';
+  await actions.paste(second);
+  assert.equal(other.pastes[0].to, 1);
+  store.dispose();
+  second.dispose();
+});
+
+// 场景:表格里光标在第 2 行第 1 列,在下面插一行、左边插一列;没有光标时删最后一列。
+// 期望:行列插在光标旁边,走引擎(能逐步撤销),不经过后台。
+await run('table rows and columns are added next to the caret', async () => {
+  const { api, store } = await open();
+  store.goTo(4);
+  const table = store.slide.shapes.find(actions.isTable);
+  const texts = () => store.slide.shapes.find(actions.isTable).textStories.map((story) => story.paragraphs[0].runs.map((item) => item.text).join(''));
+  const before = texts();
+  store.startTextEdit(table.id, { storyId: table.textStories[4].id, position: 0 });
+  assert.deepEqual(actions.currentCell(store), { row: 1, column: 0 });
+  actions.editTable(store, 'rowBelow');
+  assert.equal(store.editing, null);
+  const { rows, grid } = store.slide.shapes.find(actions.isTable).graphic;
+  assert.deepEqual([rows.length, grid.length], [5, 4]);
+  assert.deepEqual(texts().slice(8, 12), ['', '', '', '']);
+  actions.editTable(store, 'deleteColumn');
+  assert.equal(store.slide.shapes.find(actions.isTable).graphic.grid.length, 3);
+  store.undo();
+  store.undo();
+  assert.deepEqual(texts(), before);
+  assert.equal(api.edits.length, 0);
+  store.dispose();
+});
+
+// 场景:组合里的成员被选中后拖动、改填充、删除。期望:都按它在文件里的编号交给后台。
+await run('a member of a group is changed through the daemon', async () => {
+  const { api, store } = await open();
+  store.goTo(3);
+  const [member] = store.slide.shapes.find((shape) => shape.kind === 'group').children;
+  store.select([member.id]);
+  assert.equal(actions.selectedMember(store).sourceId, member.sourceId);
+  await store.setRects([[member.id, { x: 1, y: 2, w: 3, h: 4 }]]);
+  assert.equal(actions.selectedMember(store)?.sourceId, member.sourceId, 'still selected after the change');
+  store.setFill('#FF0000');
+  await settle(store);
+  store.removeSelection();
+  await settle(store);
+  assert.deepEqual(api.edits.map(({ action, shape }) => [action, shape]),
+    [['set_position', member.sourceId], ['format', member.sourceId], ['delete_shape', member.sourceId]]);
+  store.dispose();
+});
+
+// 场景:用户刚打完字还没存,AI 改了另一页。期望:交给后台合并,换上合并后的内容,光标还在原处;
+// 给出哪几页变了,能看修改前、能退回。两边改了同一处时才停下来问。
+await run('a change made elsewhere is merged with unsaved typing', async () => {
+  const { api, store } = await open();
+  const title = store.slide.shapes[0];
+  store.startTextEdit(title.id, null);
+  store.typeText('!');
+  const { focus } = store.editing;
+  api.next(change(fixture, (h, s) => h.setSlideNotes(s.slides[4].id, 'AI')));
+  api.merged = (before, mine, theirs) => {
+    assert.deepEqual(before, fixture);
+    assert.notDeepEqual(theirs, fixture);
+    return change(mine, (h, s) => h.setSlideNotes(s.slides[4].id, 'AI'));
+  };
+  await store.save();
+  assert.equal(store.conflict, '');
+  assert.equal(store.snapshot.slides[4].notes, 'AI');
+  assert.ok(store.textOf(store.editing.storyId).endsWith('!'));
+  assert.equal(store.editing.focus, focus);
+  assert.deepEqual(store.outside.slides, [{ index: 4, before: 4 }]);
+  store.showOutside(true);
+  assert.equal(store.slideIndex, 4);
+  assert.notEqual(store.view().deck, store.deck);
+  store.revertOutside();
+  await settle(store);
+  assert.notEqual(store.snapshot.slides[4].notes, 'AI');
+
+  store.goTo(1);
+  store.setNotes('我的');
+  api.merged = null;
+  api.next(change(fixture, (h, s) => h.deleteSlide(s.slides[1].id)));
+  await store.save();
+  assert.notEqual(store.conflict, '', 'a real clash still asks');
+  store.dispose();
+});
+
+// 场景:比较两份内容。期望:改过的、新加的页各报出来;只是挪了位置、内容没变的不报。
+await run('changed slides are found by their part in the file', () => {
+  const before = openPresentation(fixture).snapshot();
+  const after = openPresentation(change(fixture, (h, s) => { h.moveSlide(s.slides[5].id, 0); h.setSlideNotes(s.slides[1].id, 'x'); h.duplicateSlide(s.slides[0].id, 2); })).snapshot();
+  assert.deepEqual(changedSlides(before, after).map((item) => [item.index, item.before]), [[2, -1], [3, 1]]);
+});
+
+// 场景:图表数据表格里填全角数字、千分位、百分号、空格子、错字,从 Excel 贴一块进来。
+// 期望:数字都认得;错的指出哪一格;末尾空行空列不算;贴的内容装不下就加行加列。
+await run('the chart grid reads numbers the way people type them', () => {
+  assert.deepEqual(['１２', '1,200', '35%', '', 'abc', '-3.5'].map(parseNumber), [12, 1200, 0.35, null, undefined, -3.5]);
+  const grid = gridFromChart({ categories: ['a', 'b'], series: [{ name: 'x', values: [1, null] }] });
+  assert.deepEqual(grid, [['', 'x'], ['a', '1'], ['b', '']]);
+  assert.deepEqual(chartFromGrid([...grid.map((row) => [...row, '']), ['', '', '']]).data,
+    { categories: ['a', 'b'], series: [{ name: 'x', values: [1, null] }] });
+  assert.deepEqual(chartFromGrid([['', 'x'], ['a', 'oops']]).bad, [1, 1]);
+  assert.deepEqual(pasteIntoGrid(grid, 1, 1, '5\t6\r\n7\t8\r\n9\t10\r\n'), [['', 'x', ''], ['a', '5', '6'], ['b', '7', '8'], ['', '9', '10']]);
+});
+
+// 场景:拖裁剪框的角、拖过头、拖框里面移动原图。期望:不会裁没,也不会露出图片以外。
+await run('the crop box stays inside the picture', () => {
+  const from = { left: 0.1, top: 0.2, right: 0.3, bottom: 0.1 };
+  const near = (a, b) => Object.keys(b).forEach((key) => assert.ok(Math.abs(a[key] - b[key]) < 1e-9, `${key}: ${a[key]} is not ${b[key]}`));
+  near(dragCrop(from, 'nw', 0.2, -0.1), { left: 0.3, top: 0.1, right: 0.3, bottom: 0.1 });
+  near(dragCrop(from, 'e', 5, 0), { left: 0.1, top: 0.2, right: 0, bottom: 0.1 });
+  near(dragCrop(from, 'w', 5, 0), { left: 0.68, top: 0.2, right: 0.3, bottom: 0.1 });
+  near(dragCrop(from, '', 5, -5), { left: 0, top: 0.3, right: 0.4, bottom: 0 });
+});
+
+// 场景:新建一页,再指定版式新建一页,然后撤销两次。期望:停在新页上;没指定时由后台决定版式;能一步步撤销。
+await run('new slides are made by the daemon and can be undone', async () => {
+  const { api, store } = await open();
+  store.goTo(3);
+  await store.newSlide();
+  assert.equal(store.slideIndex, 4);
+  await store.newSlide('空白');
+  assert.equal(store.slideIndex, 5);
+  assert.deepEqual(api.edits, [{ action: 'add_slide', slide: 4 }, { action: 'add_slide', slide: 5, layout: '空白' }]);
+  for (const left of [7, 6]) {
+    store.undo();
+    await settle(store);
+    assert.equal(store.snapshot.slides.length, left);
+  }
+  store.dispose();
+});
+
+// 场景:标题和副标题都清空。期望:每个空占位符一句提示,写了字就没有;提示不进文件。
+await run('empty placeholders show what to do until they are filled', async () => {
+  const { store } = await open();
+  const prompts = () => emptyPlaceholders(store.slide, store.frame()).map((item) => item.text);
+  assert.deepEqual(prompts(), []);
+  for (const shape of store.slide.shapes) {
+    store.startTextEdit(shape.id, null, { selectAll: true });
+    store.eraseText(-1);
+  }
+  assert.deepEqual(prompts(), ['单击添加标题', '单击添加副标题']);
+  store.startTextEdit(store.slide.shapes[0].id);
+  store.typeText('标题');
+  assert.deepEqual(prompts(), ['单击添加副标题']);
+  assert.ok(!JSON.stringify(store.snapshot).includes('单击'));
+  store.dispose();
+});

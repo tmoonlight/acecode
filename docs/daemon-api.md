@@ -381,6 +381,11 @@ download when nothing changed.
 | GET | `/api/slides/revision` | has the file changed |
 | POST | `/api/slides/fonts` | measurements of installed fonts for slide layout |
 | GET | `/api/slides/font-file` | one complete installed font |
+| POST | `/api/slides/new` | make an empty `.pptx` in a folder |
+| POST | `/api/slides/edit` | apply `pptx_edit` instructions and save |
+| POST | `/api/slides/paste` | paste copied shapes, also from another file |
+| POST | `/api/slides/merge` | merge unsaved changes with a file changed elsewhere |
+| GET | `/api/slides/chart` | the data of one chart |
 | POST | `/api/slides/edit-suggestion` | ask the model how to change one slide |
 | GET | `/api/fs/roots` | browsable roots for the Web path picker |
 | GET | `/api/fs/list` | list any absolute directory for the Web path picker |
@@ -3149,6 +3154,34 @@ would refuse to open, checks the result and replaces the file atomically.
 
 `GET /api/slides/revision?cwd=&path=` returns `{"revision":"..."}`. It is cheap
 to poll: the hash is only recomputed when size or modification time changed.
+
+`POST /api/slides/new` with `{"cwd","name","theme"?}` writes an empty deck named
+`name.pptx` into `cwd` and returns `{"path","revision"}`; a taken name gets
+` (2)`, ` (3)` and so on. `theme` is one of `plain`, `business`, `dark`, `warm`,
+`forest`, `mono`.
+
+`POST /api/slides/edit` with `{"cwd","path","revision","edits":[...]}` runs the
+same instructions as the `pptx_edit` tool and saves. Pictures are `data:`
+addresses. `200 {"revision","shapes":[ids]}` lists the objects the last
+instruction added. If one instruction cannot be done nothing is saved and the
+answer is `422 {"error":"cannot be done","detail":"edit 1: ..."}`; `403`, `409`
+and `423` mean the same as for `PUT /api/slides/document`.
+
+`POST /api/slides/paste?cwd=&path=&revision=&from=&shapes=&to=&at=` takes the
+whole deck the shapes were copied from as the raw body, so shapes that were cut
+since, or that belong to another file, can still be pasted. `from` is the slide
+in that deck, `shapes` a comma-separated list of ids, `to` the slide to paste on
+and `at` the offset in pixels. Answers like `/api/slides/edit`.
+
+`POST /api/slides/merge?cwd=&path=&base=` settles a `409`. The body is the deck
+before both sides changed it, followed by the page's current deck; `base` is the
+length of the first. Parts changed by one side are taken from that side, and
+within one slide the same is done per object. `200 {"revision"}` after saving the
+result, `409` when both sides changed the same thing.
+
+`GET /api/slides/chart?cwd=&path=&part=` returns
+`{"categories":[...],"series":[{"name","values":[number|null]}]}` for a chart
+part such as `ppt/charts/chart1.xml`, or `404` for kinds that are not supported.
 
 `POST /api/slides/fonts` with `{"faces":[{"family","bold","italic"}]}` (at most
 64) returns the faces in the same order. `found:false` means the font is not

@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace acecode::slides {
@@ -32,6 +33,8 @@ public:
 
     // 打不开、加密、条目过多或解压后过大时返回空指针,error 写原因。
     static std::unique_ptr<PptxPackage> open(std::string bytes, std::string* error = nullptr);
+    // 同样的读法,但不要求是 PPT(图表里内嵌的 xlsx)。
+    static std::unique_ptr<PptxPackage> open_archive(std::string bytes, std::string* error = nullptr);
 
     bool has(const std::string& part) const;
     std::vector<std::string> parts() const;
@@ -47,6 +50,8 @@ public:
     std::vector<Relationship> relationships(const std::string& part) const;
     // 放映顺序的页面部件名(ppt/slides/slideN.xml)。
     std::vector<std::string> slides() const;
+    // 部件里一张按先后顺序列出的表(母版、版式、页面)指向的部件;指向不明的是空串。
+    std::vector<std::string> listed(const std::string& part, std::string_view list, std::string_view item) const;
     std::string presentation_part() const;
 
 private:
@@ -58,6 +63,9 @@ private:
     mutable std::map<std::string, std::string> cache_;
     mutable std::shared_ptr<void> reader_;           // 读原包用的 zip 句柄,第一次读时打开
 };
+
+// 用给定的部件拼一个新的 zip 包,顺序照给的来([Content_Types].xml 要放第一个)。失败返回空串。
+std::string make_package(const std::vector<std::pair<std::string, std::string>>& parts);
 
 // 关系文件名:ppt/slides/slide1.xml → ppt/slides/_rels/slide1.xml.rels
 std::string relationships_part(const std::string& part);

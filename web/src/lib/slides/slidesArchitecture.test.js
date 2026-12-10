@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { UNUSED_ENGINE_ASSETS, stripUnusedEngineAssets } from '../../../scripts/slides-engine-vite.mjs';
+import { SLIDE_ACTIONS } from '../permissionToolPreview.js';
+import { SLIDE_THEMES } from './themes.js';
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -39,8 +41,23 @@ run('the instructions given to the model match what the page understands', () =>
   assert.deepEqual(offered, understood);
 });
 
+run('every edit the model can ask for is named in the confirmation', () => {
+  const schema = read('../../../../src/adapters/slides/deck_edit.cpp').match(/properties\["action"\] = choice\(\{([^}]*)\}/)[1];
+  assert.deepEqual(Object.keys(SLIDE_ACTIONS).sort(), [...schema.matchAll(/"(\w+)"/g)].map((match) => match[1]).sort());
+});
+
 run('the editor listens for keys inside itself, never on the window', () => {
   for (const file of ['SlideEditor', 'SlideStage', 'SlideRail', 'SlideToolbar']) {
     assert.doesNotMatch(read(`../../components/slides/${file}.jsx`), /(window|document)\.addEventListener\('key/, file);
   }
+});
+
+run('the looks offered by the page are the ones the daemon can make', () => {
+  const daemon = read('../../../../src/adapters/slides/deck_template.cpp');
+  const made = [...daemon.matchAll(/make_theme\("(\w+)", "([^"]+)", \w+, \w+,\s*\{([^}]*)\}/g)]
+    .map(([, id, name, colors]) => ({ id, name, colors: colors.match(/[0-9A-F]{6}/g) }));
+  assert.deepEqual(SLIDE_THEMES.map(({ id, name }) => ({ id, name })), made.map(({ id, name }) => ({ id, name })));
+  SLIDE_THEMES.forEach((theme, i) => {
+    assert.deepEqual(theme.accents, made[i].colors.slice(4, 7).map((color) => `#${color}`), theme.id);
+  });
 });

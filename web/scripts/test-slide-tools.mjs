@@ -9,6 +9,8 @@
 //   3. 同意后文件改好,开着的编辑器自己换成新内容;在编辑器里撤销能退回改之前,重做再回来;
 //   4. 编辑器里「加入对话」写出的编号,工具按它能改到同一个对象;
 //   5. 按检查点还原,文件逐字节回到改之前。
+//   6. 模型从零做一份新的:同意之前不落盘,做好后进「产物」,按检查点还原时新文件被删掉;
+//   7. 新标签页的「幻灯片」卡片:在项目目录里新建一份并打开,能直接打字;选外观再建一份不会重名。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -222,6 +224,59 @@ try {
   const [status, restored] = await api('POST', `/api/sessions/${sid}/file-checkpoints/${encodeURIComponent(target)}/restore`, {});
   check('restoring the checkpoint brings back the exact file', status === 200 && fs.readFileSync(deck).equals(original), [status, restored]);
   check('the editor follows the restored file', await until(async () => await page.locator('.ace-slide-thumb').count() === 6, 10000));
+
+  // 6
+  const brief = '2026 年终汇报';
+  const build = [['pptx_edit', { file_path: '年终汇报.pptx', create: 'business', edits: [
+    { action: 'set_text', slide: 1, shape: 2, text: brief }, { action: 'set_text', slide: 1, shape: 3, text: '经营管理部' },
+    { action: 'add_slide', slide: 1, layout: '标题和内容', texts: ['三件事', '收入增长 18%\n客户续费率 92%\n交付周期缩短 6 天'] },
+    { action: 'add_slide', slide: 2, layout: '仅标题', texts: ['各区收入'] },
+    { action: 'add_chart', slide: 3, chart: 'column', x: 80, y: 170, width: 1120, height: 480, categories: ['华东', '华南', '华北'], series: [{ name: '2026', values: [42, 31, 27] }] }] }]];
+  await send(`做一份年终汇报 CALL ${JSON.stringify(build)}`);
+  await page.getByText('新建 PPT：商务').first().waitFor();
+  await shot('6-confirm');
+  const made = path.join(workspace, '年终汇报.pptx');
+  check('nothing is written before the new deck is approved', !fs.existsSync(made));
+  await page.getByRole('button', { name: /^(允许一次|允许|仅此一次)/ }).first().click();
+  await idle();
+  check('the new deck is on disk', fs.existsSync(made));
+  if (keep && fs.existsSync(made)) fs.copyFileSync(made, path.join(keep, 'tool-new.pptx'));
+  const [, outputs] = await api('GET', `/api/sessions/${sid}/outputs`);
+  check('the new deck is listed as an output', JSON.stringify(outputs).includes('年终汇报.pptx'), outputs);
+  const [, after] = await api('GET', `/api/sessions/${sid}/messages`);
+  const asked = after.messages.filter((message) => message.role === 'user').at(-1);
+  await api('POST', `/api/sessions/${sid}/file-checkpoints/${encodeURIComponent(asked.id || asked.uuid || asked.message_id)}/restore`, {});
+  check('restoring the checkpoint removes the new deck', !fs.existsSync(made));
+
+  // 7
+  const card = async (theme = '') => {
+    await page.locator('button[aria-label="新标签页"]').first().click();
+    if (theme) {
+      await page.getByRole('button', { name: '选择外观' }).click();
+      await shot('7-card');
+      await page.getByRole('menuitem', { name: theme }).click();
+    } else {
+      await page.getByRole('button', { name: /^幻灯片/ }).click();
+    }
+  };
+  await card();
+  const blank = path.join(workspace, '演示文稿.pptx');
+  check('the card makes a deck in the project folder', await until(() => fs.existsSync(blank)));
+  await page.waitForFunction(() => document.querySelectorAll('.ace-slide-thumb').length === 1);
+  const sheet = await page.locator('.ace-slide-page').boundingBox();
+  await shot('7-blank');
+  const empty = fs.readFileSync(blank);
+  await page.mouse.click(sheet.x + sheet.width / 2, sheet.y + sheet.height * 0.42);
+  await page.keyboard.insertText('第一页标题');
+  check('it opens ready for typing and saves', await until(() => !fs.readFileSync(blank).equals(empty), 8000));
+  await page.waitForTimeout(600);
+  await shot('7-typed');
+  if (keep) fs.copyFileSync(blank, path.join(keep, 'card-new.pptx'));
+  await card('深色');
+  check('a second one gets its own name', await until(() => fs.existsSync(path.join(workspace, '演示文稿 (2).pptx'))));
+  await page.waitForTimeout(1200);
+  await shot('7-dark');
+  if (keep) fs.copyFileSync(path.join(workspace, '演示文稿 (2).pptx'), path.join(keep, 'card-dark.pptx'));
   check('no page errors', errors.length === 0, errors);
   check('no requests leave this machine', outside.length === 0, outside);
 } catch (error) {

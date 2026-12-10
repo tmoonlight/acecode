@@ -7,9 +7,11 @@ import { alignRects, shapeRect, toEmuRect, unionRects } from './geometry.js';
 import { correctGradients, describeText, textBoxesOf } from './frame.js';
 import { planDelete, stepCharacter, stepWord, storyText } from './text.js';
 import { describeSlideForAi, parseAiEdit, selectedRefs } from './aiEdit.js';
+import { editMember, selectedMember } from './actions.js';
+import { allShapes, changedSlides } from './versions.js';
 
-const MAX_VERSIONS = 10;
-const MAX_VERSION_BYTES = 50 * 1024 * 1024;
+const MAX_VERSIONS = 30;
+const MAX_VERSION_BYTES = 64 * 1024 * 1024;
 const SAVE_DELAY_MS = 600;
 const RETRY_DELAY_MS = 5000;
 const TYPING_MERGE_MS = 1000;
@@ -20,9 +22,23 @@ const ORDER_METHODS = Object.freeze({
 
 export function slideErrorMessage(error) {
   const text = String(error?.message ?? error ?? '');
-  if (/was not found/.test(text)) return '组合里的单个形状还不能直接修改';
+  if (/merged/i.test(text)) return '有合并单元格的表格不能增删行列';
+  if (/(last|only) (row|column)/i.test(text)) return '至少要留一行一列';
   if (/(fill|outline|stroke)/i.test(text) && /(only|support|preset)/i.test(text)) return '这种对象不能改填充或边框';
   return text;
+}
+
+// 后台拒绝的原因是写给模型看的英文,常见的几种换成一句话。
+function operationError(error) {
+  const detail = String(error?.body?.detail || error?.body?.error || '');
+  if (/formulas or several sheets/.test(detail)) return '这个图表的数据表里有公式或多张表，请在 PowerPoint 里改';
+  if (/linked to another file/.test(detail)) return '这个图表的数据在另一个文件里，请在那里改';
+  if (/scatter|several levels|chart type|combines several/.test(detail)) return '这种图表还不能在这里改数据';
+  if (/rotated/.test(detail)) return '请先取消旋转再操作';
+  if (/cannot be grouped|stored in two variants|cannot be copied|cannot be ungrouped/.test(detail)) return '所选内容里有不支持这个操作的对象';
+  if (/not a PNG, JPEG or GIF/.test(detail)) return '这张图片无法插入';
+  if (error?.status === 404) return '当前后台版本不支持这个操作，请重启 ACECode';
+  return '没有改成，请再试一次';
 }
 
 const openWithEngine = (...args) => import('./engine.js').then((module) => module.openSlideDeck(...args));
@@ -51,12 +67,14 @@ export class SlideEditorStore {
     this.review = null;
     this.slideVersions = new Map();
     this.generation = 0;
-    // 文件在别处被改过(对话里的 AI、PowerPoint)时,改之前的整份内容。引擎自己的撤销历史跟着旧内容没了,
-    // 撤销到头就接着退回这里的版本。
-    this.diskBytes = null;
+    // 整份换过内容(别处改了文件、交给后台做的修改)时,换之前的那一份,连同它自己的撤销历史。
+    // 当前这份的撤销到头之后,接着退回这里的。每项是 { deck, bytes };bytes 是它对应的文件内容。
     this.earlier = [];
     this.later = [];
-    this.restoring = false;
+    this.diskBytes = null;
+    this.busy = false; // 正在整份换内容:期间不接受修改
+    this.hold = false; // 正在拖动或组字:这时不换内容,等下一次检查
+    this.outside = null; // 别处刚改过,可以对比前后:{ deck, slides, showBefore }
   }
 
   subscribe = (listener) => {
@@ -73,33 +91,26 @@ export class SlideEditorStore {
 
   // ---- 打开 / 重新读取 ------------------------------------------------------------
 
-  async load({ keepPlace = false } = {}) {
+  // keepPlace:留在原来那页,按对象在文件里的编号恢复选中和光标。foreign:是别处改的,给出前后对比。
+  async load({ keepPlace = false, foreign = false } = {}) {
     const token = this.loadToken = {};
     try {
       const file = await this.api.readSlides(this.cwd, this.path);
       const deck = await this.openDeck(this.api, file.bytes, file.eastAsianFont);
-      if (this.loadToken !== token || this.disposed) {
+      // 读的这会儿又改了东西:不能换掉它,留给保存去合并。
+      if (this.loadToken !== token || this.disposed || (foreign && (this.dirty || this.hold))) {
         deck.dispose();
         return;
       }
-      if (this.deck && !this.restoring && file.revision !== this.revision) {
-        this.rememberVersion(this.dirty ? this.deck.handle.save() : this.diskBytes);
+      const now = this.deck && this.inFile(); // 趁旧的还没释放
+      const before = file.revision !== this.revision ? now : null;
+      if (before) this.rememberVersion();
+      else this.deck?.dispose();
+      this.adopt(deck, file, keepPlace);
+      if (before && foreign) {
+        const slides = changedSlides(before, this.snapshot);
+        this.outside = slides.length ? { deck: this.earlier.at(-1)?.deck, slides, showBefore: false } : null;
       }
-      this.deck?.dispose();
-      this.deck = deck;
-      this.diskBytes = file.bytes;
-      this.snapshot = deck.handle.snapshot();
-      this.revision = file.revision;
-      this.editable = file.editable;
-      this.status = 'ready';
-      this.loadError = null;
-      this.generation += 1;
-      this.slideVersions.clear();
-      this.slideIndex = keepPlace ? Math.min(this.slideIndex, this.snapshot.slides.length - 1) : 0;
-      Object.assign(this, {
-        selection: [], editing: null, pendingStyle: null, review: null, aiJob: null,
-        conflict: '', error: '', saveState: 'saved', dirty: false,
-      });
     } catch (error) {
       if (this.loadToken !== token || this.disposed) return;
       this.status = this.deck ? this.status : 'error';
@@ -109,12 +120,93 @@ export class SlideEditorStore {
     this.emit();
   }
 
+  adopt(deck, file, keepPlace) {
+    const place = keepPlace && this.snapshot ? this.describePlace() : null;
+    this.deck = deck;
+    this.diskBytes = file.bytes;
+    this.snapshot = deck.handle.snapshot();
+    this.revision = file.revision;
+    this.editable = file.editable ?? this.editable;
+    this.status = 'ready';
+    this.loadError = null;
+    this.generation += 1;
+    this.slideVersions.clear();
+    Object.assign(this, {
+      slideIndex: 0, selection: [], editing: null, pendingStyle: null, review: null, aiJob: null, outside: null,
+      conflict: '', error: '', saveState: 'saved', dirty: false,
+    });
+    if (place) this.restorePlace(place);
+  }
+
+  // 现在的内容存成文件后的样子:页面的部件名、对象的编号以它为准。顺序与内存里的一致。
+  inFile() {
+    if (this.fileView?.of !== this.snapshot) {
+      const { slides } = this.snapshot;
+      const named = new Set(slides.map((slide) => slide.sourcePartPath)).size === slides.length
+        && slides.every((slide) => slide.sourcePartPath && allShapes(slide).every((shape) => shape.sourceId));
+      this.fileView = { of: this.snapshot, snapshot: named ? this.snapshot : this.deck.savedSnapshot() };
+    }
+    return this.fileView.snapshot;
+  }
+
+  // 当前页的对象在文件里的编号。
+  sourceOf(id) {
+    const at = allShapes(this.slide).findIndex((shape) => shape.id === id);
+    return allShapes(this.inFile().slides[this.slideIndex])[at]?.sourceId ?? 0;
+  }
+
+  // 引擎给的编号带着页面位置,重新打开后会变;文件里的编号不变。
+  describePlace() {
+    const { slide } = this;
+    const stories = this.storiesOf(slide);
+    const at = this.editing ? stories.findIndex((item) => item.story.id === this.editing.storyId) : -1;
+    return {
+      part: this.inFile().slides[this.slideIndex].sourcePartPath,
+      index: this.slideIndex,
+      shapes: this.selection.map((id) => this.sourceOf(id)),
+      text: at < 0 ? null : {
+        shape: this.sourceOf(stories[at].shape.id),
+        nth: stories.slice(0, at).filter((item) => item.shape === stories[at].shape).length,
+        anchor: this.editing.anchor,
+        focus: this.editing.focus,
+      },
+    };
+  }
+
+  restorePlace({ part, index, shapes, text }) {
+    const { slides } = this.snapshot;
+    const same = slides.findIndex((slide) => slide.sourcePartPath === part);
+    this.slideIndex = same >= 0 ? same : Math.min(index, slides.length - 1);
+    if (same < 0) return;
+    this.selectSources(shapes);
+    const story = text && this.storiesOf(this.slide).filter((item) => item.shape.sourceId === text.shape)[text.nth]?.story;
+    if (!story || !this.editable) return;
+    const length = storyText(story).length;
+    this.editing = { storyId: story.id, anchor: Math.min(text.anchor, length), focus: Math.min(text.focus, length) };
+  }
+
+  storiesOf(slide) {
+    const out = [];
+    const walk = (shape) => {
+      shape.textStories.forEach((story) => out.push({ shape, story }));
+      shape.children.forEach(walk);
+    };
+    slide.shapes.forEach(walk);
+    return out;
+  }
+
+  // 按文件里的编号选中;找不到的略过。
+  selectSources(ids) {
+    this.selection = allShapes(this.slide).filter((shape) => ids.includes(shape.sourceId)).map((shape) => shape.id);
+  }
+
   get slide() {
     return this.snapshot.slides[this.slideIndex];
   }
 
   get selectedShapes() {
-    return this.selection.map((id) => this.slide.shapes.find((shape) => shape.id === id)).filter(Boolean);
+    const shapes = allShapes(this.slide);
+    return this.selection.map((id) => shapes.find((shape) => shape.id === id)).filter(Boolean);
   }
 
   frame(index = this.slideIndex) {
@@ -134,7 +226,7 @@ export class SlideEditorStore {
 
   // boundary=false:拖动和连续打字,归到同一步撤销。allSlides:增删页这类会影响所有页的修改。
   change(apply, { boundary = true, allSlides = false } = {}) {
-    if (!this.editable) return false;
+    if (!this.editable || this.busy) return false;
     const { handle } = this.deck;
     try {
       if (boundary) handle.addUndoBoundary();
@@ -169,43 +261,76 @@ export class SlideEditorStore {
     this.selection = this.selection.filter((id) => this.slide.shapes.some((shape) => shape.id === id));
   }
 
+  // 按钮不随 busy 变灰:变灰的按钮会丢掉键盘焦点,接下来的快捷键就到不了编辑器。
   get canUndo() {
-    return this.editable && !this.review && !this.restoring && (this.deck.handle.canUndo() || this.earlier.length > 0);
+    return this.editable && !this.review && (this.deck.handle.canUndo() || this.earlier.length > 0);
   }
 
   get canRedo() {
-    return this.editable && !this.review && !this.restoring && (this.deck.handle.canRedo() || this.later.length > 0);
+    return this.editable && !this.review && (this.deck.handle.canRedo() || this.later.length > 0);
   }
 
-  rememberVersion(bytes) {
+  rememberVersion() {
+    this.forgetLater();
+    this.earlier.push({ deck: this.deck, bytes: this.dirty ? null : this.diskBytes });
+    const size = () => this.earlier.length * this.diskBytes.length;
+    while (this.earlier.length > 1 && (this.earlier.length > MAX_VERSIONS || size() > MAX_VERSION_BYTES)) this.earlier.shift().deck.dispose();
+  }
+
+  forgetLater() {
+    this.later.forEach((item) => item.deck.dispose());
     this.later = [];
-    if (!bytes || bytes.length > MAX_VERSION_BYTES) {
-      this.earlier = []; // 中间缺一版,再往前退就跳过了它
-      return;
-    }
-    this.earlier = [...this.earlier, bytes].slice(-MAX_VERSIONS);
   }
 
   // 整份换回另一个版本。照常带着版本号存:期间文件又变了就不换。
   async restoreVersion(from, to) {
-    this.restoring = true;
+    await this.exclusively(async () => {
+      const item = this[from].at(-1);
+      const bytes = item.bytes ?? item.deck.handle.save();
+      const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
+      this[from].pop();
+      this[to].push({ deck: this.deck, bytes: this.diskBytes });
+      this.adopt(item.deck, { bytes, revision }, true);
+    });
+  }
+
+  // 先把手上的改动存好,再独占着做一件会整份换内容的事。做成返回 true。
+  async exclusively(work) {
+    if (this.busy || !this.editable || this.review) return false;
+    this.busy = true;
     this.finishTextEdit();
     this.emit();
     try {
       await this.save();
-      if (this.dirty || this.conflict || this.disposed) return;
-      const bytes = this[from].at(-1);
-      const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
-      this[from] = this[from].slice(0, -1);
-      this[to] = [...this[to], this.diskBytes];
-      this.revision = revision;
-      await this.load({ keepPlace: true });
+      if (this.dirty || this.conflict || this.disposed) return false;
+      await work();
+      return true;
     } catch (error) {
-      if (error?.status !== 409) this.error = error?.body?.detail || slideErrorMessage(error);
+      if (error?.status === 409) return false; // 文件又变了,下一次检查会读到新的
+      this.error = error?.status === 423 ? '文件被其他程序占用，请先关闭它' : operationError(error);
+      return false;
     } finally {
-      this.restoring = false;
+      this.busy = false;
       this.emit();
     }
+  }
+
+  // 引擎做不了的修改交给后台:指令与对话里的 pptx_edit 相同。改完选中新加的对象,没有就保持原来的选中。
+  // edits 里的页码从 1 数,对象用当前页上的 id(存好之后换成文件里的编号)。
+  applyEdits(edits) {
+    return this.remotely(() => this.api.editSlides(this.cwd, this.path, this.revision, edits.map((edit) => ({
+      ...edit,
+      ...(edit.shape && { shape: this.sourceOf(edit.shape) }),
+      ...(edit.shapes && { shapes: edit.shapes.map((id) => this.sourceOf(id)) }),
+    }))));
+  }
+
+  remotely(send) {
+    return this.exclusively(async () => {
+      const { shapes } = await send();
+      await this.load({ keepPlace: true });
+      if (shapes?.length) this.selectSources(shapes);
+    });
   }
 
   undo() {
@@ -217,11 +342,12 @@ export class SlideEditorStore {
   }
 
   travel(direction) {
+    if (this.busy) return;
     const { handle } = this.deck;
     handle.addUndoBoundary();
     if (!(direction === 'undo' ? this.canUndo : this.canRedo)) return;
     if (!(direction === 'undo' ? handle.canUndo() : handle.canRedo())) {
-      this.restoreVersion(...(direction === 'undo' ? ['earlier', 'later'] : ['later', 'earlier']));
+      void this.restoreVersion(...(direction === 'undo' ? ['earlier', 'later'] : ['later', 'earlier']));
       return;
     }
     const before = this.snapshot;
@@ -250,7 +376,8 @@ export class SlideEditorStore {
   // ---- 保存 ----------------------------------------------------------------------
 
   markDirty({ keepLater = false } = {}) {
-    if (!keepLater) this.later = [];
+    if (!keepLater) this.forgetLater();
+    this.outside = null;
     this.dirty = true;
     this.saveState = 'saving';
     this.scheduleSave(SAVE_DELAY_MS);
@@ -271,13 +398,14 @@ export class SlideEditorStore {
   async runSaves() {
     while (this.dirty && !this.conflict && !this.disposed) {
       this.dirty = false;
+      const bytes = this.deck.handle.save();
       try {
-        const bytes = this.deck.handle.save();
         const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
         this.revision = revision;
         this.diskBytes = bytes;
         this.saveState = this.dirty ? 'saving' : 'saved';
       } catch (error) {
+        if (error?.status === 409 && await this.merge(bytes)) continue;
         this.dirty = true;
         if (error?.status === 409) {
           this.conflict = error.body?.revision || 'changed';
@@ -296,21 +424,28 @@ export class SlideEditorStore {
     }
   }
 
-  // 文件在别处变了:没有自己的修改就直接读新的,有就停下来让用户选。
-  noticeRevision(revision) {
-    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.restoring) return;
-    if (this.dirty || this.editing || this.review) {
-      if (this.conflict === revision) return;
-      clearTimeout(this.saveTimer);
-      this.conflict = revision;
-      this.emit();
-    } else {
-      this.load({ keepPlace: true });
+  // 文件同时在别处改过:改的不是同一处就由后台合并存盘,再换上合并后的内容。
+  // 等的时候又改了也没关系:版本号还是旧的,下一轮保存会带着新的改动再合并一次。
+  async merge(bytes) {
+    try {
+      await this.api.mergeSlides(this.cwd, this.path, this.diskBytes, bytes);
+    } catch {
+      return false;
     }
+    this.diskBytes = bytes;
+    if (!this.dirty) await this.load({ keepPlace: true, foreign: true });
+    return true;
+  }
+
+  // 文件在别处变了:没有自己的修改就直接读新的,有就合并;合不了才停下来让用户选。
+  noticeRevision(revision) {
+    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.busy || this.review || this.hold) return;
+    if (this.dirty) void this.save(); // 存的时候发现变了,就走合并
+    else void this.load({ keepPlace: true, foreign: true });
   }
 
   async checkRevision() {
-    if (this.status !== 'ready' || this.saving || this.checking || this.restoring) return;
+    if (this.status !== 'ready' || this.saving || this.checking || this.busy) return;
     this.checking = true;
     const asked = this.revision;
     try {
@@ -333,7 +468,37 @@ export class SlideEditorStore {
   }
 
   takeTheirs() {
-    this.load({ keepPlace: true });
+    void this.load({ keepPlace: true });
+  }
+
+  // ---- 别处刚改过的前后对比 ----------------------------------------------------------
+
+  showOutside(before) {
+    this.outside = { ...this.outside, showBefore: before };
+    const part = this.outside.slides.find((item) => item.index === this.slideIndex) ? null : this.outside.slides[0];
+    if (part) this.slideIndex = part.index;
+    this.selection = [];
+    this.emit();
+  }
+
+  dismissOutside() {
+    this.outside = null;
+    this.emit();
+  }
+
+  revertOutside() {
+    this.outside = null;
+    this.undo();
+  }
+
+  // 画布该画哪一份:平时是当前内容,看「修改前」时是换之前的那份里对应的一页(原来没有这一页就是空)。
+  view() {
+    if (this.review?.slideId === this.slide.id && this.review.showAfter) return { deck: this.deck, frame: this.review.frame };
+    if (this.outside?.showBefore) {
+      const item = this.outside.slides.find((slide) => slide.index === this.slideIndex);
+      if (item) return { deck: this.outside.deck, frame: item.before < 0 ? null : this.outside.deck.frame(item.before) };
+    }
+    return { deck: this.deck, frame: this.frame() };
   }
 
   // ---- 页面 ----------------------------------------------------------------------
@@ -346,10 +511,13 @@ export class SlideEditorStore {
     this.emit();
   }
 
-  newSlide() {
+  // 由后台按版式新建,带着占位符;引擎自己加的页是空的,只在后台做不了时用(文件被别的程序占着、特殊格式)。
+  // 没指定版式时跟着当前页(封面后面用内容版式)。
+  async newSlide(layout) {
     const at = this.slideIndex + 1;
-    const layout = this.slide.layoutPartPath ?? undefined;
-    if (this.change((h) => h.insertSlide(at, layout), { allSlides: true })) this.goTo(at);
+    const { layoutPartPath } = this.slide;
+    if (await this.applyEdits([{ action: 'add_slide', slide: at, ...(layout && { layout }) }])) this.goTo(at);
+    else if (!this.conflict && this.change((h) => h.insertSlide(at, layoutPartPath ?? undefined), { allSlides: true })) this.goTo(at);
   }
 
   duplicateSlide(index = this.slideIndex) {
@@ -386,13 +554,17 @@ export class SlideEditorStore {
     this.emit();
   }
 
-  // 点到组合里的形状时,选中的是最外层的组合。
+  // 点到组合里的形状时,先选中最外层的组合;组合已经选中(或正选着它的某个成员)时再点,选中点到的成员。
   topShapeId(id) {
     const contains = (shape) => shape.id === id || shape.children.some(contains);
     return this.slide.shapes.find(contains)?.id ?? id;
   }
 
   setRects(items, options) {
+    if (selectedMember(this)) {
+      const [[, rect]] = items;
+      return editMember(this, { action: 'set_position', x: rect.x, y: rect.y, width: rect.w, height: rect.h });
+    }
     const slideId = this.slide.id;
     return this.change((h) => items.forEach(([id, rect]) => h.setShapeRect(slideId, id, toEmuRect(rect))), options);
   }
@@ -417,6 +589,10 @@ export class SlideEditorStore {
   }
 
   removeSelection() {
+    if (selectedMember(this)) {
+      void editMember(this, { action: 'delete_shape' });
+      return;
+    }
     this.eachSelected((h, slideId, id) => h.removeShape(slideId, id));
   }
 
@@ -425,10 +601,20 @@ export class SlideEditorStore {
   }
 
   setFill(color) {
+    if (selectedMember(this)) {
+      void editMember(this, { action: 'format', fill: color ?? 'none' });
+      return;
+    }
     this.eachSelected((h, slideId, id) => h.setShapeFill(slideId, id, color));
   }
 
   setStroke(stroke) {
+    if (selectedMember(this)) {
+      void editMember(this, {
+        action: 'format', ...(stroke.color && { outline: stroke.color }), ...(stroke.widthPt !== undefined && { outline_width: stroke.widthPt }),
+      });
+      return;
+    }
     this.eachSelected((h, slideId, id) => h.setShapeStroke(slideId, id, stroke));
   }
 
@@ -649,18 +835,10 @@ export class SlideEditorStore {
       if (!answer) throw new Error('AI 的回复格式不对,请再试一次');
       if (!answer.edits.length) throw new Error(answer.note || 'AI 没有给出修改');
       this.deck.handle.addUndoBoundary();
-      const proposal = this.deck.handle.propose('acecode', answer.note, answer.edits);
       this.aiJob = null;
       this.slideIndex = index;
       this.selection = [];
-      this.review = {
-        proposalId: proposal.id,
-        slideId: slide.id,
-        note: answer.note,
-        showAfter: true,
-        frame: correctGradients(this.deck.handle.layoutProposalSlide(proposal.id, index)),
-        diff: this.deck.handle.layoutProposalDiffSlide(proposal.id, index),
-      };
+      this.propose({ slideId: slide.id, note: answer.note, items: answer.items.map((item) => ({ ...item, on: true })) });
     } catch (error) {
       if (this.aiJob !== job) return;
       this.aiJob = null;
@@ -674,6 +852,34 @@ export class SlideEditorStore {
     this.emit();
   }
 
+  // 把勾上的几条放进引擎的提议里,算出改完的样子。一条都不勾时改完和改前一样。
+  propose(review) {
+    const { handle } = this.deck;
+    const index = this.snapshot.slides.findIndex((slide) => slide.id === review.slideId);
+    const edits = review.items.filter((item) => item.on).flatMap((item) => item.edits);
+    const proposal = edits.length ? handle.propose('acecode', review.note, edits) : null;
+    this.review = {
+      ...review,
+      proposalId: proposal?.id ?? null,
+      showAfter: true,
+      frame: proposal ? correctGradients(handle.layoutProposalSlide(proposal.id, index)) : this.frame(index),
+      diff: proposal ? handle.layoutProposalDiffSlide(proposal.id, index) : { shapeChanges: [] },
+    };
+  }
+
+  // 单独取舍某一条修改。几条之间有牵连、单独去掉会出错时保持原样。
+  toggleReviewItem(position) {
+    const { review } = this;
+    const items = review.items.map((item, i) => (i === position ? { ...item, on: !item.on } : item));
+    try {
+      this.propose({ ...review, items });
+      if (review.proposalId) this.deck.handle.rejectProposal(review.proposalId);
+    } catch {
+      this.review = review;
+    }
+    this.emit();
+  }
+
   showReview(after) {
     this.review = { ...this.review, showAfter: after };
     this.emit();
@@ -683,8 +889,8 @@ export class SlideEditorStore {
     const { proposalId } = this.review;
     const { handle } = this.deck;
     this.review = null;
-    if (!accept) {
-      handle.rejectProposal(proposalId);
+    if (!accept || !proposalId) {
+      if (proposalId) handle.rejectProposal(proposalId);
       this.emit();
       return;
     }
@@ -704,6 +910,9 @@ export class SlideEditorStore {
   dispose() {
     this.disposed = true;
     clearTimeout(this.saveTimer);
+    [...this.earlier, ...this.later].forEach((item) => item.deck.dispose());
+    this.earlier = [];
+    this.later = [];
     this.deck?.dispose();
     this.deck = null;
     this.listeners.clear();

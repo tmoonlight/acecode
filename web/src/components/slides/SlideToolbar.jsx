@@ -1,6 +1,8 @@
-// 选中内容旁边的浮动工具栏:让 AI 改、填充、文字格式。点「让 AI 改」后整条变成输入框。
+// 选中内容旁边的浮动工具栏:让 AI 改、批注、填充、文字格式,以及图片、表格、图表各自的操作。
+// 点「让 AI 改」或「批注」后整条变成输入框。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDismissShortcut } from '../../lib/shortcutBindings.js';
+import { currentCell, editTable, isChart, isTable } from '../../lib/slides/actions.js';
 import { VsIcon } from '../Icon.jsx';
 import { SlideButton, SlideColors, SlideNumber, SlidePopover } from './SlideControls.jsx';
 
@@ -11,16 +13,22 @@ const ALIGN_OPTIONS = Object.freeze([
   ['just', 'AlignJustify', '两端对齐', 'justify'],
 ]);
 const BAR_OFFSET = 52;
+const TABLE_ACTIONS = Object.freeze([
+  ['rowAbove', '在上方插入行'], ['rowBelow', '在下方插入行'], ['columnLeft', '在左侧插入列'], ['columnRight', '在右侧插入列'],
+  ['deleteRow', '删除行'], ['deleteColumn', '删除列'],
+]);
 
-export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAskingChange, onAsk }) {
+// asking:'' 平时,'ai' 在写给 AI 的要求,'note' 在写批注。
+export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAskingChange, onAsk, onCrop, onReplacePicture, onEditChart }) {
   const [request, setRequest] = useState('');
   const [place, setPlace] = useState({ shift: 0, below: false });
   const barRef = useRef(null);
   const shapes = store.selectedShapes;
   const format = store.textFormat();
-  const canFill = !store.editing && shapes.every((shape) => shape.kind === 'shape');
+  const canFill = !store.editing && shapes.every((shape) => shape.kind === 'shape' && !isTable(shape));
   const fill = shapes[0]?.resolvedFillColor;
   const busy = !!store.aiJob;
+  const one = shapes.length === 1 ? shapes[0] : null;
 
   useEffect(() => { if (!asking) setRequest(''); }, [asking]);
 
@@ -41,23 +49,23 @@ export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAsking
   const submit = (event) => {
     event.preventDefault();
     const text = request.trim();
-    if (!text || busy) return;
-    onAskingChange(false);
-    onAsk(text);
+    if (!text || (asking === 'ai' && busy)) return;
+    onAskingChange('');
+    onAsk(text, asking);
   };
   const style = { left: anchor.center + place.shift, top: place.below ? anchor.bottom + 12 : anchor.top - BAR_OFFSET };
   if (asking) {
     return (
       <form ref={barRef} className="ace-slide-float ace-slide-ask" style={style} onSubmit={submit}
         onPointerDown={(event) => event.stopPropagation()}>
-        <VsIcon name="AiEdit" size={16} />
-        <input autoFocus aria-label="描述要怎么改" placeholder="描述要怎么改" value={request}
+        <VsIcon name={asking === 'note' ? 'chat' : 'AiEdit'} size={16} />
+        <input autoFocus aria-label={asking === 'note' ? '写批注' : '描述要怎么改'} placeholder={asking === 'note' ? '写批注' : '描述要怎么改'} value={request}
           onChange={(event) => setRequest(event.target.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (isDismissShortcut(event)) { event.preventDefault(); onAskingChange(false); }
+            if (isDismissShortcut(event)) { event.preventDefault(); onAskingChange(''); }
           }} />
-        <button type="submit" className="ace-slide-send" aria-label="发送" disabled={!request.trim() || busy}>
+        <button type="submit" className="ace-slide-send" aria-label={asking === 'note' ? '添加批注' : '发送'} disabled={!request.trim() || (asking === 'ai' && busy)}>
           <VsIcon name="send" size={16} />
         </button>
       </form>
@@ -67,9 +75,37 @@ export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAsking
   return (
     <div ref={barRef} className="ace-slide-float" style={style} role="toolbar" aria-label="所选内容"
       onPointerDown={(event) => event.stopPropagation()}>
-      <SlideButton icon="AiEdit" label="让 AI 改" disabled={busy} onClick={() => onAskingChange(true)}>
+      <SlideButton icon="AiEdit" label="让 AI 改" disabled={busy} onClick={() => onAskingChange('ai')}>
         <span>让 AI 改</span>
       </SlideButton>
+      <SlideButton icon="chat" label="批注" onClick={() => onAskingChange('note')} />
+      {one?.kind === 'picture' && (
+        <>
+          <i className="ace-slide-sep" />
+          <SlideButton icon="Crop" label="裁剪" onClick={onCrop} />
+          <SlideButton icon="Image" label="替换图片" onClick={onReplacePicture} />
+        </>
+      )}
+      {isChart(one) && (
+        <>
+          <i className="ace-slide-sep" />
+          <SlideButton icon="Table" label="编辑数据" onClick={() => onEditChart(one)}><span>编辑数据</span></SlideButton>
+        </>
+      )}
+      {currentCell(store) && (
+        <>
+          <i className="ace-slide-sep" />
+          <SlidePopover label="行和列" width={168} trigger={<VsIcon name="Table" size={16} />}>
+            {(close) => (
+              <div className="ace-slide-menu">
+                {TABLE_ACTIONS.map(([kind, label]) => (
+                  <button key={kind} type="button" onClick={() => { close(); editTable(store, kind); }}>{label}</button>
+                ))}
+              </div>
+            )}
+          </SlidePopover>
+        </>
+      )}
       {canFill && (
         <>
           <i className="ace-slide-sep" />

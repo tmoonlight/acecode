@@ -1,6 +1,6 @@
 // 打开着的一份 PPT 在引擎里的样子:排版缓存、点中测试、画到画布。不负责加载引擎(见 engine.js),单测可直接用。
 // 引擎是 WebAssembly,在本页面里同步运行;一页排版约 1–4 毫秒,拖动时每一步都用真实排版重画。
-import { paintSlide, presentationImageBlob } from '@betteroffice/pptx';
+import { openPresentation, paintSlide, presentationImageBlob } from '@betteroffice/pptx';
 import { correctGradients } from './frame.js';
 
 export class SlideDeck {
@@ -26,6 +26,14 @@ export class SlideDeck {
   invalidate(index) {
     if (index === undefined) this.frames.clear();
     else this.frames.delete(index);
+  }
+
+  // 存成文件之后的样子。新加的页和对象在内存里没有文件编号(sourceId 是 0),存的时候才分到。
+  savedSnapshot() {
+    const handle = openPresentation(this.handle.save());
+    const snapshot = handle.snapshot();
+    handle.dispose();
+    return snapshot;
   }
 
   hitTest(index, x, y) {
@@ -55,7 +63,8 @@ export class SlideDeck {
   }
 
   // 先画到后备画布再一次换上去:取图片是异步的,直接画会闪白;整块替换也不留上一页的边缘。
-  async paint(canvas, frame, scale, options = {}) {
+  // transparent:只画内容、不铺底,用于把一个对象单独画成一层。
+  async paint(canvas, frame, scale, { transparent = false, ...options } = {}) {
     if (!canvas || this.disposed) return;
     const dpr = globalThis.devicePixelRatio || 1;
     const width = Math.max(1, Math.round(frame.width * scale * dpr));
@@ -70,8 +79,10 @@ export class SlideDeck {
       target.width = width;
       target.height = height;
       const context = target.getContext('2d');
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, width, height);
+      if (!transparent) {
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, width, height);
+      }
       await paintSlide(context, frame, dpr, scale, { resolveImage: this.image, fontFamily: this.cssFor, ...options });
       if (state.token !== token || this.disposed) return; // 期间又要画新的,这次作废
       if (canvas.width !== width || canvas.height !== height) {

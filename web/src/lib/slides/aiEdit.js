@@ -88,7 +88,13 @@ export function textReplacementEdits(story, next) {
   return edits;
 }
 
-// 模型的回复 → { note, edits }。认不出的指令、指向不存在对象的指令一律丢掉;整段不是 JSON 才算失败。
+const OPERATION_NAMES = Object.freeze({
+  text: '改文字', format: '改样式', align: '对齐', rect: '移动', fill: '改填充', stroke: '改边框', remove: '删除',
+  add_text: '加文字', add_shape: '加形状',
+});
+
+// 模型的回复 → { note, edits, items }。items 是一条条修改({ name, about, edits }),给用户逐条取舍;edits 是它们连起来。
+// 认不出的指令、指向不存在对象的指令一律丢掉;整段不是 JSON 才算失败。
 export function parseAiEdit(reply, slide) {
   let data;
   try {
@@ -99,9 +105,10 @@ export function parseAiEdit(reply, slide) {
   const shapeFor = (ref) => slide.shapes[Number(/^s(\d+)/.exec(ref ?? '')?.[1]) - 1];
   const storyFor = (ref) => shapeFor(ref)?.textStories[Number(/\.t(\d+)$/.exec(ref ?? '')?.[1]) - 1];
   const slideId = slide.id;
-  const edits = [];
+  const items = [];
   for (const item of Array.isArray(data.edits) ? data.edits : []) {
     if (!item || typeof item !== 'object') continue;
+    const edits = [];
     const shape = shapeFor(item.shape);
     const story = storyFor(item.story);
     const rect = [item.x, item.y, item.w, item.h].every(Number.isFinite) && item.w > 0 && item.h >= 0
@@ -143,6 +150,9 @@ export function parseAiEdit(reply, slide) {
         draft: { name: 'Shape', geometry: item.geometry, rect, fill: hexColor(item.fill) ?? null },
       });
     }
+    if (!edits.length) continue;
+    const about = String(item.paragraphs?.join(' ') ?? item.text ?? (shapeFor(item.story) ?? shape)?.name ?? '').trim();
+    items.push({ name: OPERATION_NAMES[item.op], about: about.length > 24 ? `${about.slice(0, 24)}…` : about, edits });
   }
-  return { note: typeof data.note === 'string' ? data.note.trim().slice(0, 200) : '', edits };
+  return { note: typeof data.note === 'string' ? data.note.trim().slice(0, 200) : '', edits: items.flatMap((item) => item.edits), items };
 }

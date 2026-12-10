@@ -31,8 +31,12 @@ struct ShapeInfo {
     std::string kind;
     std::string placeholder;         // 占位符类型:title / body …;不是占位符为空
     std::optional<ShapeRect> rect;   // EMU,页面坐标;占位符没写位置时取版式或母版的
-    bool rotated = false;
+    double rotation = 0;             // 度,顺时针
+    bool flipped = false;
     int depth = 0;                   // 0 是页面上的,1 起是组合里的
+    int parent = -1;                 // 所在组合在 shapes 里的下标
+    // 自己写的坐标 → 页面坐标:页面 = origin + 自己 * scale。只有组合里的对象不是 0 / 1。
+    double origin_x = 0, origin_y = 0, scale_x = 1, scale_y = 1;
     bool alternate = false;          // 写在 AlternateContent 里,有两份内容
     int text_body = -1;              // txBody 元素,没有为 -1
     int table = -1;                  // a:tbl 元素
@@ -60,6 +64,9 @@ std::vector<LayoutInfo> layouts(const PptxPackage& package);
 
 // 备注正文所在的 txBody;没有备注为空。
 std::string notes_text(const PptxPackage& package, const std::string& slide_part);
+
+// 对象自己的 xfrm 元素;没有(占位符沿用版式的位置)返回 -1。
+int transform_node(const XmlDocument& doc, int shape);
 
 // 表格里第几行第几列(从 1 数)的 a:tc,超出范围返回 -1。
 int table_cell(const XmlDocument& doc, int table, int row, int column);

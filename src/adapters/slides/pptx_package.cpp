@@ -39,6 +39,23 @@ ZipHandle open_memory(const std::string& bytes, int flags) {
     return ZipHandle(archive);
 }
 
+// 把写好的内存 source 整份读出来。
+std::optional<std::string> read_source(zip_source_t* source) {
+    zip_stat_t info;
+    zip_stat_init(&info);
+    if (zip_source_stat(source, &info) != 0 || !(info.valid & ZIP_STAT_SIZE) || zip_source_open(source) != 0) return std::nullopt;
+    std::string out(static_cast<std::size_t>(info.size), '\0');
+    std::size_t at = 0;
+    while (at < out.size()) {
+        const auto n = zip_source_read(source, out.data() + at, out.size() - at);
+        if (n <= 0) break;
+        at += static_cast<std::size_t>(n);
+    }
+    zip_source_close(source);
+    if (at != out.size()) return std::nullopt;
+    return out;
+}
+
 std::string directory_of(const std::string& part) {
     const auto slash = part.rfind('/');
     return slash == std::string::npos ? std::string{} : part.substr(0, slash);
@@ -75,6 +92,41 @@ std::string percent_decode(std::string_view text) {
 }
 
 } // namespace
+
+std::string make_package(const std::vector<std::pair<std::string, std::string>>& parts) {
+    zip_error_t failure;
+    zip_error_init(&failure);
+    zip_source_t* source = zip_source_buffer_create(nullptr, 0, 0, &failure);
+    if (!source) return {};
+    zip_source_keep(source);
+    zip_t* archive = zip_open_from_source(source, ZIP_TRUNCATE, &failure);
+    zip_error_fini(&failure);
+    if (!archive) {
+        zip_source_free(source);
+        zip_source_free(source);
+        return {};
+    }
+    bool ok = true;
+    for (const auto& [name, content] : parts) {
+        auto* entry = zip_source_buffer(archive, content.data(), content.size(), 0);
+        const auto index = entry ? zip_file_add(archive, name.c_str(), entry, ZIP_FL_ENC_UTF_8) : -1;
+        if (index < 0) {
+            if (entry) zip_source_free(entry);
+            ok = false;
+            break;
+        }
+        // 固定时间:同样的内容拼出来逐字节相同。
+        zip_file_set_dostime(archive, static_cast<zip_uint64_t>(index), 0, (1 << 5) | 1, 0);
+    }
+    if (!ok || zip_close(archive) != 0) {
+        zip_discard(archive);
+        zip_source_free(source);
+        return {};
+    }
+    auto out = read_source(source);
+    zip_source_free(source);
+    return out.value_or(std::string{});
+}
 
 std::string relationships_part(const std::string& part) {
     const auto slash = part.rfind('/');
@@ -114,7 +166,7 @@ std::string relative_target(const std::string& part, const std::string& to) {
     return out;
 }
 
-std::unique_ptr<PptxPackage> PptxPackage::open(std::string bytes, std::string* error) {
+std::unique_ptr<PptxPackage> PptxPackage::open_archive(std::string bytes, std::string* error) {
     auto package = std::make_unique<PptxPackage>(OpenKey{});
     package->source_ = std::move(bytes);
     const auto archive = open_memory(package->source_, ZIP_RDONLY | ZIP_CHECKCONS);
@@ -154,7 +206,12 @@ std::unique_ptr<PptxPackage> PptxPackage::open(std::string bytes, std::string* e
         }
         package->order_.push_back(name);
     }
-    if (!package->has("[Content_Types].xml") || package->presentation_part().empty()) {
+    return package;
+}
+
+std::unique_ptr<PptxPackage> PptxPackage::open(std::string bytes, std::string* error) {
+    auto package = open_archive(std::move(bytes), error);
+    if (package && (!package->has("[Content_Types].xml") || package->presentation_part().empty())) {
         note_error(error, "not a presentation");
         return nullptr;
     }
@@ -269,21 +326,8 @@ std::optional<std::string> PptxPackage::save(std::string* error) const {
         zip_discard(archive);
         return fail("cannot write package");
     }
-    std::string out;
-    zip_stat_t info;
-    zip_stat_init(&info);
-    if (zip_source_stat(source, &info) != 0 || !(info.valid & ZIP_STAT_SIZE) || zip_source_open(source) != 0) {
-        return fail("cannot read new package");
-    }
-    out.resize(static_cast<std::size_t>(info.size));
-    std::size_t at = 0;
-    while (at < out.size()) {
-        const auto n = zip_source_read(source, out.data() + at, out.size() - at);
-        if (n <= 0) break;
-        at += static_cast<std::size_t>(n);
-    }
-    zip_source_close(source);
-    if (at != out.size()) return fail("cannot read new package");
+    auto out = read_source(source);
+    if (!out) return fail("cannot read new package");
     zip_error_fini(&failure);
     zip_source_free(source);
     return out;
@@ -324,13 +368,16 @@ std::string PptxPackage::presentation_part() const {
 }
 
 std::vector<std::string> PptxPackage::slides() const {
+    return listed(presentation_part(), "sldIdLst", "sldId");
+}
+
+std::vector<std::string> PptxPackage::listed(const std::string& part, std::string_view list, std::string_view item) const {
     std::vector<std::string> out;
-    const auto main = presentation_part();
-    const auto raw = main.empty() ? std::nullopt : read(main);
+    const auto raw = read(part);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
     if (!doc) return out;
-    const auto links = relationships(main);
-    for (const int index : doc->children(doc->child(doc->root(), "sldIdLst"), "sldId")) {
+    const auto links = relationships(part);
+    for (const int index : doc->children(doc->child(doc->root(), list), item)) {
         std::string id;
         for (const auto& attribute : doc->node(index).attributes) {
             // r:id;前缀由文件自己定,所以按「带前缀、去前缀后叫 id」认。
@@ -340,7 +387,7 @@ std::vector<std::string> PptxPackage::slides() const {
             }
         }
         const auto link = std::find_if(links.begin(), links.end(),
-            [&id](const Relationship& item) { return item.id == id; });
+            [&id](const Relationship& candidate) { return candidate.id == id; });
         out.push_back(link == links.end() ? std::string{} : link->target);
     }
     return out;

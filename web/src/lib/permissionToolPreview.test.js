@@ -145,6 +145,11 @@ run('pptx_edit 逐条说明要改什么', () => {
   assert.equal(view.kind, 'file');
   assert.equal(view.filePath, 'C:/work/deck.pptx');
   assert.equal(view.detail, '第 2 页 改文字：第一行 第二行\n全部页面 替换文字：2026 → 2027\n第 4 页 删除页面');
+  const made = buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx', create: 'business', edits: [
+    { action: 'add_slide', slide: 1, layout: '标题和内容', texts: ['要点', '第一条'] },
+    { action: 'add_table', slide: 2, rows: [['地区', '收入'], ['华东', '12']] },
+    { action: 'set_theme', theme: 'dark' }] });
+  assert.equal(made.detail, '新建 PPT：商务\n第 1 页 新建页面：要点 / 第一条\n第 2 页 加表格：地区 / 收入 / 华东 / 12\n全部页面 换主题：深色');
   const many = buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx', edits: Array(10).fill({ action: 'delete_slide', slide: 1 }) });
   assert.equal(many.detail.split('\n').at(-1), '另外 2 处');
   assert.equal(buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx' }).kind, 'json');

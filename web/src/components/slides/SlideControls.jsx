@@ -22,13 +22,13 @@ export function SlideButton({ icon, label, pressed, children, className = '', ..
   );
 }
 
-export function SlidePopover({ label, trigger, width, children }) {
+export function SlidePopover({ label, trigger, width, disabled = false, children }) {
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
   return (
     <>
       <button ref={anchorRef} type="button" className="ace-slide-btn" aria-label={label} title={label}
-        aria-haspopup="dialog" aria-expanded={open} onMouseDown={keepFocus} onClick={() => setOpen((value) => !value)}>
+        aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onMouseDown={keepFocus} onClick={() => setOpen((value) => !value)}>
         {trigger}
       </button>
       {open && (

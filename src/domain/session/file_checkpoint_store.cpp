@@ -1,6 +1,7 @@
 #include "file_checkpoint_store.hpp"
 
 #include "utils/diff_utils.hpp"
+#include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 #include "utils/generated_file_names.hpp"
@@ -97,6 +98,11 @@ std::string turn_diff_display_path(const std::string& tracking_path,
         return path_to_utf8_generic(*relative);
     }
     return tracking_path;
+}
+
+// 二进制文件(PPT、图片)没有「改了哪几行」可比:硬比又慢,比出来的内容也写不进会话记录。
+bool is_binary(const std::string& content) {
+    return content.find('\0') != std::string::npos;
 }
 
 void count_hunk_lines(const std::vector<DiffHunk>& hunks,
@@ -333,10 +339,9 @@ FileCheckpointDiffStats FileCheckpointStore::diff_stats(const std::string& user_
         }
 
         DiffStats ds;
-        generate_unified_diff(current_content.value_or(std::string{}),
-                              target_content.value_or(std::string{}),
-                              tracking_path,
-                              ds);
+        if (!is_binary(*current_content) && !is_binary(*target_content)) {
+            generate_unified_diff(*current_content, *target_content, tracking_path, ds);
+        }
         stats.files_changed.push_back(tracking_path);
         stats.insertions += ds.additions;
         stats.deletions += ds.deletions;
@@ -411,7 +416,10 @@ TurnNetDiffRecord FileCheckpointStore::build_active_turn_net_diff(
 
         TurnNetDiffFile file;
         file.file = turn_diff_display_path(tracking_path, workspace_root, worktree_root);
-        file.hunks = generate_structured_diff(old_content, new_content, file.file);
+        if (!is_binary(old_content) && !is_binary(new_content)) {
+            // 记录只能存 UTF-8;GBK 之类的源文件转过来再比。
+            file.hunks = generate_structured_diff(ensure_utf8(old_content), ensure_utf8(new_content), file.file);
+        }
         count_hunk_lines(file.hunks, file.additions, file.deletions);
         record.files.push_back(std::move(file));
     }
@@ -430,9 +438,10 @@ FileCheckpointRestoreResult FileCheckpointStore::rewind_to(
 
     for (const auto& [tracking_path, backup] : snapshot->tracked_file_backups) {
         std::error_code ec;
+        const fs::path native_path = path_from_utf8(tracking_path);
         if (backup.absent) {
-            if (fs::exists(tracking_path, ec)) {
-                fs::remove(tracking_path, ec);
+            if (fs::exists(native_path, ec)) {
+                fs::remove(native_path, ec);
                 if (ec) {
                     result.errors.push_back("Failed to delete " + tracking_path + ": " + ec.message());
                 } else {
@@ -449,13 +458,13 @@ FileCheckpointRestoreResult FileCheckpointStore::rewind_to(
         }
 
         bool changed = true;
-        auto current = fs::exists(tracking_path, ec) ? read_binary_file(tracking_path) : std::optional<std::string>{};
+        auto current = fs::exists(native_path, ec) ? read_binary_file(native_path) : std::optional<std::string>{};
         auto target = read_binary_file(src);
         if (current.has_value() && target.has_value() && current == target) changed = false;
         if (!changed) continue;
 
         std::string error;
-        if (!write_copy_with_dirs(src, tracking_path, error)) {
+        if (!write_copy_with_dirs(src, native_path, error)) {
             result.errors.push_back("Failed to restore " + tracking_path + ": " + error);
         } else {
             result.files_changed.push_back(tracking_path);

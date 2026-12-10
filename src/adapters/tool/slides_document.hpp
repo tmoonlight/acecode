@@ -39,6 +39,9 @@ struct SlidesUpdateRequest {
 
 SlidesUpdate update_slides_file(const SlidesUpdateRequest& request);
 
+// 新建一份,内容是 bytes。已经有同名文件返回 Conflict,不覆盖。
+SlidesUpdate create_slides_file(const std::string& path, const std::string& bytes, const std::function<void()>& before_write = {});
+
 // 在文件锁里读整份内容。
 std::optional<std::string> read_slides_file(const std::string& path);
 

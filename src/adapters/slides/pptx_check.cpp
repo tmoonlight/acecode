@@ -45,7 +45,7 @@ int dead_effect_root(const XmlDocument& doc, int target, int timing) {
     return -1;
 }
 
-bool drop_dead_animations(PptxPackage& package, const std::string& part) {
+bool drop_dead_animations(PptxPackage& package, const std::string& part, const std::set<int>& also) {
     const auto raw = package.read(part);
     if (!raw || raw->find("spTgt") == std::string::npos) return false;
     const auto doc = XmlDocument::parse(*raw);
@@ -55,6 +55,7 @@ bool drop_dead_animations(PptxPackage& package, const std::string& part) {
 
     std::set<std::string> alive;
     for (const int index : doc->descendants(doc->root(), "cNvPr")) alive.insert(doc->node(index).value("id"));
+    for (const int id : also) alive.erase(std::to_string(id));
     const auto is_dead_reference = [&doc, &alive](int index) {
         const auto* id = doc->node(index).attribute("spid");
         return id && !alive.count(xml_unescape(id->raw_value));
@@ -196,9 +197,13 @@ void check_animations(const PptxPackage& package, const std::string& part, std::
 
 } // namespace
 
+void drop_animations(PptxPackage& package, const std::string& slide, const std::set<int>& shapes) {
+    drop_dead_animations(package, slide, shapes);
+}
+
 bool repair_for_powerpoint(PptxPackage& package) {
     bool changed = give_each_slide_its_own_parts(package);
-    for (const auto& slide : slide_parts(package)) changed = drop_dead_animations(package, slide) || changed;
+    for (const auto& slide : slide_parts(package)) changed = drop_dead_animations(package, slide, {}) || changed;
     return changed;
 }
 

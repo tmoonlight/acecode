@@ -315,6 +315,7 @@ export function PreviewDetailsPanel({
   // 传 null 的卡片禁用。
   onOpenNewTab,
   onNewTabFile = null,
+  onNewTabSlides = null,
   onNewTabTerminal = null,
   onNewTabSideChat = null,
   onNewTabChanges = null,
@@ -436,6 +437,7 @@ export function PreviewDetailsPanel({
           api={api}
           browserAvailable={newTabBrowserAvailable}
           onOpenFile={onNewTabFile && (() => onNewTabFile(tabKey))}
+          onOpenSlides={onNewTabSlides && ((theme) => onNewTabSlides(tabKey, theme))}
           onOpenTerminal={onNewTabTerminal && ((shellId) => onNewTabTerminal(tabKey, shellId))}
           onOpenSideChat={onNewTabSideChat && (() => onNewTabSideChat(tabKey))}
           onOpenChanges={onNewTabChanges && (() => onNewTabChanges(tabKey))}
