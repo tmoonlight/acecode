@@ -8533,36 +8533,6 @@ div.ace-markdown-opaque > div.ace-markdown-opaque-rendered {
 .ace-side-spreadsheet-preview:focus-within .x-spreadsheet-scrollbar {
   --ace-scrollbar-visible-thumb: var(--ace-scrollbar-thumb-color);
 }
-.ace-side-presentation-preview {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: var(--ace-code-bg);
-}
-.ace-side-presentation-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: var(--ace-surface-alt);
-}
-.ace-side-presentation-frame.is-hidden {
-  display: none;
-}
-.ace-side-presentation-status {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: var(--ace-code-bg);
-  color: var(--ace-fg-mute);
-  font-size: 12px;
-}
 
 /* Queue card list (above InputBar): 排队中的待发送消息卡片栈。
  * 背景对齐「查看变更」玻璃 dock:半透明 + backdrop-filter 毛玻璃。 */

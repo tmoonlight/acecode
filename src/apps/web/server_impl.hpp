@@ -751,6 +751,7 @@ struct WebServer::Impl {
     // HTML 文件预览的页面资源站点(routes_html_site.cpp)。GET 走静态兜底路由的
     // serve_path:Crow 1.3.2 的 <path> 模板会破坏 bind,任意深度的路径只能从那里进来。
     void register_html_site();
+    void register_slides();
     crow::response serve_html_site(const crow::request& req);
     HtmlSiteRegistry html_sites;
     void register_speech_recognition();

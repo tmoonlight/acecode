@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import localizeStaticCopyBabelPlugin from './scripts/localize-static-copy-babel.mjs';
+import slidesEnginePlugin from './scripts/slides-engine-vite.mjs';
 
 const daemonPort = process.env.ACECODE_DAEMON_PORT || '28080';
 const daemonToken = process.env.ACECODE_DAEMON_TOKEN;
@@ -67,6 +68,7 @@ export default defineConfig({
   plugins: [
     react({ babel: { plugins: [localizeStaticCopyBabelPlugin] } }),
     tailwindcss(),
+    slidesEnginePlugin(),
   ],
   build: {
     outDir: 'dist',

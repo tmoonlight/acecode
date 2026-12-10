@@ -155,6 +155,7 @@ void WebServer::Impl::register_routes() {
     register_proxy_auth();
     register_inline_visuals();
     register_html_site();
+    register_slides();
     register_speech_recognition();
     register_computer_use();
     register_ios_simulator();

@@ -377,6 +377,11 @@ download when nothing changed.
 | GET / PUT | `/api/files/editable` | read or safely save a Desktop workspace text file |
 | POST | `/api/files/html-site` | register the resource site for an HTML file preview |
 | GET | `/api/html-site/<id>/<path>` | serve a page resource for the HTML preview iframe |
+| GET / PUT | `/api/slides/document` | open or safely replace a whole `.pptx` |
+| GET | `/api/slides/revision` | has the file changed |
+| POST | `/api/slides/fonts` | measurements of installed fonts for slide layout |
+| GET | `/api/slides/font-file` | one complete installed font |
+| POST | `/api/slides/edit-suggestion` | ask the model how to change one slide |
 | GET | `/api/fs/roots` | browsable roots for the Web path picker |
 | GET | `/api/fs/list` | list any absolute directory for the Web path picker |
 | POST | `/api/fs/mkdir` | create one folder from the Web path picker |
@@ -3111,6 +3116,54 @@ breaks binding), and serves only regular files inside the registered root:
   `video`, `track`, `worker`, `sharedworker`), so module scripts and fonts load
   from the opaque-origin preview while page `fetch()`/XHR (`empty`) cannot read
   file contents.
+
+### `/api/slides/*`
+
+The slide editor in file details ([slides.md](slides.md)). All routes need the
+usual token. `cwd` and `path` are query parameters and resolve like
+`/api/files/content`; only `.pptx` files up to 200 MiB are accepted (`415`).
+
+`GET /api/slides/document?cwd=&path=` returns the file bytes with these headers:
+
+- `X-Slides-Revision`: SHA-256 of the bytes, passed back when saving;
+- `X-Slides-Editable`: `1` only on a Desktop-managed daemon for a file inside a
+  registered root (the `/api/files/editable` rule), otherwise `0`;
+- `X-Slides-East-Asian-Font`: base64 of the UTF-8 name of the font most of the
+  deck's Chinese text uses, possibly empty.
+
+A package that cannot be read is `415 {"error":"unreadable presentation","detail":"..."}`;
+`detail` is `encrypted or legacy file` for password-protected files.
+
+`PUT /api/slides/document?cwd=&path=&revision=` takes the whole new package as
+the raw body. Under the per-file write lock shared with the agent's file tools,
+the daemon compares the file on disk with `revision`, repairs what PowerPoint
+would refuse to open, checks the result and replaces the file atomically.
+`200 {"revision":"..."}` is the revision after the repair. Errors:
+
+| Status | Meaning |
+| --- | --- |
+| 403 | read-only here (see `X-Slides-Editable`) |
+| 409 | `{"error":"file changed","revision":"<current>"}`; nothing was written |
+| 422 | the new content has a problem the old file did not have; `detail` names it |
+| 423 | the file is in use by another program |
+
+`GET /api/slides/revision?cwd=&path=` returns `{"revision":"..."}`. It is cheap
+to poll: the hash is only recomputed when size or modification time changed.
+
+`POST /api/slides/fonts` with `{"faces":[{"family","bold","italic"}]}` (at most
+64) returns the faces in the same order. `found:false` means the font is not
+installed. Otherwise `metrics` is a base64 font without glyph outlines, enough
+for layout; `full_name` and `postscript_name` are for CSS `local()`;
+`installed:false` marks fonts Office downloaded without installing them, which
+the browser cannot find by name.
+
+`GET /api/slides/font-file?family=&bold=0|1&italic=0|1` returns one complete
+font. It only looks fonts up by name and never accepts a path.
+
+`POST /api/slides/edit-suggestion` with `{"session_id"?,"slide":{...},"selected":[...],"request":"..."}`
+asks the session's model (the default model without a session) and returns
+`{"text":"..."}`, the raw reply. No tools are offered and no file is touched.
+The call can take up to three minutes; a failed model request is `502`.
 
 ### `GET /api/fs/roots`
 

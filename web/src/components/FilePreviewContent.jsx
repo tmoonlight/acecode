@@ -48,14 +48,14 @@ import {
 import { SelectionAnnotationOverlay } from './SelectionAnnotationOverlay.jsx';
 import { toast } from './Toast.jsx';
 
-// Office 预览与 Markdown 所见即所得编辑器各自拖着大块第三方库(pptx2html 渲染器
-// 源码、xlsx、x-data-spreadsheet、docx-preview、mdast/micromark),只在打开对应
-// 类型的文件时才需要;全部按需加载,首屏包里不带。
+// Office 预览与 Markdown 所见即所得编辑器各自拖着大块第三方库(幻灯片引擎、xlsx、
+// x-data-spreadsheet、docx-preview、mdast/micromark),只在打开对应类型的文件时才需要;
+// 全部按需加载,首屏包里不带。
 const MarkdownWysiwygEditor = lazy(() => import('./MarkdownWysiwygEditor.jsx'));
 // HTML 页面预览与可视化编辑带着 parse5,同样只在打开 .html 时加载(docs/html-preview.md)。
 const HtmlPagePreview = lazy(() => import('./HtmlPagePreview.jsx'));
-const PresentationPreview = lazy(() => import('./PresentationPreview.jsx')
-  .then((module) => ({ default: module.PresentationPreview })));
+// 幻灯片编辑器自己读写文件(docs/slides.md),不走下面的 blob / 草稿通道。
+const SlideEditor = lazy(() => import('./slides/SlideEditor.jsx'));
 const loadDocxRenderer = () => import('docx-preview').then((module) => module.renderAsync);
 const loadSpreadsheetRuntime = () => Promise.all([
   import('../lib/officePreview.js'),
@@ -183,6 +183,7 @@ export function FilePreviewContent({
   textZoom = 1,
   owner,
   api,
+  sessionId = '',
   cwd,
   path,
   focusLine = null,
@@ -326,6 +327,11 @@ export function FilePreviewContent({
       return () => {
         cancelled = true;
       };
+    }
+
+    if (nextKind === 'presentation') {
+      setState({ status: 'ok', kind: nextKind, text: '', error: null, lang: '', size: 0, previewUrl: '', contentType: '', blob: null });
+      return undefined;
     }
 
     if (isBlobFilePreview(path)) {
@@ -645,7 +651,8 @@ export function FilePreviewContent({
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
         <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
-          <PresentationPreview blob={state.blob} path={path} renderMenu={renderMenu} />
+          <SlideEditor api={api} cwd={cwd} path={path} sourcePath={sourcePath} owner={owner} sessionId={sessionId}
+            reloadRevision={reloadRevision} renderMenu={renderMenu} />
         </Suspense>
       </div>
     );

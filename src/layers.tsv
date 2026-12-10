@@ -30,6 +30,7 @@ module	src/domain/share/	share	domain	23					Invitation format and share project
 module	src/adapters/upgrade/	upgrade	adapters	24					D1 D2 D15
 module	src/adapters/themes/	themes	adapters	25					D1 D2 D15
 module	src/adapters/feedback/	feedback	adapters	26					D1 D2 D15
+module	src/adapters/slides/	slides	adapters	26					PPTX package editing, PowerPoint repair and layout fonts
 module	src/adapters/computer_use/	computer_use	adapters	27					D1 D2 D15
 module	src/adapters/lsp/	lsp	adapters	28					D1 D2 D15
 module	src/adapters/pa/	pa	adapters	29					D1 D2 D15

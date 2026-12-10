@@ -31,6 +31,8 @@ let reads=0,saves=0;
 const api={listFiles:async()=>[],readFile:async(_c,p)=>{reads++;if(p==='error.txt')throw Error('fixture error');if(p==='loading.txt')return new Promise(()=>{});return textFor(p);},
  readEditableFile:async(_c,p)=>{reads++;if(p==='error.txt')throw Error('fixture error');if(p==='loading.txt')return new Promise(()=>{});return {text:textFor(p),read_id:'v1'};},
  readFileBlob:async(_c,p)=>p.endsWith('.png')?new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="skyblue"/></svg>'],{type:'image/svg+xml'}):new Blob(['fixture']),
+ readSlides:async()=>({bytes:new Uint8Array(await (await fetch('/__deck.pptx')).arrayBuffer()),revision:'r',editable:true,eastAsianFont:''}),
+ slidesRevision:async()=>({revision:'r'}),slidesFonts:async faces=>({faces:faces.map(()=>({found:false}))}),
  saveEditableFile:async()=>{saves++;return{};}};
 const defaults={sidebarCollapsed:false,sidePanelCollapsed:false,sidePanelListCollapsed:false,sidePanelMaximized:false,fontSize:'medium'};
 function Fixture(){
@@ -79,12 +81,9 @@ const server = await createServer({ root:web,configFile:path.join(web,'vite.conf
   resolveId(id){if(id==='/__preview-presentation.jsx')return virtual;},
   async load(id){
    if(id.replaceAll('\\','/')===virtual)return fixture;
-   // Keep the real sandbox/channel/component; deterministic slide rendering
-   // avoids making event-routing coverage depend on an external PPTX file.
-   if(id.endsWith('/pptx2html.full.min.js?raw'))return 'export default '+JSON.stringify(
-    await fs.readFile(id.slice(0,-4),'utf8')+'\nwindow.pptx2html=(buffer,root)=>{const slide=document.createElement("section");slide.tabIndex=0;slide.style.width="720px";slide.style.height="450px";slide.textContent="Slide fixture";root.append(slide);};');
   },
   configureServer(vite){vite.middlewares.use((req,res,next)=>{
+   if(req.url==='/__deck.pptx'){fs.readFile(path.join(web,'../tests/fixtures/slides/features.pptx')).then(bytes=>res.end(bytes));return;}
    if(req.url?.split('?')[0]!=='/__preview-presentation')return next();
    res.setHeader('Content-Type','text/html');res.end(html);
   });},
@@ -189,26 +188,23 @@ try {
  assert.ok(await diff.evaluate((e,s)=>parseFloat(getComputedStyle(e).fontSize)>s,diffSize));
  console.log('[pass] read-only Markdown context menu and rendered diff font scaling');
  await page.evaluate(()=>window.fixture.select('slides.pptx'));
- const slide=page.frameLocator('.ace-side-presentation-frame').locator('section');await slide.waitFor();
+ const slide=page.locator('[data-slide-stage]');await page.locator('.ace-slide-overlay').waitFor();
  await fileActions.click();
- assert.ok(await fileMenu.getByRole('menuitem',{name:'上一张幻灯片'}).isDisabled());
- assert.ok(await fileMenu.getByRole('menuitem',{name:'下一张幻灯片'}).isDisabled());
+ assert.ok(await fileMenu.getByRole('menuitem',{name:'上一页'}).isDisabled());
+ assert.ok(await fileMenu.getByRole('menuitem',{name:'下一页'}).isEnabled());
  await fileMenu.getByRole('menuitem',{name:'放大',exact:true}).click();
  await slide.focus();await press();assert.equal((await state()).active,true);await slide.focus();await press();assert.equal((await state()).active,false);
- await page.frameLocator('.ace-side-presentation-frame').locator('body').click({button:'right',position:{x:150,y:30}});await menu.getByRole('menuitem',{name:/全屏演示/}).click();await settle();assert.equal((await state()).active,true);await press();
- await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{source:document.querySelector('iframe').contentWindow,data:{source:'acecode:presentation-preview',channel:'forged',status:'presentation'}})));await settle();assert.equal((await state()).active,false);
- console.log('[pass] real sandbox frame forwards Ctrl+F11 and context menu; forged channel is ignored');
+ await slide.click({button:'right',position:{x:6,y:6}});await menu.getByRole('menuitem',{name:/全屏演示/}).click();await settle();assert.equal((await state()).active,true);await press();
+ console.log('[pass] the slide editor leaves Ctrl+F11 and the shared context menu working');
  await page.evaluate(async()=>{
-  window.savedPresentationFrame=document.querySelector('.ace-side-presentation-frame').contentWindow;
   const {shortcutStore,captureShortcut}=await import('/src/lib/shortcutBindings.js');
   shortcutStore().save('previewPresentation',captureShortcut({code:'KeyY',ctrlKey:true,altKey:true}));
  });await settle();
  await slide.focus();await press();assert.equal((await state()).active,false);
  await page.keyboard.press('Control+Alt+y');await settle();assert.equal((await state()).active,true);
  await slide.focus();await page.keyboard.press('Control+Alt+y');await settle();assert.equal((await state()).active,false);
- assert.equal(await page.evaluate(()=>window.savedPresentationFrame===document.querySelector('.ace-side-presentation-frame').contentWindow),true);
  await page.evaluate(async()=>{(await import('/src/lib/shortcutBindings.js')).shortcutStore().save('previewPresentation',null);});await settle();
- console.log('[pass] live shortcut changes reach the existing sandbox frame without reloading slides');
+ console.log('[pass] a changed shortcut reaches the slide editor');
  for(const p of ['picture.png','slides.pptx','error.txt','loading.txt']){
   await page.evaluate(p=>window.fixture.select(p),p);await settle();
   await page.locator('.ace-preview-details-body').click({button:'right',position:{x:15,y:15}});await menu.getByRole('menuitem',{name:/全屏演示/}).waitFor();await page.keyboard.press('Escape');

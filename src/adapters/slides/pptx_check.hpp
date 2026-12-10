@@ -1,0 +1,38 @@
+#pragma once
+
+// 存盘前的修补与检查(docs/slides.md)。
+//
+// 网页里的引擎存出的文件,有几种情况 PowerPoint 会拒绝打开(2026-12-10 用真 PowerPoint 逐种测出):
+// 复制页面后两页共用同一份图表 / SmartArt 数据;删掉带动画的形状后动画还指着它。
+// 页面保存和对话工具保存都先过 repair_for_powerpoint,再用 package_problems 核对没有新问题。
+
+#include "pptx_package.hpp"
+
+#include <string>
+#include <vector>
+
+namespace acecode::slides {
+
+// 就地修补,返回是否改了东西。没有上面这些情况时一个字节都不动。
+bool repair_for_powerpoint(PptxPackage& package);
+
+// 包里会让 PowerPoint 打不开或要求修复的问题,每条一句英文。
+// 原文件可能本来就有几条(别的软件生成的),调用方只该拒绝「改完之后多出来的」。
+std::vector<std::string> package_problems(const PptxPackage& package);
+
+struct PreparedPackage {
+    std::string bytes;                  // 可以落盘的内容;problems 非空时不要用
+    std::string error;                  // 包本身读不了
+    std::vector<std::string> problems;  // 比 baseline 多出来的问题
+};
+
+// 把要保存的字节修补好并检查。baseline 是磁盘上现有的文件,用来排除原本就有的问题。
+PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline);
+
+// 复制一个部件(连同它引用的部件)并登记内容类型,返回新部件名。
+std::string clone_part(PptxPackage& package, const std::string& part);
+
+// 整份文件里用得最多的中文字体名;没有中文或没设置时返回主题的中文正文字体,都没有为空。
+std::string main_east_asian_font(const PptxPackage& package);
+
+} // namespace acecode::slides

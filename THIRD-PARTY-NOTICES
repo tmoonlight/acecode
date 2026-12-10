@@ -36,3 +36,20 @@ Copyright (c) 2026 DeepSeek
 
 Licensed under the MIT License. A copy of the license is included at
 `LICENSES/MIT-DeepSeek-Harness.txt`.
+
+## BetterOffice presentation engine
+
+The slide editor ships the WebAssembly engine and JavaScript of
+`@betteroffice/pptx` 0.6.1, unmodified except that its bundled font downloads,
+its smaller engine build and its background worker are left out at build time:
+
+https://github.com/openooxml/betteroffice
+
+Copyright 2026 Elia Hilse, The OpenOOXML Project
+
+Licensed under the Apache License, Version 2.0. A copy of the License is
+included at `LICENSES/Apache-2.0.txt`.
+
+The engine contains ruzstd, twox-hash and wuff, licensed under the MIT License.
+Copies are included at `LICENSES/MIT-ruzstd.txt`, `LICENSES/MIT-twox-hash.txt`
+and `LICENSES/MIT-wuff.txt`.

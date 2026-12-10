@@ -356,6 +356,21 @@ async function request(method, path, body, base, options = {}) {
   }
 }
 
+const slidesQuery = (cwd, path) => `cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`;
+
+// 正文是二进制的请求;出错时与 request 一样抛 ApiError。
+async function binaryRequest(method, path, body, base) {
+  const headers = {};
+  const token = baseToken(base);
+  if (token) headers['X-ACECode-Token'] = token;
+  if (body !== undefined) headers['Content-Type'] = 'application/octet-stream';
+  const resp = await fetch(fullUrl(path, base), { method, headers, body });
+  if (resp.ok) return resp;
+  const json = (resp.headers.get('Content-Type') || '').includes('application/json');
+  const detail = await (json ? resp.json() : resp.text()).catch(() => null);
+  throw new ApiError(resp.status, detail);
+}
+
 export function createApi(base = null) {
   const client = {
     getInviteClipboardPreference: () => request('GET', '/api/config/desktop-clipboard', undefined, base),
@@ -1078,6 +1093,29 @@ export function createApi(base = null) {
       { cwd, path, text, read_id: readId },
       base,
     ),
+
+    // 幻灯片编辑器(docs/slides.md)。正文是整份 pptx,版本号和能否编辑放在响应头里。
+    readSlides: async (cwd, path) => {
+      const resp = await binaryRequest('GET', `/api/slides/document?${slidesQuery(cwd, path)}`, undefined, base);
+      const font = resp.headers.get('X-Slides-East-Asian-Font') || '';
+      return {
+        bytes: new Uint8Array(await resp.arrayBuffer()),
+        revision: resp.headers.get('X-Slides-Revision') || '',
+        editable: resp.headers.get('X-Slides-Editable') === '1',
+        eastAsianFont: font ? new TextDecoder().decode(Uint8Array.from(atob(font), (c) => c.charCodeAt(0))) : '',
+      };
+    },
+    slidesRevision: (cwd, path) => request('GET', `/api/slides/revision?${slidesQuery(cwd, path)}`, undefined, base),
+    saveSlides: async (cwd, path, revision, bytes) => {
+      const url = `/api/slides/document?${slidesQuery(cwd, path)}&revision=${encodeURIComponent(revision)}`;
+      return (await binaryRequest('PUT', url, bytes, base)).json();
+    },
+    slidesFonts: (faces) => request('POST', '/api/slides/fonts', { faces }, base, { timeoutMs: 60000 }),
+    slidesFontFile: async ({ family, bold, italic }) => {
+      const query = `family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`;
+      return (await binaryRequest('GET', `/api/slides/font-file?${query}`, undefined, base)).arrayBuffer();
+    },
+    suggestSlideEdit: (payload) => request('POST', '/api/slides/edit-suggestion', payload, base, { timeoutMs: 200000 }),
 
     // SidePanel browser-native previews use an authenticated binary fetch. A
     // plain <img>/<object data="/api/..."> cannot attach the daemon token header.
