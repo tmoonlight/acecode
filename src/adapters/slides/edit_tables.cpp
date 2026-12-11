@@ -17,13 +17,18 @@ constexpr std::size_t kMaxColumns = 75;
 
 double number(const XmlNode& node, const char* name) { return std::strtod(node.value(name).c_str(), nullptr); }
 
-std::string cell_xml(const std::string& text) {
+// part 是表格所在页面的 XML,用来定中日韩文字的语言标记。
+std::string cell_xml(const std::string& text, std::string_view part) {
     std::string paragraphs;
     std::size_t at = 0;
     while (true) {
         const auto stop = std::min(text.find('\n', at), text.size());
         const auto line = text.substr(at, stop - at);
-        paragraphs += line.empty() ? std::string("<a:p><a:endParaRPr/></a:p>") : "<a:p><a:r><a:rPr/><a:t>" + xml_escape_text(line) + "</a:t></a:r></a:p>";
+        const auto language = east_asian_language(part, line);
+        const auto properties = language.empty() ? std::string("<a:rPr/>")
+            : "<a:rPr lang=\"" + language + "\" altLang=\"en-US\"/>";
+        paragraphs += line.empty() ? std::string("<a:p><a:endParaRPr/></a:p>")
+            : "<a:p><a:r>" + properties + "<a:t>" + xml_escape_text(line) + "</a:t></a:r></a:p>";
         if (stop == text.size()) break;
         at = stop + 1;
     }
@@ -103,14 +108,14 @@ Done add_table(PptxPackage& package, const json& edit, DeckEditResult& result) {
     ensure_table_style(package);
     std::string grid;
     for (std::size_t i = 0; i < columns; ++i) grid += "<a:gridCol w=\"" + whole_text(width / static_cast<double>(columns)) + "\"/>";
+    const auto slide = open_slide(package, index);
     std::string body;
     for (auto& row : rows) {
         row.resize(columns);
         body += "<a:tr h=\"" + whole_text(height / static_cast<double>(rows.size())) + "\">";
-        for (const auto& text : row) body += cell_xml(text);
+        for (const auto& text : row) body += cell_xml(text, slide.doc.text());
         body += "</a:tr>";
     }
-    const auto slide = open_slide(package, index);
     const int id = next_shape_id(slide);
     result.created = {id};
     auto frame = transform_xml("a:", rect);

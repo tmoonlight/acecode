@@ -98,6 +98,25 @@ TEST(SlidesNewDeck, WarnsWhenTextProbablyOverflows) {
     EXPECT_EQ(edited.result.warnings.front().rfind("slide 1 shape 4 ", 0), 0u) << edited.result.warnings.front();
 }
 
+// 场景:真实模型在 52 px 的圆里写「01」(15 磅)、96 px 的圆里写「星图」(24 磅);同样的字放进同样大的矩形。
+// 期望:圆里的两处提醒,说明是形状里的文字区域放不下;矩形里的不提醒。
+// 回归:以前按外框估算,圆里的字在 PowerPoint 里折成两行却没有提醒(圆里的文字只排在内接的那一块)。
+TEST(SlidesNewDeck, WarnsWhenTextDoesNotFitInsideAnEllipse) {
+    const auto edited = edit(new_deck(*find_deck_theme("plain")), {
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "ellipse"}, {"x", 100}, {"y", 264}, {"width", 52}, {"height", 52}, {"text", "01"}, {"size", 15}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "ellipse"}, {"x", 300}, {"y", 300}, {"width", 96}, {"height", 96}, {"text", "星图"}, {"size", 24}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "rect"}, {"x", 500}, {"y", 264}, {"width", 52}, {"height", 52}, {"text", "01"}, {"size", 15}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "rect"}, {"x", 700}, {"y", 300}, {"width", 96}, {"height", 96}, {"text", "星图"}, {"size", 24}}});
+    ASSERT_TRUE(edited.result.ok) << edited.result.error;
+    ASSERT_EQ(edited.result.warnings.size(), 2u) << edited.result.warnings.size();
+    const int first = slide(*edited.package, 1).shapes[slide(*edited.package, 1).shapes.size() - 4].id;
+    for (int i = 0; i < 2; ++i) {
+        const auto& warning = edited.result.warnings[static_cast<std::size_t>(i)];
+        EXPECT_EQ(warning.rfind("slide 1 shape " + std::to_string(first + i) + " ", 0), 0u) << warning;
+        EXPECT_NE(warning.find("text area inside this shape"), std::string::npos) << warning;
+    }
+}
+
 // 场景:表格加行、加列、删行、删列。期望:新格子带上给的文字,总宽不变,表高跟着行数变;最后一行不能删。
 TEST(SlidesTables, AddsAndDeletesRowsAndColumns) {
     const auto source = fixture();
@@ -220,6 +239,31 @@ TEST(SlidesShapes, RotatesAndMovesInsideGroups) {
     EXPECT_NEAR(slide(*edited.package, 1).find(2)->rotation, 10, 0.01);
     const int chart = first_of(*PptxPackage::open(source), 6, "chart");
     EXPECT_NE(edit({{{"action", "set_position"}, {"slide", 6}, {"shape", chart}, {"rotation", 5}}}).result.error.find("cannot be rotated"), std::string::npos);
+}
+
+// 场景:模型画往右上、往左下的斜线时自然写负的高度或宽度;新形状同时给了旋转角度。
+// 期望:线从 (x, y) 画到 (x + width, y + height),框是正的、用翻转标记方向(PowerPoint 的写法);旋转角写进新形状。
+// 回归:以前负数直接报错,模型改成「转 180 度」重试,斜线方向就反了;新形状的 rotation 被悄悄忽略。
+TEST(SlidesShapes, DrawsLinesTowardAnyDirectionAndRotatesNewShapes) {
+    const auto edited = edit(new_deck(*find_deck_theme("plain")), {
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "line"}, {"x", 840}, {"y", 450}, {"width", 74}, {"height", -112}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "line"}, {"x", 988}, {"y", 154}, {"width", -44}, {"height", 118}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "line"}, {"x", 100}, {"y", 100}, {"width", 300}, {"height", 0}},
+        {{"action", "add_shape"}, {"slide", 1}, {"geometry", "rect"}, {"x", 100}, {"y", 300}, {"width", 200}, {"height", 100}, {"rotation", 30}}});
+    ASSERT_TRUE(edited.result.ok) << edited.result.error;
+    const auto model = slide(*edited.package, 1);
+    const int first = model.shapes[model.shapes.size() - 4].id;
+    expect_rect(pixels(*edited.package, 1, first), 840, 338, 74, 112);
+    expect_rect(pixels(*edited.package, 1, first + 1), 944, 154, 44, 118);
+    expect_rect(pixels(*edited.package, 1, first + 2), 100, 100, 300, 0);
+    const auto xml = *edited.package->read(edited.package->slides()[0]);
+    EXPECT_NE(xml.find("<a:xfrm flipV=\"1\">"), std::string::npos) << xml;
+    EXPECT_NE(xml.find("<a:xfrm flipH=\"1\">"), std::string::npos) << xml;
+    EXPECT_NEAR(model.find(first + 3)->rotation, 30, 0.01);
+    EXPECT_FALSE(model.find(first + 2)->flipped);
+    const auto empty = edit(new_deck(*find_deck_theme("plain")),
+        {{{"action", "add_shape"}, {"slide", 1}, {"geometry", "line"}, {"x", 1}, {"y", 1}, {"width", 0}, {"height", 0}}});
+    EXPECT_NE(empty.result.error.find("needs a width or a height"), std::string::npos) << empty.result.error;
 }
 
 // 场景:同一页复制形状,把图表、SmartArt、图片形状复制到别的页。

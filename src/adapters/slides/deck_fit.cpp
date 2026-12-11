@@ -78,6 +78,27 @@ double inherited_size(const PptxPackage& package, const SlideModel& slide, const
     return size > 0 ? size : kDefaultSize;
 }
 
+// 预设形状的文字只排在形状里的一块(PowerPoint 的形状定义里各自写着,这里取默认调整值下的大小):
+// 椭圆是内接的那一块,菱形、三角形只有一半高宽,箭头只有箭杆那一半高。其余形状按整个框算,宁可少报。
+// 回归:以前一律按外框算,52 px 的圆里写「01」、96 px 的圆里写「星图」在 PowerPoint 里都折成两行,却没有提醒
+// (2026-12-11 真实模型做的 PPT)。
+struct TextArea {
+    double width = 1;   // 占外框宽高的比例
+    double height = 1;
+    double corner = 0;  // 圆角矩形每边再让出短边的这个比例
+};
+
+TextArea text_area(const XmlDocument& doc, int node) {
+    const int geometry = doc.child(doc.child(node, "spPr"), "prstGeom");
+    const auto name = geometry < 0 ? std::string{} : doc.node(geometry).value("prst");
+    if (name == "ellipse" || name == "flowChartConnector") return {0.7071, 0.7071, 0};
+    if (name == "diamond" || name == "flowChartDecision" || name == "triangle") return {0.5, 0.5, 0};
+    if (name == "roundRect") return {1, 1, 0.16667 * 0.29289};
+    if (name == "rightArrow" || name == "leftArrow") return {1, 0.5, 0};
+    if (name == "upArrow" || name == "downArrow") return {0.5, 1, 0};
+    return {};
+}
+
 double inset(const XmlDocument& doc, int properties, const char* name, double fallback) {
     const auto* attribute = properties < 0 ? nullptr : doc.node(properties).attribute(name);
     return attribute ? std::strtod(std::string(attribute->raw_value).c_str(), nullptr) : fallback;
@@ -93,8 +114,12 @@ std::string overflow_warning(const PptxPackage& package, const SlideModel& slide
         const auto vertical = doc.node(properties).value("vert");
         if (doc.node(properties).value("wrap") == "none" || (!vertical.empty() && vertical != "horz")) return {};
     }
-    const double width = (shape.rect->w - inset(doc, properties, "lIns", 91440) - inset(doc, properties, "rIns", 91440)) / kEmuPerPoint;
-    const double height = (shape.rect->h - inset(doc, properties, "tIns", 45720) - inset(doc, properties, "bIns", 45720)) / kEmuPerPoint;
+    const auto area = text_area(doc, shape.node);
+    const double corner = 2 * area.corner * std::min(shape.rect->w, shape.rect->h);
+    const double width = (shape.rect->w * area.width - corner - inset(doc, properties, "lIns", 91440) -
+                          inset(doc, properties, "rIns", 91440)) / kEmuPerPoint;
+    const double height = (shape.rect->h * area.height - corner - inset(doc, properties, "tIns", 45720) -
+                           inset(doc, properties, "bIns", 45720)) / kEmuPerPoint;
     if (width <= 0 || height <= 0) return {};
     const int own_style = doc.child(shape.text_body, "lstStyle");
     double needed = 0;
@@ -133,8 +158,9 @@ std::string overflow_warning(const PptxPackage& package, const SlideModel& slide
     }
     if (needed <= height * kTolerance) return {};
     const auto pixels = [](double points) { return std::to_string(std::lround(points * 4 / 3)); };
+    const bool inner = area.width < 1 || area.height < 1 || area.corner > 0;
     return "shape " + std::to_string(shape.id) + " \"" + shape.name + "\" probably overflows: the text needs about " + pixels(needed) +
-           " px of height, the box has " + pixels(height);
+           " px of height, the " + (inner ? "text area inside this shape" : "box") + " has " + pixels(height);
 }
 
 } // namespace acecode::slides

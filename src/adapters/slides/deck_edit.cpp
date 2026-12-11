@@ -33,12 +33,12 @@ Done page_edit(PptxPackage& package, const std::string& action, const json& edit
     }
     if (action == "duplicate_slide") {
         if (!duplicate_slide(package, index, error)) fail(error);
-        result.added.push_back(describe_slide(package, index + 1));
+        result.added_parts.push_back(package.slides()[index + 1]);
         return name + ": copied to slide " + following;
     }
     require_transitional(package);
     if (!add_slide(package, index, optional_text(edit, "layout"), texts_param(edit, "texts"), error)) fail(error);
-    result.added.push_back(describe_slide(package, index + 1));
+    result.added_parts.push_back(package.slides()[index + 1]);
     const auto slide = open_slide(package, index + 1);
     for (const auto& shape : slide.shapes) result.texts.emplace_back(slide.part, shape.id);
     return "added slide " + following;
@@ -104,6 +104,14 @@ DeckEditResult apply_deck_edits(PptxPackage& package, const json& edits, const D
         }
     }
     collect_warnings(package, result);
+    // 加出来的页按最终的页码和内容报告:后面的指令可能删掉前面的页,也可能往新页上加东西。
+    const auto parts = package.slides();
+    std::set<std::string> reported;
+    for (const auto& part : result.added_parts) {
+        const auto page = std::find(parts.begin(), parts.end(), part);
+        if (page == parts.end() || !reported.insert(part).second) continue;
+        result.added.push_back(describe_slide(package, static_cast<std::size_t>(page - parts.begin())));
+    }
     result.ok = true;
     return result;
 }

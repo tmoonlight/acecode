@@ -40,6 +40,11 @@ std::optional<std::string> body_with_replacement(const XmlDocument& doc, int bod
 std::string body_with_format(const XmlDocument& doc, int body, const TextFormat& format,
                              const std::string& match, int& count);
 
+// 给 text 标的语言:不含中日韩文字时是空串;否则优先用 part(整个部件的 XML)里已经用着的中日韩语言,
+// 有假名的是 ja-JP,都没有时按文字定(谚文 ko-KR,其余 zh-CN)。新写的文字都要带上,
+// PowerPoint 按它决定用不用标点不放行首的断行规则。
+std::string east_asian_language(std::string_view part, std::string_view text);
+
 // ---- 拼 XML 用的小工具,形状和页面的修改也用 ----
 
 // 元素名前缀,带冒号(a:p → "a:")。

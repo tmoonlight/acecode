@@ -255,9 +255,22 @@ Done add_shape(PptxPackage& package, const json& edit, DeckEditResult& result) {
     const auto text = box ? text_param(edit, "text") : optional_text(edit, "text");
     const bool line = geometry == "line";
     ShapeRect rect;
+    std::string flips;
     if (line) { // 横线、竖线有一边是 0
         rect = {emu(number_param(edit, "x")), emu(number_param(edit, "y")), emu(number_param(edit, "width")), emu(number_param(edit, "height"))};
-        if (rect.w < 0 || rect.h < 0 || rect.w + rect.h <= 0) fail("width and height must not be negative");
+        if (rect.w == 0 && rect.h == 0) fail("a line needs a width or a height");
+        // 线从 (x, y) 画到 (x + width, y + height):往左、往上画时宽高是负的,PowerPoint 的写法是正的框加翻转。
+        // 不接受负数时模型会改成「转 180 度」,斜线方向就反了(2026-12-11 真实模型实测)。
+        if (rect.w < 0) {
+            rect.x += rect.w;
+            rect.w = -rect.w;
+            flips += " flipH=\"1\"";
+        }
+        if (rect.h < 0) {
+            rect.y += rect.h;
+            rect.h = -rect.h;
+            flips += " flipV=\"1\"";
+        }
     } else {
         rect = rect_param(edit);
     }
@@ -267,7 +280,7 @@ Done add_shape(PptxPackage& package, const json& edit, DeckEditResult& result) {
     result.created = {id};
     if (line) {
         append_shape(package, slide, "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"" + number + "\" name=\"Line " + std::to_string(id - 1) +
-            "\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>" + transform_xml("a:", rect) +
+            "\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>" + transform_xml("a:", rect).insert(std::string_view("<a:xfrm").size(), flips) +
             "<a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"19050\"><a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill></a:ln>"
             "</p:spPr></p:cxnSp>");
     } else {
@@ -289,6 +302,9 @@ Done add_shape(PptxPackage& package, const json& edit, DeckEditResult& result) {
         if (const auto style = text_format(edit); !style.empty()) format_text(package, step, style);
     }
     if (has_shape_style(edit)) format_shape(package, step);
+    if (present(edit, "rotation") && number_param(edit, "rotation") != 0) {
+        set_position(package, json{{"action", "set_position"}, {"slide", index + 1}, {"shape", id}, {"rotation", edit["rotation"]}});
+    }
     return "slide " + std::to_string(index + 1) + ": added shape " + number;
 }
 

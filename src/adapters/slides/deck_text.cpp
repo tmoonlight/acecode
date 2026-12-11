@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
 
 namespace acecode::slides {
 namespace {
@@ -113,6 +114,22 @@ std::string run_properties_from_end(const std::string& end, const std::string& p
 
 bool is_continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
 
+// 紧挨着、格式相同的两截并成一截,免得改几次之后碎成很多段。
+std::vector<Piece> merged(std::vector<Piece> pieces) {
+    std::vector<Piece> out;
+    for (auto& piece : pieces) {
+        auto* last = out.empty() ? nullptr : &out.back();
+        if (last && last->kind == Piece::Kind::Run && piece.kind == Piece::Kind::Run &&
+            (last->raw.empty() || piece.raw.empty()) && last->properties == piece.properties) {
+            last->text += piece.text;
+            last->raw.clear();
+            continue;
+        }
+        out.push_back(std::move(piece));
+    }
+    return out;
+}
+
 // 把 [begin, end) 换成 insert。新文字用被换掉那截的格式;纯插入时用前一截的,在开头则用后一截的。
 // 范围里夹着认不出的内容(公式)时没法知道它该放哪边,返回 false。
 bool replace_range(Paragraph& paragraph, std::size_t begin, std::size_t end, const std::string& insert) {
@@ -158,18 +175,7 @@ bool replace_range(Paragraph& paragraph, std::size_t begin, std::size_t end, con
         start = stop + 1;
     }
     before.insert(before.end(), after.begin(), after.end());
-    // 紧挨着、格式相同的两截并成一截,免得改几次之后碎成很多段。
-    paragraph.pieces.clear();
-    for (auto& piece : before) {
-        auto* last = paragraph.pieces.empty() ? nullptr : &paragraph.pieces.back();
-        if (last && last->kind == Piece::Kind::Run && piece.kind == Piece::Kind::Run &&
-            (last->raw.empty() || piece.raw.empty()) && last->properties == piece.properties) {
-            last->text += piece.text;
-            last->raw.clear();
-            continue;
-        }
-        paragraph.pieces.push_back(std::move(piece));
-    }
+    paragraph.pieces = merged(std::move(before));
     paragraph.changed = true;
     return true;
 }
@@ -266,8 +272,126 @@ std::vector<int> align(const std::vector<std::string>& before, const std::vector
     return match;
 }
 
+// ---- 中日韩文字的语言标记 ----
+// PowerPoint 只看每截文字自己的 lang 决定用不用中日韩的断行规则(标点不放行首):
+// 没有 lang 的中文会把逗号排到下一行开头;只在全文默认样式里写语言没有用(2026-12-11 用 PowerPoint 实测)。
+// PowerPoint 自己写的每截文字都带 lang,所以缺 lang 的只会是别的程序(包括这里)写的。
+
+struct Scripts {
+    bool east_asian = false; // 汉字、假名、谚文,以及全角标点
+    bool kana = false;
+    bool hangul = false;
+};
+
+Scripts scripts_of(std::string_view text) {
+    Scripts out;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[at]);
+        const std::size_t length = lead < 0x80 ? 1 : lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (length == 1 || at + length > text.size()) {
+            at += 1;
+            continue;
+        }
+        char32_t code = lead & (0xFF >> (length + 1));
+        for (std::size_t i = 1; i < length; ++i) code = (code << 6) | (static_cast<unsigned char>(text[at + i]) & 0x3F);
+        at += length;
+        const bool kana = (code >= 0x3040 && code <= 0x30FF) || (code >= 0x31F0 && code <= 0x31FF) ||
+                          (code >= 0xFF66 && code <= 0xFF9F);
+        const bool hangul = (code >= 0x1100 && code <= 0x11FF) || (code >= 0x3130 && code <= 0x318F) ||
+                            (code >= 0xA960 && code <= 0xA97F) || (code >= 0xAC00 && code <= 0xD7FF);
+        const bool other = (code >= 0x2E80 && code <= 0x2FFF) || (code >= 0x3000 && code <= 0x303F) ||
+                           (code >= 0x3100 && code <= 0x312F) || (code >= 0x3190 && code <= 0x31EF) ||
+                           (code >= 0x3200 && code <= 0x4DBF) || (code >= 0x4E00 && code <= 0x9FFF) ||
+                           (code >= 0xF900 && code <= 0xFAFF) || (code >= 0xFE30 && code <= 0xFE4F) ||
+                           (code >= 0xFF00 && code <= 0xFFEF) || (code >= 0x20000 && code <= 0x3FFFF);
+        out.kana = out.kana || kana;
+        out.hangul = out.hangul || hangul;
+        out.east_asian = out.east_asian || kana || hangul || other;
+    }
+    return out;
+}
+
+bool is_east_asian_language(std::string_view value) {
+    if (value.size() < 2) return false;
+    const auto lower = [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); };
+    const std::string head{lower(value[0]), lower(value[1])};
+    return (head == "zh" || head == "ja" || head == "ko") && (value.size() == 2 || value[2] == '-');
+}
+
+// 这个部件里已经用着的中日韩语言,出现最多的那个;没有就是空串。
+std::string language_in_use(std::string_view part) {
+    std::map<std::string, int> seen;
+    for (const std::string_view key : {" lang=\"", " altLang=\""}) {
+        for (auto at = part.find(key); at != std::string_view::npos; at = part.find(key, at + key.size())) {
+            const auto begin = at + key.size();
+            const auto end = part.find('"', begin);
+            if (end == std::string_view::npos) break;
+            const auto value = part.substr(begin, end - begin);
+            if (is_east_asian_language(value)) ++seen[std::string(value)];
+        }
+    }
+    const auto best = std::max_element(seen.begin(), seen.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    return best == seen.end() ? std::string{} : best->first;
+}
+
+// 一个部件里所有段落共用:部件里用着的语言只在第一次要用时找一遍。
+class LanguageHint {
+public:
+    explicit LanguageHint(std::string_view part) : part_(part) {}
+    std::string for_text(std::string_view text) {
+        const auto scripts = scripts_of(text);
+        if (!scripts.east_asian) return {};
+        if (scripts.kana) return "ja-JP";
+        if (!in_use_) in_use_ = language_in_use(part_);
+        if (!in_use_->empty()) return *in_use_;
+        return scripts.hangul ? "ko-KR" : "zh-CN";
+    }
+
+private:
+    std::string_view part_;
+    std::optional<std::string> in_use_;
+};
+
+// 改过的段落里有中日韩文字时,没有 lang 的每一截都标上;新写的一截原来标着西文语言而文字是中日韩的,也换过来
+// (原来的语言放进 altLang)。没改过的段落一个字节都不动。
+void tag_language(Paragraph& paragraph, LanguageHint& hint) {
+    if (!paragraph.changed) return;
+    const auto language = hint.for_text(paragraph.text());
+    if (language.empty()) return;
+    const auto tagged = [&paragraph, &language](std::string properties, std::string_view name, bool regenerated,
+                                               std::string_view text) -> std::optional<std::string> {
+        if (properties.empty()) properties = "<" + paragraph.prefix + std::string(name) + "/>";
+        const auto doc = XmlDocument::parse(properties);
+        if (!doc) return std::nullopt;
+        const auto& node = doc->node(0);
+        const auto* lang = node.attribute("lang");
+        if (lang) {
+            const auto current = node.value("lang");
+            if (!regenerated || is_east_asian_language(current) || !scripts_of(text).east_asian) return std::nullopt;
+            if (!node.attribute("altLang")) properties = with_attribute(properties, "altLang", current);
+            return with_attribute(properties, "lang", language);
+        }
+        properties = with_attribute(properties, "lang", language);
+        return node.attribute("altLang") ? properties : with_attribute(properties, "altLang", "en-US");
+    };
+    for (auto& piece : paragraph.pieces) {
+        // 页码这类自动更新的文字原样留着(重新生成会变成普通文字)。
+        if (piece.kind == Piece::Kind::Other || (piece.kind == Piece::Kind::Field && !piece.raw.empty())) continue;
+        auto next = tagged(piece.properties, "rPr", piece.raw.empty(), piece.text);
+        if (!next) continue;
+        piece.properties = std::move(*next);
+        piece.raw.clear();
+    }
+    if (!paragraph.end_properties.empty()) {
+        if (auto next = tagged(paragraph.end_properties, "endParaRPr", false, {})) paragraph.end_properties = std::move(*next);
+    }
+    paragraph.pieces = merged(std::move(paragraph.pieces));
+}
+
 // 把原来的段落换成 paragraphs;段落之外的内容(bodyPr、lstStyle)不动。
-std::string body_with_paragraphs(const XmlDocument& doc, int body, const std::vector<Paragraph>& paragraphs) {
+std::string body_with_paragraphs(const XmlDocument& doc, int body, std::vector<Paragraph> paragraphs) {
+    LanguageHint hint(doc.text());
+    for (auto& paragraph : paragraphs) tag_language(paragraph, hint);
     const auto& node = doc.node(body);
     const auto nodes = paragraph_nodes(doc, body);
     const auto begin = nodes.empty() ? node.close_begin : doc.node(nodes.front()).begin;
@@ -509,6 +633,11 @@ std::string body_with_format(const XmlDocument& doc, int body, const TextFormat&
         }
     }
     return body_with_paragraphs(doc, body, paragraphs);
+}
+
+std::string east_asian_language(std::string_view part, std::string_view text) {
+    LanguageHint hint(part);
+    return hint.for_text(text);
 }
 
 } // namespace acecode::slides

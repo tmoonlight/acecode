@@ -24,7 +24,8 @@ struct DeckEditResult {
     bool ok = false;
     std::string error;                // 第几条指令、为什么不行
     std::vector<std::string> done;    // 每条指令做了什么
-    std::vector<std::string> added;   // 新增或复制出来的页面的内容,让模型知道里面各对象的编号
+    std::vector<std::string> added;   // 新增或复制出来的页面的内容,让模型知道里面各对象的编号;全部执行完后按最终页码写
+    std::vector<std::string> added_parts; // 新增或复制出来的页面部件,执行过程中记下
     std::vector<int> created;         // 最后一条加出来的对象编号,编辑器据此选中它们
     std::vector<std::string> warnings; // 文字多半装不下之类,不影响保存
     std::vector<std::pair<std::string, int>> texts; // 改过文字的对象(页面部件、编号),最后统一估算装不装得下

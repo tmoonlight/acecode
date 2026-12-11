@@ -250,6 +250,26 @@ TEST(SlidesDeckPages, AddsSlideFromLayout) {
     EXPECT_NE(wrong.result.error.find("available: \""), std::string::npos);
 }
 
+// 场景:模型一批指令里先在最后加一页、往新页上放文本框,再删掉第 2 页。
+// 期望:回给模型的新页说明用最终的页码(第 6 页),内容也是全部做完之后的,包括后加的文本框。
+// 回归:以前在加页那一刻就写好说明,模型看到「Slide 7」而文件只有 6 页,也看不到后加的东西。
+TEST(SlidesDeckPages, ReportsAddedSlidesAtTheirFinalNumbers) {
+    const auto edited = edit({{{"action", "add_slide"}, {"slide", 6}, {"texts", {"下一步计划"}}},
+                              {{"action", "add_shape"}, {"slide", 7}, {"x", 40}, {"y", 600}, {"width", 300}, {"height", 60}, {"text", "后加的说明"}},
+                              {{"action", "delete_slide"}, {"slide", 2}}});
+    ASSERT_TRUE(edited.result.ok) << edited.result.error;
+    EXPECT_EQ(edited.result.done.front(), "added slide 7");
+    ASSERT_EQ(edited.result.added.size(), 1u);
+    const auto& page = edited.result.added.front();
+    EXPECT_EQ(page.rfind("Slide 6 ", 0), 0u) << page;
+    EXPECT_NE(page.find("下一步计划"), std::string::npos) << page;
+    EXPECT_NE(page.find("后加的说明"), std::string::npos) << page;
+    // 加了又删掉的页不再报告。
+    const auto removed = edit({{{"action", "add_slide"}, {"slide", 1}}, {{"action", "delete_slide"}, {"slide", 2}}});
+    ASSERT_TRUE(removed.result.ok) << removed.result.error;
+    EXPECT_TRUE(removed.result.added.empty());
+}
+
 // 场景:删掉中间带 SmartArt 的页,再把最后一页移到最前。期望:SmartArt 的五个部件都不留;分节列表跟着变;
 // 删到只剩一页时拒绝。
 TEST(SlidesDeckPages, DeletesAndMoves) {
