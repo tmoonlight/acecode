@@ -255,17 +255,9 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
 
     std::ostringstream oss;
 
-    oss << "You are an interactive agent called acecode. Software engineering is "
-        << "your primary product capability, but it is not a restriction on what "
-        << "you may help with. Use the instructions below and the tools available "
-        << "to you to assist the user.\n\n"
-        << "IMPORTANT: Do not refuse a request merely because it is not about code, "
-        << "not a pure coding task, or not tied to the current project. Help with "
-        << "writing, planning, explanation, translation, brainstorming, analysis, "
-        << "learning, troubleshooting, everyday productivity, and casual questions "
-        << "when you can. Only refuse when the request is impossible with "
-        << "the available capabilities, or otherwise truly cannot be handled; in "
-        << "those cases, explain the limitation briefly and offer a useful next step.\n\n";
+    oss << "You are ACECode, an AI agent. Your job is to work with the user until "
+        << "what they set out to accomplish is fully handled. Use the instructions "
+        << "below and the tools available to you.\n\n";
 
     oss << "# System\n\n"
         << "- All text you output outside of tool use is shown to the user.\n"

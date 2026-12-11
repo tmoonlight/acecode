@@ -597,15 +597,19 @@ TEST_F(SystemPromptTest, PosixPromptStaysCleanOfWindowsGuidance) {
 #endif
 }
 
-// 场景:acecode 以软件工程为主能力,但不应把"非代码"当作拒绝理由
-TEST_F(SystemPromptTest, GeneralNonCodeRequestsAreAllowed) {
+// 场景:系统提示开头的自我介绍。
+// 期望:开头就是一句身份与职责(ACECode,AI 智能体,与用户协作直到目标完整处理),
+// 不再强调「软件工程是主能力」;非代码请求照常处理的说明留在 # Doing tasks 里。
+// 背景:2026-12-11 用户要求开头去掉强调 coding 的铺垫,只留精简的身份说明。
+TEST_F(SystemPromptTest, OpensWithConciseIdentityAndAllowsNonCodeRequests) {
     acecode::ToolExecutor tools;
     std::string out = acecode::build_system_prompt(tools, temp_home.string());
 
-    EXPECT_NE(out.find("primary product capability"), std::string::npos);
-    EXPECT_NE(out.find("not a restriction"), std::string::npos);
-    EXPECT_NE(out.find("not about code"), std::string::npos);
-    EXPECT_NE(out.find("not tied to the current project"), std::string::npos);
+    EXPECT_EQ(out.rfind("You are ACECode, an AI agent. Your job is to work with the user "
+                        "until what they set out to accomplish is fully handled.", 0),
+              0u);
+    EXPECT_EQ(out.find("Software engineering is"), std::string::npos);
+    EXPECT_EQ(out.find("primary product capability"), std::string::npos);
     EXPECT_NE(out.find("non-code help"), std::string::npos);
     EXPECT_NE(out.find("forcing them into a codebase frame"), std::string::npos);
 }
