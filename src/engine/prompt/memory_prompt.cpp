@@ -2,6 +2,7 @@
 
 #include "memory/memory_frontmatter.hpp"
 #include "memory/memory_service.hpp"
+#include "llm/tool_protocol_names.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -66,7 +67,8 @@ std::string render_scope(MemoryRegistry* registry, const char* title,
     if (shown < lines.size()) {
         const std::size_t omitted = lines.size() - shown;
         out << "(" << omitted << (omitted == 1 ? " older entry was" : " older entries were")
-            << " omitted to stay within the memory budget; call memory_read to list or search them.)\n";
+            << " omitted to stay within the memory budget; call "
+            << model_tool_name_for_native("memory_read") << " to list or search them.)\n";
     }
     return out.str();
 }
@@ -100,7 +102,8 @@ PromptContextBlock build_memory_snapshot_prompt(const MemorySnapshotSource& sour
         << "not live state: before relying on a file path, command or repository fact from a "
         << "memory, verify it with tools. When a memory conflicts with the user's current "
         << "instructions, follow the current instructions. To load an entry's full body, "
-        << "call the memory_read tool with its name argument set to the entry name; "
+        << "call the " << model_tool_name_for_native("memory_read")
+        << " tool with its name argument set to the entry name; "
         << "calling it with a query argument instead also searches entries omitted below.\n\n";
     if (!global.empty()) oss << global << "\n";
     if (!workspace.empty()) oss << workspace << "\n";
@@ -115,9 +118,11 @@ void append_memory_tool_guidance(std::ostream& oss) {
     // 「记住」要落到会被自动注入的地方。反馈 LINDANDAN069:用户让模型记住做法,
     // 模型把经验写进了子目录里的 CLAUDE.md / .acecode/MEMORY.md,ACECode 从不
     // 自动加载这些文件,下一轮压缩之后经验就「忘」了。
+    const std::string write_name = model_tool_name_for_native("memory_write");
+    const std::string read_name = model_tool_name_for_native("memory_read");
     oss << "# Memory\n\n"
         << "- When the user asks you to remember something for later (\"remember this\", "
-        << "\"next time do X\", \"don't repeat this mistake\"), save it with `memory_write`. "
+        << "\"next time do X\", \"don't repeat this mistake\"), save it with `" << write_name << "`. "
         << "Saved memories are shown to future sessions and survive context compaction. Use "
         << "the global scope for the user's personal preferences and the workspace scope for "
         << "knowledge about this workspace.\n"
@@ -127,7 +132,7 @@ void append_memory_tool_guidance(std::ostream& oss) {
         << "only from the working directory and its parent directories.\n"
         << "- Put the actionable rule in the memory description (what to do, what to reuse "
         << "and where it lives) so it is visible without opening the entry, and call "
-        << "`memory_read` for the details before starting related work.\n\n";
+        << "`" << read_name << "` for the details before starting related work.\n\n";
 }
 
 } // namespace acecode

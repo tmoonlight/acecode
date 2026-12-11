@@ -434,3 +434,40 @@ TEST(ApiRequestBuilder, OperatorPromptReplacesOldSystemAndLocalContext) {
     ASSERT_EQ(compact.messages_with_system.size(), 2u);
     EXPECT_EQ(compact.messages_with_system[0].content, "Answer briefly");
 }
+
+// 场景:请求上下文里带当天日期(按需分节 date),会话跨过午夜。
+// 期望:首个快照就带日期;同一天里不再产生更新;跨天只追加一条只含新日期的更新,
+// 之前发出去的请求前缀逐字节不变。
+// 回归:8 月为稳定缓存前缀把日期从静态 system prompt 删掉后,请求里任何地方都没有
+// 日期,模型只能猜今天是几号(网页搜索写错年份、「下周」算错)。
+TEST(ApiRequestBuilder, DateSectionUpdatesOnceWhenTheDayChanges) {
+    acecode::ToolExecutor tools;
+    acecode::agent::PromptContextCache cache;
+    acecode::agent::ApiRequestBuilder builder(tools, cache);
+    auto inputs = context_inputs();
+    inputs.date_context = "Today's date: 2026-12-11 (Friday, UTC+08:00)";
+    const auto first = builder.build(inputs);
+    ASSERT_EQ(first.context_records.size(), 1u);
+    EXPECT_NE(first.context_records.front().content.find(
+                  "<date>\nToday's date: 2026-12-11 (Friday, UTC+08:00)\n</date>"),
+              std::string::npos);
+    commit(inputs, first);
+
+    inputs.history.push_back(message("assistant", "answer"));
+    inputs.history.push_back(message("user", "same day"));
+    const auto same_day = builder.build(inputs);
+    expect_prefix(first.messages_with_system, same_day.messages_with_system);
+    EXPECT_TRUE(same_day.context_records.empty());
+
+    inputs.history.push_back(message("assistant", "answer"));
+    inputs.history.push_back(message("user", "after midnight"));
+    inputs.date_context = "Today's date: 2026-12-12 (Saturday, UTC+08:00)";
+    const auto next_day = builder.build(inputs);
+    expect_prefix(same_day.messages_with_system, next_day.messages_with_system);
+    ASSERT_EQ(next_day.context_records.size(), 1u);
+    const auto& update = next_day.context_records.front();
+    EXPECT_NE(update.content.find("2026-12-12"), std::string::npos);
+    // 只有日期这一节变了,其余分节不重发。
+    EXPECT_EQ(update.metadata["context_state"].size(), 1u);
+    EXPECT_TRUE(update.metadata["context_state"].contains("date"));
+}

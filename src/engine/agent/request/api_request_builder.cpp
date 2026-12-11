@@ -38,12 +38,13 @@ void remove_memory_tools(std::vector<ToolDef>& defs) {
 // 只在有内容时才进状态的分节。常驻的四个分节(session / swarm / plan / execution)
 // 即使为空也在状态里;这里列出的分节为空时整个键不出现,所以从没用过它们的会话
 // (包括引入它们之前创建的旧会话)状态与请求都逐字节不变。
-constexpr const char* kOnDemandSections[] = {"auto_review"};
+constexpr const char* kOnDemandSections[] = {"auto_review", "date"};
 
 nlohmann::json context_state(const RequestBuildInputs& inputs) {
     nlohmann::json state = {{"session", inputs.session.content}, {"swarm", inputs.swarm_context},
                             {"plan", inputs.plan_context}, {"execution", inputs.execution_context}};
     if (!inputs.auto_review_context.empty()) state["auto_review"] = inputs.auto_review_context;
+    if (!inputs.date_context.empty()) state["date"] = inputs.date_context;
     return state;
 }
 
@@ -243,6 +244,7 @@ RequestBuildInputs ApiRequestBuilder::capture(
     inputs.memory_active = memory_active(options);
     inputs.plan_context = options.plan_context;
     inputs.auto_review_context = options.auto_review_context;
+    inputs.date_context = options.date_context;
     inputs.todos = options.todos;
     inputs.execution_context = "Shell sandbox: " + options.sandbox.description;
     inputs.system_prompt = static_system_prompt(options);
@@ -517,6 +519,7 @@ ApiRequestBundle ApiRequestBuilder::compaction_request(
         inputs.swarm_context = state.value("swarm", std::string{});
         inputs.plan_context = state.value("plan", std::string{});
         inputs.auto_review_context = state.value("auto_review", std::string{});
+        inputs.date_context = state.value("date", std::string{});
         inputs.execution_context = state.value("execution", std::string{});
         inputs.skills_catalog_key = skills_catalog_key;
     }

@@ -53,10 +53,11 @@ static std::string get_default_shell() {
 // multiline_tool:多行脚本建议经哪个文件工具落盘(模型侧名;GPT 系是
 // apply_patch,其余是 file_write);空 = 不给这条建议。
 static std::string get_powershell_guidance(const std::string& multiline_tool,
-                                           const std::string& program) {
+                                           const std::string& program,
+                                           const std::string& bash_name) {
     std::ostringstream out;
     out << "# Shell Command Guidance (PowerShell)\n\n"
-        << "The `bash` tool runs commands through PowerShell (`" << program
+        << "The `" << bash_name << "` tool runs commands through PowerShell (`" << program
         << " -NoProfile -NonInteractive -EncodedCommand`), NOT through a POSIX shell "
         << "and NOT through cmd.exe. Use PowerShell syntax. Common traps:\n\n"
         << "- Create directories: `New-Item -ItemType Directory -Force PATH` (or `mkdir PATH`). "
@@ -100,10 +101,11 @@ static std::string get_powershell_guidance(const std::string& multiline_tool,
 }
 
 // Windows 上的 Git Bash:POSIX 语法可用,但路径形态要提醒。
-static std::string get_git_bash_guidance(const std::string& program) {
+static std::string get_git_bash_guidance(const std::string& program,
+                                         const std::string& bash_name) {
     std::ostringstream out;
     out << "# Shell Command Guidance (Git Bash on Windows)\n\n"
-        << "The `bash` tool runs commands through Git Bash (`" << program
+        << "The `" << bash_name << "` tool runs commands through Git Bash (`" << program
         << " -c`), a POSIX shell on Windows. Use POSIX syntax. Notes:\n\n"
         << "- Windows paths work as `/c/Users/...` or `C:/Users/...`; avoid backslashes unless quoted.\n"
         << "- `mkdir -p`, `rm -rf`, `grep`, `sed`, `find` are available; Windows-native "
@@ -117,10 +119,11 @@ static std::string get_git_bash_guidance(const std::string& program) {
 // POSIX 例子压倒性多,光在 # Environment 标 "Shell: cmd.exe" 不足以压住肌肉
 // 记忆 — 用户实测 `mkdir -p testfolder1` 会建出 `-p` 和 `testfolder1` 两个目录。
 // 这里枚举高频 cmd.exe vs POSIX 分歧让 LLM 写出正确语法。
-static std::string get_cmd_guidance(const std::string& multiline_tool) {
+static std::string get_cmd_guidance(const std::string& multiline_tool,
+                                    const std::string& bash_name) {
     std::ostringstream out;
     out << "# Shell Command Guidance (Windows)\n\n"
-        << "The `bash` tool runs commands through `cmd.exe /c`, NOT through a POSIX shell. "
+        << "The `" << bash_name << "` tool runs commands through `cmd.exe /c`, NOT through a POSIX shell. "
         << "Use Windows-native syntax. Common traps:\n\n"
         << "- `mkdir foo\\bar\\baz` already creates parent directories — DO NOT pass `-p`. "
         << "`mkdir -p foo` will create TWO directories: `-p` and `foo`.\n"
@@ -143,7 +146,7 @@ static std::string get_cmd_guidance(const std::string& multiline_tool) {
     out << "- Sequencing: `&&` (run if previous succeeded) and `||` (run if previous failed) work. "
         << "Use `&` for unconditional sequencing (not `;`).\n"
         << "- Lookups: `where X` (not `which`), `dir` (not `ls`), `type` (not `cat`).\n"
-        << "- In `bash` commands, use `%ACECODE_TMPDIR%` for temporary scripts; ACECode rejects this placeholder if no active session scratch directory is available.\n";
+        << "- In `" << bash_name << "` commands, use `%ACECODE_TMPDIR%` for temporary scripts; ACECode rejects this placeholder if no active session scratch directory is available.\n";
     if (!multiline_tool.empty()) {
         out << "- For complex persistent scripts, prefer creating a real `.bat` or `.ps1` via `"
             << multiline_tool << "` and "
@@ -159,6 +162,7 @@ static std::string get_shell_guidance(const SystemPromptEnvironment* environment
                                       bool bash_allowed,
                                       const std::string& multiline_tool) {
     if (!bash_allowed) return "";
+    const std::string bash_name = model_tool_name_for_native("bash");
     std::string family = environment ? environment->terminal_family : std::string{};
     const std::string program = environment ? environment->terminal_program : std::string{};
     if (family.empty()) {
@@ -168,13 +172,15 @@ static std::string get_shell_guidance(const SystemPromptEnvironment* environment
         return "";
 #endif
     }
-    if (family == "cmd") return get_cmd_guidance(multiline_tool);
+    if (family == "cmd") return get_cmd_guidance(multiline_tool, bash_name);
     if (family == "powershell") {
         return get_powershell_guidance(multiline_tool,
-                                       program.empty() ? std::string("pwsh") : program);
+                                       program.empty() ? std::string("pwsh") : program,
+                                       bash_name);
     }
     if (family == "bash") {
-        return get_git_bash_guidance(program.empty() ? std::string("bash.exe") : program);
+        return get_git_bash_guidance(program.empty() ? std::string("bash.exe") : program,
+                                     bash_name);
     }
     return "";
 }
@@ -238,6 +244,14 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         model_tool_name_for_native("file_write");
     const std::string apply_patch_name =
         model_tool_name_for_native("apply_patch");
+    // 给模型看的工具名一律按「工具重写」映射取(CLAUDE.md:模型侧工具名),不写死原生名。
+    const std::string bash_name = model_tool_name_for_native("bash");
+    const std::string task_complete_name = model_tool_name_for_native("task_complete");
+    const std::string ask_user_name = model_tool_name_for_native("AskUserQuestion");
+    const std::string enter_worktree_name = model_tool_name_for_native("EnterWorktree");
+    const std::string exit_worktree_name = model_tool_name_for_native("ExitWorktree");
+    const std::string vision_analyze_name = model_tool_name_for_native("vision_analyze");
+    const bool vision_analyze_allowed = guidance_allows("vision_analyze");
 
     std::ostringstream oss;
 
@@ -277,11 +291,11 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
     oss << "# Using your tools\n\n"
         << "- Prefer dedicated tools over shell commands when an appropriate tool exists.\n";
     if (enter_worktree_allowed || exit_worktree_allowed) {
-        oss << "- Worktree session switches are exclusive to `EnterWorktree` and "
-            << "`ExitWorktree`. Never treat `git merge`, `git checkout`, `git worktree "
+        oss << "- Worktree session switches are exclusive to `" << enter_worktree_name << "` and "
+            << "`" << exit_worktree_name << "`. Never treat `git merge`, `git checkout`, `git worktree "
             << "add/remove`, or editing files in the main checkout as entering or leaving "
             << "the session worktree. Merging a worktree branch into master/main does not "
-            << "exit the session; call `ExitWorktree` after the merge if the user wants "
+            << "exit the session; call `" << exit_worktree_name << "` after the merge if the user wants "
             << "the session back on the main checkout.\n";
     }
     if (file_read_allowed || file_edit_allowed || file_write_allowed) {
@@ -405,7 +419,7 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
     oss << "# Presenting your work and final message\n\n"
         << "Your final message in a turn is the only message the user will read in full. ";
     if (task_complete_allowed) {
-        oss << "If you call `task_complete`, the assistant message immediately before it "
+        oss << "If you call `" << task_complete_name << "`, the assistant message immediately before it "
             << "is treated as that final message. ";
     }
     oss << "Everything before it is collapsed into a brief summary in the UI.\n\n"
@@ -414,7 +428,7 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         << "what you changed, what the user needs to know, and any remaining items.\n"
         << "- Lead with the answer or action, not the reasoning.\n";
     if (task_complete_allowed) {
-        oss << "- When you call `task_complete`, write that final message in full before "
+        oss << "- When you call `" << task_complete_name << "`, write that final message in full before "
             << "it; its short recap never replaces the final message.\n";
     }
     oss
@@ -425,9 +439,9 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         << "- When you mention a project file in the text you show the user, format it as a "
         << "Markdown link so the UI renders it as a clickable link that opens a file preview: "
         << "`[name](path)`. Use a path relative to the working directory as the link target, "
-        << "e.g. `[system_prompt.cpp](src/prompt/system_prompt.cpp)`.\n"
+        << "e.g. `[system_prompt.cpp](src/engine/prompt/system_prompt.cpp)`.\n"
         << "- To point at a specific line, append `:line` to the path, e.g. "
-        << "`[system_prompt.cpp:130](src/prompt/system_prompt.cpp:130)`.\n"
+        << "`[system_prompt.cpp:130](src/engine/prompt/system_prompt.cpp:130)`.\n"
         << "- Prefer forward slashes and workspace-relative paths. This applies to files you "
         << "read, edited, created, or are directing the user to — do not write a bare filename "
         << "when you mean a file in the project; make it a link.\n"
@@ -471,10 +485,10 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         }
         oss << "\n";
     }
-    if (sandbox) {
+    if (sandbox && bash_allowed) {
         oss << "- Shell sandbox: " << sandbox->description << "\n"
             << "- If a necessary command is denied by the sandbox, request the smallest extra permission: "
-               "call bash again with sandbox_permissions=\"with_additional_permissions\", additional_permissions "
+               "call " << bash_name << " again with sandbox_permissions=\"with_additional_permissions\", additional_permissions "
                "listing only the paths (or network) it needs, and a non-empty justification; use "
                "sandbox_permissions=\"require_escalated\" only when unrestricted access is genuinely required. "
                "Never bypass the boundary by other means.\n";
@@ -488,13 +502,22 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
     // `vision_analyze`、skill 索引里有 vision-image-reader,就会在自己已经能看
     // 图时仍绕道去调它们(实测会话 20260830-024351-9599)。软条件"当模型不能
     // 可靠看图时"要求模型自我评估,这里换成它可直接读取的硬事实。
+    // vision_analyze 被工具策略禁用时不点名它(说明与工具表不能矛盾)。
     if (active_model_can_read_images) {
-        oss << "- You can inspect attached images yourself. Read them directly and "
-            << "do NOT call `vision_analyze` or load the vision-image-reader skill; "
-            << "both exist only for models that cannot see images.\n";
+        oss << "- You can inspect attached images yourself. Read them directly";
+        if (vision_analyze_allowed) {
+            oss << " and do NOT call `" << vision_analyze_name
+                << "` or load the vision-image-reader skill; "
+                << "both exist only for models that cannot see images";
+        }
+        oss << ".\n";
     } else {
         oss << "- You cannot see image attachments. Image parts arrive as text "
-            << "handles instead; use `vision_analyze` to inspect them.\n";
+            << "handles instead";
+        if (vision_analyze_allowed) {
+            oss << "; use `" << vision_analyze_name << "` to inspect them";
+        }
+        oss << ".\n";
     }
     if (workspace_folders) {
         const auto join = [](const std::vector<std::string>& folders) {
@@ -528,14 +551,14 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         }
         if (worktree->inherited) {
             oss << "- This worktree is shared with the parent session that spawned this "
-                << "sub-agent, and the parent owns it. Do not call `EnterWorktree` or "
-                << "`ExitWorktree`, never remove or switch worktrees, and keep every "
+                << "sub-agent, and the parent owns it. Do not call `" << enter_worktree_name << "` or "
+                << "`" << exit_worktree_name << "`, never remove or switch worktrees, and keep every "
                 << "write inside the session worktree path above.\n";
         } else {
             if (!worktree->original_cwd.empty()) {
                 oss << "- Session worktree return cwd: " << worktree->original_cwd << "\n";
             }
-            oss << "- Returning this session to the main checkout requires `ExitWorktree`. "
+            oss << "- Returning this session to the main checkout requires `" << exit_worktree_name << "`. "
                 << "A git merge onto master/main does not leave the worktree.\n";
         }
     } else if (enter_worktree_allowed || exit_worktree_allowed) {
@@ -570,14 +593,14 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
         << "reply is the final answer or the natural end of the task.\n";
     if (task_complete_allowed) {
         oss << "- At the end of every turn in which you changed files, ran commands, or "
-            << "completed multi-step work, call `task_complete` after your final message: "
+            << "completed multi-step work, call `" << task_complete_name << "` after your final message: "
             << "a short recap and, when the next move is the user's call (a choice of "
             << "approach, a go-ahead, an approval), one question with 1-2 reply buttons, "
             << "recommendation first. Skip it for short answers, pure conversation, or a "
             << "brief read-and-explain turn.\n";
     }
     if (ask_user_allowed) {
-        oss << "- `AskUserQuestion` is a tool for multi-choice decisions mid-task "
+        oss << "- `" << ask_user_name << "` is a tool for multi-choice decisions mid-task "
             << "(e.g. \"which library should I use: A, B, or C?\"). The user's selection "
             << "comes back to you as a tool result and you continue working — it is NOT "
             << "a way to hand control back to the user. Use it only when you need a "
@@ -586,36 +609,28 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
     oss << "\n";
 
     if (skill_view_allowed || skills_list_allowed) {
+        // 怎么加载、怎么读引用文件写在 <skills_instructions> 里(skills_index_context.cpp),
+        // 这里只放「何时用」这一条规则;两处不要再各写一套触发条件。
+        const std::string skill_view_name = model_tool_name_for_native("skill_view");
         oss << "# Skills\n\n"
             << "Skills provide specialized capabilities, domain knowledge, and the user's "
-            << "preferred workflows. The index of installed skills is provided in a "
-            << "separate high-priority <skills_instructions> system message — scan it "
-            << "before replying to any task. Each catalog entry includes the exact "
-            << "SKILL.md source locator.\n\n"
+            << "preferred workflows. The index of installed skills, and how to load them, is "
+            << "provided in a separate high-priority <skills_instructions> system message: scan "
+            << "it before replying to any task.\n\n"
             << "When users reference a \"slash command\" or \"/<something>\" "
             << "(e.g., \"/commit\", \"/review-pr\"), they are referring to a skill. "
             << "Explicit $SkillName, linked Skill, and slash selections are expanded "
             << "into a complete <skill> instruction fragment for that turn.\n\n";
         if (skill_view_allowed) {
-            // 用文字描述调用方式,不写 `skill_view(name="…")` 这类伪函数调用:
-            // GLM 系模型会把整段表达式照抄成工具名(内网 2026-10-14)。
-            oss << "How to invoke:\n"
-                << "- Call the `skill_view` tool with its `name` argument set to the skill name to load the full SKILL.md body before acting on a matching task.\n"
-                << "- To load supporting files (references/, templates/, scripts/, assets/) listed in the skill body, call `skill_view` with the same `name` and set its `file_path` argument to the file's relative path.\n";
-        }
-        if (skills_list_allowed) {
-            oss << "- `skills_list` re-enumerates the full set; use it when the index was truncated or you need to double-check.\n";
-        }
-        if (skill_view_allowed) {
-            oss << "\nImportant:\n"
-                << "- When a skill matches the user's request, this is a BLOCKING REQUIREMENT: load the skill via `skill_view` before generating any other response about the task.\n"
-                << "- If a skill is even partially relevant, err on the side of loading it — skills encode proven workflows, pitfalls, and project conventions that outperform general-purpose approaches, even for tasks you already know how to do.\n"
+            oss << "When to use a skill:\n"
+                << "- When a skill matches the user's request, this is a BLOCKING REQUIREMENT: load it with `"
+                << skill_view_name << "` before generating any other response about the task.\n"
+                << "- If a skill is even partially relevant, err on the side of loading it: skills encode proven workflows, pitfalls, and project conventions that outperform general-purpose approaches, even for tasks you already know how to do.\n"
                 << "- Only proceed without loading a skill if genuinely none are relevant to the task.\n"
-                << "- NEVER mention a skill by name without actually loading it via `skill_view`.\n"
-                << "- Do not invoke a skill whose content is already active in the current turn — if you see a `<skill>` block, its main SKILL.md has ALREADY been loaded; follow it directly instead of calling `skill_view` again.\n"
-                << "- Do not use these tools for built-in CLI commands (like /help, /clear, /model, /compact).\n";
+                << "- Do not load a skill whose content is already active in the current turn: a `<skill>` block means its main SKILL.md is ALREADY loaded; follow it directly.\n"
+                << "- Skills are not built-in CLI commands (like /help, /clear, /model, /compact).\n\n";
         }
-        oss << "\nSkill selection is turn-scoped: do not assume a prior turn selected a skill unless the current request names or clearly matches it.\n\n";
+        oss << "Skill selection is turn-scoped: do not assume a prior turn selected a skill unless the current request names or clearly matches it.\n\n";
     }
 
     if (memory_write_allowed) append_memory_tool_guidance(oss);
@@ -1113,8 +1128,11 @@ PromptContextBlock build_expert_context_prompt(
         }
         content << "You are the lead of this expert team. ";
         if (spawn_subagent_available) {
-            content << "You may delegate only to these selected experts using "
-                       "spawn_subagent(expert_member=\"<id>\", ...):\n";
+            // 用文字描述调用方式,不写 `spawn_subagent(expert_member="…")` 这类伪函数
+            // 调用:GLM 系模型会把整段表达式照抄成工具名(同 skill_view 那次)。
+            content << "You may delegate only to these selected experts: call `"
+                    << model_tool_name_for_native("spawn_subagent")
+                    << "` with its `expert_member` argument set to the member id below.\n";
         } else {
             content << "The selected team members are:\n";
         }

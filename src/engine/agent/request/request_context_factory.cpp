@@ -9,6 +9,7 @@
 #include "permissions/auto_review_prompt.hpp"
 #include "permissions/permissions.hpp"
 #include "prompt/prompt_environment.hpp"
+#include "prompt/system_datetime.hpp"
 #include "memory/memory_service.hpp"
 #include "session/session_manager.hpp"
 #include "session/session_storage.hpp"
@@ -80,6 +81,9 @@ RequestContextOptions RequestContextFactory::options(
     if (permissions_.mode() == PermissionMode::AutoReview) {
         options.auto_review_context = auto_review::main_model_guidance();
     }
+    // 日期放在请求上下文里而不是静态 system prompt:一天只变一次,跨天时追加一条
+    // 更新,缓存前缀不动(做法同 opencode 的 Today's date / Today's date is now)。
+    options.date_context = "Today's date: " + current_prompt_date();
     if (session_manager_) options.todos = session_manager_->current_todos();
     return options;
 }
