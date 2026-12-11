@@ -323,7 +323,14 @@ TEST_F(SkillsIndexRegistryTest, PopulatedRegistryRendersBlock) {
     EXPECT_EQ(block.content.rfind("<skills_instructions>", 0), 0u);
     EXPECT_NE(block.content.find("### Available skills"), std::string::npos);
     EXPECT_NE(block.content.find("skill_view"), std::string::npos);
-    EXPECT_NE(block.content.find("task clearly matches"), std::string::npos);
+    // 触发条件与静态提示「# Skills」一致:沾边就用(以前这里写「明显匹配」,两处矛盾)。
+    EXPECT_NE(block.content.find("task matches a skill's description shown above, even partially"),
+              std::string::npos);
+    EXPECT_EQ(block.content.find("Announce which skills"), std::string::npos);
+    // 加载方式用文字描述参数名,不写 skill_view( 伪函数调用(GLM 会照抄成工具名)。
+    EXPECT_NE(block.content.find("`name` argument set to the skill name"), std::string::npos);
+    EXPECT_NE(block.content.find("`file_path` argument"), std::string::npos);
+    EXPECT_EQ(block.content.find("skill_view("), std::string::npos);
     EXPECT_NE(block.content.find("Multiple mentions mean use them all"),
               std::string::npos);
     EXPECT_NE(block.content.find("review-pr: Review pull requests"), std::string::npos);

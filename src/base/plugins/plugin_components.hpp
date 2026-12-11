@@ -1,6 +1,6 @@
 #pragma once
 
-// 插件目录里的组件发现:技能、命令、子代理定义、钩子、MCP 服务器、特效。
+// 插件目录里的组件发现:技能、命令、子代理定义、钩子、MCP 服务器、特效、消息通道。
 // 只读磁盘,不执行任何东西。
 
 #include "plugins/plugin_manifest.hpp"
@@ -37,6 +37,19 @@ struct PluginEffect {
     std::filesystem::path page;  // 已解析的绝对路径
 };
 
+// 插件根目录的消息通道清单(格式见 docs/channel-platform-plugin.md)。这里只取展示要用的
+// 字段并做基本检查;完整校验与平台注册在消息通道宿主里(base 层不认识平台表)。
+inline constexpr const char* kPluginChannelManifestFile = "channel-platform.json";
+inline constexpr const char* kPluginChannelManifestSchema = "acecode.channel-platform.v1";
+
+struct PluginChannel {
+    std::string name;                 // 平台名
+    std::string label;                // 卡片上的名字
+    std::string command;              // 清单里的原文(相对插件根目录或绝对路径)
+    std::vector<std::string> args;
+    std::filesystem::path manifest;   // 清单文件的绝对路径
+};
+
 struct PluginComponents {
     std::vector<PluginSkill> skills;
     std::vector<PluginCommand> commands;
@@ -48,6 +61,8 @@ struct PluginComponents {
     // 未做变量替换。
     nlohmann::json mcp_servers = nlohmann::json::object();
     std::vector<PluginEffect> effects;
+    // 目前一个插件最多一个通道(根目录的那份清单)。
+    std::vector<PluginChannel> channels;
     std::vector<ManifestDiagnostic> diagnostics;
 };
 

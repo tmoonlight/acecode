@@ -1,5 +1,6 @@
 #include "conversation_history.hpp"
 
+#include "llm/message_predicates.hpp"
 #include "session/session_client.hpp"
 #include "session/thread_repair.hpp"
 #include "session/tool_result_storage.hpp"
@@ -86,7 +87,7 @@ void ConversationHistory::observe_transcript(const SessionEvent& event) {
     case SessionEventKind::Message: {
         const auto& payload = event.payload;
         const auto metadata = payload.value("metadata", nlohmann::json::object());
-        if (!payload.value("is_meta", false) &&
+        if (!payload.value("is_meta", false) && !is_recorded_background_notice(metadata) &&
             !(metadata.is_object() && metadata.value("hidden_goal_context", false))) {
             const auto role = payload.value("role", std::string{});
             const bool user_abort = role == "system" && metadata.is_object() &&

@@ -375,23 +375,8 @@ void Conversations::resume(const im::Inbound& inbound, bool owner, const std::st
         reply(inbound, "已经在这个会话里了。");
         return;
     }
-    if (!deps_.resume_target || !deps_.resume_target(*target)) {
-        reply(inbound, texts::session_missing());
-        return;
-    }
-    BindingRecord record;
-    record.address = inbound.address;
-    record.session_id = target->session_id;
-    record.cwd = target->cwd;
-    record.workspace_hash = target->workspace_hash;
-    record.no_workspace = target->no_workspace;
-    record.updated_at_ms = now_wall_ms();
-    const auto left = switch_binding(record);
-    auto text = texts::transferred_here(target->title.empty() ? target->session_id : target->title);
-    if (const auto info = session_info(target->session_id); info && info->busy)
-        text += "\n这个会话正在执行,之后的回复会发到这里。";
-    if (!left.empty()) text += "\n" + left;
-    reply(inbound, text);
+    const auto text = switch_to(inbound.address, *target);
+    reply(inbound, text ? *text : texts::session_missing());
 }
 
 BindingRecord Conversations::create_binding(const im::Address& address, const std::optional<BindingRecord>& near) {

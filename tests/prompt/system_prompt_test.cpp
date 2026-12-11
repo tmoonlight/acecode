@@ -42,6 +42,51 @@ TEST(SystemPromptSandbox, StableStateAndExplicitEscalationInstructions) {
     EXPECT_NE(first.find("justification"), std::string::npos);
 }
 
+// 场景:工具策略里没有 bash(也没有 vision_analyze),但会话照常带着沙盒描述。
+// 期望:不出现沙盒那段和「再调一次 bash 申请权限」的说明,也不点名 vision_analyze。
+// 回归:以前沙盒段只看 sandbox 指针(请求构造器总会传),禁用 bash 的会话也会被
+// 教怎么申请沙盒权限;看图说明也不看工具策略就点名 vision_analyze。
+TEST(SystemPromptSandbox, OmittedWhenBashAndVisionToolsAreNotAllowed) {
+    acecode::ToolExecutor tools;
+    acecode::SystemPromptSandboxState state{"workspace-write"};
+    acecode::ToolCapabilityPolicy policy;
+    policy.builtin_tools = std::unordered_set<std::string>{"file_read"};
+    policy.mcp_servers = std::unordered_set<std::string>{};
+    for (const bool can_read_images : {true, false}) {
+        const auto out = acecode::build_system_prompt(tools, "C:/work", nullptr, nullptr,
+            nullptr, nullptr, &policy, nullptr, can_read_images, nullptr, &state);
+        EXPECT_EQ(out.find("Shell sandbox:"), std::string::npos);
+        EXPECT_EQ(out.find("with_additional_permissions"), std::string::npos);
+        EXPECT_EQ(out.find("vision_analyze"), std::string::npos);
+        EXPECT_NE(out.find("- Active model can read images directly:"), std::string::npos);
+    }
+}
+
+// 场景:用户在「工具重写」里给 bash / task_complete / AskUserQuestion 改了模型侧名。
+// 期望:系统提示里出现的都是改过的名字,原生名一个都不出现。
+// 回归:以前只有 file_* 和 apply_patch 走映射,其余写死原生名,与工具表对不上。
+TEST(SystemPromptToolNames, UseModelFacingNamesForEveryMentionedTool) {
+    acecode::ScopedModelToolNameMappings scoped({
+        {"bash", "run_shell"},
+        {"task_complete", "finish_turn"},
+        {"AskUserQuestion", "ask_choice"},
+    });
+    acecode::ToolExecutor tools;
+    acecode::SystemPromptSandboxState state{"workspace-write"};
+    acecode::SystemPromptEnvironment env;
+    env.terminal_family = "powershell";
+    env.terminal_program = "pwsh";
+    const auto out = acecode::build_system_prompt(tools, "C:/work", nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr, true, &env, &state);
+    EXPECT_NE(out.find("call run_shell again"), std::string::npos);
+    EXPECT_NE(out.find("The `run_shell` tool runs commands"), std::string::npos);
+    EXPECT_NE(out.find("`finish_turn`"), std::string::npos);
+    EXPECT_NE(out.find("`ask_choice`"), std::string::npos);
+    for (const char* native : {"`bash`", "call bash ", "`task_complete`", "`AskUserQuestion`"}) {
+        EXPECT_EQ(out.find(native), std::string::npos) << native;
+    }
+}
+
 namespace {
 
 #ifdef _WIN32
@@ -552,15 +597,19 @@ TEST_F(SystemPromptTest, PosixPromptStaysCleanOfWindowsGuidance) {
 #endif
 }
 
-// 场景:acecode 以软件工程为主能力,但不应把"非代码"当作拒绝理由
-TEST_F(SystemPromptTest, GeneralNonCodeRequestsAreAllowed) {
+// 场景:系统提示开头的自我介绍。
+// 期望:开头就是一句身份与职责(ACECode,AI 智能体,与用户协作直到目标完整处理),
+// 不再强调「软件工程是主能力」;非代码请求照常处理的说明留在 # Doing tasks 里。
+// 背景:2026-12-11 用户要求开头去掉强调 coding 的铺垫,只留精简的身份说明。
+TEST_F(SystemPromptTest, OpensWithConciseIdentityAndAllowsNonCodeRequests) {
     acecode::ToolExecutor tools;
     std::string out = acecode::build_system_prompt(tools, temp_home.string());
 
-    EXPECT_NE(out.find("primary product capability"), std::string::npos);
-    EXPECT_NE(out.find("not a restriction"), std::string::npos);
-    EXPECT_NE(out.find("not about code"), std::string::npos);
-    EXPECT_NE(out.find("not tied to the current project"), std::string::npos);
+    EXPECT_EQ(out.rfind("You are ACECode, an AI agent. Your job is to work with the user "
+                        "until what they set out to accomplish is fully handled.", 0),
+              0u);
+    EXPECT_EQ(out.find("Software engineering is"), std::string::npos);
+    EXPECT_EQ(out.find("primary product capability"), std::string::npos);
     EXPECT_NE(out.find("non-code help"), std::string::npos);
     EXPECT_NE(out.find("forcing them into a codebase frame"), std::string::npos);
 }
@@ -900,8 +949,10 @@ TEST_F(SystemPromptTest, SkillGuidanceDescribesToolCallsInProse) {
 
     EXPECT_NE(out.find("# Skills"), std::string::npos);
     EXPECT_EQ(out.find("skill_view("), std::string::npos) << out;
-    EXPECT_NE(out.find("`name` argument set to the skill name"), std::string::npos);
-    EXPECT_NE(out.find("`file_path` argument"), std::string::npos);
+    // 参数怎么填只写在 <skills_instructions> 里(见 SkillsIndexRegistryTest),
+    // 这里只说何时加载。
+    EXPECT_NE(out.find("load it with `skill_view`"), std::string::npos);
+    EXPECT_EQ(out.find("NEVER mention a skill by name"), std::string::npos);
     EXPECT_EQ(out, acecode::build_system_prompt(tools, temp_home.string()));
 }
 

@@ -53,6 +53,9 @@ enum class SessionEventKind {
     // Full visible transcript replacement for retry/recovery cleanup. Normal
     // compact success appends marker messages and a hidden checkpoint instead.
     TranscriptReplace, // payload: {"messages": [...]}
+    // The user edited a message: it and everything after it left the
+    // conversation. The edited message follows as an ordinary new turn.
+    TranscriptRewound, // payload: {"user_message_id":"..."}
     GoalUpdated,       // payload: {"session_id":"...", "goal": {...}}
     GoalCleared,       // payload: {"session_id":"..."}
     TodoUpdated,       // payload: {"session_id":"...", "todos": [...], "summary": {...}}
@@ -120,6 +123,30 @@ enum class TurnSteerStatus {
     // send_steer_now / withdraw_steer 专用:这条插话已不在待送达队列里
     // (模型已经读到、随回合结束丢弃,或从未插进来)。什么都没改变。
     NotPending,
+};
+
+// 「编辑并重发」:最后一条用户消息连同它之后的内容移出对话,再以 input 开新回合。
+struct EditedMessageRequest {
+    std::string user_message_id;  // 调用方看到的最后一条用户消息;已不是最后一条就拒绝
+    UserInput input;
+    bool restore_files = false;   // 先把这条消息之后改动过的文件还原
+};
+
+enum class EditedMessageStatus {
+    Accepted,
+    UnknownSession,
+    Busy,              // 有回合在跑或在排队
+    NotLatest,         // user_message_id 不是最后一条用户消息
+    FilesNotRestored,  // 文件没能全部还原,对话原样保留
+    Failed,            // 记录没能改写,对话原样保留
+};
+
+struct EditedMessageResult {
+    EditedMessageStatus status = EditedMessageStatus::Failed;
+    std::string message;
+    std::vector<std::string> files_changed;
+
+    bool accepted() const { return status == EditedMessageStatus::Accepted; }
 };
 
 struct TurnSteerResult {
@@ -428,6 +455,16 @@ public:
         return false;
     }
 
+    // Replace the last user message: drop it and everything after it, then run
+    // the edited input as a new turn. Returns once the transcript was rewritten;
+    // any other status leaves the conversation unchanged.
+    virtual EditedMessageResult resend_edited_message(const std::string& session_id,
+                                                      const EditedMessageRequest& request) {
+        (void)session_id;
+        (void)request;
+        return {EditedMessageStatus::Failed, "editing messages is unavailable", {}};
+    }
+
     // Append input to the currently running regular turn. Implementations must
     // validate expected_turn_id atomically with enqueueing so callers cannot
     // accidentally steer a replacement turn.
@@ -563,6 +600,7 @@ inline const char* to_string(SessionEventKind k) {
         case SessionEventKind::QuestionClosed:    return "question_closed";
         case SessionEventKind::Usage:             return "usage";
         case SessionEventKind::TranscriptReplace: return "transcript_replace";
+        case SessionEventKind::TranscriptRewound: return "transcript_rewound";
         case SessionEventKind::GoalUpdated:       return "goal_updated";
         case SessionEventKind::GoalCleared:       return "goal_cleared";
         case SessionEventKind::TodoUpdated:       return "todo_updated";

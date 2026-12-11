@@ -774,10 +774,14 @@ export function ChannelsSettings() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    const handler = (event) => setState((prev) => applyChannelsEvent(prev, event.detail || {}));
+    const handler = (event) => {
+      // 平台有增减(装 / 卸了带消息通道的插件):单个平台的事件补不出新卡片,重新取整份。
+      if (event.detail?.type === 'channels_platforms') load();
+      else setState((prev) => applyChannelsEvent(prev, event.detail || {}));
+    };
     connection.addEventListener('message', handler);
     return () => connection.removeEventListener('message', handler);
-  }, []);
+  }, [load]);
 
   // 执行一个操作:同一时间只允许一个;返回快照的接口直接刷新页面,其余靠 WS 推送。
   // onError 给了就把错误交给调用方(向导里就地显示),否则弹提示。

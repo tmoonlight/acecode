@@ -1,9 +1,13 @@
-// Conversations 的后台会话:IM 会话换到别的 ACECode 会话时,原会话若仍在执行就转到后台,
-// 结束或停下等确认时在原 IM 会话里提示一次。会话路由与绑定本身在 conversations.cpp。
+// Conversations 的换绑与后台会话:IM 会话换到别的 ACECode 会话(IM 里 /resume,或 ACECode 里
+// 会话右键菜单的「消息通道」)时,原会话若仍在执行就转到后台,结束或停下等确认时在原 IM 会话里
+// 提示一次。会话路由与绑定本身在 conversations.cpp。
 
 #include "conversations.hpp"
 
+#include "channels/core/platforms.hpp"
+
 #include <algorithm>
+#include <stdexcept>
 
 namespace acecode::channels::core {
 namespace {
@@ -11,8 +15,70 @@ namespace {
 constexpr std::size_t kBackgroundTitleChars = 40;
 // 结束提示经发送队列异步发出;发出后再留一会儿才停掉投影,免得停掉时把它从队列里丢掉。
 constexpr auto kBackgroundLinger = std::chrono::minutes(2);
+constexpr char kUserPrincipal[] = "user:";
 
 } // namespace
+
+std::optional<std::string> Conversations::switch_to(const im::Address& address, const rc::RcSessionTarget& target) {
+    if (!deps_.resume_target || !deps_.resume_target(target)) return std::nullopt;
+    BindingRecord record;
+    record.address = address;
+    record.session_id = target.session_id;
+    record.cwd = target.cwd;
+    record.workspace_hash = target.workspace_hash;
+    record.no_workspace = target.no_workspace;
+    record.updated_at_ms = now_wall_ms();
+    const auto left = switch_binding(record);
+    auto title = target.title.empty() ? target.summary : target.title;
+    if (title.empty()) title = target.session_id;
+    auto text = texts::transferred_here(title);
+    if (const auto info = session_info(target.session_id); info && info->busy)
+        text += "\n这个会话正在执行,之后的回复会发到这里。";
+    if (!left.empty()) text += "\n" + left;
+    return text;
+}
+
+std::optional<im::Address> Conversations::owner_address() const {
+    const auto* spec = find_platform_spec(platform_);
+    const auto transport = transport_->get();
+    if (!spec || !transport) return std::nullopt;
+    const auto status = transport->status();
+    if (status.state == im::LinkState::Stopped || status.state == im::LinkState::Failed) return std::nullopt;
+    im::Address address;
+    address.platform = platform_;
+    address.account = status.account;  // 与入站消息的 Address::account 同源;连上之前可能还没有
+    if (spec->owner_binding == OwnerBinding::Self) {
+        address.chat = status.account;  // 本人账号模型:机主就是登录的账号,自己发给自己
+    } else {
+        const auto owner = store_.config().owner;
+        if (owner.rfind(kUserPrincipal, 0) != 0) return std::nullopt;
+        address.chat = owner.substr(sizeof(kUserPrincipal) - 1);
+    }
+    address.sender = address.chat;
+    if (!address.valid()) return std::nullopt;
+    // 已有绑定的地址可能还带着话题 id(回复定位用,不参与会话键)。
+    if (const auto current = store_.binding(address.key())) return current->address;
+    return address;
+}
+
+nlohmann::json Conversations::owner_chat_json() const {
+    const auto address = owner_address();
+    if (!address) return nullptr;
+    const auto current = store_.binding(address->key());
+    return {{"session_id", current ? current->session_id : std::string{}}};
+}
+
+void Conversations::switch_owner_chat(const rc::RcSessionTarget& target) {
+    const auto address = owner_address();
+    if (!address) throw std::runtime_error(platform_label(platform_) + " 尚未连接或还没有机主");
+    const auto key = address->key();
+    if (const auto current = store_.binding(key); current && current->session_id == target.session_id) return;
+    sweep_background();
+    const auto text = switch_to(*address, target);
+    if (!text) throw std::runtime_error("会话不存在或无法打开");
+    // 经发送队列异步发出:提示发不出去(如 QQ 主动消息被拒)不影响已经完成的换绑。
+    if (const auto projection = projection_for(key)) projection->say(*text, nlohmann::json::object());
+}
 
 std::string Conversations::retire_projection(const std::shared_ptr<Projection>& projection) {
     const auto session_id = projection->record().session_id;

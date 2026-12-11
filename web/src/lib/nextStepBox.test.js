@@ -64,6 +64,17 @@ run('activeNextStep 只认 transcript 末尾、回合已结束的带问题完成
   assert.equal(activeNextStep([]), null);
 });
 
+// 场景:回合末尾本来有框,用户在设置里关掉「任务结束时询问下一步」,随后又打开。
+// 期望:关掉时没有可操作的框(blocked 的也一样);问题仍算存在,由完成总结显示成文字;打开后框回来。
+run('关掉「任务结束时询问下一步」后不画框', () => {
+  const blocked = completion(3, { ...askBox, blocked: true });
+  for (const item of [completion(2, askBox), blocked]) {
+    assert.equal(activeNextStep([item], { enabled: false }), null);
+    assert.equal(hasNextStepQuestion(item), true);
+    assert.equal(activeNextStep([item], { enabled: true })?.itemId, item.id);
+  }
+});
+
 // 场景:blocked 时模型只给了问题、没给按钮(用户在输入框回答)。
 // 期望:仍算有问题、框可显示;既无问题也无按钮时不算。
 run('hasNextStepQuestion 接受只有问题的 blocked 框', () => {

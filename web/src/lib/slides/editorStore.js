@@ -423,14 +423,15 @@ export class SlideEditorStore {
   async runSaves() {
     while (this.dirty && !this.conflict && !this.disposed) {
       this.dirty = false;
-      const bytes = this.deck.handle.save();
+      let bytes;
       try {
+        bytes = this.deck.handle.save();
         const { revision } = await this.api.saveSlides(this.cwd, this.path, this.revision, bytes);
         this.revision = revision;
         this.diskBytes = bytes;
         this.saveState = this.dirty ? 'saving' : 'saved';
       } catch (error) {
-        if (error?.status === 409 && await this.merge(bytes)) continue;
+        if (bytes && error?.status === 409 && await this.merge(bytes)) continue;
         this.dirty = true;
         if (error?.status === 409) {
           this.conflict = error.body?.revision || 'changed';

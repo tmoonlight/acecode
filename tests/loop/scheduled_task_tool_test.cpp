@@ -7,6 +7,7 @@
 #include "workspace/workspace_registry.hpp"
 
 #include <filesystem>
+#include <map>
 
 namespace {
 using namespace acecode;
@@ -63,6 +64,60 @@ protected:
             return response(mode);
         };
         return ctx;
+    }
+
+    // 直接写库,等同页面“手动添加”:不经过 AI 创建路径的提示词检查和模型校验。
+    // 时区故意用 +05:45,和 daemon 所在时区对不上,用来确认修改时沿用任务自己的时区。
+    LoopDefinition seed(const std::string& prompt = "Summarize yesterday",
+                        const std::string& model = "test-model") {
+        LoopDefinition task;
+        task.name = "Daily report";
+        task.prompt = prompt;
+        task.model_name = model;
+        task.permission_mode = "yolo";
+        task.schedule.kind = ScheduleKind::Once;
+        task.schedule.once_at_ms = now + 60'000;
+        task.schedule.timezone_offset_minutes = 345;
+        StoreError error;
+        const auto created = store->create_loop(task, now, &error);
+        EXPECT_TRUE(created) << error.message;
+        return created.value_or(task);
+    }
+
+    // 不该提问的路径用它:一旦弹出提问就判失败。
+    static ToolContext never_asks() {
+        ToolContext ctx;
+        ctx.ask_user_questions = [](const json& questions) {
+            ADD_FAILURE() << "这条路径不应向用户提问: " << questions.dump();
+            return json::object();
+        };
+        return ctx;
+    }
+
+    // 按题目 id 作答(没给答案的题目不答),并记下收到的题目。
+    static ToolContext answering(std::map<std::string, std::string> choices,
+                                 std::vector<json>* asked = nullptr) {
+        ToolContext ctx;
+        ctx.ask_user_questions = [choices, asked](const json& questions) {
+            json answers = json::array();
+            for (const auto& question : questions) {
+                if (asked) asked->push_back(question);
+                const auto choice = choices.find(question.value("id", ""));
+                if (choice == choices.end()) continue;
+                answers.push_back({{"question_id", choice->first},
+                                   {"selected", json::array({choice->second})}});
+            }
+            return json{{"answers", answers}};
+        };
+        return ctx;
+    }
+
+    // 用户没有真正作答的几种回复:取消、插话、超时、策略自动采纳。
+    static std::vector<json> unanswered_replies(const std::string& question_id, const std::string& value) {
+        json automatic = {{"answers", json::array({{{"question_id", question_id},
+            {"selected", json::array({value})}, {"auto_selected", true}}})}};
+        return {{{"cancelled", true}}, {{"interjected", true}}, {{"timed_out", true}},
+                json::object(), automatic};
     }
 };
 
@@ -275,5 +330,287 @@ TEST(ScheduledTaskPromptCheck, ToolDeclaresActivationHintAndLoopExecutionRefusal
     EXPECT_EQ(tool.activation_skill, "scheduled-task");
     EXPECT_NE(tool.activation_hint.find("建立定时任务"), std::string::npos);
     EXPECT_NE(tool.loop_execution_refusal.find("do not schedule anything"), std::string::npos);
+}
+
+// 触发场景:用户在对话里问“有哪些定时任务”,或要改某个任务前先查它的 id。
+// 期望:不带 id 列出全部任务,带上时间摘要、按任务时区写好的下次运行时间和最近一次
+// 运行;超过 400 字节的提示词截短并标记 prompt_truncated(提示词上限 256 KiB,全量
+// 列出会撑爆上下文)。带 id 时返回完整提示词和最近几次运行。查不到的 id 报 NOT_FOUND。
+TEST_F(ScheduledTaskToolTest, ListShowsEveryTaskAndReadsOneInFull) {
+    std::string long_prompt;
+    for (int i = 0; i < 200; ++i) long_prompt += "汇总";
+    const auto long_task = seed(long_prompt);
+    const auto tool = list_scheduled_tasks_tool(service);
+    EXPECT_TRUE(tool.is_read_only);
+
+    const auto all = tool.execute("{}", never_asks());
+    ASSERT_TRUE(all.success) << all.output;
+    const auto listed = json::parse(all.output);
+    ASSERT_EQ(listed["tasks"].size(), 1u);
+    const auto& item = listed["tasks"][0];
+    EXPECT_EQ(item["id"], long_task.id);
+    EXPECT_EQ(item["schedule_summary"], "单次");
+    // 任务时区是 +05:45,下次运行时间按它写,不按 daemon 所在时区。
+    // now 是 2027-01-15 08:00:00 UTC,任务在一分钟后。
+    EXPECT_EQ(item["next_run_local"], "2027-01-15 13:46 UTC+05:45");
+    EXPECT_TRUE(item["latest_run"].is_null());
+    EXPECT_TRUE(item["prompt_truncated"].get<bool>());
+    EXPECT_LE(item["prompt"].get<std::string>().size(), 400u);
+    EXPECT_EQ(listed["now_ms"], now);
+
+    json args = {{"id", long_task.id}};
+    const auto one = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(one.success) << one.output;
+    const auto detail = json::parse(one.output);
+    EXPECT_EQ(detail["task"]["prompt"], long_prompt);
+    EXPECT_TRUE(detail["task"]["recent_runs"].is_array());
+    ASSERT_TRUE(one.summary);
+    EXPECT_EQ(one.summary->object, "Daily report");
+
+    args["id"] = "no-such-task";
+    const auto missing = tool.execute(args.dump(), never_asks());
+    EXPECT_FALSE(missing.success);
+    EXPECT_EQ(json::parse(missing.output)["error"], "NOT_FOUND");
+}
+
+// 触发场景:用户说“把每日报告改个名字、改到晚一点”,模型只传要改的字段,还顺手
+// 夹带了 permission_mode。
+// 期望:只改给出的字段,提示词 / 模型原样保留;改名和改时间不向用户提问;模型传的
+// permission_mode 被忽略,任务仍是用户当初选的权限;没写时区的新时间沿用任务原来的
+// 时区(不换成 daemon 所在时区);工具行摘要带回任务名。
+TEST_F(ScheduledTaskToolTest, UpdateChangesOnlyGivenFieldsAndNeverThePermission) {
+    auto task = seed();
+    task.permission_mode = "default";
+    ASSERT_TRUE(store->update_loop(task.id, task, now));
+    const json args = {{"id", task.id}, {"name", "Evening report"}, {"permission_mode", "yolo"},
+                       {"schedule", {{"kind", "once"}, {"once_at_ms", now + 120'000}}}};
+    const auto result = update_scheduled_task_tool(service).execute(args.dump(), never_asks());
+    ASSERT_TRUE(result.success) << result.output;
+    const auto data = json::parse(result.output);
+    EXPECT_TRUE(data["updated"].get<bool>());
+    EXPECT_EQ(data["changed"], json::array({"名称", "执行时间"}));
+    ASSERT_TRUE(result.summary);
+    EXPECT_EQ(result.summary->object, "Evening report");
+    EXPECT_EQ(result.metadata["scheduled_task"]["name"], "Evening report");
+
+    const auto saved = store->get_loop(task.id);
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved->name, "Evening report");
+    EXPECT_EQ(saved->prompt, "Summarize yesterday");
+    EXPECT_EQ(saved->model_name, "test-model");
+    EXPECT_EQ(saved->permission_mode, "default");
+    EXPECT_EQ(saved->next_run_at_ms, now + 120'000);
+    EXPECT_EQ(saved->schedule.timezone_offset_minutes, 345);
+}
+
+// 触发场景:任务是页面“手动添加”建的,提示词里本来就有“建立定时任务”字样,选的模型
+// 后来也被删了;用户只想让 AI 改一下执行时间。
+// bug 表现(整份重新校验时):只改时间也被 PROMPT_CONTAINS_CREATION_REQUEST 或
+// INVALID_MODEL 拒绝,任务从此在对话里改不动。
+// 期望:没动的提示词和模型按现值放行;这次真的把提示词改成带创建请求的内容,或换成
+// 不存在的模型,仍然拒绝,且拒绝发生在提问之前。
+TEST_F(ScheduledTaskToolTest, UntouchedLegacyPromptAndRemovedModelDoNotBlockOtherEdits) {
+    const auto task = seed("建立定时任务，每天帮我生成代码", "removed-model");
+    const auto tool = update_scheduled_task_tool(service);
+    json args = {{"id", task.id}, {"schedule", {{"kind", "once"}, {"once_at_ms", now + 300'000}}}};
+    const auto moved = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(moved.success) << moved.output;
+    EXPECT_EQ(store->get_loop(task.id)->next_run_at_ms, now + 300'000);
+    EXPECT_EQ(store->get_loop(task.id)->model_name, "removed-model");
+
+    // 模型常把列表里的字段原样传回:值没变的提示词和模型同样不能卡住这次修改。
+    args = {{"id", task.id}, {"prompt", task.prompt}, {"model_name", "removed-model"},
+            {"schedule", {{"kind", "once"}, {"once_at_ms", now + 600'000}}}};
+    const auto echoed = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(echoed.success) << echoed.output;
+    EXPECT_EQ(json::parse(echoed.output)["changed"], json::array({"执行时间"}));
+    EXPECT_EQ(store->get_loop(task.id)->next_run_at_ms, now + 600'000);
+
+    args = {{"id", task.id}, {"prompt", "新建一个定时任务，每周汇总"}};
+    const auto bad_prompt = tool.execute(args.dump(), never_asks());
+    EXPECT_FALSE(bad_prompt.success);
+    EXPECT_EQ(json::parse(bad_prompt.output)["error"], "PROMPT_CONTAINS_CREATION_REQUEST");
+
+    args = {{"id", task.id}, {"model_name", "missing"}};
+    const auto bad_model = tool.execute(args.dump(), never_asks());
+    EXPECT_FALSE(bad_model.success);
+    EXPECT_EQ(json::parse(bad_model.output)["error"], "INVALID_MODEL");
+    EXPECT_EQ(store->get_loop(task.id)->prompt, task.prompt);
+}
+
+// 触发场景:AI 要改一个任务的提示词。这个任务当初由用户批准了完全访问权限,换提示词
+// 等于换了一份无人值守执行的内容。
+// 期望:保存前向用户确认,题目里有任务名,选项说明里列出改了什么;取消、插话、超时、
+// 策略自动采纳、选“不修改”、没有提问通道,都不落库;只有用户本人选“保存修改”才保存。
+TEST_F(ScheduledTaskToolTest, PromptChangeIsSavedOnlyAfterTheUserConfirms) {
+    const auto task = seed();
+    const auto tool = update_scheduled_task_tool(service);
+    const json args = {{"id", task.id}, {"prompt", "Summarize today"}};
+
+    auto replies = unanswered_replies("scheduled-task-update", "save");
+    replies.push_back({{"answers", json::array({{{"question_id", "scheduled-task-update"},
+                                                  {"selected", json::array({"keep"})}}})}});
+    for (const auto& reply : replies) {
+        ToolContext ctx;
+        ctx.ask_user_questions = [reply](const json&) { return reply; };
+        EXPECT_FALSE(tool.execute(args.dump(), ctx).success) << reply;
+        EXPECT_EQ(store->get_loop(task.id)->prompt, "Summarize yesterday") << reply;
+    }
+    const auto no_channel = tool.execute(args.dump(), {});
+    EXPECT_FALSE(no_channel.success);
+    EXPECT_EQ(json::parse(no_channel.output)["error"], "CONFIRMATION_REQUIRED");
+    // 绕过工具直接调保存、又没带“用户已确认”:同样不落库。
+    EXPECT_FALSE(service->update(task.id, {{"prompt", "Summarize today"}}).success);
+    EXPECT_EQ(store->get_loop(task.id)->prompt, "Summarize yesterday");
+
+    std::vector<json> asked;
+    const auto saved = tool.execute(args.dump(), answering({{"scheduled-task-update", "save"}}, &asked));
+    ASSERT_TRUE(saved.success) << saved.output;
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_NE(asked[0]["text"].get<std::string>().find("Daily report"), std::string::npos);
+    EXPECT_NE(asked[0]["options"][0]["description"].get<std::string>().find("提示词"), std::string::npos);
+    EXPECT_EQ(store->get_loop(task.id)->prompt, "Summarize today");
+    EXPECT_EQ(store->get_loop(task.id)->permission_mode, "yolo");
+}
+
+// 触发场景:用户说“这个任务改成默认权限”。
+// 期望:模型只能传 change_permission,由工具向用户出那道权限选择题;用户选了才改,
+// 策略自动采纳的答案不算;同时要改提示词时两道题一次问完,各自都要有明确答案。
+TEST_F(ScheduledTaskToolTest, PermissionChangesOnlyThroughTheUsersOwnChoice) {
+    const auto task = seed();
+    const auto tool = update_scheduled_task_tool(service);
+    EXPECT_FALSE(tool.definition.parameters["properties"].contains("permission_mode"));
+    const json args = {{"id", task.id}, {"change_permission", true}};
+
+    for (const auto& reply : unanswered_replies("scheduled-task-permission", "default")) {
+        ToolContext ctx;
+        ctx.ask_user_questions = [reply](const json&) { return reply; };
+        EXPECT_FALSE(tool.execute(args.dump(), ctx).success) << reply;
+        EXPECT_EQ(store->get_loop(task.id)->permission_mode, "yolo") << reply;
+    }
+
+    std::vector<json> asked;
+    const auto changed = tool.execute(
+        args.dump(), answering({{"scheduled-task-permission", "default"}}, &asked));
+    ASSERT_TRUE(changed.success) << changed.output;
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0]["id"], "scheduled-task-permission");
+    EXPECT_EQ(store->get_loop(task.id)->permission_mode, "default");
+    EXPECT_EQ(json::parse(changed.output)["changed"], json::array({"执行权限"}));
+
+    // 改提示词 + 改权限:只答了权限、没确认提示词,整次修改都不保存。
+    const json both = {{"id", task.id}, {"prompt", "Summarize today"}, {"change_permission", true}};
+    asked.clear();
+    EXPECT_FALSE(tool.execute(both.dump(), answering({{"scheduled-task-permission", "yolo"}}, &asked)).success);
+    EXPECT_EQ(asked.size(), 2u);
+    EXPECT_EQ(store->get_loop(task.id)->permission_mode, "default");
+    EXPECT_EQ(store->get_loop(task.id)->prompt, "Summarize yesterday");
+    ASSERT_TRUE(tool.execute(both.dump(), answering({{"scheduled-task-update", "save"},
+                                                     {"scheduled-task-permission", "yolo"}})).success);
+    EXPECT_EQ(store->get_loop(task.id)->permission_mode, "yolo");
+    EXPECT_EQ(store->get_loop(task.id)->prompt, "Summarize today");
+}
+
+// 触发场景:用户说“先把这个任务停掉”“再启用它”。任务用的模型已被删除。
+// 期望:只传 enabled 时和页面上的开关走同一条路,不提问,也不因为模型失效而失败;
+// 停用后没有下次运行时间,启用后恢复。
+TEST_F(ScheduledTaskToolTest, PauseAndResumeDoNotAskOrRevalidateTheTask) {
+    const auto task = seed("Summarize yesterday", "removed-model");
+    const auto tool = update_scheduled_task_tool(service);
+    json args = {{"id", task.id}, {"enabled", false}};
+    const auto paused = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(paused.success) << paused.output;
+    EXPECT_FALSE(store->get_loop(task.id)->enabled);
+    EXPECT_FALSE(store->get_loop(task.id)->next_run_at_ms);
+
+    args["enabled"] = true;
+    const auto resumed = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(resumed.success) << resumed.output;
+    EXPECT_TRUE(store->get_loop(task.id)->enabled);
+    EXPECT_EQ(store->get_loop(task.id)->next_run_at_ms, now + 60'000);
+}
+
+// 触发场景:任务原来开着“自动归档旧通知”,用户说“旧的直接删掉吧”,模型只传
+// auto_delete_old_sessions=true。
+// bug 表现(不处理互斥时):合并后两个开关同时为 true,被 CONFLICTING_SESSION_CLEANUP 拒绝。
+// 期望:打开其中一个,另一个跟着关掉。没给任何可改字段时报 NO_CHANGES。
+TEST_F(ScheduledTaskToolTest, TurningOnOneCleanupSwitchTurnsOffTheOther) {
+    auto task = seed();
+    task.auto_archive_old_sessions = true;
+    ASSERT_TRUE(store->update_loop(task.id, task, now));
+    const auto tool = update_scheduled_task_tool(service);
+    json args = {{"id", task.id}, {"auto_delete_old_sessions", true}, {"keep_recent_sessions", 5}};
+    const auto result = tool.execute(args.dump(), never_asks());
+    ASSERT_TRUE(result.success) << result.output;
+    const auto saved = store->get_loop(task.id);
+    EXPECT_TRUE(saved->auto_delete_old_sessions);
+    EXPECT_FALSE(saved->auto_archive_old_sessions);
+    EXPECT_EQ(saved->keep_recent_sessions, 5);
+
+    args = {{"id", task.id}};
+    const auto empty = tool.execute(args.dump(), never_asks());
+    EXPECT_FALSE(empty.success);
+    EXPECT_EQ(json::parse(empty.output)["error"], "NO_CHANGES");
+}
+
+// 触发场景:用户说“把这个定时任务删了”。删除连运行记录一起清掉,无法恢复。
+// 期望:查不到的 id 直接报 NOT_FOUND、不提问;查到后必须由用户本人选“删除”——取消、
+// 插话、超时、策略自动采纳、选“保留”、没有提问通道,任务都还在;确认后任务消失,
+// 再删一次报 NOT_FOUND。
+TEST_F(ScheduledTaskToolTest, DeleteHappensOnlyAfterTheUserConfirms) {
+    const auto task = seed();
+    const auto tool = delete_scheduled_task_tool(service);
+    json args = {{"id", "no-such-task"}};
+    const auto missing = tool.execute(args.dump(), never_asks());
+    EXPECT_FALSE(missing.success);
+    EXPECT_EQ(json::parse(missing.output)["error"], "NOT_FOUND");
+
+    args["id"] = task.id;
+    auto replies = unanswered_replies("scheduled-task-delete", "delete");
+    replies.push_back({{"answers", json::array({{{"question_id", "scheduled-task-delete"},
+                                                  {"selected", json::array({"keep"})}}})}});
+    for (const auto& reply : replies) {
+        ToolContext ctx;
+        ctx.ask_user_questions = [reply](const json&) { return reply; };
+        EXPECT_FALSE(tool.execute(args.dump(), ctx).success) << reply;
+        EXPECT_TRUE(store->get_loop(task.id)) << reply;
+    }
+    EXPECT_EQ(json::parse(tool.execute(args.dump(), {}).output)["error"], "CONFIRMATION_REQUIRED");
+    EXPECT_TRUE(store->get_loop(task.id));
+
+    std::vector<json> asked;
+    const auto deleted = tool.execute(args.dump(), answering({{"scheduled-task-delete", "delete"}}, &asked));
+    ASSERT_TRUE(deleted.success) << deleted.output;
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_NE(asked[0]["text"].get<std::string>().find("Daily report"), std::string::npos);
+    EXPECT_TRUE(json::parse(deleted.output)["deleted"].get<bool>());
+    ASSERT_TRUE(deleted.summary);
+    EXPECT_EQ(deleted.summary->object, "Daily report");
+    EXPECT_EQ(deleted.metadata["scheduled_task"]["name"], "Daily report");
+    EXPECT_FALSE(store->get_loop(task.id));
+    EXPECT_EQ(json::parse(tool.execute(args.dump(), never_asks()).output)["error"], "NOT_FOUND");
+}
+
+// 触发场景:查看 / 修改 / 删除三个工具和创建工具一样按技能延迟开放。
+// 期望:三个都挂在 scheduled-task 技能下并带中文触发词;修改和删除在定时任务的执行
+// 会话里隐藏(一次运行不能改删任务,包括它自己);查看是只读工具,执行会话里可用。
+TEST(ScheduledTaskPromptCheck, ManagementToolsShareTheSkillGateAndStayOutOfTaskRuns) {
+    const auto list = list_scheduled_tasks_tool({});
+    const auto update = update_scheduled_task_tool({});
+    const auto remove = delete_scheduled_task_tool({});
+    for (const auto* tool : {&list, &update, &remove}) {
+        EXPECT_EQ(tool->activation_skill, "scheduled-task") << tool->definition.name;
+        EXPECT_NE(tool->activation_hint.find("定时任务"), std::string::npos) << tool->definition.name;
+    }
+    EXPECT_TRUE(list.is_read_only);
+    EXPECT_TRUE(list.loop_execution_refusal.empty());
+    EXPECT_FALSE(update.is_read_only);
+    EXPECT_FALSE(remove.is_read_only);
+    EXPECT_NE(update.loop_execution_refusal.find("cannot change"), std::string::npos);
+    EXPECT_NE(remove.loop_execution_refusal.find("cannot delete"), std::string::npos);
+    // 服务已关闭(daemon 退出途中)时三个工具都报不可用,不崩。
+    EXPECT_FALSE(list.execute("{}", {}).success);
+    EXPECT_FALSE(update.execute(R"({"id":"x","enabled":false})", {}).success);
+    EXPECT_FALSE(remove.execute(R"({"id":"x"})", {}).success);
 }
 } // namespace

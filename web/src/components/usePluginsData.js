@@ -133,15 +133,33 @@ export function usePluginsData({ workspace = '' } = {}) {
     }
   };
 
-  // 从官方目录安装或更新。
+  // 从官方目录安装或更新。返回装好的插件(失败时为 null),调用方据此决定要不要弹钩子信任确认。
   const installEntry = async (entry) => {
     setBusy(entry.name);
     try {
       const result = await api.installCatalogPlugin(entry.key);
       adoptInstalled([result?.plugin]);
       toast({ kind: 'ok', text: result?.updated ? '插件已更新' : '插件已安装' });
+      return result?.plugin || null;
     } catch (e) {
       toast({ kind: 'err', text: '安装失败：' + pluginErrorText(e) });
+      return null;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // 用户看过命令后信任这个插件的钩子。
+  const trustHooks = async (plugin) => {
+    setBusy(plugin.name);
+    try {
+      const result = await api.trustPluginHooks(plugin.name);
+      if (result?.plugin) notifyPluginChange({ updated: result.plugin, workspace: '' });
+      toast({ kind: 'ok', text: '钩子已信任' });
+      return true;
+    } catch (e) {
+      toast({ kind: 'err', text: '信任失败：' + pluginErrorText(e) });
+      return false;
     } finally {
       setBusy('');
     }
@@ -162,5 +180,6 @@ export function usePluginsData({ workspace = '' } = {}) {
     setOption,
     uninstall,
     installEntry,
+    trustHooks,
   };
 }

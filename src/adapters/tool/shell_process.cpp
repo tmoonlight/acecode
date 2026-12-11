@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -253,11 +254,44 @@ void ShellProcess::drain(std::string& raw) {
     }
 }
 
+namespace {
+
+// Windows can remove terminating processes from the job's active count before
+// their handles signal. Hold wait handles while they still belong to the job.
+std::vector<platform::UniqueHandle> job_member_handles(HANDLE job, ULONGLONG deadline) {
+    std::vector<platform::UniqueHandle> members;
+    std::vector<ULONG_PTR> storage(32);
+    for (;;) {
+        auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(storage.data());
+        if (QueryInformationJobObject(job, JobObjectBasicProcessIdList, list,
+                                      static_cast<DWORD>(storage.size() * sizeof(ULONG_PTR)), nullptr)) {
+            for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
+                platform::UniqueHandle member(OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(list->ProcessIdList[i])));
+                if (member) members.push_back(std::move(member));
+            }
+            return members;
+        }
+        if (GetLastError() != ERROR_MORE_DATA || GetTickCount64() >= deadline) return members;
+        storage.resize((std::max)(storage.size() * 2, static_cast<size_t>(list->NumberOfAssignedProcesses) + 2));
+    }
+}
+
+} // namespace
+
 void ShellProcess::kill_tree(int grace_ms, bool /*graceful*/) {
     if (exited_ || !process_) return;
+    const auto timeout = static_cast<DWORD>(grace_ms > 0 ? grace_ms : 0);
+    const auto deadline = GetTickCount64() + timeout;
+    std::vector<platform::UniqueHandle> members;
+    if (job_ && timeout) members = job_member_handles(job_.get(), deadline);
     if (job_) sandbox::terminate_job_tree(job_);
     else TerminateProcess(process_.get(), 1);
-    WaitForSingleObject(process_.get(), static_cast<DWORD>(grace_ms > 0 ? grace_ms : 0));
+    const auto wait = [deadline](HANDLE handle) {
+        const auto now = GetTickCount64();
+        WaitForSingleObject(handle, now < deadline ? static_cast<DWORD>(deadline - now) : 0);
+    };
+    wait(process_.get());
+    for (const auto& member : members) wait(member.get());
     poll_exited();
 }
 

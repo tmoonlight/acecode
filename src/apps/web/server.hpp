@@ -165,6 +165,9 @@ struct WebServerDeps {
     // 消息通道宿主(QQ / Telegram,add-desktop-im-channels)。null = /api/channels 返回 503,
     // 会话列表不带 channel_bound。
     acecode::channels::core::ChannelHost* channel_host = nullptr;
+    // 让消息通道的平台跟上插件与连接器目录的变化(daemon 的 ImChannelPlatformSync::sync_now)。
+    // 取通道列表与插件管理操作之后调用;为空 = 平台只在启动时确定。
+    std::function<void()> sync_channel_platforms;
 };
 
 class WebServer {

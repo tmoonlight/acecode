@@ -27,6 +27,7 @@ import {
   transcriptRenderKind,
   transcriptRowAttrs,
   transcriptRowClassName,
+  uniqueListKeys,
 } from '../lib/transcriptItemPresentation.js';
 import { ActivityLine } from './ActivityLine.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
@@ -547,9 +548,10 @@ export function TranscriptItems({
     ? assistantRunDirectives
     : (generatedDirectives || EMPTY_MAP);
   const resolvedCapabilities = normalizeTranscriptCapabilities(capabilities);
+  const identities = uniqueListKeys(list.map((item, index) => item?.id ?? index));
 
   return list.map((item, index) => {
-    const identity = item?.id ?? index;
+    const identity = identities[index];
     const itemKey = nested ? `${keyPrefix}-${identity}` : identity;
     const before = !nested ? renderBeforeItem?.(item) : null;
     return (

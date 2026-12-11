@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SESSION_HEADER_CONTEXT_MENU_DELEGATE } from '../lib/desktopContextMenu.js';
 import { useSessionTitleAnimation } from '../lib/useSessionTitleAnimation.js';
+import { ChannelSessionIcon } from './ChannelSessionIcon.jsx';
 import { SessionTitleText } from './SessionTitleText.jsx';
 
 // 顶栏「重命名」就地编辑:Enter / 失焦提交,Esc 放弃;输入法合成中的 Enter 不提交。
@@ -68,6 +69,7 @@ export function SessionTitleBar({
   const label = showLabel && (
     <div ref={labelRef} className="ace-session-title flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
       <span className="ace-session-title-text flex min-w-0 items-center gap-1.5">
+        {!auxiliaryTitle && <ChannelSessionIcon sessionId={sessionRef?.sessionId || sessionRef?.id || ''} />}
         {renaming ? (
           <SessionTitleRenameInput title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (

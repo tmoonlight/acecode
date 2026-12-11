@@ -19,6 +19,9 @@ struct SessionPromptConfig {
     // 「可视化图表」开关快照;缺省 = 不加画图说明。见 prompt/diagram_guidance.hpp。
     DiagramSurface diagram_surface = DiagramSurface::None;
     std::optional<InlineVisualsConfig> inline_visuals;
+    // 设置 > 常规 > 对话「任务结束时询问下一步」(web_ui.next_step_box)。只有画「下一步」框的
+    // 宿主(daemon)按配置设置;TUI / headless 没有框,保持 true。
+    bool next_step_box = true;
 };
 using PromptConfigProvider = std::function<SessionPromptConfig()>;
 

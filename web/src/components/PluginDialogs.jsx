@@ -1,5 +1,5 @@
 // 插件页的对话框:上传(本地文件夹或 .zip)、从 Claude Code 导入、卸载确认、
-// 官方插件安装确认(会在本机运行程序的插件才弹)。
+// 官方插件安装确认(带 MCP 服务器的插件才弹)、安装后的钩子信任确认。
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
@@ -111,7 +111,6 @@ export function UploadPluginDialog({ onClose, onInstalled }) {
   const titleId = useId();
   const [path, setPath] = useState('');
   const [preview, setPreview] = useState(null);
-  const [trustHooks, setTrustHooks] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -135,7 +134,7 @@ export function UploadPluginDialog({ onClose, onInstalled }) {
     setBusy(true);
     setError('');
     try {
-      const result = await api.installPlugin(path.trim(), { trustHooks });
+      const result = await api.installPlugin(path.trim());
       toast({ kind: 'ok', text: result?.updated ? '插件已更新' : '插件已安装' });
       onInstalled(result?.plugin);
     } catch (e) {
@@ -176,14 +175,9 @@ export function UploadPluginDialog({ onClose, onInstalled }) {
             <ComponentRow label="钩子" items={preview.hookEvents} />
             <ComponentRow label="MCP 服务器" items={preview.mcp.map((server) => server.id)} />
             <ComponentRow label="特效" items={preview.effects} />
+            <ComponentRow label="消息通道" items={preview.channels.map((channel) => channel.label)} />
             <RunsList runs={runs} urls={urls} />
             <CompatList plugin={preview} />
-            {preview.hookCommands.length > 0 && (
-              <label className="mt-4 flex items-center gap-2 text-[12px]">
-                <input type="checkbox" checked={trustHooks} onChange={(e) => setTrustHooks(e.target.checked)} />
-                信任这些钩子命令
-              </label>
-            )}
           </div>
         )}
         <div className="mt-5 flex justify-end gap-2">
@@ -302,7 +296,32 @@ export function RemovePluginDialog({ plugin, onClose, onConfirm }) {
   );
 }
 
-// 官方插件带钩子或 MCP 服务器时,安装前说清楚它会做什么。
+// 装好的插件带钩子时当场问一次:列出真实命令,用户点「信任」之后这些钩子才会运行。
+// 选「暂不信任」插件照常可用,钩子留在待信任,之后在插件详情里随时可以信任。
+export function TrustHooksDialog({ plugin, busy = false, onClose, onTrust }) {
+  const layers = usePluginLayers();
+  const titleId = useId();
+  return (
+    <Modal onClose={onClose} width={520} labelledBy={titleId} dismissOnBackdrop={false} layerClassName={layers.dialog}>
+      <div className="p-5" data-plugin-trust-hooks={plugin.name}>
+        <div id={titleId} className="text-[15px] font-semibold mb-3">{`信任 ${plugin.displayName} 的钩子?`}</div>
+        <ComponentRow label="触发时机" items={plugin.hookEvents} />
+        <div className="max-h-[40vh] overflow-y-auto rounded-md bg-surface border border-border px-3.5 py-2 space-y-1">
+          {plugin.hookCommands.map((command, index) => (
+            <div key={index} className="font-mono text-[11px] break-all">{command}</div>
+          ))}
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className={secondaryButtonClass} disabled={busy} onClick={onClose}>暂不信任</button>
+          <button type="button" data-ace-dialog-primary="true" className={primaryButtonClass}
+            disabled={busy} onClick={() => onTrust(plugin)}>信任</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// 官方插件带 MCP 服务器时,安装前说清楚它会做什么(MCP 服务器一装上就会启动)。
 export function CatalogInstallDialog({ entry, onClose, onConfirm }) {
   const layers = usePluginLayers();
   const titleId = useId();

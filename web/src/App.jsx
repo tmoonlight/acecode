@@ -63,6 +63,7 @@ import {
 } from './lib/pendingQuestions.js';
 import { sessionDisplayTitle } from './lib/sessionTitle.js';
 import { notifySessionListChanged } from './lib/sessionListEvents.js';
+import { connectChannelBindings } from './lib/channelBindings.js';
 import { channelStateBindingSignature } from './lib/channelsSettings.js';
 import { beginSessionOpen } from './lib/sessionOpenDiagnostics.js';
 import { usePreference, mergeNextValue, readWithFallback } from './lib/usePreference.js';
@@ -450,6 +451,10 @@ export function App() {
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
+  // 同组:编辑消息前确认(确认框里的「不再显示」也写它)。
+  const [confirmMessageEdit, setConfirmMessageEdit] = useState(initialAppearance.confirmMessageEdit);
+  // 设置 > 常规 > 对话「任务结束时询问下一步」,同样只存在 daemon 配置里。
+  const [nextStepBox, setNextStepBox] = useState(initialAppearance.nextStepBox);
   // 设置 > 常规 > 侧边聊天保留时间(30m / 1d / forever),同样只存在 daemon 配置里。
   const [sideChatRetention, setSideChatRetention] = useState(initialAppearance.sideChatRetention);
   // 右侧详情面板拉出成独立窗口(lib/panelWindow.js)。面板窗口的外观跟着这里走。
@@ -485,6 +490,8 @@ export function App() {
     setFollowUpPrompts(next.followUpPrompts);
     setHomeIntentPrompts(next.homeIntentPrompts);
     setBusySendMode(next.busySendMode);
+    setConfirmMessageEdit(next.confirmMessageEdit);
+    setNextStepBox(next.nextStepBox);
     setSideChatRetention(next.sideChatRetention);
     setCodeTheme(next.codeTheme);
   }, [setCodeTheme, setColorTheme, setTheme, setThemeEffects, setThemeSounds, setThemeVariant, setUiPrefs]);
@@ -510,6 +517,8 @@ export function App() {
         followUpPrompts,
         homeIntentPrompts,
         busySendMode,
+        confirmMessageEdit,
+        nextStepBox,
         sideChatRetention,
         codeTheme: bootstrapAppearance?.codeTheme ?? codeThemePreference,
       },
@@ -526,6 +535,7 @@ export function App() {
   const changeAppearance = useCallback((patch, options) => (
     appearanceControllerRef.current.change(patch, options)
   ), []);
+  const changeConfirmMessageEdit = useCallback((next) => changeAppearance({ confirmMessageEdit: next }), [changeAppearance]);
   // 代码块 / 文件预览右上角的明暗按钮:全局生效并存进 daemon 外观偏好。
   useCodeThemeToggle(() => changeAppearance({
     codeTheme: toggledCodeTheme({ effective: codeTheme, natural: naturalCodeTheme }),
@@ -1186,6 +1196,9 @@ export function App() {
       setModelProfileRevision((value) => value + 1);
     });
   }, [authState]);
+
+  // 会话右键菜单的「消息通道」与顶栏电脑图标用的通道状态。
+  useEffect(() => (authState === 'ok' ? connectChannelBindings(connection, api) : undefined), [authState]);
 
   // 消息通道(QQ / Telegram):新的配对请求在窗口失焦时弹系统通知,否则页面内提示;
   // 某个平台绑定的会话集合变化时让侧栏立即刷新,电脑图标随之移动。
@@ -2457,6 +2470,9 @@ export function App() {
                 messageAutoCollapse={messageAutoCollapse}
                 followUpPrompts={followUpPrompts}
                 busySendMode={busySendMode}
+                nextStepBox={nextStepBox}
+                confirmMessageEdit={confirmMessageEdit}
+                onConfirmMessageEditChange={changeConfirmMessageEdit}
                 sideChatRetention={sideChatRetention}
                 permissionRequests={visiblePermissionEntries}
                 onPermissionDecision={handlePermissionDecision}
@@ -2551,6 +2567,10 @@ export function App() {
             onHomeIntentPromptsChange={(next) => changeAppearance({ homeIntentPrompts: next })}
             busySendMode={busySendMode}
             onBusySendModeChange={(next) => changeAppearance({ busySendMode: next })}
+            nextStepBox={nextStepBox}
+            onNextStepBoxChange={(next) => changeAppearance({ nextStepBox: next })}
+            confirmMessageEdit={confirmMessageEdit}
+            onConfirmMessageEditChange={changeConfirmMessageEdit}
             sideChatRetention={sideChatRetention}
             onSideChatRetentionChange={(next) => changeAppearance({ sideChatRetention: next })}
             onThemeVariantChange={(next) => changeAppearance({ themeVariant: next })}

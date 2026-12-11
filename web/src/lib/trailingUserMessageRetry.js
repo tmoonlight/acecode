@@ -1,3 +1,9 @@
+// A background notice the daemon only recorded (metadata.background_task.recorded):
+// it started no turn, so it does not move where the conversation stopped.
+function isRecordedNotice(item) {
+  return item?.kind === 'msg' && item.metadata?.background_task?.recorded === true;
+}
+
 // Use the complete transcript, before optimistic messages, collapsing or
 // windowing. Only an explicit, completed user stop may allow a non-user tail.
 export function trailingUserMessageRetryId({
@@ -7,7 +13,9 @@ export function trailingUserMessageRetryId({
   if (!sessionId || loadState !== 'loaded' || disabled || busy || abortPending ||
       status === 'running' || streamingId != null) return '';
   const transcript = Array.isArray(items) ? items : [];
-  let tail = transcript[transcript.length - 1];
+  let last = transcript.length - 1;
+  while (last >= 0 && isRecordedNotice(transcript[last])) last -= 1;
+  let tail = transcript[last];
   if (tail?.kind === 'termination_notice' && tail.source === 'user' &&
       tail.metadata?.transcript_only === true && tail.metadata?.user_aborted === true) {
     const expectedId = tail.metadata.retry_user_message_id;
@@ -15,7 +23,7 @@ export function trailingUserMessageRetryId({
     // The daemon binds this completed stop to the last real user message.
     // A later visible item invalidates the exception, including an error.
     tail = null;
-    for (let i = transcript.length - 2; i >= 0; i -= 1) {
+    for (let i = last - 1; i >= 0; i -= 1) {
       if (transcript[i]?.kind === 'msg' && transcript[i].role === 'user') {
         tail = transcript[i];
         break;

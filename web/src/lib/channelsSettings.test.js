@@ -9,6 +9,8 @@ import {
   channelBindingSignature,
   channelBoundLabel,
   channelBoundPlatform,
+  sessionChannelLabel,
+  switchableChannels,
   channelCardView,
   channelCards,
   channelErrorText,
@@ -445,6 +447,42 @@ run('群聊代答表单的草稿与校验', () => {
   assert.match(groupWatchPayload({ ...draft, prefix: 'x'.repeat(33) }).error, /32/);
   assert.match(groupWatchPayload({ ...draft, groups: 'g<1>' }).error, /群聊 ID/);
   assert.deepEqual(delegateRows(state.platforms.example).map((row) => row.title), ['项目群']);
+});
+
+// 场景:会话右键菜单的「消息通道」。QQ 在运行、机主私聊绑着 s1;Telegram 在运行、还没绑会话;
+// 飞书已配置但没连上(daemon 给 null);一个插件平台在运行。
+// 期望:只列 daemon 给了 owner_chat 的平台,按设置页的顺序;打勾的只有机主私聊绑着的那个。
+run('switchableChannels 只列正在运行的平台并标出当前连着的', () => {
+  const state = normalizeChannelsSnapshot({
+    platforms: [
+      { platform: 'example', plugin: true, label: 'Example IM', owner_chat: { session_id: '' } },
+      { platform: 'telegram', owner_chat: { session_id: '' } },
+      { platform: 'feishu', configured: true, owner_chat: null },
+      { platform: 'qq', owner_chat: { session_id: 's1' } },
+    ],
+  });
+  assert.deepEqual(switchableChannels(state, 's1'), [
+    { platform: 'qq', label: 'QQ', active: true },
+    { platform: 'telegram', label: 'Telegram', active: false },
+    { platform: 'example', label: 'Example IM', active: false },
+  ]);
+  assert.equal(switchableChannels(state, 's2').some((channel) => channel.active), false);
+  assert.equal(switchableChannels(state, '').some((channel) => channel.active), false);
+  assert.deepEqual(switchableChannels(normalizeChannelsSnapshot(null), 's1'), []);
+});
+
+// 场景:顶栏电脑图标。s1 绑在插件平台上,s2 没有绑定。
+// 期望:绑定的会话给出平台名提示,没绑定(含首页没有会话)返回空串、不画图标。
+run('sessionChannelLabel 给出会话绑定的平台', () => {
+  const state = normalizeChannelsSnapshot({
+    platforms: [{
+      platform: 'example', plugin: true, label: 'Example IM',
+      bindings: [{ key: 'k1', session_id: 's1' }],
+    }],
+  });
+  assert.equal(sessionChannelLabel(state, 's1'), '已绑定到 Example IM');
+  assert.equal(sessionChannelLabel(state, 's2'), '');
+  assert.equal(sessionChannelLabel(state, ''), '');
 });
 
 // 场景:侧栏渲染被插件平台绑定的会话(daemon 在 channel_bound 里给出 label)。

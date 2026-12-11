@@ -19,6 +19,10 @@ SessionPromptConfig SessionRegistry::prompt_config_snapshot() const {
         // 设置页改了之后下一次请求即生效。
         snapshot.diagram_surface = deps_.diagram_surface;
         if (deps_.config) snapshot.inline_visuals = deps_.config->inline_visuals;
+        // 「下一步」框只有 Web 画,headless 同样经过这里但不受这个开关影响。
+        if (deps_.config && deps_.diagram_surface == DiagramSurface::Web) {
+            snapshot.next_step_box = deps_.config->web_ui.next_step_box;
+        }
         return snapshot;
     };
     if (deps_.config_mutex) {

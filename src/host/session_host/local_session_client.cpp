@@ -88,6 +88,27 @@ bool LocalSessionClient::send_input(const std::string& session_id,
     return send_input(session_id, input);
 }
 
+namespace {
+
+// Ordinary submissions lazily refresh only before enqueue. Steering and
+// interruption deliberately remain unhooked because they target the
+// provider already captured by the active turn.
+void refresh_model_profile_before_turn(SessionRegistry& registry, SessionEntry& entry) {
+    auto reload = registry.reload_model_profile(entry.id, false);
+    if (!reload) return;
+    if (!reload->ok) {
+        LOG_WARN("[client] model profile reload failed; using current provider");
+        entry.loop->emit_system_message(
+            "Warning: model profile reload failed; continuing with the current provider.",
+            make_system_notice_metadata("model_profile_reload_failed"));
+    } else if (!reload->warning.empty()) {
+        entry.loop->emit_system_message("Warning: " + reload->warning,
+            make_system_notice_metadata("model_profile_warning", {{"text", reload->warning}}));
+    }
+}
+
+} // namespace
+
 bool LocalSessionClient::send_input(const std::string& session_id, const UserInput& input) {
     std::shared_lock<std::shared_mutex> migration_lock(environment::data_dir_write_mutex());
     if (environment::data_dir_writes_blocked()) return false;
@@ -96,22 +117,32 @@ bool LocalSessionClient::send_input(const std::string& session_id, const UserInp
         LOG_WARN("[client] send_input on unknown session " + session_id);
         return false;
     }
-    // Ordinary submissions lazily refresh only before enqueue. Steering and
-    // interruption deliberately remain unhooked because they target the
-    // provider already captured by the active turn.
-    if (auto reload = registry_.reload_model_profile(session_id, false)) {
-        if (!reload->ok) {
-            LOG_WARN("[client] model profile reload failed; using current provider");
-            entry->loop->emit_system_message(
-                "Warning: model profile reload failed; continuing with the current provider.",
-                make_system_notice_metadata("model_profile_reload_failed"));
-        } else if (!reload->warning.empty()) {
-            entry->loop->emit_system_message("Warning: " + reload->warning,
-                make_system_notice_metadata("model_profile_warning", {{"text", reload->warning}}));
-        }
-    }
+    refresh_model_profile_before_turn(registry_, *entry);
     registry_.maybe_start_auto_title(session_id, input);
     return entry->loop->submit(input);
+}
+
+EditedMessageResult LocalSessionClient::resend_edited_message(
+    const std::string& session_id, const EditedMessageRequest& request) {
+    SessionRegistry::PendingEditedMessage pending;
+    std::shared_ptr<SessionEntry> entry;
+    {
+        // Only admission needs the gate; migration refuses sessions with queued work.
+        std::shared_lock<std::shared_mutex> migration_lock(environment::data_dir_write_mutex());
+        if (environment::data_dir_writes_blocked()) {
+            return {EditedMessageStatus::Failed, "data directory migration is in progress", {}};
+        }
+        entry = registry_.acquire(session_id);
+        if (entry && entry->loop) refresh_model_profile_before_turn(registry_, *entry);
+        pending = registry_.submit_edited_message(session_id, request);
+    }
+    if (!pending.receipt.accepted) return *pending.result;
+    // The worker was idle, so this only waits for the transcript rewrite.
+    if (!pending.receipt.wait_for_completion(std::chrono::minutes(2))) {
+        return {EditedMessageStatus::Failed, "the session did not finish rewriting its transcript", {}};
+    }
+    if (pending.result->accepted()) registry_.maybe_start_auto_title(session_id, request.input);
+    return *pending.result;
 }
 
 bool LocalSessionClient::retry_last_user_message(
@@ -269,9 +300,7 @@ LocalSessionClient::snapshot_pending_questions(const std::string& session_id) {
 }
 
 void LocalSessionClient::abort(const std::string& session_id) {
-    auto entry = registry_.acquire(session_id);
-    if (!entry || !entry->loop) return;
-    entry->loop->abort();
+    registry_.stop_by_user(session_id);
 }
 
 } // namespace acecode

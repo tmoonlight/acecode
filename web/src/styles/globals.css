@@ -4813,6 +4813,12 @@ a.ace-thread-link:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
+/* 最后一条用户消息多一个编辑按钮。 */
+.group:hover .ace-msg-actions[data-can-edit="true"],
+.ace-msg-actions[data-can-edit="true"]:focus-within,
+.ace-msg-actions[data-can-edit="true"][data-fork-loading="true"] {
+  width: 82px;
+}
 .ace-msg-actions button {
   display: inline-flex;
   align-items: center;
@@ -4845,6 +4851,16 @@ a.ace-thread-link:focus-visible {
   color: var(--ace-fg);
   cursor: wait;
   opacity: 1;
+}
+
+/* 就地编辑的用户消息:与气泡同样的边距和字号,换成输入框的底色与强调色描边。
+   不带 ace-user-message-bubble:主题包给气泡铺的图案不适合垫在正在编辑的文字下面。 */
+.ace-user-message-editor {
+  min-width: 160px;
+  border: 1px solid var(--ace-accent);
+  border-radius: 14px 14px 4px 14px;
+  background: var(--ace-surface);
+  box-shadow: 0 0 0 2px rgba(var(--ace-accent-rgb), 0.15);
 }
 
 /* Sticky user prompt context while reviewing scrolled answers */

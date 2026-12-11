@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 namespace acecode::web {
@@ -69,6 +70,8 @@ void WebServer::Impl::register_channels() {
     CROW_ROUTE(app, "/api/channels").methods(crow::HTTPMethod::GET)
     ([this, gate, run](const crow::request& req) {
         if (auto rejected = gate(req)) return std::move(*rejected);
+        // 刚装好的插件、刚放进连接器目录的清单,打开页面时就该在列表里。
+        if (deps.sync_channel_platforms) deps.sync_channel_platforms();
         return run(req, [this] { return deps.channel_host->snapshot(); });
     });
 
@@ -120,6 +123,46 @@ void WebServer::Impl::register_channels() {
     ([this, gate, run](const crow::request& req, const std::string& platform) {
         if (auto rejected = gate(req)) return std::move(*rejected);
         return run(req, [this, &platform] { return deps.channel_host->owner_link(platform); });
+    });
+
+    // 会话右键菜单「消息通道」:把该平台机主的私聊换绑到这个会话。换哪个聊天由服务端决定(只能是机主的
+    // 私聊),会话也由服务端按 id 定位;子代理与已归档会话和 IM 里的 /sessions 一样不能切。
+    CROW_ROUTE(app, "/api/channels/<string>/sessions/<string>").methods(crow::HTTPMethod::POST)
+    ([this, gate, run](const crow::request& req, const std::string& platform, const std::string& session_id) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        const char* workspace = req.url_params.get("workspace");
+        return run(req, [this, &platform, &session_id, workspace] {
+            auto& runtime = deps.channel_host->platform(platform);
+            const auto ws = workspace && *workspace ? resolve_workspace(workspace)
+                                                    : std::make_optional(compatibility_workspace());
+            const auto entry = deps.session_registry ? deps.session_registry->acquire(session_id) : nullptr;
+            auto meta = ws ? find_session_meta_for_workspace(*ws, session_id) : std::nullopt;
+            if (!meta && entry && entry->no_workspace) {
+                // 还没发过消息的无项目会话只在内存里,磁盘上没有 meta。
+                meta.emplace();
+                meta->no_workspace = true;
+                meta->cwd = entry->cwd;
+                meta->parent_session_id = entry->parent_session_id;
+            }
+            if (!meta || meta->archived || !meta->parent_session_id.empty())
+                throw std::runtime_error("这个会话不能连接消息通道");
+            rc::RcSessionTarget target;
+            target.session_id = session_id;
+            target.no_workspace = meta->no_workspace;
+            if (!meta->no_workspace) {
+                target.workspace_hash = ws->hash;
+                target.cwd = ws->cwd;
+            } else {
+                target.cwd = meta->cwd.empty() ? no_workspace_session_cwd(session_id, no_workspace_cache_root())
+                                               : meta->cwd;
+            }
+            // 标题以内存里的为准(磁盘 meta 可能还没写到最新)。
+            target.title = entry && entry->sm ? entry->sm->current_title() : std::string{};
+            if (target.title.empty()) target.title = meta->title;
+            target.summary = meta->summary;
+            runtime.switch_owner_chat(target);
+            return deps.channel_host->snapshot();
+        });
     });
 
     // 群聊代答设置(插件平台声明了 watched_groups 才可用,openspec add-channel-platform-plugins D5)。

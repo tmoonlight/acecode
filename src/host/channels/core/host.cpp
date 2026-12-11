@@ -2,59 +2,65 @@
 
 #include "utils/logger.hpp"
 
+#include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace acecode::channels::core {
 
 ChannelHost::ChannelHost(std::filesystem::path root, HostServices services)
     : root_(std::move(root)), services_(std::move(services)) {
-    for (const auto& name : platform_names()) {
-        RuntimeServices runtime;
-        runtime.conversation = services_.conversation;
-        runtime.conversation.media_dir.clear();  // 由运行时放到 <root>/<platform>/media
-        const auto ref = lifetime_.ref(*this);
-        runtime.conversation.release_session = [ref](const std::string& session_id, const std::string& taker_key,
-                                                     const std::string& label) {
-            ref.with([&session_id, &taker_key, &label](ChannelHost& host) {
-                host.release_across(session_id, taker_key, label);
+    sync_platforms();
+}
+
+std::unique_ptr<PlatformRuntime> ChannelHost::make_runtime(const std::string& name) {
+    RuntimeServices runtime;
+    runtime.conversation = services_.conversation;
+    runtime.conversation.media_dir.clear();  // 由运行时放到 <root>/<platform>/media
+    const auto ref = lifetime_.ref(*this);
+    runtime.conversation.release_session = [ref](const std::string& session_id, const std::string& taker_key,
+                                                 const std::string& label) {
+        ref.with([&session_id, &taker_key, &label](ChannelHost& host) {
+            host.release_across(session_id, taker_key, label);
+        });
+    };
+    runtime.conversation.on_bindings_changed = [ref] { ref.with([](ChannelHost& host) { host.publish_all(); }); };
+    if (services_.make_transport) {
+        runtime.make_transport = services_.make_transport;
+    } else {
+        runtime.make_transport = [ref](const std::string& platform, const PlatformConfig& config,
+                                       ChannelStore& store) {
+            std::shared_ptr<im::Transport> transport;
+            ref.with([&transport, &platform, &config, &store](ChannelHost& host) {
+                transport = make_platform_transport(platform, config, store, host.services_);
             });
+            return transport;
         };
-        runtime.conversation.on_bindings_changed = [ref] { ref.with([](ChannelHost& host) { host.publish_all(); }); };
-        if (services_.make_transport) {
-            runtime.make_transport = services_.make_transport;
-        } else {
-            runtime.make_transport = [ref](const std::string& platform, const PlatformConfig& config,
-                                           ChannelStore& store) {
-                std::shared_ptr<im::Transport> transport;
-                ref.with([&transport, &platform, &config, &store](ChannelHost& host) {
-                    transport = make_platform_transport(platform, config, store, host.services_);
-                });
-                return transport;
-            };
-        }
-        if (services_.validate_credentials) {
-            runtime.validate_credentials = services_.validate_credentials;
-        } else {
-            runtime.validate_credentials = [ref](const std::string& platform, const nlohmann::json& credentials,
-                                                 std::string* error) {
-                nlohmann::json result;
-                ref.with([&result, &platform, &credentials, error](ChannelHost& host) {
-                    result = validate_platform_credentials(platform, credentials, host.services_, error);
-                });
-                return result;
-            };
-        }
-        runtime.broadcast = services_.broadcast;
-        runtime.current_pid = services_.current_pid;
-        runtime.standby_retry = services_.standby_retry;
-        runtimes_[name] = std::make_unique<PlatformRuntime>(name, root_ / name, std::move(runtime));
     }
+    if (services_.validate_credentials) {
+        runtime.validate_credentials = services_.validate_credentials;
+    } else {
+        runtime.validate_credentials = [ref](const std::string& platform, const nlohmann::json& credentials,
+                                             std::string* error) {
+            nlohmann::json result;
+            ref.with([&result, &platform, &credentials, error](ChannelHost& host) {
+                result = validate_platform_credentials(platform, credentials, host.services_, error);
+            });
+            return result;
+        };
+    }
+    runtime.broadcast = services_.broadcast;
+    runtime.current_pid = services_.current_pid;
+    runtime.standby_retry = services_.standby_retry;
+    return std::make_unique<PlatformRuntime>(name, root_ / name, std::move(runtime));
 }
 
 ChannelHost::~ChannelHost() { stop(); }
 
 void ChannelHost::start() {
-    for (const auto& name : platform_names()) runtimes_.at(name)->start();
+    std::lock_guard<std::mutex> sync(sync_mu_);
+    started_ = true;
+    for (auto* runtime : active_runtimes()) runtime->start();
 }
 
 void ChannelHost::stop() {
@@ -65,29 +71,100 @@ void ChannelHost::stop() {
         thread = std::move(bind_thread_);
     }
     if (thread.joinable()) thread.join();
-    for (const auto& name : platform_names()) runtimes_.at(name)->stop();
+    std::lock_guard<std::mutex> sync(sync_mu_);
+    started_ = false;
+    for (auto* runtime : active_runtimes()) runtime->stop();
 }
 
-bool ChannelHost::has_platform(const std::string& name) const { return runtimes_.count(name) > 0; }
+void ChannelHost::sync_platforms() {
+    std::vector<std::pair<PlatformRuntime*, std::string>> stopping, starting;
+    bool started = false;
+    {
+        std::lock_guard<std::mutex> sync(sync_mu_);
+        started = started_;
+        std::vector<std::pair<std::string, const PlatformSpec*>> desired;
+        for (const auto& name : platform_names())
+            if (const auto* spec = find_platform_spec(name)) desired.emplace_back(name, spec);
+        // 只有本函数改 slots_(由 sync_mu_ 串行),这里不持 slots_mu_ 也能读;新运行时在锁外构造。
+        std::map<std::string, std::unique_ptr<PlatformRuntime>> created;
+        for (const auto& [name, spec] : desired)
+            if (slots_.find(name) == slots_.end()) created[name] = make_runtime(name);
+        {
+            std::lock_guard<std::mutex> lock(slots_mu_);
+            for (auto& [name, slot] : slots_) {
+                if (!slot.spec) continue;
+                const auto kept = std::find_if(desired.begin(), desired.end(),
+                                               [&slot](const auto& item) { return item.second == slot.spec; });
+                if (kept != desired.end()) continue;
+                stopping.emplace_back(slot.runtime.get(), name);  // 被移除,或清单换了(下面再启动)
+                slot.spec = nullptr;
+            }
+            for (const auto& [name, spec] : desired) {
+                auto& slot = slots_[name];
+                if (slot.spec) continue;
+                if (!slot.runtime) slot.runtime = std::move(created[name]);
+                slot.spec = spec;
+                starting.emplace_back(slot.runtime.get(), name);
+            }
+        }
+        // 启停不持 slots_mu_:传输层停止时的回调会回到宿主取运行时列表。
+        for (const auto& [runtime, name] : stopping) runtime->stop();
+        if (started) {
+            for (const auto& [runtime, name] : starting) runtime->start();
+        }
+    }
+    if (!started || (stopping.empty() && starting.empty())) return;
+    for (const auto& [runtime, name] : stopping) {
+        const bool replaced = std::any_of(starting.begin(), starting.end(),
+                                          [&name](const auto& item) { return item.second == name; });
+        if (!replaced) LOG_INFO("[channels] platform removed: " + name);
+    }
+    for (const auto& [runtime, name] : starting) {
+        const bool replaced = std::any_of(stopping.begin(), stopping.end(),
+                                          [&name](const auto& item) { return item.second == name; });
+        LOG_INFO(std::string("[channels] platform ") + (replaced ? "restarted with a new manifest: " : "added: ") +
+                 name);
+    }
+    if (services_.broadcast) services_.broadcast("channels_platforms", nlohmann::json::object());
+}
+
+std::vector<PlatformRuntime*> ChannelHost::active_runtimes() const {
+    std::vector<PlatformRuntime*> runtimes;
+    const auto names = platform_names();
+    std::lock_guard<std::mutex> lock(slots_mu_);
+    for (const auto& name : names) {
+        const auto it = slots_.find(name);
+        if (it != slots_.end() && it->second.spec) runtimes.push_back(it->second.runtime.get());
+    }
+    return runtimes;
+}
+
+bool ChannelHost::has_platform(const std::string& name) const {
+    std::lock_guard<std::mutex> lock(slots_mu_);
+    const auto it = slots_.find(name);
+    return it != slots_.end() && it->second.spec;
+}
 
 PlatformRuntime& ChannelHost::platform(const std::string& name) {
-    const auto it = runtimes_.find(name);
-    if (it == runtimes_.end()) throw std::invalid_argument("未知的消息通道平台");
-    return *it->second;
+    std::lock_guard<std::mutex> lock(slots_mu_);
+    const auto it = slots_.find(name);
+    if (it == slots_.end() || !it->second.spec) throw std::invalid_argument("未知的消息通道平台");
+    return *it->second.runtime;
 }
 
 nlohmann::json ChannelHost::snapshot() const {
     nlohmann::json platforms = nlohmann::json::array();
     nlohmann::json binds = nlohmann::json::object();
-    for (const auto& spec : platform_specs()) {
-        platforms.push_back(runtimes_.at(spec.name)->snapshot());
-        if (spec.scan_bind) binds[spec.name] = bind_state(spec.name);
+    for (auto* runtime : active_runtimes()) {
+        platforms.push_back(runtime->snapshot());
+        const auto* spec = find_platform_spec(runtime->platform());
+        if (spec && spec->scan_bind) binds[spec->name] = bind_state(spec->name);
     }
     return {{"platforms", platforms}, {"binds", binds}};
 }
 
 void ChannelHost::publish_all() {
-    for (const auto& name : platform_names()) runtimes_.at(name)->publish_state();
+    for (auto* runtime : active_runtimes()) runtime->publish_state();
 }
 
 void ChannelHost::publish_bind(const nlohmann::json& state) {
@@ -217,21 +294,21 @@ nlohmann::json ChannelHost::owner_link(const std::string& name) {
 
 std::map<std::string, std::string> ChannelHost::bound_sessions() const {
     std::map<std::string, std::string> out;
-    for (const auto& name : platform_names())
-        for (const auto& id : runtimes_.at(name)->bound_session_ids()) out[id] = name;
+    for (auto* runtime : active_runtimes())
+        for (const auto& id : runtime->bound_session_ids()) out[id] = runtime->platform();
     return out;
 }
 
 GroupSendResult ChannelHost::send_to_group(const std::string& session_id, const std::string& text) {
-    for (const auto& name : platform_names()) {
-        if (auto result = runtimes_.at(name)->send_to_group(session_id, text)) return *result;
+    for (auto* runtime : active_runtimes()) {
+        if (auto result = runtime->send_to_group(session_id, text)) return *result;
     }
     return {false, "本会话没有绑定消息通道的群聊"};
 }
 
 void ChannelHost::release_across(const std::string& session_id, const std::string& taker_key,
                                  const std::string& label) {
-    for (const auto& name : platform_names()) runtimes_.at(name)->release_session(session_id, taker_key, label);
+    for (auto* runtime : active_runtimes()) runtime->release_session(session_id, taker_key, label);
 }
 
 } // namespace acecode::channels::core

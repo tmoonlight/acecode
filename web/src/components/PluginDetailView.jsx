@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { pluginRunsAndUrls } from '../lib/plugins.js';
-import { kindPhrase, pluginComponentCounts, pluginPublisher } from '../lib/pluginsPage.js';
+import { kindPhrase, pluginComponentCounts, pluginHooksPending, pluginPublisher } from '../lib/pluginsPage.js';
+import { requestOpenSetting } from '../lib/settingsNavigation.js';
 import { Toggle } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Badge, OfficialMark, PluginIcon, PluginMoreMenu, primaryButtonClass, secondaryButtonClass } from './PluginParts.jsx';
@@ -80,6 +81,7 @@ function contentsOf(plugin, entry) {
       mcp: plugin.mcp.map((server) => server.id),
       effects: plugin.effects,
       agents: plugin.agents,
+      channels: plugin.channels.map((channel) => channel.label),
     };
   }
   return entry.components;
@@ -87,7 +89,7 @@ function contentsOf(plugin, entry) {
 
 export function PluginDetailView({
   plugin = null, entry = null, workspace = '', busy = '',
-  onBack, onToggle, onLayer, onOption, onRemove, onInstall,
+  onBack, onToggle, onLayer, onOption, onRemove, onInstall, onTrustHooks,
 }) {
   const [tab, setTab] = useState('overview');
   const name = plugin?.displayName || entry?.displayName || '';
@@ -132,6 +134,16 @@ export function PluginDetailView({
               {update && (
                 <button type="button" className={secondaryButtonClass} disabled={working} onClick={() => onInstall(update)}>
                   {`更新到 ${update.version}`}
+                </button>
+              )}
+              {pluginHooksPending(plugin) && onTrustHooks && (
+                <button type="button" className={secondaryButtonClass} disabled={working} onClick={() => onTrustHooks(plugin)}>
+                  信任钩子
+                </button>
+              )}
+              {plugin.enabled && plugin.channels.length > 0 && (
+                <button type="button" className={secondaryButtonClass} onClick={() => requestOpenSetting({ section: 'channels' })}>
+                  去连接
                 </button>
               )}
               <Toggle on={plugin.enabled} disabled={working} ariaLabel={`启用 ${name}`}
@@ -193,6 +205,7 @@ export function PluginDetailView({
             <ComponentRow label="钩子" items={contents.hooks} />
             <ComponentRow label="MCP 服务器" items={contents.mcp} />
             <ComponentRow label="特效" items={contents.effects} />
+            <ComponentRow label="消息通道" items={contents.channels} />
             <ComponentRow label="子代理" items={contents.agents} />
           </div>
         )}

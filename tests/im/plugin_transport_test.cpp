@@ -257,6 +257,43 @@ TEST_F(PluginTransportTest, InitializeReasonIsUserOnlyForTheFirstStartAfterTheUs
     EXPECT_EQ(reasons, (std::vector<std::string>{"user", "auto"}));
 }
 
+// 场景:插件启动后发现自己跑不起来(例如本机没有它要的运行环境),报一条失败状态就退出,
+// 没有回复 initialize。
+// 期望:卡片上看到的是插件给的说明,而不是笼统的「插件进程已退出」;仍按退避重试。
+// 回归:初始化完成前的事件只在初始化成功后补发,插件直接退出时说明会丢掉。
+TEST_F(PluginTransportTest, FailureReportedBeforeInitializeIsShown) {
+    start({"--refuse", "python 3.10 is required"});
+    ASSERT_TRUE(wait_until([this] { return transport->status().state == LinkState::Retrying; }));
+    EXPECT_EQ(transport->status().detail, "python 3.10 is required");
+}
+
+#ifdef _WIN32
+// 场景:插件的 Windows 入口是批处理文件,安装目录带空格(用户名带空格时数据目录就是这样),
+// 参数里也有带空格的路径。
+// 期望:批处理照常启动,参数原样传到它拉起的程序,通道连上;停止时先收到 shutdown。
+// 回归:以前拼成 cmd /c "脚本" ... "参数",引号多于两个时 cmd 剥掉首尾引号,脚本路径从空格处截断,
+// 报「不是内部或外部命令」。
+TEST_F(PluginTransportTest, BatchEntryStartsFromAFolderWithSpaces) {
+    const auto folder = dir / "Zhang San" / "my plugin";
+    std::filesystem::create_directories(folder);
+    const auto entry = folder / "connector.cmd";
+    std::ofstream(entry, std::ios::binary) << "@echo off\r\n\"" << ACECODE_FAKE_CHANNEL_PLUGIN_PATH << "\" %*\r\n";
+    PluginTransportOptions options;
+    options.platform = "example";
+    options.command = path_to_utf8(entry);
+    options.args = {"--log", path_to_utf8(folder / "frames.log"), "--name", "Zhang San", "--no-inbound"};
+    options.cwd = path_to_utf8(folder);
+    options.initial_backoff = std::chrono::milliseconds(50);
+    transport = std::make_unique<PluginTransport>(std::move(options));
+    transport->start({});
+    ASSERT_TRUE(wait_until([this] { return transport->status().state == LinkState::Connected; }))
+        << transport->status().detail;
+    EXPECT_EQ(transport->status().display_name, "Zhang San");
+    transport->stop();
+    EXPECT_TRUE(logged(folder / "frames.log", "shutdown"));
+}
+#endif
+
 // 场景:插件给的入站地址不合法(私聊 chat 与 sender 不同、缺 message_id)。
 // 期望:解析拒绝,不交给核心。
 TEST(PluginInboundParse, RejectsInvalidAddresses) {

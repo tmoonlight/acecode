@@ -13,9 +13,10 @@ ACECode 的插件目录约定与 Claude Code 相同：Claude Code 插件大多�
 | 在某个时机自动检查、补上下文或拦截 | 钩子 | `hooks/hooks.json` |
 | 让模型调用外部系统 | MCP 服务器 | `.mcp.json` |
 | 一轮对话结束时在窗口上播放动画 | 特效（ACECode 独有） | `effects/*.html` |
+| 在某个聊天软件里收发消息、驱动会话 | 消息通道（ACECode 独有） | 根目录 `channel-platform.json` |
 | 让用户能开关或填写的设置 | 选项 | 说明文件的 `userConfig` |
 
-一条原则：ACECode 不把第三方代码加载进自己的进程。插件里要运行的东西都作为子进程运行（钩子、stdio MCP 服务器），或者放进隔离的网页框里（特效）。
+一条原则：ACECode 不把第三方代码加载进自己的进程。插件里要运行的东西都作为子进程运行（钩子、stdio MCP 服务器、消息通道的连接程序），或者放进隔离的网页框里（特效）。
 
 ## 示例：烟花
 
@@ -71,7 +72,9 @@ fireworks/
 
 ### 钩子
 
-插件钩子以 `plugin` 来源出现在 设置 > 钩子 里，和其它钩子一样要审核后才运行。来源标识是 `plugin:<插件名>`，与安装目录无关：升级后定义原文没变，原来的信任继续有效；定义变了回到待审核。安装、导入时可以勾选「信任这些钩子命令」，或运行 `acecode plugin trust <插件名>`。
+插件钩子以 `plugin` 来源出现在 设置 > 钩子 里，和其它钩子一样要用户信任后才运行。来源标识是 `plugin:<插件名>`，与安装目录无关：升级后定义原文没变，原来的信任继续有效；定义变了回到待信任。
+
+在插件页安装（官方插件、上传、从 Claude Code 导入）带钩子的插件，装好后当场弹出确认，列出每条钩子实际运行的命令：点「信任」这些钩子从此生效，点「暂不信任」插件照常可用、钩子不运行。还有钩子没信任的插件在列表里标着「钩子待信任」，详情右上角有「信任钩子」。ACECode 不按来源自动信任，官方插件也要点这一下。命令行用 `acecode plugin add --trust-hooks` 或 `acecode plugin trust <插件名>`。
 
 执行时：
 
@@ -101,6 +104,28 @@ fireworks/
 - 页面放在盖满窗口、点击穿透、只允许脚本的隔离框里（`sandbox="allow-scripts"`），宿主把禁止一切网络请求的 CSP 作为文档第一个元素注入。页面必须是单个 HTML 文件，背景保持透明。daemon 以纯文本返回页面内容，浏览器直接打开那个地址也不会在 daemon 源下执行。
 - TUI 没有特效。
 
+### 消息通道
+
+插件根目录放一份 `channel-platform.json`（格式与协议见 [channel-platform-plugin.md](channel-platform-plugin.md)），这个插件就带一个消息通道：
+
+```
+my-chat/
+├── .acecode-plugin/plugin.json   名字、选项（账号、地址等）
+├── channel-platform.json         通道清单：平台名、卡片名、要启动的程序
+└── bin/connector                 连接程序（常驻子进程，标准输入输出每行一个 JSON）
+```
+
+- 插件装好并在全局启用后，设置 > 集成 > 消息通道 里立刻多出这个平台的卡片，不用重启 ACECode，也不用钩子或命令把连接程序拷到别处。插件详情右上角的「去连接」直接跳到那里。
+- 用户点「连接」之后才运行连接程序。工作目录是插件的安装目录，环境变量与钩子相同：`ACECODE_PLUGIN_ROOT`、`ACECODE_PLUGIN_DATA`、`ACECODE_PLUGIN_NAME`、每个选项的 `ACECODE_PLUGIN_OPTION_<KEY>`，以及对应的 `CLAUDE_*` 别名。连接程序直接从这些变量读账号等选项，不需要另外的配置文件。
+- 用户改了插件选项、插件升级到新版本：正在运行的连接程序停掉，按新值重新启动，之前连着的自动连回。
+- 停用或卸载插件：连接断开，卡片消失；通道的配置与授权名单留在 `<数据目录>/channels/<平台名>/`，重新启用后接着用。
+- 通道属于整个 ACECode，只看全局层的启用状态，不随工作区变化。
+- 清单有问题（`schema` 不对、`command` 指向的文件不存在、平台名与内置平台重名）时插件其余部分照常安装，通道不出现，兼容性报告的「需要作者修改」里写明原因。
+- 平台名与 `<数据目录>/connectors/` 里的清单相同时，插件里的生效。
+- 同一个包要在 Windows 和其它系统上都能用时，清单里加 `commandWindows`（`.exe` / `.cmd` / `.bat`）：无扩展名的脚本在 Windows 上启动不了。
+
+连接程序要保存登录状态、日志等，写 `${ACECODE_PLUGIN_DATA}`，不要写安装目录（每次升级都换新目录）。
+
 ### 选项
 
 `userConfig` 的值保存在安装记录里（不在 `config.json`），在 设置 > 集成 > 插件 的插件详情里改，或运行 `acecode plugin set <插件名> <key>=<value>`。`sensitive: true` 的选项暂不支持，不会保存。
@@ -110,7 +135,6 @@ fireworks/
 - `agents/*.md`（子代理定义）：列出但不加载。
 - 插件里的 LSP 配置、输出风格、Claude 的 `channels`。
 - 插件市场（`marketplace.json`、从 git 安装）。
-- 插件里的消息平台。
 
 这些都会出现在兼容性报告的「已忽略」里。
 
@@ -130,7 +154,7 @@ fireworks/
 
 默认显示「你的插件」的前几项，点击「显示全部」可按状态查看完整列表。在设置中选择工作区后，列表按「需要处理 / 本工作区 / 已启用 / 未启用」分组，详情的「设置」页签可调整各层启用状态。
 
-官方插件来自主题工坊站点的 `/api/plugins`（工坊地址由更新源推出，端口加 10000）。安装时 daemon 只接受目录里出现过的条目 key（插件包 SHA-256），自己拼下载地址、核对哈希后安装，来源记为 `official`；带钩子或 MCP 服务器的插件安装前先确认。目录拿不到时主页面显示「无法连接官方插件目录」，已安装的插件照常显示。预装插件从官方目录更新后来源变成 `official`，卸载时同样记为不再自动装回。
+官方插件来自主题工坊站点的 `/api/plugins`（工坊地址由更新源推出，端口加 10000）。安装时 daemon 只接受目录里出现过的条目 key（插件包 SHA-256），自己拼下载地址、核对哈希后安装，来源记为 `official`；带 MCP 服务器的插件安装前先确认（MCP 服务器一装上就启动），带钩子的装好后弹信任确认。目录拿不到时主页面显示「无法连接官方插件目录」，已安装的插件照常显示。预装插件从官方目录更新后来源变成 `official`，卸载时同样记为不再自动装回。
 
 | 操作 | 命令行 | 界面 | TUI |
 |---|---|---|---|
@@ -141,16 +165,18 @@ fireworks/
 | 撤销工作区设置 | `acecode plugin reset <名字> --scope project\|local` | 设置页插件详情 > 设置 > 跟随上一级 | `/plugins reset <名字> project\|local` |
 | 改选项 | `acecode plugin set <名字> key=value` | 插件详情 > 设置 | |
 | 卸载 | `acecode plugin remove <名字> [--purge]` | 插件行或详情的「⋯ > 卸载」 | |
-| 信任钩子 | `acecode plugin trust <名字>` | 设置 > 钩子 | |
+| 信任钩子 | `acecode plugin trust <名字>` | 安装后的确认、插件详情的「信任钩子」、设置 > 钩子 | |
 | 从 Claude Code 迁移 | `acecode plugin import claude [--list] [<id>...]` | 插件页 > 添加 > 从 Claude Code 导入 | |
 
 在会话里让模型安装：内置技能 `plugin-creator` 带两个工具，加载这个技能后才出现在工具表里。`inspect_plugin` 只读检查一个插件文件夹（不收 zip，免得只读工具往数据目录解压）；`install_plugin` 安装文件夹或 zip，要走权限确认，由正在运行的 ACECode 自己执行，装完立即生效（daemon 当场重建钩子注册表与 MCP 运行时，TUI 当场更新 MCP；新钩子反正要先审核）。相对路径按会话目录解析。工具从不信任钩子；无人值守的 goal 回合里装上但停用；定时任务里不开放。技能不让模型在终端里跑 `acecode plugin`：终端找到的 acecode 可能是另一个版本，装进的位置也可能不同。
 
 覆盖安装保留启用状态和选项。不想安装、只试一次：`acecode -p --plugin-dir <文件夹> --enable-skills <插件名>:<技能名> "..."`。
 
-改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP。
+改动何时生效：技能与命令每次读取都看最新的安装记录，立即生效。设置页的操作会让当前 daemon 立即重建钩子注册表和 MCP 运行时，并让消息通道跟上；命令行改动后，正在运行的 ACECode 要重启才会更新钩子和 MCP，消息通道在几秒内自己跟上（每个 daemon 每 5 秒核对一次）。
 
 主题工坊网站的「插件市场」页签与插件页的「官方插件」是同一份目录；网站下载的 zip 也可以用「上传插件」或 `acecode plugin add <zip> --sha256 <值>` 安装。
+
+把自己的插件放进这份目录：在工坊网站的「插件市场」页签点「上传插件」，提交插件 zip（最大 16 MB）。上传的插件先待审核，工坊管理员通过后才出现在目录里；更新已公开的插件时要增加版本号。
 
 ## 工作区级启用
 
@@ -198,7 +224,7 @@ TUI 和 headless 只服务一个工作区，启动时就按当前目录分层。
 - 读取（base 层，技能 / 钩子 / MCP 都从这里取已启用插件）：`src/base/plugins/`。进程级快照默认关闭，daemon、TUI、headless 启动时各自开启（`initialize_process_plugins`）。
 - 安装、卸载、Claude 导入、预装同步：`src/adapters/plugin_install/`。
 - 会话工具：`src/adapters/plugin_install/plugin_install_tool.cpp`；装完后的运行时刷新（设置页接口与工具共用）在 `src/apps/web/plugin_runtime_refresh.cpp`。
-- 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`。
+- 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`；消息通道在 `src/apps/daemon/im_channels.cpp`（收集清单、运行期对账）与 `src/host/channels/core/host.cpp`（平台增删）。
 - 命令行 `src/apps/cli/plugins_cli.cpp`，TUI `src/apps/tui/commands/plugins_command.cpp`，HTTP `src/apps/web/routes/routes_plugins.cpp`。
 - 前端：`web/src/components/PluginsSettings.jsx`、`web/src/components/PluginEffectsLayer.jsx`、`web/src/lib/plugins.js`、`web/src/lib/pluginEffects.js`。
 - 工作区分层：`src/base/plugins/plugin_settings.cpp`，项目根规则 `src/base/utils/project_root.cpp`。

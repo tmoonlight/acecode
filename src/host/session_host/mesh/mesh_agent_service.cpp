@@ -5,6 +5,7 @@
 #include "session/mesh_tree_index.hpp"
 #include "session/session_manager.hpp"
 #include "session_host/session_registry.hpp"
+#include "tool/background_tasks.hpp"
 #include "tool/tool_executor.hpp"
 #include "utils/logger.hpp"
 
@@ -57,6 +58,9 @@ void MeshAgentService::attach() {
             auto self = weak.lock();
             return self ? self->tree_busy_reason(session_id) : std::string{};
         });
+    deps_.registry->set_agent_tree_stop([weak](const std::string& session_id) {
+        if (auto self = weak.lock()) self->stop_descendants(session_id);
+    });
 }
 
 void MeshAgentService::set_on_agent_loaded(AgentLoadedCallback callback) {
@@ -92,7 +96,10 @@ std::vector<std::string> MeshAgentService::saved_model_names() const {
 
 void MeshAgentService::shutdown() {
     if (stopped_.exchange(true)) return;
-    if (deps_.registry) deps_.registry->set_swarm_mode_guard({});
+    if (deps_.registry) {
+        deps_.registry->set_swarm_mode_guard({});
+        deps_.registry->set_agent_tree_stop({});
+    }
     set_on_agent_loaded({});
     std::vector<ScopedSubscription> subscriptions;
     {
@@ -525,6 +532,46 @@ std::string MeshAgentService::interrupt(const ToolContext& ctx, const std::strin
         if (AgentLoop* loop = loop_for(record->session_id, keep)) loop->abort();
     }
     return {};
+}
+
+void MeshAgentService::stop_descendants(const std::string& session_id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Tree* tree = nullptr;
+    std::optional<AgentPath> base;
+    if (const auto it = trees_.find(session_id); it != trees_.end()) {
+        tree = it->second.get();
+        base = AgentPath::root();
+    } else {
+        for (const auto& [root_id, candidate] : trees_) {
+            for (const auto& [path, record] : candidate->agents) {
+                if (record.session_id != session_id) continue;
+                tree = candidate.get();
+                base = AgentPath::parse(path);
+            }
+        }
+    }
+    if (!tree || !base) return;
+    std::shared_ptr<SessionEntry> stopped_keep;
+    AgentLoop* stopped = loop_for(session_id, stopped_keep);
+    for (auto& [path, record] : tree->agents) {
+        const auto parsed = AgentPath::parse(path);
+        if (record.session_id.empty() || record.session_id == session_id || !parsed ||
+            !parsed->has_prefix(base->str())) continue;
+        bool had_work = false;
+        for (auto& held : record.held_mail) {
+            had_work = had_work || held.second;
+            held.second = false;
+        }
+        std::shared_ptr<SessionEntry> keep;
+        AgentLoop* loop = record.resident && !record.evicting ? loop_for(record.session_id, keep) : nullptr;
+        if (loop) {
+            had_work = had_work || loop->is_busy() || loop->has_background_activity();
+            loop->stop_work(AgentLoop::StopScope::Subagent);
+        }
+        if (had_work && stopped) {
+            stopped->deliver_background_notice(make_stopped_agent_notice(record.session_id, path));
+        }
+    }
 }
 
 std::string MeshAgentService::wait(const ToolContext& ctx, std::chrono::milliseconds timeout,

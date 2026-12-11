@@ -32,10 +32,18 @@ public:
     void start();
     void stop();
 
+    // 按当前平台表(platforms.hpp)对账,任意线程可调,平台表没变时什么都不做:
+    //   新出现的平台   建运行时;宿主已启动就立即启动它(之前开着的会自动连接)
+    //   清单变了的平台 停掉再启动,连接用新的程序与环境变量
+    //   消失的平台     停掉并从快照里隐藏;配置留在磁盘上,平台回来时接着用
+    // 有变化时广播 channels_platforms,设置页据此重新取整份快照。
+    void sync_platforms();
+
     // {"platforms":[平台快照...], "binds":{"qq":{扫码状态}, "weixin":{...}}}
     nlohmann::json snapshot() const;
     bool has_platform(const std::string& name) const;
-    // 未知平台抛 std::invalid_argument。
+    // 未知平台(含已被移除的插件平台)抛 std::invalid_argument。
+    // 运行时对象在宿主存活期内不销毁:平台被移除后,还握着引用的调用方只会得到「尚未启动」。
     PlatformRuntime& platform(const std::string& name);
 
     // 扫码绑定(QQ、微信):同一时间只允许一个流程(重复发起抛 std::runtime_error,
@@ -57,6 +65,14 @@ public:
     GroupSendResult send_to_group(const std::string& session_id, const std::string& text);
 
 private:
+    // spec 为空 = 平台已被移除(运行时已停,不出现在快照里)。
+    struct Slot {
+        std::unique_ptr<PlatformRuntime> runtime;
+        const PlatformSpec* spec = nullptr;
+    };
+    std::unique_ptr<PlatformRuntime> make_runtime(const std::string& name);
+    // 当前在用的运行时,按平台表的顺序。
+    std::vector<PlatformRuntime*> active_runtimes() const;
     void release_across(const std::string& session_id, const std::string& taker_key, const std::string& label);
     void publish_all();
     void publish_bind(const nlohmann::json& state);
@@ -67,7 +83,11 @@ private:
 
     std::filesystem::path root_;
     HostServices services_;
-    std::map<std::string, std::unique_ptr<PlatformRuntime>> runtimes_;
+    std::mutex sync_mu_;      // 串行化 start / stop / sync_platforms
+    bool started_ = false;    // 持 sync_mu_ 访问
+    // 叶子锁:只保护 slots_ 的结构与 spec 字段,持有时不调用运行时。条目只增不删。
+    mutable std::mutex slots_mu_;
+    std::map<std::string, Slot> slots_;
 
     mutable std::mutex bind_mu_;
     nlohmann::json bind_state_ = {{"phase", "idle"}};  // 最近一次扫码流程的状态(带 platform)

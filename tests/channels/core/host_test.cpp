@@ -469,5 +469,211 @@ TEST_F(ChannelHostTest, ResumeTransfersBindingAcrossPlatforms) {
     host.stop();
 }
 
+rc::RcSessionTarget switch_target(const std::string& id, const std::string& title) {
+    rc::RcSessionTarget target;
+    target.session_id = id;
+    target.cwd = "C:/work/" + id;
+    target.workspace_hash = "ws1";
+    target.title = title;
+    return target;
+}
+
+// 场景:Telegram 已连接、机主还没说过话(没有任何绑定),用户在 ACECode 的会话右键菜单里选 Telegram;
+// 之后机主在 Telegram 里发消息,用户又对同一个会话再选一次。
+// 期望:机主私聊绑到这个会话并收到提示;消息进入这个会话而不是另开新会话;重复选择不再发提示。
+// 快照的 owner_chat 跟着变,菜单据此打勾。
+TEST_F(ChannelHostTest, DesktopSwitchBindsOwnerChat) {
+    ChannelHost host(root, services());
+    host.start();
+    connect_telegram(host);
+    sessions.add_session("s-desktop", "C:/work/s-desktop", "ws1", false, "修复登录");
+    EXPECT_EQ(platform_of(host, "telegram")["owner_chat"].value("session_id", "?"), "");
+    host.platform("telegram").switch_owner_chat(switch_target("s-desktop", "修复登录"));
+    EXPECT_EQ(host.bound_sessions().at("s-desktop"), "telegram");
+    EXPECT_EQ(platform_of(host, "telegram")["owner_chat"].value("session_id", "?"), "s-desktop");
+    const auto telegram = latest("telegram");
+    ASSERT_TRUE(telegram->wait_said("已切换到会话:修复登录"));
+    EXPECT_EQ(telegram->sent()[0].to.key(), private_address("1").key());
+    telegram->inject(message(private_address("1"), "继续", "m1"));
+    ASSERT_TRUE(wait_until([&] { return sessions.input_log().size() == 1; }));
+    EXPECT_EQ(sessions.input_log()[0].first, "s-desktop");
+    EXPECT_TRUE(sessions.created_log().empty());
+    const auto count = telegram->sent_count();
+    host.platform("telegram").switch_owner_chat(switch_target("s-desktop", "修复登录"));
+    EXPECT_EQ(telegram->sent_count(), count);
+    host.stop();
+}
+
+// 场景:会话绑在 Telegram 上,用户在右键菜单里把它换到 QQ,再换回 Telegram。
+// 期望:每次只有一个平台绑着它,被换下的一侧收到转移提示。换回来能成功:机主私聊的地址不依赖
+// 已有绑定(会话被接走时 Telegram 那条绑定已经删了)。
+TEST_F(ChannelHostTest, DesktopSwitchMovesSessionBetweenPlatforms) {
+    ChannelHost host(root, services());
+    host.start();
+    connect_telegram(host);
+    host.platform("qq").set_credentials({{"app_id", "A1"}, {"app_secret", "secret-1"}});
+    host.platform("qq").set_owner("user:Q1", "机主");
+    host.platform("qq").set_enabled(true);
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "会话一");
+    host.platform("telegram").switch_owner_chat(switch_target("s1", "会话一"));
+    host.platform("qq").switch_owner_chat(switch_target("s1", "会话一"));
+    EXPECT_EQ(host.bound_sessions().at("s1"), "qq");
+    EXPECT_EQ(platform_of(host, "telegram")["owner_chat"].value("session_id", "?"), "");
+    EXPECT_TRUE(latest("telegram")->wait_said("当前会话已转到QQ 私聊"));
+    EXPECT_TRUE(latest("qq")->wait_said("已切换到会话:会话一"));
+    host.platform("telegram").switch_owner_chat(switch_target("s1", "会话一"));
+    EXPECT_EQ(host.bound_sessions().at("s1"), "telegram");
+    EXPECT_TRUE(latest("qq")->wait_said("当前会话已转到Telegram 私聊"));
+    host.stop();
+}
+
+// 场景:机主私聊绑着的会话正在执行,用户在右键菜单里把 Telegram 换到另一个会话。
+// 期望:原会话不被中止、转到后台,提示里说明它仍在执行;之后的回复只来自新会话。
+TEST_F(ChannelHostTest, DesktopSwitchLeavesBusySessionRunning) {
+    ChannelHost host(root, services());
+    host.start();
+    connect_telegram(host);
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "长任务");
+    sessions.add_session("s2", "C:/work/s2", "ws1", false, "会话二");
+    host.platform("telegram").switch_owner_chat(switch_target("s1", "长任务"));
+    sessions.set_busy("s1", true);
+    host.platform("telegram").switch_owner_chat(switch_target("s2", "会话二"));
+    const auto telegram = latest("telegram");
+    EXPECT_TRUE(telegram->wait_said("原会话「长任务」仍在后台执行"));
+    EXPECT_TRUE(sessions.abort_log().empty());
+    sessions.assistant("s1", "长任务的输出");
+    sessions.assistant("s2", "会话二的输出");
+    EXPECT_TRUE(telegram->wait_said("会话二的输出"));
+    EXPECT_FALSE(telegram->said("长任务的输出"));
+    host.stop();
+}
+
+// 场景:平台还没有机主、平台已关闭、平台鉴权失败停止重试、目标会话已被删除时换绑。
+// 期望:一律拒绝并保持原绑定;前三种情况快照的 owner_chat 为 null,右键菜单不列出这个平台。
+TEST_F(ChannelHostTest, DesktopSwitchNeedsRunningPlatformOwnerAndSession) {
+    ChannelHost host(root, services());
+    host.start();
+    auto& telegram = host.platform("telegram");
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "会话一");
+    telegram.set_credentials({{"token", "100:abcdefgh1234"}});
+    telegram.set_enabled(true);
+    EXPECT_TRUE(platform_of(host, "telegram")["owner_chat"].is_null());
+    EXPECT_THROW(telegram.switch_owner_chat(switch_target("s1", "会话一")), std::runtime_error);
+    telegram.set_owner("user:1", "机主");
+    telegram.switch_owner_chat(switch_target("s1", "会话一"));
+    EXPECT_THROW(telegram.switch_owner_chat(switch_target("gone", "已删除")), std::runtime_error);
+    EXPECT_EQ(platform_of(host, "telegram")["owner_chat"].value("session_id", "?"), "s1");
+    latest("telegram")->report(im::LinkState::Failed, "令牌无效");
+    EXPECT_TRUE(platform_of(host, "telegram")["owner_chat"].is_null());
+    telegram.set_enabled(false);
+    EXPECT_TRUE(platform_of(host, "telegram")["owner_chat"].is_null());
+    sessions.add_session("s2", "C:/work/s2", "ws1", false, "会话二");
+    EXPECT_THROW(telegram.switch_owner_chat(switch_target("s2", "会话二")), std::runtime_error);
+    EXPECT_EQ(host.bound_sessions().count("s2"), 0u);
+    host.stop();
+}
+
+// 插件平台的清单(测试里不真的启动程序:传输层由工厂注入)。env 模拟插件选项。
+PlatformSpec plugin_spec(const std::string& name, const std::string& option = {}) {
+    PlatformSpec spec;
+    spec.name = name;
+    spec.label = "Example IM";
+    spec.owner_binding = OwnerBinding::Self;
+    PluginLaunch launch;
+    launch.manifest_dir = "/plugins/" + name;
+    launch.command = "/plugins/" + name + "/connector";
+    if (!option.empty()) launch.env.emplace_back("ACECODE_PLUGIN_OPTION_TOKEN", option);
+    spec.plugin = std::move(launch);
+    return spec;
+}
+
+// 场景:本人账号模型的插件平台(没有单独的机主记录),用户在右键菜单里把它换到一个会话。
+// 期望:绑定的是「自己发给自己」的私聊,之后本人发来的消息进入这个会话。
+TEST_F(ChannelHostTest, DesktopSwitchUsesOwnAccountOnPluginPlatforms) {
+    ScopedPluginPlatforms plugins({plugin_spec("example")});
+    ChannelHost host(root, services());
+    host.start();
+    host.platform("example").set_enabled(true);
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "会话一");
+    host.platform("example").switch_owner_chat(switch_target("s1", "会话一"));
+    EXPECT_EQ(host.bound_sessions().at("s1"), "example");
+    latest("example")->inject(message(private_address("100", "example", "100"), "继续", "m1"));
+    ASSERT_TRUE(wait_until([&] { return sessions.input_log().size() == 1; }));
+    EXPECT_EQ(sessions.input_log()[0].first, "s1");
+    host.stop();
+}
+
+// 场景:宿主已经在运行,用户装了一个带消息通道的插件(平台表里多出 example),随后打开它的开关。
+// 期望:对账之后不用重建宿主,平台就出现在快照里并能连接;再对账一次(平台表没变)不重启连接、
+// 也不重复通知;有变化的那次广播 channels_platforms,设置页据此重新取整份快照。
+// 回归保护:平台表曾只在宿主构造时读一次,装完带通道的插件必须重启 ACECode 才看得到卡片。
+TEST_F(ChannelHostTest, SyncAddsAPlatformRegisteredAfterStart) {
+    ScopedPluginPlatforms scoped({});
+    ChannelHost host(root, services());
+    host.start();
+    EXPECT_FALSE(host.has_platform("example"));
+    EXPECT_THROW(host.platform("example"), std::invalid_argument);
+
+    register_plugin_platforms({plugin_spec("example")});
+    host.sync_platforms();
+    ASSERT_TRUE(host.has_platform("example"));
+    EXPECT_TRUE(platform_of(host, "example").value("plugin", false));
+    EXPECT_EQ(events_of("channels_platforms").size(), 1u);
+
+    host.platform("example").set_enabled(true);
+    const auto transport = latest("example");
+    ASSERT_TRUE(transport);
+    EXPECT_EQ(transport->starts, 1);
+
+    host.sync_platforms();
+    EXPECT_EQ(latest("example"), transport);
+    EXPECT_EQ(transport->stops, 0);
+    EXPECT_EQ(events_of("channels_platforms").size(), 1u);
+    host.stop();
+}
+
+// 场景:插件平台开着并已连接;用户改了插件选项(清单内容变了),之后又卸载插件,最后重新装回。
+// 期望:选项变了 → 旧连接停掉、按新清单重新连接(开关状态沿用,不用用户再点);
+// 卸载 → 连接停掉,平台从快照消失,对它的操作按未知平台拒绝;重新装回 → 之前开着的自动连上。
+// 回归保护:卸载后运行时对象不能销毁(路由线程可能还握着引用),这里验证移除后再装回用的是同一份配置。
+TEST_F(ChannelHostTest, SyncRestartsChangedPlatformsAndHidesRemovedOnes) {
+    ScopedPluginPlatforms scoped({plugin_spec("example", "v1")});
+    ChannelHost host(root, services());
+    host.start();
+    host.platform("example").set_enabled(true);
+    const auto first = latest("example");
+    ASSERT_TRUE(first);
+    auto& runtime = host.platform("example");
+
+    register_plugin_platforms({plugin_spec("example", "v2")});
+    host.sync_platforms();
+    const auto second = latest("example");
+    ASSERT_NE(second, first);
+    EXPECT_EQ(first->stops, 1);
+    EXPECT_EQ(second->starts, 1);
+    EXPECT_EQ(platform_of(host, "example").value("state", ""), "connected");
+    EXPECT_EQ(&host.platform("example"), &runtime);
+
+    register_plugin_platforms({});
+    host.sync_platforms();
+    EXPECT_EQ(second->stops, 1);
+    EXPECT_FALSE(host.has_platform("example"));
+    EXPECT_TRUE(platform_of(host, "example").empty());
+    EXPECT_THROW(host.platform("example"), std::invalid_argument);
+    // 移除前拿到的引用还能用,只是平台已停:操作被拒绝而不是崩溃。
+    EXPECT_THROW(runtime.set_enabled(false), std::runtime_error);
+    EXPECT_TRUE(host.bound_sessions().empty());
+
+    register_plugin_platforms({plugin_spec("example", "v2")});
+    host.sync_platforms();
+    ASSERT_TRUE(host.has_platform("example"));
+    const auto third = latest("example");
+    ASSERT_NE(third, second);
+    EXPECT_EQ(third->starts, 1);
+    EXPECT_EQ(platform_of(host, "example").value("state", ""), "connected");
+    EXPECT_EQ(events_of("channels_platforms").size(), 3u);
+    host.stop();
+}
+
 } // namespace
 } // namespace acecode::channels::core

@@ -134,6 +134,8 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"follow_up_prompts", cfg.follow_up_prompts},
         {"home_intent_prompts", cfg.home_intent_prompts},
         {"busy_send_mode", cfg.busy_send_mode},
+        {"confirm_message_edit", cfg.confirm_message_edit},
+        {"next_step_box", cfg.next_step_box},
         {"side_chat_retention", cfg.side_chat_retention},
         {"code_theme", cfg.code_theme},
     };

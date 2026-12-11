@@ -64,6 +64,50 @@ std::optional<json> read_json(const fs::path& path,
     return value;
 }
 
+// 清单有问题时只给警告:插件其余部分照常安装,通道不会出现。
+std::optional<PluginChannel> read_channel_manifest(const fs::path& path,
+                                                   const fs::path& plugin_root,
+                                                   std::vector<ManifestDiagnostic>& diags) {
+    const std::string label = kPluginChannelManifestFile;
+    const auto reject = [&diags, &label](const std::string& reason) {
+        add_diag(diags, "warning", "CHANNEL_MANIFEST_INVALID", label + ": " + reason);
+        return std::optional<PluginChannel>{};
+    };
+    auto text = read_text(path, 64 * 1024);
+    if (!text) return reject("cannot be read or is larger than 64 KiB");
+    const json doc = json::parse(*text, nullptr, false);
+    if (!doc.is_object()) return reject("is not a JSON object");
+    if (doc.value("schema", std::string{}) != kPluginChannelManifestSchema) {
+        return reject(std::string("schema must be ") + kPluginChannelManifestSchema);
+    }
+    const auto text_field = [&doc](const char* key) {
+        const auto it = doc.find(key);
+        return it != doc.end() && it->is_string() ? it->get<std::string>() : std::string{};
+    };
+    PluginChannel channel;
+    channel.name = text_field("name");
+    channel.label = text_field("label");
+    channel.command = text_field("command");
+    channel.manifest = path;
+    if (channel.name.empty() || channel.label.empty() || channel.command.empty()) {
+        return reject("name, label and command are required");
+    }
+#ifdef _WIN32
+    // Windows 上实际启动的是 commandWindows(写了的话),预览与检查都按它来。
+    if (const std::string windows = text_field("commandWindows"); !windows.empty()) channel.command = windows;
+#endif
+    if (const auto args = doc.find("args"); args != doc.end() && args->is_array()) {
+        for (const auto& arg : *args) {
+            if (arg.is_string()) channel.args.push_back(arg.get<std::string>());
+        }
+    }
+    fs::path program = path_from_utf8(channel.command);
+    if (program.is_relative()) program = plugin_root / program;
+    std::error_code ec;
+    if (!fs::is_regular_file(program, ec)) return reject("command does not point to a file: " + channel.command);
+    return channel;
+}
+
 bool is_hidden_or_vendor(const fs::path& name) {
     const std::string text = path_to_utf8(name);
     return text.empty() || text.front() == '.' || text == "node_modules";
@@ -466,6 +510,13 @@ PluginComponents discover_plugin_components(const fs::path& plugin_root,
     for (const auto& spec : manifest.effects) {
         if (auto page = resolve_contained_path(plugin_root, spec.page)) {
             components.effects.push_back({spec, *page});
+        }
+    }
+
+    const fs::path channel_manifest = plugin_root / kPluginChannelManifestFile;
+    if (fs::is_regular_file(channel_manifest, ec)) {
+        if (auto channel = read_channel_manifest(channel_manifest, plugin_root, diags)) {
+            components.channels.push_back(std::move(*channel));
         }
     }
     return components;

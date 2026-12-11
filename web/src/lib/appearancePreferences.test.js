@@ -15,7 +15,7 @@ import {
 // 代码明暗默认跟随主题;天气效果默认只在新建任务首页。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
-  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', sideChatRetention: '30m', codeTheme: 'auto',
+  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, sideChatRetention: '30m', codeTheme: 'auto',
 });
 
 async function run(name, fn) {
@@ -124,6 +124,8 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     follow_up_prompts: true,
     home_intent_prompts: true,
     busy_send_mode: 'steer',
+    confirm_message_edit: true,
+    next_step_box: true,
     side_chat_retention: '30m',
     code_theme: 'auto',
   });
@@ -442,6 +444,38 @@ await run('输入框设置缺省为预测开与插话，经 API 读回并在其�
   assert.equal(saves.at(-1).busy_send_mode, 'steer');
   assert.equal(saves.at(-1).follow_up_prompts, true);
   assert.equal(saves.at(-1).font_size, 'large');
+});
+
+// 场景:编辑消息的确认框勾了「不再显示」(daemon 的 web_ui.confirm_message_edit)。
+// 期望:旧 daemon 不返回这个键时按要确认;关掉后读回为关,随后改别的设置不会被冲回默认。
+await run('confirm before editing a message persists with the other preferences', async () => {
+  const base = { theme: 'system', color_theme: 'blue', font_size: 'medium' };
+  assert.equal(parseAppearancePreferences(base).confirmMessageEdit, true);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {}, save: async (value) => { saves.push(value); return value; },
+  });
+  controller.restore(base);
+  await controller.change({ confirmMessageEdit: false });
+  await controller.change({ fontSize: 'large' });
+  assert.deepEqual(saves.map((value) => value.confirm_message_edit), [false, false]);
+});
+
+// 场景:设置 > 常规 > 对话 关掉「任务结束时询问下一步」(daemon 的 web_ui.next_step_box)。
+// 期望:旧 daemon 不返回这个键、或值不是布尔时按开;关掉后读回为关,随后改别的设置不会被冲回默认。
+await run('the next step box switch persists with the other preferences', async () => {
+  const base = { theme: 'system', color_theme: 'blue', font_size: 'medium' };
+  assert.equal(parseAppearancePreferences(base).nextStepBox, true);
+  assert.equal(normalizeAppearancePreferences({ next_step_box: 'off' }).nextStepBox, true);
+  assert.equal(parseAppearancePreferences({ ...base, next_step_box: false }).nextStepBox, false);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {}, save: async (value) => { saves.push(value); return value; },
+  });
+  controller.restore(base);
+  await controller.change({ nextStepBox: false });
+  await controller.change({ fontSize: 'large' });
+  assert.deepEqual(saves.map((value) => value.next_step_box), [false, false]);
 });
 
 // 场景:设置 > 常规 > 输入框 关掉「生成首页任务建议」(daemon 的 web_ui.home_intent_prompts)。

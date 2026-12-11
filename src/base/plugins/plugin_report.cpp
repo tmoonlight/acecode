@@ -209,6 +209,15 @@ json build_plugin_report(const LoadedPlugin& plugin) {
     }
     report["effects"] = std::move(effects);
 
+    // 消息通道:command 是装好后会被拉起的命令行(用户点「连接」之后才运行)。
+    json channels = json::array();
+    for (const auto& channel : components.channels) {
+        std::string line = channel.command;
+        for (const auto& arg : channel.args) line += " " + arg;
+        channels.push_back({{"name", channel.name}, {"label", channel.label}, {"command", line}});
+    }
+    report["channels"] = std::move(channels);
+
     json options = json::array();
     for (const auto& option : manifest.user_config) {
         options.push_back(option_to_json(option, plugin.options));
@@ -221,6 +230,7 @@ json build_plugin_report(const LoadedPlugin& plugin) {
     if (hook_handlers > 0) add_item(compat["ok"], "hooks", std::to_string(hook_handlers));
     if (!components.mcp_servers.empty()) add_item(compat["ok"], "mcp", std::to_string(components.mcp_servers.size()));
     if (!components.effects.empty()) add_item(compat["ok"], "effects", std::to_string(components.effects.size()));
+    if (!components.channels.empty()) add_item(compat["ok"], "channels", std::to_string(components.channels.size()));
     if (manifest.format == ManifestFormat::Claude || manifest.format == ManifestFormat::Codex ||
         manifest.format == ManifestFormat::AgentPlugins) {
         add_item(compat["converted"], "manifest_format", to_string(manifest.format));
@@ -232,6 +242,7 @@ json build_plugin_report(const LoadedPlugin& plugin) {
     for (const auto& field : manifest.ignored_fields) add_item(compat["ignored"], "manifest_field", field);
     for (const auto& d : components.diagnostics) {
         if (d.code.rfind("MCP_", 0) == 0) add_item(compat["ignored"], "mcp_server", d.message);
+        if (d.code == "CHANNEL_MANIFEST_INVALID") add_item(compat["needs_fix"], "channel_manifest", d.message);
     }
     report["compat"] = std::move(compat);
 
@@ -248,6 +259,8 @@ std::string compat_text(const std::string& code, const std::string& detail) {
     if (code == "hooks") return detail + " hook command(s)";
     if (code == "mcp") return detail + " MCP server(s)";
     if (code == "effects") return detail + " effect(s)";
+    if (code == "channels") return detail + " messaging channel(s)";
+    if (code == "channel_manifest") return detail;
     if (code == "manifest_format") return "manifest written for " + detail;
     if (code == "plugin_root_variable") return "${CLAUDE_PLUGIN_ROOT} / ${CLAUDE_PLUGIN_DATA} are substituted";
     if (code == "agents") return detail + " subagent definition(s) in agents/ are not loaded yet";
@@ -291,6 +304,7 @@ std::string format_plugin_report_text(const json& report) {
     append_names(out, "commands", report.value("commands", json::array()));
     append_names(out, "mcp", report.value("mcp", json::array()));
     append_names(out, "effects", report.value("effects", json::array()));
+    append_names(out, "channels", report.value("channels", json::array()));
     if (report.contains("hooks") && report["hooks"].is_object() && report["hooks"].value("handlers", 0) > 0) {
         out += "  hooks:";
         for (const auto& event : report["hooks"].value("events", json::array())) {
@@ -300,6 +314,9 @@ std::string format_plugin_report_text(const json& report) {
         for (const auto& command : report["hooks"].value("commands", json::array())) {
             out += "    runs: " + command.get<std::string>() + "\n";
         }
+    }
+    for (const auto& channel : report.value("channels", json::array())) {
+        out += "    runs: " + channel.value("command", std::string{}) + "\n";
     }
     for (const auto& server : report.value("mcp", json::array())) {
         if (server.contains("command")) out += "    runs: " + server.value("command", std::string{}) + "\n";

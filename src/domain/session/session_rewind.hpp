@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llm/llm_provider.hpp"
+#include "todo_state.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -60,6 +61,22 @@ std::optional<size_t> resolve_fork_anchor_index(
 // structured `content_parts` (multimodal input), so text parts are joined
 // with newlines. Non-text parts (images, files) are not refilled.
 std::string fork_restored_prompt_text(const ChatMessage& msg);
+
+// 「编辑并重发」的目标:最后一条用户亲发的消息。隐藏上下文、跨 agent 信封、后台任务
+// 通知、工具代发的消息都跳过;最后一条是 `!命令` 时没有可编辑的目标。
+std::optional<size_t> last_editable_user_message_index(const std::vector<ChatMessage>& messages);
+
+// 只在 [first_removed, end) 里出现过的后台任务 id(后台命令的任务 id、子代理的会话 id)。
+// 保留下来的记录里也提到的不算:那些任务是更早的对话启动的。
+std::vector<std::string> background_task_ids_started_after(
+    const std::vector<ChatMessage>& messages,
+    size_t first_removed);
+
+// 从 first_removed 起的记录被移除后,待办列表应当回到的样子:保留部分里最后一次待办
+// 工具结果给出的完整列表(没有就是空列表)。被移除的部分没动过待办时返回 nullopt。
+std::optional<std::vector<TodoItem>> todos_after_removal(
+    const std::vector<ChatMessage>& messages,
+    size_t first_removed);
 
 std::string rewind_prefill_text(const ChatMessage& msg);
 

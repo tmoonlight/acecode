@@ -469,6 +469,12 @@ im::TransportStatus PlatformRuntime::transport_status() const {
     return transport ? transport->status() : im::TransportStatus{};
 }
 
+void PlatformRuntime::switch_owner_chat(const rc::RcSessionTarget& target) {
+    ensure_loaded();
+    std::lock_guard<std::mutex> process(process_mu_);  // 与入站处理、断开互斥
+    conversations_->switch_owner_chat(target);
+}
+
 bool PlatformRuntime::release_session(const std::string& session_id, const std::string& except_key,
                                       const std::string& label) {
     return conversations_->release_session(session_id, except_key, label);
@@ -563,6 +569,7 @@ nlohmann::json PlatformRuntime::snapshot() const {
     out["pending"] = pending;
     out["owner_window"] = access_.owner_window_open(now);
     out["bindings"] = conversations_->bindings_json();
+    out["owner_chat"] = conversations_->owner_chat_json();
     if (const auto* spec = find_platform_spec(platform_); spec && spec->plugin) {
         out["plugin"] = true;
         out["label"] = spec->label;

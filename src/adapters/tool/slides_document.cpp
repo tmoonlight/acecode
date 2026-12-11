@@ -60,7 +60,7 @@ SlidesUpdate update_slides_file(const SlidesUpdateRequest& request) {
     }
     if (prepared.bytes != *current) {
         if (request.before_write) request.before_write();
-        if (!slides::replace_slides_file(request.path, prepared.bytes)) {
+        if (slides::write_slides_file(request.path, prepared.bytes, slides::SlidesFileMode::Replace)) {
             out.status = SlidesUpdate::Status::Busy;
             return out;
         }
@@ -81,8 +81,14 @@ SlidesUpdate create_slides_file(const std::string& path, const std::string& byte
     }
     if (bytes.empty()) return out;
     if (before_write) before_write();
-    std::filesystem::create_directories(path_from_utf8(path).parent_path(), ec);
-    if (!slides::replace_slides_file(path, bytes)) return out;
+    const auto parent = path_from_utf8(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    if (ec) return out;
+    ec = slides::write_slides_file(path, bytes, slides::SlidesFileMode::Create);
+    if (ec) {
+        if (ec == std::errc::file_exists) out.status = SlidesUpdate::Status::Conflict;
+        return out;
+    }
     out.status = SlidesUpdate::Status::Saved;
     out.written = true;
     out.revision = sha256_hex(bytes);

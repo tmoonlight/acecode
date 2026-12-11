@@ -2,6 +2,7 @@
 // 指令本身的行为在 tests/slides/deck_edit_test.cpp。
 #include "tool/slides_tool.hpp"
 
+#include "slides/slides_file.hpp"
 #include "tool/file_read_tool.hpp"
 #include "tool/slides_document.hpp"
 #include "utils/sha256.hpp"
@@ -94,6 +95,36 @@ TEST_F(SlidesTool, SavesACheckpointBeforeWriting) {
     EXPECT_NE(run_read({{"file_path", "汇报.pptx"}, {"slides", "1"}}).output.find("| 新的标题"), std::string::npos);
     ASSERT_TRUE(result.summary);
     EXPECT_EQ(result.summary->verb, "Edited");
+}
+
+TEST_F(SlidesTool, SavingPreservesExistingSiblingFiles) {
+    auto sibling = deck;
+    sibling += ".tmp";
+    std::ofstream(sibling, std::ios::binary) << "unrelated work";
+    ASSERT_TRUE(run_edit(new_title("Saved title")).success);
+    EXPECT_EQ(read(sibling), "unrelated work");
+    EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator{}), 2);
+}
+
+TEST_F(SlidesTool, CreationPreservesAFileThatAppearsAfterTheCheck) {
+    const auto target = root / "new.pptx";
+    const auto result = create_slides_file(path_to_utf8(target), original, [&] {
+        std::ofstream(target, std::ios::binary) << "concurrent document";
+    });
+    EXPECT_EQ(result.status, SlidesUpdate::Status::Conflict);
+    EXPECT_EQ(read(target), "concurrent document");
+    EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator{}), 2);
+}
+
+TEST_F(SlidesTool, FailedReplacementOnlyCleansItsOwnStagingFile) {
+    const auto blocked = root / "occupied.pptx";
+    ASSERT_TRUE(fs::create_directory(blocked));
+    const auto sibling = root / "occupied.pptx.tmp";
+    std::ofstream(sibling, std::ios::binary) << "keep this file";
+    EXPECT_TRUE(slides::write_slides_file(path_to_utf8(blocked), original, slides::SlidesFileMode::Replace));
+    EXPECT_TRUE(fs::is_directory(blocked));
+    EXPECT_EQ(read(sibling), "keep this file");
+    EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator{}), 3);
 }
 
 // 场景:第二条指令做不了。期望:文件逐字节不变、不存检查点、没有临时文件残留;错误说清是哪一条。

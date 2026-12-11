@@ -95,6 +95,7 @@ export function emptyChannelPlatform(platform) {
     contacts: [],
     pending: [],
     bindings: [],
+    ownerChat: null,
     plugin: false,
     label: '',
     loginRequired: false,
@@ -160,6 +161,8 @@ export function normalizeChannelPlatform(raw) {
         chatName: text(binding.chat_name),
       };
     }).filter((binding) => binding.key && binding.sessionId),
+    ownerChat: source.owner_chat && typeof source.owner_chat === 'object'
+      ? { sessionId: text(source.owner_chat.session_id) } : null,
     plugin: source.plugin === true,
     label: text(source.label),
     loginRequired: source.login_required === true,
@@ -761,6 +764,27 @@ export function channelBoundPlatform(session) {
 // label:daemon 给出的平台展示名(插件平台取清单里的 label);缺省按内置平台名。
 export function channelBoundLabel(platform, label = '') {
   return platform ? `已绑定到 ${text(label) || channelPlatformTitle(platform)}` : '';
+}
+
+function listedPlatforms(state) {
+  return [...CHANNEL_PLATFORMS, ...array(state?.plugins)].map((platform) => object(state?.platforms?.[platform]));
+}
+
+// 会话右键菜单「消息通道」:现在能把机主私聊切过来的平台(daemon 给了 owner_chat 才算正在运行),
+// active = 机主私聊现在就绑着这个会话。
+export function switchableChannels(state, sessionId) {
+  return listedPlatforms(state).filter((item) => item.ownerChat).map((item) => ({
+    platform: item.platform,
+    label: text(item.label) || channelPlatformTitle(item.platform),
+    active: !!sessionId && item.ownerChat.sessionId === sessionId,
+  }));
+}
+
+// 顶栏电脑图标的提示:会话绑在哪个平台上;没绑定返回空串。与侧栏的 channel_bound 同一口径。
+export function sessionChannelLabel(state, sessionId) {
+  const bound = sessionId && listedPlatforms(state)
+    .find((item) => array(item.bindings).some((binding) => binding.sessionId === sessionId));
+  return bound ? channelBoundLabel(bound.platform, bound.label) : '';
 }
 
 // 所有平台绑定的会话 id 集合(排序后的字符串,便于比较是否变化)。

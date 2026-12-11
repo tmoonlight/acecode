@@ -95,3 +95,38 @@ TEST(MeshAgentMailbox, WaitReturnsNoneOnTimeoutAbortAndClose) {
     EXPECT_EQ(box.wait(mark, std::chrono::steady_clock::now() + 10s, nullptr),
               MailboxActivity::None);
 }
+
+// 场景:会话的工作被停止(hold),之前排着一封后续任务和一条后台通知,之后又各来一封。
+// 期望:停止前排着的都不再触发回合;停止后到的后台通知也不触发,新的后续任务照常触发(那是新的
+// 指示);不触发的通知能单独取走,agent 间邮件留在原位;release 之后通知恢复触发。
+TEST(MeshAgentMailbox, HoldSilencesPendingMailAndLaterNotices) {
+    AgentMailbox box;
+    auto notice = [](const std::string& text) {
+        auto item = mail(text, true);
+        item.notice = true;
+        return item;
+    };
+    box.push(mail("old follow-up", true));
+    box.push(notice("old notice"));
+    box.hold({1234, true});
+    EXPECT_TRUE(box.held());
+    EXPECT_EQ(box.last_stop().at_ms, 1234);
+    EXPECT_FALSE(box.has_trigger_turn());
+    box.push(notice("late notice"));
+    EXPECT_FALSE(box.has_trigger_turn());
+    box.push(mail("new follow-up", true));
+    EXPECT_TRUE(box.has_trigger_turn());
+
+    const auto silent = box.take_silent_notices();
+    ASSERT_EQ(silent.size(), 2u);
+    EXPECT_EQ(silent[0].input.text, "old notice");
+    EXPECT_EQ(silent[1].input.text, "late notice");
+    const auto rest = box.take_all();
+    ASSERT_EQ(rest.size(), 2u);
+    EXPECT_EQ(rest[0].input.text, "old follow-up");
+
+    box.release();
+    box.push(notice("after release"));
+    EXPECT_TRUE(box.has_trigger_turn());
+    EXPECT_TRUE(box.take_silent_notices().empty());
+}

@@ -37,6 +37,7 @@ const PastedTextCardStub = ({ title, sizeBytes, status }) => React.createElement
 const PastedTextDialogStub = () => null;
 const contextLoader = () => Promise.resolve('');
 const LoaderContext = React.createContext(contextLoader);
+const EditContext = React.createContext(null);
 function compile(overrides = {}) {
   return vm.runInNewContext(`${messageCode}; ({ Message, OrderedUserMessageBody });`, {
     React, ...React, ...composerContent, ...composerImagePresentation, ...messageAttachments, ...desktopContext,
@@ -47,6 +48,8 @@ function compile(overrides = {}) {
     ImageLightbox: () => null,
     PageAnnotationMessageCard: () => null,
     AttachmentTextLoaderContext: LoaderContext,
+    MessageEditContext: EditContext,
+    MessageEditor: ({ available }) => React.createElement('form', { 'data-editor': String(available) }),
     PastedTextCard: PastedTextCardStub,
     PastedTextDialog: PastedTextDialogStub,
     AttachmentStrip: ({ contentParts = [] }) => React.createElement('aside', {}, contentParts.map((part, index) => (
@@ -334,6 +337,23 @@ function compileDialog(contextValue) {
   });
   return { ...scope, hooks };
 }
+
+// 触发场景:主对话区(有编辑上下文)与只读对话视图(没有)渲染同一条用户消息。
+// 期望行为:编辑按钮只出现在可编辑的那条上;正在编辑的那条换成编辑框,不再显示气泡和
+// 操作栏;会话忙起来后编辑框还在(不丢改到一半的内容),只是不能保存。
+run('edit action and inline editor appear only on the editable user message', () => {
+  const render = (value, props = {}) => renderToStaticMarkup(React.createElement(EditContext.Provider, { value },
+    React.createElement(Message, { role: 'user', content: 'hi', messageId: 'u2', ...props })));
+  const context = { editableId: 'u2', editingId: '', draft: null, saving: false, start() {}, cancel() {}, save() {} };
+  assert.match(render(context), /data-can-edit="true"/);
+  assert.match(render(context), /data-message-edit="true"/);
+  assert.doesNotMatch(render(context, { messageId: 'u1' }), /data-message-edit|data-can-edit/);
+  assert.doesNotMatch(render(null), /data-message-edit|data-can-edit/);
+  const editing = render({ ...context, editingId: 'u2', draft: {} });
+  assert.match(editing, /data-editor="true"/);
+  assert.doesNotMatch(editing, /ace-user-message-bubble|ace-msg-actions/);
+  assert.match(render({ ...context, editableId: '', editingId: 'u2', draft: {} }), /data-editor="false"/);
+});
 
 // 触发场景:对话框的来源是 {url}(文件块),调用方没有显式传 loader。
 // 期望行为:用 AttachmentTextLoaderContext 的 loader 读取该 URL。

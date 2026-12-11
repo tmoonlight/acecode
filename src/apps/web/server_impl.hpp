@@ -779,6 +779,7 @@ struct WebServer::Impl {
     void register_sessions();
     void register_background_tasks();
     void register_session_outputs();
+    void register_message_edit();
     void register_desktop_office();
     void register_task_suggestions();
     void register_models();

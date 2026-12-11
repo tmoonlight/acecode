@@ -179,3 +179,57 @@ TEST(PluginReport, ClassifiesClaudeCompatibility) {
     EXPECT_EQ(report["hooks"]["handlers"], 1);
     EXPECT_FALSE(format_plugin_report_text(report).empty());
 }
+
+// 场景:插件根目录带一份消息通道清单(channel-platform.json),程序在插件目录里;
+// 另一个插件的清单 schema 写错了,还有一个的 command 指向不存在的文件。
+// 期望:合法的清单成为插件的「消息通道」组件,报告里有平台名、卡片名与会被拉起的命令行
+// (安装预览要让用户看到);有问题的清单只给「需要作者修改」的提示,插件其余部分照常加载。
+// 回归保护:插件里的消息通道曾被整个忽略,通道只能靠钩子把自己拷进连接器目录再重启才出现。
+TEST(PluginComponentsTest, DiscoversChannelManifestAtPluginRoot) {
+    PluginTempDir dir("channel");
+    dir.write("ok/.acecode-plugin/plugin.json", R"({"name":"chat","version":"1.0.0"})");
+    dir.write("ok/bin/connector", "#!/bin/sh\n");
+    dir.write("ok/channel-platform.json", json{
+        {"schema", "acecode.channel-platform.v1"},
+        {"name", "example"},
+        {"label", "Example IM"},
+        {"command", "bin/connector"},
+        {"args", {"--channel-transport", "--cwd", "${manifest_dir}"}},
+        {"account", "self"},
+    }.dump());
+    auto plugin = load_plugin_at(dir.data_dir(), dir.root() / "ok", nullptr);
+    ASSERT_TRUE(plugin.has_value());
+    ASSERT_EQ(plugin->components.channels.size(), 1u);
+    EXPECT_EQ(plugin->components.channels[0].name, "example");
+    EXPECT_EQ(plugin->components.channels[0].manifest, dir.root() / "ok" / kPluginChannelManifestFile);
+    const json report = build_plugin_report(*plugin);
+    ASSERT_EQ(report["channels"].size(), 1u);
+    EXPECT_EQ(report["channels"][0]["label"], "Example IM");
+    EXPECT_EQ(report["channels"][0]["command"], "bin/connector --channel-transport --cwd ${manifest_dir}");
+    EXPECT_NE(format_plugin_report_text(report).find("runs: bin/connector"), std::string::npos);
+
+    const auto needs_fix = [](const json& item) {
+        for (const auto& entry : item["compat"]["needs_fix"]) {
+            if (entry.value("code", std::string{}) == "channel_manifest") return true;
+        }
+        return false;
+    };
+    EXPECT_FALSE(needs_fix(report));
+
+    dir.write("bad-schema/.acecode-plugin/plugin.json", R"({"name":"bad-schema"})");
+    dir.write("bad-schema/skills/a/SKILL.md", "---\nname: a\ndescription: d\n---\nbody\n");
+    dir.write("bad-schema/channel-platform.json", R"({"schema":"other","name":"x1","label":"X","command":"run"})");
+    auto bad_schema = load_plugin_at(dir.data_dir(), dir.root() / "bad-schema", nullptr);
+    ASSERT_TRUE(bad_schema.has_value());
+    EXPECT_TRUE(bad_schema->components.channels.empty());
+    EXPECT_EQ(bad_schema->components.skills.size(), 1u);
+    EXPECT_TRUE(needs_fix(build_plugin_report(*bad_schema)));
+
+    dir.write("no-program/.acecode-plugin/plugin.json", R"({"name":"no-program"})");
+    dir.write("no-program/channel-platform.json",
+              R"({"schema":"acecode.channel-platform.v1","name":"x2","label":"X","command":"bin/missing","account":"self"})");
+    auto no_program = load_plugin_at(dir.data_dir(), dir.root() / "no-program", nullptr);
+    ASSERT_TRUE(no_program.has_value());
+    EXPECT_TRUE(no_program->components.channels.empty());
+    EXPECT_TRUE(needs_fix(build_plugin_report(*no_program)));
+}

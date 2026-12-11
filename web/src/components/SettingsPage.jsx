@@ -210,6 +210,10 @@ export function SettingsPage({
   onHomeIntentPromptsChange = () => {},
   busySendMode = 'steer',
   onBusySendModeChange = () => {},
+  nextStepBox = true,
+  onNextStepBoxChange = () => {},
+  confirmMessageEdit = true,
+  onConfirmMessageEditChange = () => {},
   sideChatRetention = '30m',
   onSideChatRetentionChange = () => {},
   onThemeVariantChange,
@@ -521,6 +525,10 @@ export function SettingsPage({
               onHomeIntentPromptsChange={onHomeIntentPromptsChange}
               busySendMode={busySendMode}
               onBusySendModeChange={onBusySendModeChange}
+              nextStepBox={nextStepBox}
+              onNextStepBoxChange={onNextStepBoxChange}
+              confirmMessageEdit={confirmMessageEdit}
+              onConfirmMessageEditChange={onConfirmMessageEditChange}
               sideChatRetention={sideChatRetention}
               onSideChatRetentionChange={onSideChatRetentionChange}
             />
@@ -599,6 +607,10 @@ function SectionGeneral({
   onHomeIntentPromptsChange,
   busySendMode,
   onBusySendModeChange,
+  nextStepBox,
+  onNextStepBoxChange,
+  confirmMessageEdit,
+  onConfirmMessageEditChange,
   sideChatRetention,
   onSideChatRetentionChange,
 }) {
@@ -1214,11 +1226,19 @@ function SectionGeneral({
         onHomeIntentPromptsChange={onHomeIntentPromptsChange}
         busySendMode={busySendMode}
         onBusySendModeChange={onBusySendModeChange}
+        confirmMessageEdit={confirmMessageEdit}
+        onConfirmMessageEditChange={onConfirmMessageEditChange}
       />
 
       <div className="h-px bg-border my-5" />
 
       <div className="text-[14px] font-semibold mb-1">对话</div>
+      <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div className="min-w-0">
+          <div className="text-[13px] font-normal">任务结束时询问下一步</div>
+        </div>
+        <Toggle on={nextStepBox} onChange={onNextStepBoxChange} ariaLabel="任务结束时询问下一步" />
+      </div>
       <div
         role="switch"
         aria-checked={inlineVisuals}

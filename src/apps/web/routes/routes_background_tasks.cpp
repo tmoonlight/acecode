@@ -67,7 +67,7 @@ void WebServer::Impl::register_background_tasks() {
         auto entry = deps.session_registry->acquire(id);
         if (!entry || !entry->loop) return respond(req, 404, {{"error", "unknown session"}});
         std::string error;
-        if (!entry->loop->background_tasks().stop(task_id, error)) {
+        if (!entry->loop->background_tasks().stop(task_id, BackgroundStopCause::User, error)) {
             return respond(req, 409, {{"error", error}});
         }
         return respond(req, 200, {{"ok", true}, {"task_id", task_id}});

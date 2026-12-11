@@ -46,6 +46,28 @@ run('全部内置定义和动态工具家族都有独立中英文名称', () => 
   console.log(`Verified ${names.size} registered native tool names`);
 });
 
+run('修改 / 删除定时任务的工具行显示任务名而不是任务 id', () => {
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  // 参数里只有 id 和改动的字段,任务名由结果的 metadata 带回。
+  const done = { tool: 'update_scheduled_task', args: { id, enabled: false }, isDone: true, success: true,
+    summary: { verb: 'Update_scheduled_task', object: '每日早报' }, metadata: { scheduled_task: { name: '每日早报' } } };
+  assert.equal(presentTool(done, zh).label + presentTool(done, zh).separator + presentTool(done, zh).detail, '修改定时任务：每日早报');
+  assert.equal(presentTool(done, en).detail, '每日早报');
+  const removed = { tool: 'delete_scheduled_task', args: { id }, isDone: true, success: true,
+    metadata: { scheduled_task: { name: '每日早报' } } };
+  assert.equal(presentTool(removed, zh).detail, '每日早报');
+  // 结果还没到,或这一行是前端用参数拼出来的兜底摘要(里面是任务 id):只显示工具名。
+  for (const entry of [
+    { tool: 'delete_scheduled_task', args: { id }, isDone: false },
+    { tool: 'update_scheduled_task', args: { id, enabled: false }, isDone: true, success: true,
+      summary: { verb: 'Update_scheduled_task', object: `${id} · false` } },
+  ]) {
+    const shown = presentTool(entry, zh);
+    assert.equal(shown.detail, '');
+    assert.ok(!JSON.stringify(shown).includes(id));
+  }
+});
+
 run('读取文件在各生命周期用同一名称，Windows/POSIX/UNC 路径仅显示文件名', () => {
   for (const file of ['N:\\work\\src\\index.vue', '/project/src/index.vue', '\\\\server\\share\\index.vue']) {
     for (const isDone of [true, false]) for (const success of [true, false]) {

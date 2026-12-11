@@ -1,5 +1,5 @@
 // 打开着的 PPT。页签切走、切会话、收起面板都会卸载编辑器,但内容和撤销历史要留着,
-// 所以对象存在组件之外:不再显示后先把没存的存掉,最多留最近两份、十分钟,到时才释放。
+// 切走后先保存。已保存的文稿最多留最近两份、十分钟；有未存修改的文稿留到保存成功。
 import { SlideEditorStore } from './editorStore.js';
 
 const KEEP_IDLE = 2;
@@ -12,6 +12,11 @@ export function createSlideDocuments({ create = (...args) => new SlideEditorStor
     clearTimeout(entry.timer);
     await entry.store.save?.();
     if (entry.users > 0 || entries.get(key) !== entry) return; // 存的这会儿又打开了
+    clearTimeout(entry.timer);
+    if (entry.store.dirty || entry.store.conflict || entry.store.busy || entry.store.saving) {
+      entry.timer = setTimeout(() => { void drop(key, entry); }, keepMs);
+      return;
+    }
     entries.delete(key);
     entry.store.dispose();
   };

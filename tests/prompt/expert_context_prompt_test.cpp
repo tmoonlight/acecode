@@ -34,7 +34,11 @@ TEST(ExpertContextPrompt, TeamLeadReceivesDeclaredDelegationContract) {
     EXPECT_NE(block.content.find("Team purpose: Ship a verified change."),
               std::string::npos);
     EXPECT_NE(block.content.find("selected experts"), std::string::npos);
-    EXPECT_NE(block.content.find("spawn_subagent(expert_member=\"<id>\"") , std::string::npos);
+    // 回归:旧文案写成 spawn_subagent(expert_member="<id>", ...) 伪函数调用,
+    // GLM 会把整段表达式照抄成工具名;现在用文字说明参数名。
+    EXPECT_NE(block.content.find("call `spawn_subagent` with its `expert_member` argument"),
+              std::string::npos);
+    EXPECT_EQ(block.content.find("spawn_subagent(expert_member"), std::string::npos);
     EXPECT_NE(block.content.find("tester: Tester - QA"), std::string::npos);
     EXPECT_NE(block.content.find("does not grant tools, permissions, or sandbox exceptions"),
               std::string::npos);

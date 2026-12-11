@@ -1,6 +1,9 @@
 #include "channels/core/platforms.hpp"
 
 #include <algorithm>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
 
 namespace acecode::channels::core {
 namespace {
@@ -85,26 +88,36 @@ const std::vector<PlatformSpec>& builtin_specs() {
     return specs;
 }
 
-// 插件只在宿主构造前注册(daemon 启动、测试用例开头),之后只读,读者不加锁。
-std::vector<PlatformSpec>& registered_plugins() {
-    static std::vector<PlatformSpec> plugins;
-    return plugins;
+// 插件平台表。运行期可以整份替换(装 / 卸插件、连接器目录变化),读者在各个线程上。
+// mu 是叶子锁:持有时不调用表以外的任何东西。
+// 交出去的 PlatformSpec 指针不能失效,所以被替换下来的对象挪进 retired,不销毁。
+struct PluginRegistry {
+    std::shared_mutex mu;
+    std::vector<std::shared_ptr<const PlatformSpec>> live;
+    std::vector<std::shared_ptr<const PlatformSpec>> retired;
+};
+
+PluginRegistry& plugin_registry() {
+    static PluginRegistry registry;
+    return registry;
 }
 
-std::vector<PlatformSpec>& combined_specs() {
-    static std::vector<PlatformSpec> specs = builtin_specs();
-    return specs;
-}
-
-void rebuild_combined() {
-    auto specs = builtin_specs();
-    for (const auto& plugin : registered_plugins()) specs.push_back(plugin);
-    combined_specs() = std::move(specs);
+bool same_plugin_platform(const PlatformSpec& a, const PlatformSpec& b) {
+    if (a.name != b.name || a.label != b.label || a.watched_groups != b.watched_groups) return false;
+    if (!a.plugin || !b.plugin) return !a.plugin && !b.plugin;
+    return a.plugin->manifest_dir == b.plugin->manifest_dir && a.plugin->command == b.plugin->command &&
+           a.plugin->args == b.plugin->args && a.plugin->env == b.plugin->env;
 }
 
 } // namespace
 
-const std::vector<PlatformSpec>& platform_specs() { return combined_specs(); }
+std::vector<PlatformSpec> platform_specs() {
+    auto specs = builtin_specs();
+    auto& registry = plugin_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mu);
+    for (const auto& plugin : registry.live) specs.push_back(*plugin);
+    return specs;
+}
 
 bool valid_platform_name(const std::string& name) {
     if (name.size() < 2 || name.size() > 32 || name[0] < 'a' || name[0] > 'z') return false;
@@ -121,34 +134,62 @@ bool is_builtin_platform(const std::string& name) {
 }
 
 std::vector<std::string> register_plugin_platforms(std::vector<PlatformSpec> plugins) {
-    std::vector<PlatformSpec> accepted;
     std::vector<std::string> names;
+    auto& registry = plugin_registry();
+    std::unique_lock<std::shared_mutex> lock(registry.mu);
+    std::vector<std::shared_ptr<const PlatformSpec>> next;
     for (auto& plugin : plugins) {
         if (!plugin.plugin || !valid_platform_name(plugin.name) || is_builtin_platform(plugin.name)) continue;
         if (std::find(names.begin(), names.end(), plugin.name) != names.end()) continue;
         names.push_back(plugin.name);
-        accepted.push_back(std::move(plugin));
+        const auto same = std::find_if(registry.live.begin(), registry.live.end(),
+                                       [&plugin](const std::shared_ptr<const PlatformSpec>& current) {
+                                           return same_plugin_platform(*current, plugin);
+                                       });
+        next.push_back(same != registry.live.end() ? *same : std::make_shared<const PlatformSpec>(std::move(plugin)));
     }
-    registered_plugins() = std::move(accepted);
-    rebuild_combined();
+    for (auto& previous : registry.live) {
+        if (std::find(next.begin(), next.end(), previous) == next.end()) registry.retired.push_back(std::move(previous));
+    }
+    registry.live = std::move(next);
     return names;
 }
 
-ScopedPluginPlatforms::ScopedPluginPlatforms(std::vector<PlatformSpec> plugins) : previous_(registered_plugins()) {
+namespace {
+
+std::vector<PlatformSpec> registered_plugin_copies() {
+    auto& registry = plugin_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mu);
+    std::vector<PlatformSpec> copies;
+    for (const auto& plugin : registry.live) copies.push_back(*plugin);
+    return copies;
+}
+
+} // namespace
+
+ScopedPluginPlatforms::ScopedPluginPlatforms(std::vector<PlatformSpec> plugins)
+    : previous_(registered_plugin_copies()) {
     register_plugin_platforms(std::move(plugins));
 }
 
 ScopedPluginPlatforms::~ScopedPluginPlatforms() { register_plugin_platforms(std::move(previous_)); }
 
 const PlatformSpec* find_platform_spec(const std::string& name) {
-    for (const auto& spec : platform_specs())
+    for (const auto& spec : builtin_specs())
         if (spec.name == name) return &spec;
+    auto& registry = plugin_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mu);
+    for (const auto& plugin : registry.live)
+        if (plugin->name == name) return plugin.get();
     return nullptr;
 }
 
 std::vector<std::string> platform_names() {
     std::vector<std::string> names;
-    for (const auto& spec : platform_specs()) names.push_back(spec.name);
+    for (const auto& spec : builtin_specs()) names.push_back(spec.name);
+    auto& registry = plugin_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mu);
+    for (const auto& plugin : registry.live) names.push_back(plugin->name);
     return names;
 }
 

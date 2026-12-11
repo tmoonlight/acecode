@@ -9819,6 +9819,27 @@ TEST(WebServerHttp, UiPreferencesComposerSettingsRoundTrip) {
     EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
 }
 
+// 场景:设置 > 常规 > 对话 关掉「任务结束时询问下一步」。
+// 期望:GET 默认返回开;单字段 PUT 只改这一项并落盘,之后改别的设置不会把它冲回默认;
+// 不是布尔值整笔 400,内存配置保持原值。
+TEST(WebServerHttp, UiPreferencesNextStepBoxRoundTrip) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    EXPECT_EQ(json::parse(cpr::Get(url).text)["next_step_box"], true);
+    auto off = cpr::Put(url, headers, cpr::Body{R"({"next_step_box":false})"});
+    ASSERT_EQ(off.status_code, 200) << off.text;
+    EXPECT_EQ(json::parse(off.text)["next_step_box"], false);
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["next_step_box"], false);
+    EXPECT_FALSE(acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string()).web_ui.next_step_box);
+    auto rejected = cpr::Put(url, headers, cpr::Body{R"({"next_step_box":"off","font_size":"small"})"});
+    EXPECT_EQ(rejected.status_code, 400) << rejected.text;
+    EXPECT_FALSE(fx.cfg.web_ui.next_step_box);
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+}
+
 // 场景:设置 > 常规 > 侧边聊天保留时间 选「永久」。
 // 期望:GET 默认返回 30m;单字段 PUT 只改这一项并落盘,之后改别的设置不会把它冲回默认;
 // 不认识的值或类型不对整笔 400,内存配置保持原值。

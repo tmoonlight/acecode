@@ -1,6 +1,7 @@
 #include "piped_process.hpp"
 
 #include "inherited_handles.hpp"
+#include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -46,7 +47,9 @@ std::string windows_error_message(DWORD code) {
     std::string out = size > 0 && buffer ? std::string(buffer, size) : std::string{};
     while (!out.empty() && (out.back() == '\r' || out.back() == '\n')) out.pop_back();
     if (out.empty()) out = "Windows error " + std::to_string(code);
-    return out;
+    // FormatMessageA 给的是 ANSI 代码页(中文 Windows 为 GBK);这段文字会进 JSON 与页面
+    // (消息通道卡片上的「无法启动插件」),先转成 UTF-8。
+    return ensure_utf8(out);
 }
 
 std::string lower_ascii(std::string value) {
@@ -148,19 +151,16 @@ bool PipedProcess::start(const SpawnOptions& opts, std::string* error) {
     }
 
 #ifdef _WIN32
-    std::vector<std::string> argv = opts.argv;
-    if (is_batch_script(argv[0])) {
-        // CreateProcess 不能直接执行 .cmd/.bat;npm 全局 shim 都是批处理。
-        std::string comspec = "cmd.exe";
-        std::vector<std::string> wrapped = {comspec, "/d", "/c"};
-        wrapped.insert(wrapped.end(), argv.begin(), argv.end());
-        argv = std::move(wrapped);
-    }
-
     std::string command_line;
-    for (std::size_t i = 0; i < argv.size(); ++i) {
+    for (std::size_t i = 0; i < opts.argv.size(); ++i) {
         if (i) command_line.push_back(' ');
-        command_line += quote_windows_arg(argv[i]);
+        command_line += quote_windows_arg(opts.argv[i]);
+    }
+    if (is_batch_script(opts.argv[0])) {
+        // CreateProcess 不能直接执行 .cmd/.bat;npm 全局 shim 都是批处理。
+        // 必须是 /s /c "<整条命令>":只写 /c 时,命令行里超过两个引号(脚本路径和某个参数都带
+        // 空格)cmd 会剥掉首尾两个引号,把路径从空格处截断。
+        command_line = "cmd.exe /d /s /c \"" + command_line + "\"";
     }
 
     SECURITY_ATTRIBUTES sa{};

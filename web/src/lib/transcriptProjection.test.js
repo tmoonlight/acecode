@@ -1604,6 +1604,31 @@ run('图像行 id 优先用持久化 messageId', () => {
   assert.equal(anonymous[0].id, 'media:item:3');
 });
 
+run('同一张图读两次,两行图像的 id 不相同', () => {
+  // 触发场景:会话里先后两次读同一张图。工具结果没有时间戳,服务端的 messageId 是正文的
+  // 哈希,两次完全相同,只有 tool call id 不同。
+  // 回归表现:两行 id 相同(也就是 React key 相同),列表前面一有变化,前一行就漏在页面上,
+  // 从它点开的图片查看层放大、关闭都没反应,只能在开发者工具里删掉。
+  const read = (id, toolCallId) => {
+    const item = imageTool(id, { messageId: 'same-hash' });
+    item.tool.toolCallId = toolCallId;
+    return item;
+  };
+  const ids = (items) => projectCollapsedTranscriptItems(items)
+    .filter((item) => item.kind === 'media_group').map((item) => item.id);
+  const before = ids([
+    user(1), read(2, 'call-a'), assistant(3, '看完了'),
+    user(4), read(5, 'call-b'), assistant(6, '还是那张图'),
+  ]);
+  assert.equal(before.length, 2);
+  assert.notEqual(before[0], before[1]);
+  // 记录重建后 item id 全换,图像行的 id 仍要不变(用户收起的行不能被弹开)。
+  assert.deepEqual(ids([
+    user(11), read(12, 'call-a'), assistant(13, '看完了'),
+    user(14), read(15, 'call-b'), assistant(16, '还是那张图'),
+  ]), before);
+});
+
 run('task_complete 与 AskUserQuestion 即使带图也不改走图像行', () => {
   // 期望行为:这两类工具项各有自己的顶层渲染(completion_summary / 提问组件),
   // 被 media_group 抢走会让它们的专属 UI 消失。

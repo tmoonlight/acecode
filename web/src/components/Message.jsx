@@ -3,7 +3,8 @@
 //
 // hover actions(codex 风格):user 消息和 assistant run 最后一条消息悬停时浮出
 // 消息底部同侧的复制 + 分叉按钮(左消息在左下角,右消息在右下角)。复制走 navigator.clipboard.writeText;分叉
-// 调上层 onFork(messageId) — disabled 当 messageId 缺失。
+// 调上层 onFork(messageId) — disabled 当 messageId 缺失。最后一条 user 消息多一个编辑按钮
+// (MessageEditContext),点开后气泡换成 MessageEditor。
 
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,6 +26,7 @@ import { resolveLeadingSlashCommand } from '../lib/slashCommands.js';
 import { useSlashCommands } from './SlashCommandsContext.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
 import { ImageLightbox } from './ImageLightbox.jsx';
+import { MessageEditContext, MessageEditor } from './MessageEditor.jsx';
 import { PageAnnotationMessageCard } from './PageAnnotationMessageCard.jsx';
 import { attachmentsFromContentParts, isImageAttachment } from '../lib/messageAttachments.js';
 import {
@@ -50,7 +52,7 @@ import {
 import { basenameForPath } from '../lib/selectionChatContext.js';
 import { DESKTOP_CONTEXT_ACTION_EVENT, DESKTOP_CONTEXT_ACTIONS } from '../lib/desktopContextMenu.js';
 
-export function MessageActions({ messageId, getCopyText, onFork, forkPending = false, forkLoading = false }) {
+export function MessageActions({ messageId, getCopyText, onEdit, onFork, forkPending = false, forkLoading = false }) {
   const handleCopy = async (event) => {
     event.stopPropagation();
     try {
@@ -71,10 +73,25 @@ export function MessageActions({ messageId, getCopyText, onFork, forkPending = f
     <div
       className="ace-msg-actions flex gap-0.5"
       data-fork-loading={forkLoading ? 'true' : undefined}
+      data-can-edit={onEdit ? 'true' : undefined}
     >
       <button type="button" onClick={handleCopy} title="复制">
         <VsIcon name="copy" size={14} />
       </button>
+      {onEdit ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit(messageId);
+          }}
+          data-message-edit="true"
+          aria-label="编辑消息"
+          title="编辑"
+        >
+          <VsIcon name="edit" size={14} />
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={handleFork}
@@ -348,6 +365,8 @@ function UserBubble({
     const result = userMessageTextPreview(content);
     return { composerContent: null, text: result.preview, truncated: result.truncated };
   }, [composerContent, content]);
+  const messageEdit = useContext(MessageEditContext);
+  const editing = !!messageEdit?.draft && !!messageId && messageEdit.editingId === messageId;
   const [fullTextOpen, setFullTextOpen] = useState(false);
   const fullText = useMemo(() => {
     if (!fullTextOpen) return '';
@@ -392,7 +411,15 @@ function UserBubble({
         align="right"
       />
       {/* 用户正文与批注卡片同时存在：先显示说的话，再显示只读批注卡片。 */}
-      {naturalBubble}
+      {editing ? (
+        <MessageEditor
+          draft={messageEdit.draft}
+          saving={messageEdit.saving}
+          available={messageEdit.editableId === messageId}
+          onSave={messageEdit.save}
+          onCancel={messageEdit.cancel}
+        />
+      ) : naturalBubble}
       {annotationCard ? (
         <PageAnnotationMessageCard pages={annotationCard.pages} shots={annotationShots} />
       ) : null}
@@ -404,7 +431,7 @@ function UserBubble({
           onClose={() => setFullTextOpen(false)}
         />
       ) : null}
-      {showFooter && (
+      {showFooter && !editing && (
         <div className="min-h-6 flex items-center justify-end gap-1 mr-1">
           {ts != null && <span className="text-[10px] text-fg-mute">{relativeTime(ts)}</span>}
           <MessageActions
@@ -414,6 +441,7 @@ function UserBubble({
               : (composerContent
                 ? extractSessionReferences(composerContentClipboardText(composerContent)).displayText
                 : content))}
+            onEdit={messageEdit && messageId && messageEdit.editableId === messageId ? messageEdit.start : undefined}
             onFork={onFork}
             forkPending={forkPending}
             forkLoading={forkLoading}

@@ -208,6 +208,12 @@ void PluginTransport::supervise_loop() {
         {
             std::lock_guard<std::mutex> lock(io_mu_);
             reason = failure_;
+            // 插件还没回复 initialize 就退出时,它退出前报的状态说明比「进程已退出」有用
+            // (例如缺少运行环境)。初始化完成后这份列表已经清空。
+            for (const auto& [event, params] : early_events_) {
+                if (event != "status") continue;
+                if (const auto detail = str(params, "detail"); !detail.empty()) reason = detail;
+            }
         }
         if (std::chrono::steady_clock::now() - began >= kStableRun) backoff = options_.initial_backoff;
         LOG_WARN("[channels/" + options_.platform + "] plugin stopped: " + reason + "; restarting in " +
@@ -223,6 +229,7 @@ bool PluginTransport::run_process_once() {
     spawn.argv.push_back(options_.command);
     for (const auto& arg : options_.args) spawn.argv.push_back(arg);
     spawn.cwd = options_.cwd;
+    spawn.extra_env = options_.env;
     std::string error;
     {
         std::lock_guard<std::mutex> lock(io_mu_);

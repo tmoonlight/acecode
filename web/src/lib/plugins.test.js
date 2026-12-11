@@ -6,6 +6,7 @@ import {
   normalizeWorkspacePluginSettings,
   pluginOptionPatch,
   pluginRunsAndUrls,
+  pluginsAwaitingHookTrust,
   replacePlugin,
   workspaceTogglePatch,
 } from './plugins.js';
@@ -36,6 +37,42 @@ import {
   assert.equal(zeta.compat.needsFix.length, 1);
   const fireworks = list.find((p) => p.name === 'fireworks');
   assert.equal(fireworks.options[0].value, true);
+}
+
+// 场景:插件根目录带消息通道清单,钩子还没被信任(服务端报告里 hooks.pending = 1)。
+// 期望:通道的名字与启动命令被读出来,命令也列进「会运行的程序」;待信任条数是非负整数,
+// 老版本服务端不给 pending 时按 0 处理(不会凭空弹信任确认)。
+{
+  const [chat] = normalizePluginList({
+    plugins: [{
+      name: 'chat',
+      hooks: { events: ['SessionStart'], commands: ['python3 sync.py'], pending: 1 },
+      channels: [{ name: 'example', label: 'Example IM', command: 'bin/connector --channel-transport' }, { label: 'no name' }],
+    }],
+  });
+  assert.deepEqual(chat.channels, [{ name: 'example', label: 'Example IM', command: 'bin/connector --channel-transport' }]);
+  assert.equal(chat.hooksPending, 1);
+  assert.deepEqual(pluginRunsAndUrls(chat).runs, ['python3 sync.py', 'bin/connector --channel-transport']);
+  const [legacy] = normalizePluginList({ plugins: [{ name: 'old', hooks: { events: ['Stop'], commands: ['x'] } }] });
+  assert.equal(legacy.hooksPending, 0);
+  assert.deepEqual(legacy.channels, []);
+  assert.equal(compatItemText({ code: 'channel_manifest', detail: 'channel-platform.json: bad' }),
+    '消息通道清单有问题：channel-platform.json: bad');
+}
+
+// 场景:安装 / 导入接口一次返回几个插件,要决定给哪些弹「信任钩子」确认。
+// 期望:只有已启用、还有待信任钩子且拿得到命令原文的插件;停用的插件钩子不加载,不问;
+// 已经信任过(pending = 0)的不问;接口失败时传进来的 null 被忽略。
+{
+  const waiting = pluginsAwaitingHookTrust([
+    { name: 'a', hooks: { events: ['Stop'], commands: ['run a'], pending: 1 } },
+    { name: 'b', hooks: { events: ['Stop'], commands: ['run b'], pending: 0 } },
+    { name: 'c', enabled: false, hooks: { events: ['Stop'], commands: ['run c'], pending: 1 } },
+    { name: 'd', hooks: { events: [], commands: [], pending: 2 } },
+    null,
+  ]);
+  assert.deepEqual(waiting.map((p) => p.name), ['a']);
+  assert.deepEqual(pluginsAwaitingHookTrust(null), []);
 }
 
 // 场景:启停或改选项后服务端回来一份新报告。期望:原位替换,不重复。

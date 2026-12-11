@@ -584,6 +584,48 @@ TEST(ConfigWebUiPreferencesComposer, NonDefaultValuesRoundTripAndDefaultsAreOmit
     std::filesystem::remove(path, ec);
 }
 
+// 场景:编辑消息的确认框勾了「不再显示」,存在 config.json 的 web_ui.confirm_message_edit。
+// 期望:默认要确认;类型不对按默认加载;关掉后写盘并能读回,改回默认后这个键不落盘。
+TEST(ConfigWebUiPreferencesComposer, ConfirmMessageEditRoundTrips) {
+    EXPECT_TRUE(WebUiPreferencesConfig{}.confirm_message_edit);
+    const auto path = temp_config_path("confirm-message-edit");
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"confirm_message_edit", "no"}}}});
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.confirm_message_edit);
+    AppConfig cfg;
+    cfg.web_ui.confirm_message_edit = false;
+    save_config(cfg, path.string());
+    EXPECT_FALSE(load_config_from_path(path.string()).web_ui.confirm_message_edit);
+    cfg.web_ui.confirm_message_edit = true;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// 场景:设置 > 常规 > 对话「任务结束时询问下一步」存在 config.json 的 web_ui.next_step_box。
+// 期望:默认开(与加开关之前一致);类型不对按开加载;关掉后写盘并能读回,改回开后这个键不落盘。
+TEST(ConfigWebUiPreferencesComposer, NextStepBoxRoundTrips) {
+    EXPECT_TRUE(WebUiPreferencesConfig{}.next_step_box);
+    const auto path = temp_config_path("next-step-box");
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"next_step_box", "no"}}}});
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.next_step_box);
+    AppConfig cfg;
+    cfg.web_ui.next_step_box = false;
+    save_config(cfg, path.string());
+    EXPECT_FALSE(load_config_from_path(path.string()).web_ui.next_step_box);
+    cfg.web_ui.next_step_box = true;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // 场景:设置 > 常规 > 输入框「生成首页任务建议」存在 config.json 的 web_ui.home_intent_prompts。
 // 期望:默认开(与加开关之前一致);旧配置没有这个键或类型不对按开加载;关掉后写盘并能读回,
 // 改回开后这个键不落盘。

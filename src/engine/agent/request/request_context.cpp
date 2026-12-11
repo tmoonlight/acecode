@@ -1,4 +1,5 @@
 #include "request_context.hpp"
+#include "llm/tool_protocol_names.hpp"
 #include "session/session_manager.hpp"
 #include "tool/mtime_tracker.hpp"
 
@@ -44,6 +45,15 @@ std::string build_plan_mode_context_prompt(SessionManager* session_manager,
     }
     oss << "</plan_mode>";
     return oss.str();
+}
+
+std::string build_next_step_box_off_context_prompt() {
+    const std::string tool = model_tool_name_for_native("task_complete");
+    return "The user turned off the question box at the end of a turn. This overrides the `" + tool +
+        "` description and any earlier instruction to end with a question and reply buttons.\n"
+        "- When you call `" + tool + "`, pass only `summary`. Do not pass `ask`, `actions`, or `blocked`.\n"
+        "- Do not end a turn by asking whether to take an optional next step such as committing. "
+        "If the work cannot go on without the user's decision, say so in your final message.";
 }
 
 void append_plan_mode_context_for_api(std::vector<ChatMessage>& messages,

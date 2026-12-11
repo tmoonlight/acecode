@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acecode::im::plugin {
@@ -31,6 +32,8 @@ struct PluginTransportOptions {
     std::string command;             // UTF-8 绝对路径
     std::vector<std::string> args;
     std::string cwd;                 // 子进程工作目录(清单目录)
+    // 追加给子进程的环境变量(插件自带的平台:插件目录、数据目录与选项)。不写日志。
+    std::vector<std::pair<std::string, std::string>> env;
     nlohmann::json settings = nlohmann::json::object();  // initialize 时交给插件
     std::chrono::milliseconds initial_backoff{std::chrono::seconds(1)};
     std::chrono::milliseconds max_backoff{std::chrono::seconds(60)};

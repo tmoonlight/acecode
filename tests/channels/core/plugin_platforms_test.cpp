@@ -115,6 +115,96 @@ TEST_F(PluginManifest, RegistrationExtendsThePlatformTableUntilScopeEnds) {
     EXPECT_FALSE(test::private_address("me", "Bad_Name", "me").valid());
 }
 
+// 场景:一份清单要同时给 Windows 和其它系统用:command 是无扩展名的脚本,commandWindows 是批处理。
+// 期望:Windows 上启动 commandWindows,其它系统启动 command;commandWindows 指向的文件不存在时
+// 只在 Windows 上判为不合法。
+// 回归保护:清单只有一个 command 时,带脚本入口的插件在 Windows 上卡片出现了却永远启动不了。
+TEST_F(PluginManifest, CommandWindowsReplacesCommandOnWindowsOnly) {
+    std::ofstream(root / "example" / "connector", std::ios::binary) << "#!/usr/bin/env python3\n";
+    std::ofstream(root / "example" / "connector.cmd", std::ios::binary) << "@echo off\r\n";
+    auto manifest = valid();
+    manifest["command"] = "connector";
+    manifest["commandWindows"] = "connector.cmd";
+    std::string error;
+    const auto spec = parse_plugin_manifest(manifest, root / "example", &error);
+    ASSERT_TRUE(spec) << error;
+#ifdef _WIN32
+    const char* expected = "connector.cmd";
+#else
+    const char* expected = "connector";
+#endif
+    EXPECT_EQ(path_from_utf8(spec->plugin->command),
+              std::filesystem::absolute(root / "example" / expected).lexically_normal());
+
+    manifest["commandWindows"] = "missing.cmd";
+#ifdef _WIN32
+    EXPECT_FALSE(parse_plugin_manifest(manifest, root / "example", &error));
+#else
+    EXPECT_TRUE(parse_plugin_manifest(manifest, root / "example", &error));
+#endif
+}
+
+// 场景:运行期重新注册插件平台(装 / 卸插件、改插件选项之后的对账):第一次原样再注册一遍,
+// 第二次同名平台换了环境变量(插件选项变了),第三次把它整个拿掉。
+// 期望:内容没变时 find_platform_spec 还是同一个对象(宿主据此不重启连接);内容变了换成新对象;
+// 之前交出去的指针在平台被替换、被移除之后仍然可读(调用点握着裸指针,不能悬空)。
+// 回归保护:平台表曾是「宿主构造前注册、之后只读」的静态容器,运行期替换会让读者拿到悬空指针。
+TEST_F(PluginManifest, ReRegistrationKeepsUnchangedSpecsAndNeverInvalidatesPointers) {
+    write("example", valid());
+    const auto scanned = scan_plugin_platforms(root).platforms;
+    ScopedPluginPlatforms scoped(scanned);
+    const auto* first = find_platform_spec("example");
+    ASSERT_NE(first, nullptr);
+
+    register_plugin_platforms(scanned);
+    EXPECT_EQ(find_platform_spec("example"), first);
+
+    auto changed = scanned;
+    changed[0].plugin->env.emplace_back("ACECODE_PLUGIN_OPTION_TOKEN", "v2");
+    register_plugin_platforms(changed);
+    const auto* second = find_platform_spec("example");
+    ASSERT_NE(second, nullptr);
+    EXPECT_NE(second, first);
+    ASSERT_EQ(second->plugin->env.size(), 1u);
+    EXPECT_TRUE(first->plugin->env.empty());  // 旧对象没被改写,也没被销毁
+
+    register_plugin_platforms({});
+    EXPECT_EQ(find_platform_spec("example"), nullptr);
+    EXPECT_EQ(first->label, "Example IM");
+    EXPECT_EQ(second->plugin->env[0].second, "v2");
+    for (const auto& spec : platform_specs()) EXPECT_NE(spec.name, "example");
+}
+
+// 场景:同一个平台名既在已安装插件里、又在连接器目录里(插件的钩子把自己拷了一份过去),
+// 调用方先放插件那份,再并入连接器目录的扫描结果。
+// 期望:先到的那份生效,后到的同名条目跳过并留一条重名原因;不同名的照常并入。
+TEST_F(PluginManifest, MergeKeepsTheEarlierSourceOnNameCollision) {
+    write("example", valid());
+    auto other = valid();
+    other["name"] = "other";
+    std::filesystem::create_directories(root / "other");
+    std::ofstream(root / "other" / "plugin.exe", std::ios::binary) << "stub";
+    write("other", other);
+
+    std::string error;
+    auto from_plugin = load_plugin_manifest_file(root / "example" / kPluginManifestFile, &error);
+    ASSERT_TRUE(from_plugin) << error;
+    from_plugin->plugin->env.emplace_back("ACECODE_PLUGIN_NAME", "chat");
+    PluginScanResult merged;
+    merged.platforms.push_back(*from_plugin);
+    merge_plugin_platforms(merged, scan_plugin_platforms(root));
+
+    ASSERT_EQ(merged.platforms.size(), 2u);
+    EXPECT_EQ(merged.platforms[0].name, "example");
+    EXPECT_EQ(merged.platforms[0].plugin->env.size(), 1u);  // 留下的是插件那份
+    EXPECT_EQ(merged.platforms[1].name, "other");
+    ASSERT_EQ(merged.errors.size(), 1u);
+    EXPECT_NE(merged.errors[0].find("重名"), std::string::npos);
+
+    EXPECT_FALSE(load_plugin_manifest_file(root / "missing" / kPluginManifestFile, &error));
+    EXPECT_FALSE(error.empty());
+}
+
 // 场景:本人账号模型的平台收到私聊:自己发给自己 / 别人发来;以及群消息。
 // 期望:只有自己发给自己的放行并视为机主;其余一律忽略,不产生配对请求。
 TEST_F(PluginManifest, SelfAccountAccessOnlyAllowsTheLoggedInAccount) {

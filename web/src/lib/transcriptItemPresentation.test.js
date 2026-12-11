@@ -8,6 +8,7 @@ import {
   transcriptRenderKind,
   transcriptRowAttrs,
   transcriptRowClassName,
+  uniqueListKeys,
 } from './transcriptItemPresentation.js';
 
 function run(name, fn) {
@@ -103,4 +104,16 @@ run('completion summary exposes assistant desktop context while respecting read-
     'data-desktop-message-text': 'all done',
     'data-desktop-message-can-fork': undefined,
   });
+});
+
+run('列表 key 在同一层里不重复', () => {
+  // 触发场景:列表里出现 id 相同的行(内容哈希撞上、模型重复使用同一个 tool call id)。
+  // 期望行为:第一个保持原样,后面的加序号;数字和同值字符串对 React 是同一个 key,也算重复。
+  // 回归表现:重复 key 的旧行被漏在页面上,从它点开的图片层点什么都没反应。
+  assert.deepEqual(uniqueListKeys([1, 2, 'media:a']), ['1', '2', 'media:a']);
+  assert.deepEqual(uniqueListKeys(['a', 'b', 'a', 'a']), ['a', 'b', 'a~2', 'a~3']);
+  assert.deepEqual(uniqueListKeys([5, '5']), ['5', '5~2']);
+  // 原本就叫 a~2 的行不能和补出来的序号撞上。
+  assert.equal(new Set(uniqueListKeys(['a', 'a~2', 'a'])).size, 3);
+  assert.deepEqual(uniqueListKeys(), []);
 });

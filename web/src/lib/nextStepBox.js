@@ -7,6 +7,9 @@
 // 只有 transcript 的最后一项是带框的完成总结、回合已结束、会话可发消息时,框才可
 // 操作(画在 transcript 末尾,点按钮把按钮文字作为用户回复发出);其余情况(历史回合、
 // 用户已关闭)问题以静态文字留在完成总结里。
+//
+// 设置 > 常规 > 对话「任务结束时询问下一步」关掉时(enabled: false)不画框。daemon 同时告诉模型
+// 只给总结;旧回合或模型没照做时仍带着问题,照样留作静态文字,不能藏掉(正文里不会再说一遍)。
 
 export const NEXT_STEP_DISMISSED_STORAGE_KEY = 'acecode.nextStepDismissed.v1';
 const DISMISSED_CAP = 200;
@@ -44,8 +47,8 @@ export function hasNextStepQuestion(item) {
   return !!(wrapUp?.box && (wrapUp.ask || wrapUp.actions?.length > 0));
 }
 
-export function activeNextStep(items, { busy = false, interactive = true, dismissed = null } = {}) {
-  if (busy || !interactive || !Array.isArray(items) || items.length === 0) return null;
+export function activeNextStep(items, { enabled = true, busy = false, interactive = true, dismissed = null } = {}) {
+  if (!enabled || busy || !interactive || !Array.isArray(items) || items.length === 0) return null;
   const last = items[items.length - 1];
   if (last?.kind !== 'completion_summary' || !hasNextStepQuestion(last)) return null;
   const key = nextStepKey(last);

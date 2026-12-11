@@ -52,6 +52,11 @@ struct RequestContextOptions {
     std::string plan_context;
     // 自动模式（试验）打开期间给主模型的说明;其它模式为空(openspec add-auto-review-mode D10)。
     std::string auto_review_context;
+    // 用户关掉「下一步」框时的说明;开着为空。
+    std::string next_step_context;
+    // 当天日期(prompt/system_datetime.hpp::current_prompt_date)。空 = 不发这个分节;
+    // 跨天时值变化,请求构造器只追加一条更新,不动静态前缀。
+    std::string date_context;
     std::vector<TodoItem> todos;
 };
 
@@ -75,6 +80,8 @@ struct RequestBuildInputs {
     std::string hook_context;
     std::string plan_context;
     std::string auto_review_context;
+    std::string next_step_context;
+    std::string date_context;
     std::string execution_context;
     std::vector<TodoItem> todos;
 };

@@ -381,6 +381,11 @@ html[data-theme-chrome="hud"] .ace-chat-transcript-scroll::-webkit-scrollbar-tra
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='5' r='3.2' fill='none' stroke='black' stroke-width='1.6'/%3E%3Cpath d='M2.5 15c.6-3.1 2.7-4.8 5.5-4.8s4.9 1.7 5.5 4.8' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
+/* The message being edited keeps the square HUD outline. */
+:root[data-theme-chrome="hud"] .ace-user-message-editor {
+  border-radius: 0;
+}
+
 /* ── Code blocks: header strip that shows the fence language ──────────── */
 :root[data-theme-chrome="hud"] .ace-copyable-code {
   --hud-cut: 9px;

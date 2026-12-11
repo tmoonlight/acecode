@@ -2406,6 +2406,20 @@ void WebServer::Impl::register_ui_preferences() {
                                     "busy_send_mode must be steer or queue");
                 }
             }
+            if (body.contains("confirm_message_edit")) {
+                has_supported_field = true;
+                if (!body["confirm_message_edit"].is_boolean()) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "confirm_message_edit must be a boolean");
+                }
+            }
+            if (body.contains("next_step_box")) {
+                has_supported_field = true;
+                if (!body["next_step_box"].is_boolean()) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "next_step_box must be a boolean");
+                }
+            }
             if (body.contains("side_chat_retention")) {
                 has_supported_field = true;
                 if (!body["side_chat_retention"].is_string() ||
@@ -2498,6 +2512,14 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("busy_send_mode")) {
                 deps.app_config->web_ui.busy_send_mode =
                     body["busy_send_mode"].get<std::string>();
+            }
+            if (body.contains("confirm_message_edit")) {
+                deps.app_config->web_ui.confirm_message_edit =
+                    body["confirm_message_edit"].get<bool>();
+            }
+            if (body.contains("next_step_box")) {
+                deps.app_config->web_ui.next_step_box =
+                    body["next_step_box"].get<bool>();
             }
             if (body.contains("side_chat_retention")) {
                 deps.app_config->web_ui.side_chat_retention =

@@ -244,6 +244,13 @@ struct WebUiPreferencesConfig {
     // What Enter does while a turn is running: `steer` inserts the message into
     // the running turn, `queue` sends it after the turn. Ctrl+Enter does the other.
     std::string busy_send_mode = "steer";   // steer | queue
+    // Ask before an edited message replaces the original and drops everything
+    // after it. The dialog's "don't show again" turns this off.
+    bool confirm_message_edit = true;
+    // The "next step" box at the end of a turn: one question with reply buttons
+    // (task_complete). Off: the WebUI draws no box and the model is told to pass
+    // only the summary.
+    bool next_step_box = true;
     // How long a finished side chat is kept before returning to its session clears
     // it: half an hour, one day, or never. The WebUI applies it; the transcript
     // itself lives in the page.

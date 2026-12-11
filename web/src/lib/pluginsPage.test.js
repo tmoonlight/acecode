@@ -11,6 +11,8 @@ import {
   markCatalogInstalled,
   markCatalogUninstalled,
   normalizeCatalog,
+  pluginComponentCounts,
+  pluginHooksPending,
   pluginSubtitle,
   previewYourPlugins,
 } from './pluginsPage.js';
@@ -31,6 +33,41 @@ function plugin(overrides = {}) {
   assert.equal(pluginSubtitle(plugin({ commands: [{ name: 'x' }], source: { type: 'claude' } })), '命令 · Claude Code');
   assert.equal(pluginSubtitle(plugin({ commands: [{ name: 'x' }], source: { type: 'local' } })), '命令');
   assert.equal(pluginSubtitle(plugin({ author: 'Ann', source: { type: 'official' } })), '插件 · Ann');
+}
+
+// 场景:插件带消息通道;另一个插件装好了但钩子还没被信任。
+// 期望:类型短语把「消息通道」排在最前;钩子待信任的插件进「需要处理」组并排在预览最前
+// (钩子不信任就不运行,要让用户看到);停用的插件不算(它的钩子本来就不加载)。
+{
+  const chat = plugin({ name: 'chat', channels: [{ name: 'example', label: 'Example IM' }],
+    hooks: { events: ['SessionStart'], commands: ['sync'], pending: 1 } });
+  assert.equal(pluginComponentCounts(chat).channels, 1);
+  assert.equal(kindPhrase(pluginComponentCounts(chat)), '消息通道和钩子');
+  assert.equal(pluginHooksPending(chat), true);
+  const off = plugin({ name: 'off', enabled: false, hooks: { events: ['Stop'], commands: ['x'], pending: 1 } });
+  assert.equal(pluginHooksPending(off), false);
+  const plain = plugin({ name: 'plain' });
+  assert.deepEqual(groupYourPlugins([plain, off, chat]).map((g) => [g.id, g.items.map((p) => p.name)]),
+    [['attention', ['chat']], ['active', ['plain']], ['inactive', ['off']]]);
+  assert.deepEqual(previewYourPlugins([plain, off, chat], 2).map((p) => p.name), ['chat', 'plain']);
+}
+
+// 场景:官方目录里一键安装前要不要先确认。
+// 期望:带 MCP 服务器的要确认(一装上就启动);只带钩子的不在安装前问(装完拿到真实命令再弹
+// 信任确认,信任之前不运行);只带消息通道的也不问(用户点「连接」才运行)。
+{
+  const { entries } = normalizeCatalog({
+    plugins: [
+      { key: 'h', name: 'hooks-only', components: { hooks: ['SessionStart'] } },
+      { key: 'c', name: 'channel-only', components: { channels: ['example'] } },
+      { key: 'm', name: 'with-mcp', components: { mcp: ['db'], hooks: ['Stop'] } },
+    ],
+  });
+  assert.equal(catalogEntryRunsCode(entries[0]), false);
+  assert.equal(catalogEntryRunsCode(entries[1]), false);
+  assert.equal(entries[1].counts.channels, 1);
+  assert.deepEqual(entries[1].components.channels, ['example']);
+  assert.equal(catalogEntryRunsCode(entries[2]), true);
 }
 
 // 场景:设置页按状态分组;选了工作区时,工作区设置文件里写过启停的插件单独成组。
