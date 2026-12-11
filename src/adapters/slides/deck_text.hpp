@@ -45,6 +45,10 @@ std::string body_with_format(const XmlDocument& doc, int body, const TextFormat&
 // PowerPoint 按它决定用不用标点不放行首的断行规则。
 std::string east_asian_language(std::string_view part, std::string_view text);
 
+// 有中日韩文字、却有几截没标语言的段落,把这几截标上(规则同上);别的段落、已经标了的那几截原样。
+// 页面引擎写的文字不带语言,编辑器存盘时用。没有要补的返回 nullopt。
+std::optional<std::string> body_with_languages(const XmlDocument& doc, int body);
+
 // ---- 拼 XML 用的小工具,形状和页面的修改也用 ----
 
 // 元素名前缀,带冒号(a:p → "a:")。

@@ -1,5 +1,6 @@
 #include "pptx_check.hpp"
 
+#include "deck_text.hpp"
 #include "package_parts.hpp"
 
 #include <algorithm>
@@ -248,10 +249,36 @@ std::vector<std::string> package_problems(const PptxPackage& package) {
     return problems;
 }
 
-PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline) {
+bool tag_text_languages(PptxPackage& package, const PptxPackage* baseline) {
+    bool changed = false;
+    for (const auto& part : package.parts()) {
+        if (part.rfind("ppt/", 0) != 0 || !ends_with(part, ".xml")) continue;
+        const auto raw = package.read(part);
+        if (!raw || raw->find("txBody") == std::string::npos) continue;
+        if (baseline && baseline->read(part) == raw) continue;
+        const auto doc = XmlDocument::parse(*raw);
+        if (!doc) continue;
+        std::vector<XmlEdit> edits;
+        for (const int body : doc->descendants(doc->root(), "txBody")) {
+            if (auto next = body_with_languages(*doc, body)) edits.push_back({doc->node(body).begin, doc->node(body).end, std::move(*next)});
+        }
+        if (edits.empty()) continue;
+        if (auto next = apply_xml_edits(*raw, std::move(edits))) {
+            package.write(part, std::move(*next));
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline, bool tag_languages) {
     PreparedPackage out;
     auto package = PptxPackage::open(std::move(bytes), &out.error);
     if (!package) return out;
+    if (tag_languages) {
+        const auto before = PptxPackage::open(baseline);
+        tag_text_languages(*package, before.get());
+    }
     repair_for_powerpoint(*package);
     out.problems = package_problems(*package);
     if (!out.problems.empty()) {

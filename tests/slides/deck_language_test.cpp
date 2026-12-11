@@ -1,6 +1,7 @@
 // 覆盖新写入文字的语言标记(src/adapters/slides/deck_text.cpp)。
 // PowerPoint 只按每截文字自己的 lang 决定用不用中日韩断行规则:没有 lang 的中文会把逗号排到下一行开头
 // (2026-12-11 真实模型做的发布会 PPT 在 PowerPoint 里实测;只在全文默认样式里写语言没有用)。
+#include "slides/deck_merge.hpp"
 #include "slides/deck_template.hpp"
 #include "slides/package_parts.hpp"
 #include "test_support/slides_fixture.hpp"
@@ -17,10 +18,10 @@ namespace {
 
 std::string plain_deck() { return new_deck(*find_deck_theme("plain")); }
 
-// 往第一页放一个文本框(编号 50),段落照给的 XML 原样写,模拟别的程序写的、不带语言的文字。
-std::string with_raw_box(std::string source, const std::string& paragraphs) {
+// 往第 slide 页放一个文本框(编号 50),段落照给的 XML 原样写,模拟页面引擎或别的程序写的、不带语言的文字。
+std::string with_raw_box(std::string source, const std::string& paragraphs, std::size_t slide = 1) {
     auto package = PptxPackage::open(std::move(source));
-    const auto part = package->slides()[0];
+    const auto part = package->slides()[slide - 1];
     auto xml = *package->read(part);
     xml.insert(xml.rfind("</p:spTree>"),
                "<p:sp><p:nvSpPr><p:cNvPr id=\"50\" name=\"Raw\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>"
@@ -31,6 +32,17 @@ std::string with_raw_box(std::string source, const std::string& paragraphs) {
 }
 
 std::string slide_xml(const PptxPackage& package, std::size_t number) { return *package.read(package.slides().at(number - 1)); }
+
+std::string slide_xml(const std::string& bytes, std::size_t number) { return slide_xml(*PptxPackage::open(bytes), number); }
+
+// 两页的空白文件:封面加一页标题和内容。
+std::string two_pages() {
+    const auto edited = edit(plain_deck(), {{{"action", "add_slide"}, {"slide", 1}}});
+    EXPECT_TRUE(edited.result.ok) << edited.result.error;
+    return *edited.package->save();
+}
+
+std::string raw_paragraph(const std::string& text) { return "<a:p><a:r><a:rPr sz=\"2000\"/><a:t>" + text + "</a:t></a:r></a:p>"; }
 
 // 写着 text 的那一截文字的 rPr;找不到这截文字时返回 "<missing>"。
 std::string properties_of(const std::string& xml, const std::string& text) {
@@ -113,4 +125,38 @@ TEST(SlidesLanguage, ChineseWrittenOverEnglishGetsAnEastAsianLanguage) {
     EXPECT_NE(changed.find("lang=\"zh-CN\""), std::string::npos) << changed;
     EXPECT_NE(changed.find("altLang=\"en-US\""), std::string::npos) << changed;
     EXPECT_EQ(properties_of(xml, " today"), "<a:rPr lang=\"en-US\" b=\"1\"/>");
+}
+
+// 场景:编辑器存盘。磁盘上第 1 页有一个不带语言的旧文本框;这次只在第 2 页用引擎新写了一个中文文本框。
+// 期望:编辑器存的(tag_languages)给第 2 页的新文字补上 zh-CN;没改过的第 1 页一个字节不动;对话工具那条路不补。
+// 回归:以前编辑器里新建文本框打的中文不带语言,在 PowerPoint 里长段落的逗号会排到行首。
+TEST(SlidesLanguage, EditorSavesTagOnlyThePartsTheyChanged) {
+    const auto disk = with_raw_box(two_pages(), raw_paragraph("旧的文字，没有语言"));
+    const auto editor = with_raw_box(disk, raw_paragraph("引擎写的文字，没有语言"), 2);
+    const auto saved = prepare_for_save(editor, disk, true);
+    ASSERT_TRUE(saved.problems.empty()) << saved.problems.front();
+    EXPECT_NE(properties_of(slide_xml(saved.bytes, 2), "引擎写的文字，没有语言").find("lang=\"zh-CN\""), std::string::npos)
+        << properties_of(slide_xml(saved.bytes, 2), "引擎写的文字，没有语言");
+    EXPECT_EQ(slide_xml(saved.bytes, 1), slide_xml(disk, 1));
+    const auto plain = prepare_for_save(editor, disk);
+    EXPECT_EQ(properties_of(slide_xml(plain.bytes, 2), "引擎写的文字，没有语言"), "<a:rPr sz=\"2000\"/>");
+}
+
+// 场景:用户在编辑器里打了一段字(存盘时补了语言),对话里的 AI 接着改了第 2 页标题,用户又在同一个文本框里接着打字,
+// 存盘时发现文件变了,走合并。编辑器手里的 base、mine 都是自己的字节,不带存盘时补的标记。
+// 期望:不算冲突;合并结果里有用户新打的字(带语言),也有 AI 改的标题。
+// 回归:三边不先补齐的话,存盘补的标记会被当成「别处改了这个文本框」,和用户的修改撞上,弹出不该有的冲突。
+TEST(SlidesLanguage, MergeDoesNotTreatTagsAddedOnSaveAsChanges) {
+    const auto pages = two_pages();
+    const auto base = with_raw_box(pages, raw_paragraph("正在输入"));
+    const auto mine = with_raw_box(pages, raw_paragraph("正在输入，又多打了几个字"));
+    const auto disk = prepare_for_save(base, pages, true).bytes;
+    ASSERT_NE(slide_xml(disk, 1), slide_xml(base, 1));
+    const auto theirs = edit(disk, {{{"action", "set_text"}, {"slide", 2}, {"shape", 2}, {"text", "对话里改的标题"}}});
+    ASSERT_TRUE(theirs.result.ok) << theirs.result.error;
+    const auto merged = merge_decks(base, mine, *theirs.package->save());
+    ASSERT_TRUE(merged);
+    const auto first = slide_xml(*merged, 1);
+    EXPECT_NE(properties_of(first, "正在输入，又多打了几个字").find("lang=\"zh-CN\""), std::string::npos) << first;
+    EXPECT_NE(slide_xml(*merged, 2).find("对话里改的标题"), std::string::npos);
 }

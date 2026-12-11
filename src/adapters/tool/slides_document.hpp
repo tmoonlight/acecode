@@ -35,6 +35,7 @@ struct SlidesUpdateRequest {
     // 从现有内容得到新内容;返回 nullopt 表示放弃,error 写原因。在文件锁里调用。
     std::function<std::optional<std::string>(const std::string& current, std::string& error)> change;
     std::function<void()> before_write;  // 换文件之前,用来存检查点
+    bool tag_languages = false;          // 编辑器存的:引擎写的文字不带语言,改过的部件补上(slides::tag_text_languages)
 };
 
 SlidesUpdate update_slides_file(const SlidesUpdateRequest& request);

@@ -51,7 +51,7 @@ SlidesUpdate update_slides_file(const SlidesUpdateRequest& request) {
         out.status = SlidesUpdate::Status::Declined;
         return out;
     }
-    auto prepared = slides::prepare_for_save(std::move(*next), *current);
+    auto prepared = slides::prepare_for_save(std::move(*next), *current, request.tag_languages);
     if (!prepared.problems.empty() || prepared.bytes.empty()) {
         out.status = SlidesUpdate::Status::Rejected;
         out.detail = prepared.problems.empty() ? prepared.error : prepared.problems.front();

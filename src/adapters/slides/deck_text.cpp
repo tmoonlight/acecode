@@ -635,6 +635,24 @@ std::string body_with_format(const XmlDocument& doc, int body, const TextFormat&
     return body_with_paragraphs(doc, body, paragraphs);
 }
 
+std::optional<std::string> body_with_languages(const XmlDocument& doc, int body) {
+    const auto unlabeled = [](const Piece& piece) {
+        if (piece.kind == Piece::Kind::Other || (piece.kind == Piece::Kind::Field && !piece.raw.empty())) return false;
+        const auto properties = piece.properties.empty() ? std::nullopt : XmlDocument::parse(piece.properties);
+        return !properties || !properties->node(0).attribute("lang");
+    };
+    auto paragraphs = read_paragraphs(doc, body);
+    bool any = false;
+    for (auto& paragraph : paragraphs) {
+        if (std::none_of(paragraph.pieces.begin(), paragraph.pieces.end(), unlabeled)) continue;
+        if (!scripts_of(paragraph.text()).east_asian) continue;
+        paragraph.changed = true;
+        any = true;
+    }
+    if (!any) return std::nullopt;
+    return body_with_paragraphs(doc, body, std::move(paragraphs));
+}
+
 std::string east_asian_language(std::string_view part, std::string_view text) {
     LanguageHint hint(part);
     return hint.for_text(text);

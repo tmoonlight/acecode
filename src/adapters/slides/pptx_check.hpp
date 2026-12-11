@@ -30,8 +30,13 @@ struct PreparedPackage {
     std::vector<std::string> problems;  // 比 baseline 多出来的问题
 };
 
+// 页面引擎写的文字不带语言(lang),PowerPoint 就不对它用中日韩的断行规则,逗号会排到行首。
+// 有中日韩文字、却没标语言的那几截补上;baseline 不为空时只看与它不同的部件(没改过的部件原样)。改了返回 true。
+bool tag_text_languages(PptxPackage& package, const PptxPackage* baseline);
+
 // 把要保存的字节修补好并检查。baseline 是磁盘上现有的文件,用来排除原本就有的问题。
-PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline);
+// tag_languages:编辑器存的,先对改过的部件 tag_text_languages(对话工具写字时自己标,不用)。
+PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline, bool tag_languages = false);
 
 // 整份文件里用得最多的中文字体名;没有中文或没设置时返回主题的中文正文字体,都没有为空。
 std::string main_east_asian_font(const PptxPackage& package);

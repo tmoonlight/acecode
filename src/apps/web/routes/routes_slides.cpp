@@ -203,6 +203,7 @@ void WebServer::Impl::register_slides() {
         update.path = path_to_utf8(target.path);
         update.expected_revision = expected;
         update.change = [&req](const std::string&, std::string&) { return std::optional<std::string>(req.body); };
+        update.tag_languages = true;
         const auto result = update_slides_file(update);
         if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}});
         return failed(req, result);
@@ -306,6 +307,7 @@ void WebServer::Impl::register_slides() {
         update.change = [&edits, &applied, &options](const std::string& current, std::string& error) {
             return edited(current, edits, options, applied, error);
         };
+        update.tag_languages = true; // 复制来的对象可能是引擎写的
         const auto result = update_slides_file(update);
         if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}, {"shapes", applied.created}});
         return failed(req, result);
@@ -329,6 +331,7 @@ void WebServer::Impl::register_slides() {
             if (!merged) error = "both sides changed the same thing";
             return merged;
         };
+        update.tag_languages = true;
         const auto result = update_slides_file(update);
         if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}});
         if (result.status == SlidesUpdate::Status::Declined) return respond(req, 409, {{"error", "file changed"}, {"revision", result.revision}});

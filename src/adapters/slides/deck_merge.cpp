@@ -1,6 +1,7 @@
 #include "deck_merge.hpp"
 
 #include "deck_text.hpp"
+#include "pptx_check.hpp"
 #include "pptx_package.hpp"
 
 #include <algorithm>
@@ -127,6 +128,9 @@ std::optional<std::string> merge_decks(const std::string& base, const std::strin
     const auto b = PptxPackage::open(mine);
     const auto c = PptxPackage::open(theirs);
     if (!a || !b || !c) return std::nullopt;
+    // 编辑器存盘时会给引擎写的文字补语言(tag_text_languages),而编辑器拿来比较的 base 和 mine 是它自己的字节,
+    // 不带这些标记;三边先按同一规则补齐再比,补标记本身不算谁改了什么,否则接着改同一个文本框就会误报冲突。
+    for (auto* package : {a.get(), b.get(), c.get()}) tag_text_languages(*package, nullptr);
     std::set<std::string> names;
     for (const auto* package : {a.get(), b.get(), c.get()}) for (auto& part : package->parts()) names.insert(std::move(part));
     for (const auto& name : names) {

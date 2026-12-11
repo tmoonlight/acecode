@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
 
@@ -118,6 +119,35 @@ const vite = await createServer({
 
 
 export { replies as modelReplies };
+
+// pptx 里每一页的 XML(只认不压缩和 deflate 两种,够读我们和 PowerPoint 存的文件)。
+export function slideParts(bytes) {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const out = [];
+  let at = bytes.readUInt32LE(end + 16);
+  for (let i = bytes.readUInt16LE(end + 10); i > 0; i -= 1) {
+    const method = bytes.readUInt16LE(at + 10);
+    const size = bytes.readUInt32LE(at + 20);
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const name = bytes.toString('utf8', at + 46, at + 46 + nameLength);
+    if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) {
+      const local = bytes.readUInt32LE(at + 42);
+      const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+      const data = bytes.subarray(start, start + size);
+      out.push((method === 8 ? zlib.inflateRawSync(data) : data).toString('utf8'));
+    }
+    at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+  }
+  return out;
+}
+
+// 写着以 text 开头的那一截文字的 rPr;没有 rPr 是空串,找不到是 null。
+export function runProperties(xml, text) {
+  const at = xml.indexOf(`<a:t>${text}`);
+  if (at < 0) return null;
+  const run = xml.slice(xml.lastIndexOf('<a:r>', at) + 5, at);
+  return run;
+}
 
 // 起好服务、打开样例,跑完收拾干净;有一项没过就以失败退出。
 export async function runSlideChecks(work) {

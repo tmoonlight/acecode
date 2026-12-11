@@ -3143,8 +3143,10 @@ A package that cannot be read is `415 {"error":"unreadable presentation","detail
 `PUT /api/slides/document?cwd=&path=&revision=` takes the whole new package as
 the raw body. Under the per-file write lock shared with the agent's file tools,
 the daemon compares the file on disk with `revision`, repairs what PowerPoint
-would refuse to open, checks the result and replaces the file atomically.
-`200 {"revision":"..."}` is the revision after the repair. Errors:
+would refuse to open, adds a language to Chinese, Japanese and Korean text in
+the parts that changed when it has none (the page engine writes none), checks the
+result and replaces the file atomically. `200 {"revision":"..."}` is the revision
+after the repair, so the saved bytes can differ from the body. Errors:
 
 | Status | Meaning |
 | --- | --- |
@@ -3176,8 +3178,9 @@ and `at` the offset in pixels. Answers like `/api/slides/edit`.
 
 `POST /api/slides/merge?cwd=&path=&base=` settles a `409`. The body is the deck
 before both sides changed it, followed by the page's current deck; `base` is the
-length of the first. Parts changed by one side are taken from that side, and
-within one slide the same is done per object. `200 {"revision"}` after saving the
+length of the first. All three decks get the same language tags first, so tags
+added when the page last saved do not count as a change. Parts changed by one side
+are taken from that side, and within one slide the same is done per object. `200 {"revision"}` after saving the
 result, `409` when both sides changed the same thing.
 
 `GET /api/slides/chart?cwd=&path=&part=` returns

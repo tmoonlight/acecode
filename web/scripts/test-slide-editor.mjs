@@ -6,7 +6,7 @@
 // --measure=<pptx> 另外打开这份文件,打印打开耗时、拖动一步的耗时和页面内存。
 import fs from 'node:fs';
 import path from 'node:path';
-import { deck, keep, modelReplies, modelRequests, runSlideChecks, sample, temporary, web, workspace } from './slide-fixture.mjs';
+import { deck, keep, modelReplies, modelRequests, runProperties, runSlideChecks, sample, slideParts, temporary, web, workspace } from './slide-fixture.mjs';
 
 const measure = process.argv.find((arg) => arg.startsWith('--measure='))?.slice(10) || '';
 
@@ -221,6 +221,30 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, daemo
   await page.keyboard.press('Escape');
   await saved();
   check('keeping mine saves', !fs.readFileSync(deck).equals(asked) && await store("s=>JSON.stringify(s.slide).includes('接着打')"));
+
+  // 引擎新建的文本框里打的中文不带语言:存盘时补上,PowerPoint 才不把逗号排到行首;
+  // 补上的标记不能让后面的合并把「接着在同一个框里打字」误报成冲突。
+  await page.getByRole('button', { name: '插入文本框' }).click();
+  await page.keyboard.insertText('先打的字，');
+  await saved();
+  const typed = () => slideParts(fs.readFileSync(deck)).map((xml) => runProperties(xml, '先打的字')).find((found) => found !== null);
+  check('text typed in a new box is saved with a language', /lang="zh-CN"/.test(typed() || ''), typed());
+  await page.keyboard.insertText('后打的字');
+  await elsewhereEdit([{ action: 'set_text', slide: 2, shape: 3, text: 'AI 第二次改的正文' }]);
+  let together = false;
+  for (const deadline = Date.now() + 12000; !together && Date.now() < deadline;) {
+    await page.waitForTimeout(250);
+    try {
+      const xml = slideParts(fs.readFileSync(deck)).join('');
+      together = xml.includes('先打的字，后打的字') && xml.includes('AI 第二次改的正文');
+    } catch {
+      // 正在换文件,下一轮再读
+    }
+  }
+  check('typing on in that box after a change elsewhere merges without asking',
+    together && await page.getByRole('button', { name: '保留我的' }).count() === 0 && /lang="zh-CN"/.test(typed() || ''), typed());
+  snapshot('language');
+  await page.keyboard.press('Escape');
 
   // ---- 后台的把关 ----
   const revision = await store('s=>s.revision');
