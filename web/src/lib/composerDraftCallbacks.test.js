@@ -358,6 +358,7 @@ function senderFixture(execute) {
     inputRouteForPayload,
     executeBuiltinCommand: execute,
     materializeWorkspaceDraftPastes: async (_sid, payload) => payload,
+    withDetailPanel: (_sid, payload) => payload,
     api: { sendInput: async (sid, payload) => { sent.push({ sid, payload }); } },
   });
   vm.runInContext(callbacks.get('hasExtras'), context);

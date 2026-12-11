@@ -278,6 +278,7 @@ import './summaryPanel.test.js';
 import './sessionOutputs.test.js';
 import './backgroundTasks.test.js';
 import './previewTabs.test.js';
+import './detailPanelSnapshot.test.js';
 import './closedPreviewTabs.test.js';
 import './previewResourceMissing.test.js';
 import './workbenchReplica.test.js';

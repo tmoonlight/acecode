@@ -1959,6 +1959,56 @@ There is no annotation batch receipt or reconciliation endpoint. Retries reuse
 the same `client_message_id`; an uncertain timeout is resolved by reading recent
 session messages for that ID before another send is attempted.
 
+#### Detail panel snapshot
+
+The Web UI adds a `detail_panel` object to every user input it sends (this
+endpoint, `turn/steer`, `turn/interrupt` and `questions/interject`): which
+tabs the session's right-hand detail panel had open at send time, which one
+was active, and whether the user could see it. It is a
+separate field, never a `contexts` entry, so it does not turn off skill or
+command expansion and does not count as message content.
+
+```json
+{
+  "text": "我现在打开的是什么",
+  "detail_panel": {
+    "panel": "shown",
+    "active": 0,
+    "visible": true,
+    "tabs": [
+      {"kind": "file", "path": "C:/repo/docs/plan.md", "root": "C:/repo", "unsaved": true},
+      {"kind": "terminal", "pty_id": "3", "title": "pwsh"},
+      {"kind": "browser", "page_id": "page-1", "title": "Docs", "url": "https://example.com/"}
+    ]
+  }
+}
+```
+
+`panel` is `shown`, `hidden` (collapsed) or `window` (pulled out into its own
+window; tabs there carry `"window": true`). `kind` is one of `file` (a `.pptx`
+path is a slide deck; no `path` means the Files tab with nothing selected),
+`changes` (`scope` `session` or `git`, optional `root`, `base`, `file`,
+`file_count`), `browser`, `terminal` (`pty_id`, `title`, `exited`), `simulator`,
+`tasks`, `side_chat` and `new_tab`. Unknown kinds and fields are dropped, text is
+flattened to one line and length-limited, and at most 24 tabs are kept.
+
+For browser tabs, `url` contains only the HTTP(S) origin and a trailing slash.
+Other schemes and address-derived titles are omitted. Use the page ID to
+inspect a page explicitly.
+
+The sanitized snapshot is stored on the user message as
+`metadata.detail_panel = {"snapshot", "brief", "announced"}`. `brief` names only
+the visible tab's kind and a stable identifier (path relative to the session
+cwd, page or terminal ID); page and terminal titles and URLs never enter it.
+When `brief` differs from the last one the model can still see in its history,
+the daemon appends one line to the model-facing text, records
+`announced: true`, and keeps the typed text as `display_text`. Nothing is
+appended when the visible tab is unchanged, when nothing has been announced and
+nothing is visible, or when the message has no typed text. After a resume, fork
+or compaction the next message with something to say announces again. The `detail_panel_read` tool (daemon only) reads the latest
+snapshot and returns the tab list plus one tab's metadata; it never reads file,
+page or terminal content. See [docs/web-chat/detail-panel-context.md](web-chat/detail-panel-context.md).
+
 ### `POST /api/sessions/:id/turn/steer`
 
 Appends structured user input to the currently running regular agent turn.

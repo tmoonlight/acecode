@@ -248,6 +248,7 @@ void SessionManager::start_session(const std::string& cwd,
     turn_count_ = 0;
     last_user_summary_.clear();
     last_user_message_at_.clear();
+    detail_panel_.reset();
     last_turn_outcome_.clear();
     created_at_.clear();
     pending_title_.clear();
@@ -381,6 +382,7 @@ bool SessionManager::try_on_message_locked(const ChatMessage& msg) {
     }
 
     record_recent_activity_locked(msg);
+    detail_panel_.observe(msg);
     // Track last user message for summary
     if (is_visible_user_turn_message(msg)) {
         const std::string text = user_summary_source_text(msg);
@@ -451,6 +453,7 @@ bool SessionManager::replace_active_messages(const std::vector<ChatMessage>& mes
     }
 
     SessionStorage::write_messages(jsonl_path_, rewritten);
+    detail_panel_.rescan(rewritten);
     checkpoint_store_.load_from_messages(project_dir_, session_id_, rewritten);
     file_checkpoints_loaded_ = true;
     message_count_ = static_cast<int>(rewritten.size());
@@ -488,6 +491,7 @@ bool SessionManager::append_compact_checkpoint(const CompactCheckpoint& checkpoi
         return false;
     }
     message_count_++;
+    detail_panel_.forget_announcement();  // 压缩可能把那一行提示摘要掉了
     update_meta(SessionStorage::now_iso8601());
     return true;
 }
@@ -619,6 +623,8 @@ std::vector<ChatMessage> SessionManager::resume_session(const std::string& sessi
                      load_result.diagnostics.recovered_unterminated_record ? 1 : 0));
     }
     auto messages = std::move(load_result.messages);
+    detail_panel_.rescan(messages);
+    detail_panel_.forget_announcement();  // 历史里的提示可能已被压缩掉,宁可再说一次
     const auto replacement_state = reconstruct_tool_result_replacement_state(messages);
     const int replacement_count = apply_tool_result_replacements(messages, replacement_state);
     if (replacement_count > 0) {
@@ -740,6 +746,7 @@ void SessionManager::end_current_session() {
     message_count_ = 0;
     turn_count_ = 0;
     last_user_summary_.clear();
+    detail_panel_.reset();
     created_at_.clear();
     pending_title_.clear();
     title_source_.clear();
@@ -821,6 +828,8 @@ std::string SessionManager::fork_active_session(const std::vector<ChatMessage>& 
             break;
         }
     }
+    detail_panel_.rescan(fork_messages);
+    detail_panel_.forget_announcement();
 
     fs::create_directories(project_dir_);
     update_meta();

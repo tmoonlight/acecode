@@ -108,7 +108,7 @@ run('排队卡片的插话在提问挂起时仍走提问插话,不打断回合',
     chatView.indexOf('const guideQueued = useStableCallback((queuedId) => {'),
     chatView.indexOf('const executeBuiltinCommand = useCallback('),
   );
-  assert.ok(guideFlow.includes('api.interjectQuestion(pendingQuestion.sid, {'));
+  assert.ok(guideFlow.includes('api.interjectQuestion(pendingQuestion.sid, withDetailPanel(pendingQuestion.sid, {'));
   assert.ok(guideFlow.includes("if (e?.code !== 'NO_PENDING_QUESTION') throw e;"));
   assert.ok(
     guideFlow.indexOf('api.interjectQuestion(') < guideFlow.indexOf('return interruptNow();'),

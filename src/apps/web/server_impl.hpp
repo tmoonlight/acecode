@@ -512,7 +512,9 @@ struct WebServer::Impl {
     ParsedSessionUserInputRequest parse_session_user_input_request(
         const std::string& body,
         const std::string& session_id,
-        bool allow_worktree);
+        bool allow_worktree,
+        // 编辑重发:被替换的那条可能正带着详情面板那一行,有东西可说就再说一次。
+        bool force_detail_panel = false);
     crow::response handle_turn_input_request(const crow::request& req,
                                              const std::string& session_id,
                                              bool interrupting);

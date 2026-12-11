@@ -2,6 +2,7 @@
 
 #include "file_checkpoint_store.hpp"
 #include "compact_checkpoint.hpp"
+#include "detail_panel_context.hpp"
 #include "session_storage.hpp"
 #include "session_trajectory.hpp"
 #include "session_writer_lease.hpp"
@@ -284,6 +285,8 @@ public:
     bool is_plan_file_path(const std::string& path) const;
     void record_token_usage(const TokenUsage& usage);
     TokenUsage current_last_token_usage() const;
+    // 详情面板:最近收到的页签快照与模型最近一次被告知的那一行(detail_panel_context.hpp)。
+    detail_panel::State detail_panel_state() const;
     TokenUsage current_session_token_usage() const;
     int current_turn_count() const;
     void record_turn_outcome(const std::string& outcome);
@@ -396,6 +399,7 @@ private:
     mutable FileCheckpointStore checkpoint_store_;
     std::unique_ptr<ThreadGoalStore> goal_store_;
 
+    detail_panel::Tracker detail_panel_;  // Requires mu_.
     mutable std::mutex mu_;
     mutable std::mutex display_mu_;
     SessionDisplaySnapshot display_snapshot_;

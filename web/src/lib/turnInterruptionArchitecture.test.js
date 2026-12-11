@@ -41,7 +41,7 @@ test('queue-card and slash interjection both use the immediate interrupt endpoin
 
   assert.match(guideFlow, /api\.interruptTurn\(targetSid,/);
   assert.doesNotMatch(guideFlow, /api\.steerTurn/);
-  assert.match(slashFlow, /api\.interruptTurn\(targetSid, steerPayload\)/);
+  assert.match(slashFlow, /api\.interruptTurn\(targetSid, withDetailPanel\(targetSid, steerPayload\)\)/);
   assert.doesNotMatch(slashFlow, /api\.steerTurn/);
   assert.ok(
     guideFlow.indexOf('beginQueuedGuidance') < guideFlow.indexOf('api.interruptTurn'),
@@ -144,7 +144,7 @@ test('busy composer sends steer on Enter, queues on Ctrl+Enter and forks on Ctrl
 
   const steer = section(chat, 'const steerQueuedInput = useStableCallback(', 'const sendSteeredNow = useStableCallback(');
   assert.match(steer, /beginQueuedGuidance\(prev, queuedId, \{ turnId: expectedTurnId, lane: STEER_LANE \}\)/);
-  assert.match(steer, /api\.steerTurn\(targetSid, \{ \.\.\.requestPayload, expected_turn_id: expectedTurnId \}\)/);
+  assert.match(steer, /api\.steerTurn\(targetSid, withDetailPanel\(targetSid, \{ \.\.\.requestPayload, expected_turn_id: expectedTurnId \}\)\)/);
   assert.match(steer, /finishQueuedGuidance\(prev, queuedId, \{ succeeded: false \}\)/);
 
   const sendNow = section(chat, 'const sendSteeredNow = useStableCallback(', 'const withdrawSteered = useStableCallback(');
@@ -190,7 +190,7 @@ test('steers are released only against a loaded transcript and never re-sent onc
     '先标记被连带提走的插话再发打断请求');
   assert.match(guideFlow, /cancelSteersPromotedBy\(prev, queuedId\)/);
   const slashFlow = section(chat, "if (route.kind === 'turn_steer') {", '\n    const isBuiltin');
-  assert.ok(slashFlow.indexOf('markSessionSteersPromoted(prev, targetSid, {') < slashFlow.indexOf('api.interruptTurn(targetSid, steerPayload)'));
+  assert.ok(slashFlow.indexOf('markSessionSteersPromoted(prev, targetSid, {') < slashFlow.indexOf('api.interruptTurn(targetSid, withDetailPanel(targetSid, steerPayload))'));
   assert.match(slashFlow, /cancelSteersPromotedBy\(prev, promotedBy\)/);
 
   const drain = section(chat, 'const drainQueuedInput = useStableCallback(() => {', 'const prevBusyRef = useRef(busy);');

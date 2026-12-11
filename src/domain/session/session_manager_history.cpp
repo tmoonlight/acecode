@@ -26,6 +26,11 @@ bool SessionManager::try_on_message(const ChatMessage& msg) {
     return try_on_message_locked(msg);
 }
 
+detail_panel::State SessionManager::detail_panel_state() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return detail_panel_.state();
+}
+
 void SessionManager::record_turn_outcome(const std::string& outcome) {
     if (!is_valid_turn_timing_status(outcome)) return;
     std::lock_guard<std::mutex> lock(mu_);
