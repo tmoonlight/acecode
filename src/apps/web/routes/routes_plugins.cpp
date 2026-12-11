@@ -79,7 +79,7 @@ void WebServer::Impl::register_plugins() {
         return workspace_cwd(req);
     };
 
-    // 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表与 MCP 运行时立即跟上。
+    // 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表、MCP 运行时与消息通道立即跟上。
     // 技能与命令每次读取都看进程快照,不需要额外动作。
     const auto refresh_runtime = [this]() {
         PluginRuntimeTargets targets;
@@ -90,6 +90,7 @@ void WebServer::Impl::register_plugins() {
         targets.app_config = deps.app_config;
         targets.app_config_mutex = &app_config_mu;
         targets.cwd = deps.cwd;
+        targets.sync_channels = deps.sync_channel_platforms;
         refresh_plugin_runtime(targets);
     };
 
@@ -105,6 +106,14 @@ void WebServer::Impl::register_plugins() {
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/<string>/trust-hooks").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
+
+    // 安装类接口的返回:重新取一次带分层与 hooks.pending 的报告(运行时已刷新),取不到时用安装结果里的那份。
+    const auto installed_report = [](const plugins::InstallOutcome& outcome) {
+        auto report = plugins::installed_plugin_report(data_dir(), outcome.record.name);
+        return report ? *report : outcome.report;
+    };
 
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::GET)
     ([this, workspace_cwd](const crow::request& req) {
@@ -190,7 +199,7 @@ void WebServer::Impl::register_plugins() {
     });
 
     CROW_ROUTE(app, "/api/plugins/install").methods(crow::HTTPMethod::POST)
-    ([this, refresh_runtime](const crow::request& req) {
+    ([this, refresh_runtime, installed_report](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         auto body = parse_body(req);
         if (!body || !(*body)["path"].is_string()) {
@@ -211,8 +220,26 @@ void WebServer::Impl::register_plugins() {
             if (trusted < 0) LOG_WARN("[plugins] cannot trust hooks: " + trust_error);
             refresh_runtime();
         }
-        return with_cors(req, plugins_reply(200, {{"plugin", outcome.report},
+        return with_cors(req, plugins_reply(200, {{"plugin", installed_report(outcome)},
             {"updated", outcome.updated}, {"trustedHooks", std::max(trusted, 0)}}));
+    });
+
+    // 把这个插件当前的钩子命令记为已信任:安装后的确认框与插件详情里的「信任钩子」。
+    // 只信任此刻的定义原文;插件升级后命令变了,新命令回到待信任。
+    CROW_ROUTE(app, "/api/plugins/<string>/trust-hooks").methods(crow::HTTPMethod::POST)
+    ([this, refresh_runtime](const crow::request& req, const std::string& name) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        std::lock_guard<std::mutex> lock(plugins_mu);
+        if (!plugins::find_installed_plugin(data_dir(), name)) {
+            return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not installed"));
+        }
+        std::string error;
+        const int trusted = plugins::trust_installed_plugin_hooks(name, &error);
+        if (trusted < 0) return with_cors(req, plugins_error(500, "PLUGIN_SAVE_FAILED", error));
+        refresh_runtime();
+        auto report = plugins::installed_plugin_report(data_dir(), name);
+        return with_cors(req, plugins_reply(200, {{"plugin", report ? *report : json::object()},
+            {"trustedHooks", trusted}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/claude").methods(crow::HTTPMethod::GET)
@@ -226,7 +253,7 @@ void WebServer::Impl::register_plugins() {
     });
 
     CROW_ROUTE(app, "/api/plugins/claude/import").methods(crow::HTTPMethod::POST)
-    ([this, refresh_runtime](const crow::request& req) {
+    ([this, refresh_runtime, installed_report](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         auto body = parse_body(req);
         if (!body || !(*body)["ids"].is_array()) {
@@ -240,7 +267,7 @@ void WebServer::Impl::register_plugins() {
             auto outcome = plugins::import_claude_plugin(data_dir(), id.get<std::string>());
             json item = {{"id", id}, {"ok", outcome.ok}};
             if (outcome.ok) {
-                item["plugin"] = outcome.report;
+                item["plugin"] = installed_report(outcome);
                 imported.push_back(outcome.record.name);
             } else {
                 item["message"] = ensure_utf8(outcome.error);
@@ -275,14 +302,14 @@ void WebServer::Impl::register_plugins() {
 
     // 下载不占 plugins_mu,只有落盘安装那一步加锁。
     CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::POST)
-    ([this, official, update_base, refresh_runtime](const crow::request& req, const std::string& key) {
+    ([this, official, update_base, refresh_runtime, installed_report](const crow::request& req, const std::string& key) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto outcome = official->install(data_dir(), update_base(), key, &plugins_mu);
         if (!outcome.ok) {
             return with_cors(req, plugins_error(422, "PLUGIN_INSTALL_FAILED", outcome.error));
         }
         refresh_runtime();
-        return with_cors(req, plugins_reply(200, {{"plugin", outcome.report}, {"updated", outcome.updated}}));
+        return with_cors(req, plugins_reply(200, {{"plugin", installed_report(outcome)}, {"updated", outcome.updated}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::GET)

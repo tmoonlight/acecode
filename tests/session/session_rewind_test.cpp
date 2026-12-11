@@ -328,3 +328,103 @@ TEST(SessionRewindForkRestoredPrompt, EmptyForAttachmentOnlyParts) {
     // 只有附件没有文本时返回空串,前端因此跳过回填。
     EXPECT_EQ(fork_restored_prompt_text(msg), "");
 }
+
+namespace {
+
+ChatMessage with_uuid(std::string content, std::string uuid) {
+    ChatMessage msg = user(std::move(content));
+    msg.uuid = std::move(uuid);
+    return msg;
+}
+
+ChatMessage tool_result(std::string call_id, std::string content, nlohmann::json metadata = nlohmann::json::object()) {
+    ChatMessage msg;
+    msg.role = "tool";
+    msg.tool_call_id = std::move(call_id);
+    msg.content = std::move(content);
+    msg.metadata = std::move(metadata);
+    return msg;
+}
+
+ChatMessage todo_call(const std::string& call_id) {
+    ChatMessage msg;
+    msg.role = "assistant";
+    msg.tool_calls = nlohmann::json::array({{{"id", call_id}, {"type", "function"},
+        {"function", {{"name", "TodoWrite"}, {"arguments", "{}"}}}}});
+    return msg;
+}
+
+ChatMessage todo_result(const std::string& call_id, const std::string& content) {
+    return tool_result(call_id, nlohmann::json{{"todos", nlohmann::json::array(
+        {{{"id", "1"}, {"content", content}, {"status", "pending"}}})}}.dump());
+}
+
+} // namespace
+
+// 场景:用户发完消息后,后台任务通知、隐藏的目标上下文也以 user 角色落盘。
+// 期望:编辑目标仍是用户亲发的那条;最后一条是 `!命令` 或没有稳定 id 时不可编辑。
+TEST(SessionEditMessage, TargetIsTheLastMessageTheUserWrote) {
+    std::vector<ChatMessage> messages{with_uuid("first", "u1"), with_uuid("second", "u2")};
+    ChatMessage notice = with_uuid("command finished", "bg");
+    notice.metadata = {{"background_task", {{"id", "bg_1"}, {"event", "finished"}}}};
+    ChatMessage hidden = with_uuid("goal context", "goal");
+    hidden.metadata = {{"hidden_goal_context", true}};
+    messages.push_back(notice);
+    messages.push_back(hidden);
+    ASSERT_EQ(acecode::last_editable_user_message_index(messages), std::optional<size_t>(1));
+
+    messages.push_back(with_uuid("!git status", "shell"));
+    ChatMessage output;
+    output.role = "tool_result";
+    messages.push_back(output);
+    EXPECT_FALSE(acecode::last_editable_user_message_index(messages));
+
+    EXPECT_FALSE(acecode::last_editable_user_message_index({user("legacy message without id")}));
+    EXPECT_FALSE(acecode::last_editable_user_message_index({}));
+}
+
+// 场景:前一轮启动了后台服务和子代理 A;要移除的这一轮又启动了一个后台命令和子代理 B,
+// 还等了一次子代理 A(等待的结果里同样带 A 的会话 id)。
+// 期望:只列出这一轮启动的两个,更早启动的不受影响。
+TEST(SessionEditMessage, OnlyTasksStartedByTheRemovedPartAreListed) {
+    const nlohmann::json early{{"background_task_id", "bg_early"}, {"background_origin", "requested"}};
+    const nlohmann::json late{{"background_task_id", "bg_late"}, {"background_origin", "timeout"}};
+    // stop_background_task 的结果也带任务 id,但没有 background_origin,不算启动。
+    const nlohmann::json stopped{{"background_task_id", "bg_stopped"}};
+    const std::vector<ChatMessage> messages{
+        with_uuid("first", "u1"),
+        tool_result("c1", "", early),
+        tool_result("c2", "", {{"subagent_session_id", "agent-a"}}),
+        with_uuid("second", "u2"),
+        tool_result("c3", "", late),
+        tool_result("c4", "", {{"subagent_session_id", "agent-a"}}),
+        tool_result("c5", "", {{"subagent_session_id", "agent-b"}}),
+        tool_result("c6", "", stopped),
+    };
+    EXPECT_EQ(acecode::background_task_ids_started_after(messages, 3),
+              (std::vector<std::string>{"bg_late", "agent-b"}));
+    EXPECT_TRUE(acecode::background_task_ids_started_after(messages, messages.size()).empty());
+}
+
+// 场景:被移除的部分改过 / 没改过待办,以及保留部分里最后一次待办调用是失败的。
+// 期望:改过 → 回到保留部分最后一次成功写入的列表(没有就清空);没改过 → 不动。
+TEST(SessionEditMessage, TodosReturnToTheLastListTheKeptPartWrote) {
+    std::vector<ChatMessage> messages{
+        with_uuid("first", "u1"),
+        todo_call("t1"), todo_result("t1", "kept plan"),
+        todo_call("t2"), tool_result("t2", "[Error] invalid JSON"),
+        with_uuid("second", "u2"),
+    };
+    EXPECT_FALSE(acecode::todos_after_removal(messages, 5));
+
+    messages.push_back(todo_call("t3"));
+    messages.push_back(todo_result("t3", "removed plan"));
+    const auto todos = acecode::todos_after_removal(messages, 5);
+    ASSERT_TRUE(todos);
+    ASSERT_EQ(todos->size(), 1u);
+    EXPECT_EQ(todos->at(0).content, "kept plan");
+
+    const auto emptied = acecode::todos_after_removal(messages, 0);
+    ASSERT_TRUE(emptied);
+    EXPECT_TRUE(emptied->empty());
+}

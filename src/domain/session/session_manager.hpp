@@ -204,6 +204,10 @@ public:
     std::optional<std::string> mark_auto_title_turn_finished(
         const std::string& status);
 
+    // 第一条消息被编辑,整段对话从头开始:丢掉自动起的标题,让它按新内容再起一次。
+    // 用户自己改过的标题不动。返回标题是否变了。
+    bool forget_generated_session_title();
+
     // Set the in-memory archive state for the current session and persist it
     // immediately when metadata already exists.
     void set_session_archived(bool archived);

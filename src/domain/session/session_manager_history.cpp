@@ -59,6 +59,17 @@ void SessionManager::restore_recent_activity_locked(const SessionMeta& persisted
     }
 }
 
+bool SessionManager::forget_generated_session_title() {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (user_title_touched_ || (!pending_title_.empty() && title_source_ != "generated")) return false;
+    const bool changed = !pending_title_.empty();
+    pending_title_.clear();
+    title_source_.clear();
+    reset_auto_title_state_locked();
+    if (created_) update_meta();
+    return changed;
+}
+
 void SessionManager::publish_display_snapshot_locked() {
     SessionDisplaySnapshot snapshot{
         pending_title_, title_source_, last_user_summary_, turn_count_,

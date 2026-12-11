@@ -35,6 +35,14 @@ export function normalizePlugin(raw) {
     agents: list(p.agents).map((a) => String(a?.name || '')).filter(Boolean),
     hookEvents: list(hooks.events).map(String),
     hookCommands: list(hooks.commands).map(String),
+    // 还没被信任的钩子命令条数:大于 0 时页面请用户看过命令再信任,信任之前这些钩子不运行。
+    hooksPending: Number(hooks.pending) > 0 ? Math.floor(Number(hooks.pending)) : 0,
+    // 插件自带的消息通道:装好并启用后出现在 设置 > 消息通道,用户点「连接」才会运行 command。
+    channels: list(p.channels).map((c) => ({
+      name: String(c?.name || ''),
+      label: String(c?.label || c?.name || ''),
+      command: String(c?.command || ''),
+    })).filter((c) => c.name),
     mcp: list(p.mcp).map((m) => ({
       id: String(m?.id || ''),
       command: String(m?.command || ''),
@@ -96,6 +104,9 @@ export function replacePlugin(list, plugin) {
 export function pluginRunsAndUrls(plugin) {
   const runs = [...plugin.hookCommands];
   const urls = [];
+  for (const channel of plugin.channels) {
+    if (channel.command) runs.push(channel.command);
+  }
   for (const server of plugin.mcp) {
     if (server.command) runs.push(server.command);
     if (server.url) urls.push(server.url);
@@ -116,10 +127,18 @@ export function compatItemText(item) {
     case 'hook_async': return `异步钩子已跳过：${detail}`;
     case 'sensitive_option': return `暂不支持敏感选项：${detail}`;
     case 'mcp_server': return detail;
+    case 'channel_manifest': return `消息通道清单有问题：${detail}`;
     case 'posix_hook': return `${detail} 钩子需要 POSIX shell，在 Windows 上会失败`;
     case 'hook_tool_input_env': return `${detail} 钩子读取 $TOOL_INPUT，应改为读取标准输入的 JSON`;
     default: return detail ? `${code}: ${detail}` : code;
   }
+}
+
+// 安装 / 导入接口返回的插件里,哪些还有钩子命令等用户信任(安装后逐个弹确认)。
+export function pluginsAwaitingHookTrust(rawPlugins) {
+  return (Array.isArray(rawPlugins) ? rawPlugins : [])
+    .map(normalizePlugin)
+    .filter((plugin) => plugin.name && plugin.enabled && plugin.hooksPending > 0 && plugin.hookCommands.length > 0);
 }
 
 export function pluginOptionPatch(option, rawValue) {

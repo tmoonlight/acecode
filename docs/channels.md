@@ -187,6 +187,14 @@ such as "@3 meeting" is left alone. Desktop commands run in the daemon exactly
 as when typed in Desktop and their output is sent back as the reply; `/feedback`
 is Desktop-only.
 
+Desktop and the local Web UI can switch too. While at least one channel is
+running, right-clicking a session in the sidebar (or the title bar of the open
+session) offers **Messaging channels** with the running platforms; the one whose
+owner chat is on this session is ticked. Picking a platform moves the owner's
+private chat there to this session, exactly like `/resume`; other contacts and
+groups cannot be moved from the menu. A computer icon marks bound sessions in the
+sidebar and before the title of the open session.
+
 Commands are never sent to the model. Every command works while a session is
 busy, and plain messages queue as usual. `/new` and `/resume` during a turn move
 the old session to the background: it keeps running, its replies are no longer
@@ -297,7 +305,7 @@ Tencent or Telegram. Real-account acceptance is tracked in the change's
 
 A connector package can add its own platform card next to the built-in ones.
 The package puts a `channel-platform.json` manifest and the plugin program in
-`<data dir>/connectors/<dir>/`; the daemon registers it at startup, so the card
+`<data dir>/connectors/<dir>/` (or ships both inside an ACECode plugin); the daemon registers it at startup and keeps following changes while it runs, so the card
 exists only while the package is installed. The plugin runs as a child process
 and implements the IM side (login, connection, message store); ACECode keeps the
 same routing, commands, session binding and projection as for built-in

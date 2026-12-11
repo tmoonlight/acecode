@@ -562,6 +562,16 @@ export function createApi(base = null) {
         throw error;
       });
     },
+    // 编辑最后一条用户消息并重发:payload 与 sendInput 相同,另带 expected_user_message_id
+    // (和可选的 restore_files)。受理后这条消息及之后的内容已移出对话。
+    editLastUserMessage: (id, payload) => {
+      noteUserTurnStarted(id);
+      return request('POST', `/api/sessions/${encodeURIComponent(id)}/messages/edit`, payload, base)
+        .catch((error) => {
+          cancelUserTurn(id);
+          throw error;
+        });
+    },
     retryLastUserMessage: (id, expectedUserMessageId) => request(
       'POST',
       `/api/sessions/${encodeURIComponent(id)}/messages/retry`,
@@ -904,6 +914,8 @@ export function createApi(base = null) {
       request('GET', `/api/plugins/catalog${refresh ? '?refresh=1' : ''}`, undefined, base, { timeoutMs: 30000 }),
     installCatalogPlugin: (key) =>
       request('POST', `/api/plugins/catalog/${encodeURIComponent(key)}/install`, {}, base, { timeoutMs: 300000 }),
+    trustPluginHooks: (name) =>
+      request('POST', `/api/plugins/${encodeURIComponent(name)}/trust-hooks`, {}, base),
     listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
     importClaudePlugins: (ids, options = {}) =>
       request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),
@@ -931,6 +943,11 @@ export function createApi(base = null) {
       request('DELETE', `/api/channels/${encodeURIComponent(platform)}/bind`, undefined, base),
     createChannelOwnerLink: (platform) =>
       request('POST', `/api/channels/${encodeURIComponent(platform)}/owner-link`, {}, base),
+    // 把该平台机主的私聊换到这个会话(会话右键菜单「消息通道」)。
+    switchChannelSession: (platform, sessionId, workspaceHash = '') =>
+      request('POST', `/api/channels/${encodeURIComponent(platform)}/sessions/${encodeURIComponent(sessionId)}`
+        + (workspaceHash && workspaceHash !== '__local__' ? `?workspace=${encodeURIComponent(workspaceHash)}` : ''),
+      {}, base),
     removeTelegramWebhook: ()        => request('POST', '/api/channels/telegram/remove-webhook', {}, base),
     decideChannelRequest: (platform, id, approve) =>
       request('POST', `/api/channels/${encodeURIComponent(platform)}/requests/${encodeURIComponent(id)}/`

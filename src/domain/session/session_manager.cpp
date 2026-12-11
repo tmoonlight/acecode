@@ -425,17 +425,19 @@ bool SessionManager::replace_active_messages(const std::vector<ChatMessage>& mes
     std::vector<ChatMessage> rewritten;
     rewritten.reserve(messages.size() + checkpoints_by_user.size() +
                       timing_by_user.size() + turn_diff_by_user.size());
-    last_user_summary_.clear();
-    turn_count_ = 0;
+    // Commit the counters only after the file was replaced: write_messages
+    // throws on failure and the old transcript stays in use.
+    std::string last_user_summary;
+    int turn_count = 0;
     for (const auto& msg : messages) {
         if (is_file_checkpoint_message(msg)) continue;
         if (is_turn_timing_message(msg)) continue;
         if (is_turn_net_diff_message(msg)) continue;
         rewritten.push_back(msg);
         if (is_visible_user_turn_message(msg)) {
-            turn_count_++;
+            turn_count++;
             if (const std::string text = user_summary_source_text(msg); !text.empty()) {
-                last_user_summary_ = extract_summary(text);
+                last_user_summary = extract_summary(text);
             }
             auto it = checkpoints_by_user.find(msg.uuid);
             if (it != checkpoints_by_user.end()) {
@@ -454,6 +456,8 @@ bool SessionManager::replace_active_messages(const std::vector<ChatMessage>& mes
 
     SessionStorage::write_messages(jsonl_path_, rewritten);
     detail_panel_.rescan(rewritten);
+    last_user_summary_ = std::move(last_user_summary);
+    turn_count_ = turn_count;
     checkpoint_store_.load_from_messages(project_dir_, session_id_, rewritten);
     file_checkpoints_loaded_ = true;
     message_count_ = static_cast<int>(rewritten.size());

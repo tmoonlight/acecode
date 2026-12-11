@@ -20,6 +20,10 @@ std::string build_plan_mode_context_prompt(SessionManager* session_manager,
 void append_plan_mode_context_for_api(std::vector<ChatMessage>& messages,
                                       const std::string& context);
 
+// 用户关掉「下一步」框时给模型的说明:task_complete 只给 summary。工具说明与系统提示不变,
+// 关掉才多出这一节,开着的会话逐字节不变。
+std::string build_next_step_box_off_context_prompt();
+
 void append_todo_context_for_api(std::vector<ChatMessage>& messages,
                                  const std::vector<TodoItem>& todos);
 

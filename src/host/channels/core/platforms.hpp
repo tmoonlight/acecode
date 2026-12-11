@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acecode::channels::core {
@@ -24,6 +25,9 @@ struct PluginLaunch {
     std::string manifest_dir;       // UTF-8 绝对路径;子进程的工作目录
     std::string command;            // UTF-8 绝对路径
     std::vector<std::string> args;  // ${manifest_dir} 已替换
+    // 追加给子进程的环境变量。清单来自某个已安装插件时,是该插件的目录、数据目录与选项
+    // (与插件钩子同一套变量);连接器目录里的清单为空。值可能含凭据:不进快照,不写日志。
+    std::vector<std::pair<std::string, std::string>> env;
 };
 
 struct CredentialField {
@@ -48,9 +52,11 @@ struct PlatformSpec {
     bool watched_groups = false;  // 支持群聊代答(D5)
 };
 
-// 内置平台在前,插件平台在后;插件只在宿主构造前注册一次,之后不再变化。
-const std::vector<PlatformSpec>& platform_specs();
-// 替换已注册的插件平台。与内置平台或彼此重名的条目跳过(返回值不含它们)。
+// 当前平台表的副本:内置平台在前,插件平台在后。插件平台可以在运行期增删
+// (装 / 卸插件、连接器目录变化),所以这里不交出内部容器的引用。
+std::vector<PlatformSpec> platform_specs();
+// 替换已注册的插件平台,任意线程可调。与内置平台或彼此重名的条目跳过(返回值不含它们)。
+// 内容没变的条目沿用原来的对象:find_platform_spec 的返回值不变,宿主据此判断哪些平台要重启。
 std::vector<std::string> register_plugin_platforms(std::vector<PlatformSpec> plugins);
 // 平台名是否符合插件清单的命名规则(也是 Address::platform 的字符集)。
 bool valid_platform_name(const std::string& name);
@@ -67,7 +73,8 @@ public:
 private:
     std::vector<PlatformSpec> previous_;
 };
-// 未知平台返回 nullptr。
+// 未知平台返回 nullptr。返回的对象在进程存活期内一直有效:平台被移除或被新清单替换后,
+// 旧对象只是不再被查到,不会销毁。
 const PlatformSpec* find_platform_spec(const std::string& name);
 std::vector<std::string> platform_names();
 // 展示名;未知平台原样返回。

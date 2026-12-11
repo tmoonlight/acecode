@@ -36,6 +36,7 @@ void refresh_plugin_runtime(const PluginRuntimeTargets& targets) {
         targets.mcp_manager->reconcile_scope("", snapshot.mcp_servers, *targets.tools);
         if (targets.session_registry) targets.session_registry->refresh_mcp_policy(snapshot);
     }
+    if (targets.sync_channels) targets.sync_channels();
 }
 
 } // namespace acecode::web

@@ -11,6 +11,8 @@
 //   --no-inbound           初始化后不主动发入站消息
 //   --spawn-holder <毫秒>  启动时拉起一个继承 stdin/stdout 的子进程,睡这么久再退出
 //                          (模拟插件拉起的常驻服务:插件退出后管道写端仍被它持有)
+//   --refuse <说明>        启动后只报一条失败状态(带这段说明)就退出,不回复 initialize
+//   --log-env <变量名>     把启动时这个环境变量的值记进 --log 文件(可重复)
 //   --hold <毫秒>          只睡这么久就退出,不读写任何东西(--spawn-holder 拉起的子进程用)
 
 #include <nlohmann/json.hpp>
@@ -21,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 #include <thread>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -44,6 +47,7 @@ struct Options {
     bool login_required = false;
     bool inbound = true;
     std::string spawn_holder_ms;
+    std::vector<std::string> log_env;
 };
 
 // 拉起一个继承标准句柄的子进程;它不碰管道,只是让写端在插件退出后仍然打开。
@@ -132,6 +136,11 @@ int main(int argc, char** argv) {
         else if (arg == "--login-required") options.login_required = true;
         else if (arg == "--no-inbound") options.inbound = false;
         else if (arg == "--spawn-holder") options.spawn_holder_ms = next();
+        else if (arg == "--log-env") options.log_env.push_back(next());
+        else if (arg == "--refuse") {
+            emit({{"event", "status"}, {"params", {{"state", "failed"}, {"detail", next()}}}});
+            return 1;
+        }
         else if (arg == "--hold") {
             // 换到临时目录再睡:继承来的 cwd 是测试的临时目录,占着它测试就删不掉。
             std::error_code ec;
@@ -142,6 +151,16 @@ int main(int argc, char** argv) {
     }
     if (!options.spawn_holder_ms.empty()) spawn_holder(argv[0], options.spawn_holder_ms);
     const int started = start_count(options);
+    // --log-env NAME:把启动时环境变量 NAME 的值记进帧日志(没有这个变量记 null),
+    // 测试据此确认宿主把插件的目录与选项交给了子进程。
+    if (!options.log_env.empty()) {
+        json env = json::object();
+        for (const auto& name : options.log_env) {
+            const char* value = std::getenv(name.c_str());
+            env[name] = value ? json(std::string(value)) : json(nullptr);
+        }
+        log_frame(options, {{"env", env}});
+    }
 
     std::string line;
     while (std::getline(std::cin, line)) {

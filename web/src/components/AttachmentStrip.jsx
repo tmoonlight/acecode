@@ -6,6 +6,7 @@ import {
   DESKTOP_CONTEXT_ACTIONS,
 } from '../lib/desktopContextMenu.js';
 import { basenameForPath, contextPresentation } from '../lib/selectionChatContext.js';
+import { uniqueListKeys } from '../lib/transcriptItemPresentation.js';
 import { clsx } from '../lib/format.js';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
 import { ImageLightbox } from './ImageLightbox.jsx';
@@ -51,6 +52,7 @@ export const AttachmentStrip = memo(function AttachmentStrip({
   }, [attachmentItems]);
 
   if (attachmentItems.length === 0 && contextItems.length === 0) return null;
+  const attachmentKeys = uniqueListKeys(attachmentItems.map(attachmentContextKey));
 
   return (
     <>
@@ -68,7 +70,7 @@ export const AttachmentStrip = memo(function AttachmentStrip({
           const sourcePath = att.source_path || att.metadata?.source_path || '';
           return (
             <button
-              key={key}
+              key={attachmentKeys[index]}
               type="button"
               data-desktop-attachment-id={key}
               data-desktop-attachment-name={label}

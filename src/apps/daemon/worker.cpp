@@ -541,7 +541,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     acecode::channels::Runtime channel_runtime(std::move(channel_deps));
     // 消息通道(QQ / Telegram):WS 推送等 WebServer 建好后再接上(宿主声明在 server 之前)。
     auto im_broadcast = std::make_shared<acecode::channels::core::Broadcast>();
-    // 外部平台插件(连接器增量包里的 channel-platform.json)要先注册,宿主按平台表建运行时。
+    // 外部平台插件(已启用插件与连接器目录里的 channel-platform.json)要先注册,宿主按平台表建运行时。
     register_im_channel_plugins(im_channel_plugins_root());
     auto im_channels = make_im_channel_host(
         {&registry, &client, &cfg_mut, &app_config_mu,
@@ -551,6 +551,8 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
          [im_broadcast](const std::string& type, const nlohmann::json& payload) {
              if (*im_broadcast) (*im_broadcast)(type, payload);
          }});
+    // 运行期跟上插件与连接器目录的变化(装完插件不用重启就出现通道)。
+    ImChannelPlatformSync im_platform_sync(*im_channels, im_channel_plugins_root());
     // 群聊代答的发群工具;宿主在会话全部停止之后才析构(关闭顺序 ImChannels 只 stop)。
     tools.register_tool(acecode::channels::core::create_send_to_group_chat_tool(
         [host = im_channels.get()](const std::string& session_id, const std::string& text) {
@@ -592,14 +594,15 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     auto scheduled_task_service = std::make_shared<acecode::loop::ScheduledTaskService>(
         loop_store, cfg_mut, app_config_mu, workspace_registry, projects_dir, &loop_scheduler);
     if (loop_store_ready && loop_scheduler.running()) {
-        tools.register_tool(acecode::loop::create_scheduled_task_tool(scheduled_task_service));
+        acecode::loop::register_scheduled_task_tools(tools, scheduled_task_service);
     }
-    // 会话里的插件工具(加载 plugin-creator 后开放):装完立即刷新本 daemon 的钩子与 MCP。
+    // 会话里的插件工具(加载 plugin-creator 后开放):装完立即刷新本 daemon 的钩子、MCP 与消息通道。
     tools.register_tool(acecode::plugins::create_inspect_plugin_tool());
     tools.register_tool(acecode::plugins::create_install_plugin_tool({{}, [&hook_manager, &mcp_runtime, &tools,
-        &registry, &cfg_mut, &app_config_mu, cwd] {
+        &registry, &cfg_mut, &app_config_mu, cwd, &im_platform_sync] {
         acecode::web::refresh_plugin_runtime({&hook_manager, &mcp_runtime.manager(), &tools, &registry,
-                                              &cfg_mut, &app_config_mu, cwd});
+                                              &cfg_mut, &app_config_mu, cwd,
+                                              [&im_platform_sync] { im_platform_sync.sync_now(); }});
     }}));
 
     // 控制台 PTY 注册表(add-console-dock):启动期探测一次 backend,
@@ -710,6 +713,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     }
     web_deps.remote_web_proxy = &remote_web_proxy;
     web_deps.channel_host = im_channels.get();
+    web_deps.sync_channel_platforms = [&im_platform_sync] { im_platform_sync.sync_now(); };
 
     acecode::web::WebServer server(std::move(web_deps));
     *im_broadcast = [&server](const std::string& type, const nlohmann::json& payload) {
@@ -728,7 +732,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     const DaemonShutdownSequence::Action shutdown_step = [&](DaemonShutdownStep step) {
         switch (step) {
         case DaemonShutdownStep::Channels: channel_runtime.stop(); break;
-        case DaemonShutdownStep::ImChannels: im_channels->stop(); break;
+        case DaemonShutdownStep::ImChannels: im_platform_sync.stop(); im_channels->stop(); break;
         case DaemonShutdownStep::RemoteWeb: remote_web_proxy.stop(); break;
         case DaemonShutdownStep::ConnectorWorkers:
             connector_first_start_threads.join_all();
@@ -894,6 +898,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
 
     channel_runtime.start();
     im_channels->start();
+    im_platform_sync.start();
     const int rc = server.run();
     LOG_INFO("[daemon] worker shutting down");
     if (opts.foreground) std::cerr << "[daemon] shutting down\n";

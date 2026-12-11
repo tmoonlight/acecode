@@ -1,10 +1,12 @@
 #include "session_rewind.hpp"
 
+#include "session_recent_activity.hpp"
 #include "turn_net_diff.hpp"
 #include "turn_timing.hpp"
 #include "utils/uuid.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace acecode {
 
@@ -67,6 +69,35 @@ bool declares_tool_calls(const ChatMessage& msg) {
     return msg.role == "assistant" &&
            msg.tool_calls.is_array() &&
            !msg.tool_calls.empty();
+}
+
+std::string metadata_text(const ChatMessage& msg, const char* key) {
+    if (!msg.metadata.is_object()) return {};
+    const auto it = msg.metadata.find(key);
+    return it != msg.metadata.end() && it->is_string() ? it->get<std::string>() : std::string{};
+}
+
+// 后台通知自己也带任务 id(metadata.background_task),但它不是启动任务的那条记录,不看。
+void collect_background_task_ids(const ChatMessage& msg, std::vector<std::string>& out) {
+    if (msg.role == "user") return;
+    if (!metadata_text(msg, "background_origin").empty()) {
+        out.push_back(metadata_text(msg, "background_task_id"));
+    }
+    out.push_back(metadata_text(msg, "subagent_session_id"));
+}
+
+void collect_todo_call_ids(const ChatMessage& msg, std::unordered_set<std::string>& out) {
+    if (!declares_tool_calls(msg)) return;
+    for (const auto& call : msg.tool_calls) {
+        if (!call.is_object()) continue;
+        const auto function = call.find("function");
+        const auto id = call.find("id");
+        if (function == call.end() || !function->is_object() || id == call.end() || !id->is_string()) continue;
+        const auto name = function->find("name");
+        if (name != function->end() && name->is_string() && *name == "TodoWrite") {
+            out.insert(id->get<std::string>());
+        }
+    }
 }
 
 } // namespace
@@ -160,6 +191,56 @@ std::string fork_restored_prompt_text(const ChatMessage& msg) {
         text += part_text;
     }
     return text;
+}
+
+std::optional<size_t> last_editable_user_message_index(const std::vector<ChatMessage>& messages) {
+    for (size_t i = messages.size(); i-- > 0;) {
+        if (!is_recent_user_message(messages[i])) continue;
+        const bool shell_command = starts_with(messages[i].content, "!") &&
+            i + 1 < messages.size() && messages[i + 1].role == "tool_result";
+        if (shell_command || messages[i].uuid.empty()) return std::nullopt;
+        return i;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> background_task_ids_started_after(
+    const std::vector<ChatMessage>& messages,
+    size_t first_removed) {
+    std::vector<std::string> kept;
+    std::vector<std::string> removed;
+    for (size_t i = 0; i < messages.size(); ++i) {
+        collect_background_task_ids(messages[i], i < first_removed ? kept : removed);
+    }
+    std::unordered_set<std::string> seen(kept.begin(), kept.end());
+    seen.insert(std::string{});
+    std::vector<std::string> out;
+    for (auto& id : removed) {
+        if (seen.insert(id).second) out.push_back(std::move(id));
+    }
+    return out;
+}
+
+std::optional<std::vector<TodoItem>> todos_after_removal(
+    const std::vector<ChatMessage>& messages,
+    size_t first_removed) {
+    std::unordered_set<std::string> removed_calls;
+    for (size_t i = first_removed; i < messages.size(); ++i) {
+        collect_todo_call_ids(messages[i], removed_calls);
+    }
+    if (removed_calls.empty()) return std::nullopt;
+
+    std::unordered_set<std::string> kept_calls;
+    const size_t end = std::min(first_removed, messages.size());
+    for (size_t i = 0; i < end; ++i) collect_todo_call_ids(messages[i], kept_calls);
+    for (size_t i = end; i-- > 0;) {
+        if (messages[i].tool_call_id.empty() || kept_calls.count(messages[i].tool_call_id) == 0) continue;
+        // 待办工具的结果就是写入后的完整列表;出错的调用不是 JSON,继续往前找。
+        const auto result = nlohmann::json::parse(messages[i].content, nullptr, false);
+        if (!result.is_object() || !result.contains("todos") || !result["todos"].is_array()) continue;
+        return todo_items_from_json(result["todos"]);
+    }
+    return std::vector<TodoItem>{};
 }
 
 std::string rewind_prefill_text(const ChatMessage& msg) {

@@ -58,9 +58,16 @@ std::optional<PlatformSpec> parse_plugin_manifest(const nlohmann::json& manifest
     if (ec) return reject("无法解析清单目录");
     const auto dir_utf8 = path_to_utf8(dir);
 
-    const auto command_it = manifest.find("command");
+    auto command_it = manifest.find("command");
     if (command_it == manifest.end() || !command_it->is_string() || command_it->get<std::string>().empty())
         return reject("缺少 command");
+#ifdef _WIN32
+    // 一份清单要在 Windows 与其它系统上都能用时,Windows 的启动程序写在 commandWindows
+    // (与插件钩子的同名字段一个意思:无扩展名的脚本在 Windows 上起不来)。
+    if (const auto windows_it = manifest.find("commandWindows");
+        windows_it != manifest.end() && windows_it->is_string() && !windows_it->get<std::string>().empty())
+        command_it = windows_it;
+#endif
     auto command = path_from_utf8(command_it->get<std::string>());
     if (command.is_relative()) command = dir / command;
     command = command.lexically_normal();
@@ -90,6 +97,38 @@ std::optional<PlatformSpec> parse_plugin_manifest(const nlohmann::json& manifest
     return spec;
 }
 
+std::optional<PlatformSpec> load_plugin_manifest_file(const std::filesystem::path& manifest_path,
+                                                      std::string* error) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(manifest_path, ec);
+    if (ec || size > kMaxManifestBytes) {
+        fail(error, "清单不可读或超过 64 KiB");
+        return std::nullopt;
+    }
+    std::ifstream in(manifest_path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_discarded()) {
+        fail(error, "不是合法的 JSON");
+        return std::nullopt;
+    }
+    return parse_plugin_manifest(json, manifest_path.parent_path(), error);
+}
+
+void merge_plugin_platforms(PluginScanResult& base, PluginScanResult extra) {
+    for (auto& error : extra.errors) base.errors.push_back(std::move(error));
+    for (auto& spec : extra.platforms) {
+        const bool duplicate = std::any_of(base.platforms.begin(), base.platforms.end(),
+                                           [&spec](const PlatformSpec& other) { return other.name == spec.name; });
+        if (duplicate) {
+            const auto where = spec.plugin ? spec.plugin->manifest_dir : std::string{};
+            base.errors.push_back(where + ": 与已注册的插件重名:" + spec.name);
+            continue;
+        }
+        base.platforms.push_back(std::move(spec));
+    }
+}
+
 PluginScanResult scan_plugin_platforms(const std::filesystem::path& connectors_root) {
     PluginScanResult result;
     std::error_code ec;
@@ -104,32 +143,15 @@ PluginScanResult scan_plugin_platforms(const std::filesystem::path& connectors_r
         const auto path = dir / kPluginManifestFile;
         std::error_code file_ec;
         if (!std::filesystem::is_regular_file(path, file_ec)) continue;
-        const auto where = path_to_utf8(path);
-        const auto size = std::filesystem::file_size(path, file_ec);
-        if (file_ec || size > kMaxManifestBytes) {
-            result.errors.push_back(where + ": 清单不可读或超过 64 KiB");
-            continue;
-        }
-        std::ifstream in(path, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const auto json = nlohmann::json::parse(text, nullptr, false);
-        if (json.is_discarded()) {
-            result.errors.push_back(where + ": 不是合法的 JSON");
-            continue;
-        }
         std::string error;
-        auto spec = parse_plugin_manifest(json, dir, &error);
+        auto spec = load_plugin_manifest_file(path, &error);
         if (!spec) {
-            result.errors.push_back(where + ": " + error);
+            result.errors.push_back(path_to_utf8(path) + ": " + error);
             continue;
         }
-        const bool duplicate = std::any_of(result.platforms.begin(), result.platforms.end(),
-                                           [&spec](const PlatformSpec& other) { return other.name == spec->name; });
-        if (duplicate) {
-            result.errors.push_back(where + ": 与已注册的插件重名:" + spec->name);
-            continue;
-        }
-        result.platforms.push_back(std::move(*spec));
+        PluginScanResult one;
+        one.platforms.push_back(std::move(*spec));
+        merge_plugin_platforms(result, std::move(one));
     }
     return result;
 }

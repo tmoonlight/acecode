@@ -215,6 +215,54 @@ bool AgentTaskQueue::enqueue_suggestion(
     return accepted;
 }
 
+namespace {
+
+// Runs the control on the worker and publishes its result to the receipt.
+std::function<void()> receipted_control(std::function<bool()> control,
+                                        std::shared_ptr<ControlExecutionState> execution) {
+    return [control = std::move(control), execution = std::move(execution)]() mutable {
+        bool succeeded = false;
+        try {
+            succeeded = control();
+        } catch (const std::exception& e) {
+            LOG_ERROR(std::string("Control task failed: ") + e.what());
+        } catch (...) {
+            LOG_ERROR("Control task failed with unknown exception");
+        }
+        {
+            std::lock_guard<std::mutex> lock(execution->mu);
+            execution->succeeded = succeeded;
+            execution->completed = true;
+        }
+        execution->cv.notify_all();
+    };
+}
+
+} // namespace
+
+ControlEnqueueReceipt AgentTaskQueue::enqueue_prepared_turn(
+    const UserInput& input, std::function<bool()> prepare, AbortSignal& abort) {
+    ControlEnqueueReceipt receipt;
+    if (!prepare || input.empty()) return receipt;
+    auto execution = std::make_shared<ControlExecutionState>();
+    const bool accepted = with_locked([&](Locked& state) {
+        if (!state.idle()) return false;
+        WorkerTask task;
+        task.kind = WorkerTask::Kind::Chat;
+        task.input = input;
+        task.control_execution = execution;
+        task.control = receipted_control(std::move(prepare), execution);
+        state.push(std::move(task));
+        abort.clear();
+        receipt.sequence = state.next_control_sequence();
+        receipt.accepted = true;
+        receipt.execution = std::move(execution);
+        return true;
+    });
+    if (accepted) notify();
+    return receipt;
+}
+
 ControlEnqueueReceipt AgentTaskQueue::enqueue_control(
     std::function<bool()> control) {
     ControlEnqueueReceipt receipt;
@@ -227,22 +275,7 @@ ControlEnqueueReceipt AgentTaskQueue::enqueue_control(
         WorkerTask task;
         task.kind = WorkerTask::Kind::Control;
         task.control_execution = execution;
-        task.control = [control = std::move(control), execution]() mutable {
-            bool succeeded = false;
-            try {
-                succeeded = control();
-            } catch (const std::exception& e) {
-                LOG_ERROR(std::string("Control task failed: ") + e.what());
-            } catch (...) {
-                LOG_ERROR("Control task failed with unknown exception");
-            }
-            {
-                std::lock_guard<std::mutex> lock(execution->mu);
-                execution->succeeded = succeeded;
-                execution->completed = true;
-            }
-            execution->cv.notify_all();
-        };
+        task.control = receipted_control(std::move(control), execution);
         state.push(std::move(task));
         receipt.sequence = state.next_control_sequence();
         receipt.accepted = true;

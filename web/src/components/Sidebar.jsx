@@ -3157,7 +3157,8 @@ export function Sidebar({
           state: session.attention_state || session.read_state || 'read',
         }));
       }
-      refresh(workspaceHash).catch(() => {});
+      // 通道换绑可能涉及任何项目的会话:按当前选中的项目照常刷新,传空串会把选中的项目换成第一个。
+      refresh(detail.reason === 'channel-binding-changed' ? null : workspaceHash).catch(() => {});
     };
     window.addEventListener(SESSION_LIST_CHANGED_EVENT, handler);
     return () => window.removeEventListener(SESSION_LIST_CHANGED_EVENT, handler);

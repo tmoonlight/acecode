@@ -3,7 +3,7 @@ import { normalizeBusySendMode } from '../lib/inputBarState.js';
 import { Toggle } from './Modal.jsx';
 
 // 设置 > 常规 > 输入框。各项都存在 daemon 的 web_ui 里(follow_up_prompts / home_intent_prompts /
-// busy_send_mode),
+// busy_send_mode / confirm_message_edit),
 // 由 App 经外观偏好控制器保存:桌面版每次启动端口都变,浏览器本地存储留不住。
 const BUSY_SEND_MODE_OPTIONS = [
   { key: 'queue', label: '排队' },
@@ -17,6 +17,8 @@ export function ComposerSettings({
   onHomeIntentPromptsChange = () => {},
   busySendMode = 'steer',
   onBusySendModeChange = () => {},
+  confirmMessageEdit = true,
+  onConfirmMessageEditChange = () => {},
 }) {
   const mode = normalizeBusySendMode(busySendMode);
   return (
@@ -62,6 +64,12 @@ export function ComposerSettings({
             );
           })}
         </div>
+      </div>
+      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div className="min-w-0">
+          <div className="text-[13px] font-normal text-fg">编辑消息前确认</div>
+        </div>
+        <Toggle on={confirmMessageEdit} onChange={onConfirmMessageEditChange} ariaLabel="编辑消息前确认" />
       </div>
     </>
   );

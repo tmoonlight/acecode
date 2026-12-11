@@ -90,6 +90,11 @@ function primaryObject(tool, args, entry, t) {
   else if (tool === 'create_thread' || tool === 'set_thread_title') keys = ['title'];
   else if (tool === 'spawn_subagent' || tool === 'agent_spawn') keys = ['task_name', 'description'];
   else if (tool === 'theme_create' || tool === 'create_scheduled_task' || tool === 'enterworktree') keys = ['name', 'title'];
+  else if (tool === 'list_scheduled_tasks' || tool === 'update_scheduled_task' || tool === 'delete_scheduled_task') {
+    // 参数里只有任务 id;任务名由工具结果的 metadata 带回,结果到达之前不显示对象。
+    // 不读 summary:拿不到服务端摘要时前端会用参数拼一条,那里面是任务 id。
+    return { key: '', value: textValue(entry.metadata?.scheduled_task?.name) };
+  }
   else keys = ['title', 'name', 'target', 'threadId', 'thread_id', 'session_id'];
   const selected = select(args, keys);
   if (selected.value) return selected;

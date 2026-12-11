@@ -391,6 +391,7 @@ json list_installed_plugin_reports(const std::string& data_dir, const std::strin
     json out = json::array();
     const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
                                        : read_workspace_plugin_settings(cwd, data_dir);
+    const auto pending_hooks = pending_plugin_hook_counts();
     for (const auto& record : read_plugin_store(data_dir).plugins) {
         const fs::path root = path_from_utf8(record.install_path);
         std::vector<ManifestDiagnostic> diagnostics;
@@ -409,6 +410,10 @@ json list_installed_plugin_reports(const std::string& data_dir, const std::strin
             };
         }
         add_layer_fields(report, record, workspace);
+        if (report.contains("hooks") && report["hooks"].is_object()) {
+            const auto pending = pending_hooks.find(record.name);
+            report["hooks"]["pending"] = pending == pending_hooks.end() ? 0 : pending->second;
+        }
         out.push_back(std::move(report));
     }
     return out;
@@ -461,6 +466,20 @@ int trust_installed_plugin_hooks(const std::string& plugin_name, std::string* er
     }
     if (trusted > 0 && !save_hook_trust_store_to_path(store, path, error)) return -1;
     return trusted;
+}
+
+std::map<std::string, int> pending_plugin_hook_counts() {
+    std::map<std::string, int> counts;
+    if (!process_plugin_catalog_enabled()) return counts;
+    std::string load_error;
+    const HookTrustStore store = load_hook_trust_store_from_path(default_hook_trust_state_path(), &load_error);
+    HookLoadOptions options;
+    options.include_project_sources = false;
+    for (const auto& hook : load_hook_registry(options, &store).hooks) {
+        if (hook.plugin_name.empty() || hook.skipped) continue;
+        if (hook.trust_status == HookTrustStatus::PendingReview) ++counts[hook.plugin_name];
+    }
+    return counts;
 }
 
 void remove_orphaned_plugin_versions(const std::string& data_dir) {

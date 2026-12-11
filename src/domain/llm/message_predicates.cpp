@@ -39,6 +39,11 @@ bool is_background_task_metadata(const nlohmann::json& metadata) {
     return it != metadata.end() && it->is_object();
 }
 
+bool is_recorded_background_notice(const nlohmann::json& metadata) {
+    return is_background_task_metadata(metadata) &&
+           metadata[kBackgroundTaskMetadataKey].value("recorded", false);
+}
+
 bool is_background_task_message(const ChatMessage& msg) {
     return msg.role == "user" && is_background_task_metadata(msg.metadata);
 }

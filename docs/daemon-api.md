@@ -350,11 +350,12 @@ download when nothing changed.
 | PUT | `/api/plugins/:name?workspace=<hash>` | `{enabled?, options?, scope?}`; `scope` is `user` (default, install record) or `project` / `local` (`.acecode/settings.json` / `settings.local.json` of the workspace; `enabled: null` removes the override; without `workspace` → 400 `WORKSPACE_REQUIRED`; unreadable settings file → 409 `PLUGIN_SETTINGS_FAILED`). Options are validated against the plugin's `userConfig`; refreshes hooks, MCP and every session's MCP whitelist |
 | DELETE | `/api/plugins/:name?purge=1` | uninstall; `purge=1` also deletes the plugin data folder |
 | POST | `/api/plugins/inspect` | `{path}` folder or `.zip`; report without installing (422 when invalid) |
-| POST | `/api/plugins/install` | `{path, sha256?, trustHooks?}`; install or update, optionally trusting its current hook commands |
+| POST | `/api/plugins/install` | `{path, sha256?, trustHooks?}`; install or update, optionally trusting its current hook commands. The returned `plugin` report carries `hooks.pending` (hook commands not trusted yet; the Web UI then asks the user with the real commands) and `channels` (`[{name, label, command}]`, the messaging channel shipped in the plugin) |
+| POST | `/api/plugins/:name/trust-hooks` | trust the plugin's current hook commands (what the confirmation after an install and the plugin detail's **Trust hooks** call). `{plugin, trustedHooks}`; the definitions are trusted as they are now, so a later update that changes a command goes back to pending. 404 `PLUGIN_NOT_FOUND` |
 | GET | `/api/plugins/claude` | plugins installed in Claude Code (`~/.claude/plugins/installed_plugins.json`) |
 | POST | `/api/plugins/claude/import` | `{ids, trustHooks?}`; copy Claude Code plugins into ACECode |
 | GET | `/api/plugins/catalog?refresh=1` | official plugins listed by the theme workshop (`<workshop>/api/plugins`; workshop address = update source port + 10000): `{plugins:[{key, name, displayName, version, description, author, license, homepage, bytes, components, installed, installedVersion, updateAvailable}], error?}`. Cached per update source (10 min, failures 1 min); `refresh=1` bypasses the cache. An unreachable workshop still returns 200 with empty `plugins` and `error:{code:"PLUGIN_CATALOG_UNAVAILABLE", message}` |
-| POST | `/api/plugins/catalog/:key/install` | install or update the catalog entry whose `key` (the package SHA-256) is in the current catalog; the daemon builds the download URL itself, verifies the hash, installs with source type `official` (hooks stay pending review) and refreshes hooks / MCP. `{plugin, updated}`; 422 `PLUGIN_INSTALL_FAILED` for unknown keys, download or hash failures |
+| POST | `/api/plugins/catalog/:key/install` | install or update the catalog entry whose `key` (the package SHA-256) is in the current catalog; the daemon builds the download URL itself, verifies the hash, installs with source type `official` (hooks stay pending until the user trusts them) and refreshes hooks / MCP / messaging channels. `{plugin, updated}`; 422 `PLUGIN_INSTALL_FAILED` for unknown keys, download or hash failures |
 | GET | `/api/plugins/effects?session=<id>&workspace=<hash>` | effects to play now (plugins enabled for that session whose controlling option is on). `session` layers by the in-memory session's own folder (a no-workspace session sees only the global layer); without a live session it falls back to `workspace`, then to the global layer |
 | GET | `/api/plugins/:name/effects/:effect?session=<id>&workspace=<hash>` | effect page source as `text/plain` + `nosniff`, resolved the same way; the Web UI plays it in a sandboxed frame |
 | GET | `/api/sessions/:id/permissions` | read session permission mode |
@@ -544,6 +545,7 @@ download when nothing changed.
 | PUT | `/api/channels/:platform/credentials` | validate, then save channel credentials |
 | POST / DELETE | `/api/channels/:platform/bind` | start or cancel scan-to-configure (QQ, WeChat) |
 | POST | `/api/channels/:platform/owner-link` | one-time owner link (Telegram) or 6-digit owner code (Feishu, DingTalk, Discord, LINE) |
+| POST | `/api/channels/:platform/sessions/:id?workspace=<hash>` | switch the owner's private chat on that platform to this session |
 | POST | `/api/channels/telegram/remove-webhook` | remove a Telegram webhook after confirmation |
 | POST | `/api/channels/:platform/requests/:id/{approve,reject}` | decide a pairing request |
 | DELETE | `/api/channels/:platform/access/:principal` | revoke a contact or group |
@@ -1795,6 +1797,39 @@ Structured attachment references in the retained history are also copied and
 remapped, including their provider content parts and preview records; recalling
 those messages does not depend on the source session's attachment storage.
 
+### `POST /api/sessions/:id/messages/edit`
+
+Edits the last user message of an idle live session: that message and
+everything after it leave the conversation, then the edited content runs as a
+new turn in the same session. The body is the body of
+`POST /api/sessions/:id/messages` (without `worktree`) plus:
+
+| Field | Meaning |
+| --- | --- |
+| `expected_user_message_id` | Required. The message the client is editing. Refused when it is no longer the last message the user wrote |
+| `restore_files` | Optional boolean. First restore the files changed since that message from its file checkpoint |
+
+The response is sent after the transcript was rewritten. `202` returns
+`{"queued":true,"files_changed":[...]}`. Every other status leaves the
+conversation unchanged and returns `{"error","message","files_changed"}`:
+
+| Status | `error` | Reason |
+| --- | --- | --- |
+| `400` | `BAD_REQUEST` | Missing id or empty message |
+| `404` | `UNKNOWN_SESSION` | The session is not live |
+| `409` | `SESSION_BUSY` | A turn is running or queued, or mesh sub-agents are still running |
+| `409` | `MESSAGE_NOT_LATEST` | A newer user message exists |
+| `409` | `SUBAGENT_READ_ONLY` | Mesh sub-agents take no direct input |
+| `500` | `FILES_NOT_RESTORED` | `message` lists the files that failed; some files in `files_changed` may already be restored |
+| `500` | `EDIT_FAILED` | The transcript could not be rewritten |
+
+Subscribers receive `transcript_rewound` (`{"user_message_id":"..."}`) and then
+the ordinary events of the new turn. A client drops the message with that id
+and everything after it; a client that no longer has the message ignores the
+event. The transcript file is replaced, so older `before` / `after` cursors
+return `409`. Background commands and sub-agents started by the removed part
+are stopped, and todos return to the last list written before it.
+
 ### `POST /api/sessions/:id/messages/retry`
 
 Retries the trailing user message, or the last user message of a manually
@@ -2730,6 +2765,12 @@ to the background (timeout, a steered user message, or `POST /background`), and 
 `spawn_subagent(wait=false)` / subagent waits that were moved to the background. A finished
 task posts a user-role notice with `metadata.background_task` into the session mailbox: a
 running turn receives it at its next model boundary, an idle session starts a new turn.
+Two kinds of notice never start a turn: a task somebody stopped, and any notice that arrives
+after the user stopped the session and before its next turn. They are appended to the
+transcript at once with `metadata.background_task.recorded: true`.
+
+Stopping a session (WebSocket `abort`) also stops its background subagents; its background
+commands keep running. Stopping a subagent also stops the commands it started.
 A session that is not loaded has no background tasks; daemon shutdown or session
 destruction kills running background commands.
 
@@ -2754,7 +2795,9 @@ Task object (`background_task_to_json`):
 - `kind`: `shell` or `agent` (an agent task's `id` is the child session id, also in
   `child_session_id`).
 - `state`: `running`, `completed`, `failed` (non-zero exit or launch error), `stopped`
-  (`stop_reason`: `user`, `limit`, `shutdown`).
+  (`stop_reason`: `user` stopped this task, `model` used `stop_background_task`,
+  `work_stopped` together with the session's work, `limit`, `shutdown`; absent when a
+  subagent was interrupted some other way).
 - `origin`: `requested`, `timeout`, `user_message`, `user_request`.
 - Finished shell tasks add `exit_code` and `ended_at_ms`; `monitor: true` marks commands
   whose new output lines are also delivered while they run.
@@ -2772,7 +2815,8 @@ the cleaned output, starting at a whole line. `404` for an unknown session or ta
 
 Kills a background command's process tree, or interrupts a background subagent's turn.
 `200 {"ok": true, "task_id": "..."}`; `409 {"error": "..."}` when the task is not running.
-The final state arrives as a `background_task` event and a completion notice.
+The final state arrives as a `background_task` event. The notice for the model is delivered to
+a running turn; an idle session only records it and does not start a turn.
 
 #### `POST /api/sessions/:id/background`
 
@@ -4433,6 +4477,8 @@ Returns:
   "follow_up_prompts": true,
   "home_intent_prompts": true,
   "busy_send_mode": "steer",
+  "confirm_message_edit": true,
+  "next_step_box": true,
   "side_chat_retention": "30m",
   "code_theme": "auto"
 }
@@ -4479,6 +4525,19 @@ send button) does while a turn is running: `steer` inserts the message into the
 running turn, `queue` sends it after the turn; Ctrl+Enter always does the other.
 Both are persisted and rejected with `400` when malformed; they are not part of
 the Desktop appearance bootstrap, so the client applies them after this GET.
+
+`confirm_message_edit` (boolean, default `true`) asks before an edited message
+replaces the original. The dialog's "don't show again" and the composer row
+"编辑消息前确认" under Settings > General both write it.
+
+`next_step_box` (boolean, default `true`) is the row "任务结束时询问下一步" under
+Settings > General. Off, the client draws no "next step" box at the end of a
+turn, and from the next turn on daemon sessions carry a `next_step` request
+context section telling the model to call `task_complete` with the summary
+alone. A question that is still present (an earlier turn, or a model that
+ignored the section) stays as plain text in the completion summary. The TUI and
+headless runs have no box and ignore it. Persisted, rejected with `400` when not
+a boolean, not part of the Desktop appearance bootstrap.
 
 `home_intent_prompts` (boolean, default `true`) is the composer row "生成首页任务建议"
 under Settings > General. Off, the client stops requesting home task cards and
@@ -6296,6 +6355,8 @@ Session event `type` values from `SessionEventKind`:
 - `question_closed`
 - `usage`
 - `transcript_replace`
+- `transcript_rewound` — `{"user_message_id":"..."}` when the user edited that message: it and
+  everything after it left the conversation (see `POST /api/sessions/:id/messages/edit`)
 - `goal_updated`
 - `goal_cleared`
 - `todo_updated`
@@ -6766,6 +6827,31 @@ timed-out choices do not create a task. Success returns `created`, `task`, and
 `schedule_summary`; the task includes `id` and `next_run_at_ms`. The creating
 conversation can finish immediately; execution follows the scheduler's policy.
 
+The same skill exposes three more deferred tools that act on existing tasks:
+
+- `list_scheduled_tasks` (read-only): without arguments returns `tasks[]`, each
+  with the task fields, `schedule_summary`, `next_run_local` (next run written in
+  the task's own UTC offset) and `latest_run`; prompts longer than 400 bytes are
+  shortened and flagged `prompt_truncated`. With `id` it returns one `task` with
+  the full prompt and `recent_runs`.
+- `update_scheduled_task`: takes `id` plus only the fields to change. The patch is
+  merged onto the stored task; an untouched prompt, model or workspace is not
+  re-validated, so a task whose model was removed can still be renamed or
+  rescheduled. `schedule` replaces the whole schedule (a missing
+  `timezone_offset_minutes` keeps the task's offset). A patch that only carries
+  `enabled` takes the same path as `PUT /api/loops/:id/enabled`. The execution
+  permission is never an argument: `change_permission: true` makes the tool ask
+  the user to choose. Changing the prompt, workspace or worktree asks the user to
+  confirm before saving. Success returns `updated`, `task` and `changed`.
+- `delete_scheduled_task`: asks the user to confirm, then deletes the task and
+  its run history and returns `deleted`.
+
+For both questions a cancelled, interjected, timed-out or automatically selected
+answer saves nothing. `update_scheduled_task` and `delete_scheduled_task` are
+hidden inside scheduled-task runs. A result that concerns one task carries its
+name in `metadata.scheduled_task.name` for the tool row, since the arguments
+only hold the id.
+
 Routes (all use the normal daemon auth and CORS rules):
 
 | Method | Route | Purpose |
@@ -7121,7 +7207,8 @@ Mutating routes return the full `GET /api/channels` snapshot unless noted.
         {"key": "[\"telegram\",\"123456\",\"private\",\"42\"]", "label": "Telegram 私聊",
          "chat": "42", "sender": "42", "session_id": "sid", "no_workspace": true,
          "cwd": "...", "workspace_hash": "", "sent": 3, "failed": 0, "dropped": 0}
-      ]
+      ],
+      "owner_chat": {"session_id": "sid"}
     }
   ],
   "binds": {"qq": {"platform": "qq", "phase": "idle"}, "weixin": {"platform": "weixin", "phase": "idle"}}
@@ -7145,6 +7232,10 @@ Mutating routes return the full `GET /api/channels` snapshot unless noted.
 - Principals are `user:<id>`, `group:<id>`, and `member:<group>:<member>`
   (only QQ scopes group member ids to the group). On WeChat only private chats
   exist; on Discord a guild channel (or thread) is the "group".
+- `owner_chat` is non-null while the platform can be switched to a session: its
+  connection is up or retrying, its account is known and it has an owner (on
+  plugin platforms the signed-in account itself). `session_id` is the session the
+  owner's private chat is bound to, or empty.
 - The page shows only a one-line status. Failure reasons, privacy mode, held
   outputs, bindings and send counts are written to the daemon log under
   `[channels/<platform>]`.
@@ -7197,6 +7288,18 @@ and that message is not passed to a session. Codes are single-use; while a code
 is outstanding, ten wrong six-digit guesses in private chats invalidate all
 outstanding codes. QQ and WeChat return `400` (owners come from scanning).
 
+### `POST /api/channels/:platform/sessions/:id`
+
+Binds the owner's private chat on the platform to the session, with the same
+effects as the owner sending `/resume <id>` there: another chat bound to the
+session is told and released, a busy session left behind keeps running in the
+background, and the owner's chat gets a notice. The chat is always the owner's;
+no other contact or group can be chosen. `workspace` is the session's workspace
+hash; omit it for no-workspace sessions. The session is resumed when needed.
+Nothing happens when the chat is already bound to it. `400` when `owner_chat` is
+null, or when the session is missing, archived or a subagent session. The session
+menu (right-click) calls this from its **Messaging channels** submenu.
+
 ### `POST /api/channels/telegram/remove-webhook`
 
 Calls Telegram `deleteWebhook` and resumes polling. Only call it after the user
@@ -7227,6 +7330,7 @@ session id:
 | `channels_state` | one platform snapshot, same shape as an item of `platforms` |
 | `channels_bind` | `{"platform":"qq"/"weixin", "phase", "qr_url"?, "refreshes"?, "error"?, "account"?, "owner_bound"?}`; phase is `starting`, `waiting`, `completed`, `failed`, `cancelled` or `timed_out` |
 | `channels_request` | `{"platform","id","kind","name","label"}` for a new pairing request; Desktop shows a system notification |
+| `channels_platforms` | `{}`: the set of platforms changed while the daemon runs (a plugin that ships a channel was installed, enabled, disabled or removed, or a manifest appeared in / left the connectors folder). Refetch `GET /api/channels`; single-platform `channels_state` events cannot add a card |
 
 `qr_url` is the QR code content for the phone; it is never logged.
 

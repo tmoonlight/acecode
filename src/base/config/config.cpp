@@ -1102,6 +1102,10 @@ static AppConfig load_config_from_path_once(
                     if (uij.contains("busy_send_mode") && uij["busy_send_mode"].is_string() &&
                         is_valid_web_ui_busy_send_mode(uij["busy_send_mode"].get<std::string>()))
                         cfg.web_ui.busy_send_mode = uij["busy_send_mode"].get<std::string>();
+                    if (uij.contains("confirm_message_edit") && uij["confirm_message_edit"].is_boolean())
+                        cfg.web_ui.confirm_message_edit = uij["confirm_message_edit"].get<bool>();
+                    if (uij.contains("next_step_box") && uij["next_step_box"].is_boolean())
+                        cfg.web_ui.next_step_box = uij["next_step_box"].get<bool>();
                     if (uij.contains("side_chat_retention") && uij["side_chat_retention"].is_string() &&
                         is_valid_web_ui_side_chat_retention(uij["side_chat_retention"].get<std::string>()))
                         cfg.web_ui.side_chat_retention = uij["side_chat_retention"].get<std::string>();
@@ -2315,6 +2319,10 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["home_intent_prompts"] = cfg.web_ui.home_intent_prompts;
         if (cfg.web_ui.busy_send_mode != web_ui_d.busy_send_mode)
             web_uij["busy_send_mode"] = cfg.web_ui.busy_send_mode;
+        if (cfg.web_ui.confirm_message_edit != web_ui_d.confirm_message_edit)
+            web_uij["confirm_message_edit"] = cfg.web_ui.confirm_message_edit;
+        if (cfg.web_ui.next_step_box != web_ui_d.next_step_box)
+            web_uij["next_step_box"] = cfg.web_ui.next_step_box;
         if (cfg.web_ui.side_chat_retention != web_ui_d.side_chat_retention)
             web_uij["side_chat_retention"] = cfg.web_ui.side_chat_retention;
         if (cfg.web_ui.weather_placement != web_ui_d.weather_placement)

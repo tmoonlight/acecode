@@ -1337,9 +1337,13 @@ function isMediaToolItem(item) {
 
 // 历史行优先用持久化 messageId 做 key:用户手动收起后发生 transcript_replace
 // 时,reducer 会重发 item id,只用 item id 会把已收起的行又弹开。
+// 还要带上 tool call id:工具结果没有时间戳,messageId 只剩正文的哈希,同一张图读两次
+// 就是同一个值。两行 key 相同时 React 会把前一行漏在页面上,从那行点开的图片层再也
+// 关不掉(scripts/test-image-preview-duplicates.mjs)。
 function mediaGroupId(items) {
   const messageId = String(items[0]?.messageId || '').trim();
-  if (messageId) return `media:message:${messageId}`;
+  const callId = String(items[0]?.tool?.toolCallId || '').trim();
+  if (messageId) return `media:message:${messageId}${callId ? `:${callId}` : ''}`;
   const ids = coveredIds(items);
   return `media:item:${ids.length ? ids[0] : 'start'}`;
 }

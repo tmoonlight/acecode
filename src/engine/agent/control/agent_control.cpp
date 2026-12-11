@@ -79,6 +79,10 @@ bool AgentLoop::retry_last_user_message(
     return true;
 }
 
+ControlEnqueueReceipt AgentLoop::submit_after(std::function<bool()> prepare, const UserInput& input) {
+    return task_queue_->enqueue_prepared_turn(input, std::move(prepare), abort_signal_);
+}
+
 ControlEnqueueReceipt AgentLoop::enqueue_control(std::function<bool()> control) {
     return task_queue_->enqueue_control(std::move(control));
 }

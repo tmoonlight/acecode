@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
-import { catalogSubtitle, isOfficialPlugin, pluginNeedsAttention, pluginSubtitle } from '../lib/pluginsPage.js';
+import { catalogSubtitle, isOfficialPlugin, pluginHooksPending, pluginNeedsAttention, pluginSubtitle } from '../lib/pluginsPage.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
 
@@ -126,6 +126,7 @@ export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, on
       </div>
       <div className="relative flex shrink-0 items-center gap-2">
         {attention && <Badge tone="warn">需要修改</Badge>}
+        {!attention && pluginHooksPending(plugin) && <Badge tone="warn">钩子待信任</Badge>}
         {!attention && !plugin.enabled && <Badge>已停用</Badge>}
         <button type="button" disabled={working} onClick={action.onClick}
           className={clsx(secondaryButtonClass, !action.always

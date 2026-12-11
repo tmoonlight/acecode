@@ -1445,6 +1445,25 @@ export function reduceTranscriptEvent(state, msg) {
       next.error = '';
       break;
     }
+    case 'transcript_rewound': {
+      // 用户编辑了一条消息:它和之后的内容移出对话,编辑后的消息随后作为新回合到达。
+      // 只裁尾部,前面的条目保持原来的 id(不重建整页)。已经按新记录加载过时找不到它。
+      const from = next.items.findIndex((item) => item.kind === 'msg' && item.role === 'user'
+        && !!p.user_message_id && item.messageId === p.user_message_id);
+      if (from < 0) break;
+      for (const item of next.items.slice(from)) {
+        next.turnTimings.delete(item.messageId);
+        next.turnNetDiffs.delete(item.messageId);
+      }
+      next.items = next.items.slice(0, from);
+      next.streamingId = null;
+      next.trajectoryPartial = null;
+      next.toolMap = new Map();
+      next.tokenUsage = null;
+      next.error = '';
+      next.lastTurnOutcome = '';
+      break;
+    }
     case 'model_step_start': {
       const step = Number(p.step_index);
       next.trajectoryPartial = {
@@ -2429,8 +2448,9 @@ export function useSessionTranscript(sessionRef, options = {}) {
     const nextState = store.commit((prevState) => {
       const reduced = reduceTranscriptEvent(prevState, msg);
       effects = reduced.effects;
-      // transcript_replace 是重试/compact 的有意重置,合法变短,不报警。
-      if (msg?.type !== 'transcript_replace') {
+      // transcript_replace 是重试/compact 的有意重置,transcript_rewound 是用户编辑消息,
+      // 都合法变短,不报警。
+      if (msg?.type !== 'transcript_replace' && msg?.type !== 'transcript_rewound') {
         detectAssistantTailRegression(`event:${msg?.type || '?'}`, prevState, reduced.state);
       }
       return reduced.state;

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
+import { pluginsAwaitingHookTrust } from '../lib/plugins.js';
 import {
   catalogEntryFor,
   catalogEntryRunsCode,
@@ -12,7 +13,7 @@ import {
 } from '../lib/pluginsPage.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
-import { CatalogInstallDialog, ClaudeImportDialog, RemovePluginDialog, UploadPluginDialog } from './PluginDialogs.jsx';
+import { CatalogInstallDialog, ClaudeImportDialog, RemovePluginDialog, TrustHooksDialog, UploadPluginDialog } from './PluginDialogs.jsx';
 import { PluginDetailView } from './PluginDetailView.jsx';
 import { CatalogCard, PluginRow, SectionHeader, secondaryButtonClass, usePluginLayers } from './PluginParts.jsx';
 import { PluginSearchBar } from './PluginSearchBar.jsx';
@@ -107,6 +108,8 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState(null);
   const [dialog, setDialog] = useState(null);
+  // 装好后还有钩子没被信任的插件:其它对话框关掉之后逐个弹信任确认。
+  const [trustQueue, setTrustQueue] = useState([]);
 
   const filtered = !!query.trim() || type !== 'all';
   const yours = filterPlugins(data.plugins, { query, type });
@@ -116,9 +119,22 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
     return entry?.updateAvailable ? entry : null;
   };
 
+  const askTrust = (rawPlugins) => {
+    const waiting = pluginsAwaitingHookTrust(rawPlugins);
+    if (waiting.length) setTrustQueue((queue) => [...queue.filter((p) => !waiting.some((w) => w.name === p.name)), ...waiting]);
+  };
+  const adoptInstalled = (rawPlugins) => {
+    data.adoptInstalled(rawPlugins);
+    askTrust(rawPlugins);
+  };
+  const installNow = async (entry) => askTrust([await data.installEntry(entry)]);
   const install = (entry) => {
     if (catalogEntryRunsCode(entry)) setDialog({ kind: 'install', entry });
-    else data.installEntry(entry);
+    else installNow(entry);
+  };
+  const closeTrust = () => setTrustQueue((queue) => queue.slice(1));
+  const trust = async (plugin) => {
+    if (await data.trustHooks(plugin)) closeTrust();
   };
   const remove = async (plugin, purge) => {
     setDialog(null);
@@ -142,18 +158,22 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
     <>
       {dialog?.kind === 'upload' && (
         <UploadPluginDialog onClose={() => setDialog(null)}
-          onInstalled={(raw) => { data.adoptInstalled([raw]); setDialog(null); }} />
+          onInstalled={(raw) => { adoptInstalled([raw]); setDialog(null); }} />
       )}
       {dialog?.kind === 'claude' && (
         <ClaudeImportDialog onClose={() => setDialog(null)}
-          onImported={(imported, close) => { data.adoptInstalled(imported); if (close) setDialog(null); }} />
+          onImported={(imported, close) => { adoptInstalled(imported); if (close) setDialog(null); }} />
       )}
       {dialog?.kind === 'remove' && (
         <RemovePluginDialog plugin={dialog.plugin} onClose={() => setDialog(null)} onConfirm={remove} />
       )}
       {dialog?.kind === 'install' && (
         <CatalogInstallDialog entry={dialog.entry} onClose={() => setDialog(null)}
-          onConfirm={(entry) => { setDialog(null); data.installEntry(entry); }} />
+          onConfirm={(entry) => { setDialog(null); installNow(entry); }} />
+      )}
+      {!dialog && trustQueue.length > 0 && (
+        <TrustHooksDialog key={trustQueue[0].name} plugin={trustQueue[0]} busy={data.busy === trustQueue[0].name}
+          onClose={closeTrust} onTrust={trust} />
       )}
     </>
   );
@@ -163,7 +183,8 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
       <>
         <PluginDetailView plugin={selectedPlugin} entry={selectedEntry} busy={data.busy} workspace={workspace}
           onBack={() => setSelected(null)} onToggle={data.togglePlugin} onLayer={data.setLayer}
-          onOption={data.setOption} onRemove={rowHandlers.onRemove} onInstall={install} />
+          onOption={data.setOption} onRemove={rowHandlers.onRemove} onInstall={install}
+          onTrustHooks={(plugin) => setTrustQueue([plugin])} />
         {dialogs}
       </>
     );

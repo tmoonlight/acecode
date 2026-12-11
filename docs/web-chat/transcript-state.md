@@ -120,6 +120,19 @@ const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSna
 代价是快照在渲染中途变化时会多一次重渲染。这是用可见的少量重渲染换取正确性；
 长会话的 DOM 量已由尾部窗口限制，单次渲染成本可控。
 
+### 行 key 在同一层里不能重复
+
+重复 key 在正式版里没有任何报错，后果是：列表前面一有增删（补进更早的历史、回合结束换成
+「已处理」），React 就把重复的旧行漏在页面上，既不复用也不删除。那一行和从它点开的浮层从此
+不响应任何操作。用户看到的是图片查看层放大、关闭都没反应，悬停提示却还在。
+
+- 服务端的消息 id 只有用户消息和错误消息是 uuid，其它是「角色 + 正文 + 时间」的哈希；工具结果
+  没有时间戳，同一张图读两次就是同一个 id。**不要**单独拿 `messageId` 当行的 id，图像行
+  （`transcriptProjection.js::mediaGroupId`）另外带上 tool call id。
+- `TranscriptItems` 和 `AttachmentStrip` 渲染时再过一遍 `uniqueListKeys`，兜住其它来源的重复。
+
+改这里之后跑 `web/scripts/test-image-preview-duplicates.mjs`（真浏览器，不在 `pnpm test` 里）。
+
 ## 单次原子提交
 
 以下写路径全部收敛为单次 `commit(producer)`，读取与写回之间不再有时间差：

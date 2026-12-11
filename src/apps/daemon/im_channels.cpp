@@ -3,6 +3,7 @@
 #include "channels/core/history_text.hpp"
 #include "channels/core/plugin_platforms.hpp"
 #include "config/config.hpp"
+#include "plugins/plugin_catalog.hpp"
 #include "platform/process/os_process.hpp"
 #include "utils/logger.hpp"
 #include "remote_control/channel_session_events.hpp"
@@ -207,12 +208,105 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
 
 std::filesystem::path im_channel_plugins_root() { return path_from_utf8(get_acecode_dir()) / "connectors"; }
 
+channels::core::PluginScanResult collect_im_channel_platforms(const std::filesystem::path& connectors_root) {
+    channels::core::PluginScanResult result;
+    // 全局层:消息通道属于整个 daemon,不随某个会话的工作区变化。
+    if (const auto catalog = plugins::process_plugin_catalog()) {
+        for (const auto& plugin : catalog->plugins) {
+            for (const auto& channel : plugin.components.channels) {
+                std::string error;
+                auto spec = channels::core::load_plugin_manifest_file(channel.manifest, &error);
+                if (!spec) {
+                    result.errors.push_back(path_to_utf8(channel.manifest) + ": " + error);
+                    continue;
+                }
+                for (const auto& [key, value] : plugins::plugin_hook_environment(plugin))
+                    spec->plugin->env.emplace_back(key, value);
+                channels::core::PluginScanResult one;
+                one.platforms.push_back(std::move(*spec));
+                channels::core::merge_plugin_platforms(result, std::move(one));
+            }
+        }
+    }
+    auto connectors = channels::core::scan_plugin_platforms(connectors_root);
+    // 连接器目录里与插件同名的清单:插件的生效,不算问题,也不写日志。
+    connectors.platforms.erase(
+        std::remove_if(connectors.platforms.begin(), connectors.platforms.end(),
+                       [&result](const channels::core::PlatformSpec& spec) {
+                           return std::any_of(result.platforms.begin(), result.platforms.end(),
+                                              [&spec](const channels::core::PlatformSpec& taken) {
+                                                  return taken.name == spec.name;
+                                              });
+                       }),
+        connectors.platforms.end());
+    channels::core::merge_plugin_platforms(result, std::move(connectors));
+    return result;
+}
+
 std::vector<std::string> register_im_channel_plugins(const std::filesystem::path& connectors_root) {
-    auto scanned = channels::core::scan_plugin_platforms(connectors_root);
+    auto scanned = collect_im_channel_platforms(connectors_root);
     for (const auto& error : scanned.errors) LOG_WARN("[channels] plugin manifest skipped: " + error);
     const auto names = channels::core::register_plugin_platforms(std::move(scanned.platforms));
     for (const auto& name : names) LOG_INFO("[channels] plugin platform registered: " + name);
     return names;
+}
+
+ImChannelPlatformSync::ImChannelPlatformSync(channels::core::ChannelHost& host,
+                                             std::filesystem::path connectors_root,
+                                             std::chrono::milliseconds interval)
+    : host_(host), connectors_root_(std::move(connectors_root)), interval_(interval) {}
+
+ImChannelPlatformSync::~ImChannelPlatformSync() { stop(); }
+
+void ImChannelPlatformSync::start() {
+    {
+        std::lock_guard<std::mutex> lock(wake_mu_);
+        stopping_ = false;
+    }
+    if (!thread_.joinable()) thread_ = acecode::JoiningThread(&ImChannelPlatformSync::loop, this);
+}
+
+void ImChannelPlatformSync::stop() {
+    {
+        std::lock_guard<std::mutex> lock(wake_mu_);
+        stopping_ = true;
+    }
+    wake_.notify_all();
+    if (thread_.joinable()) thread_.join();
+    // 等正在进行的那次对账结束;之后的 sync_now 看到 stopping_ 直接返回。
+    std::lock_guard<std::mutex> sync(sync_mu_);
+}
+
+void ImChannelPlatformSync::sync_now() {
+    std::lock_guard<std::mutex> sync(sync_mu_);
+    {
+        std::lock_guard<std::mutex> lock(wake_mu_);
+        if (stopping_) return;
+    }
+    auto scanned = collect_im_channel_platforms(connectors_root_);
+    if (scanned.errors != logged_errors_) {
+        for (const auto& error : scanned.errors) LOG_WARN("[channels] plugin manifest skipped: " + error);
+        logged_errors_ = scanned.errors;
+    }
+    channels::core::register_plugin_platforms(std::move(scanned.platforms));
+    host_.sync_platforms();
+}
+
+void ImChannelPlatformSync::loop() {
+    while (true) {
+        {
+            // 提前醒来只是早一点对账,不用判断条件。
+            std::unique_lock<std::mutex> lock(wake_mu_);
+            if (stopping_) return;
+            wake_.wait_for(lock, interval_);
+            if (stopping_) return;
+        }
+        try {
+            sync_now();
+        } catch (const std::exception& e) {
+            LOG_WARN(std::string("[channels] platform sync failed: ") + e.what());
+        }
+    }
 }
 
 } // namespace acecode::daemon

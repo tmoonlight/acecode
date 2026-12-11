@@ -1,6 +1,7 @@
 // 插件页(侧栏「插件」主页面与 设置 > 插件)的数据整形:类型短语、分组、筛选与官方目录。
 
 const KIND_ORDER = [
+  ['channels', '消息通道'],
   ['hooks', '钩子'],
   ['commands', '命令'],
   ['mcp', 'MCP 服务器'],
@@ -22,6 +23,7 @@ function count(value) {
 
 export function pluginComponentCounts(plugin) {
   return {
+    channels: plugin?.channels?.length || 0,
     hooks: plugin?.hookEvents?.length || 0,
     commands: plugin?.commands?.length || 0,
     mcp: plugin?.mcp?.length || 0,
@@ -59,6 +61,11 @@ export function pluginNeedsAttention(plugin) {
   return plugin?.broken === true || (plugin?.compat?.needsFix?.length || 0) > 0;
 }
 
+// 已启用、但还有钩子命令没被信任:这些钩子不会运行,列表里标出来等用户处理。
+export function pluginHooksPending(plugin) {
+  return plugin?.enabled === true && (plugin?.hooksPending || 0) > 0;
+}
+
 function matchesType(counts, type) {
   if (type === 'mcp') return count(counts.mcp) > 0;
   if (type === 'skills') return count(counts.skills) > 0;
@@ -92,7 +99,7 @@ const SECTION_TITLES = {
 export function groupYourPlugins(plugins, { workspace = '' } = {}) {
   const buckets = { attention: [], workspace: [], active: [], inactive: [] };
   for (const plugin of plugins || []) {
-    if (pluginNeedsAttention(plugin)) buckets.attention.push(plugin);
+    if (pluginNeedsAttention(plugin) || pluginHooksPending(plugin)) buckets.attention.push(plugin);
     else if (workspace && plugin.enabledSource !== 'user') buckets.workspace.push(plugin);
     else if (plugin.enabled) buckets.active.push(plugin);
     else buckets.inactive.push(plugin);
@@ -104,7 +111,7 @@ export function groupYourPlugins(plugins, { workspace = '' } = {}) {
 
 // 主页面「你的插件」只露几行:需要处理的在前,然后已启用、未启用。
 export function previewYourPlugins(plugins, limit = 4) {
-  const rank = (plugin) => (pluginNeedsAttention(plugin) ? 0 : plugin.enabled ? 1 : 2);
+  const rank = (plugin) => (pluginNeedsAttention(plugin) || pluginHooksPending(plugin) ? 0 : plugin.enabled ? 1 : 2);
   return [...(plugins || [])].sort((a, b) => rank(a) - rank(b)).slice(0, limit);
 }
 
@@ -122,6 +129,7 @@ export function normalizeCatalogEntry(raw) {
     mcp: names(components.mcp),
     effects: names(components.effects),
     agents: names(components.agents),
+    channels: names(components.channels),
   };
   const counts = {};
   for (const [key] of KIND_ORDER) counts[key] = Array.isArray(components[key]) ? lists[key].length : count(components[key]);
@@ -155,9 +163,11 @@ export function catalogSubtitle(entry) {
   return [kindPhrase(entry?.counts), entry?.author].filter(Boolean).join(' · ');
 }
 
-// 带钩子或 MCP 服务器的插件会在本机运行程序:一键安装前先确认。
+// 带 MCP 服务器的插件一装上就会在本机运行程序:一键安装前先确认。
+// 钩子不在这里问:装完后拿到真实命令再弹信任确认,没信任之前钩子不运行;
+// 消息通道要用户自己点「连接」才运行。
 export function catalogEntryRunsCode(entry) {
-  return count(entry?.counts?.hooks) > 0 || count(entry?.counts?.mcp) > 0;
+  return count(entry?.counts?.mcp) > 0;
 }
 
 export function catalogEntryFor(plugin, entries) {

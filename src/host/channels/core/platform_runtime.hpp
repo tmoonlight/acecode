@@ -83,6 +83,8 @@ public:
     // session_id 不是本平台的代答会话时返回空。
     std::optional<GroupSendResult> send_to_group(const std::string& session_id, const std::string& text);
 
+    // 把机主的私聊换绑到 target(会话右键菜单「消息通道」);规则见 Conversations::switch_owner_chat。
+    void switch_owner_chat(const rc::RcSessionTarget& target);
     bool release_session(const std::string& session_id, const std::string& except_key, const std::string& label);
     std::vector<std::string> bound_session_ids() const;
 

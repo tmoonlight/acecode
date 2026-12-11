@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -60,7 +61,8 @@ bool uninstall_plugin(const std::string& data_dir,
 
 // 所有已安装插件(含停用的)的报告,附 enabled / source / installed_at。cwd 非空时
 // enabled 是该工作区的实际状态,另附 userEnabled / projectEnabled / localEnabled /
-// enabledSource(各层的值,未设置为 null)。
+// enabledSource(各层的值,未设置为 null)。进程级插件快照开启时,hooks.pending 是该插件
+// 还没被信任的钩子命令条数(页面据此在安装后弹信任确认)。
 nlohmann::json list_installed_plugin_reports(const std::string& data_dir,
                                              const std::string& cwd = {});
 std::optional<nlohmann::json> installed_plugin_report(const std::string& data_dir,
@@ -74,6 +76,8 @@ nlohmann::json workspace_plugin_settings_report(const std::string& data_dir,
 // 需要进程级插件快照已开启。返回新信任的条数。
 int trust_installed_plugin_hooks(const std::string& plugin_name,
                                  std::string* error = nullptr);
+// 各插件还没被信任的钩子命令条数(只含大于 0 的)。停用的插件不在其中:它的钩子不加载。
+std::map<std::string, int> pending_plugin_hook_counts();
 
 // 清掉 cache 里不再被安装记录引用、且超过 10 分钟没动过的旧版本目录。
 void remove_orphaned_plugin_versions(const std::string& data_dir);

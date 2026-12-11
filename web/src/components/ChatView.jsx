@@ -76,6 +76,7 @@ import { requestAnnotationEdit } from '../lib/annotationEdit.js';
 import { runPageAnnotationCommand } from '../lib/pageAnnotations.js';
 import { uploadComposerAttachment } from '../lib/composerAttachmentUpload.js';
 import InteractiveHomeLogo from './InteractiveHomeLogo.jsx';
+import { MessageEditContext, MessageEditDialog } from './MessageEditor.jsx';
 import { SelectionActionPopover } from './SelectionActionPopover.jsx';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { ExpertPickerDialog } from './ExpertCatalog.jsx';
@@ -116,6 +117,7 @@ import { ChangeGlassDock } from './ChangeReview.jsx';
 import { TurnFileList } from './TurnFileList.jsx';
 import { toast } from './Toast.jsx';
 import { playThemeSound } from '../lib/themeSounds.js';
+import { useMessageEdit } from '../lib/useMessageEdit.js';
 import { clsx, formatBytes } from '../lib/format.js';
 import {
   aggregateHunksFromMessages,
@@ -709,7 +711,7 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
@@ -3785,6 +3787,32 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     disabled: readOnlyExternalSession || sessionRuntimeUnavailable,
   });
 
+  // 编辑最后一条用户消息并重发(lib/messageEdit.js)。编辑框在消息气泡里,确认框在最外层。
+  const messageEdit = useMessageEdit({
+    api,
+    sessionId: sid,
+    getState: transcript.getState,
+    items,
+    loadState: transcriptLoadState,
+    busy,
+    status: transcriptStatus,
+    streamingId,
+    abortPending,
+    disabled: readOnlyExternalSession || sessionRuntimeUnavailable,
+    confirm: confirmMessageEdit,
+    onConfirmChange: onConfirmMessageEditChange,
+    decoratePayload: withDetailPanel,
+    onSent: (payload) => {
+      const text = inputHistoryTextForPayload(payload);
+      if (text.trim()) recordInputHistory(text);
+      setTailFollowFromAction({ type: 'new_turn' });
+      dockAutoDismissRef.current();
+      playThemeSound('send');
+      restoreChatInputFocusSoon(false);
+    },
+    onClosed: () => restoreChatInputFocusSoon(true),
+  });
+
   // 首页发送、会话内发送、排队出队三条路径都经过这里。
   const sendInputOrBuiltin = useCallback(async (targetSid, payload) => {
     const requestPayload = typeof payload === 'string' ? { text: payload } : payload;
@@ -5722,10 +5750,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const [dismissedNextSteps, setDismissedNextSteps] = useState(readDismissedNextSteps);
   const [nextStepSendingKey, setNextStepSendingKey] = useState('');
   const nextStep = useMemo(() => activeNextStep(renderedItems, {
+    enabled: nextStepBox,
     busy,
     interactive: !!sid && !readOnlyExternalSession && !sessionRuntimeUnavailable,
     dismissed: dismissedNextSteps,
-  }), [busy, dismissedNextSteps, readOnlyExternalSession, renderedItems, sessionRuntimeUnavailable, sid]);
+  }), [busy, dismissedNextSteps, nextStepBox, readOnlyExternalSession, renderedItems, sessionRuntimeUnavailable, sid]);
   const dismissNextStep = useStableCallback((key) => {
     setDismissedNextSteps((prev) => {
       const next = withDismissedNextStep(prev, key);
@@ -7615,6 +7644,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           <AttachmentTextLoaderContext.Provider value={api.readAttachmentText}>
           <SkillCatalogContext.Provider value={loadSkillCatalog}>
           <InlineVisualBridgeContext.Provider value={inlineVisualBridge}>
+          <MessageEditContext.Provider value={messageEdit.context}>
           <TranscriptItems
             items={windowedItems}
             messageAutoCollapse={messageAutoCollapse}
@@ -7657,6 +7687,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
               ))
             )}
           />
+          </MessageEditContext.Provider>
           </InlineVisualBridgeContext.Provider>
           </SkillCatalogContext.Provider>
           </AttachmentTextLoaderContext.Provider>
@@ -8099,6 +8130,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           )}
         </Modal>
       )}
+      {messageEdit.dialog ? <MessageEditDialog {...messageEdit.dialog} /> : null}
       <SelectionActionPopover
         snapshot={selectionAction}
         mode={selectionAction?.mode || 'actions'}

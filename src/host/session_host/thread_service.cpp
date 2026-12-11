@@ -1136,9 +1136,8 @@ ThreadServiceResult ThreadService::repair(
 
     if (scoped->active && scoped->active->loop && scoped->active->sm) {
         auto entry = scoped->active;
-        if (entry->loop->is_busy() && deps_.client) {
-            deps_.client->abort(thread_id);
-        }
+        // 只中止回合好重写历史,不是用户停止:不连带停子代理。
+        if (entry->loop->is_busy()) entry->loop->abort();
         auto result = std::make_shared<ThreadRepairResult>();
         auto receipt = deps_.registry->enqueue_entry_control(entry,
             [result, options](SessionRegistry&, SessionEntry& active) mutable {

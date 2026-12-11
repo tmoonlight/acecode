@@ -81,6 +81,10 @@ RequestContextOptions RequestContextFactory::options(
     if (permissions_.mode() == PermissionMode::AutoReview) {
         options.auto_review_context = auto_review::main_model_guidance();
     }
+    if (!source_.prompt_config.next_step_box &&
+        tools_.is_allowed("task_complete", &source_.tool_policy)) {
+        options.next_step_context = detail::build_next_step_box_off_context_prompt();
+    }
     // 日期放在请求上下文里而不是静态 system prompt:一天只变一次,跨天时追加一条
     // 更新,缓存前缀不动(做法同 opencode 的 Today's date / Today's date is now)。
     options.date_context = "Today's date: " + current_prompt_date();

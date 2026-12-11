@@ -354,6 +354,15 @@ public:
         const std::string& id,
         const BuiltinCommandRequest& request);
 
+    // 编辑并重发(session_registry_history.cpp):受理后由会话自己的工作线程截断记录并
+    // 开新回合。调用方等 receipt 完成再读 result;没受理时 result 已经是最终结论。
+    struct PendingEditedMessage {
+        ControlEnqueueReceipt receipt;
+        std::shared_ptr<EditedMessageResult> result;
+    };
+    PendingEditedMessage submit_edited_message(const std::string& id,
+                                               const EditedMessageRequest& request);
+
     // Run a one-turn, tool-free question against the latest provider-facing
     // context snapshot. This never mutates AgentLoop/SessionManager state.
     SideQuestionResult ask_side_question(const std::string& id,
@@ -410,6 +419,14 @@ public:
     WebWorktreeResult enter_worktree_for_web(const std::string& id,
                                              const std::string& base_branch);
 
+    // 用户停止一个会话(session_registry_stop.cpp)。主会话:停回合和它的子代理,后台命令
+    // 继续跑;子代理:连同它启动的后台命令一起停,父会话的后台任务记为「用户停的」。
+    // 只想中止回合(修复会话、关闭流程)直接用 AgentLoop::abort()。
+    bool stop_by_user(const std::string& id);
+    // Installed by MeshAgentService: stops every mesh agent below the session.
+    using AgentTreeStop = std::function<void(const std::string& session_id)>;
+    void set_agent_tree_stop(AgentTreeStop stop);
+
     // ---- 蜂群模式(会话级 off / star / mesh,session_registry_swarm.cpp)----
     // Installed by MeshAgentService: a non-empty result refuses the change
     // (leaving mesh while the agent tree still has running work).
@@ -438,6 +455,9 @@ private:
                                                      const SessionMeta* resumed_meta);
     void restore_loop_history(SessionEntry& entry,
                               const std::vector<ChatMessage>& messages) const;
+    // 在会话的工作线程上执行;返回 false 时对话原样保留,原因写进 result。
+    bool remove_from_user_message(SessionEntry& entry, const std::string& user_message_id,
+                                  bool restore_files, EditedMessageResult& result) const;
     void start_auto_title_attempt(const std::string& id, std::string text);
     void finish_auto_title_attempt(const std::string& id,
                                     const std::optional<std::string>& title);
@@ -465,6 +485,7 @@ private:
     std::unordered_set<std::string>                               resume_inflight_;
     mutable std::mutex swarm_guard_mu_;
     SwarmModeGuard swarm_guard_;
+    AgentTreeStop agent_tree_stop_; // Guarded by swarm_guard_mu_.
     FollowUpPromptService follow_up_prompts_;
     ReapingThreadSet title_threads_;
     ReapingThreadSet lifecycle_threads_;

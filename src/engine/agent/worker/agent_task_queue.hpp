@@ -59,6 +59,11 @@ public:
 
     bool enqueue(WorkerTask task);
     ControlEnqueueReceipt enqueue_control(std::function<bool()> control);
+    // One Chat task that runs `prepare` on the worker before its turn. Accepted
+    // only while nothing is running or queued; a false prepare drops the turn.
+    ControlEnqueueReceipt enqueue_prepared_turn(const UserInput& input,
+                                                std::function<bool()> prepare,
+                                                AbortSignal& abort);
     bool enqueue_suggestion(const UserInput& input, const std::string& id, AbortSignal& abort);
     // Queues one mailbox-wake Chat task unless one is already waiting.
     void enqueue_mailbox_wake();

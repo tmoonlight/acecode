@@ -126,6 +126,13 @@ public:
     std::vector<std::string> bound_session_ids() const;
     static std::string label_for(const im::Address& address);
 
+    // 在 ACECode 里(会话右键菜单)把机主的私聊换绑到 target,效果与机主自己发 /resume 相同。
+    // 已经绑着就什么都不做;通道没在运行、还没有机主或会话打不开时抛 std::runtime_error。
+    // 与 handle() 串行调用(由 PlatformRuntime 的 process_mu_ 保证)。
+    void switch_owner_chat(const rc::RcSessionTarget& target);
+    // 机主私聊当前绑定的会话 {"session_id"}(还没绑定为空串);现在不能换绑时返回 null。
+    nlohmann::json owner_chat_json() const;
+
     // 群聊代答(D5)。poll_groups 与 handle() 在同一线程串行调用:到点且有他人新消息、
     // 会话空闲时把缓冲汇总成一条用户消息提交。
     void poll_groups();
@@ -184,6 +191,10 @@ private:
     // 返回值同 ensure_projection 的 left。
     std::string switch_binding(const BindingRecord& record);
     // ---- conversation_background.cpp ----
+    // 把 IM 会话换绑到 target(是否允许由调用方判断),返回要发到该 IM 会话的说明;会话打不开时返回空。
+    std::optional<std::string> switch_to(const im::Address& address, const rc::RcSessionTarget& target);
+    // 机主私聊的地址。按账号与机主 id 拼出,不依赖已有绑定:绑定的会话被别处接管后绑定就没了。
+    std::optional<im::Address> owner_address() const;
     // 换绑时的旧投影:会话还在执行就转到后台(结束时提示),否则直接停掉。
     // 返回给用户的说明(转到后台时),否则为空。
     std::string retire_projection(const std::shared_ptr<Projection>& projection);

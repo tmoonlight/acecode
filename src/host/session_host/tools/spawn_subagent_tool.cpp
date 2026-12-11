@@ -79,7 +79,7 @@ bool child_busy(SessionEntry& entry) {
 //     会在"还没开始"时误判完成。观察到过 busy(observed_busy)后回落才算;
 //     兜底:2 秒内从未观测到 busy(极快 turn 在轮询间隙内完成)时,以
 //     "出现了新的 assistant 消息"为完成信号。
-//   - 父会话 abort(用户 Esc / 停止按钮)→ 传播给子会话 loop->abort(),
+//   - 父会话 abort(用户 Esc / 停止按钮)→ 停掉子会话(连同它启动的后台命令),
 //     但**不**销毁子会话:已产生的工作保留在侧栏里,用户可接管。
 WaitOutcome wait_for_subagent(SessionRegistry& registry,
                               const std::string& session_id,
@@ -105,7 +105,7 @@ WaitOutcome wait_for_subagent(SessionRegistry& registry,
         }
         if (abort_flag && abort_flag->load()) {
             if (auto entry = registry.acquire(session_id); entry && entry->loop) {
-                entry->loop->abort();
+                entry->loop->stop_work(AgentLoop::StopScope::Subagent);
             }
             return {WaitKind::Aborted, {}};
         }
@@ -376,7 +376,9 @@ std::string watch_subagent_in_background(const std::shared_ptr<SubagentToolDeps>
     };
     watch.stop = [deps, child_id]() {
         if (!deps || !deps->registry) return;
-        if (auto entry = deps->registry->acquire(child_id); entry && entry->loop) entry->loop->abort();
+        if (auto entry = deps->registry->acquire(child_id); entry && entry->loop) {
+            entry->loop->stop_work(AgentLoop::StopScope::Subagent);
+        }
     };
     return ctx.background_tasks->watch_agent(std::move(watch));
 }

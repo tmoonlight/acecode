@@ -14,6 +14,7 @@ constexpr auto kAbortPollInterval = std::chrono::milliseconds(100);
 void AgentMailbox::push(Mail mail) {
     {
         std::lock_guard<std::mutex> lock(mu_);
+        if (held_ && mail.notice) mail.trigger_turn = false;
         mail_.push_back(std::move(mail));
         bump_locked(MailboxActivity::Mailbox);
     }
@@ -44,6 +45,39 @@ bool AgentMailbox::has_trigger_turn() const {
     std::lock_guard<std::mutex> lock(mu_);
     return std::any_of(mail_.begin(), mail_.end(),
                        [](const Mail& mail) { return mail.trigger_turn; });
+}
+
+void AgentMailbox::hold(StopMark mark) {
+    std::lock_guard<std::mutex> lock(mu_);
+    held_ = true;
+    last_stop_ = mark;
+    for (auto& mail : mail_) mail.trigger_turn = false;
+}
+
+void AgentMailbox::release() {
+    std::lock_guard<std::mutex> lock(mu_);
+    held_ = false;
+}
+
+bool AgentMailbox::held() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return held_;
+}
+
+AgentMailbox::StopMark AgentMailbox::last_stop() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return last_stop_;
+}
+
+std::deque<AgentMailbox::Mail> AgentMailbox::take_silent_notices() {
+    std::deque<Mail> taken;
+    std::deque<Mail> kept;
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto& mail : mail_) {
+        (mail.notice && !mail.trigger_turn ? taken : kept).push_back(std::move(mail));
+    }
+    mail_.swap(kept);
+    return taken;
 }
 
 void AgentMailbox::notify_steer() {

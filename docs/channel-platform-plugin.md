@@ -10,10 +10,21 @@ below.
 
 ## Manifest
 
-The daemon scans `<data_dir>/connectors/*/channel-platform.json` once at
-startup. A connector package installs the program and the manifest into the same
-directory, so the card appears only when the package is installed. Restart the
-daemon after changing a manifest.
+A manifest is a file named `channel-platform.json`. The daemon reads it from two
+places:
+
+- the root folder of every installed, globally enabled ACECode plugin
+  ([plugins.md](plugins.md)). This is the recommended packaging: one install
+  gives the user the card, the options form and updates;
+- `<data_dir>/connectors/*/channel-platform.json`, where a connector package
+  installs the program and the manifest into the same directory.
+
+Both are read at startup and then kept in sync while the daemon runs: after any
+plugin management action, whenever the settings page asks for the channel list,
+and every 5 seconds in the background. A new manifest adds the card, a removed
+one stops the process and removes the card, and a changed one (including changed
+plugin options) restarts the process. No daemon restart is needed. When a plugin
+and a connector directory declare the same `name`, the plugin's manifest is used.
 
 ```json
 {
@@ -33,6 +44,7 @@ daemon after changing a manifest.
 | `name` | `^[a-z][a-z0-9-]{1,31}$`. Used as the data directory name, the API path segment and `Address.platform`. Must not collide with a built-in platform or an earlier plugin (directories are scanned in name order). |
 | `label` | 1–64 bytes. Card title, log and IM label. |
 | `command` | Relative to the manifest directory, or absolute. Must be an existing regular file. |
+| `commandWindows` | Optional. Used instead of `command` on Windows, for packages that ship one manifest for every system: a script without a file extension cannot be started on Windows, so point this at an `.exe`, `.cmd` or `.bat`. A batch file must stay in the foreground until the real program exits; on Windows `os.execve` and similar calls start a second process and end the first one, which looks like a crash. |
 | `args` | Up to 32 strings. `${manifest_dir}` becomes the manifest directory's absolute path. |
 | `account` | Only `self`: the plugin is logged in as the user's own account. |
 | `features` | Optional. `watched_groups` enables group chat delegation. Unknown values are ignored. |
@@ -40,6 +52,13 @@ daemon after changing a manifest.
 An invalid manifest is skipped with one log line (`[channels] plugin manifest
 skipped: ...`); other platforms are unaffected. The child process runs in the
 manifest directory; its stderr is discarded.
+
+A process started from an ACECode plugin also receives the plugin's environment,
+the same variables plugin hooks get: `ACECODE_PLUGIN_ROOT`, `ACECODE_PLUGIN_DATA`,
+`ACECODE_PLUGIN_NAME`, one `ACECODE_PLUGIN_OPTION_<KEY>` per `userConfig` option,
+and the `CLAUDE_*` aliases. Read account settings from these variables and keep
+state under `ACECODE_PLUGIN_DATA`; the manifest directory is replaced on every
+plugin update. Option values never appear in channel snapshots or logs.
 
 ## Framing
 
@@ -159,7 +178,11 @@ Turning the card on starts the process and sends `initialize`. Turning it off,
 or stopping the daemon, sends `shutdown`, closes stdin, waits 3 seconds and then
 kills the process. If the process exits unexpectedly, `initialize` fails, or the
 protocol version differs, the card shows a retrying state and ACECode restarts
-the process after 1 second, doubling to at most 60 seconds. After a run of at
+the process after 1 second, doubling to at most 60 seconds. A process that cannot
+run at all (a missing runtime, for example) can write one `status` event with a
+`detail` and exit without answering `initialize`; the card shows that text. Answer
+`initialize` before any slow preparation such as installing dependencies, and
+report progress through `status`: the request times out after 30 seconds. After a run of at
 least 60 seconds the delay starts again from 1 second. Only the daemon that
 holds the platform's `owner.lock` starts the process.
 

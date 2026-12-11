@@ -89,7 +89,8 @@ Multi-Agent V2,openspec `add-mesh-swarm-mode`)。
   (observed_busy)后回落才算完成。
 - 兜底:2 秒内从未观测到 busy(极快 turn 在轮询间隙完成)时以"出现新 assistant 消息"为
   完成信号;持续无新消息 60 秒 → Timeout(不销毁子会话,可稍后 `wait_subagent` 收)。
-- 父会话 abort(Esc / 停止按钮)→ 传播 `loop->abort()` 给子会话,但**不销毁**——已产出
+- 父会话被用户停止(Esc / 停止按钮)→ 正在等待的和已在后台的子会话都停,连同它们启动的后台命令
+  (`stop_work(Subagent)`,见 [background-tasks.md](background-tasks.md)「停止与叫醒」),但**不销毁**——已产出
   的工作保留,可在面板 / `/tasks` 里查看。
 - **ChildFailed**:子会话回合以 provider 终止错误 / 上下文压缩失败 / 连续空回复耗尽 /
   max_iterations / hook 拦截结束(`AgentLoop::last_turn_failed()`,原因取

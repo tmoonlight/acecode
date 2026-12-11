@@ -34,6 +34,8 @@ import {
   richComposerRootFromTarget,
 } from '../lib/richComposerContextPaste.js';
 import { api } from '../lib/api.js';
+import { channelBindings } from '../lib/channelBindings.js';
+import { channelErrorText, switchableChannels } from '../lib/channelsSettings.js';
 import { VsIcon } from './Icon.jsx';
 import { openTargetInExplorer } from './openTargetInExplorer.js';
 import { Modal } from './Modal.jsx';
@@ -61,6 +63,7 @@ const ACTION_LABELS = {
   [DESKTOP_CONTEXT_ACTIONS.COPY_SESSION_TITLE]: '复制标题',
   [DESKTOP_CONTEXT_ACTIONS.COPY_SESSION_ID]: '复制ID',
   [DESKTOP_CONTEXT_ACTIONS.EXPORT_SESSION]: '导出',
+  [DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS]: '消息通道',
   [DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION]: '归档',
   [DESKTOP_CONTEXT_ACTIONS.ACTIVATE_WORKSPACE]: '切换到项目',
   [DESKTOP_CONTEXT_ACTIONS.EXPAND_WORKSPACE]: '展开项目',
@@ -133,6 +136,7 @@ const CONTEXT_ACTION_ICONS = Object.freeze({
   [DESKTOP_CONTEXT_ACTIONS.COPY_SESSION_TITLE]: 'copy',
   [DESKTOP_CONTEXT_ACTIONS.COPY_SESSION_ID]: 'copy',
   [DESKTOP_CONTEXT_ACTIONS.EXPORT_SESSION]: 'Download',
+  [DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS]: 'computer',
   [DESKTOP_CONTEXT_ACTIONS.OPEN_IN_EXPLORER]: 'folderOpen',
   [DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION]: 'archive',
   [DESKTOP_CONTEXT_ACTIONS.ACTIVATE_WORKSPACE]: 'arrowRight',
@@ -354,6 +358,16 @@ async function runAction(
       } catch (e) {
         const detail = e?.body?.error || e?.message || '';
         toast({ kind: 'err', text: '导出会话失败:' + detail });
+      }
+      break;
+    case DESKTOP_CONTEXT_ACTIONS.SWITCH_SESSION_CHANNEL:
+      if (item.checked) break;
+      try {
+        // 成功后 daemon 推送新的绑定,电脑图标随之移动。
+        await api.switchChannelSession(actionTarget.channel, actionTarget.sessionId,
+          actionTarget.noWorkspace ? '' : actionTarget.workspaceHash);
+      } catch (error) {
+        toast({ kind: 'err', text: '切换消息通道失败:' + channelErrorText(error) });
       }
       break;
     case DESKTOP_CONTEXT_ACTIONS.COPY_WORKSPACE_PATH:
@@ -595,6 +609,8 @@ export function DesktopContextMenu() {
         allowNativeActions,
         ...contextTargets,
         sessionPinTarget,
+        sessionChannels: contextTargets.sessionTarget
+          ? switchableChannels(channelBindings(), contextTargets.sessionTarget.sessionId) : [],
       });
       const items = withMenuSeparators(applyContextMenuActionOverrides(
         [...(explicit?.leadingItems || []), ...contextItems],
@@ -809,7 +825,7 @@ export function DesktopContextMenu() {
     const children = typeof action === 'object' && Array.isArray(action.children) ? action.children : null;
     const submenuOpen = !!children && openSubmenuId === id;
     return (
-      <Fragment key={id}>
+      <Fragment key={action.key || id}>
         {action.separatorBefore && <div role="separator" className="ace-desktop-context-menu-separator" />}
         <button
           type="button"
@@ -817,6 +833,7 @@ export function DesktopContextMenu() {
           disabled={typeof action === 'object' && action.enabled === false}
           aria-haspopup={children ? 'menu' : undefined}
           aria-expanded={children ? String(submenuOpen) : undefined}
+          aria-current={action.checked ? 'true' : undefined}
           data-context-submenu-trigger={children ? id : undefined}
           className={[
             'ace-desktop-context-menu-item',
@@ -852,6 +869,7 @@ export function DesktopContextMenu() {
           {action.id === DESKTOP_CONTEXT_ACTIONS.REOPEN_CLOSED_PREVIEW_TAB && (
             <span className="ml-auto pl-4 text-fg-mute" aria-hidden="true">{shortcutLabel('reopenPreviewTab')}</span>
           )}
+          {action.checked && <VsIcon name="check" size={14} className="ml-auto text-accent" />}
           {children && <VsIcon name="expandRight" size={14} className="ace-desktop-context-menu-chevron" />}
         </button>
         {submenuOpen && (

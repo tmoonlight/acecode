@@ -141,6 +141,12 @@ public:
     std::string wait(const ToolContext& ctx, std::chrono::milliseconds timeout,
                      WaitResult& result);
 
+    // The user stopped `session_id` (a root or an agent): stops every agent
+    // below it, with its background commands and queued follow-up tasks, and
+    // leaves the stopped session a record of which agents were working. Codex
+    // lets them run on; here one stop ends the whole tree's work.
+    void stop_descendants(const std::string& session_id);
+
     // Mesh exit guard: non-empty when the root's tree still runs agents or
     // holds undelivered follow-up tasks.
     std::string tree_busy_reason(const std::string& root_id);

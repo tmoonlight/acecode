@@ -123,7 +123,8 @@ bool TuiApp::init_stage(TuiInitStage stage) {
             *services_->mcp, *services_->tools, state_, *screen_host_);
         submitter_ = std::make_unique<TuiSubmitter>(state_, *screen_host_, services_->config,
             services_->model_binding, session_manager_, *services_->mcp,
-            mcp_first_turn_wait_done_, auto_title_runner_, bind(&TuiApp::publish_configuration));
+            mcp_first_turn_wait_done_, auto_title_runner_, bind(&TuiApp::publish_configuration),
+            bind(&TuiApp::stop_main_work));
         break;
     case TuiInitStage::CopilotAuth:
         auth_task_ = std::make_unique<CopilotAuthTask>(provider_accessor_, state_, *screen_host_, auth_done_);

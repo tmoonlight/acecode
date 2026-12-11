@@ -6,6 +6,9 @@
 #include "daemon/im_channels.hpp"
 #include "daemon/rc_session_catalog.hpp"
 #include "permissions/permissions.hpp"
+#include "plugin_install/plugin_install.hpp"
+#include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_store.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
 #include "test_support/agent/stub_provider.hpp"
@@ -34,6 +37,8 @@
 // + 真实插件子进程(tests/channels/helpers/fake_channel_plugin)。覆盖:连接器目录里的清单被注册、
 // 自己发给自己的消息往返、群消息到点汇总进代答会话、代答会话只能经 send_to_group_chat 发群
 // (带前缀)、AI 的普通回复不进群、插件报告需要登录时卡片能触发登录。
+// 还覆盖运行期对账(ImChannelPlatformSync):已安装插件自带的通道清单装上就出现、跟随插件选项与
+// 启停,连接器目录里后放进来的清单不用重启也能被发现。
 
 namespace acecode::daemon {
 namespace {
@@ -108,8 +113,8 @@ protected:
         fs::remove_all(home, ec);
     }
 
-    // 在 <data_dir>/connectors/example 放一份清单,指向假插件。
-    void install_plugin(std::vector<std::string> extra_args = {}) {
+    // 在 <data_dir>/connectors/example 放一份清单,指向假插件;只写文件,不注册。
+    fs::path write_connector_manifest(std::vector<std::string> extra_args = {}) {
         const auto dir = im_channel_plugins_root() / "example";
         fs::create_directories(dir);
         log = dir / "frames.log";
@@ -123,9 +128,51 @@ protected:
                             {"account", "self"},
                             {"features", {"watched_groups"}}};
         std::ofstream(dir / "channel-platform.json", std::ios::binary) << manifest.dump();
+        return dir / "channel-platform.json";
+    }
+    // 连接器目录里放好清单并注册(daemon 启动时的做法)。
+    void install_plugin(std::vector<std::string> extra_args = {}) {
+        write_connector_manifest(std::move(extra_args));
         const auto names = register_im_channel_plugins(im_channel_plugins_root());
         ASSERT_EQ(names, std::vector<std::string>{"example"});
     }
+    // 写一个 ACECode 插件的源目录:一个选项 token、一条 SessionStart 钩子、根目录一份通道清单
+    // (平台名 example)。假插件把收到的帧和两个环境变量记进 home 下固定位置的日志
+    // (安装目录每次安装都不同,日志不能放在清单目录里)。
+    fs::path write_channel_plugin() {
+        const auto src = home / "plugin-src";
+        fs::create_directories(src / ".acecode-plugin");
+        fs::create_directories(src / "hooks");
+        log = home / "plugin-frames.log";
+        std::ofstream(src / ".acecode-plugin" / "plugin.json", std::ios::binary)
+            << json{{"name", "chat"},
+                    {"version", "1.0.0"},
+                    {"userConfig", {{"token", {{"type", "string"}, {"title", "Token"}, {"description", "d"}}}}}}
+                   .dump();
+        std::ofstream(src / "hooks" / "hooks.json", std::ios::binary)
+            << R"({"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"python sync.py"}]}]}})";
+        std::ofstream(src / "channel-platform.json", std::ios::binary)
+            << json{{"schema", "acecode.channel-platform.v1"},
+                    {"name", "example"},
+                    {"label", "Example IM"},
+                    {"command", ACECODE_FAKE_CHANNEL_PLUGIN_PATH},
+                    {"args",
+                     {"--log", path_to_utf8(log), "--account", "me", "--no-inbound", "--log-env",
+                      "ACECODE_PLUGIN_OPTION_TOKEN", "--log-env", "ACECODE_PLUGIN_NAME"}},
+                    {"account", "self"}}
+                   .dump();
+        return src;
+    }
+    void set_token(const std::string& value) {
+        ASSERT_TRUE(plugins::set_plugin_options(get_acecode_dir(), "chat", json{{"token", value}}));
+        plugins::invalidate_process_plugin_catalog();
+    }
+    void set_chat_enabled(bool enabled) {
+        ASSERT_TRUE(plugins::set_plugin_enabled(get_acecode_dir(), "chat", enabled));
+        plugins::invalidate_process_plugin_catalog();
+    }
+    bool connected() { return platform().value("state", "") == "connected"; }
+    bool logged(const std::string& needle) { return frames().find(needle) != std::string::npos; }
 
     void start_host() {
         ImChannelDeps deps;
@@ -272,6 +319,112 @@ TEST_F(ImChannelPluginEndToEnd, LoginRequiredIsSurfacedAndLoginReconnects) {
     host->platform("example").action("login", json::object());
     ASSERT_TRUE(wait_until([&] { return platform().value("state", "") == "connected"; })) << platform().dump() << frames();
     EXPECT_FALSE(platform().value("login_required", true));
+}
+
+// 场景:daemon 已经在运行、没有任何插件平台;用户装了一个带消息通道清单的插件,填了选项后点连接;
+// 之后改选项、停用插件、重新启用,最后卸载。全程不重启宿主。
+// 期望:装完对账一次卡片就出现,但没点连接之前不运行插件程序;连接后子进程环境里有插件名与
+// 选项值(与插件钩子同一套变量);改选项后子进程按新值重启并自动连回;选项值不出现在通道快照里;
+// 停用插件卡片消失,重新启用后之前开着的自动连上;卸载后卡片消失。
+// 回归保护:以前通道只在 daemon 启动时从连接器目录扫一次,插件要靠钩子把自己拷过去再重启才出现。
+TEST_F(ImChannelPluginEndToEnd, PluginBundledChannelFollowsInstallOptionsAndEnablement) {
+    start_host();
+    plugins::ScopedProcessPluginCatalog catalog({get_acecode_dir(), {}, std::nullopt});
+    ImChannelPlatformSync sync(*host, im_channel_plugins_root(), std::chrono::hours(1));
+    sync.sync_now();
+    ASSERT_FALSE(host->has_platform("example"));
+
+    const auto installed = plugins::install_plugin_from_directory(get_acecode_dir(), write_channel_plugin(), {});
+    ASSERT_TRUE(installed.ok) << installed.error;
+    ASSERT_EQ(installed.report["channels"].size(), 1u);
+    sync.sync_now();
+    ASSERT_TRUE(host->has_platform("example"));
+    EXPECT_TRUE(platform().value("plugin", false));
+    EXPECT_EQ(platform().value("label", ""), "Example IM");
+    EXPECT_TRUE(frames().empty());
+
+    set_token("v1");
+    sync.sync_now();
+    host->platform("example").set_enabled(true);
+    ASSERT_TRUE(wait_until([&] { return connected(); })) << platform().dump() << frames();
+    EXPECT_TRUE(logged(R"("ACECODE_PLUGIN_OPTION_TOKEN":"v1")")) << frames();
+    EXPECT_TRUE(logged(R"("ACECODE_PLUGIN_NAME":"chat")")) << frames();
+
+    set_token("v2-secret");
+    sync.sync_now();
+    ASSERT_TRUE(wait_until([&] { return logged(R"("ACECODE_PLUGIN_OPTION_TOKEN":"v2-secret")"); })) << frames();
+    ASSERT_TRUE(wait_until([&] { return connected(); })) << platform().dump();
+    EXPECT_EQ(host->snapshot().dump().find("v2-secret"), std::string::npos);
+
+    // 连接器目录里出现同名清单(插件的钩子把自己拷了一份过去):插件那份继续生效,不重启、不报错。
+    write_connector_manifest({"--no-inbound"});
+    log = home / "plugin-frames.log";
+    const auto collected = collect_im_channel_platforms(im_channel_plugins_root());
+    ASSERT_EQ(collected.platforms.size(), 1u);
+    EXPECT_FALSE(collected.platforms[0].plugin->env.empty());
+    EXPECT_TRUE(collected.errors.empty());
+    const auto before = frames();
+    sync.sync_now();
+    EXPECT_EQ(frames(), before);
+    fs::remove_all(im_channel_plugins_root());
+
+    set_chat_enabled(false);
+    sync.sync_now();
+    EXPECT_FALSE(host->has_platform("example"));
+    EXPECT_TRUE(platform().empty());
+    ASSERT_TRUE(wait_until([&] { return logged(R"("method":"shutdown")"); })) << frames();
+
+    set_chat_enabled(true);
+    sync.sync_now();
+    ASSERT_TRUE(host->has_platform("example"));
+    ASSERT_TRUE(wait_until([&] { return connected(); })) << platform().dump();
+
+    ASSERT_TRUE(plugins::uninstall_plugin(get_acecode_dir(), "chat", false));
+    sync.sync_now();
+    EXPECT_FALSE(host->has_platform("example"));
+}
+
+// 场景:装好一个带 SessionStart 钩子的插件,用户在安装后的确认里点了「信任」。
+// 期望:信任之前报告里 hooks.pending 为 1(页面据此弹确认,钩子不会运行);信任之后为 0,
+// 再问一次没有新的可信任;停用的插件不算待信任(它的钩子不加载)。
+TEST_F(ImChannelPluginEndToEnd, PluginHooksStayPendingUntilTheUserTrustsThem) {
+    plugins::ScopedProcessPluginCatalog catalog({get_acecode_dir(), {}, std::nullopt});
+    ASSERT_TRUE(plugins::install_plugin_from_directory(get_acecode_dir(), write_channel_plugin(), {}).ok);
+    const auto pending = [] {
+        const auto report = plugins::installed_plugin_report(get_acecode_dir(), "chat");
+        return report ? (*report)["hooks"].value("pending", -1) : -1;
+    };
+    EXPECT_EQ(pending(), 1);
+    EXPECT_EQ(plugins::pending_plugin_hook_counts().count("chat"), 1u);
+
+    set_chat_enabled(false);
+    EXPECT_EQ(pending(), 0);
+    set_chat_enabled(true);
+    EXPECT_EQ(pending(), 1);
+
+    EXPECT_EQ(plugins::trust_installed_plugin_hooks("chat"), 1);
+    EXPECT_EQ(pending(), 0);
+    EXPECT_TRUE(plugins::pending_plugin_hook_counts().empty());
+    EXPECT_EQ(plugins::trust_installed_plugin_hooks("chat"), 0);
+}
+
+// 场景:daemon 运行期间,别的进程(另一个 daemon、命令行、插件钩子)往连接器目录放了一份清单,
+// 过一会儿又删掉;本 daemon 没有收到任何请求。
+// 期望:后台对账自己发现:平台出现,清单删掉后平台消失。
+// 回归保护:桌面版每个工作区一个 daemon,只有装插件的那个会被页面操作触发对账,其余的靠这条后台检查。
+TEST_F(ImChannelPluginEndToEnd, BackgroundSyncNoticesConnectorDirectoryChanges) {
+    start_host();
+    ImChannelPlatformSync sync(*host, im_channel_plugins_root(), milliseconds(30));
+    sync.start();
+    EXPECT_FALSE(host->has_platform("example"));
+
+    const auto manifest = write_connector_manifest({"--no-inbound"});
+    ASSERT_TRUE(wait_until([&] { return host->has_platform("example"); }));
+    EXPECT_EQ(platform().value("label", ""), "Example IM");
+
+    fs::remove(manifest);
+    ASSERT_TRUE(wait_until([&] { return !host->has_platform("example"); }));
+    sync.stop();
 }
 
 } // namespace

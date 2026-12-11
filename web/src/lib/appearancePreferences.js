@@ -33,6 +33,10 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   // 同组:首页任务建议是否由模型按最近会话生成;关掉时首页只显示固定卡片,不调模型。
   homeIntentPrompts: true,
   busySendMode: DEFAULT_BUSY_SEND_MODE,
+  // 同组:编辑消息前确认。确认框里勾「不再显示」会关掉它。
+  confirmMessageEdit: true,
+  // 设置 > 常规 > 对话「任务结束时询问下一步」:回合末尾带问题和按钮的框(lib/nextStepBox.js)。
+  nextStepBox: true,
   // 设置 > 常规 > 侧边聊天保留时间:30m / 1d / forever,同样启动后由 GET 补上。
   sideChatRetention: DEFAULT_SIDE_CHAT_RETENTION,
   // 代码块 / 文件预览的明暗:auto 跟随界面,light / dark 是手动切换的结果(lib/codeTheme.js)。
@@ -118,6 +122,14 @@ function inputBusySendMode(value) {
   return normalizeBusySendMode(value?.busy_send_mode ?? value?.busySendMode);
 }
 
+function inputConfirmMessageEdit(value) {
+  return (value?.confirm_message_edit ?? value?.confirmMessageEdit) !== false;
+}
+
+function inputNextStepBox(value) {
+  return (value?.next_step_box ?? value?.nextStepBox) !== false;
+}
+
 function inputSideChatRetention(value) {
   return normalizeSideChatRetention(value?.side_chat_retention ?? value?.sideChatRetention);
 }
@@ -169,6 +181,8 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     followUpPrompts: inputFollowUpPrompts(value),
     homeIntentPrompts: inputHomeIntentPrompts(value),
     busySendMode: inputBusySendMode(value),
+    confirmMessageEdit: inputConfirmMessageEdit(value),
+    nextStepBox: inputNextStepBox(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
@@ -197,6 +211,8 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     followUpPrompts: inputFollowUpPrompts(value),
     homeIntentPrompts: inputHomeIntentPrompts(value),
     busySendMode: inputBusySendMode(value),
+    confirmMessageEdit: inputConfirmMessageEdit(value),
+    nextStepBox: inputNextStepBox(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
@@ -246,6 +262,12 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     busySendMode: patch?.busySendMode
       ?? patch?.busy_send_mode
       ?? current?.busySendMode,
+    confirmMessageEdit: patch?.confirmMessageEdit
+      ?? patch?.confirm_message_edit
+      ?? current?.confirmMessageEdit,
+    nextStepBox: patch?.nextStepBox
+      ?? patch?.next_step_box
+      ?? current?.nextStepBox,
     sideChatRetention: patch?.sideChatRetention
       ?? patch?.side_chat_retention
       ?? current?.sideChatRetention,
@@ -270,6 +292,8 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     follow_up_prompts: normalized.followUpPrompts,
     home_intent_prompts: normalized.homeIntentPrompts,
     busy_send_mode: normalized.busySendMode,
+    confirm_message_edit: normalized.confirmMessageEdit,
+    next_step_box: normalized.nextStepBox,
     side_chat_retention: normalized.sideChatRetention,
     code_theme: normalized.codeTheme,
   };

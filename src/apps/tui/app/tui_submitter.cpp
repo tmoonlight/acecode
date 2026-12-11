@@ -11,11 +11,16 @@ namespace acecode::tui {
 TuiSubmitter::TuiSubmitter(TuiState& state, IScreenPort& screen, AppConfig& config,
     SessionModelBinding& binding, SessionManager& session, McpManager& mcp,
     std::atomic<bool>& first_wait_done,
-    const std::unique_ptr<AutoTitleRunner>& auto_title, std::function<void()> publish_config)
+    const std::unique_ptr<AutoTitleRunner>& auto_title, std::function<void()> publish_config,
+    std::function<void()> stop_main_work)
     : state_(state), screen_(screen), config_(config), binding_(binding),
-      session_(session), mcp_(mcp), first_wait_done_(first_wait_done), auto_title_(auto_title), publish_config_(std::move(publish_config)) {}
+      session_(session), mcp_(mcp), first_wait_done_(first_wait_done), auto_title_(auto_title), publish_config_(std::move(publish_config)),
+      stop_main_work_(std::move(stop_main_work)) {}
 std::string TuiSubmitter::cwd() const { return agent().cwd(); }
-void TuiSubmitter::cancel() { agent().cancel(); }
+void TuiSubmitter::cancel() {
+    if (stop_main_work_) stop_main_work_();
+    else agent().stop_work(AgentLoop::StopScope::MainSession);
+}
 void TuiSubmitter::move_to_background() { agent().request_background(BackgroundOrigin::UserRequest); }
 void TuiSubmitter::submit_shell(const std::string& command) { agent().submit_shell(command); }
 void TuiSubmitter::before_first_turn() {

@@ -16,6 +16,7 @@
 #include "session/mesh_tree_index.hpp"
 #include "session/session_manager.hpp"
 #include "session_host/mesh/mesh_agent_service.hpp"
+#include "llm/message_predicates.hpp"
 #include "session_host/session_registry.hpp"
 #include "session_host/tools/mesh_agent_tools.hpp"
 #include "tool/tool_executor.hpp"
@@ -526,6 +527,42 @@ TEST_F(MeshAgentServiceTest, InterruptAbortsRunningChildWithoutFinalAnswer) {
     EXPECT_EQ(service->interrupt(ctx_for(slow.session_id), "/root/slow", previous),
               "an agent cannot interrupt itself; return your result and let the parent "
               "interrupt you if needed");
+}
+
+// 场景:网状模式下用户停止根会话(停止按钮),一个子 agent 正在干活、还排着一个后续任务,另一个已经做完。
+// 期望:干活的停下,排队的后续任务也不会接着跑;根会话留下一条只记录的通知,写明哪个 agent 被一起
+// 停了,不叫醒根会话;已经做完的不提。之后根会话再派后续任务照常执行。
+TEST_F(MeshAgentServiceTest, UserStopOfTheRootStopsTheWholeTree) {
+    start_service();
+    create_root();
+    const auto done = spawn(root_id, "done", "quick");
+    ASSERT_EQ(done.error, "");
+    ASSERT_TRUE(wait_until([&] { return root_mail() == 1; }));
+    const auto slow = spawn(root_id, "slow", "BLOCK please");
+    ASSERT_EQ(slow.error, "");
+    ASSERT_TRUE(wait_until([&] { return provider->request_count() == 2; }));
+    EXPECT_EQ(service->deliver(ctx_for(root_id), "slow", "queued follow-up", true), "");
+
+    ASSERT_TRUE(registry->stop_by_user(root_id));
+    ASSERT_TRUE(wait_until([&] { return !loop(slow.session_id)->has_pending_work(); }));
+    const auto root_notices = [&] {
+        std::vector<acecode::ChatMessage> out;
+        for (auto& message : registry->acquire(root_id)->sm->load_active_messages()) {
+            if (acecode::is_background_task_message(message)) out.push_back(std::move(message));
+        }
+        return out;
+    };
+    ASSERT_TRUE(wait_until([&] { return root_notices().size() == 1; }));
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(provider->request_count(), 2);
+    const auto notices = root_notices();
+    ASSERT_EQ(notices.size(), 1u);
+    EXPECT_NE(notices.front().content.find("/root/slow"), std::string::npos);
+    EXPECT_NE(notices.front().content.find("The user stopped your work"), std::string::npos);
+    EXPECT_TRUE(acecode::is_recorded_background_notice(notices.front().metadata));
+
+    EXPECT_EQ(service->deliver(ctx_for(root_id), "slow", "new follow-up", true), "");
+    EXPECT_TRUE(wait_until([&] { return provider->request_count() == 3; }));
 }
 
 // 场景:子 agent 的回合因 provider 400 失败。

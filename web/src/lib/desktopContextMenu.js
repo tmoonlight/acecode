@@ -20,6 +20,8 @@ export const DESKTOP_CONTEXT_ACTIONS = Object.freeze({
   COPY_SESSION_TITLE: 'copy_session_title',
   COPY_SESSION_ID: 'copy_session_id',
   EXPORT_SESSION: 'export_session',
+  SESSION_CHANNELS: 'session_channels',
+  SWITCH_SESSION_CHANNEL: 'switch_session_channel',
   ARCHIVE_SESSION: 'archive_session',
   ACTIVATE_WORKSPACE: 'activate_workspace',
   EXPAND_WORKSPACE: 'expand_workspace',
@@ -235,6 +237,8 @@ function actionDescriptor(id, target = null, opts = {}) {
     confirm: opts.confirm || '',
     separatorBefore: !!opts.separatorBefore,
     ...(opts.label ? { label: opts.label } : {}),
+    ...(opts.key ? { key: opts.key } : {}),
+    ...(opts.checked ? { checked: true } : {}),
     ...(Array.isArray(opts.children) ? { children: opts.children } : {}),
   };
 }
@@ -301,6 +305,7 @@ export function buildDesktopContextMenuItems({
   openInExplorerTarget = null,
   sessionPinTarget = null,
   sessionTarget = null,
+  sessionChannels = [],
   workspaceTarget = null,
   fileTarget = null,
   previewTarget = null,
@@ -432,6 +437,16 @@ export function buildDesktopContextMenuItems({
         { path: workspacePath, kind: 'workspace' },
         { enabled: !!workspacePath },
       );
+      // 有消息通道在运行时才出现:选一个平台,它就切到这个会话;打勾的是现在连着的。
+      if (sessionChannels.length > 0) {
+        addAction(items, DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS, sessionTarget, {
+          children: sessionChannels.map((channel) => actionDescriptor(
+            DESKTOP_CONTEXT_ACTIONS.SWITCH_SESSION_CHANNEL,
+            { ...sessionTarget, channel: channel.platform },
+            { key: channel.platform, label: channel.label, checked: channel.active },
+          )),
+        });
+      }
       if (sessionTarget.canArchive) {
         addAction(items, DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION, sessionTarget, {
           group: GROUPS.DANGER,

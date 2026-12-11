@@ -26,6 +26,20 @@ export function normalizeTranscriptCapabilities(capabilities = {}) {
   };
 }
 
+// 列表的 React key:重复的从第二个起加序号,保证同一层里不重复。
+// 重复 key 不只是警告:列表前面一有增删,React 会把重复的旧行漏在页面上(不复用也不删除),
+// 那一行和从它点开的浮层从此不响应任何操作。
+export function uniqueListKeys(identities = []) {
+  const used = new Set();
+  return identities.map((identity) => {
+    const base = String(identity);
+    let key = base;
+    for (let n = 2; used.has(key); n += 1) key = `${base}~${n}`;
+    used.add(key);
+    return key;
+  });
+}
+
 export function completionSummaryText(item) {
   return completionSummaryMarkdown(item, '已完成');
 }
