@@ -5,6 +5,7 @@
 #include "web/server_impl.hpp"
 #include "web/handlers/channels_handler.hpp"
 
+#include "channels/core/figure_renderer.hpp"
 #include "channels/core/host.hpp"
 #include "channels/core/platforms.hpp"
 
@@ -64,6 +65,16 @@ void WebServer::Impl::register_channels() {
         }
     };
     const auto parse_body = [](const crow::request& req) { return json::parse(req.body, nullptr, false); };
+
+    // 消息通道把回复里的图画成图片时,无头浏览器打开的渲染页(visual-render.html)从这里取图的源码。
+    // token 一次性、60 秒内有效(figure_renderer.hpp);只给本机直连。
+    CROW_ROUTE(app, "/api/visual-render/<string>").methods(crow::HTTPMethod::GET)
+    ([this, gate, respond](const crow::request& req, const std::string& token) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        const auto figure = channels::core::find_figure_source(token);
+        if (!figure) return respond(req, 404, channel_error_body("NOT_FOUND", "图已过期"));
+        return respond(req, 200, *figure);
+    });
 
     CROW_ROUTE(app, "/api/channels").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });

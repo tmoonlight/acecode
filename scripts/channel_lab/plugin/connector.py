@@ -34,7 +34,7 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_LOG_BYTES = 1024 * 1024
 RETRY_SECONDS = 2.0
 STREAM_TIMEOUT = 40       # 服务每 15 秒发一次心跳,超过这么久没动静就重连
-CARD_TYPES = ['notice', 'permission', 'question', 'next_step', 'menu', 'list', 'choice', 'status']
+CARD_TYPES = ['notice', 'permission', 'question', 'next_step', 'menu', 'list', 'choice', 'status', 'image']
 
 # 本机地址也别走系统代理。
 HTTP = build_opener(ProxyHandler({}))

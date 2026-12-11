@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -81,6 +82,12 @@ export default defineConfig({
     assetsInlineLimit: 4096,
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      // visual-render.html:消息通道把回复里的图画成图片时,daemon 用无头浏览器打开的渲染页
+      // (src/visualRender.js,docs/channel-platform-plugin.md)。
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'visual-render': fileURLToPath(new URL('./visual-render.html', import.meta.url)),
+      },
       output: {
         manualChunks: manualChunkFor,
       },

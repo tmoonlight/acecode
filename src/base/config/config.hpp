@@ -120,6 +120,15 @@ struct MeshSwarmConfig {
 struct SwarmConfig {
     MeshSwarmConfig mesh;
 };
+
+// 消息通道的图片消息(docs/channel-platform-plugin.md 的 image 卡片):base64 之后的大小上限
+// (超过就降分辨率、减色、改 JPEG),以及把 visual / mermaid 图画成图片用的浏览器(空 = 自动找)。
+struct ChannelImagesConfig {
+    std::size_t max_base64_bytes = 300 * 1024;
+    std::string browser;
+};
+void load_channel_images_config_json(const nlohmann::json& j, ChannelImagesConfig& out);
+nlohmann::json channel_images_config_to_json(const ChannelImagesConfig& cfg);
 void load_swarm_config_json(const nlohmann::json& j, SwarmConfig& out);
 nlohmann::json swarm_config_to_json(const SwarmConfig& cfg);
 
@@ -682,6 +691,7 @@ struct AppConfig {
     SkillsConfig skills;                         // skill system configuration (optional)
     MemoryConfig memory;                         // persistent user memory settings
     SwarmConfig swarm;                           // 蜂群模式（网状）调优
+    ChannelImagesConfig channel_images;          // 消息通道的图片消息
     ProjectInstructionsConfig project_instructions; // AGENTS.md / AGENTS.md / CLAUDE.md loader
     CustomInstructionsConfig custom_instructions; // Desktop/Web user-authored prompt context
     std::vector<ConnectorConfig> connectors;      // user-configured desktop connectors

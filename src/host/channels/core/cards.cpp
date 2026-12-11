@@ -209,6 +209,22 @@ nlohmann::json status_card(const std::string& title, const std::vector<std::pair
     return card;
 }
 
+nlohmann::json image_card(const ImageCardFields& fields, const std::string& fallback_text) {
+    auto card = make_card("image", fallback_text);
+    card["kind"] = fields.kind;
+    card["data"] = fields.data_base64;
+    card["mime_type"] = fields.mime_type;
+    card["width"] = fields.width;
+    card["height"] = fields.height;
+    card["bytes"] = fields.bytes;
+    if (fields.index > 0) card["index"] = fields.index;
+    if (!fields.stream_id.empty()) card["stream_id"] = fields.stream_id;
+    if (!fields.name.empty()) card["name"] = fields.name;
+    return card;
+}
+
+std::string figure_marker(int index) { return "[图 " + std::to_string(index) + "]"; }
+
 nlohmann::json card_update(const nlohmann::json& card, const std::string& state, const std::string& text) {
     return {{"card_id", card.value("id", std::string{})},
             {"type", card.value("type", std::string{})},
@@ -216,11 +232,28 @@ nlohmann::json card_update(const nlohmann::json& card, const std::string& state,
             {"text", text}};
 }
 
-std::string stream_visible_text(const std::string& raw) {
+std::string stream_visible_text(const std::string& raw, bool figures_as_images) {
     std::string_view view(raw);
     const auto newline = view.rfind('\n');
     const auto line_start = newline == std::string_view::npos ? 0 : newline + 1;
     if (tail_may_open_fence(view.substr(line_start))) view = view.substr(0, line_start);
+    if (figures_as_images) {
+        std::string visible;
+        std::size_t cursor = 0;
+        int index = 0;
+        for (const auto& figure : find_inline_figure_blocks(view)) {
+            visible.append(view.substr(cursor, figure.begin - cursor));
+            if (!figure.closed) {
+                cursor = view.size();
+                break;
+            }
+            visible += figure_marker(++index);
+            cursor = figure.end;
+        }
+        if (cursor < view.size()) visible.append(view.substr(cursor));
+        visible.resize(visible.size() - incomplete_utf8_tail(visible));
+        return visible;
+    }
     for (const auto& block : find_inline_visual_blocks(view)) {
         if (block.closed) continue;
         view = view.substr(0, block.begin);

@@ -117,11 +117,13 @@ list when the user changes it.
 `capabilities` uses the field names of `im::Capabilities`: `max_text_units`
 (64–65536, default 4000), `count_utf16`, `batch_turn_output`, `supports_typing`,
 `max_upload_bytes`, `max_download_bytes`. The optional rich-message fields
-`text_stream`, `stream_interval_ms`, `cards` and `commands` are described in
-[Rich messages](#rich-messages).
+`text_stream`, `stream_interval_ms`, `cards`, `commands` and
+`max_image_base64_bytes` are described in [Rich messages](#rich-messages).
 
 `host_features` lists what this ACECode can send beyond plain text:
-`text_stream`, `cards`, `card_actions`, `commands`. Older versions do not send the
+`text_stream`, `cards`, `card_actions`, `commands`, `image_cards` (figures and
+images arrive as `image` cards, see [Figures and images](#figures-and-images)).
+Older versions do not send the
 field; a plugin that needs these features should fall back to plain text when
 it is missing. The protocol version stays 1: ACECode refuses any other version.
 
@@ -214,8 +216,9 @@ forwards both to a browser over SSE.
 {"protocol_version": 1, "capabilities": {
   "text_stream": true,
   "stream_interval_ms": 300,
-  "cards": ["notice", "permission", "question", "next_step", "menu", "list", "choice", "status"],
-  "commands": true
+  "cards": ["notice", "permission", "question", "next_step", "menu", "list", "choice", "status", "image"],
+  "commands": true,
+  "max_image_base64_bytes": 1048576
 }}
 ```
 
@@ -225,6 +228,7 @@ forwards both to a browser over SSE.
 | `stream_interval_ms` | 100–5000, default 300: the shortest gap between two deltas of one stream. |
 | `cards` | The card types the plugin renders, or `true` for all of them. A type that is not listed is sent as `send_text` with the card's `fallback_text`. |
 | `commands` | Send `set_commands` after every successful `initialize`. |
+| `max_image_base64_bytes` | Optional. The largest `image` card picture the IM accepts, counted as base64 text. ACECode uses the smaller of this and its own setting (300 KB by default). |
 
 ### Text streams
 
@@ -238,8 +242,9 @@ A model reply is streamed as a draft and then sent once more as a whole:
    sees a gap in `seq` or a wrong `offset` should stop appending and wait.
 2. The final text arrives as an ordinary `send_text` request carrying the same
    `stream_id`. Replace the draft with it; it is the only message whose delivery
-   counts. ```` ```visual ```` blocks appear in neither drafts nor final texts
-   (they are replaced by a placeholder line).
+   counts. ```` ```visual ```` blocks appear in neither drafts nor final texts:
+   they are replaced by a placeholder line, or, when the plugin renders `image`
+   cards, by a figure marker (see [Figures and images](#figures-and-images)).
 3. `stream_discard` removes a draft that will never get a final text: `reason` is
    `corrupted` (the reply was rejected and is being regenerated), `replaced`
    (the transcript was rewritten) or `ended` (the turn stopped or failed).
@@ -293,6 +298,7 @@ always one `send_text`, however long; split it yourself if the IM needs that.
 | `list` | `items` [{`index`, `title`, `subtitle`, `current`, `actions`}], `page` {`current`, `total`} | Per item (switch session, use skill); previous / next page |
 | `choice` | `options` [{`label`, `description`, `current`, `command`}] | In the options |
 | `status` | `fields` [{`label`, `value`}] | None |
+| `image` | `kind` (`visual` / `mermaid` / `attachment`), `data` (base64), `mime_type` (`image/png` / `image/jpeg`), `width`, `height`, `bytes`, optional `index`, `stream_id`, `name` | None |
 
 `update_card` reports that a card changed: `state` is `closed` (the request was
 answered, `text` says how, for example `已允许`) or `expired` (a newer card
@@ -303,6 +309,46 @@ next to it. A plugin that ignores `update_card` must still answer it.
 "short": "/st", "args": "", "description": "...", "group": "会话", "command":
 "/status"}, ...]}` (`fill` instead of `command` when an argument is required),
 for an input box that completes `/`.
+
+### Figures and images
+
+With `image` in `cards`, a figure the model draws reaches the IM as a picture of
+its own. Each top-level ```` ```visual ```` or ```` ```mermaid ```` block of a reply
+is taken out of the text and replaced by a marker, `[图 1]`, `[图 2]` and so on in
+order, in the drafts as well as in the final text. After the final text, every
+figure follows as one `send_card` with an `image` card:
+
+```json
+{"acecode": "card/1", "type": "image", "id": "c_2bQe0Tn5Xr8L",
+ "kind": "visual", "index": 1, "stream_id": "s_…",
+ "mime_type": "image/png", "width": 1370, "height": 171, "bytes": 21743,
+ "data": "iVBORw0KGgo…",
+ "fallback_text": "[可视化图表] 请在 ACECode 桌面版或网页中查看"}
+```
+
+`index` matches the marker and `stream_id` the reply the figure came from. A reply
+that is nothing but figures sends no text at all, and its draft is discarded.
+Images the model or a tool sends as files (`send_file` with an image type) also
+arrive as `image` cards, with `kind` `attachment` and the file `name`.
+
+ACECode draws the figure in the system's Edge or Chrome without a window (setting
+`channel_images.browser` overrides the browser path), takes a picture of it at
+twice the size and cuts off the blank border. The picture is then made to fit the
+limit: the smaller of `channel_images.max_base64_bytes` (300 KB by default, at
+least 16 KB) and the plugin's `max_image_base64_bytes`, counted after base64
+encoding. At each size it tries a PNG, then a PNG of at most 256 and then 64
+colours, and a JPEG (before the colour reduction for photo-like pictures, after
+it for diagrams). The sizes are the double-size picture, the normal size, then
+three quarters at a time down to 480 pixels on the long side; at the smallest
+size it also tries 16 colours and a coarser JPEG. Interactive parts of a figure (buttons, hovering) do not survive the
+picture, and the model is told so when a message comes from such an IM.
+
+When the figure cannot be drawn (no browser, a script error, a blank picture, a
+limit it cannot reach), the card is not sent and `fallback_text` goes out as
+`send_text` instead: the placeholder line for `visual`, the original fenced
+source for `mermaid`. A plugin without `image` keeps the old behaviour: no
+markers, `visual` blocks become the placeholder line and `mermaid` blocks stay in
+the text as code.
 
 ### Card actions
 

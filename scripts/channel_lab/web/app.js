@@ -336,7 +336,48 @@ function optionButton(label, description, current) {
   return button;
 }
 
+// 图片消息(image 卡片):ACECode 把回复里的图画成位图、压到上限以内,以 base64 整块发来。
+// 只接受 PNG / JPEG 与合法的 base64 字符;点开看原尺寸。
+function renderImageCard(card, box) {
+  const mime = /^image\/(png|jpeg)$/.test(str(card.mime_type)) ? card.mime_type : '';
+  const data = str(card.data);
+  if (!mime || !data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+    box.append(h('div', 'plain', str(card.fallback_text)));
+    return;
+  }
+  const src = `data:${mime};base64,${data}`;
+  const img = h('img', 'image');
+  img.src = src;
+  img.alt = str(card.name);
+  img.addEventListener('load', () => { if (nearBottom()) scrollToBottom(); });
+  img.addEventListener('click', () => openLightbox(src));
+  box.append(img);
+  const parts = [];
+  if (Number(card.index) > 0) parts.push(`图 ${card.index}`);
+  if (Number(card.width) > 0 && Number(card.height) > 0) parts.push(`${card.width}×${card.height}`);
+  if (Number(card.bytes) > 0) parts.push(formatSize(Number(card.bytes)));
+  if (parts.length) box.append(h('div', 'image-meta', parts.join(' · ')));
+}
+
+function openLightbox(src) {
+  const layer = h('div', 'lightbox');
+  const img = h('img');
+  img.src = src;
+  layer.append(img);
+  const close = () => layer.remove();
+  layer.addEventListener('click', close);
+  document.addEventListener('keydown', function onKey(event) {
+    if (event.key !== 'Escape') return;
+    close();
+    document.removeEventListener('keydown', onKey);
+  });
+  document.body.append(layer);
+}
+
 const CARD_RENDERERS = {
+  image(msg, card, box) {
+    renderImageCard(card, box);
+  },
   notice(msg, card, box) {
     if (card.level === 'error') box.classList.add('error');
     renderBody(card, box);

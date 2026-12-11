@@ -42,6 +42,23 @@ TEST(ChannelCards, StreamVisibleTextReplacesVisualBlocksLikeTheFinalText) {
     EXPECT_EQ(after.find("<svg>"), std::string::npos);
 }
 
+// 场景:插件收图片消息;回复里先写到一半的 mermaid 块,再写完,接着一段 visual 图与正文。
+// 期望:没闭合的图块从围栏起不发;闭合后每个图换成「[图 N]」(按出现顺序编号,与定稿一致),
+// 源码不进草稿,之前发出的部分始终是之后可见文本的开头。
+// 回归:草稿里曾显示 mermaid 源码和「请在桌面版查看」的占位行,定稿时才变成「[图 1]」。
+TEST(ChannelCards, StreamVisibleTextUsesFigureMarkersWhenFiguresBecomeImages) {
+    const std::string open = "流程:\n```mermaid\ngraph TD; A-->B\n";
+    const auto before = stream_visible_text(open, true);
+    EXPECT_EQ(before, "流程:\n");
+    const std::string closed = open + "```\n中间\n```visual\n<svg></svg>\n```\n结尾";
+    const auto after = stream_visible_text(closed, true);
+    EXPECT_EQ(after, "流程:\n" + figure_marker(1) + "\n中间\n" + figure_marker(2) + "\n结尾");
+    EXPECT_EQ(after.compare(0, before.size(), before), 0);
+    EXPECT_EQ(after.find("graph TD"), std::string::npos);
+    // 不收图片的插件照旧:mermaid 原样,visual 换占位行。
+    EXPECT_NE(stream_visible_text(closed).find("graph TD"), std::string::npos);
+}
+
 // 场景:计算流式片段的位置(offset 按 Unicode 码点计)。
 // 期望:中文一个字算 1,与 Python len() 一致。
 TEST(ChannelCards, CodepointsCountCharactersNotBytes) {

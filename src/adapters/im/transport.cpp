@@ -21,7 +21,7 @@ bool simple_id(const std::string& value, std::size_t limit) {
 
 const std::vector<std::string>& known_card_types() {
     static const std::vector<std::string> types{"notice", "permission", "question", "next_step",
-                                                "menu",   "list",       "choice",   "status"};
+                                                "menu",   "list",       "choice",   "status", "image"};
     return types;
 }
 

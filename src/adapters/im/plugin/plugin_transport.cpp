@@ -89,6 +89,7 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
     caps.stream_interval_ms = static_cast<std::size_t>(
         std::clamp<std::uint64_t>(positive_u64(c, "stream_interval_ms", caps.stream_interval_ms), 100, 5000));
     caps.commands = flag(c, "commands");
+    caps.max_image_base64_bytes = positive_u64(c, "max_image_base64_bytes", 0);
     // cards:true = 全部类型;数组只留认识的类型,按定义顺序,不重复。
     if (const auto it = c.find("cards"); it != c.end()) {
         for (const auto& type : known_card_types()) {
@@ -103,7 +104,7 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
 }
 
 nlohmann::json plugin_host_features() {
-    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands"});
+    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards"});
 }
 
 LinkState parse_plugin_link_state(const std::string& state) {

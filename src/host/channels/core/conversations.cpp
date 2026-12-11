@@ -404,7 +404,7 @@ std::shared_ptr<Projection> Conversations::ensure_projection(const BindingRecord
     target.no_workspace = record.no_workspace;
     if (!deps_.resume_target || !deps_.resume_target(target)) throw SessionMissing();
     auto projection = std::make_shared<Projection>(
-        record, ProjectionDeps{deps_.sessions, transport_, deps_.pending_permissions});
+        record, ProjectionDeps{deps_.sessions, transport_, deps_.pending_permissions, deps_.images});
     projection->start();
     std::shared_ptr<Projection> previous;
     {
@@ -499,6 +499,9 @@ void Conversations::submit(const im::Inbound& inbound) {
                            {"message_id", inbound.message_id},
                            {"reply_context", inbound.reply_context}};
     if (!inbound.sender_name.empty()) channel["sender_name"] = inbound.sender_name;
+    // 这边把回复里的图转成静态图片发出:请求上下文据此告诉模型图里的交互用不了。
+    if (const auto transport = transport_->get(); transport && transport->capabilities().supports_card("image"))
+        channel["figures"] = "image";
 
     // 提问挂起时的普通文字视为插话,同一回合紧跟在工具结果后交给模型。
     if (files.empty() && !text.empty()) {
@@ -587,6 +590,14 @@ void Conversations::submit(const im::Inbound& inbound) {
         if (saved.empty() && text.empty()) return;
     }
     if (input.empty()) return;
+    // 回合进行中:和网页里按 Enter 一样插进当前回合,模型在下一个间隙就看到,不排到回合结束。
+    // 带附件、技能命令,或当前回合不接受插话时,照旧排在回合之后。
+    if (files.empty() && (text.empty() || text[0] != '/')) {
+        const auto info = session_info(session_id);
+        if (info && info->busy && !info->active_turn_id.empty() &&
+            deps_.sessions->steer_input(session_id, info->active_turn_id, input).status == TurnSteerStatus::Accepted)
+            return;
+    }
     if (!deps_.sessions->send_input(session_id, input)) reply(inbound, texts::input_rejected());
 }
 

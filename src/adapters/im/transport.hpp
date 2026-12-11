@@ -90,6 +90,7 @@ struct Capabilities {
     std::size_t stream_interval_ms = 300;     // 同一条流两片之间的最短间隔
     std::vector<std::string> card_types;      // 能画的卡片类型;其余类型发卡片的兜底文字
     bool commands = false;                    // 初始化后接收命令表
+    std::size_t max_image_base64_bytes = 0;   // 插件能收的图片上限(base64 后);0 = 只看全局设置
 
     bool supports_card(const std::string& type) const;
     bool has_cards() const { return !card_types.empty(); }

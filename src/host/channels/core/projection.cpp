@@ -7,10 +7,14 @@
 #include "session/attachment_store.hpp"
 #include "session/output_attachments.hpp"
 #include "session/session_storage.hpp"
+#include "image/channel_image.hpp"
+#include "utils/base64.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 namespace acecode::channels::core {
 namespace {
@@ -40,9 +44,10 @@ bool path_inside(const std::filesystem::path& path, const std::filesystem::path&
 // 附件目录里 —— 绝不信任模型给出的路径。
 class ImSender final : public rc::OutboundSender {
 public:
-    ImSender(im::Address address, std::string session_id, std::string cwd, std::shared_ptr<TransportSlot> slot)
+    ImSender(im::Address address, std::string session_id, std::string cwd, std::shared_ptr<TransportSlot> slot,
+             ImageServices images)
         : address_(std::move(address)), session_id_(std::move(session_id)), cwd_(std::move(cwd)),
-          slot_(std::move(slot)) {}
+          slot_(std::move(slot)), images_(std::move(images)) {}
 
     bool send(const rc::OutboundMessage& msg, std::string* error) override {
         // 在 hub 的投递线程上执行:任何异常都只算这一条失败,不能让线程退出。
@@ -89,7 +94,12 @@ private:
             if (caps.text_stream) transport->stream_discard(address_, payload);
             return true;
         }
-        if (msg.type == "card" || msg.type == "card_update") {
+        if (msg.type == "figure") {
+            const auto card = figure_card(msg, caps);
+            if (card.is_object()) result = transport->send_card(address_, card, context);
+            else if (msg.text.empty()) return true;
+            else result = transport->send_text(address_, msg.text, context);
+        } else if (msg.type == "card" || msg.type == "card_update") {
             const auto type = payload.value("type", std::string{});
             if (caps.supports_card(type)) {
                 result = msg.type == "card" ? transport->send_card(address_, payload, context)
@@ -116,8 +126,13 @@ private:
                 if (error) *error = "附件不在会话附件目录内";
                 return false;
             }
-            result = transport->send_file(address_, path_from_utf8(record->path), record->name, record->mime_type,
-                                          context);
+            const auto card = attachment_card(*record, caps);
+            if (card.is_object()) {
+                result = transport->send_card(address_, card, context);
+            } else {
+                result = transport->send_file(address_, path_from_utf8(record->path), record->name, record->mime_type,
+                                              context);
+            }
         } else if (msg.type == "assistant_message" && payload.is_object() && payload.contains("stream_id")) {
             result = transport->send_stream_final(address_, msg.text, context,
                                                   payload.value("stream_id", std::string{}));
@@ -134,6 +149,77 @@ private:
     im::Address address_;
     std::string session_id_, cwd_;
     std::shared_ptr<TransportSlot> slot_;
+    ImageServices images_;
+    std::size_t image_limit(const im::Capabilities& caps) const {
+        std::size_t limit =
+            images_.max_base64_bytes ? images_.max_base64_bytes() : image::kDefaultChannelImageBase64Bytes;
+        if (caps.max_image_base64_bytes > 0) limit = std::min(limit, caps.max_image_base64_bytes);
+        return limit;
+    }
+
+    // 回复里的图:画成 PNG、压到上限以内,做成 image 卡片。画不出来或压不下去返回 null(发兜底文字)。
+    nlohmann::json figure_card(const rc::OutboundMessage& msg, const im::Capabilities& caps) const {
+        if (!caps.supports_card("image") || !images_.render_figure || !msg.payload.is_object()) return nullptr;
+        const auto kind = msg.payload.value("kind", std::string{});
+        const auto index = msg.payload.value("index", 0);
+        const auto rendered = images_.render_figure(kind, msg.payload.value("source", std::string{}));
+        if (!rendered.ok) {
+            LOG_WARN("[channels] figure " + std::to_string(index) + " (" + kind + ") not rendered: " + rendered.error);
+            return nullptr;
+        }
+        image::ChannelImageOptions options;
+        options.max_base64_bytes = image_limit(caps);
+        options.trim_border = true;
+        options.scale_hint = rendered.scale;
+        const auto fitted = image::fit_image_for_channel(rendered.png, "image/png", options);
+        if (!fitted.ok) {
+            LOG_WARN("[channels] figure " + std::to_string(index) + " too large: rendered " +
+                     std::to_string(rendered.png.size()) + " bytes, limit " + std::to_string(options.max_base64_bytes) +
+                     " base64 bytes (" + fitted.error + ")");
+            return nullptr;
+        }
+        LOG_INFO("[channels] figure " + std::to_string(index) + " (" + kind + ") sent as " + fitted.mime_type + " " +
+                 std::to_string(fitted.width) + "x" + std::to_string(fitted.height) + ", " +
+                 std::to_string(fitted.bytes.size()) + " bytes via " + fitted.step);
+        ImageCardFields fields;
+        fields.kind = kind;
+        fields.data_base64 = base64_encode(fitted.bytes);
+        fields.mime_type = fitted.mime_type;
+        fields.width = fitted.width;
+        fields.height = fitted.height;
+        fields.bytes = fitted.bytes.size();
+        fields.index = index;
+        fields.stream_id = msg.payload.value("stream_id", std::string{});
+        fields.name = "figure-" + std::to_string(index) + (fitted.mime_type == "image/jpeg" ? ".jpg" : ".png");
+        return image_card(fields, msg.text);
+    }
+
+    // 工具生成或展示的图片:插件能收图片时以 base64 发,压不到上限以内就照旧发文件路径。
+    nlohmann::json attachment_card(const AttachmentRecord& record, const im::Capabilities& caps) const {
+        if (!caps.supports_card("image") || record.mime_type.rfind("image/", 0) != 0) return nullptr;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path_from_utf8(record.path), ec);
+        if (ec || size > 64u * 1024u * 1024u) return nullptr;
+        std::ifstream in(path_from_utf8(record.path), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        image::ChannelImageOptions options;
+        options.max_base64_bytes = image_limit(caps);
+        const auto fitted = image::fit_image_for_channel(bytes, record.mime_type, options);
+        if (!fitted.ok) {
+            LOG_WARN("[channels] image attachment " + record.name + " sent as a file: " + fitted.error);
+            return nullptr;
+        }
+        ImageCardFields fields;
+        fields.kind = "attachment";
+        fields.data_base64 = base64_encode(fitted.bytes);
+        fields.mime_type = fitted.mime_type;
+        fields.width = fitted.width;
+        fields.height = fitted.height;
+        fields.bytes = fitted.bytes.size();
+        fields.name = record.name;
+        return image_card(fields, record.name);
+    }
+
     // 流式片段的 seq 在真正发出时编号:hub 会把排队中的片段合并,入队时编号会留下空洞。
     std::string stream_id_;
     std::uint64_t stream_seq_ = 0;
@@ -182,8 +268,8 @@ void Projection::start() {
         if (started_) return;
         started_ = true;
     }
-    hub_.enable(record_.session_id,
-                std::make_shared<ImSender>(record_.address, record_.session_id, record_.cwd, deps_.transport));
+    hub_.enable(record_.session_id, std::make_shared<ImSender>(record_.address, record_.session_id, record_.cwd,
+                                                               deps_.transport, deps_.images));
     std::weak_ptr<Projection> weak = shared_from_this();
     // 先订阅再读快照,避免两者之间产生的请求被漏掉。
     subscription_ = deps_.sessions->subscribe(record_.session_id, [weak](const SessionEvent& event) {

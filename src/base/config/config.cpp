@@ -925,6 +925,7 @@ static AppConfig load_config_from_path_once(
             }
             if (j.contains("memory")) load_memory_config_json(j["memory"], cfg.memory);
             if (j.contains("swarm")) load_swarm_config_json(j["swarm"], cfg.swarm);
+            if (j.contains("channel_images")) load_channel_images_config_json(j["channel_images"], cfg.channel_images);
             if (j.contains("ios_simulator")) load_ios_simulator_config_json(j["ios_simulator"], cfg.ios_simulator);
             if (j.contains("project_instructions") && j["project_instructions"].is_object()) {
                 const auto& pj = j["project_instructions"];
@@ -2332,6 +2333,7 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
 
         if (auto memj = memory_config_to_json(cfg.memory); !memj.empty()) j["memory"] = std::move(memj);
         if (auto swj = swarm_config_to_json(cfg.swarm); !swj.empty()) j["swarm"] = std::move(swj);
+        if (auto cij = channel_images_config_to_json(cfg.channel_images); !cij.empty()) j["channel_images"] = std::move(cij);
         if (auto ios = ios_simulator_config_to_json(cfg.ios_simulator); !ios.empty()) j["ios_simulator"] = std::move(ios);
 
         ProjectInstructionsConfig pi_d;

@@ -31,6 +31,17 @@ bool is_inline_visual_info(std::string_view info);
 // 不算(按 CommonMark 围栏规则跳过整块)。
 std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdown);
 
+// 消息通道把图转成图片发出时用:顶层的 visual 与 mermaid 代码块(规则同上),带两道围栏之间的源码。
+enum class InlineFigureKind { Visual, Mermaid };
+struct InlineFigureBlock {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    bool closed = false;
+    InlineFigureKind kind = InlineFigureKind::Visual;
+    std::string source;  // 围栏之间的正文,去掉末尾换行
+};
+std::vector<InlineFigureBlock> find_inline_figure_blocks(std::string_view markdown);
+
 // 把每个顶层 visual 代码块(含两端围栏)换成 placeholder;没有时原样返回。
 std::string replace_inline_visual_blocks(std::string_view markdown, std::string_view placeholder);
 

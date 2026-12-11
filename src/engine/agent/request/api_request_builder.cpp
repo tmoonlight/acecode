@@ -38,13 +38,14 @@ void remove_memory_tools(std::vector<ToolDef>& defs) {
 // 只在有内容时才进状态的分节。常驻的四个分节(session / swarm / plan / execution)
 // 即使为空也在状态里;这里列出的分节为空时整个键不出现,所以从没用过它们的会话
 // (包括引入它们之前创建的旧会话)状态与请求都逐字节不变。
-constexpr const char* kOnDemandSections[] = {"auto_review", "next_step", "date"};
+constexpr const char* kOnDemandSections[] = {"auto_review", "next_step", "channel_figures", "date"};
 
 nlohmann::json context_state(const RequestBuildInputs& inputs) {
     nlohmann::json state = {{"session", inputs.session.content}, {"swarm", inputs.swarm_context},
                             {"plan", inputs.plan_context}, {"execution", inputs.execution_context}};
     if (!inputs.auto_review_context.empty()) state["auto_review"] = inputs.auto_review_context;
     if (!inputs.next_step_context.empty()) state["next_step"] = inputs.next_step_context;
+    if (!inputs.channel_figures_context.empty()) state["channel_figures"] = inputs.channel_figures_context;
     if (!inputs.date_context.empty()) state["date"] = inputs.date_context;
     return state;
 }
@@ -246,6 +247,7 @@ RequestBuildInputs ApiRequestBuilder::capture(
     inputs.plan_context = options.plan_context;
     inputs.auto_review_context = options.auto_review_context;
     inputs.next_step_context = options.next_step_context;
+    inputs.channel_figures_context = options.channel_figures_context;
     inputs.date_context = options.date_context;
     inputs.todos = options.todos;
     inputs.execution_context = "Shell sandbox: " + options.sandbox.description;
@@ -522,6 +524,7 @@ ApiRequestBundle ApiRequestBuilder::compaction_request(
         inputs.plan_context = state.value("plan", std::string{});
         inputs.auto_review_context = state.value("auto_review", std::string{});
         inputs.next_step_context = state.value("next_step", std::string{});
+        inputs.channel_figures_context = state.value("channel_figures", std::string{});
         inputs.date_context = state.value("date", std::string{});
         inputs.execution_context = state.value("execution", std::string{});
         inputs.skills_catalog_key = skills_catalog_key;

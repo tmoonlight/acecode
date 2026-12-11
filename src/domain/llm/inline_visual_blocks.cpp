@@ -116,15 +116,27 @@ bool is_inline_visual_info(std::string_view info) {
     return ascii_lower(info.substr(start, stop - start)) == "visual";
 }
 
-std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdown) {
-    std::vector<InlineVisualBlock> blocks;
+namespace {
+
+// 顶层围栏代码块(不在列表项、引用块里,行首最多 3 个空格)。content_* 是两道围栏之间的正文。
+struct TopLevelFence {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::size_t content_begin = 0;
+    std::size_t content_end = 0;
+    bool closed = false;
+    std::string info;
+};
+
+std::vector<TopLevelFence> scan_top_level_fences(std::string_view markdown) {
+    std::vector<TopLevelFence> blocks;
     const auto lines = split_lines(markdown);
 
     bool in_fence = false;
     FenceOpen fence;
     int fence_base = 0;        // 围栏所在容器的内容缩进(顶层为 0)
-    bool fence_visual = false;
-    std::size_t fence_begin = 0;
+    bool fence_top = false;    // 当前围栏在顶层(嵌套的只跳过不记录)
+    TopLevelFence current;
     int list_indent = 0;       // 当前列表项的内容缩进;0 = 不在列表里
     bool previous_blank = false;
 
@@ -134,7 +146,12 @@ std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdo
 
         if (in_fence) {
             if (indent - fence_base <= 3 && is_fence_close(line.text, first, fence)) {
-                if (fence_visual) blocks.push_back({fence_begin, line.end, true});
+                if (fence_top) {
+                    current.end = line.end;
+                    current.content_end = line.begin;
+                    current.closed = true;
+                    blocks.push_back(current);
+                }
                 in_fence = false;
             }
             continue;
@@ -153,7 +170,7 @@ std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdo
                     in_fence = true;
                     fence = nested;
                     fence_base = list_indent;
-                    fence_visual = false;
+                    fence_top = false;
                 }
                 previous_blank = false;
                 continue;
@@ -182,15 +199,61 @@ std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdo
             in_fence = true;
             fence = open;
             fence_base = 0;
-            fence_visual = is_inline_visual_info(open.info);
-            fence_begin = line.begin;
+            fence_top = true;
+            current = TopLevelFence{};
+            current.begin = line.begin;
+            current.content_begin = std::min(line.end + (line.end < markdown.size() && markdown[line.end] == '\r' ? 2 : 1),
+                                             markdown.size());
+            current.info = std::string(open.info);
             continue;
         }
         const int item = list_content_indent(line.text, first, indent);
         if (item > 0) list_indent = item;
     }
 
-    if (in_fence && fence_visual) blocks.push_back({fence_begin, markdown.size(), false});
+    if (in_fence && fence_top) {
+        current.end = markdown.size();
+        current.content_end = markdown.size();
+        current.closed = false;
+        blocks.push_back(current);
+    }
+    return blocks;
+}
+
+// 信息串的第一个词(小写)。
+std::string info_word(std::string_view info) {
+    std::size_t start = 0;
+    while (start < info.size() && (info[start] == ' ' || info[start] == '\t')) ++start;
+    std::size_t stop = start;
+    while (stop < info.size() && info[stop] != ' ' && info[stop] != '\t' && info[stop] != '{') ++stop;
+    return ascii_lower(info.substr(start, stop - start));
+}
+
+} // namespace
+
+std::vector<InlineVisualBlock> find_inline_visual_blocks(std::string_view markdown) {
+    std::vector<InlineVisualBlock> blocks;
+    for (const auto& fence : scan_top_level_fences(markdown))
+        if (is_inline_visual_info(fence.info)) blocks.push_back({fence.begin, fence.end, fence.closed});
+    return blocks;
+}
+
+std::vector<InlineFigureBlock> find_inline_figure_blocks(std::string_view markdown) {
+    std::vector<InlineFigureBlock> blocks;
+    for (const auto& fence : scan_top_level_fences(markdown)) {
+        const auto word = info_word(fence.info);
+        if (word != "visual" && word != "mermaid") continue;
+        InlineFigureBlock block;
+        block.begin = fence.begin;
+        block.end = fence.end;
+        block.closed = fence.closed;
+        block.kind = word == "visual" ? InlineFigureKind::Visual : InlineFigureKind::Mermaid;
+        const auto content_end = std::max(fence.content_begin, fence.content_end);
+        block.source = std::string(markdown.substr(fence.content_begin, content_end - fence.content_begin));
+        while (!block.source.empty() && (block.source.back() == '\n' || block.source.back() == '\r'))
+            block.source.pop_back();
+        blocks.push_back(std::move(block));
+    }
     return blocks;
 }
 

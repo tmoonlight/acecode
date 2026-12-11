@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <thread>
 
 // channels/core/conversations 的卡片部分:插件声明了卡片能力时,命令回复画成卡片
 // (/help 菜单、/sessions 列表、/model 选择、/status 状态),卡片按钮按下时(inbound 带 card_action)
@@ -207,6 +208,48 @@ TEST_F(RichRouter, PlainPlatformsStillGetTheOldText) {
     send("/model", "m2");
     ASSERT_TRUE(transport->wait_said("可用模型(* 为当前):"));
     EXPECT_TRUE(transport->cards().empty());
+}
+
+// 场景:插件能收图片,机主发第一句话。
+// 期望:提交给会话的消息带 metadata.channel.figures = "image",请求上下文据此告诉模型图在 IM 里是静态图片。
+TEST_F(RichRouter, ChannelMetadataSaysFiguresArriveAsImages) {
+    send("你好", "m1");
+    const auto inputs = sessions.input_log();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_EQ(inputs[0].second.metadata["channel"].value("figures", ""), "image");
+}
+
+// 场景:会话正在执行一个回合时,机主在 IM 里接着发了一句普通的话。
+// 期望:像网页里按 Enter 一样插进当前回合(steer),不排到回合结束;没有额外回复。
+// 回归保护:以前这句话要等整个回合结束才进会话,IM 里看起来像没发出去。
+TEST_F(RichRouter, MessagesDuringATurnSteerIntoIt) {
+    send("先查一下日志", "m1");
+    const auto id = bound();
+    sessions.set_active_turn(id, "turn-7");
+    const auto cards_before = transport->cards().size();
+    send("顺便看看磁盘", "m2");
+    {
+        std::lock_guard<std::mutex> lock(sessions.mu);
+        ASSERT_EQ(sessions.steers.size(), 1u);
+        EXPECT_EQ(sessions.steers[0].turn_id, "turn-7");
+        EXPECT_EQ(sessions.steers[0].input.text, "顺便看看磁盘");
+        EXPECT_EQ(sessions.inputs.size(), 1u);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(transport->cards().size(), cards_before);
+}
+
+// 场景:回合进行中发来技能命令,或者当前回合不接受插话。
+// 期望:照旧排在回合之后(send_input),不插话。
+TEST_F(RichRouter, SkillCommandsAndRefusedSteersStillQueue) {
+    send("先查一下日志", "m1");
+    sessions.set_active_turn(bound(), "turn-7");
+    send("/review 这个提交", "m2");
+    sessions.steer_status = TurnSteerStatus::NonSteerable;
+    send("顺便看看磁盘", "m3");
+    std::lock_guard<std::mutex> lock(sessions.mu);
+    EXPECT_EQ(sessions.inputs.size(), 3u);
+    ASSERT_EQ(sessions.steers.size(), 1u);  // 只有被拒绝的那次尝试
 }
 
 } // namespace

@@ -85,6 +85,11 @@ RequestContextOptions RequestContextFactory::options(
         tools_.is_allowed("task_complete", &source_.tool_policy)) {
         options.next_step_context = detail::build_next_step_box_off_context_prompt();
     }
+    // 消息通道把图转成静态图片时告诉模型(按最近一条用户发言判断;从网页发言后这个分节自动收回)。
+    if (options.diagram_surface == DiagramSurface::Web &&
+        detail::latest_user_message_gets_still_figures(history_.view())) {
+        options.channel_figures_context = detail::build_channel_figures_context_prompt();
+    }
     // 日期放在请求上下文里而不是静态 system prompt:一天只变一次,跨天时追加一条
     // 更新,缓存前缀不动(做法同 opencode 的 Today's date / Today's date is now)。
     options.date_context = "Today's date: " + current_prompt_date();

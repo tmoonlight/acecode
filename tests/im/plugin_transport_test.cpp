@@ -327,7 +327,7 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
 
     const auto frames = read_log(dir / "frames.log");
     EXPECT_EQ(frames.front()["params"]["host_features"],
-              nlohmann::json::array({"text_stream", "cards", "card_actions", "commands"}));
+              nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards"}));
     bool final_has_stream = false;
     for (const auto& frame : frames) {
         const auto method = frame.value("method", std::string{});
@@ -349,6 +349,7 @@ TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
     EXPECT_EQ(some.stream_interval_ms, 5000u);
     EXPECT_FALSE(some.text_stream);
     EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types, known_card_types());
+    EXPECT_EQ(parse_plugin_capabilities({{"max_image_base64_bytes", 65536}}).max_image_base64_bytes, 65536u);
     const auto none = parse_plugin_capabilities(nlohmann::json::object());
     EXPECT_FALSE(none.has_cards());
     EXPECT_EQ(none.stream_interval_ms, 300u);

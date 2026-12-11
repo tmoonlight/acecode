@@ -123,6 +123,12 @@ button, input, textarea { font: inherit; color: inherit; }
 /* ---- 文件 ---- */
 .image-link { display: block; max-width: min(86%, 420px); }
 .image { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.card-image { padding: 8px; }
+.card-image .image { max-height: 480px; cursor: zoom-in; }
+.image-meta { margin-top: 6px; font-size: 12px; color: var(--muted, #6b7280); }
+.lightbox { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  background: rgba(17, 24, 39, .78); cursor: zoom-out; padding: 16px; }
+.lightbox img { max-width: 100%; max-height: 100%; background: #fff; border-radius: 6px; }
 .file-link {
   display: flex;
   gap: 10px;

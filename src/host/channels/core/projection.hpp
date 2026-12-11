@@ -14,6 +14,7 @@
 //   兜底文字,与以前逐字相同。本投影发出的卡片记在卡片簿里,按钮按下时据此判断是否已失效。
 
 #include "channels/core/cards.hpp"
+#include "channels/core/figure_renderer.hpp"
 #include "channels/core/store.hpp"
 #include "im/transport.hpp"
 #include "remote_control/channel_question_bridge.hpp"
@@ -45,10 +46,18 @@ private:
     std::shared_ptr<im::Transport> transport_;
 };
 
+// 图片消息用到的两样:把 visual / mermaid 画成 PNG(为空时这类图退回占位文字),
+// 以及全局的 base64 大小上限(为空时用默认 300 KB)。
+struct ImageServices {
+    FigureRenderFn render_figure;
+    std::function<std::size_t()> max_base64_bytes;
+};
+
 struct ProjectionDeps {
     SessionClient* sessions = nullptr;
     std::shared_ptr<TransportSlot> transport;
     std::function<std::vector<nlohmann::json>(const std::string&)> pending_permissions;
+    ImageServices images;
 };
 
 class Projection : public std::enable_shared_from_this<Projection> {
@@ -117,6 +126,10 @@ private:
     bool finish_stream_locked(const std::string& text);
     void discard_stream_locked(const std::string& reason);
     bool assistant_event_locked(const SessionEvent& event, bool batch);
+    // 插件能收图片时:把回复里的 visual / mermaid 图换成「[图 N]」,每张图之后单独发。
+    // 返回换过标记的正文;没有图时返回 nullopt。
+    std::optional<std::string> split_figures_locked(const std::string& content, const std::string& stream_id);
+    std::vector<rc::OutboundMessage> pending_figures_;  // split_figures_locked 切出的图,正文入队后紧跟着入队
     void flush_locked();
     void permission_locked(const nlohmann::json& request);
     void system_message_locked(const nlohmann::json& payload);

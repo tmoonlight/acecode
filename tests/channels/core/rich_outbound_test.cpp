@@ -1,7 +1,13 @@
 #include <gtest/gtest.h>
 
 #include "channels/core/projection.hpp"
+#include "image/channel_image.hpp"
+#include "llm/inline_visual_blocks.hpp"
 #include "test_support/channels/core_fakes.hpp"
+#include "utils/base64.hpp"
+
+#include <algorithm>
+#include <mutex>
 
 #include <filesystem>
 #include <memory>
@@ -36,7 +42,7 @@ protected:
         std::error_code ec;
         std::filesystem::remove_all(home_dir, ec);
     }
-    void start(im::Capabilities caps = rich_capabilities()) {
+    void start(im::Capabilities caps = rich_capabilities(), ImageServices images = {}) {
         transport = std::make_shared<FakeTransport>("example", caps);
         slot->set(transport);
         BindingRecord record;
@@ -45,7 +51,8 @@ protected:
         record.cwd = "C:/fake-no-workspace/s-1";
         record.no_workspace = true;
         projection = std::make_shared<Projection>(
-            record, ProjectionDeps{&sessions, slot, [](const std::string&) { return std::vector<nlohmann::json>{}; }});
+            record, ProjectionDeps{&sessions, slot, [](const std::string&) { return std::vector<nlohmann::json>{}; },
+                                   std::move(images)});
         projection->start();
     }
     void token(const std::string& text) { sessions.emit("s-1", SessionEventKind::Token, {{"text", text}}); }
@@ -198,11 +205,13 @@ TEST_F(RichOutbound, OnlyTheQuestionBeingAskedHasLiveButtons) {
     EXPECT_EQ(projection->check_card(first.value("id", "")), Projection::CardCheck::Valid);
     projection->emit_question_action(projection->with_questions(
         [](rc::ChannelQuestionBridge& questions) { return questions.handle_input("/aq 1"); }));
-    ASSERT_TRUE(wait_until([&] { return transport->cards().size() >= 2; }));
+    // 先到的可能是「已记录第 1/2 题」的提示卡片:等第 2 题的卡片本身。
     nlohmann::json second;
-    for (const auto& card : transport->cards())
-        if (card.value("type", "") == "question" && card.value("index", 0) == 2) second = card;
-    ASSERT_TRUE(second.is_object());
+    ASSERT_TRUE(wait_until([&] {
+        for (const auto& card : transport->cards())
+            if (card.value("type", "") == "question" && card.value("index", 0) == 2) second = card;
+        return second.is_object();
+    }));
     EXPECT_EQ(projection->check_card(first.value("id", "")), Projection::CardCheck::Stale);
     EXPECT_EQ(projection->check_card(second.value("id", "")), Projection::CardCheck::Valid);
     sessions.emit("s-1", SessionEventKind::QuestionClosed, {{"request_id", "q1"}, {"reason", "timeout"}});
@@ -254,5 +263,108 @@ TEST_F(RichOutbound, MovingToBackgroundDiscardsTheDraft) {
     EXPECT_EQ(transport->discards()[0].value("reason", ""), "ended");
 }
 
+// 一张小 PNG,代替浏览器截出来的图(由 4x4 的 PPM 转成)。
+std::string tiny_png() {
+    std::string ppm = "P6\n4 4\n255\n";
+    // 两种颜色:整张同色会被当成没画出来的空白截图。
+    for (int i = 0; i < 16; ++i) ppm += i % 2 ? std::string("\x20\x60\xC0", 3) : std::string("\xFF\xFF\xFF", 3);
+    static const auto png = acecode::image::fit_image_for_channel(ppm, "image/x-portable-pixmap").bytes;
+    return png;
+}
+
+// 记下每次请求渲染的类型与源码;fail 为真时报渲染失败。
+struct RenderLog {
+    std::mutex mu;
+    std::vector<std::pair<std::string, std::string>> calls;
+    bool fail = false;
+};
+
+ImageServices fake_images(const std::shared_ptr<RenderLog>& log) {
+    ImageServices images;
+    images.render_figure = [log](const std::string& kind, const std::string& source) {
+        std::lock_guard<std::mutex> lock(log->mu);
+        log->calls.emplace_back(kind, source);
+        FigureRenderResult result;
+        if (log->fail) {
+            result.error = "no browser";
+            return result;
+        }
+        result.ok = true;
+        result.png = tiny_png();
+        return result;
+    };
+    images.max_base64_bytes = [] { return std::size_t{300 * 1024}; };
+    return images;
+}
+
+// 场景:插件能收图片;回复是「前文 + visual 图 + 后文 + mermaid 图」,边写边推后落盘。
+// 期望:定稿里两张图换成「[图 1]」「[图 2]」,随后各发一条 image 卡片(base64 的 PNG、带序号与类型、
+// 属于同一条回复),渲染收到的是围栏之间的源码;草稿里不出现图的源码。
+TEST_F(RichOutbound, FiguresBecomeSeparateImageMessagesAfterTheText) {
+    auto log = std::make_shared<RenderLog>();
+    start(rich_capabilities(), fake_images(log));
+    const std::string content = "前文\n```visual\n<svg>s</svg>\n```\n后文\n```mermaid\ngraph TD; A-->B\n```";
+    token(content);
+    sessions.assistant("s-1", content);
+    ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 2; }));
+    ASSERT_EQ(transport->finals().size(), 1u);
+    EXPECT_EQ(transport->finals()[0].value("text", ""), "前文\n[图 1]\n后文\n[图 2]");
+    const auto cards = transport->cards();
+    EXPECT_EQ(cards[0].value("type", ""), "image");
+    EXPECT_EQ(cards[0].value("kind", ""), "visual");
+    EXPECT_EQ(cards[0].value("index", 0), 1);
+    EXPECT_EQ(cards[0].value("mime_type", ""), "image/png");
+    EXPECT_EQ(cards[0].value("data", ""), base64_encode(tiny_png()));
+    EXPECT_EQ(cards[1].value("kind", ""), "mermaid");
+    EXPECT_EQ(cards[1].value("index", 0), 2);
+    EXPECT_EQ(cards[1].value("stream_id", ""), transport->finals()[0].value("stream_id", ""));
+    std::lock_guard<std::mutex> lock(log->mu);
+    ASSERT_EQ(log->calls.size(), 2u);
+    EXPECT_EQ(log->calls[0], (std::pair<std::string, std::string>{"visual", "<svg>s</svg>"}));
+    EXPECT_EQ(log->calls[1], (std::pair<std::string, std::string>{"mermaid", "graph TD; A-->B"}));
+}
+
+// 场景:同样的回复,但这台机器画不出图(没有浏览器)。
+// 期望:正文照样带「[图 N]」标记;visual 退回原来的占位行,mermaid 退回它的源码,内容不丢。
+TEST_F(RichOutbound, FiguresFallBackToTextWhenTheyCannotBeRendered) {
+    auto log = std::make_shared<RenderLog>();
+    log->fail = true;
+    start(rich_capabilities(), fake_images(log));
+    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```\n```mermaid\ngraph TD; A-->B\n```");
+    ASSERT_TRUE(wait_until([&] { return transport->texts().size() == 3; }));
+    const auto texts = transport->texts();
+    EXPECT_EQ(texts[0], "看图\n[图 1]\n[图 2]");
+    EXPECT_EQ(texts[1], kInlineVisualPlaceholder);
+    EXPECT_EQ(texts[2], "```mermaid\ngraph TD; A-->B\n```");
+    EXPECT_TRUE(transport->cards().empty());
+}
+
+// 场景:整条回复只有一张图(边写边推过草稿)。
+// 期望:不发一条只有「[图 1]」的文字;草稿撤掉,只发那张图片。
+TEST_F(RichOutbound, FigureOnlyRepliesSendJustTheImage) {
+    auto log = std::make_shared<RenderLog>();
+    start(rich_capabilities(), fake_images(log));
+    token("好的,");
+    ASSERT_TRUE(wait_until([&] { return !transport->deltas().empty(); }));
+    sessions.assistant("s-1", "```visual\n<svg/>\n```");
+    ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 1; }));
+    EXPECT_TRUE(transport->texts().empty());
+    ASSERT_EQ(transport->discards().size(), 1u);
+}
+
+// 场景:插件没有声明 image(只有别的卡片)。期望:图照旧换成占位行留在正文里,不请求渲染。
+TEST_F(RichOutbound, PluginsWithoutImageCardsKeepThePlaceholder) {
+    auto log = std::make_shared<RenderLog>();
+    auto caps = rich_capabilities();
+    caps.card_types.erase(std::remove(caps.card_types.begin(), caps.card_types.end(), "image"), caps.card_types.end());
+    start(caps, fake_images(log));
+    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```");
+    ASSERT_TRUE(wait_until([&] { return transport->texts().size() == 1; }));
+    EXPECT_NE(transport->texts()[0].find(kInlineVisualPlaceholder), std::string::npos);
+    std::lock_guard<std::mutex> lock(log->mu);
+    EXPECT_TRUE(log->calls.empty());
+}
+
 } // namespace
 } // namespace acecode::channels::core
+

@@ -68,13 +68,31 @@ nlohmann::json choice_card(const std::string& title, const std::vector<ChoiceOpt
 nlohmann::json status_card(const std::string& title, const std::vector<std::pair<std::string, std::string>>& fields,
                            const std::string& body, const std::string& fallback_text);
 
+// 图片消息(image 卡片):data 是 base64。kind 为 visual / mermaid(回复里的图画成的图片)或
+// attachment(工具生成或展示的图片);index 对应正文里的「[图 N]」(附件为 0)。
+struct ImageCardFields {
+    std::string kind;
+    std::string data_base64;
+    std::string mime_type;
+    int width = 0;
+    int height = 0;
+    std::size_t bytes = 0;
+    int index = 0;
+    std::string stream_id;
+    std::string name;
+};
+nlohmann::json image_card(const ImageCardFields& fields, const std::string& fallback_text);
+// 正文里图的位置标记:「[图 1]」。
+std::string figure_marker(int index);
+
 // 一张卡片之后的状态变化(update_card 的参数,不含 address)。
 nlohmann::json card_update(const nlohmann::json& card, const std::string& state, const std::string& text);
 
 // 流式草稿里可以先发出去的部分:顶层 visual 代码块换成占位行,还没闭合的 visual 块
 // 以及可能是代码块围栏开头的末行先不发(否则后面会变成占位,已发出的前缀对不上),
 // 末尾残缺的 UTF-8 字节也不发。
-std::string stream_visible_text(const std::string& raw);
+// figures_as_images:插件收图片消息时,visual 与 mermaid 块都换成「[图 N]」(与定稿一致),没闭合的先不发。
+std::string stream_visible_text(const std::string& raw, bool figures_as_images = false);
 std::size_t utf8_codepoints(const std::string& text);
 
 // 一个聊天里发出过的卡片。tag 用来成批关闭(同一个提问、同一类列表);有容量上限,

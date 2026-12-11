@@ -1,4 +1,5 @@
 #include "request_context.hpp"
+#include "llm/message_predicates.hpp"
 #include "llm/tool_protocol_names.hpp"
 #include "session/session_manager.hpp"
 #include "tool/mtime_tracker.hpp"
@@ -54,6 +55,23 @@ std::string build_next_step_box_off_context_prompt() {
         "- When you call `" + tool + "`, pass only `summary`. Do not pass `ask`, `actions`, or `blocked`.\n"
         "- Do not end a turn by asking whether to take an optional next step such as committing. "
         "If the work cannot go on without the user's decision, say so in your final message.";
+}
+
+bool latest_user_message_gets_still_figures(const std::vector<ChatMessage>& history) {
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+        if (!is_real_user_message(*it)) continue;
+        const auto& meta = it->metadata;
+        if (!meta.is_object() || !meta.contains("channel") || !meta["channel"].is_object()) return false;
+        return meta["channel"].value("figures", std::string{}) == "image";
+    }
+    return false;
+}
+
+std::string build_channel_figures_context_prompt() {
+    return "The user is reading this conversation in an instant-messaging app. ```visual and ```mermaid figures "
+           "reach them as still images sent right after your text, so anything interactive inside a figure "
+           "(clicks, hover, sliders, ace.send) does not work there. Draw figures as before, and keep anything the "
+           "user needs to act on in the text.";
 }
 
 void append_plan_mode_context_for_api(std::vector<ChatMessage>& messages,

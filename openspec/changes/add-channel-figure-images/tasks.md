@@ -1,0 +1,17 @@
+## 1. 出图
+
+- [x] 1.1 `find_inline_figure_blocks`(visual + mermaid,带源码)
+- [x] 1.2 `channel_image`:裁边、空白判定、调色板 PNG、按上限逐级压缩
+- [x] 1.3 `figure_renderer`:找浏览器、拼参数、截图、一次性源码表;渲染页与路由
+- [x] 1.4 投影:定稿切图、草稿标记、`image` 卡片、附件图片、失败退回文字
+- [x] 1.5 设置 `channel_images`、插件能力 `max_image_base64_bytes`、`host_features` 的 `image_cards`
+- [x] 1.6 请求上下文按需分节 `channel_figures`
+
+## 2. 插话
+
+- [x] 2.1 忙时纯文字走 steer,被拒退回排队
+
+## 3. 演示与文档
+
+- [x] 3.1 演示 IM 画 `image` 卡片(点开看大图);`lab.py --image-limit-kb` / `--web-dir`
+- [x] 3.2 docs/channel-platform-plugin.md「Figures and images」、docs/channels.md 插话说明、CLAUDE.md 摘要

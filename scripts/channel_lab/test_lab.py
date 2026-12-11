@@ -199,7 +199,8 @@ class FakeAce:
     def initialize(self, reason='user'):
         return self.request('initialize', {'protocol_version': 1, 'platform': 'channel-lab', 'reason': reason,
                                            'settings': {'watched_groups': []},
-                                           'host_features': ['text_stream', 'cards', 'card_actions', 'commands']})
+                                           'host_features': ['text_stream', 'cards', 'card_actions', 'commands',
+                                                             'image_cards']})
 
     def close(self):
         if self.proc.poll() is None:
@@ -273,7 +274,7 @@ class ConnectorProtocolTest(unittest.TestCase):
         caps = result['capabilities']
         self.assertTrue(caps['text_stream'])
         self.assertEqual(300, caps['stream_interval_ms'])
-        self.assertEqual({'notice', 'permission', 'question', 'next_step', 'menu', 'list', 'choice', 'status'},
+        self.assertEqual({'notice', 'permission', 'question', 'next_step', 'menu', 'list', 'choice', 'status', 'image'},
                          set(caps['cards']))
         self.assertTrue(caps['commands'])
 
@@ -341,6 +342,19 @@ class ConnectorProtocolTest(unittest.TestCase):
         self.ace.notify('stream_discard', {'address': ADDRESS, 'stream_id': stream, 'reason': 'corrupted'})
         wait_for(lambda: not any(d['stream_id'] == stream for d in self.server.state()['drafts']))
         self.assertFalse(any(m.get('stream_id') == stream for m in self.server.history()))
+
+    def test_image_card_keeps_its_base64_picture(self):
+        # 场景:ACECode 把回复里的图画成 PNG,以 image 卡片(base64)单独发来。
+        # 期望:连接程序回 sent,历史里这条消息就是那张卡片,图片数据原样保存,页面能直接显示。
+        import base64
+        card = {'acecode': 'card/1', 'type': 'image', 'id': 'c_' + uuid.uuid4().hex[:12], 'kind': 'visual',
+                'data': base64.b64encode(PNG).decode('ascii'), 'mime_type': 'image/png', 'width': 1, 'height': 1,
+                'bytes': len(PNG), 'index': 1, 'fallback_text': '[可视化图表] 请在 ACECode 桌面版或网页中查看'}
+        reply = self.ace.request('send_card', {'address': ADDRESS, 'card': card, 'reply_context': {}})
+        self.assertEqual({'outcome': 'sent'}, reply['result'])
+        message = self.last_message()
+        self.assertEqual(('card', 'image'), (message['kind'], message['card']['type']))
+        self.assertEqual(card['data'], message['card']['data'])
 
     def test_card_and_update_are_persisted(self):
         # 场景:权限卡片送达后被回答。期望:历史里保留卡片,并记下 closed 状态和说明文字。
@@ -456,6 +470,40 @@ class RuntimeUpgradeTest(unittest.TestCase):
             self.assertTrue((runtime / 'history.sqlite3').exists())
         finally:
             shutil.rmtree(runtime, ignore_errors=True)
+
+
+class ProfileTest(unittest.TestCase):
+    def test_profile_takes_models_and_the_lab_options_only(self):
+        # 场景:隔离的 ACECode 配置从用户真实配置里复制模型;启动时给了 --web-dir 与 --image-limit-kb,
+        # 第二次启动不再给。
+        # 期望:第一次写入网页目录与图片上限;第二次两项都去掉(不沿用上次的实验设置),模型照样复制,
+        # 真实配置里的其它段(例如 web.static_dir)不进隔离配置。
+        sys.path.insert(0, str(HERE))
+        import lab
+        root = Path(tempfile.mkdtemp(prefix='lab-profile-'))
+        real = root / 'real'
+        real.mkdir()
+        (real / 'config.json').write_text(json.dumps({
+            'saved_models': [{'name': 'm'}], 'default_model_name': 'm',
+            'web': {'static_dir': 'X:/old/dist'}, 'channel_images': {'max_base64_bytes': 1}}), encoding='utf-8')
+        original = lab.real_data_dir
+        lab.real_data_dir = lambda: real
+        try:
+            runtime = root / 'runtime'
+            lab.prepare_profile(runtime, root / 'dist', 20)
+            target = runtime / 'profile' / '.acecode' / 'config.json'
+            config = json.loads(target.read_text(encoding='utf-8'))
+            self.assertEqual([{'name': 'm'}], config['saved_models'])
+            self.assertEqual(str((root / 'dist').resolve()), config['web']['static_dir'])
+            self.assertEqual(20 * 1024, config['channel_images']['max_base64_bytes'])
+            lab.prepare_profile(runtime)
+            config = json.loads(target.read_text(encoding='utf-8'))
+            self.assertNotIn('static_dir', config.get('web', {}))
+            self.assertNotIn('channel_images', config)
+            self.assertEqual('m', config['default_model_name'])
+        finally:
+            lab.real_data_dir = original
+            shutil.rmtree(root, ignore_errors=True)
 
 
 class ConnectorLifecycleTest(unittest.TestCase):

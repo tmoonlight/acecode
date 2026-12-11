@@ -92,7 +92,7 @@ def profile_env(profile):
     return env
 
 
-def prepare_profile(runtime):
+def prepare_profile(runtime, web_dir=None, image_limit_kb=None):
     profile, data_dir, workspace = profile_paths(runtime)
     for path in (data_dir, workspace, profile / 'AppData' / 'Roaming', profile / 'AppData' / 'Local'):
         path.mkdir(parents=True, exist_ok=True)
@@ -113,6 +113,12 @@ def prepare_profile(runtime):
     web = config.get('web')
     if isinstance(web, dict):
         web.pop('static_dir', None)  # 用 acecode 自带的页面,别指向某个检出目录里的旧前端
+    if web_dir:
+        # 改前端时用自己的构建(pnpm build 的输出目录),不必重新编 acecode。
+        config.setdefault('web', {})['static_dir'] = str(Path(web_dir).resolve())
+    config.pop('channel_images', None)
+    if image_limit_kb:
+        config['channel_images'] = {'max_base64_bytes': int(image_limit_kb) * 1024}
     im.write_json(target, config)
     if not config.get('saved_models'):
         say('提示:你的 ACECode 配置里没有已保存的模型,隔离的 ACECode 收得到消息但回复不了。')
@@ -253,6 +259,9 @@ def main(argv=None):
     parser.add_argument('--open', action='store_true', help='在浏览器里打开演示 IM')
     parser.add_argument('--plain-text', action='store_true', help='连接程序不声明卡片与流式,看纯文本兜底(配合 --acecode)')
     parser.add_argument('--port', type=int, default=im.DEFAULT_PORT, help='演示 IM 的端口(默认 39123)')
+    parser.add_argument('--web-dir', type=Path, help='隔离的 ACECode 改用这个网页构建目录(pnpm build 的输出)')
+    parser.add_argument('--image-limit-kb', type=int,
+                        help='图片消息 base64 后的上限(KB,默认 300),调小可以看到自动减色与降分辨率')
     parser.add_argument('--runtime-dir', type=Path, default=im.default_runtime_dir(), help='运行目录')
     parser.add_argument('--stop', action='store_true', help='停止这个运行目录里的演示 IM 与它启动的 ACECode')
     args = parser.parse_args(argv)
@@ -289,7 +298,7 @@ def main(argv=None):
     def ready(lab):
         say('演示 IM:  %s/' % lab.url)
         try:
-            env, workspace = prepare_profile(runtime)
+            env, workspace = prepare_profile(runtime, args.web_dir, args.image_limit_kb)
             install_plugin(exe, env, workspace, runtime, args.plain_text)
             daemon = holder['daemon'] = Daemon(exe, env, runtime, workspace)
             daemon.start()

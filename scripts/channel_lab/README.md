@@ -26,7 +26,7 @@ acecode plugin add scripts/channel_lab/plugin
 ### 起一个隔离的 ACECode 一起跑
 
 ```
-python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [--plain-text]
+python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [--plain-text] [--image-limit-kb 50] [--web-dir <网页构建目录>]
 ```
 
 它会:
@@ -37,6 +37,8 @@ python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [
 4. 打印演示 IM 和这个 ACECode 的网页地址;`--open` 在浏览器里打开演示 IM。
 
 `--plain-text` 让连接程序不声明富消息能力,看 ACECode 的纯文本兜底。
+
+`--image-limit-kb` 调小图片消息的上限(ACECode 设置 `channel_images.max_base64_bytes`,默认 300 KB),看图片自动减色、降分辨率;`--web-dir` 让隔离的 ACECode 用你自己 `pnpm build` 出来的网页(改了前端或图片渲染页时用,不必重编 acecode)。两项只对这次启动有效。
 
 停止:Ctrl+C,或另开终端运行 `python scripts/channel_lab/lab.py --stop`。它只停自己启动的进程,不改你的配置。
 
@@ -71,14 +73,15 @@ python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [
 | `send_text` 不带 `stream_id` | 一条普通回复 |
 | `stream_discard` | 草稿消失 |
 | `send_card` | 按 `type` 画卡片;不认识的类型显示 `fallback_text` |
+| `send_card`(`image`) | 一条图片消息,下面标出「图 N · 宽×高 · 大小」,点开看大图;对应回复正文里的「[图 N]」 |
 | `update_card` | 卡片按钮变灰,显示 `text`(例如「已允许」) |
 | `set_commands` | 输入 `/` 时弹出命令列表 |
-| `send_file` | 图片直接显示,其它文件给下载链接 |
+| `send_file` | 文件给下载链接(图片附件走 `image` 卡片;纯文本模式下图片直接显示) |
 | `set_typing` | 顶栏显示「正在输入」 |
 
 浏览器发回去的:
 
-- 打字发送 → `inbound`,私聊,`chat` = `sender` = `me`,`reply_context` 带演示 IM 里的消息号。
+- 打字发送 → `inbound`,私聊,`chat` = `sender` = `me`,`reply_context` 带演示 IM 里的消息号。回复还没写完时发的文字会直接插进正在进行的回合(和 Web 里回复中按 Enter 一样),不用等它结束。
 - 卡片上 `command` 按钮 → `inbound` 的 `text` 是按钮的 `command`,并带 `card_action`。`fill` 按钮只把文字放进输入框。
 - 多选题勾选后「提交」、填写其他答案 → `answer.prefix` + 值(多个值用 `answer.separator` 连接),同样带 `card_action`。
 - 命令列表里:Enter 或点击直接发送,Tab 只补全到输入框;需要参数的命令(`fill`)只放进输入框。

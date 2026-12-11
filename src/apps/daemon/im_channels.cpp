@@ -1,5 +1,6 @@
 #include "im_channels.hpp"
 
+#include "channels/core/figure_renderer.hpp"
 #include "channels/core/history_text.hpp"
 #include "channels/core/plugin_platforms.hpp"
 #include "config/config.hpp"
@@ -22,6 +23,7 @@
 #include <iterator>
 #include <mutex>
 #include <set>
+#include <shared_mutex>
 
 namespace acecode::daemon {
 
@@ -196,6 +198,29 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
     conversation.set_delegate = [registry](const std::string& id, const ChannelDelegate& delegate) {
         if (auto entry = registry->acquire(id); entry && entry->sm) entry->sm->set_channel_delegate(delegate);
     };
+    // 图片消息:回复里的图用本机浏览器打开本 daemon 的渲染页截图;上限与浏览器取自 channel_images 配置。
+    if (config && config_mu) {
+        channels::core::FigureRendererOptions render_options;
+        render_options.base_url = [config, config_mu] {
+            std::shared_lock<std::shared_mutex> lock(*config_mu);
+            const auto& bind = config->web.bind;
+            const bool any = bind.empty() || bind == "0.0.0.0" || bind == "::" || bind == "localhost";
+            return "http://" + (any ? std::string("127.0.0.1") : bind) + ":" + std::to_string(config->web.port);
+        };
+        render_options.browser_override = [config, config_mu] {
+            std::shared_lock<std::shared_mutex> lock(*config_mu);
+            return config->channel_images.browser;
+        };
+        render_options.work_dir = path_from_utf8(get_acecode_dir()) / "cache" / "figure-render";
+        auto renderer = std::make_shared<channels::core::FigureRenderer>(std::move(render_options));
+        conversation.images.render_figure = [renderer](const std::string& kind, const std::string& source) {
+            return renderer->render(kind, source);
+        };
+        conversation.images.max_base64_bytes = [config, config_mu] {
+            std::shared_lock<std::shared_mutex> lock(*config_mu);
+            return config->channel_images.max_base64_bytes;
+        };
+    }
     services.broadcast = std::move(deps.broadcast);
     services.current_pid = [] { return static_cast<std::int64_t>(current_pid()); };
     services.endpoints = std::move(deps.endpoints);

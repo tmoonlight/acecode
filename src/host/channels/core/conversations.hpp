@@ -99,6 +99,8 @@ struct ConversationDeps {
                                                           std::string* error)>
         recent_messages;
     std::filesystem::path media_dir;  // 入站附件的临时下载目录
+    // 图片消息:画图与大小上限(daemon 填;为空时图退回占位文字、上限用默认值)。
+    ImageServices images;
     // 群聊代答(D5):写入 / 清除会话的 channel_delegate meta(不活动的值 = 清除)。
     std::function<void(const std::string& session_id, const ChannelDelegate& delegate)> set_delegate;
     // 测试注入:轮询用的单调时钟与本地时区偏移(分钟);为空时取系统值。

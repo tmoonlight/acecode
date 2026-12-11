@@ -98,3 +98,25 @@ TEST(InlineVisualBlocks, PlainTextIsUntouched) {
     EXPECT_TRUE(find_inline_visual_blocks(text).empty());
     EXPECT_EQ(replace_inline_visual_blocks(text, kHint), text);
 }
+
+// 场景:消息通道要把回复里的图转成图片:回复里有一个 visual、一个 mermaid,另有一个嵌在列表里的
+// mermaid 与一个 python 代码块。
+// 期望:只认顶层的 visual 与 mermaid,按出现顺序给出类型与围栏之间的源码(不含围栏、去掉末尾换行);
+// 列表里的 mermaid 与其它语言的代码块不算。
+TEST(InlineVisualBlocks, FindsTopLevelFiguresWithTheirSources) {
+    const std::string text =
+        "开头\n```visual\n<svg></svg>\n```\n"
+        "- 列表\n  ```mermaid\n  graph TD; X-->Y\n  ```\n\n"
+        "```python\nprint(1)\n```\n"
+        "```Mermaid\r\ngraph TD; A-->B\r\n```\n结尾";
+    const auto figures = acecode::find_inline_figure_blocks(text);
+    ASSERT_EQ(figures.size(), 2u);
+    EXPECT_EQ(figures[0].kind, acecode::InlineFigureKind::Visual);
+    EXPECT_EQ(figures[0].source, "<svg></svg>");
+    EXPECT_TRUE(figures[0].closed);
+    EXPECT_EQ(figures[1].kind, acecode::InlineFigureKind::Mermaid);
+    EXPECT_EQ(figures[1].source, "graph TD; A-->B");
+    EXPECT_EQ(text.substr(figures[1].begin, 10), "```Mermaid");
+    // 替换 visual 的旧接口不受影响:mermaid 仍然原样留在正文里。
+    EXPECT_NE(replace_inline_visual_blocks(text, kHint).find("graph TD; A-->B"), std::string::npos);
+}

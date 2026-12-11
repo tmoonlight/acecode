@@ -434,7 +434,7 @@ TEST_F(ImChannelPluginEndToEnd, RichPluginStreamsAndApprovesThroughCards) {
 
     ASSERT_TRUE(wait_until([&] { return calls.load() == 1; })) << frames();
     ASSERT_TRUE(wait_until([&] { return sent("private", "me", "部署完成"); })) << frames();
-    EXPECT_TRUE(logged(R"("host_features":["text_stream","cards","card_actions","commands"])")) << frames();
+    EXPECT_TRUE(logged(R"("host_features":["text_stream","cards","card_actions","commands","image_cards"])")) << frames();
     EXPECT_TRUE(logged(R"("method":"set_commands")"));
 
     std::string permission_card, stream_id;

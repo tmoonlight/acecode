@@ -1,0 +1,29 @@
+## Why
+
+消息通道里,模型画的图(```visual / ```mermaid)只剩一行「请在桌面版或网页中查看」或一段源码,
+在 IM 里看不到图。IM 只能显示图片,不能运行 HTML / 脚本。另外会话忙时 IM 发来的消息只能排队,
+要等回合结束才进到会话里,不像正常对话。
+
+## What Changes
+
+- 插件在 `cards` 里声明 `image`:回复里每个顶层 visual / mermaid 块从正文里拿出,换成「[图 N]」,
+  定稿之后每张图单独发一条 `image` 卡片(base64 的 PNG / JPEG,带 kind、序号、所属回复、宽高、字节数);
+  流式草稿里也用同样的标记。整条回复只有图时不发文字。模型或工具发的图片附件同样走 `image` 卡片。
+- daemon 用系统的 Edge / Chrome 无头模式打开自带的渲染页 `/visual-render.html` 截图
+  (源码经一次性地址 `/api/visual-render/<token>` 取,60 秒过期),visual 仍画在 `allow-scripts` 沙箱里。
+- 全局设置 `channel_images.max_base64_bytes`(默认 300 KB,16 KB 到 20 MB)与插件能力
+  `max_image_base64_bytes` 取较小者;超过时依次减色(256 / 64 色)、改 JPEG、退回 1 倍、按 3/4 缩小到
+  长边 480,最后 16 色或更粗的 JPEG。`channel_images.browser` 可指定浏览器。
+- 画不出来(没有浏览器、截图空白、压不到上限)时退回原来的文字:visual 占位行、mermaid 源码。
+- 消息来自收图片的 IM 时,请求上下文加按需分节 `channel_figures`,告诉模型图里的交互在 IM 里不可用。
+- `host_features` 加 `image_cards`。
+- 会话正在跑回合时,IM 发来的纯文字(不以 `/` 开头、不带附件)走插话(steer)进入当前回合,
+  与 Web 回复中按 Enter 相同;回合结束仍未读的照旧转为下一回合。
+
+## Impact
+
+`src/base/image/channel_image.*`(新)、`src/host/channels/core/figure_renderer.*`(新)、
+`domain/llm/inline_visual_blocks.*`、`host/channels/core/{cards,projection,projection_stream,conversations}`、
+`adapters/im/{transport,plugin/plugin_transport}`、`apps/web/routes/routes_channels.cpp`、`apps/daemon/im_channels.cpp`、
+`base/config`、`engine/agent/request/*`、`web/visual-render.html` + `web/src/visualRender.js` + `vite.config.js`、演示 IM。
+不声明 `image` 的插件与内置平台的出图行为不变;插话对所有平台生效。
