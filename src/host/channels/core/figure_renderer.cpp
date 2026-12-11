@@ -28,6 +28,7 @@ struct SourceEntry {
     std::string kind;
     std::string source;
     std::chrono::steady_clock::time_point expires;
+    bool fetched = false;
 };
 
 std::mutex& sources_mu() {
@@ -98,7 +99,14 @@ std::optional<nlohmann::json> find_figure_source(const std::string& token) {
     purge_expired_locked();
     const auto it = sources().find(token);
     if (it == sources().end()) return std::nullopt;
+    it->second.fetched = true;
     return nlohmann::json{{"kind", it->second.kind}, {"source", it->second.source}};
+}
+
+bool figure_source_fetched(const std::string& token) {
+    std::lock_guard<std::mutex> lock(sources_mu());
+    const auto it = sources().find(token);
+    return it != sources().end() && it->second.fetched;
 }
 
 void forget_figure_source(const std::string& token) {
@@ -189,14 +197,28 @@ FigureRenderResult FigureRenderer::render(const std::string& kind, const std::st
                                                             options_.height_css, options_.scale)};
     HookProcessOptions process_options;
     process_options.timeout_ms = timeout_ms;
-    // 不能挂「结束即杀整棵进程树」:Edge 的启动器几十毫秒就退出,真正截图的是它拉起的进程,
-    // 跟着被杀就永远写不出截图(Windows 上 terminate_process_tree 用的是 KILL_ON_JOB_CLOSE 作业)。
-    process_options.terminate_process_tree = false;
+    // Edge 的启动器几十毫秒就退出,真正截图的是它拉起的进程:启动器退出时不能就此结束整棵进程树
+    // (那样永远写不出截图),而是等截图写好(大小 200 毫秒不变)或超时,再结束剩下的浏览器进程。
+    // 图里的脚本死循环时浏览器永远不退出,超时后同样被结束,不会留下进程。
+    process_options.terminate_process_tree = true;
+    std::uintmax_t seen_size = 0;
+    auto seen_at = std::chrono::steady_clock::now();
+    process_options.tree_done = [&shot, &seen_size, &seen_at] {
+        std::error_code size_ec;
+        const auto size = fs::file_size(shot, size_ec);
+        const auto now = std::chrono::steady_clock::now();
+        if (size_ec || size == 0 || size != seen_size) {
+            seen_size = size_ec ? 0 : size;
+            seen_at = now;
+            return false;
+        }
+        return now - seen_at >= std::chrono::milliseconds(200);
+    };
     const auto run = run_hook_process(spec, {}, path_to_utf8(dir), process_options);
     if (!run.started) {
         result.error = "浏览器没能启动:" + run.error;
     } else {
-        // 有的浏览器(Edge)启动器先返回,截图由它拉起的进程稍后写出:等文件出现并且不再变大。
+        // 通常上面已经等到截图;建不了作业对象时启动器一退出就返回,在这里接着等文件写完。
         std::uintmax_t last = 0;
         while (std::chrono::steady_clock::now() < deadline) {
             std::error_code size_ec;
@@ -209,6 +231,10 @@ FigureRenderResult FigureRenderer::render(const std::string& kind, const std::st
             std::this_thread::sleep_for(std::chrono::milliseconds(150));
         }
         if (result.png.empty()) result.error = run.timed_out ? "浏览器渲染超时" : "浏览器没有写出截图";
+    }
+    if (!result.png.empty() && !figure_source_fetched(token)) {
+        result.png.clear();
+        result.error = "浏览器打开的不是渲染页(这个 ACECode 的网页里没有 visual-render.html)";
     }
     forget_figure_source(token);
     result.ok = !result.png.empty();

@@ -52,9 +52,12 @@ private:
     std::mutex mu_;  // 一次只渲染一张
 };
 
-// 渲染页取源码用的一次性登记(进程级)。register 返回 token;find 在 60 秒内可用。
+// 渲染页取源码用的一次性登记(进程级)。register 返回 token;find 在 60 秒内可用,并记下「已取过」。
 std::string register_figure_source(const std::string& kind, const std::string& source);
 std::optional<nlohmann::json> find_figure_source(const std::string& token);
+// 渲染页取过这张图的源码没有。截图后没取过,说明浏览器打开的不是渲染页(网页版本里没有它,
+// 退回成了首页),那张截图不能当图发出去。
+bool figure_source_fetched(const std::string& token);
 void forget_figure_source(const std::string& token);
 
 // 可用的浏览器:override 非空且存在就用它,否则按平台的常见位置找。找不到返回空。

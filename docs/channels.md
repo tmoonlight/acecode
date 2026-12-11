@@ -197,11 +197,13 @@ sidebar and before the title of the open session.
 
 Commands are never sent to the model. Every command works while a session is
 busy. A plain text message sent while the session is working joins the running
-turn, like pressing Enter in the Web UI while a reply is being written: it shows
-up in the session at once, and the model reads it at its next step (after the
-current tool call). If the turn ends before the model gets to it, it becomes the
-next turn. Messages with attachments, and text starting with `/`, wait for the
-turn to finish as before. `/new` and `/resume` during a turn move
+turn, like pressing Enter in the Web UI while a reply is being written: the model
+reads it at its next step, after the current tool call or after the reply it is
+writing, and answers it in the same turn. It appears in the session (and in the
+Web UI) at that moment. If the turn fails or is stopped before then, the message
+is dropped and has to be sent again. A message that arrives just as the turn
+ends becomes the next turn. Messages with attachments, and text starting with
+`/`, wait for the turn to finish as before. `/new` and `/resume` during a turn move
 the old session to the background: it keeps running, its replies are no longer
 sent to the chat, and the chat gets one notice when it finishes (with the
 `/resume` command to go back) and one when it first waits for an approval or an

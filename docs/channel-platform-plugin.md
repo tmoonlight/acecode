@@ -343,9 +343,16 @@ three quarters at a time down to 480 pixels on the long side; at the smallest
 size it also tries 16 colours and a coarser JPEG. Interactive parts of a figure (buttons, hovering) do not survive the
 picture, and the model is told so when a message comes from such an IM.
 
-When the figure cannot be drawn (no browser, a script error, a blank picture, a
-limit it cannot reach), the card is not sent and `fallback_text` goes out as
-`send_text` instead: the placeholder line for `visual`, the original fenced
+Figures are drawn one at a time, on the thread that sends this IM's messages, so
+a slow figure holds the messages behind it; a figure gets 20 seconds. The page
+needs a web UI that includes `visual-render.html`: an older build answers that
+address with its home page, which ACECode recognises (the page never fetched the
+figure) and treats as a failure. Scripts that wait on the clock in a loop never
+finish there, because time only moves while the page is idle.
+
+When the figure cannot be drawn (no browser, a script error or timeout, a blank
+picture, an older web UI, a limit it cannot reach), the card is not sent and
+`fallback_text` goes out as `send_text` instead: the placeholder line for `visual`, the original fenced
 source for `mermaid`. A plugin without `image` keeps the old behaviour: no
 markers, `visual` blocks become the placeholder line and `mermaid` blocks stay in
 the text as code.

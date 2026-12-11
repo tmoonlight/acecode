@@ -589,7 +589,7 @@ static HookProcessResult run_hook_process_impl(
             break;
         }
         DWORD wait = WaitForSingleObject(pi.hProcess, 0);
-        if (wait == WAIT_OBJECT_0) break;
+        if (wait == WAIT_OBJECT_0 && (!process_job || !options.tree_done || options.tree_done())) break;
         if (options.abort_flag && options.abort_flag->load()) {
             result.aborted = true;
             terminate_child();
@@ -792,6 +792,22 @@ static HookProcessResult run_hook_process_impl(
         pid_t done = waitpid(pid, &status, WNOHANG);
         if (done == pid) {
             status_valid = true;
+            if (options.terminate_process_tree && options.tree_done) {
+                // The group outlives its leader until the caller has what it needs.
+                while (!options.tree_done()) {
+                    if (options.abort_flag && options.abort_flag->load()) {
+                        result.aborted = true;
+                        break;
+                    }
+                    if (has_timeout && elapsed_ms_since(started_at) >= options.timeout_ms) {
+                        result.timed_out = true;
+                        break;
+                    }
+                    drain_output();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                kill(-pid, SIGKILL);
+            }
             break;
         }
         if (done < 0 && errno != EINTR) break;

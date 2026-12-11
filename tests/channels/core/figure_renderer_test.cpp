@@ -16,7 +16,10 @@
 namespace acecode::channels::core {
 namespace {
 
-// 场景:渲染页按 token 取图的源码。期望:取到的是登记时的类型与源码;忘掉之后、或 token 不存在时取不到。
+// 场景:渲染页按 token 取图的源码。期望:取到的是登记时的类型与源码,并记下「已取过」;
+// 忘掉之后、或 token 不存在时取不到。
+// 「已取过」用来认出打开的不是渲染页:旧网页没有 visual-render.html 时浏览器截到的是首页,
+// 那张图从没取过源码,不能当图发出去。
 TEST(FigureRenderer, SourcesAreHandedOutByToken) {
     const auto token = register_figure_source("mermaid", "graph TD; A-->B");
     EXPECT_GE(token.size(), 16u);
@@ -24,8 +27,10 @@ TEST(FigureRenderer, SourcesAreHandedOutByToken) {
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(found->value("kind", ""), "mermaid");
     EXPECT_EQ(found->value("source", ""), "graph TD; A-->B");
+    EXPECT_TRUE(figure_source_fetched(token));
     forget_figure_source(token);
     EXPECT_FALSE(find_figure_source(token).has_value());
+    EXPECT_FALSE(figure_source_fetched(token));
     EXPECT_FALSE(find_figure_source("no-such-token").has_value());
 }
 

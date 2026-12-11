@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -61,6 +62,12 @@ struct HookProcessOptions {
     // Preserve NUL record delimiters while normalizing each field to UTF-8.
     // Text-oriented callers keep the existing whole-buffer behavior by default.
     bool preserve_stdout_nuls = false;
+    // With terminate_process_tree: the direct child exiting does not end the run
+    // while tree_done() returns false, because a launcher (Edge's msedge.exe) can
+    // exit at once and leave the real work to processes it started. Polled until
+    // it returns true, the timeout passes or abort_flag is set; then whatever is
+    // left of the tree (job object / process group) is killed.
+    std::function<bool()> tree_done;
 };
 
 std::string resolve_hook_command_path(const std::string& command);

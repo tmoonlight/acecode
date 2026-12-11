@@ -178,6 +178,75 @@ TEST(HookRunner, ChildDoesNotInheritUnrelatedOpenFiles) {
 }
 #endif
 
+namespace {
+
+// 起一个后台进程后立刻退出的命令(像 Edge 的启动器):后台进程等 seconds 秒后在 cwd 里写 marker.txt。
+std::string background_marker_command(int seconds) {
+#ifdef _WIN32
+    // ping -n N 大约等 N-1 秒。
+    return "start \"\" /b cmd /d /c \"ping -n " + std::to_string(seconds + 1) +
+           " 127.0.0.1 >nul & echo done>marker.txt\"";
+#else
+    return "(sleep " + std::to_string(seconds) + "; echo done > marker.txt) &";
+#endif
+}
+
+std::filesystem::path fresh_dir(const std::string& name) {
+    const auto dir = std::filesystem::temp_directory_path() /
+        ("acecode-tree-" + name + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+} // namespace
+
+// 场景:命令起了一个后台进程就退出,活由后台进程稍后做完(Edge 截图就是这样:启动器几十毫秒退出,
+// 真正的浏览器稍后写出截图)。调用方给了 tree_done:看到后台进程的产物才算完。
+// 期望:直接子进程退出后运行器继续等,直到 tree_done 为真才返回;不算超时,产物已经在了。
+// 回归:没有这个选项时,terminate_process_tree 在直接子进程退出时就关掉作业对象,后台进程被一起
+// 结束,截图永远写不出来;不挂进程树又会在浏览器卡住时留下一堆进程。
+TEST(HookRunner, TreeDoneKeepsTheTreeAliveAfterTheLauncherExits) {
+    const auto dir = fresh_dir("done");
+    const auto marker = dir / "marker.txt";
+    acecode::HookProcessOptions options;
+    options.timeout_ms = 15000;
+    options.terminate_process_tree = true;
+    options.tree_done = [&marker] {
+        std::error_code ec;
+        return std::filesystem::exists(marker, ec);
+    };
+    const auto result =
+        acecode::run_hook_shell_command(background_marker_command(1), "", acecode::path_to_utf8(dir), options);
+    EXPECT_TRUE(result.started) << result.error;
+    EXPECT_FALSE(result.timed_out);
+    EXPECT_TRUE(std::filesystem::exists(marker));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+// 场景:同样的后台进程要 3 秒才做完,tree_done 一直不成立(像浏览器里的图脚本死循环),超时 600 毫秒。
+// 期望:按超时返回,并且剩下的后台进程被结束:之后再等 4 秒,产物也不会出现。
+TEST(HookRunner, TreeDoneTimeoutKillsWhatIsLeftOfTheTree) {
+    const auto dir = fresh_dir("timeout");
+    const auto marker = dir / "marker.txt";
+    acecode::HookProcessOptions options;
+    options.timeout_ms = 600;
+    options.terminate_process_tree = true;
+    options.tree_done = [] { return false; };
+    const auto started = std::chrono::steady_clock::now();
+    const auto result =
+        acecode::run_hook_shell_command(background_marker_command(3), "", acecode::path_to_utf8(dir), options);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started);
+    EXPECT_TRUE(result.started) << result.error;
+    EXPECT_TRUE(result.timed_out);
+    EXPECT_LT(elapsed.count(), 3000);
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    EXPECT_FALSE(std::filesystem::exists(marker));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 TEST(HookRunner, BoundedOptionsStopAtStdoutLineLimit) {
     acecode::platform::ProcessSpec cmd;
 #ifdef _WIN32
