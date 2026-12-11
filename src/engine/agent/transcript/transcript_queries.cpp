@@ -1,4 +1,5 @@
 #include "transcript_queries.hpp"
+#include "llm/message_predicates.hpp"
 #include "session/tool_result_storage.hpp"
 #include "agent/compaction/compact.hpp"
 #include "session/compact_checkpoint.hpp"
@@ -20,6 +21,7 @@ bool is_transcript_bookkeeping(const ChatMessage& message) {
     return message.is_meta || is_file_checkpoint_message(message) ||
            is_compact_checkpoint_message(message) ||
            is_turn_timing_message(message) || is_turn_net_diff_message(message) ||
+           is_recorded_background_notice(message.metadata) ||
            web::is_hidden_goal_context_message(message);
 }
 

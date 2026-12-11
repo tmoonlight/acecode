@@ -19,6 +19,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,8 @@ enum class BackgroundTaskKind { Shell, Agent };
 enum class BackgroundTaskState { Running, Completed, Failed, Stopped };
 // 进入后台的原因:决定工具结果与界面怎么说。
 enum class BackgroundOrigin { Requested, Timeout, UserMessage, UserRequest };
+// 谁让它停的:用户停了这个任务 / 模型用工具停的 / 会话的工作被停止,连带停掉。
+enum class BackgroundStopCause { User, Model, WorkStopped };
 
 struct BackgroundTaskInfo {
     std::string id;
@@ -51,13 +54,14 @@ struct BackgroundTaskInfo {
     int exit_code = -1;
     std::uint64_t output_bytes = 0;
     bool monitor = false;          // 逐行通知
-    std::string stop_reason;       // Stopped 时:user / limit / shutdown
+    std::string stop_reason;       // Stopped 时:user / model / work_stopped / limit / shutdown
     std::string error;             // 启动失败 / 子代理失败原因
 };
 
 const char* background_task_kind_name(BackgroundTaskKind kind);
 const char* background_task_state_name(BackgroundTaskState state);
 const char* background_origin_name(BackgroundOrigin origin);
+const char* background_stop_reason(BackgroundStopCause cause);
 nlohmann::json background_task_to_json(const BackgroundTaskInfo& info);
 
 // 投给模型的一条通知。text 是模型看到的正文,metadata 进消息的
@@ -66,7 +70,17 @@ struct BackgroundNotice {
     std::string task_id;
     std::string text;
     nlohmann::json metadata;
+    // 会话空闲时要不要为它开新回合。有人停掉的任务不叫醒:停的人已经知道了,
+    // 模型在下一回合看到记录即可(自然结束、到时限、有新输出才叫醒)。
     bool trigger_turn = true;
+};
+
+// stop_and_wait 的结果。finished 有值 = 任务已经结束,通知由调用方直接用掉;
+// 受理了但没等到结束时为空,结束时照常投通知。
+struct BackgroundStopResult {
+    bool accepted = false;
+    std::string error;
+    std::optional<BackgroundNotice> finished;
 };
 
 struct BackgroundAgentOutcome {
@@ -84,6 +98,9 @@ std::string format_background_quiet_checkin(const BackgroundTaskInfo& info,
                                             std::int64_t silent_ms);
 std::string format_background_agent_completion(const BackgroundTaskInfo& info,
                                                const BackgroundAgentOutcome& outcome);
+// 会话的工作被停止时,不归登记表管的子代理(网状蜂群)也被停掉:给停止方的同格式通知。
+BackgroundNotice make_stopped_agent_notice(const std::string& child_session_id,
+                                           const std::string& title);
 // 「…已转到后台」的工具结果说明(给模型)。
 std::string format_backgrounded_tool_result(const BackgroundTaskInfo& info,
                                             std::int64_t foreground_timeout_ms,
@@ -159,7 +176,13 @@ public:
     std::string watch_agent(AgentWatch watch);
 
     // 停止一个运行中的任务;已结束 / 不存在返回 false 并写 error。
-    bool stop(const std::string& id, std::string& error);
+    bool stop(const std::string& id, BackgroundStopCause cause, std::string& error);
+    // 模型用工具停止任务:等它真正结束,把结果直接交给工具,不再另发通知。
+    // 等到 timeout 或 abort_flag 置位还没结束就放弃等待,结束时照常通知。
+    BackgroundStopResult stop_and_wait(const std::string& id, std::chrono::milliseconds timeout,
+                                       const std::atomic<bool>* abort_flag = nullptr);
+    // 会话的工作被停止:停掉全部后台子代理;include_commands 时后台命令也停。
+    void stop_running(bool include_commands);
     // wait_subagent 已经同步拿到了结果:之后这个子代理结束时不再发通知。
     void consume_agent_result(const std::string& child_session_id);
 
@@ -179,6 +202,8 @@ public:
 
 private:
     void ensure_pump_locked();
+    std::shared_ptr<Task> request_stop(const std::string& id, BackgroundStopCause cause,
+                                       bool claim_result, std::string& error);
 
     std::shared_ptr<Shared> shared_;
     acecode::JoiningThread pump_;

@@ -21,6 +21,9 @@ bool is_compact_summary_message(const ChatMessage& msg);
 inline constexpr const char* kBackgroundTaskMetadataKey = "background_task";
 bool is_background_task_metadata(const nlohmann::json& metadata);
 bool is_background_task_message(const ChatMessage& msg);
+// 只写进记录、没有开回合的通知(有人停掉的任务、会话被停止之后到的):判断「对话停在哪条
+// 消息」(重试最后一条用户消息)时跳过它们。
+bool is_recorded_background_notice(const nlohmann::json& metadata);
 // TUI / 消息通道等纯文本界面显示的说明(标题行 + 通知正文);不是后台任务通知时为空。
 std::string background_task_display_text(const ChatMessage& msg);
 

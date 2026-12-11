@@ -10,6 +10,7 @@
 #include "agent/detail/agent_payloads.hpp"
 #include "agent/goal/goal_runtime.hpp"
 #include "agent/hook_bridge/agent_hook_bridge.hpp"
+#include "agent/mailbox/agent_mailbox.hpp"
 #include "agent/model_step/model_step_recorder.hpp"
 #include "agent/model_step/provider_stream_collector.hpp"
 #include "agent/progress/activity_narrator.hpp"
@@ -142,6 +143,7 @@ void TurnRunner::run(TurnContext& turn, const UserInput& input, bool hidden_goal
     // 本回合的系统提示与可写根一致且回合内不变(prompt cache 前缀稳定)。
     boundary_.refresh_workspace_folders(session_);
     security_.runtime().set_workspace_writable_roots(boundary_.writable_workspace_folders(session_));
+    mailbox_.release();
     abort_.clear();
     interrupt_ = false;
     busy_ = true;

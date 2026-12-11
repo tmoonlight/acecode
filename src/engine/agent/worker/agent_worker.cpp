@@ -6,6 +6,7 @@
 #include "agent/hook_bridge/agent_hook_bridge.hpp"
 #include "agent/turn/turn_outcome.hpp"
 #include "agent/worker/agent_task_queue.hpp"
+#include "agent/background/notice_mail.hpp"
 #include "agent/mailbox/agent_mailbox.hpp"
 #include "agent/detail/agent_payloads.hpp"
 #include "utils/encoding.hpp"
@@ -29,10 +30,14 @@ void AgentLoop::worker_main() {
             switch (task.kind) {
             case WorkerTask::Kind::Chat:
                 if (task.mailbox_wake) {
+                    // Notices nobody has to answer go into the transcript now, so
+                    // they precede the next user message and survive a restart.
+                    record_silent_notices();
                     // Codex maybe_start_turn_for_pending_work: only trigger mail
                     // starts a turn; a running turn may already have taken it.
                     agent::AgentMailbox::Mail mail;
                     if (!mailbox_->has_trigger_turn() || !mailbox_->pop_front(mail)) break;
+                    agent::complete_notice_mail(mail.input, *mailbox_, /*recorded=*/false);
                     run_agent_with_input(mail.input, false);
                     break;
                 }

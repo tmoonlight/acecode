@@ -2668,6 +2668,12 @@ to the background (timeout, a steered user message, or `POST /background`), and 
 `spawn_subagent(wait=false)` / subagent waits that were moved to the background. A finished
 task posts a user-role notice with `metadata.background_task` into the session mailbox: a
 running turn receives it at its next model boundary, an idle session starts a new turn.
+Two kinds of notice never start a turn: a task somebody stopped, and any notice that arrives
+after the user stopped the session and before its next turn. They are appended to the
+transcript at once with `metadata.background_task.recorded: true`.
+
+Stopping a session (WebSocket `abort`) also stops its background subagents; its background
+commands keep running. Stopping a subagent also stops the commands it started.
 A session that is not loaded has no background tasks; daemon shutdown or session
 destruction kills running background commands.
 
@@ -2692,7 +2698,9 @@ Task object (`background_task_to_json`):
 - `kind`: `shell` or `agent` (an agent task's `id` is the child session id, also in
   `child_session_id`).
 - `state`: `running`, `completed`, `failed` (non-zero exit or launch error), `stopped`
-  (`stop_reason`: `user`, `limit`, `shutdown`).
+  (`stop_reason`: `user` stopped this task, `model` used `stop_background_task`,
+  `work_stopped` together with the session's work, `limit`, `shutdown`; absent when a
+  subagent was interrupted some other way).
 - `origin`: `requested`, `timeout`, `user_message`, `user_request`.
 - Finished shell tasks add `exit_code` and `ended_at_ms`; `monitor: true` marks commands
   whose new output lines are also delivered while they run.
@@ -2710,7 +2718,8 @@ the cleaned output, starting at a whole line. `404` for an unknown session or ta
 
 Kills a background command's process tree, or interrupts a background subagent's turn.
 `200 {"ok": true, "task_id": "..."}`; `409 {"error": "..."}` when the task is not running.
-The final state arrives as a `background_task` event and a completion notice.
+The final state arrives as a `background_task` event. The notice for the model is delivered to
+a running turn; an idle session only records it and does not start a turn.
 
 #### `POST /api/sessions/:id/background`
 

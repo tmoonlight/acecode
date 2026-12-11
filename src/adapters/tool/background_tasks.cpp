@@ -1,4 +1,5 @@
 #include "background_tasks.hpp"
+#include "background_notice.hpp"
 #include "shell_output_files.hpp"
 
 #include "llm/tool_protocol_names.hpp"
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <random>
 #include <sstream>
+#include <thread>
 
 namespace acecode {
 
@@ -65,6 +67,19 @@ std::string utf8_suffix(const std::string& text, std::size_t max_bytes) {
     return text.substr(start);
 }
 
+std::string started_and_ended_line(const BackgroundTaskInfo& info) {
+    if (info.started_at_ms <= 0 || info.ended_at_ms <= 0) return {};
+    return "Started: " + background_local_time_text(info.started_at_ms) +
+           ". Ended: " + background_local_time_text(info.ended_at_ms) + ".\n";
+}
+
+std::string stopped_by_text(const std::string& stop_reason) {
+    if (stop_reason == "user") return "The user stopped it";
+    if (stop_reason == "model") return "It was stopped, as you requested,";
+    if (stop_reason == "work_stopped") return "It was stopped together with your work";
+    return "It was stopped";
+}
+
 void append_tail(std::string& tail, const std::string& text) {
     tail += text;
     if (tail.size() > kTailKeepBytes * 2) tail = utf8_suffix(tail, kTailKeepBytes);
@@ -94,6 +109,15 @@ const char* background_origin_name(BackgroundOrigin origin) {
         case BackgroundOrigin::UserRequest: return "user_request";
     }
     return "requested";
+}
+
+const char* background_stop_reason(BackgroundStopCause cause) {
+    switch (cause) {
+        case BackgroundStopCause::User: return "user";
+        case BackgroundStopCause::Model: return "model";
+        case BackgroundStopCause::WorkStopped: return "work_stopped";
+    }
+    return "user";
 }
 
 nlohmann::json background_task_to_json(const BackgroundTaskInfo& info) {
@@ -153,13 +177,14 @@ std::string format_background_completion(const BackgroundTaskInfo& info,
     out << ">\n";
     out << "Command: " << info.command << "\n";
     const std::int64_t ran = info.ended_at_ms > info.started_at_ms ? info.ended_at_ms - info.started_at_ms : 0;
+    out << started_and_ended_line(info);
     if (!info.error.empty()) {
         out << "It failed to run: " << info.error << "\n";
     } else if (info.state == BackgroundTaskState::Stopped) {
         if (info.stop_reason == "limit") {
             out << "It was stopped after reaching its background time limit (" << background_duration_text(ran) << ").\n";
         } else {
-            out << "It was stopped at the user's or your request after " << background_duration_text(ran) << ".\n";
+            out << stopped_by_text(info.stop_reason) << " after " << background_duration_text(ran) << ".\n";
         }
     } else {
         out << "It finished after " << background_duration_text(ran) << " with exit code " << info.exit_code << ".\n";
@@ -210,10 +235,11 @@ std::string format_background_agent_completion(const BackgroundTaskInfo& info,
         << background_task_state_name(outcome.state) << "\">\n";
     out << "Subagent session: " << info.child_session_id << "\n";
     if (!info.title.empty()) out << "Task: " << info.title << "\n";
+    out << started_and_ended_line(info);
     if (outcome.state == BackgroundTaskState::Completed) {
         out << "Final reply:\n" << (outcome.text.empty() ? std::string("(no final reply)") : outcome.text);
     } else if (outcome.state == BackgroundTaskState::Stopped) {
-        out << "It was stopped before finishing.";
+        out << stopped_by_text(info.stop_reason) << " before it finished.";
         if (!outcome.text.empty()) out << " Partial output:\n" << outcome.text;
     } else {
         out << "It failed before finishing.";
@@ -291,6 +317,7 @@ struct BackgroundTaskRegistry::Task {
     std::chrono::milliseconds quiet_interval{0};
     std::int64_t max_runtime_ms = 0;
     bool stop_requested = false;
+    BackgroundStopCause stop_cause = BackgroundStopCause::User; // stop_requested 时有效
     // 逐行通知
     std::string partial_line;
     std::string pending_lines;
@@ -303,6 +330,9 @@ struct BackgroundTaskRegistry::Task {
     std::chrono::steady_clock::time_point next_agent_poll;
     bool stop_signalled = false;
     bool consumed = false;
+    // stop_and_wait 正在等结果:结束通知放进 claimed_notice,不投给 Sink。
+    bool result_claimed = false;
+    std::optional<BackgroundNotice> claimed_notice;
     // 结束通知已生成、还没交给 Sink:这段时间仍算活跃(headless 等待、子代理完成判定)。
     bool delivering = false;
 };
@@ -368,7 +398,22 @@ BackgroundNotice make_notice(const BackgroundTaskInfo& info, std::string text, c
     notice.text = std::move(text);
     notice.metadata = background_task_to_json(info);
     notice.metadata["event"] = event;
+    notice.metadata["notified_at_ms"] = now_ms();
     return notice;
+}
+
+// 任务结束的通知该去哪里:没人要了就丢掉,stop_and_wait 在等就交给它,否则投给会话。
+// 有人要求停止的任务不叫醒会话(包括刚要停就自己跑完了的)。
+void route_finished_notice(BackgroundTaskRegistry::Task& task, BackgroundNotice notice, bool closed,
+                           PumpEvent& event) {
+    if (closed || task.consumed) return;
+    notice.trigger_turn = !task.stop_requested;
+    if (task.result_claimed) {
+        task.claimed_notice = std::move(notice);
+        return;
+    }
+    event.notice = std::move(notice);
+    task.delivering = true;
 }
 
 void finish_shell(BackgroundTaskRegistry::Task& task, BackgroundTaskState state,
@@ -393,12 +438,9 @@ void finish_shell(BackgroundTaskRegistry::Task& task, BackgroundTaskState state,
     task.process.reset();
     PumpEvent event;
     event.changed = task.info;
-    if (!closed) {
-        event.notice = make_notice(task.info,
-            format_background_completion(task.info, background_output_tail(task.tail, kNotificationTailBytes)),
-            "finished");
-        task.delivering = true;
-    }
+    route_finished_notice(task, make_notice(task.info,
+        format_background_completion(task.info, background_output_tail(task.tail, kNotificationTailBytes)),
+        "finished"), closed, event);
     events.push_back(std::move(event));
 }
 
@@ -412,7 +454,7 @@ void step_shell(BackgroundTaskRegistry::Task& task, const BackgroundRegistryOpti
     }
     if (task.stop_requested) {
         task.process->kill_tree(1000, true);
-        finish_shell(task, BackgroundTaskState::Stopped, "user", closed, events);
+        finish_shell(task, BackgroundTaskState::Stopped, background_stop_reason(task.stop_cause), closed, events);
         return;
     }
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - task.started).count();
@@ -476,14 +518,15 @@ void step_agent(BackgroundTaskRegistry::Task& task, const BackgroundRegistryOpti
     if (!outcome) return;
     task.info.state = outcome->state;
     task.info.ended_at_ms = now_ms();
-    if (outcome->state == BackgroundTaskState::Stopped) task.info.stop_reason = "user";
+    // 没经过登记表就停下的子代理不知道是谁停的,原因留空,照常叫醒。
+    if (outcome->state == BackgroundTaskState::Stopped && task.stop_requested) {
+        task.info.stop_reason = background_stop_reason(task.stop_cause);
+    }
     if (outcome->state == BackgroundTaskState::Failed) task.info.error = outcome->text;
     PumpEvent event;
     event.changed = task.info;
-    if (!closed && !task.consumed) {
-        event.notice = make_notice(task.info, format_background_agent_completion(task.info, *outcome), "finished");
-        task.delivering = true;
-    }
+    route_finished_notice(task, make_notice(task.info,
+        format_background_agent_completion(task.info, *outcome), "finished"), closed, event);
     events.push_back(std::move(event));
 }
 
@@ -504,6 +547,13 @@ void prune_finished_locked(std::vector<TaskPtr>& tasks) {
     }), tasks.end());
 }
 
+// 调用方持有 task.mu。已经有人要求停止时,原因以先到的为准。
+void mark_stop(BackgroundTaskRegistry::Task& task, BackgroundStopCause cause) {
+    if (task.stop_requested) return;
+    task.stop_requested = true;
+    task.stop_cause = cause;
+}
+
 bool any_running(const std::vector<TaskPtr>& tasks) {
     for (const auto& task : tasks) {
         std::lock_guard<std::mutex> lock(task->mu);
@@ -515,19 +565,17 @@ bool any_running(const std::vector<TaskPtr>& tasks) {
 // 后台命令结束时找一遍它生成的文件,记进完成通知的元数据(摘要面板「产物」
 // 用,shell_output_files.hpp)。在这里做而不在 finish_shell 里做:要扫工作目录,
 // 不能放在登记表的锁里。
-void attach_output_files(PumpEvent& event) {
-    if (!event.notice || !event.changed) return;
-    const BackgroundTaskInfo& info = *event.changed;
+void attach_output_files(BackgroundNotice& notice, const BackgroundTaskInfo& info) {
     if (info.kind != BackgroundTaskKind::Shell || info.state == BackgroundTaskState::Running) return;
     const ShellOutputProbe probe = make_shell_output_probe(info.command, info.cwd, info.started_at_ms);
-    auto files = collect_shell_output_files(probe, info.command, event.notice->text);
-    if (!files.empty()) event.notice->metadata["output_files"] = std::move(files);
+    auto files = collect_shell_output_files(probe, info.command, notice.text);
+    if (!files.empty()) notice.metadata["output_files"] = std::move(files);
 }
 
 void deliver(const BackgroundTaskRegistry::Sink& sink, std::vector<PumpEvent>& events) {
     for (auto& event : events) {
         try {
-            attach_output_files(event);
+            if (event.notice && event.changed) attach_output_files(*event.notice, *event.changed);
             if (event.changed && sink.changed) sink.changed(*event.changed);
             if (event.notice && sink.notify) sink.notify(std::move(*event.notice));
         } catch (const std::exception& error) {
@@ -608,6 +656,22 @@ std::string ensure_output_file(const std::string& output_dir, const std::string&
 }
 
 } // namespace
+
+BackgroundNotice make_stopped_agent_notice(const std::string& child_session_id,
+                                           const std::string& title) {
+    BackgroundTaskInfo info;
+    info.id = child_session_id;
+    info.kind = BackgroundTaskKind::Agent;
+    info.state = BackgroundTaskState::Stopped;
+    info.child_session_id = child_session_id;
+    info.title = title;
+    info.ended_at_ms = now_ms();
+    info.stop_reason = background_stop_reason(BackgroundStopCause::WorkStopped);
+    BackgroundNotice notice = make_notice(
+        info, format_background_agent_completion(info, {BackgroundTaskState::Stopped, {}}), "finished");
+    notice.trigger_turn = false;
+    return notice;
+}
 
 BackgroundTaskRegistry::BackgroundTaskRegistry(BackgroundRegistryOptions options)
     : shared_(std::make_shared<Shared>()) {
@@ -736,7 +800,8 @@ std::string BackgroundTaskRegistry::watch_agent(AgentWatch watch) {
     return info.id;
 }
 
-bool BackgroundTaskRegistry::stop(const std::string& id, std::string& error) {
+std::shared_ptr<BackgroundTaskRegistry::Task> BackgroundTaskRegistry::request_stop(
+    const std::string& id, BackgroundStopCause cause, bool claim_result, std::string& error) {
     TaskPtr target;
     {
         std::lock_guard<std::mutex> lock(shared_->mu);
@@ -747,18 +812,64 @@ bool BackgroundTaskRegistry::stop(const std::string& id, std::string& error) {
     }
     if (!target) {
         error = "unknown background task: " + id;
-        return false;
+        return nullptr;
     }
     {
         std::lock_guard<std::mutex> lock(target->mu);
         if (target->info.state != BackgroundTaskState::Running) {
             error = "background task " + id + " is not running";
-            return false;
+            return nullptr;
         }
-        target->stop_requested = true;
+        mark_stop(*target, cause);
+        if (claim_result) target->result_claimed = true;
     }
     shared_->cv.notify_all();
-    return true;
+    return target;
+}
+
+bool BackgroundTaskRegistry::stop(const std::string& id, BackgroundStopCause cause, std::string& error) {
+    return request_stop(id, cause, false, error) != nullptr;
+}
+
+BackgroundStopResult BackgroundTaskRegistry::stop_and_wait(
+    const std::string& id, std::chrono::milliseconds timeout, const std::atomic<bool>* abort_flag) {
+    BackgroundStopResult result;
+    const auto task = request_stop(id, BackgroundStopCause::Model, true, result.error);
+    if (!task) return result;
+    result.accepted = true;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    BackgroundTaskInfo info;
+    while (true) {
+        {
+            std::lock_guard<std::mutex> lock(task->mu);
+            const bool running = task->info.state == BackgroundTaskState::Running;
+            if (!running || std::chrono::steady_clock::now() >= deadline ||
+                (abort_flag && abort_flag->load())) {
+                // 还在跑就放弃认领:之后的结束通知照常投给会话。
+                task->result_claimed = false;
+                result.finished = std::move(task->claimed_notice);
+                task->claimed_notice.reset();
+                info = task->info;
+                break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (result.finished) attach_output_files(*result.finished, info);
+    return result;
+}
+
+void BackgroundTaskRegistry::stop_running(bool include_commands) {
+    {
+        std::lock_guard<std::mutex> lock(shared_->mu);
+        for (const auto& task : shared_->tasks) {
+            std::lock_guard<std::mutex> task_lock(task->mu);
+            if (task->info.state != BackgroundTaskState::Running) continue;
+            if (task->info.kind != BackgroundTaskKind::Agent && !include_commands) continue;
+            mark_stop(*task, BackgroundStopCause::WorkStopped);
+        }
+    }
+    shared_->cv.notify_all();
 }
 
 void BackgroundTaskRegistry::consume_agent_result(const std::string& child_session_id) {

@@ -362,6 +362,10 @@ nlohmann::json TuiApp::ask_questions(const nlohmann::json& payload,
 }
 std::string TuiApp::parent_session_id() { return session_manager_.current_session_id(); }
 AgentLoop* TuiApp::main_agent_loop() { return agent_loop_.get(); }
+void TuiApp::stop_main_work() {
+    if (subagent_host_) subagent_host_->stop_main_work();
+    else if (agent_loop_) agent_loop_->stop_work(AgentLoop::StopScope::MainSession);
+}
 void TuiApp::subagent_spawned(const std::string& id, const std::string& prompt) {
     subagent_host_->on_spawned(id, prompt);
 }

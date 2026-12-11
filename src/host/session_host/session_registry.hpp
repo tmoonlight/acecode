@@ -410,6 +410,14 @@ public:
     WebWorktreeResult enter_worktree_for_web(const std::string& id,
                                              const std::string& base_branch);
 
+    // 用户停止一个会话(session_registry_stop.cpp)。主会话:停回合和它的子代理,后台命令
+    // 继续跑;子代理:连同它启动的后台命令一起停,父会话的后台任务记为「用户停的」。
+    // 只想中止回合(修复会话、关闭流程)直接用 AgentLoop::abort()。
+    bool stop_by_user(const std::string& id);
+    // Installed by MeshAgentService: stops every mesh agent below the session.
+    using AgentTreeStop = std::function<void(const std::string& session_id)>;
+    void set_agent_tree_stop(AgentTreeStop stop);
+
     // ---- 蜂群模式(会话级 off / star / mesh,session_registry_swarm.cpp)----
     // Installed by MeshAgentService: a non-empty result refuses the change
     // (leaving mesh while the agent tree still has running work).
@@ -465,6 +473,7 @@ private:
     std::unordered_set<std::string>                               resume_inflight_;
     mutable std::mutex swarm_guard_mu_;
     SwarmModeGuard swarm_guard_;
+    AgentTreeStop agent_tree_stop_; // Guarded by swarm_guard_mu_.
     FollowUpPromptService follow_up_prompts_;
     ReapingThreadSet title_threads_;
     ReapingThreadSet lifecycle_threads_;

@@ -128,8 +128,16 @@ public:
                            const std::string& stderr_text,
                            int exit_code);
 
-    // Abort the current inference. Safe to call from any thread.
+    // Abort the current inference. Safe to call from any thread. This only ends
+    // the turn; a person stopping the session goes through stop_work().
     void abort();
+    // 停止这个会话手上的工作(线程安全,不等待结束):中止回合,停掉后台子代理,并且在下一个
+    // 回合开始之前,后台任务的通知只写进记录、不再叫醒会话。
+    //   MainSession:用户停止主会话。后台命令继续跑。
+    //   Subagent:会话本身是被停掉的子代理,它启动的后台命令也一起停——否则命令结束会把
+    //   子代理重新叫醒,父会话也一直等不到它停下。
+    enum class StopScope { MainSession, Subagent };
+    void stop_work(StopScope scope);
     void clear_stale_abort_request();
 
     // Signal the worker thread to exit and wait for it to finish.
@@ -203,14 +211,11 @@ public:
     // 把正在执行的前台工作(bash 命令、等待中的子代理)转到后台,不中断它;
     // 线程安全。返回此刻是否有回合在跑(没有时请求不起作用)。
     bool request_background(BackgroundOrigin reason);
-    // 后台任务的通知进会话邮箱:回合进行中在下一个模型边界插入,
-    // 空闲时(trigger_turn)开一个新回合。
+    // 后台任务的通知进会话邮箱:回合进行中在下一个模型边界插入;空闲时按 trigger_turn
+    // 开新回合,不叫醒的(有人停掉的任务、会话被停止之后到的)只写进记录。
     void deliver_background_notice(BackgroundNotice notice);
     // 还有没结束的后台任务、待投递的通知或待处理的唤醒 / 排队工作。
     bool has_background_activity();
-
-    // Legacy cancel alias
-    void cancel() { abort(); }
 
     // Clear all messages (for /clear command)
     void clear_messages();
@@ -412,6 +417,7 @@ private:
     void reload_exec_rules();
     void release_computer_use_session(const std::string& session_id) const;
     void install_background_tasks();
+    void record_silent_notices();
     void emit_background_task_changed(const nlohmann::json& task);
     using WorkerTask = agent::WorkerTask;
 

@@ -3,6 +3,7 @@
 #include "agent/agent_loop.hpp"
 #include "session/session_manager.hpp"
 #include "session/session_storage.hpp"
+#include "tool/background_tasks.hpp"
 #include "utils/logger.hpp"
 
 #include <algorithm>
@@ -13,6 +14,7 @@ SubagentHost::SubagentHost(Deps deps)
     : parent_session_id_(std::move(deps.parent_session_id)),
       publish_tasks_(std::move(deps.publish_tasks)),
       on_permission_request_(std::move(deps.on_permission_request)),
+      main_loop_(std::move(deps.main_loop)),
       // Copied: the mesh service below borrows the same config/expert pointers.
       registry_(deps.registry_deps), client_(registry_) {
     mesh::MeshAgentService::Deps mesh_deps;
@@ -21,7 +23,7 @@ SubagentHost::SubagentHost(Deps deps)
     mesh_deps.config = deps.registry_deps.config;
     mesh_deps.config_mutex = deps.registry_deps.config_mutex;
     mesh_deps.external_root_id = parent_session_id_;
-    mesh_deps.external_root_loop = std::move(deps.main_loop);
+    mesh_deps.external_root_loop = main_loop_;
     mesh_ = std::make_shared<mesh::MeshAgentService>(std::move(mesh_deps));
     mesh_->attach();
     // 网状子 agent 创建 / 换出后恢复时登记为后台任务并(重新)订阅事件。标题事件在
@@ -152,12 +154,21 @@ SubagentHost::list_tasks(const std::string& project_dir) const {
 }
 
 bool SubagentHost::abort_task(const std::string& id) {
-    auto entry = registry_.acquire(id);
-    if (!entry || !entry->loop) return false;
-    entry->loop->abort();
     // BusyChanged(false) 事件随后到达并移除任务;这里不提前动列表,
     // 避免「中止请求发出但子会话还在收尾」期间右侧列消失误导用户。
-    return true;
+    AgentLoop* main = main_loop_ ? main_loop_() : nullptr;
+    std::string error;
+    // 主会话不在 registry 里,它在后台等的子代理要由它自己的登记表来停,
+    // 通知里才分得清是用户停的。
+    if (main && main->background_tasks().stop(id, BackgroundStopCause::User, error)) return true;
+    return registry_.stop_by_user(id);
+}
+
+void SubagentHost::stop_main_work() {
+    AgentLoop* main = main_loop_ ? main_loop_() : nullptr;
+    if (!main) return;
+    main->stop_work(AgentLoop::StopScope::MainSession);
+    if (parent_session_id_) mesh_->stop_descendants(parent_session_id_());
 }
 
 void SubagentHost::respond_permission(const std::string& session_id,

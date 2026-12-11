@@ -10,8 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include "tool/background_notice.hpp"
 #include "tool/background_tasks.hpp"
 #include "tool/bash_tool.hpp"
+#include "tool/stop_background_task_tool.hpp"
 #include "tool/tool_executor.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -147,6 +149,39 @@ TEST(BackgroundTaskFormatting, CompletionNoticeCarriesStateExitCodeFileAndTail) 
     info.stop_reason = "limit";
     EXPECT_NE(format_background_completion(info, "").find("background time limit"), std::string::npos);
     EXPECT_NE(format_background_completion(info, "").find("no output"), std::string::npos);
+
+    // 谁停的要写清楚:以前一律是「the user's or your request」,模型分不清该不该处理。
+    info.stop_reason = "user";
+    EXPECT_NE(format_background_completion(info, "").find("The user stopped it after 3m 12s"), std::string::npos);
+    info.stop_reason = "work_stopped";
+    EXPECT_NE(format_background_completion(info, "").find("stopped together with your work"), std::string::npos);
+    // 模型没有时钟:开始和结束的绝对时刻都给出来。
+    EXPECT_NE(format_background_completion(info, "").find(
+        "Started: " + background_local_time_text(info.started_at_ms) +
+        ". Ended: " + background_local_time_text(info.ended_at_ms)), std::string::npos);
+}
+
+// 场景:通知送到模型时才知道的信息——晚了多久送到、会话在任务运行期间被用户停过、没有为它开回合。
+// 期望:都写在 <background-task> 标签里面(界面按结尾的标签剥壳);只记录的通知在元数据里有
+// recorded 标记;停止发生在任务启动之前时与它无关,不提。
+TEST(BackgroundTaskFormatting, DeliveryNoteStaysInsideTheTagAndOnlyMentionsRelevantStops) {
+    const std::string original = "<background-task id=\"bg_1\">\nbody\n</background-task>";
+    const std::int64_t started = 1796907818000;
+    nlohmann::json task = {{"started_at_ms", started}, {"notified_at_ms", started + 60000}};
+
+    std::string prompt = original;
+    complete_background_notice(prompt, task, {started + 61000, started - 5000, true, false});
+    EXPECT_EQ(prompt, original);
+    EXPECT_FALSE(task.contains("recorded"));
+
+    std::string late = original;
+    complete_background_notice(late, task, {started + 165000, started + 30000, true, true});
+    EXPECT_NE(late.find("1m 45s later"), std::string::npos);
+    EXPECT_NE(late.find("The user stopped your work at " + background_local_time_text(started + 30000)),
+              std::string::npos);
+    EXPECT_NE(late.find("You were not woken"), std::string::npos);
+    EXPECT_EQ(late.substr(late.size() - 18), "</background-task>");
+    EXPECT_TRUE(task.value("recorded", false));
 }
 
 // 场景:输出很长时通知只带末尾。期望:从一整行开始截,并标出前面被省略;
@@ -254,8 +289,8 @@ TEST(BackgroundTaskRegistryTest, FinishedNoticeCarriesFilesTheCommandProduced) {
     std::filesystem::remove_all(dir);
 }
 
-// 场景:模型 / 用户停止一个还在跑的后台命令。期望:几秒内结束,通知状态 stopped;
-// 再停一次报「不在运行」。
+// 场景:用户在界面上停止一个还在跑的后台命令。期望:几秒内结束,通知状态 stopped、原因 user,
+// 并且不叫醒会话(回归:以前默认叫醒,用户刚停掉任务主代理就开一个新回合);再停一次报「不在运行」。
 TEST(BackgroundTaskRegistryTest, StopKillsRunningCommandAndNotifiesStopped) {
     const auto dir = unique_temp_dir("bg_stop");
     NoticeCollector collector;
@@ -266,11 +301,103 @@ TEST(BackgroundTaskRegistryTest, StopKillsRunningCommandAndNotifiesStopped) {
     ASSERT_FALSE(id.empty()) << failure.message;
     EXPECT_EQ(registry.running_count(), 1u);
     std::string error;
-    ASSERT_TRUE(registry.stop(id, error)) << error;
+    ASSERT_TRUE(registry.stop(id, BackgroundStopCause::User, error)) << error;
     const auto notice = collector.wait_event("finished", 15s);
     ASSERT_TRUE(notice.has_value());
     EXPECT_EQ(notice->metadata.value("state", std::string{}), "stopped");
-    EXPECT_FALSE(registry.stop(id, error));
+    EXPECT_EQ(notice->metadata.value("stop_reason", std::string{}), "user");
+    EXPECT_FALSE(notice->trigger_turn);
+    EXPECT_FALSE(registry.stop(id, BackgroundStopCause::User, error));
+    registry.shutdown();
+    std::filesystem::remove_all(dir);
+}
+
+// 场景:模型用 stop_background_task 停止后台命令。
+// 期望:工具等到命令真的结束,结果里直接有最终状态;登记表不再另发通知(以前工具只说
+// 「停止后会通知你」,随后再来一条通知,同一件事说两遍)。
+TEST(BackgroundTaskRegistryTest, StopToolReturnsTheFinalStateInsteadOfANotice) {
+    const auto dir = unique_temp_dir("bg_stop_tool");
+    NoticeCollector collector;
+    BackgroundTaskRegistry registry;
+    registry.connect(collector.sink());
+    ShellLaunchFailure failure;
+    const std::string id = registry.start_shell(shell_start(kLongCommand, dir), failure);
+    ASSERT_FALSE(id.empty()) << failure.message;
+    const auto tool = create_stop_background_task_tool();
+    const auto result = tool.execute(nlohmann::json{{"task_id", id}}.dump(), background_context(registry, dir));
+    EXPECT_TRUE(result.success);
+    EXPECT_NE(result.output.find("status=\"stopped\""), std::string::npos) << result.output;
+    EXPECT_NE(result.output.find("as you requested"), std::string::npos) << result.output;
+    EXPECT_EQ(result.metadata.value("background_task_id", std::string{}), id);
+    EXPECT_EQ(registry.find(id)->stop_reason, "model");
+    registry.shutdown();
+    EXPECT_EQ(collector.count("finished"), 0u);
+    std::filesystem::remove_all(dir);
+}
+
+// 场景:模型停止一个迟迟停不下来的子代理,等待超时。
+// 期望:停止已受理但没有结果;子代理之后真正停下时照常投一条不叫醒的通知,不会两头落空。
+TEST(BackgroundTaskRegistryTest, StopToolFallsBackToANoticeWhenTheTaskIsSlowToStop) {
+    NoticeCollector collector;
+    BackgroundRegistryOptions options;
+    options.agent_poll_interval = 10ms;
+    BackgroundTaskRegistry registry(options);
+    registry.connect(collector.sink());
+    auto release = std::make_shared<std::atomic<bool>>(false);
+    BackgroundTaskRegistry::AgentWatch watch;
+    watch.child_session_id = "slow-child";
+    watch.poll = [release]() -> std::optional<BackgroundAgentOutcome> {
+        if (!release->load()) return std::nullopt;
+        return BackgroundAgentOutcome{BackgroundTaskState::Stopped, "partial"};
+    };
+    registry.watch_agent(std::move(watch));
+    const auto stopped = registry.stop_and_wait("slow-child", 100ms);
+    EXPECT_TRUE(stopped.accepted);
+    EXPECT_FALSE(stopped.finished.has_value());
+    release->store(true);
+    const auto notice = collector.wait_event("finished", 5s);
+    ASSERT_TRUE(notice.has_value());
+    EXPECT_EQ(notice->metadata.value("stop_reason", std::string{}), "model");
+    EXPECT_FALSE(notice->trigger_turn);
+    registry.shutdown();
+}
+
+// 场景:用户停止主会话的工作(stop_running)。
+// 期望:后台子代理收到停止请求,后台命令继续跑;会话本身是被停掉的子代理时命令也停。
+TEST(BackgroundTaskRegistryTest, StoppingTheWorkStopsSubagentsAndOnlyOptionallyCommands) {
+    const auto dir = unique_temp_dir("bg_stop_work");
+    NoticeCollector collector;
+    BackgroundRegistryOptions options;
+    options.agent_poll_interval = 10ms;
+    BackgroundTaskRegistry registry(options);
+    registry.connect(collector.sink());
+    ShellLaunchFailure failure;
+    const std::string command = registry.start_shell(shell_start(kLongCommand, dir), failure);
+    ASSERT_FALSE(command.empty()) << failure.message;
+    auto stopped = std::make_shared<std::atomic<bool>>(false);
+    BackgroundTaskRegistry::AgentWatch watch;
+    watch.child_session_id = "child";
+    watch.stop = [stopped] { stopped->store(true); };
+    watch.poll = [stopped]() -> std::optional<BackgroundAgentOutcome> {
+        if (!stopped->load()) return std::nullopt;
+        return BackgroundAgentOutcome{BackgroundTaskState::Stopped, "half done"};
+    };
+    registry.watch_agent(std::move(watch));
+
+    registry.stop_running(/*include_commands=*/false);
+    const auto notice = collector.wait_event("finished", 5s);
+    ASSERT_TRUE(notice.has_value());
+    EXPECT_EQ(notice->task_id, "child");
+    EXPECT_EQ(notice->metadata.value("stop_reason", std::string{}), "work_stopped");
+    EXPECT_FALSE(notice->trigger_turn);
+    EXPECT_EQ(registry.find(command)->state, BackgroundTaskState::Running);
+
+    registry.stop_running(/*include_commands=*/true);
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (registry.running_count() > 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(20ms);
+    }
+    EXPECT_EQ(registry.find(command)->stop_reason, "work_stopped");
     registry.shutdown();
     std::filesystem::remove_all(dir);
 }
@@ -290,6 +417,8 @@ TEST(BackgroundTaskRegistryTest, MaxRuntimeStopsCommandWithLimitReason) {
     ASSERT_TRUE(notice.has_value());
     EXPECT_EQ(notice->metadata.value("stop_reason", std::string{}), "limit");
     EXPECT_NE(notice->text.find("background time limit"), std::string::npos);
+    // 不是人停的:会话可能还在等它,照常叫醒。
+    EXPECT_TRUE(notice->trigger_turn);
     registry.shutdown();
     std::filesystem::remove_all(dir);
 }
@@ -334,7 +463,7 @@ TEST(BackgroundTaskRegistryTest, QuietCommandGetsOneCheckinPerDoubledInterval) {
     // 300ms 后提醒一次,下一次要到 900ms;第一次之后 500ms 内不会再来。
     EXPECT_EQ(collector.count("quiet"), 1u);
     std::string error;
-    registry.stop(id, error);
+    registry.stop(id, BackgroundStopCause::User, error);
     registry.shutdown();
     std::filesystem::remove_all(dir);
 }
@@ -422,7 +551,7 @@ TEST(BashToolBackground, ForegroundTimeoutMovesCommandToBackground) {
     EXPECT_EQ(result.output.find("timed out after"), std::string::npos);
     EXPECT_EQ(registry.running_count(), 1u);
     std::string error;
-    registry.stop(result.metadata.value("background_task_id", std::string{}), error);
+    registry.stop(result.metadata.value("background_task_id", std::string{}), BackgroundStopCause::User, error);
     registry.shutdown();
     std::filesystem::remove_all(dir);
 }
@@ -451,7 +580,7 @@ TEST(BashToolBackground, BackgroundSignalHandsRunningCommandOver) {
     EXPECT_EQ(result.metadata.value("background_origin", std::string{}), "user_message");
     EXPECT_EQ(registry.running_count(), 1u);
     std::string error;
-    registry.stop(result.metadata.value("background_task_id", std::string{}), error);
+    registry.stop(result.metadata.value("background_task_id", std::string{}), BackgroundStopCause::User, error);
     registry.shutdown();
     std::filesystem::remove_all(dir);
 }

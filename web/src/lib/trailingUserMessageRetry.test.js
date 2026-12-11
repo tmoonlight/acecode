@@ -57,6 +57,15 @@ for (const output of [[], [{ role: 'assistant', content: 'partial reply' }], [
     assert.equal(retryId(loaded(user, ...output, stopped, { role, content: 'later' })), '');
   }
 }
+// 停止之后后台命令才跑完,daemon 只记一条通知、不开回合:对话仍停在原处,重试照常可用。
+// 真正叫醒过会话的通知(没有 recorded)仍然算后来的内容。
+const recordedNotice = (recorded) => ({
+  role: 'user', content: '<background-task id="bg_1">done</background-task>', id: `notice-${recorded}`,
+  metadata: { background_task: { id: 'bg_1', kind: 'shell', state: 'completed', event: 'finished', recorded } },
+});
+assert.equal(retryId(loaded(user, stopped, recordedNotice(true))), 'user-1');
+assert.equal(retryId(loaded(user, recordedNotice(true), recordedNotice(true))), 'user-1');
+assert.equal(retryId(loaded(user, stopped, recordedNotice(false))), '');
 assert.equal(retryId(loaded(user, { ...stopped, metadata: undefined })), '');
 assert.equal(retryId(loaded(user, { ...stopped, metadata: { turn_interrupt: true } })), '');
 assert.equal(retryId(loaded(user, { ...stopped, metadata: { ...stopped.metadata, retry_user_message_id: 'stale' } })), '');

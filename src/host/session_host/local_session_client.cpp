@@ -269,9 +269,7 @@ LocalSessionClient::snapshot_pending_questions(const std::string& session_id) {
 }
 
 void LocalSessionClient::abort(const std::string& session_id) {
-    auto entry = registry_.acquire(session_id);
-    if (!entry || !entry->loop) return;
-    entry->loop->abort();
+    registry_.stop_by_user(session_id);
 }
 
 } // namespace acecode

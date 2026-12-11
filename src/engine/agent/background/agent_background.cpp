@@ -1,15 +1,30 @@
 // AgentLoop 的后台任务接线:会话级后台任务登记表的创建、完成通知进邮箱、
 // 「转后台」请求,以及给界面(WS 事件 + TUI 回调)的状态变化。
 #include "agent/agent_loop.hpp"
+#include "agent/background/notice_mail.hpp"
 #include "agent/mailbox/agent_mailbox.hpp"
+#include "agent/transcript/transcript_writer.hpp"
 #include "agent/worker/agent_task_queue.hpp"
 #include "llm/message_predicates.hpp"
 #include "session/session_client.hpp"
+#include "tool/background_notice.hpp"
 #include "tool/background_tasks.hpp"
+#include "utils/time.hpp"
 
 #include <utility>
 
 namespace acecode {
+
+void agent::complete_notice_mail(UserInput& input, const AgentMailbox& mailbox, bool recorded) {
+    if (!is_background_task_metadata(input.metadata)) return;
+    const auto stop = mailbox.last_stop();
+    BackgroundDelivery delivery;
+    delivery.delivered_at_ms = utils::now_epoch_ms();
+    delivery.stopped_at_ms = stop.at_ms;
+    delivery.stopped_by_user = stop.by_user;
+    delivery.recorded = recorded;
+    complete_background_notice(input.text, input.metadata[kBackgroundTaskMetadataKey], delivery);
+}
 
 void AgentLoop::install_background_tasks() {
     background_tasks_ = std::make_unique<BackgroundTaskRegistry>();
@@ -34,14 +49,31 @@ bool AgentLoop::request_background(BackgroundOrigin reason) {
     return busy_.load();
 }
 
+void AgentLoop::stop_work(StopScope scope) {
+    // 先按住邮箱再中止:已经排队的唤醒轮到时就不会再开回合。
+    mailbox_->hold({utils::now_epoch_ms(), scope == StopScope::MainSession});
+    abort();
+    background_tasks_->stop_running(scope == StopScope::Subagent);
+}
+
 void AgentLoop::deliver_background_notice(BackgroundNotice notice) {
+    // 「很久没有输出」只是提醒模型去看一眼;会话被停止之后没有人会去看,不留记录。
+    if (mailbox_->held() && notice.metadata.value("event", std::string{}) == "quiet") return;
     UserInput input;
     input.text = std::move(notice.text);
     input.metadata = nlohmann::json::object();
     input.metadata[kBackgroundTaskMetadataKey] = std::move(notice.metadata);
-    // 与跨 agent 信封同一个邮箱:回合进行中在下一个模型边界插入,
-    // trigger_turn 时空闲的会话会开一个新回合。
-    deliver_inter_agent_message(std::move(input), notice.trigger_turn);
+    // 与跨 agent 信封同一个邮箱:回合进行中在下一个模型边界插入。不叫醒的通知也排唤醒任务:
+    // 回合没来得及取走、或会话本来就空闲时,由工作线程写进记录(record_silent_notices)。
+    mailbox_->push({std::move(input), notice.trigger_turn, /*notice=*/true});
+    task_queue_->enqueue_mailbox_wake();
+}
+
+void AgentLoop::record_silent_notices() {
+    for (auto& mail : mailbox_->take_silent_notices()) {
+        agent::complete_notice_mail(mail.input, *mailbox_, /*recorded=*/true);
+        transcript_->commit_inter_agent_message(session_manager_, std::move(mail.input));
+    }
 }
 
 bool AgentLoop::has_background_activity() {

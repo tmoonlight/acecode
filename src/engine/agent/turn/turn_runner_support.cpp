@@ -1,6 +1,7 @@
 #include "turn_runner.hpp"
 #include "turn_context.hpp"
 #include "active_turn_gate.hpp"
+#include "agent/background/notice_mail.hpp"
 #include "agent/mailbox/agent_mailbox.hpp"
 #include "agent/compaction/compaction_controller.hpp"
 #include "agent/request/request_context_source.hpp"
@@ -49,6 +50,7 @@ bool TurnRunner::drain_inputs(bool close_if_empty) {
     // user input keeps this turn open; trigger mail already queued a wake turn.
     if (!close_if_empty || any) {
         for (auto& mail : mailbox_.take_all()) {
+            complete_notice_mail(mail.input, mailbox_, /*recorded=*/false);
             transcript_.commit_inter_agent_message(session_, std::move(mail.input));
             any = true;
         }

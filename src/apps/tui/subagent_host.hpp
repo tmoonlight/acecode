@@ -87,8 +87,10 @@ public:
     // 运行中(registry)+ 已结束(磁盘 meta parent 匹配)合并清单。
     std::vector<TaskListEntry> list_tasks(const std::string& project_dir) const;
 
-    // 中止运行中的子会话(loop abort;不销毁)。返回 false = 未找到。
+    // 用户停止运行中的子会话(连同它启动的后台命令;不销毁)。返回 false = 未找到。
     bool abort_task(const std::string& id);
+    // 用户停止主会话(Esc):停回合和它的全部子代理,后台命令继续跑。
+    void stop_main_work();
 
     // 把 confirm overlay 的用户选择路由回子会话。choice 取
     // "allow" / "allow_session" / "deny"。
@@ -108,6 +110,7 @@ private:
     std::function<void(std::vector<SubagentTaskSnapshot>)> publish_tasks_;
     std::function<void(const std::string&, const std::string&, nlohmann::json)>
         on_permission_request_;
+    std::function<AgentLoop*()> main_loop_;
     std::mutex shutdown_mu_;
     std::atomic<bool> shutting_down_{false};
     mutable std::mutex mu_;
