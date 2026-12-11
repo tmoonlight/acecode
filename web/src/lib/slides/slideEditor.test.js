@@ -379,4 +379,54 @@ await run('switching tabs keeps the deck and its undo history, and saves first',
   assert.equal(documents.size(), 0);
   assert.equal(log.at(-1), 'dispose a');
 });
+await run('an encoding error preserves the draft for a successful retry', async () => {
+  const { api, store } = await openStore();
+  const originalCount = store.snapshot.slides.length;
+  await store.newSlide();
+  const handle = store.deck.handle;
+  const serialize = handle.save;
+  handle.save = () => { throw new Error('encoding failed'); };
+  await store.save();
+  assert.equal(store.dirty, true);
+  assert.equal(store.saveState, 'failed');
+  assert.equal(api.saves, 0);
+  handle.save = serialize;
+  await store.save();
+  assert.equal(store.dirty, false);
+  const saved = openPresentation(api.bytes);
+  assert.equal(saved.snapshot().slides.length, originalCount + 1);
+  saved.dispose();
+  store.dispose();
+});
+
+for (const status of [409, 423]) {
+  await run(`idle eviction preserves a draft after HTTP ${status} and releases it after recovery`, async () => {
+    const api = fakeApi();
+    const save = api.saveSlides;
+    api.saveSlides = async () => { throw Object.assign(new Error('write blocked'), { status, body: { revision: 'r0' } }); };
+    const documents = createSlideDocuments({
+      keepMs: 10,
+      create: (...args) => new SlideEditorStore(...args, { openDeck }),
+    });
+    const first = documents.acquire(api, 'c', 'a.pptx');
+    await new Promise((resolve) => setImmediate(resolve));
+    const count = first.store.snapshot.slides.length;
+    await first.store.newSlide();
+    first.release();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(documents.size(), 1);
+    const again = documents.acquire(api, 'c', 'a.pptx');
+    assert.equal(again.store, first.store);
+    assert.equal(again.store.dirty, true);
+    api.saveSlides = save;
+    if (status === 409) again.store.keepMine();
+    await again.store.save();
+    const saved = openPresentation(api.bytes);
+    assert.equal(saved.snapshot().slides.length, count + 1);
+    saved.dispose();
+    again.release();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(documents.size(), 0);
+  });
+}
 process.exitCode ||= 0;
