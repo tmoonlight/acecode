@@ -373,6 +373,7 @@ import { useWorkbenchState } from '../lib/useWorkbenchState.js';
 import { ResponsiveSidebar } from './ResponsiveSidebar.jsx';
 import { clampPopupWidth, popupWidthRange } from '../lib/responsiveSidebars.js';
 import { transferPreviewTabs } from '../lib/previewTabs.js';
+import { detailPanelSnapshot, withDetailPanelSnapshot } from '../lib/detailPanelSnapshot.js';
 import {
   focusPanelWindow, panelWindowActiveTab, panelWindowDocumentTitle, panelWindowTabs,
 } from '../lib/panelWindow.js';
@@ -984,6 +985,14 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const workbenchOwnerRef = useRef(workbenchOwner);
   workbenchOwnerRef.current = workbenchOwner;
   const previewContextRef = useRef(null);
+  // 发消息时附带详情面板快照(lib/detailPanelSnapshot.js);取值函数在算出面板是否显示之后挂上。
+  // 只给当前视图的会话(或新建页刚建出的会话)带:发往别的会话时,这里的页签不是它的。
+  const detailPanelSnapshotRef = useRef(() => null);
+  const withDetailPanel = useStableCallback((targetSid, payload) => (
+    !sidRef.current || targetSid === sidRef.current
+      ? withDetailPanelSnapshot(payload, detailPanelSnapshotRef.current())
+      : payload
+  ));
   const previewLeaveRequestRef = useRef(() => true);
   const [previewCloseConfirm, setPreviewCloseConfirm] = useState(null);
   const previewFileGuardRef = useRef(null);
@@ -3468,7 +3477,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const requestPayload = queuedInputRequestPayload(queuedItem);
     if (!targetSid || !expectedTurnId || !requestPayload) return;
     updateQueueState((prev) => beginQueuedGuidance(prev, queuedId, { turnId: expectedTurnId, lane: STEER_LANE }));
-    api.steerTurn(targetSid, { ...requestPayload, expected_turn_id: expectedTurnId })
+    api.steerTurn(targetSid, withDetailPanel(targetSid, { ...requestPayload, expected_turn_id: expectedTurnId }))
       .then((result) => {
         updateQueueState((prev) => markQueuedGuidanceAccepted(prev, queuedId, {
           turnId: result?.turn_id || expectedTurnId,
@@ -3730,16 +3739,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       updateQueueState((prev) => markSessionSteersPromoted(prev, targetSid, {
         turnId: expectedTurnId, by: queuedId,
       }));
-      return api.interruptTurn(targetSid, {
+      return api.interruptTurn(targetSid, withDetailPanel(targetSid, {
         ...requestPayload,
         expected_turn_id: expectedTurnId,
-      });
+      }));
     };
     const submitGuidance = pendingQuestion
-      ? api.interjectQuestion(pendingQuestion.sid, {
+      ? api.interjectQuestion(pendingQuestion.sid, withDetailPanel(pendingQuestion.sid, {
           ...requestPayload,
           request_id: pendingQuestion.requestId,
-        }).catch((e) => {
+        })).catch((e) => {
           if (e?.code !== 'NO_PENDING_QUESTION') throw e;
           onQuestionResolve?.();
           return interruptNow();
@@ -3795,7 +3804,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       return executeBuiltinCommand(targetSid, route.command);
     }
     const materialized = await materializeWorkspaceDraftPastes(targetSid, payload);
-    return api.sendInput(targetSid, materialized);
+    return api.sendInput(targetSid, withDetailPanel(targetSid, materialized));
   }, [api, executeBuiltinCommand, materializeWorkspaceDraftPastes]);
 
   // sendMode:'send'(Enter / 发送按钮)、'queue'(Ctrl+Enter,回复中排到回合结束)、
@@ -4026,7 +4035,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           updateQueueState((prev) => markSessionSteersPromoted(prev, targetSid, {
             turnId: expectedTurnId, by: promotedBy,
           }));
-          return api.interruptTurn(targetSid, steerPayload)
+          return api.interruptTurn(targetSid, withDetailPanel(targetSid, steerPayload))
             .then(() => {
               // cwd 历史只记编辑器文本(带 /turn 前缀),不含内联粘贴块正文 —— 否则翻回
               // 这条历史时整段(含 /turn)被折叠成粘贴块,发出去就不再是插话。
@@ -5737,7 +5746,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     setTailFollowFromAction({ type: 'new_turn' });
     dockAutoDismissRef.current();
     applyEvent({ type: 'busy_changed', payload: { busy: true } }, { emitEffects: false });
-    api.sendInput(targetSid, payload)
+    api.sendInput(targetSid, withDetailPanel(targetSid, payload))
       .then(() => {
         if (sidRef.current === targetSid) applyEvent(acceptedUserInputEvent(payload), { emitEffects: false });
       })
@@ -6142,6 +6151,20 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   // 面板窗口里面板就是整个窗口:不受折叠 / 隐藏偏好影响,并且一直占满。
   const panelWindowOnly = panelWindowRole === 'panel';
   const previewPanelShown = previewTabsOpen && !sidePanelCollapsed && !previewPanelHidden;
+  // 面板拉出成独立窗口时输入框仍在主窗口:快照取两边共用的页签状态(全部页签 + 共用的当前
+  // 页签),不是按窗口过滤后的 previewTabs / activePreview。
+  detailPanelSnapshotRef.current = () => {
+    const state = getPreviewTabState();
+    const context = previewContextRef.current || previewContext;
+    return detailPanelSnapshot({
+      tabs: visiblePreviewTabs(state, context),
+      activeKey: activePreviewTab(state, context)?.key || '',
+      panelShown: sidePanelMounted && previewPanelShown,
+      panelWindowRole,
+      panelWindowBrowser,
+      browserPages: sessionBrowserPages,
+    });
+  };
   const previewPanelVisible = panelWindowOnly ? previewTabsOpen : previewPanelShown;
   const previewPanelMaximized = (sidePanelMaximized || panelWindowOnly) && previewPanelVisible && rightDocked;
   // 详情最大化时对话区整个让给详情,停靠的摘要面板一起让出。

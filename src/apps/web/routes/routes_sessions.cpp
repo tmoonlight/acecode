@@ -6,6 +6,7 @@
 #include "web/session_reference_context.hpp"
 #include "web/trajectory_legacy_projection.hpp"
 #include "session/compact_checkpoint.hpp"
+#include "session/detail_panel_context.hpp"
 #include "session/composer_content.hpp"
 #include "session/fork_attachment_context.hpp"
 #include "session/pasted_text_attachment.hpp"
@@ -192,7 +193,8 @@ ParsedSessionUserInputRequest
 WebServer::Impl::parse_session_user_input_request(
     const std::string& body,
     const std::string& session_id,
-    bool allow_worktree) {
+    bool allow_worktree,
+    bool force_detail_panel) {
     ParsedSessionUserInputRequest result;
     std::string text;
     std::string client_message_id;
@@ -202,6 +204,7 @@ WebServer::Impl::parse_session_user_input_request(
     std::string composer_text;
     bool leads_with_pasted_text = false;
     std::vector<SessionReferenceDescriptor> session_references;
+    std::optional<json> detail_panel_snapshot;
 
     try {
         auto payload = json::parse(body);
@@ -218,6 +221,11 @@ WebServer::Impl::parse_session_user_input_request(
         }
         if (payload.contains("contexts") && payload["contexts"].is_array()) {
             contexts = payload["contexts"];
+        }
+        // 详情面板快照单独一个字段:放进 contexts 会关掉 /技能 展开。
+        if (payload.contains(detail_panel::kMetadataKey)) {
+            detail_panel_snapshot =
+                detail_panel::sanitize_snapshot(payload[detail_panel::kMetadataKey]);
         }
         if (payload.contains("session_references")) {
             auto parsed_references = parse_session_reference_descriptors(
@@ -521,10 +529,37 @@ WebServer::Impl::parse_session_user_input_request(
             session_reference_context, text);
     }
 
+    // 详情面板:快照随消息记下(detail_panel_read 工具读它);「用户看得到的页签」和模型
+    // 上次知道的不一样时,才在正文末尾加一行(detail_panel_context.hpp)。没打字的消息
+    // 不加,否则这一行会被当成用户说的话显示出来;下一条再说。
+    json detail_panel_meta;
+    bool detail_panel_announced = false;
+    if (detail_panel_snapshot && deps.session_registry) {
+        if (auto entry = deps.session_registry->acquire(session_id); entry && entry->sm) {
+            const auto state = entry->sm->detail_panel_state();
+            const std::string brief =
+                detail_panel::brief(*detail_panel_snapshot, entry->cwd);
+            const std::string line = has_non_whitespace(original_text)
+                ? detail_panel::announcement_for(
+                      brief, state.announced, force_detail_panel)
+                : std::string{};
+            if (!line.empty()) {
+                text += "\n\n" + line;
+                detail_panel_announced = true;
+            }
+            detail_panel_meta = detail_panel::message_metadata(
+                *detail_panel_snapshot, brief, detail_panel_announced);
+        }
+    }
+
     result.input.text = text;
     if (expanded || selection_expanded || page_annotations_expanded ||
-        session_references_expanded) {
+        session_references_expanded || detail_panel_announced) {
         result.input.display_text = original_text;
+    }
+    if (!detail_panel_meta.is_null()) {
+        result.input.metadata[detail_panel::kMetadataKey] =
+            std::move(detail_panel_meta);
     }
     if (!client_message_id.empty()) {
         result.input.metadata["client_message_id"] = client_message_id;

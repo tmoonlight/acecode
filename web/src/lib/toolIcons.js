@@ -1,7 +1,7 @@
 import { interfaceIconSvg } from './interfaceIcons.js';
 
 const GROUPS = [
-  ['OpenFile', ['file_read', 'read_file', 'read', 'list_dir', 'ls', 'read_resource', 'pptx_read']],
+  ['OpenFile', ['file_read', 'read_file', 'read', 'list_dir', 'ls', 'read_resource', 'pptx_read', 'detail_panel_read']],
   ['Save', ['file_write', 'write_file', 'write']],
   ['Edit', ['file_edit', 'edit_file', 'edit', 'apply_patch', 'multiedit', 'pptx_edit']],
   ['Search', ['grep', 'file_search', 'glob', 'search_files', 'find_files']],
