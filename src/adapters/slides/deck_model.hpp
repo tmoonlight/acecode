@@ -62,6 +62,18 @@ struct LayoutInfo {
 };
 std::vector<LayoutInfo> layouts(const PptxPackage& package);
 
+// 版式里各占位符的位置(EMU),编辑器画版式示意图用;日期、页脚、页码不算,版式里没写位置的取母版里同类的。
+struct LayoutBox {
+    std::string type;  // title / ctrTitle / body / pic …;没写类型的是 content
+    ShapeRect rect;
+};
+struct LayoutPreview {
+    std::string part;
+    std::string name;
+    std::vector<LayoutBox> boxes;
+};
+std::vector<LayoutPreview> layout_previews(const PptxPackage& package);
+
 // 备注正文所在的 txBody;没有备注为空。
 std::string notes_text(const PptxPackage& package, const std::string& slide_part);
 

@@ -274,6 +274,21 @@ try {
   await page.waitForTimeout(600);
   await shot('7-typed');
   if (keep) fs.copyFileSync(blank, path.join(keep, 'card-new.pptx'));
+  // 新建的文件有九个版式,「新建页面」旁的版式选择排成三行三列,每格画出占位符的虚线框(空白那格没有)。
+  await page.getByRole('button', { name: '选择版式' }).click();
+  const grid = page.locator('.ace-slide-popover .ace-slide-layouts');
+  await grid.locator('.ace-slide-layout-page i').first().waitFor();
+  const cells = await grid.locator('button').evaluateAll((items) => items.map((item) => {
+    const box = item.getBoundingClientRect();
+    return { name: item.textContent, top: Math.round(box.top), left: Math.round(box.left), boxes: item.querySelectorAll('i').length };
+  }));
+  const rows = [...new Set(cells.map((cell) => cell.top))];
+  const columns = [...new Set(cells.map((cell) => cell.left))];
+  check('a new deck offers nine layouts in three rows of three', cells.length === 9 && rows.length === 3 && columns.length === 3, cells);
+  check('each layout shows where its placeholders go', cells.every((cell) => (cell.name === '空白') === (cell.boxes === 0)), cells);
+  await shot('7-layouts');
+  await grid.getByRole('button', { name: '两栏内容', exact: true }).click();
+  check('picking a layout adds a slide with it', await until(async () => await page.locator('.ace-slide-thumb').count() === 2, 8000));
   await card('深色');
   check('a second one gets its own name', await until(() => fs.existsSync(path.join(workspace, '演示文稿 (2).pptx'))));
   await page.waitForTimeout(1200);

@@ -56,9 +56,33 @@ TEST(SlidesNewDeck, EveryThemeAndLayoutWorks) {
         for (const auto& layout : layouts(*blank)) edits.push_back({{"action", "add_slide"}, {"slide", 1}, {"layout", layout.name}});
         const auto edited = edit(bytes, edits);
         ASSERT_TRUE(edited.result.ok) << edited.result.error;
-        EXPECT_EQ(edited.package->slides().size(), 11u);
+        EXPECT_EQ(layouts(*blank).size(), 9u); // 编辑器里排成三行三列
+        EXPECT_EQ(edited.package->slides().size(), 10u);
         if (const char* folder = std::getenv("ACE_SLIDES_OUT")) {
             std::ofstream(std::filesystem::path(folder) / ("theme-" + theme.id + ".pptx"), std::ios::binary) << *edited.package->save();
+        }
+    }
+}
+
+// 场景:编辑器画版式示意图要各占位符的位置。新建的空白文件,以及 PowerPoint 存的样例(有的版式占位符没写位置)。
+// 期望:新建的九个版式按母版顺序列出,封面有标题和副标题两块、空白一块也没有、日期页脚页码不算;
+// PowerPoint 样例里每个版式的每一块都有正的大小(没写位置的取母版里同类的),标题类版式都有标题那一块。
+TEST(SlidesNewDeck, DescribesWhereEachLayoutPutsItsPlaceholders) {
+    const auto made = layout_previews(*PptxPackage::open(new_deck(*find_deck_theme("plain"))));
+    ASSERT_EQ(made.size(), 9u);
+    EXPECT_EQ(made.front().name, "标题幻灯片");
+    std::vector<std::string> cover;
+    for (const auto& box : made.front().boxes) cover.push_back(box.type);
+    EXPECT_EQ(cover, (std::vector<std::string>{"ctrTitle", "subTitle"}));
+    EXPECT_EQ(made.back().name, "空白");
+    EXPECT_TRUE(made.back().boxes.empty());
+    const auto sample = layout_previews(*PptxPackage::open(fixture()));
+    ASSERT_GT(sample.size(), 5u);
+    for (const auto& layout : sample) {
+        SCOPED_TRACE(layout.name);
+        for (const auto& box : layout.boxes) EXPECT_TRUE(box.rect.w > 0 && box.rect.h > 0) << box.type;
+        if (layout.name == "标题和内容" || layout.name == "仅标题") {
+            EXPECT_TRUE(std::any_of(layout.boxes.begin(), layout.boxes.end(), [](const LayoutBox& box) { return box.type == "title"; }));
         }
     }
 }
@@ -76,7 +100,7 @@ TEST(SlidesNewDeck, BuildsAWholeDeckFromAnOutline) {
         {{"action", "add_table"}, {"slide", 5}, {"x", 80}, {"y", 170}, {"width", 1120}, {"rows", {{"区域", "目标", "负责人"}, {"华东", 1200, "张"}, {"华南", 900, "李"}}}},
         {{"action", "add_slide"}, {"slide", 5}, {"layout", "仅标题"}, {"texts", {"季度走势"}}},
         with({{"action", "add_chart"}, {"slide", 6}, {"chart", "column"}, {"x", 80}, {"y", 160}, {"width", 1120}, {"height", 470}}, sales()),
-        {{"action", "add_slide"}, {"slide", 6}, {"layout", "引用"}, {"texts", {"把交付做快,比把功能做多更值钱。", "客户访谈"}}}});
+        {{"action", "add_slide"}, {"slide", 6}, {"layout", "节标题"}, {"texts", {"把交付做快,比把功能做多更值钱。", "客户访谈"}}}});
     ASSERT_TRUE(edited.result.ok) << edited.result.error;
     EXPECT_TRUE(edited.result.warnings.empty()) << edited.result.warnings.front();
     const auto text = describe_deck(*edited.package, {}, 1 << 20);

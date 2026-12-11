@@ -1,8 +1,8 @@
 // 缩略图:切页、拖动排序、右键新建 / 复制 / 删除。平时竖排在左侧,面板窄时由样式改成横排在画布下方。
 import { useEffect, useRef, useState } from 'react';
-import { layoutsOf } from '../../lib/slides/actions.js';
 import { VsIcon } from '../Icon.jsx';
 import { SlidePopover } from './SlideControls.jsx';
+import { SlideLayoutGrid } from './SlideLayoutGrid.jsx';
 
 const THUMB_WIDTH = 132;
 const REPAINT_DELAY_MS = 160; // 正在拖动或打字时缩略图晚一点跟上,不和画布抢时间
@@ -110,14 +110,8 @@ export function SlideRail({ store }) {
           <button type="button" className="ace-slide-rail-add" aria-label="新建页面" onClick={() => { void store.newSlide(); }}>
             <VsIcon name="Add" size={14} />新建页面
           </button>
-          <SlidePopover label="选择版式" width={184} trigger={<VsIcon name="expandDown" size={14} />}>
-            {(close) => (
-              <div className="ace-slide-menu">
-                {layoutsOf(store).map((layout) => (
-                  <button key={layout.id} type="button" onClick={() => { close(); void store.newSlide(layout.name); }}>{layout.name}</button>
-                ))}
-              </div>
-            )}
+          <SlidePopover label="选择版式" width={344} trigger={<VsIcon name="expandDown" size={14} />}>
+            {(close) => <SlideLayoutGrid store={store} onPick={(layout) => { close(); void store.newSlide(layout.name); }} />}
           </SlidePopover>
         </div>
       )}

@@ -1124,6 +1124,8 @@ export function createApi(base = null) {
     pasteSlides: (cwd, path, revision, source, query) =>
       binaryRequest('POST', `/api/slides/paste?${slidesQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
     slidesPlayback: (cwd, path) => request('GET', `/api/slides/playback?${slidesQuery(cwd, path)}`, undefined, base),
+    // 各版式里占位符的位置(EMU),画版式示意图用:{ layouts: [{ part, name, boxes: [{ type, x, y, width, height }] }] }。
+    slidesLayouts: (cwd, path) => request('GET', `/api/slides/layouts?${slidesQuery(cwd, path)}`, undefined, base),
     slidesChart: (cwd, path, part) =>
       request('GET', `/api/slides/chart?${slidesQuery(cwd, path)}&part=${encodeURIComponent(part)}`, undefined, base),
     slidesFonts: (faces) => request('POST', '/api/slides/fonts', { faces }, base, { timeoutMs: 60000 }),

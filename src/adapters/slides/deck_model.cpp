@@ -349,6 +349,26 @@ std::vector<LayoutInfo> layouts(const PptxPackage& package) {
     return out;
 }
 
+std::vector<LayoutPreview> layout_previews(const PptxPackage& package) {
+    std::vector<LayoutPreview> out;
+    for (const auto& layout : layouts(package)) {
+        LayoutPreview preview{layout.part, layout.name, {}};
+        const auto raw = package.read(layout.part);
+        const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
+        for (const int holder : doc ? doc->descendants(doc->root(), "ph") : std::vector<int>{}) {
+            const auto& node = doc->node(holder);
+            auto type = node.value("type");
+            if (type == "dt" || type == "ftr" || type == "sldNum" || type == "hdr") continue;
+            const int shape = doc->node(doc->node(node.parent).parent).parent;
+            auto frame = read_frame(*doc, transform_node(*doc, shape));
+            if (!frame) frame = inherited_frame(package, layout.part, node);
+            if (frame && frame->rect.w > 0 && frame->rect.h > 0) preview.boxes.push_back({type.empty() ? "content" : type, frame->rect});
+        }
+        out.push_back(std::move(preview));
+    }
+    return out;
+}
+
 std::string notes_text(const PptxPackage& package, const std::string& slide_part) {
     const auto part = related_part(package, slide_part, "/notesSlide");
     const auto notes = part.empty() ? std::nullopt : load_slide(package, part);

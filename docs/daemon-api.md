@@ -386,6 +386,7 @@ download when nothing changed.
 | POST | `/api/slides/paste` | paste copied shapes, also from another file |
 | POST | `/api/slides/merge` | merge unsaved changes with a file changed elsewhere |
 | GET | `/api/slides/chart` | the data of one chart |
+| GET | `/api/slides/layouts` | where each layout puts its placeholders |
 | GET | `/api/slides/playback` | transitions and animations for a slide show |
 | POST | `/api/slides/edit-suggestion` | ask the model how to change one slide |
 | GET | `/api/fs/roots` | browsable roots for the Web path picker |
@@ -3182,6 +3183,12 @@ length of the first. All three decks get the same language tags first, so tags
 added when the page last saved do not count as a change. Parts changed by one side
 are taken from that side, and within one slide the same is done per object. `200 {"revision"}` after saving the
 result, `409` when both sides changed the same thing.
+
+`GET /api/slides/layouts?cwd=&path=` returns
+`{"layouts":[{"part","name","boxes":[{"type","x","y","width","height"}]}]}` in
+master order, positions in EMU, for drawing the layout pictures. A placeholder the
+layout does not place takes the position of the same kind on the master; date,
+footer and slide-number placeholders are left out.
 
 `GET /api/slides/chart?cwd=&path=&part=` returns
 `{"categories":[...],"series":[{"name","values":[number|null]}]}` for a chart

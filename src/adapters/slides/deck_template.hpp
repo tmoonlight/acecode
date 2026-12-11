@@ -1,6 +1,6 @@
 #pragma once
 
-// 从零新建一份 PPT:母版、十个版式、主题色和字体都在程序里现拼,不带模板文件(docs/slides.md)。
+// 从零新建一份 PPT:母版、九个版式(编辑器里排成三行三列)、主题色和字体都在程序里现拼,不带模板文件(docs/slides.md)。
 
 #include <string>
 #include <string_view>

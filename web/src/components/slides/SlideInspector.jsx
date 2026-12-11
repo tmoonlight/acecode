@@ -1,8 +1,9 @@
 // 属性栏:精确的位置大小、旋转、对齐、填充、边框、层级。没选中东西时是这一页的版式、背景和整份的主题。
 import { shapeRect } from '../../lib/slides/geometry.js';
-import { canRotate, flip, layoutsOf, rotate, setBackground, setLayout, setTheme } from '../../lib/slides/actions.js';
+import { canRotate, flip, rotate, setBackground, setLayout, setTheme } from '../../lib/slides/actions.js';
 import { SLIDE_THEMES } from '../../lib/slides/themes.js';
 import { SlideButton, SlideColors, SlideNumber } from './SlideControls.jsx';
+import { SlideLayoutGrid } from './SlideLayoutGrid.jsx';
 
 const ALIGN_ACTIONS = Object.freeze([
   ['left', 'ObjectAlignLeft', '左对齐'], ['center', 'ObjectAlignCenter', '水平居中'], ['right', 'ObjectAlignRight', '右对齐'],
@@ -12,15 +13,13 @@ const EMU_PER_POINT = 12700;
 const tidy = (value) => Math.round(value * 10) / 10;
 
 function PageDesign({ store }) {
-  const layouts = layoutsOf(store);
+  const current = store.slide.layoutPartPath ?? '';
   return (
     <aside className="ace-slide-inspector" aria-label="属性">
-      <section>
+      <section aria-label="版式">
         <h3>版式</h3>
-        <select className="ace-slide-select" aria-label="版式" value={store.slide.layoutPartPath ?? ''}
-          onChange={(event) => { void setLayout(store, layouts.find((item) => item.id === event.target.value).name); }}>
-          {layouts.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
-        </select>
+        <SlideLayoutGrid store={store} current={current}
+          onPick={(layout) => { if (layout.id !== current) void setLayout(store, layout.name); }} />
       </section>
       <section>
         <h3>背景</h3>

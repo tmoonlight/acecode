@@ -141,10 +141,6 @@ std::vector<Layout> make_layouts(const DeckTheme& theme) {
         {{"title", -1, "标题", {700, 120, 500, 110}, "单击添加标题", bottom, {}},
          {"pic", 1, "图片", {0, 0, 620, 720}, "单击图标添加图片", {}, override_level(16, "tx2", false, "ctr")},
          {"body", 2, "文字", {700, 256, 500, 380}, "单击添加文字", top, override_level(20, "tx1", false, "l")}}, {}});
-    out.push_back({"", "引用", true,
-        {{"body", 1, "引用", {140, 180, 1000, 260}, "单击添加文字", middle, override_level(34, cover_text, false, "l")},
-         {"body", 2, "出处", {140, 468, 1000, 48}, "单击添加文字", top, override_level(18, cover_soft, false, "l")}},
-        decoration(20, {96, 188, 8, 244}, "accent1")});
     out.push_back({"titleOnly", "仅标题", false, {heading}, {}});
     out.push_back({"blank", "空白", false, {}, {}});
     return out;

@@ -35,9 +35,16 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   await button('新建页面').click();
   await page.waitForFunction(() => window.store.snapshot.slides.length === 7);
   await button('属性').click();
-  await page.getByLabel('版式', { exact: true }).selectOption({ label: '空白' });
+  const layoutPanel = page.locator('.ace-slide-inspector .ace-slide-layouts');
+  await layoutPanel.locator('.ace-slide-layout-page i').first().waitFor();
+  check('the panel shows the layouts as pictures with the current one marked',
+    await layoutPanel.locator('button[aria-pressed="true"]').count() === 1
+      && await layoutPanel.locator('button').count() === await store('s=>s.deck.handle.layouts().length'));
+  await shot('layouts');
+  await layoutPanel.getByRole('button', { name: '空白', exact: true }).click();
   await idle();
   check('a new slide can be given another layout', await store("s=>s.slide.shapes.length===0&&s.slideIndex===6"));
+  check('the picture of the new layout is marked', await layoutPanel.getByRole('button', { name: '空白', exact: true }).getAttribute('aria-pressed') === 'true');
 
   // ---- 表格 ----
   await button('插入表格').click();
@@ -80,7 +87,7 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
 
   // ---- 图片:裁剪、旋转 ----
   await button('选择版式').click();
-  await button('空白').click();
+  await page.locator('.ace-slide-popover').getByRole('button', { name: '空白', exact: true }).click();
   await page.waitForFunction(() => window.store.snapshot.slides.length === 8);
   await page.locator('input[type=file]').first().setInputFiles(path.join(web, 'public/ace-icon.png').replace('ace-icon.png', fs.readdirSync(path.join(web, 'public')).find((name) => name.endsWith('.png'))));
   await page.waitForFunction(() => window.store.selectedShapes[0]?.kind === 'picture');

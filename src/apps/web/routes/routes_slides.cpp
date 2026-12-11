@@ -4,6 +4,7 @@
 #include "slides/chart_parts.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_merge.hpp"
+#include "slides/deck_model.hpp"
 #include "slides/deck_playback.hpp"
 #include "slides/deck_template.hpp"
 #include "slides/pptx_check.hpp"
@@ -358,6 +359,26 @@ void WebServer::Impl::register_slides() {
             series.push_back({{"name", item.name}, {"values", std::move(values)}});
         }
         return respond(req, 200, {{"categories", data->categories}, {"series", std::move(series)}});
+    });
+
+    // 各版式里占位符的位置(EMU),编辑器画版式示意图用:{layouts:[{part, name, boxes:[{type, x, y, width, height}]}]}。
+    CROW_ROUTE(app, "/api/slides/layouts").methods(crow::HTTPMethod::GET)
+    ([this, respond, locate](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, {{"error", target.error}});
+        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
+        if (!package) return respond(req, 404, {{"error", "presentation not found"}});
+        json list = json::array();
+        for (const auto& layout : slides::layout_previews(*package)) {
+            json boxes = json::array();
+            for (const auto& box : layout.boxes) {
+                boxes.push_back({{"type", box.type}, {"x", box.rect.x}, {"y", box.rect.y}, {"width", box.rect.w}, {"height", box.rect.h}});
+            }
+            list.push_back({{"part", layout.part}, {"name", layout.name}, {"boxes", std::move(boxes)}});
+        }
+        return respond(req, 200, {{"layouts", std::move(list)}});
     });
 
     // 放映要用的切换和动画。编辑器先存好再要,页数和顺序与页面里的一致。
