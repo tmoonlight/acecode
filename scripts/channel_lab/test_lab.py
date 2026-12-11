@@ -436,6 +436,28 @@ class ConnectorProtocolTest(unittest.TestCase):
         self.assertEqual(403, ctx.exception.code)
 
 
+class RuntimeUpgradeTest(unittest.TestCase):
+    def test_old_lab_history_in_the_runtime_dir_does_not_break_startup(self):
+        # 场景:默认运行目录里还留着旧版实验室(走已删除的 /rc 协议)的 history.sqlite3,表结构不同。
+        # 期望:新的演示 IM 照常启动,旧文件原样不动。
+        # 回归:新服务曾直接打开同名库,建索引时报 no such column: card_id 退出。
+        import sqlite3
+        runtime = Path(tempfile.mkdtemp(prefix='lab-upgrade-'))
+        try:
+            old = sqlite3.connect(str(runtime / 'history.sqlite3'))
+            old.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, room TEXT, text TEXT)')
+            old.commit()
+            old.close()
+            server = LabServer(runtime)
+            try:
+                self.assertTrue(server.url.startswith('http://127.0.0.1:'))
+            finally:
+                server.stop()
+            self.assertTrue((runtime / 'history.sqlite3').exists())
+        finally:
+            shutil.rmtree(runtime, ignore_errors=True)
+
+
 class ConnectorLifecycleTest(unittest.TestCase):
     def setUp(self):
         self.dirs = TempDirs()

@@ -44,7 +44,7 @@ python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [
 
 | 运行目录里 | 内容 |
 | --- | --- |
-| `history.sqlite3`、`files/` | 聊天历史和收到的文件,重启后还在 |
+| `chat-v2.sqlite3`、`files/` | 聊天历史和收到的文件,重启后还在 |
 | `server.json` | 服务地址和给连接程序的口令 |
 | `profile/` | 隔离用户目录;复制过去的模型设置含密钥,不要分享 |
 | `daemon.log` | 隔离 ACECode 的输出 |

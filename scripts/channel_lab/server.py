@@ -129,7 +129,8 @@ class Lab:
         self.files_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
-        self.db = sqlite3.connect(str(runtime / 'history.sqlite3'), check_same_thread=False)
+        # 文件名带版本:同一个运行目录里可能还留着旧版实验室的 history.sqlite3(表结构不同)。
+        self.db = sqlite3.connect(str(runtime / 'chat-v2.sqlite3'), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         with self.db:
             self.db.execute('''CREATE TABLE IF NOT EXISTS messages (
