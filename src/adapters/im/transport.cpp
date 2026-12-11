@@ -19,6 +19,18 @@ bool simple_id(const std::string& value, std::size_t limit) {
 
 } // namespace
 
+const std::vector<std::string>& known_card_types() {
+    static const std::vector<std::string> types{"notice", "permission", "question", "next_step",
+                                                "menu",   "list",       "choice",   "status"};
+    return types;
+}
+
+bool Capabilities::supports_card(const std::string& type) const {
+    for (const auto& item : card_types)
+        if (item == type) return true;
+    return false;
+}
+
 std::string Address::key() const {
     nlohmann::json key = nlohmann::json::array({platform, account,
                                                 kind == ChatKind::Group ? "group" : "private", chat});

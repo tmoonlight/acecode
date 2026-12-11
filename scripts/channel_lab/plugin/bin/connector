@@ -1,0 +1,10 @@
+#!/bin/sh
+# ACECode channel connector launcher for Linux and macOS: replaces itself with Python.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+for python in python3 python; do
+    if command -v "$python" >/dev/null 2>&1; then
+        exec "$python" "$here/../connector.py" "$@"
+    fi
+done
+printf '%s\n' '{"event":"status","params":{"state":"failed","detail":"\u627e\u4e0d\u5230 Python 3,\u8bf7\u5148\u5b89\u88c5 Python 3.8 \u6216\u66f4\u65b0\u7684\u7248\u672c,\u518d\u91cd\u65b0\u8fde\u63a5"}}'
+exit 1

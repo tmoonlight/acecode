@@ -1,4 +1,5 @@
 #include "channels/core/platform_adapters.hpp"
+#include "channels/core/commands.hpp"
 
 #include "channels/core/platforms.hpp"
 
@@ -423,6 +424,7 @@ std::shared_ptr<im::Transport> make_plugin(const PlatformSpec& spec, const Platf
     options.cwd = spec.plugin->manifest_dir;
     options.env = spec.plugin->env;
     options.settings = plugin_settings_payload(config);
+    options.commands = command_menu_json();
     if (services.tune_plugin) services.tune_plugin(options);
     return std::make_shared<im::plugin::PluginTransport>(std::move(options));
 }

@@ -45,6 +45,17 @@ public:
           slot_(std::move(slot)) {}
 
     bool send(const rc::OutboundMessage& msg, std::string* error) override {
+        // 在 hub 的投递线程上执行:任何异常都只算这一条失败,不能让线程退出。
+        try {
+            return send_unchecked(msg, error);
+        } catch (const std::exception& e) {
+            if (error) *error = e.what();
+            return false;
+        }
+    }
+
+private:
+    bool send_unchecked(const rc::OutboundMessage& msg, std::string* error) {
         const auto transport = slot_->get();
         if (!transport) {
             if (error) *error = "通道未连接";
@@ -58,7 +69,40 @@ public:
             }
         }
         im::SendResult result;
-        if (msg.type == "file" && msg.attachment.is_object()) {
+        const auto caps = transport->capabilities();
+        const auto& payload = msg.payload;
+        if (msg.type == rc::kStreamDeltaType) {
+            if (!caps.text_stream) return true;
+            const auto stream_id = payload.value("stream_id", std::string{});
+            if (stream_id != stream_id_) {
+                stream_id_ = stream_id;
+                stream_seq_ = 0;
+            }
+            transport->stream_delta(address_, {{"stream_id", stream_id},
+                                               {"seq", ++stream_seq_},
+                                               {"offset", payload.value("offset", static_cast<std::size_t>(0))},
+                                               {"text", msg.text},
+                                               {"reply_context", context}});
+            return true;
+        }
+        if (msg.type == "stream_discard") {
+            if (caps.text_stream) transport->stream_discard(address_, payload);
+            return true;
+        }
+        if (msg.type == "card" || msg.type == "card_update") {
+            const auto type = payload.value("type", std::string{});
+            if (caps.supports_card(type)) {
+                result = msg.type == "card" ? transport->send_card(address_, payload, context)
+                                            : transport->update_card(address_, payload);
+            } else if (msg.text.empty()) {
+                return true;  // 状态变化没有对应的文字:没有卡片能力的平台什么都不收
+            } else {
+                result = transport->send_text(address_, msg.text, context);
+            }
+        } else if (msg.type == "notice" && caps.supports_card("notice")) {
+            const bool error = payload.is_object() && payload.value("error", false);
+            result = transport->send_card(address_, notice_card(msg.text, error), context);
+        } else if (msg.type == "file" && msg.attachment.is_object()) {
             const auto id = msg.attachment.value("id", std::string{});
             const auto project = SessionStorage::get_project_dir(cwd_);
             std::string load_error;
@@ -74,6 +118,9 @@ public:
             }
             result = transport->send_file(address_, path_from_utf8(record->path), record->name, record->mime_type,
                                           context);
+        } else if (msg.type == "assistant_message" && payload.is_object() && payload.contains("stream_id")) {
+            result = transport->send_stream_final(address_, msg.text, context,
+                                                  payload.value("stream_id", std::string{}));
         } else {
             result = transport->send_text(address_, msg.text, context);
         }
@@ -84,11 +131,33 @@ public:
         return true;
     }
 
-private:
     im::Address address_;
     std::string session_id_, cwd_;
     std::shared_ptr<TransportSlot> slot_;
+    // 流式片段的 seq 在真正发出时编号:hub 会把排队中的片段合并,入队时编号会留下空洞。
+    std::string stream_id_;
+    std::uint64_t stream_seq_ = 0;
 };
+
+std::string permission_choice_label(const std::string& choice) {
+    if (choice.rfind("allow", 0) == 0) return "已允许";
+    if (choice == "deny") return "已拒绝";
+    return "已处理";
+}
+
+std::string question_close_label(const std::string& reason) {
+    if (reason == "answered") return "已回答";
+    if (reason == "timeout") return "已超时";
+    if (reason == "cancelled") return "已取消";
+    if (reason == "interjected") return "已改为直接输入";
+    return "已结束";
+}
+
+std::int64_t wall_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
 
 } // namespace
 
@@ -138,6 +207,7 @@ void Projection::stop() {
         std::lock_guard<std::recursive_mutex> lock(mu_);
         if (!started_ || closed_) return;
         flush_locked();
+        discard_stream_locked("ended");
         closed_ = true;
         background = background_;
         subscription = subscription_;
@@ -154,6 +224,7 @@ void Projection::move_to_background(std::string title) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     if (!started_ || closed_ || background_) return;
     flush_locked();
+    discard_stream_locked("ended");
     background_ = true;
     background_title_ = std::move(title);
     // 这个 IM 会话已经换到别的会话:旧会话的「正在输入」不能再挂着。
@@ -194,26 +265,99 @@ void Projection::set_typing(bool on) {
     if (transport && transport->capabilities().supports_typing) transport->set_typing(record_.address, on);
 }
 
-void Projection::enqueue_text_locked(const std::string& text, const nlohmann::json& reply_context) {
+namespace {
+
+std::string reply_context_text(const nlohmann::json& reply_context) {
+    return reply_context.is_object() && !reply_context.empty() ? reply_context.dump() : std::string{};
+}
+
+} // namespace
+
+im::Capabilities Projection::capabilities() const {
+    const auto transport = deps_.transport->get();
+    return transport ? transport->capabilities() : im::Capabilities{};
+}
+
+void Projection::enqueue_text_locked(const std::string& text, const nlohmann::json& reply_context, TextKind kind,
+                                     bool error) {
     if (closed_ || text.empty()) return;
     rc::OutboundMessage message;
-    message.type = "assistant_message";
+    // 助手正文走 send_text;其余文字是提示,插件声明了 notice 卡片时以卡片发出。
+    message.type = kind == TextKind::Assistant ? "assistant_message" : "notice";
     message.text = text;
-    message.in_reply_to = reply_context.is_object() && !reply_context.empty() ? reply_context.dump() : std::string{};
+    if (error) message.payload = {{"error", true}};
+    message.in_reply_to = reply_context_text(reply_context);
     hub_.notify_outbound(std::move(message));
+}
+
+void Projection::enqueue_card_locked(const nlohmann::json& card, const nlohmann::json& reply_context,
+                                     const std::string& tag) {
+    if (closed_ || !card.is_object()) return;
+    if (!tag.empty()) cards_.add(card, tag);
+    rc::OutboundMessage message;
+    message.type = "card";
+    message.text = card.value("fallback_text", std::string{});
+    message.payload = card;
+    message.in_reply_to = reply_context_text(reply_context);
+    hub_.notify_outbound(std::move(message));
+}
+
+void Projection::update_cards_locked(const std::vector<CardBook::Entry>& entries, const std::string& state,
+                                     const std::string& text, const std::string& fallback) {
+    bool fallback_sent = false;
+    for (const auto& entry : entries) {
+        if (closed_) return;
+        rc::OutboundMessage message;
+        message.type = "card_update";
+        // 一组卡片只配一段兜底文字,避免没有卡片能力的平台收到重复提示。
+        if (!fallback_sent) message.text = fallback;
+        fallback_sent = true;
+        message.payload = card_update(entry.card, state, text);
+        hub_.notify_outbound(std::move(message));
+    }
 }
 
 void Projection::flush_locked() {
     if (batch_.empty()) return;
     auto text = std::move(batch_);
     batch_.clear();
-    enqueue_text_locked(text, reply_context_);
+    enqueue_text_locked(text, reply_context_, TextKind::Assistant);
 }
 
 void Projection::say(const std::string& text, const nlohmann::json& reply_context) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     flush_locked();
     enqueue_text_locked(text, reply_context);
+}
+
+void Projection::say_card(const nlohmann::json& card, const nlohmann::json& reply_context) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    flush_locked();
+    enqueue_card_locked(card, reply_context, {});
+}
+
+void Projection::update_card(const nlohmann::json& card, const std::string& state, const std::string& text) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    CardBook::Entry entry;
+    entry.card = {{"id", card.value("id", std::string{})}, {"type", card.value("type", std::string{})}};
+    update_cards_locked({entry}, state, text);
+}
+
+Projection::CardCheck Projection::check_card(const std::string& card_id) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    const auto entry = cards_.find(card_id);
+    if (!entry) return CardCheck::Unknown;
+    if (!entry->open || closed_ || background_) return CardCheck::Stale;
+    // 提问卡片 tag 形如 q:<请求 id>:<第几题>:只有正在问的那一题有效(/aq 不带编号,答的是队首)。
+    if (entry->tag.rfind("q:", 0) == 0) {
+        const auto split = entry->tag.rfind(':');
+        const auto request_id = entry->tag.substr(2, split - 2);
+        const auto index = static_cast<std::size_t>(std::stoul(entry->tag.substr(split + 1)));
+        return questions_.is_current_question(request_id, index) ? CardCheck::Valid : CardCheck::Stale;
+    }
+    if (entry->tag.rfind("perm:", 0) == 0)
+        return permissions_.count(entry->tag.substr(5)) ? CardCheck::Valid : CardCheck::Stale;
+    return CardCheck::Valid;
 }
 
 std::vector<std::string> Projection::capture_system_messages(const std::function<void()>& run) {
@@ -275,7 +419,19 @@ void Projection::emit_question_action(const rc::ChannelQuestionAction& action) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     if (action.outbound_texts.empty()) return;
     flush_locked();
-    for (const auto& text : action.outbound_texts) enqueue_text_locked(text, reply_context_);
+    for (std::size_t i = 0; i < action.outbound_texts.size(); ++i) {
+        const auto& text = action.outbound_texts[i];
+        if (!action.prompt_index || *action.prompt_index != i || !action.prompt.is_object()) {
+            enqueue_text_locked(text, reply_context_);
+            continue;
+        }
+        // 新的一题(或重发同一题):同一批之前的题目卡片失效。
+        const auto request_id = action.prompt.value("request_id", std::string{});
+        update_cards_locked(cards_.close_tag_prefix("q:" + request_id + ":"), "expired", {});
+        enqueue_card_locked(question_card(action.prompt, text, wall_ms()), reply_context_,
+                            "q:" + request_id + ":" +
+                                std::to_string(action.prompt.value("index", static_cast<std::size_t>(1))));
+    }
 }
 
 void Projection::permission_locked(const nlohmann::json& request) {
@@ -284,8 +440,10 @@ void Projection::permission_locked(const nlohmann::json& request) {
     permissions_[id] = request;
     flush_locked();
     const auto args = rc::chunk_rc_session_output(request.value("args", nlohmann::json::object()).dump(), 1500);
-    enqueue_text_locked(texts::permission_prompt(id, request.value("tool", std::string{}), args.empty() ? "" : args.front()),
-                        reply_context_);
+    const auto tool = request.value("tool", std::string{});
+    const auto preview = args.empty() ? std::string{} : args.front();
+    enqueue_card_locked(permission_card(id, tool, preview, texts::permission_prompt(id, tool, preview)),
+                        reply_context_, "perm:" + id);
 }
 
 bool Projection::take_permission(const std::string& request_id) {
@@ -321,6 +479,8 @@ void Projection::on_event(const SessionEvent& event) {
                 const auto role = p.value("role", std::string{});
                 if (role == "user") {
                     flush_locked();
+                    // 用户已经往下说了:上一回合的「下一步」按钮失效。
+                    update_cards_locked(cards_.close_tag("next"), "expired", {});
                     reply_context_ = nlohmann::json::object();
                     const auto meta = p.value("metadata", nlohmann::json::object());
                     if (meta.is_object() && meta.contains("channel") && meta["channel"].is_object())
@@ -329,6 +489,10 @@ void Projection::on_event(const SessionEvent& event) {
                     return;
                 }
                 if (role == "system") {
+                    const auto meta = p.value("metadata", nlohmann::json::object());
+                    if (meta.is_object() && meta.contains("system_notice") && meta["system_notice"].is_object() &&
+                        meta["system_notice"].value("code", std::string{}) == "response_corrupted_retry")
+                        discard_stream_locked("corrupted");
                     system_message_locked(p);
                     return;
                 }
@@ -339,12 +503,20 @@ void Projection::on_event(const SessionEvent& event) {
                     set_typing(true);
                 } else {
                     flush_locked();
+                    discard_stream_locked("ended");
                     set_typing(false);
                 }
                 return;
             case SessionEventKind::Done:
                 flush_locked();
+                discard_stream_locked("ended");
                 set_typing(false);
+                return;
+            case SessionEventKind::Token:
+                stream_token_locked(p.value("text", std::string{}));
+                return;
+            case SessionEventKind::TranscriptReplace:
+                discard_stream_locked("replaced");
                 return;
             case SessionEventKind::QuestionRequest: {
                 auto request = rc::ChannelQuestionBridge::request_from_event(
@@ -352,19 +524,29 @@ void Projection::on_event(const SessionEvent& event) {
                 if (request) emit_question_action(questions_.add_request(std::move(*request)));
                 return;
             }
-            case SessionEventKind::QuestionClosed:
-                emit_question_action(questions_.close_request(p.value("request_id", std::string{}),
-                                                              p.value("reason", std::string("closed"))));
+            case SessionEventKind::QuestionClosed: {
+                const auto request_id = p.value("request_id", std::string{});
+                const auto reason = p.value("reason", std::string("closed"));
+                update_cards_locked(cards_.close_tag_prefix("q:" + request_id + ":"), "closed",
+                                    question_close_label(reason));
+                emit_question_action(questions_.close_request(request_id, reason));
                 return;
+            }
             case SessionEventKind::PermissionRequest:
                 permission_locked(p);
                 return;
             case SessionEventKind::PermissionClosed: {
                 const auto id = p.value("request_id", std::string{});
-                if (permissions_.erase(id)) {
+                // 在 IM 里 /approve 时请求已被 take_permission 取走(那边另有回复),卡片仍要关掉;
+                // 「已处理」的文字只给在别处处理的请求。
+                const bool pending = permissions_.erase(id) > 0;
+                const auto closed = cards_.close_tag("perm:" + id);
+                if (pending || !closed.empty()) {
                     flush_locked();
-                    enqueue_text_locked(texts::permission_closed(id, p.value("choice", std::string("closed"))),
-                                        reply_context_);
+                    const auto choice = p.value("choice", std::string("closed"));
+                    const auto fallback = pending ? texts::permission_closed(id, choice) : std::string{};
+                    if (!closed.empty()) update_cards_locked(closed, "closed", permission_choice_label(choice), fallback);
+                    else enqueue_text_locked(fallback, reply_context_);
                 }
                 closed_permissions_.insert(id);
                 closed_order_.push_back(id);
@@ -377,16 +559,7 @@ void Projection::on_event(const SessionEvent& event) {
             default:
                 break;
         }
-        const auto output = rc::classify_session_event(event.kind, p);
-        if (output.kind == rc::OutboundEventAction::Kind::AssistantText && !output.text.empty()) {
-            if (batch) {
-                if (!batch_.empty()) batch_ += "\n\n";
-                batch_ += output.text;
-                if (batch_.size() > 32 * 1024) flush_locked();
-            } else {
-                enqueue_text_locked(output.text, reply_context_);
-            }
-        }
+        if (assistant_event_locked(event, batch)) return;
         nlohmann::json files = nlohmann::json::array();
         if (event.kind == SessionEventKind::Message && p.value("role", std::string{}) == "assistant")
             files = output_attachments_from_content_parts(p.value("content_parts", nlohmann::json::array()));

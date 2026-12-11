@@ -1,0 +1,213 @@
+#include <gtest/gtest.h>
+
+#include "channels/core/conversations.hpp"
+#include "test_support/channels/core_fakes.hpp"
+
+#include <filesystem>
+#include <memory>
+
+// channels/core/conversations 的卡片部分:插件声明了卡片能力时,命令回复画成卡片
+// (/help 菜单、/sessions 列表、/model 选择、/status 状态),卡片按钮按下时(inbound 带 card_action)
+// 先核对卡片是否还有效。协议见 docs/channel-platform-plugin.md「Rich messages」。
+// 默认身份:机主 user:1。
+
+namespace acecode::channels::core {
+namespace {
+
+using test::FakeSessions;
+using test::FakeTransport;
+using test::message;
+using test::private_address;
+using test::rich_capabilities;
+using test::wait_until;
+
+class RichRouter : public ::testing::Test {
+protected:
+    void SetUp() override {
+        home_dir = channels::test::temporary("rich-router");
+        std::filesystem::create_directories(home_dir);
+        home = std::make_unique<channels::test::Home>(home_dir);
+        transport = std::make_shared<FakeTransport>("telegram", rich_capabilities());
+        slot->set(transport);
+        store = std::make_unique<ChannelStore>(home_dir / "telegram");
+        store->load();
+        store->update_config([](PlatformConfig& config) {
+            config.enabled = true;
+            config.owner = "user:1";
+            config.access = {{"user:1", "", 0}};
+        });
+        ConversationDeps deps;
+        deps.sessions = &sessions;
+        deps.pending_permissions = [](const std::string&) { return std::vector<nlohmann::json>{}; };
+        deps.session_cwd = [this](const std::string& id) {
+            std::lock_guard<std::mutex> lock(sessions.mu);
+            return sessions.sessions[id].cwd;
+        };
+        deps.catalog = [this](const std::optional<std::string>&) { return sessions.catalog(); };
+        deps.resume_target = [this](const rc::RcSessionTarget& target) {
+            return sessions.resume_session(target.session_id, {});
+        };
+        deps.model_names = [] { return std::vector<std::string>{"fast", "smart"}; };
+        deps.utc_offset_minutes = [] { return 480; };
+        deps.media_dir = home_dir / "media";
+        conversations = std::make_unique<Conversations>("telegram", *store, access, slot, deps);
+    }
+    void TearDown() override {
+        conversations.reset();
+        home.reset();
+        std::error_code ec;
+        std::filesystem::remove_all(home_dir, ec);
+    }
+
+    void send(const std::string& text, const std::string& id, const nlohmann::json& card_action = nullptr) {
+        auto inbound = message(private_address("1"), text, id);
+        inbound.card_action = card_action;
+        conversations->handle(inbound);
+    }
+    std::string bound() {
+        const auto record = store->binding(private_address("1").key());
+        return record ? record->session_id : std::string{};
+    }
+    // 第 n 张(从 0 起)该类型的卡片;等它出现。
+    nlohmann::json wait_card(const std::string& type, std::size_t n = 0) {
+        nlohmann::json found;
+        wait_until([&] {
+            std::size_t seen = 0;
+            for (const auto& card : transport->cards())
+                if (card.value("type", "") == type && seen++ == n) {
+                    found = card;
+                    return true;
+                }
+            return false;
+        });
+        return found;
+    }
+    bool notice_said(const std::string& needle) {
+        return wait_until([&] {
+            for (const auto& card : transport->cards())
+                if (card.value("type", "") == "notice" && card.value("body", "").find(needle) != std::string::npos)
+                    return true;
+            return false;
+        });
+    }
+
+    std::filesystem::path home_dir;
+    std::unique_ptr<channels::test::Home> home;
+    FakeSessions sessions;
+    std::shared_ptr<FakeTransport> transport;
+    std::shared_ptr<TransportSlot> slot = std::make_shared<TransportSlot>();
+    std::unique_ptr<ChannelStore> store;
+    AccessControl access;
+    std::unique_ptr<Conversations> conversations;
+};
+
+// 场景:插件能画卡片,机主在还没有会话时发 /help。
+// 期望:回复是 menu 卡片,分组与 /help 文字一致,要参数的命令用 fill;兜底文字就是 /help 原文。
+TEST_F(RichRouter, HelpIsAMenuCard) {
+    send("/help", "m1");
+    const auto card = wait_card("menu");
+    ASSERT_TRUE(card.is_object());
+    EXPECT_EQ(card.value("fallback_text", ""), texts::help(true));
+    ASSERT_EQ(card["groups"].size(), 4u);
+    EXPECT_EQ(card["groups"][0].value("title", ""), "会话");
+    bool resume_fills = false;
+    for (const auto& item : card["groups"][0]["items"])
+        if (item.value("name", "") == "/resume") resume_fills = item.value("fill", "") == "/resume ";
+    EXPECT_TRUE(resume_fills);
+    EXPECT_TRUE(transport->texts().empty());
+}
+
+// 场景:机主先聊一句(建出会话),另有一个旧会话;发 /s 得到列表卡片,按下旧会话那一条的「切换」。
+// 期望:列表卡片里当前会话标为 current 且没有按钮,另一条的按钮是 /r <会话 id>(不依赖列表编号);
+// 按下后 IM 会话换绑到那个会话。
+TEST_F(RichRouter, SessionListCardSwitchesBySessionId) {
+    sessions.add_session("old", "C:/work/old", "ws1", false, "旧会话");
+    send("你好", "m1");
+    const auto current = bound();
+    ASSERT_FALSE(current.empty());
+    send("/s", "m2");
+    const auto card = wait_card("list");
+    ASSERT_TRUE(card.is_object());
+    nlohmann::json open_action;
+    for (const auto& item : card["items"]) {
+        if (item.value("current", false)) {
+            EXPECT_TRUE(item["actions"].empty());
+        } else if (item.value("title", "") == "旧会话") {
+            open_action = item["actions"][0];
+        }
+    }
+    ASSERT_TRUE(open_action.is_object());
+    EXPECT_EQ(open_action.value("command", ""), "/r old");
+    // 卡片标题不带纯文字版里的操作说明(那段只留在兜底文字里)。
+    EXPECT_EQ(card.value("title", ""), "可切换的会话");
+    EXPECT_NE(card.value("fallback_text", "").find("(发送 /r <编号> 切换)"), std::string::npos);
+    send(open_action.value("command", ""), "m3", {{"card_id", card.value("id", "")}, {"action_id", "open"}});
+    EXPECT_EQ(bound(), "old");
+}
+
+// 场景:机主连发两次 /s(第一张列表卡片被第二张取代),然后按第一张上的按钮;
+// 再按一个从未发出过的卡片 id(例如模型回复里抄来的假卡片)。
+// 期望:第一张卡片收到 expired 更新;两次按下都只回复「这张卡片已失效」,不执行命令、不换绑。
+TEST_F(RichRouter, StaleOrUnknownCardActionsAreRejected) {
+    sessions.add_session("old", "C:/work/old", "ws1", false, "旧会话");
+    send("你好", "m1");
+    const auto current = bound();
+    send("/s", "m2");
+    const auto first = wait_card("list", 0);
+    send("/s", "m3");
+    ASSERT_TRUE(wait_card("list", 1).is_object());
+    ASSERT_TRUE(wait_until([&] {
+        for (const auto& update : transport->updates())
+            if (update.value("card_id", "") == first.value("id", "") && update.value("state", "") == "expired")
+                return true;
+        return false;
+    }));
+    send("/r old", "m4", {{"card_id", first.value("id", "")}, {"action_id", "open"}});
+    EXPECT_TRUE(notice_said("这张卡片已失效"));
+    EXPECT_EQ(bound(), current);
+    send("/r old", "m5", {{"card_id", "c_forged0000"}, {"action_id", "open"}});
+    EXPECT_EQ(bound(), current);
+    // 不带 card_action 的同一条命令按手打处理:照常执行。
+    send("/r old", "m6");
+    EXPECT_EQ(bound(), "old");
+}
+
+// 场景:机主在会话里发 /model 与 /status。
+// 期望:/model 是 choice 卡片(当前模型标 current,按钮 /m 名称);/status 是 status 卡片,
+// 字段拼回去就是以前的文字(兜底文字);都不另发普通文字。
+TEST_F(RichRouter, ModelAndStatusAreStructured) {
+    send("你好", "m1");
+    {
+        std::lock_guard<std::mutex> lock(sessions.mu);
+        sessions.sessions[bound()].model_name = "smart";
+    }
+    send("/model", "m2");
+    const auto choice = wait_card("choice");
+    ASSERT_TRUE(choice.is_object());
+    ASSERT_EQ(choice["options"].size(), 2u);
+    EXPECT_FALSE(choice["options"][0].value("current", false));
+    EXPECT_TRUE(choice["options"][1].value("current", false));
+    EXPECT_EQ(choice["options"][1].value("command", ""), "/m smart");
+    send("/status", "m3");
+    const auto status = wait_card("status");
+    ASSERT_TRUE(status.is_object());
+    std::string rebuilt;
+    for (const auto& field : status["fields"])
+        rebuilt += (rebuilt.empty() ? "" : "\n") + field.value("label", "") + ":" + field.value("value", "");
+    EXPECT_EQ(rebuilt, status.value("fallback_text", ""));
+    EXPECT_NE(rebuilt.find("模型:smart"), std::string::npos);
+}
+
+// 场景:同样的 /model,但平台没有卡片能力(内置平台、老插件)。
+// 期望:收到的就是以前的纯文字列表,没有卡片。
+TEST_F(RichRouter, PlainPlatformsStillGetTheOldText) {
+    transport = std::make_shared<FakeTransport>("telegram");
+    slot->set(transport);
+    send("你好", "m1");
+    send("/model", "m2");
+    ASSERT_TRUE(transport->wait_said("可用模型(* 为当前):"));
+    EXPECT_TRUE(transport->cards().empty());
+}
+
+} // namespace
+} // namespace acecode::channels::core

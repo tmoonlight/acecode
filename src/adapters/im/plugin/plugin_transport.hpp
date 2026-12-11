@@ -35,6 +35,8 @@ struct PluginTransportOptions {
     // 追加给子进程的环境变量(插件自带的平台:插件目录、数据目录与选项)。不写日志。
     std::vector<std::pair<std::string, std::string>> env;
     nlohmann::json settings = nlohmann::json::object();  // initialize 时交给插件
+    // IM 命令表;插件声明 commands 能力时,每次初始化成功后经 set_commands 交给它。
+    nlohmann::json commands = nlohmann::json::array();
     std::chrono::milliseconds initial_backoff{std::chrono::seconds(1)};
     std::chrono::milliseconds max_backoff{std::chrono::seconds(60)};
     std::chrono::milliseconds initialize_timeout{std::chrono::seconds(30)};
@@ -47,6 +49,10 @@ struct PluginTransportOptions {
 
 // 插件状态里的 state 字符串;未知值按 connecting 处理。
 LinkState parse_plugin_link_state(const std::string& state);
+// initialize 应答里的 capabilities → Capabilities(缺省、越界与未知值按协议文档处理)。
+Capabilities parse_plugin_capabilities(const nlohmann::json& capabilities);
+// 宿主在 initialize 里告诉插件自己能发的富消息(host_features)。
+nlohmann::json plugin_host_features();
 // 插件 inbound 事件 → 入站消息;address.platform / account 由调用方给出,插件给的值忽略。
 // 不合法(缺 address、id 字符集不对、私聊 chat != sender)时返回 false。
 bool parse_plugin_inbound(const nlohmann::json& params, const std::string& platform, const std::string& account,
@@ -71,6 +77,12 @@ public:
     SendResult send_text(const Address& to, const std::string& text, const nlohmann::json& reply_context) override;
     SendResult send_file(const Address& to, const std::filesystem::path& path, const std::string& name,
                          const std::string& mime_type, const nlohmann::json& reply_context) override;
+    SendResult send_stream_final(const Address& to, const std::string& text, const nlohmann::json& reply_context,
+                                 const std::string& stream_id) override;
+    void stream_delta(const Address& to, const nlohmann::json& params) override;
+    void stream_discard(const Address& to, const nlohmann::json& params) override;
+    SendResult send_card(const Address& to, const nlohmann::json& card, const nlohmann::json& reply_context) override;
+    SendResult update_card(const Address& to, const nlohmann::json& update) override;
     // 单向通知(不带 id、不等响应):调用方是会话事件线程,不能被插件拖慢。
     void set_typing(const Address& to, bool on) override;
     bool download(const Attachment& attachment, const std::filesystem::path& dest, std::string* error) override;

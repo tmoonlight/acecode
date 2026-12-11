@@ -12,6 +12,7 @@ namespace {
 
 constexpr std::uintmax_t kMaxManifestBytes = 64 * 1024;
 constexpr std::size_t kMaxLabelBytes = 64;
+constexpr std::size_t kMaxDescriptionBytes = 300;
 constexpr std::size_t kMaxArgs = 32;
 constexpr std::size_t kMaxArgBytes = 4096;
 constexpr const char* kManifestDirToken = "${manifest_dir}";
@@ -19,6 +20,23 @@ constexpr const char* kManifestDirToken = "${manifest_dir}";
 bool fail(std::string* error, const std::string& message) {
     if (error) *error = message;
     return false;
+}
+
+// 选项名:清单里的可选字符串字段;类型不对时报错。
+bool option_field(const nlohmann::json& manifest, const char* key, std::string& out, std::string* error) {
+    const auto it = manifest.find(key);
+    if (it == manifest.end()) return true;
+    if (!it->is_string() || it->get<std::string>().size() > 128)
+        return fail(error, std::string(key) + " 必须是插件选项名(字符串)");
+    out = it->get<std::string>();
+    return true;
+}
+
+std::string trimmed(const std::string& text) {
+    const auto begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string::npos) return {};
+    const auto end = text.find_last_not_of(" \t\r\n");
+    return text.substr(begin, end - begin + 1);
 }
 
 std::string replace_all(std::string text, const std::string& from, const std::string& to) {
@@ -86,6 +104,15 @@ std::optional<PlatformSpec> parse_plugin_manifest(const nlohmann::json& manifest
     }
 
     PlatformSpec spec;
+    if (const auto it = manifest.find("description"); it != manifest.end()) {
+        if (!it->is_string() || it->get<std::string>().size() > kMaxDescriptionBytes)
+            return reject("description 必须是最多 300 字节的字符串");
+        spec.description = trimmed(it->get<std::string>());
+    }
+    std::string option_error;
+    if (!option_field(manifest, "labelOption", spec.label_option, &option_error) ||
+        !option_field(manifest, "descriptionOption", spec.description_option, &option_error))
+        return reject(option_error);
     spec.name = name;
     spec.label = label_it->get<std::string>();
     spec.owner_binding = OwnerBinding::Self;
@@ -113,6 +140,20 @@ std::optional<PlatformSpec> load_plugin_manifest_file(const std::filesystem::pat
         return std::nullopt;
     }
     return parse_plugin_manifest(json, manifest_path.parent_path(), error);
+}
+
+void apply_plugin_display_options(PlatformSpec& spec, const nlohmann::json& options) {
+    if (!options.is_object()) return;
+    const auto value_of = [&options](const std::string& key) {
+        if (key.empty()) return std::string{};
+        const auto it = options.find(key);
+        return it != options.end() && it->is_string() ? trimmed(it->get<std::string>()) : std::string{};
+    };
+    if (const auto label = value_of(spec.label_option); !label.empty() && label.size() <= kMaxLabelBytes)
+        spec.label = label;
+    if (const auto description = value_of(spec.description_option);
+        !description.empty() && description.size() <= kMaxDescriptionBytes)
+        spec.description = description;
 }
 
 void merge_plugin_platforms(PluginScanResult& base, PluginScanResult extra) {

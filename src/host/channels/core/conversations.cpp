@@ -37,11 +37,6 @@ bool all_digits(const std::string& text) {
     return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-std::string location_label(const BindingRecord& record) {
-    if (record.no_workspace || record.cwd.empty()) return "无项目";
-    return path_to_utf8(path_from_utf8(record.cwd).filename());
-}
-
 std::string media_kind_label(im::AttachmentKind kind) {
     switch (kind) {
         case im::AttachmentKind::Voice: return "语音";
@@ -56,7 +51,14 @@ std::string read_file(const std::filesystem::path& path) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-std::string permission_label(const std::string& mode) {
+} // namespace
+
+std::string binding_location_label(const BindingRecord& record) {
+    if (record.no_workspace || record.cwd.empty()) return "无项目";
+    return path_to_utf8(path_from_utf8(record.cwd).filename());
+}
+
+std::string permission_mode_label(const std::string& mode) {
     if (mode == "default") return "默认权限 (default)";
     if (mode == "auto" || mode == "accept-edits") return "自动模式 (auto)";
     if (mode == "auto-review") return "自动模式（试验） (auto-review)";
@@ -65,13 +67,17 @@ std::string permission_label(const std::string& mode) {
     return mode;
 }
 
-std::string effort_status(const std::optional<SessionModelState>& state, bool list_options) {
-    if (!state || state->deleted) return "思考深度:模型不可用";
-    if (!state->reasoning || !state->reasoning->supported ||
+std::vector<std::string> available_efforts(const std::optional<SessionModelState>& state) {
+    if (!state || state->deleted || !state->reasoning || !state->reasoning->supported ||
         !(state->reasoning->mandatory || state->reasoning->enabled.value_or(state->reasoning->default_enabled)) ||
-        state->reasoning->supported_efforts.empty() ||
         (state->provider != "openai" && state->provider != "anthropic"))
-        return "思考深度:当前模型未启用或不支持 effort 档位";
+        return {};
+    return state->reasoning->supported_efforts;
+}
+
+std::string effort_status_text(const std::optional<SessionModelState>& state, bool list_options) {
+    if (!state || state->deleted) return "思考深度:模型不可用";
+    if (available_efforts(state).empty()) return "思考深度:当前模型未启用或不支持 effort 档位";
     const auto& reasoning = *state->reasoning;
     std::string text = "思考深度:" + state->reasoning_effort.value_or(
         reasoning.effort.value_or(reasoning.default_effort.value_or("默认")));
@@ -84,7 +90,6 @@ std::string effort_status(const std::optional<SessionModelState>& state, bool li
     return text;
 }
 
-} // namespace
 
 Conversations::Conversations(std::string platform, ChannelStore& store, AccessControl& access,
                              std::shared_ptr<TransportSlot> transport, ConversationDeps deps)
@@ -104,10 +109,7 @@ void Conversations::reply(const im::Inbound& inbound, const std::string& text) {
         projection->say(text, inbound.reply_context);
         return;
     }
-    const auto transport = transport_->get();
-    if (!transport) return;
-    const auto result = transport->send_text(inbound.address, text, inbound.reply_context);
-    if (!result.ok()) LOG_WARN("[channels/" + platform_ + "] reply failed: " + result.error);
+    send_notice_direct(inbound.address, text, inbound.reply_context);
 }
 
 std::shared_ptr<Projection> Conversations::projection_for(const std::string& key) const {
@@ -169,6 +171,7 @@ HandleOutcome Conversations::handle(const im::Inbound& inbound) {
 
 void Conversations::dispatch(const im::Inbound& inbound, bool owner) {
     sweep_background();
+    if (reject_stale_card_action(inbound)) return;
     const auto command = parse_command(inbound.text);
     if (!command.error.empty()) {
         reply(inbound, command.error);
@@ -179,7 +182,7 @@ void Conversations::dispatch(const im::Inbound& inbound, bool owner) {
                  label_for(inbound.address) + " chat " + inbound.address.chat);
     }
     switch (command.kind) {
-        case CommandKind::Help: reply(inbound, texts::help(owner)); return;
+        case CommandKind::Help: show_help(inbound, owner); return;
         case CommandKind::Sessions: list_sessions(inbound, owner, command.argument); return;
         case CommandKind::RefList: show_session_list(inbound, owner, command.argument, true); return;
         case CommandKind::More: more(inbound, command.argument); return;
@@ -222,29 +225,11 @@ void Conversations::handle_bound_command(const im::Inbound& inbound, const Comma
             deps_.sessions->abort(id);
             reply(inbound, texts::stop_requested());
             return;
-        case CommandKind::Status: {
-            const auto info = session_info(id);
-            std::string text = "平台:" + platform_label(platform_) + "\n会话:" +
-                               (info && !info->title.empty() ? info->title : id) + "\n位置:" +
-                               location_label(*record) + "\n模型:" +
-                               (info && !info->model_name.empty() ? info->model_name : std::string("默认")) +
-                               "\n状态:" + (info && info->busy ? "执行中" : "空闲");
-            text += "\n权限模式:" + (info ? permission_label(info->permission_mode) : "不可用");
-            text += "\n" + effort_status(deps_.model_state ? deps_.model_state(id) : std::nullopt, false);
-            const auto permissions = projection->pending_permission_ids();
-            for (const auto& request : permissions) text += "\n待确认权限:" + request;
-            for (const auto& line : projection->pending_question_texts()) text += "\n" + line;
-            reply(inbound, text);
-            return;
-        }
+        case CommandKind::Status: show_status(inbound, *record, projection); return;
         case CommandKind::Model: {
             const auto names = deps_.model_names ? deps_.model_names() : std::vector<std::string>{};
             if (command.argument.empty()) {
-                const auto info = session_info(id);
-                std::string text = "可用模型(* 为当前):";
-                for (const auto& name : names)
-                    text += "\n" + std::string(info && info->model_name == name ? "* " : "  ") + name;
-                reply(inbound, text);
+                show_models(inbound, id);
                 return;
             }
             if (std::find(names.begin(), names.end(), command.argument) == names.end()) {
@@ -262,9 +247,7 @@ void Conversations::handle_bound_command(const im::Inbound& inbound, const Comma
         case CommandKind::Mode:
         case CommandKind::Yolo: {
             if (command.kind == CommandKind::Mode && command.argument.empty()) {
-                const auto info = session_info(id);
-                reply(inbound, "权限模式:" + (info ? permission_label(info->permission_mode) : "不可用") +
-                               "\n用法:/mode default|auto|auto-review|yolo,或 /yolo 直接切换到完全访问权限。");
+                show_mode(inbound, id);
                 return;
             }
             const auto mode = command.kind == CommandKind::Yolo ? std::string("yolo") : command.argument;
@@ -272,12 +255,12 @@ void Conversations::handle_bound_command(const im::Inbound& inbound, const Comma
                 reply(inbound, texts::turn_failed("切换权限模式失败"));
                 return;
             }
-            reply(inbound, "已切换权限模式为 " + permission_label(mode) + "。");
+            reply(inbound, "已切换权限模式为 " + permission_mode_label(mode) + "。");
             return;
         }
         case CommandKind::Effort: {
             if (command.argument.empty()) {
-                reply(inbound, effort_status(deps_.model_state ? deps_.model_state(id) : std::nullopt, true));
+                show_effort(inbound, id);
                 return;
             }
             const auto effort = command.argument == "default" ? std::nullopt
@@ -287,11 +270,11 @@ void Conversations::handle_bound_command(const im::Inbound& inbound, const Comma
                                                            : std::nullopt;
             if (!updated) {
                 reply(inbound, texts::turn_failed(error.empty() ? "切换思考深度失败" : error) + "\n" +
-                               effort_status(deps_.model_state ? deps_.model_state(id) : std::nullopt, true));
+                               effort_status_text(deps_.model_state ? deps_.model_state(id) : std::nullopt, true));
                 return;
             }
             reply(inbound, std::string(effort ? "已更新思考深度。" : "已恢复模型预设思考深度。") +
-                           "从下一次模型请求起生效。\n" + effort_status(updated, false));
+                           "从下一次模型请求起生效。\n" + effort_status_text(updated, false));
             return;
         }
         case CommandKind::Approve:
@@ -406,7 +389,7 @@ void Conversations::new_session(const im::Inbound& inbound) {
     const auto current = store_.binding(inbound.address.key());
     const auto record = create_binding(inbound.address, current);
     const auto left = switch_binding(record);
-    reply(inbound, texts::new_session(location_label(record)) + (left.empty() ? "" : "\n" + left));
+    reply(inbound, texts::new_session(binding_location_label(record)) + (left.empty() ? "" : "\n" + left));
 }
 
 std::shared_ptr<Projection> Conversations::ensure_projection(const BindingRecord& record, std::string* left) {
@@ -473,8 +456,8 @@ bool Conversations::release_session(const std::string& session_id, const std::st
         if (projection) {
             projection->say(notice, nlohmann::json::object());
             projection->stop();
-        } else if (const auto transport = transport_->get()) {
-            transport->send_text(record.address, notice, nlohmann::json::object());
+        } else {
+            send_notice_direct(record.address, notice, nlohmann::json::object());
         }
         store_.erase_binding(key);
         released = true;

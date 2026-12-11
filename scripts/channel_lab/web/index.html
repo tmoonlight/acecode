@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>演示 IM</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <span class="avatar" aria-hidden="true">我</span>
+      <div class="who">
+        <h1 id="title">演示 IM</h1>
+        <p class="presence"><span id="dot" class="dot"></span><span id="presence">正在连接</span></p>
+      </div>
+      <span id="mode" class="chip" hidden>纯文本</span>
+    </header>
+    <main id="scroller" class="scroller">
+      <button id="older" class="older" type="button" hidden>更早的消息</button>
+      <div id="list" class="list" role="log" aria-label="聊天记录"></div>
+      <div id="drafts" class="list" aria-live="polite"></div>
+      <p id="empty" class="empty" hidden></p>
+    </main>
+    <button id="jump" class="jump" type="button" hidden>新消息</button>
+    <footer class="composer">
+      <div id="error" class="error" role="alert" hidden></div>
+      <div id="palette" class="palette" role="listbox" aria-label="命令" hidden></div>
+      <form id="form" class="input-row">
+        <textarea id="input" rows="1" maxlength="16000" placeholder="发消息" aria-label="消息" autocomplete="off"></textarea>
+        <button id="send" class="btn primary" type="submit">发送</button>
+      </form>
+    </footer>
+  </div>
+</body>
+</html>

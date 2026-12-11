@@ -486,6 +486,19 @@ ChannelQuestionAction ChannelQuestionBridge::render_current_locked(
             << " 秒后超时。";
     }
     action.outbound_texts.push_back(out.str());
+    action.prompt_index = action.outbound_texts.size() - 1;
+    nlohmann::json options = nlohmann::json::array();
+    for (const auto& option : question.options)
+        options.push_back({{"label", option.label}, {"description", option.description}});
+    action.prompt = {{"request_id", batch.request.request_id},
+                     {"index", batch.current_question + 1},
+                     {"total", batch.questions.size()},
+                     {"header", question.header},
+                     {"text", question.text},
+                     {"options", std::move(options)},
+                     {"multi_select", question.multi_select}};
+    if (batch.request.deadline.has_value())
+        action.prompt["remaining_s"] = remaining_seconds(batch.request.deadline, now);
     return action;
 }
 
@@ -531,10 +544,7 @@ ChannelQuestionAction ChannelQuestionBridge::merge_snapshot(
         }
     }
     auto prompt = render_current_locked(now);
-    action.outbound_texts.insert(
-        action.outbound_texts.end(),
-        std::make_move_iterator(prompt.outbound_texts.begin()),
-        std::make_move_iterator(prompt.outbound_texts.end()));
+    action.append(std::move(prompt));
     return action;
 }
 
@@ -584,7 +594,7 @@ ChannelQuestionAction ChannelQuestionBridge::handle_input(
     if (starts_with(input, "--")) {
         if (input == "--repeat") {
             auto prompt = render_current_locked(now);
-            action.outbound_texts = std::move(prompt.outbound_texts);
+            action.append(std::move(prompt));
             return action;
         }
         if (input == "--back") {
@@ -594,7 +604,7 @@ ChannelQuestionAction ChannelQuestionBridge::handle_input(
             }
             --batch.current_question;
             auto prompt = render_current_locked(now);
-            action.outbound_texts = std::move(prompt.outbound_texts);
+            action.append(std::move(prompt));
             return action;
         }
         if (input == "--status") {
@@ -643,10 +653,7 @@ ChannelQuestionAction ChannelQuestionBridge::handle_input(
     if (question_index + 1 < batch.questions.size()) {
         ++batch.current_question;
         auto prompt = render_current_locked(now);
-        action.outbound_texts.insert(
-            action.outbound_texts.end(),
-            std::make_move_iterator(prompt.outbound_texts.begin()),
-            std::make_move_iterator(prompt.outbound_texts.end()));
+        action.append(std::move(prompt));
         return action;
     }
 
@@ -714,10 +721,7 @@ ChannelQuestionAction ChannelQuestionBridge::finalize_close_locked(
     if (was_front && !batches_.empty()) {
         last_close_was_timeout_ = false;
         auto prompt = render_current_locked(now);
-        action.outbound_texts.insert(
-            action.outbound_texts.end(),
-            std::make_move_iterator(prompt.outbound_texts.begin()),
-            std::make_move_iterator(prompt.outbound_texts.end()));
+        action.append(std::move(prompt));
     }
     return action;
 }
@@ -779,16 +783,30 @@ ChannelQuestionAction ChannelQuestionBridge::complete_submission(
         static_cast<std::size_t>(std::distance(batches_.begin(), it));
     const auto reason = *it->deferred_close_reason;
     auto closed = finalize_close_locked(index, reason, now);
-    action.outbound_texts.insert(
-        action.outbound_texts.end(),
-        std::make_move_iterator(closed.outbound_texts.begin()),
-        std::make_move_iterator(closed.outbound_texts.end()));
+    action.append(std::move(closed));
     return action;
 }
 
 std::size_t ChannelQuestionBridge::pending_count() const {
     std::lock_guard<std::mutex> lock(mu_);
     return batches_.size();
+}
+
+bool ChannelQuestionBridge::is_current_question(const std::string& request_id, std::size_t index) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (batches_.empty()) return false;
+    const auto& batch = batches_.front();
+    return batch.request.request_id == request_id && batch.current_question + 1 == index &&
+           batch.submission_phase == SubmissionPhase::None;
+}
+
+void ChannelQuestionAction::append(ChannelQuestionAction&& other) {
+    if (other.prompt_index) {
+        prompt_index = outbound_texts.size() + *other.prompt_index;
+        prompt = std::move(other.prompt);
+    }
+    outbound_texts.insert(outbound_texts.end(), std::make_move_iterator(other.outbound_texts.begin()),
+                          std::make_move_iterator(other.outbound_texts.end()));
 }
 
 std::string ChannelQuestionBridge::current_request_id() const {

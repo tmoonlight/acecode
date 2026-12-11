@@ -98,6 +98,7 @@ export function emptyChannelPlatform(platform) {
     ownerChat: null,
     plugin: false,
     label: '',
+    description: '',
     loginRequired: false,
     groupWatch: null,
   };
@@ -165,6 +166,7 @@ export function normalizeChannelPlatform(raw) {
       ? { sessionId: text(source.owner_chat.session_id) } : null,
     plugin: source.plugin === true,
     label: text(source.label),
+    description: text(source.description),
     loginRequired: source.login_required === true,
     groupWatch: normalizeGroupWatch(source.group_watch),
   };
@@ -241,7 +243,9 @@ export function pluginChannelCards(state) {
   return array(state?.plugins).map((platform) => {
     const item = object(state?.platforms?.[platform]);
     const title = text(item.label) || platform;
-    return { platform, title, plugin: true, description: `在 ${title} 里给自己发消息即可使用 ACECode。` };
+    // 插件清单可以给卡片写一句说明(插件选项也能改它);没有时用默认说法。
+    const description = text(item.description) || `在 ${title} 里给自己发消息即可使用 ACECode。`;
+    return { platform, title, plugin: true, description };
   });
 }
 

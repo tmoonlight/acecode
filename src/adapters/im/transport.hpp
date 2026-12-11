@@ -60,6 +60,9 @@ struct Inbound {
     std::int64_t timestamp_ms = 0;  // 平台给出的发送时间;0 = 未知
     std::vector<Attachment> attachments;
     nlohmann::json reply_context = nlohmann::json::object();  // 平台私有的回复定位信息
+    // 卡片按钮按下时的来源 {card_id, action_id}(外部平台插件);text 是按钮预填的命令。
+    // 不是对象 = 用户自己打的字。
+    nlohmann::json card_action;
 };
 
 enum class LinkState { Stopped, Connecting, Connected, Retrying, Failed };
@@ -82,7 +85,18 @@ struct Capabilities {
     bool supports_typing = false;
     std::uint64_t max_upload_bytes = 0;
     std::uint64_t max_download_bytes = 0;
+    // 富消息(外部平台插件按需声明,内置平台都没有;docs/channel-platform-plugin.md「Rich messages」)。
+    bool text_stream = false;                 // 助手回复边写边推草稿,写完再发一次定稿
+    std::size_t stream_interval_ms = 300;     // 同一条流两片之间的最短间隔
+    std::vector<std::string> card_types;      // 能画的卡片类型;其余类型发卡片的兜底文字
+    bool commands = false;                    // 初始化后接收命令表
+
+    bool supports_card(const std::string& type) const;
+    bool has_cards() const { return !card_types.empty(); }
 };
+
+// 已定义的卡片类型(cards 能力声明 true 时即为全部)。
+const std::vector<std::string>& known_card_types();
 
 enum class SendOutcome {
     Sent,     // 平台确认送达
@@ -121,6 +135,24 @@ public:
     virtual SendResult send_file(const Address& to, const std::filesystem::path& path,
                                  const std::string& name, const std::string& mime_type,
                                  const nlohmann::json& reply_context) = 0;
+    // 一条流式回复的定稿(stream_id 非空);默认与普通文本相同。
+    virtual SendResult send_stream_final(const Address& to, const std::string& text,
+                                         const nlohmann::json& reply_context, const std::string& stream_id) {
+        (void)stream_id;
+        return send_text(to, text, reply_context);
+    }
+    // 流式草稿(单向通知,不等应答)。params 是协议里除 address 外的字段。只在声明 text_stream 时调用。
+    virtual void stream_delta(const Address& to, const nlohmann::json& params) { (void)to; (void)params; }
+    virtual void stream_discard(const Address& to, const nlohmann::json& params) { (void)to; (void)params; }
+    // 卡片与卡片状态变化。只在声明支持该类型时调用。
+    virtual SendResult send_card(const Address& to, const nlohmann::json& card, const nlohmann::json& reply_context) {
+        (void)to; (void)card; (void)reply_context;
+        return {SendOutcome::Failed, "unsupported"};
+    }
+    virtual SendResult update_card(const Address& to, const nlohmann::json& update) {
+        (void)to; (void)update;
+        return {SendOutcome::Failed, "unsupported"};
+    }
     virtual void set_typing(const Address& to, bool on) { (void)to; (void)on; }
     // 把入站附件下载到 dest(完整文件路径)。超出平台或本地上限时返回 false。
     virtual bool download(const Attachment& attachment, const std::filesystem::path& dest,

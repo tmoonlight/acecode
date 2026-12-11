@@ -4,6 +4,8 @@
 // 识别的命令不会作为对话内容提交给模型;不认识的 /xxx 照普通文本处理(可能是技能命令)。
 // 每个命令都有不超过两个字母的简写(/sessions = /s),简写与全名等价。
 
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -26,6 +28,21 @@ struct Command {
 
 Command parse_command(const std::string& text);
 
+// /help 里的一条命令(按 /help 的分组与顺序)。
+struct CommandMenuEntry {
+    CommandKind kind = CommandKind::None;
+    std::string name;        // 全名,带斜杠(@ref 为 "@ref")
+    std::string short_name;  // 简写;没有时为空
+    std::string args;        // 显示用的参数
+    std::string description;
+    std::string group;       // 会话 / 执行 / 设置 / 确认
+    bool needs_argument = false;
+};
+std::vector<CommandMenuEntry> command_menu();
+// 交给插件的命令表(set_commands):在 command_menu 前面加上 /help,
+// 每条带 command(直接发送)或 fill(需要参数,放进输入框)。
+nlohmann::json command_menu_json();
+
 // 日志与提示里用的全名(带斜杠,@ref 为 "@ref")。
 const char* command_name(CommandKind kind);
 // 与 Desktop 同名、交给 daemon 内置命令执行的命令名(不带斜杠);其它命令返回空。
@@ -43,6 +60,7 @@ std::vector<SessionRefMention> find_session_ref_mentions(const std::string& text
 namespace texts {
 
 std::string help(bool owner);
+std::string help_owner_note();
 std::string pairing_notice();
 std::string owner_bound();
 std::string unsupported_media(const std::string& kind);

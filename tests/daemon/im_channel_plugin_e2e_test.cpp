@@ -139,16 +139,19 @@ protected:
     // 写一个 ACECode 插件的源目录:一个选项 token、一条 SessionStart 钩子、根目录一份通道清单
     // (平台名 example)。假插件把收到的帧和两个环境变量记进 home 下固定位置的日志
     // (安装目录每次安装都不同,日志不能放在清单目录里)。
-    fs::path write_channel_plugin() {
+    // display_options:清单把卡片名与说明交给插件选项 displayName / cardDescription(默认「示例频道」/ 空)。
+    fs::path write_channel_plugin(bool display_options = false) {
         const auto src = home / "plugin-src";
         fs::create_directories(src / ".acecode-plugin");
         fs::create_directories(src / "hooks");
         log = home / "plugin-frames.log";
+        json user_config{{"token", {{"type", "string"}, {"title", "Token"}, {"description", "d"}}}};
+        if (display_options) {
+            user_config["displayName"] = {{"type", "string"}, {"title", "Name"}, {"default", "示例频道"}};
+            user_config["cardDescription"] = {{"type", "string"}, {"title", "Description"}};
+        }
         std::ofstream(src / ".acecode-plugin" / "plugin.json", std::ios::binary)
-            << json{{"name", "chat"},
-                    {"version", "1.0.0"},
-                    {"userConfig", {{"token", {{"type", "string"}, {"title", "Token"}, {"description", "d"}}}}}}
-                   .dump();
+            << json{{"name", "chat"}, {"version", "1.0.0"}, {"userConfig", user_config}}.dump();
         std::ofstream(src / "hooks" / "hooks.json", std::ios::binary)
             << R"({"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"python sync.py"}]}]}})";
         std::ofstream(src / "channel-platform.json", std::ios::binary)
@@ -159,7 +162,10 @@ protected:
                     {"args",
                      {"--log", path_to_utf8(log), "--account", "me", "--no-inbound", "--log-env",
                       "ACECODE_PLUGIN_OPTION_TOKEN", "--log-env", "ACECODE_PLUGIN_NAME"}},
-                    {"account", "self"}}
+                    {"account", "self"},
+                    {"description", display_options ? "清单里的说明" : ""},
+                    {"labelOption", display_options ? "displayName" : ""},
+                    {"descriptionOption", display_options ? "cardDescription" : ""}}
                    .dump();
         return src;
     }
@@ -382,6 +388,76 @@ TEST_F(ImChannelPluginEndToEnd, PluginBundledChannelFollowsInstallOptionsAndEnab
     ASSERT_TRUE(plugins::uninstall_plugin(get_acecode_dir(), "chat", false));
     sync.sync_now();
     EXPECT_FALSE(host->has_platform("example"));
+}
+
+// 场景:插件的通道清单把卡片名与说明交给插件选项;装好后不改选项,再在插件详情里把名称改成「内部消息」。
+// 期望:一开始卡片名是选项默认值「示例频道」、说明取清单;改选项后不重启宿主,卡片名跟着变;
+// 被清单点名的显示名称出现在快照里,其它选项(token)仍然不出现。
+TEST_F(ImChannelPluginEndToEnd, PluginOptionsRenameTheChannelCard) {
+    start_host();
+    plugins::ScopedProcessPluginCatalog catalog({get_acecode_dir(), {}, std::nullopt});
+    ImChannelPlatformSync sync(*host, im_channel_plugins_root(), std::chrono::hours(1));
+    const auto installed = plugins::install_plugin_from_directory(get_acecode_dir(), write_channel_plugin(true), {});
+    ASSERT_TRUE(installed.ok) << installed.error;
+    sync.sync_now();
+    ASSERT_TRUE(host->has_platform("example"));
+    EXPECT_EQ(platform().value("label", ""), "示例频道");
+    EXPECT_EQ(platform().value("description", ""), "清单里的说明");
+
+    ASSERT_TRUE(plugins::set_plugin_options(get_acecode_dir(), "chat",
+                                            json{{"token", "hidden-token"}, {"displayName", "内部消息"}}));
+    plugins::invalidate_process_plugin_catalog();
+    sync.sync_now();
+    EXPECT_EQ(platform().value("label", ""), "内部消息");
+    EXPECT_EQ(host->snapshot().dump().find("hidden-token"), std::string::npos);
+}
+
+// 场景:插件声明全部富消息能力;用户发来一句话,模型要调用一个需要确认的工具,插件把权限卡片上的
+// 「允许」按下(入站带 card_action),工具执行后模型回复「部署完成」。
+// 期望:initialize 带 host_features、初始化后收到 set_commands;权限请求是 permission 卡片,按下后
+// 工具真的执行,卡片收到 closed 更新;回复先以 stream_delta 推草稿,再以带同一 stream_id 的 send_text 定稿。
+TEST_F(ImChannelPluginEndToEnd, RichPluginStreamsAndApprovesThroughCards) {
+    std::atomic<int> calls{0};
+    ToolDef def;
+    def.name = "deploy_preview";
+    def.description = "deploy a preview build";
+    def.parameters = json{{"type", "object"}, {"properties", json::object()}};
+    ASSERT_TRUE(tools.register_tool(ToolImpl{def, [&](const std::string&, const ToolContext&) {
+        ++calls;
+        return ToolResult{"deployed", true};
+    }, false}));
+    install_plugin({"--rich", "--press-cards"});
+    provider->push_tool_call("deploy_preview", "{}", "call-1");
+    provider->push_text("部署完成");
+    start_host();
+    host->platform("example").set_enabled(true);
+
+    ASSERT_TRUE(wait_until([&] { return calls.load() == 1; })) << frames();
+    ASSERT_TRUE(wait_until([&] { return sent("private", "me", "部署完成"); })) << frames();
+    EXPECT_TRUE(logged(R"("host_features":["text_stream","cards","card_actions","commands"])")) << frames();
+    EXPECT_TRUE(logged(R"("method":"set_commands")"));
+
+    std::string permission_card, stream_id;
+    bool closed = false, delta = false;
+    std::ifstream in(log, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto frame = json::parse(line, nullptr, false);
+        if (!frame.is_object()) continue;
+        const auto method = frame.value("method", "");
+        const auto params = frame.value("params", json::object());
+        if (method == "send_card" && params["card"].value("type", "") == "permission")
+            permission_card = params["card"].value("id", "");
+        if (method == "update_card" && params.value("card_id", "") == permission_card &&
+            params.value("state", "") == "closed")
+            closed = true;
+        if (method == "send_text" && params.value("text", "") == "部署完成") stream_id = params.value("stream_id", "");
+        if (method == "stream_delta" && params.value("text", "").find("部署") != std::string::npos) delta = true;
+    }
+    EXPECT_FALSE(permission_card.empty()) << frames();
+    EXPECT_TRUE(closed) << frames();
+    EXPECT_TRUE(delta) << frames();
+    EXPECT_FALSE(stream_id.empty()) << frames();
 }
 
 // 场景:装好一个带 SessionStart 钩子的插件,用户在安装后的确认里点了「信任」。

@@ -18,6 +18,12 @@ std::int64_t now_ms() {
 
 constexpr auto kDrainTimeout = std::chrono::seconds(5);
 
+bool is_stream_delta(const OutboundMessage& msg) { return msg.type == kStreamDeltaType; }
+
+std::string stream_id_of(const OutboundMessage& msg) {
+    return msg.payload.is_object() ? msg.payload.value("stream_id", std::string{}) : std::string{};
+}
+
 } // namespace
 
 RemoteControlHub::~RemoteControlHub() {
@@ -109,6 +115,15 @@ bool RemoteControlHub::enabled() const {
 void RemoteControlHub::notify_outbound(OutboundMessage msg) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!enabled_ || !sender_) return;
+    if (is_stream_delta(msg) && !queue_.empty()) {
+        // 同一条流还没发出的片段在队尾:并进去,不另占位置。
+        auto& back = queue_.back();
+        if (is_stream_delta(back) && stream_id_of(back) == stream_id_of(msg)) {
+            back.text += msg.text;
+            cv_.notify_all();
+            return;
+        }
+    }
     msg.session_id = session_id_;
     msg.timestamp_ms = now_ms();
     msg.seq = next_seq_++;
@@ -136,6 +151,13 @@ void RemoteControlHub::worker_loop() {
             return stopping_ || (!queue_.empty() && sender_ != nullptr);
         });
         if (stopping_) return;
+        if (is_stream_delta(queue_.front()) && queue_.size() == 1 &&
+            std::chrono::steady_clock::now() < next_stream_at_) {
+            // 草稿节流:等到间隔满,或者后面来了别的消息(那就立即发,保证顺序)。
+            const auto until = next_stream_at_;
+            cv_.wait_until(lk, until, [this] { return stopping_ || queue_.size() != 1 || sender_ == nullptr; });
+            continue;
+        }
         OutboundMessage msg = std::move(queue_.front());
         queue_.pop_front();
         last_dequeued_seq_ = msg.seq;
@@ -151,6 +173,11 @@ void RemoteControlHub::worker_loop() {
         const bool ok = sender->send(msg, &error);
 
         lk.lock();
+        if (is_stream_delta(msg)) {
+            const auto interval = msg.payload.is_object() ? msg.payload.value("interval_ms", 0) : 0;
+            next_stream_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(interval);
+            continue;
+        }
         if (ok) {
             ++stats_.outbound_sent;
         } else {

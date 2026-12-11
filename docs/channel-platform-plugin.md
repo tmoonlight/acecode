@@ -43,11 +43,23 @@ and a connector directory declare the same `name`, the plugin's manifest is used
 | `schema` | Must be `acecode.channel-platform.v1`. |
 | `name` | `^[a-z][a-z0-9-]{1,31}$`. Used as the data directory name, the API path segment and `Address.platform`. Must not collide with a built-in platform or an earlier plugin (directories are scanned in name order). |
 | `label` | 1–64 bytes. Card title, log and IM label. |
+| `description` | Optional, at most 300 bytes. The card's one-line description. Without it the card says "Message yourself in `<label>` to use ACECode". |
+| `labelOption` | Optional. The key of a `userConfig` option of the plugin (see below). When that option holds a non-empty value of at most 64 bytes, it replaces `label`. |
+| `descriptionOption` | Optional. Same for `description` (at most 300 bytes). |
 | `command` | Relative to the manifest directory, or absolute. Must be an existing regular file. |
 | `commandWindows` | Optional. Used instead of `command` on Windows, for packages that ship one manifest for every system: a script without a file extension cannot be started on Windows, so point this at an `.exe`, `.cmd` or `.bat`. A batch file must stay in the foreground until the real program exits; on Windows `os.execve` and similar calls start a second process and end the first one, which looks like a crash. |
 | `args` | Up to 32 strings. `${manifest_dir}` becomes the manifest directory's absolute path. |
 | `account` | Only `self`: the plugin is logged in as the user's own account. |
 | `features` | Optional. `watched_groups` enables group chat delegation. Unknown values are ignored. |
+
+`labelOption` and `descriptionOption` let the user rename the card in the
+plugin's details page: an option change re-reads the manifest and restarts the
+connector, so the card shows the new name without restarting ACECode. They work
+only for manifests inside an installed plugin (connector directories have no
+options). Older ACECode versions ignore these fields and show `label`, which is
+why the option is not written into `label` as `${user_config.KEY}`. The two named
+options are the only option values that appear in channel snapshots, logs and IM
+text; every other option stays hidden. The platform `name` never changes.
 
 An invalid manifest is skipped with one log line (`[channels] plugin manifest
 skipped: ...`); other platforms are unaffected. The child process runs in the
@@ -78,9 +90,14 @@ them.
 
 | Method | Params | Result | Timeout |
 | --- | --- | --- | --- |
-| `initialize` | `protocol_version` (1), `platform`, `reason`, `settings` | `protocol_version`, `capabilities` | 30 s |
+| `initialize` | `protocol_version` (1), `platform`, `reason`, `settings`, `host_features` | `protocol_version`, `capabilities` | 30 s |
 | `configure` | `settings` | `{}` | 10 s |
-| `send_text` | `address`, `text` (Markdown), `reply_context` | `outcome`: `sent` / `held` / `failed`, `error` | 60 s |
+| `send_text` | `address`, `text` (Markdown), `reply_context`, optional `stream_id` | `outcome`: `sent` / `held` / `failed`, `error` | 60 s |
+| `send_card` | `address`, `card`, `reply_context` | as `send_text` | 60 s |
+| `update_card` | `address`, `card_id`, `type`, `state`, `text` | as `send_text` | 60 s |
+| `stream_delta` (notification) | `address`, `stream_id`, `seq`, `offset`, `text`, `reply_context` | none | — |
+| `stream_discard` (notification) | `address`, `stream_id`, `reason` | none | — |
+| `set_commands` (notification) | `commands` | none | — |
 | `send_file` | `address`, `path`, `name`, `mime_type`, `reply_context` | as `send_text` | 120 s |
 | `download` | `attachment`, `dest` | `ok`, `error` | 120 s |
 | `action` | `name`, `args` | any object | 120 s |
@@ -99,7 +116,14 @@ list when the user changes it.
 
 `capabilities` uses the field names of `im::Capabilities`: `max_text_units`
 (64–65536, default 4000), `count_utf16`, `batch_turn_output`, `supports_typing`,
-`max_upload_bytes`, `max_download_bytes`.
+`max_upload_bytes`, `max_download_bytes`. The optional rich-message fields
+`text_stream`, `stream_interval_ms`, `cards` and `commands` are described in
+[Rich messages](#rich-messages).
+
+`host_features` lists what this ACECode can send beyond plain text:
+`text_stream`, `cards`, `card_actions`, `commands`. Older versions do not send the
+field; a plugin that needs these features should fall back to plain text when
+it is missing. The protocol version stays 1: ACECode refuses any other version.
 
 `action` names in use: `login` (the card's **Sign in** button). Respond only
 after the login flow has started; report the outcome through `status`.
@@ -144,9 +168,13 @@ ACECode does not retry on its own.
   "timestamp_ms": 1761300000000,
   "quote_text": "",
   "attachments": [],
-  "reply_context": {}
+  "reply_context": {},
+  "card_action": {"card_id": "c_x9F2kq0LmB3a", "action_id": "approve"}
 }}
 ```
+
+`card_action` is optional: set it when the message is a button press on a card
+(see [Card actions](#card-actions)); `text` then carries the button's `command`.
 
 ACECode fills `address.platform` and `address.account`; values sent by the
 plugin are ignored. IDs use letters, digits and `- _ . : @ + / = $` (at most 128
@@ -171,6 +199,121 @@ through `send_file` with a local `path`; a plugin must not report them again as
 Group messages (`kind: group`) go to group delegation only. `mentioned` means
 the message mentions the user; `from_self` marks messages the user sent from
 another client. Do not emit messages ACECode itself sent through `send_text`.
+
+## Rich messages
+
+Everything in this section is optional and negotiated per process: a plugin
+that declares nothing gets exactly the plain-text behaviour above, and so do the
+built-in platforms. The protocol stays line-delimited JSON on stdin/stdout; how
+the plugin carries streams and cards on to its own IM (Server-Sent Events, a
+WebSocket, custom message types) is up to the plugin.
+[scripts/channel_lab](../scripts/channel_lab/README.md) is a working example that
+forwards both to a browser over SSE.
+
+```json
+{"protocol_version": 1, "capabilities": {
+  "text_stream": true,
+  "stream_interval_ms": 300,
+  "cards": ["notice", "permission", "question", "next_step", "menu", "list", "choice", "status"],
+  "commands": true
+}}
+```
+
+| Capability | Meaning |
+| --- | --- |
+| `text_stream` | Stream the model's reply while it is written. |
+| `stream_interval_ms` | 100–5000, default 300: the shortest gap between two deltas of one stream. |
+| `cards` | The card types the plugin renders, or `true` for all of them. A type that is not listed is sent as `send_text` with the card's `fallback_text`. |
+| `commands` | Send `set_commands` after every successful `initialize`. |
+
+### Text streams
+
+A model reply is streamed as a draft and then sent once more as a whole:
+
+1. `stream_delta` notifications append text to the draft. `stream_id` is new for
+   every reply (each stretch of text the model writes between two tool calls is
+   one reply). `seq` starts at 1 and grows by one; `offset` is the number of
+   Unicode code points in the draft before `text`. Notifications are not
+   acknowledged and can be dropped when the plugin falls behind, so a plugin that
+   sees a gap in `seq` or a wrong `offset` should stop appending and wait.
+2. The final text arrives as an ordinary `send_text` request carrying the same
+   `stream_id`. Replace the draft with it; it is the only message whose delivery
+   counts. ```` ```visual ```` blocks appear in neither drafts nor final texts
+   (they are replaced by a placeholder line).
+3. `stream_discard` removes a draft that will never get a final text: `reason` is
+   `corrupted` (the reply was rejected and is being regenerated), `replaced`
+   (the transcript was rewritten) or `ended` (the turn stopped or failed).
+
+Deltas are merged while the plugin is busy, travel in the same ordered queue as
+every other message, and never push other messages out of it. Thinking and tool
+progress are not streamed. Background sessions and group delegation never
+stream. A plugin with `text_stream` does not get `batch_turn_output` batching.
+
+### Cards
+
+With `cards`, every message that is not the model's reply becomes a card:
+permission requests, questions, command replies and notices. `send_text` then
+carries only model replies, so an IM can tell which messages to type out.
+
+```json
+{"acecode": "card/1", "type": "permission", "id": "c_x9F2kq0LmB3a",
+ "title": "需要你确认一个操作:bash", "body": "{\"command\":\"rm -rf build\"}",
+ "request_id": "7", "tool": "bash",
+ "actions": [
+   {"id": "approve", "label": "允许", "style": "primary", "command": "/approve 7"},
+   {"id": "deny", "label": "拒绝", "style": "danger", "command": "/deny 7"}],
+ "fallback_text": "需要你确认一个操作:bash\n…\n回复 /approve 7 允许(仅这一次),或 /deny 7 拒绝。"}
+```
+
+Every card has `acecode` (`card/1`), `type`, `id` (random, unique), and
+`fallback_text`: the exact text ACECode would have sent without cards. Show
+`fallback_text` for a card you cannot draw, and in notification previews.
+`title` and `body` (Markdown) are optional on every type. When a card is put
+into an IM message body, mark the message through the IM's own message-type
+field; never decide that a message is a card by searching its text for
+`"acecode": "card/1"`, because a model reply can contain any text, including a
+copy of a card.
+
+An action is `{id, label, style?, command}` or `{id, label, style?, fill}`.
+`command` is sent as the user's message, with `card_action`, as soon as the
+button is pressed. `fill` is put into the input box for the user to finish and
+send (commands that need an argument). `style` is `primary`, `danger` or absent.
+Menu items and choice options carry `command` or `fill` themselves and have no
+`id`; any string will do as `action_id`, because ACECode checks only the card.
+`page` is `{current, total}` on long `list` and `notice` cards. A final text is
+always one `send_text`, however long; split it yourself if the IM needs that.
+
+| Type | Extra fields | Actions |
+| --- | --- | --- |
+| `notice` | `level` (`info` / `error`), optional `page` | Paging (`/more N`) for long text |
+| `permission` | `request_id`, `tool`; `body` is the arguments in a code block | Allow / deny (allow once, as in plain text) |
+| `question` | `request_id`, `index` (from 1), `total`, `header`, `options` [{`value`, `label`, `description`}], `multi_select`, `allow_custom`, `answer` {`prefix`, `separator`}, optional `expires_at_ms` | One per option for single choice, back (`/aq --back`) from the second question on, and cancel. For several choices or a typed answer, send `answer.prefix` + values joined by `answer.separator`, or `answer.prefix` + the text, with `card_action` naming the card |
+| `next_step` | `ask` | One or two; pressing one sends its label as the reply |
+| `menu` | `groups` [{`title`, `items` [{`name`, `short`, `args`, `description`, `command` or `fill`}]}], optional `note` | In the items |
+| `list` | `items` [{`index`, `title`, `subtitle`, `current`, `actions`}], `page` {`current`, `total`} | Per item (switch session, use skill); previous / next page |
+| `choice` | `options` [{`label`, `description`, `current`, `command`}] | In the options |
+| `status` | `fields` [{`label`, `value`}] | None |
+
+`update_card` reports that a card changed: `state` is `closed` (the request was
+answered, `text` says how, for example `已允许`) or `expired` (a newer card
+replaced it, or the user moved on). Grey out its buttons; `text` may be shown
+next to it. A plugin that ignores `update_card` must still answer it.
+
+`set_commands` carries the IM command table, `{"commands": [{"name": "/status",
+"short": "/st", "args": "", "description": "...", "group": "会话", "command":
+"/status"}, ...]}` (`fill` instead of `command` when an argument is required),
+for an input box that completes `/`.
+
+### Card actions
+
+A button press comes back as an ordinary `inbound` message whose `text` is the
+action's `command` and whose `card_action` names the card and the action. ACECode
+answers an action on a card that is no longer valid with a short notice and
+ignores the message: a closed permission or question card, a question card that
+is not the one being asked now, a `next_step` card after the next user message,
+a list card after a newer list, and every card of a session the chat has left.
+Card ids are random, so a card copied into a model reply cannot press real
+buttons. Without `card_action`, the text is treated as typed by the user.
 
 ## Lifecycle
 

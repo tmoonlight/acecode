@@ -222,6 +222,8 @@ channels::core::PluginScanResult collect_im_channel_platforms(const std::filesys
                 }
                 for (const auto& [key, value] : plugins::plugin_hook_environment(plugin))
                     spec->plugin->env.emplace_back(key, value);
+                // 用户在插件详情里改了显示名称 / 卡片说明:卡片跟着变(选项变化本来就会重读清单)。
+                channels::core::apply_plugin_display_options(*spec, plugin.options);
                 channels::core::PluginScanResult one;
                 one.platforms.push_back(std::move(*spec));
                 channels::core::merge_plugin_platforms(result, std::move(one));

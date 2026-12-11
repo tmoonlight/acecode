@@ -54,6 +54,13 @@ std::string target_location(const rc::RcSessionTarget& target) {
     return target.workspace_label.empty() ? target.workspace_hash : target.workspace_label;
 }
 
+// 列表卡片的标题:去掉纯文字版里教人怎么操作的括号说明(卡片上有按钮)。
+std::string list_card_title(const std::string& heading) {
+    auto title = heading.substr(0, heading.find('('));
+    while (!title.empty() && (title.back() == ':' || title.back() == ' ')) title.pop_back();
+    return title.empty() ? heading : title;
+}
+
 nlohmann::json channel_metadata(const std::string& platform, const im::Inbound& inbound) {
     nlohmann::json channel{{"platform", platform},
                            {"address", inbound.address.to_json()},
@@ -98,22 +105,26 @@ std::string side_failure(const SideQuestionResult& result) {
 
 // ---- 分页 ----
 
-void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page) {
-    const auto text = render_page(output, page);
+void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page, CardList list) {
+    // 卡片的兜底文字就是以前的回复(render_page)。翻页按钮对应 /more,所以新的分页输出出来时,
+    // 旧的分页卡片失效。
+    const auto card = paged_card(output, page, list);
     {
         std::lock_guard<std::mutex> lock(mu_);
         const auto key = inbound.address.key();
         if (output.pages.size() > 1 && page >= 1 && page <= output.pages.size())
-            pagers_[key] = Pager{std::move(output), page};
+            pagers_[key] = Pager{std::move(output), page, std::move(list)};
         else
             pagers_.erase(key);
     }
-    reply(inbound, text);
+    expire_cards(inbound, "paged");
+    reply_card(inbound, card, "paged");
 }
 
 void Conversations::more(const im::Inbound& inbound, const std::string& argument) {
     const auto key = inbound.address.key();
     std::string text;
+    nlohmann::json card;
     {
         std::lock_guard<std::mutex> lock(mu_);
         const auto it = pagers_.find(key);
@@ -127,11 +138,16 @@ void Conversations::more(const im::Inbound& inbound, const std::string& argument
                 text = argument.empty() ? "已经是最后一页。" : "只有 " + std::to_string(count) + " 页。";
             } else {
                 pager.page = page;
-                text = render_page(pager.output, page);
+                card = paged_card(pager.output, page, pager.list);
             }
         }
     }
-    reply(inbound, text);
+    if (!card.is_object()) {
+        reply(inbound, text);
+        return;
+    }
+    expire_cards(inbound, "paged");
+    reply_card(inbound, card, "paged");
 }
 
 // ---- /sessions 与 @ref ----
@@ -215,7 +231,23 @@ void Conversations::show_session_list(const im::Inbound& inbound, bool owner, co
     }
     auto output = session_pages(list, current_id);
     if (page > output.pages.size()) page = std::max<std::size_t>(output.pages.size(), 1);
-    show_paged(inbound, std::move(output), page);
+    // 卡片上每一条的按钮:切换用会话 id(/r <id> 不依赖列表编号,点旧列表也不会切错);
+    // 引用只能写 @编号,放进输入框让用户接着写。
+    CardList cards;
+    cards.title = list_card_title(list.heading);
+    const int offset = deps_.utc_offset_minutes ? deps_.utc_offset_minutes() : local_utc_offset_minutes();
+    for (std::size_t i = 0; i < list.targets.size(); ++i) {
+        const auto& target = list.targets[i];
+        CardListItem item;
+        item.title = one_line(target_title(target), kSessionTitleChars);
+        item.subtitle = one_line(target_location(target), 20);
+        if (!target.updated_at.empty()) item.subtitle += " · " + short_local_time(target.updated_at, offset);
+        item.current = target.session_id == current_id;
+        if (refs) item.actions.push_back(fill_action("ref", "引用", "@" + std::to_string(i + 1) + " "));
+        else if (!item.current) item.actions.push_back(command_action("open", "切换", "/r " + target.session_id));
+        cards.items.push_back(std::move(item));
+    }
+    show_paged(inbound, std::move(output), page, std::move(cards));
 }
 
 // ---- @编号 ----
@@ -301,10 +333,16 @@ void Conversations::list_skills(const im::Inbound& inbound, const std::string& s
     }
     std::vector<std::string> rows;
     rows.reserve(skills.size());
+    CardList cards;
     for (const auto& skill : skills) {
         auto row = "/" + one_line(skill.name, 64);
         if (!skill.description.empty()) row += " — " + one_line(skill.description, kSkillDescriptionChars);
         rows.push_back(std::move(row));
+        CardListItem item;
+        item.title = "/" + one_line(skill.name, 64);
+        item.subtitle = one_line(skill.description, kSkillDescriptionChars);
+        item.actions.push_back(fill_action("use", "使用", "/" + skill.name + " "));
+        cards.items.push_back(std::move(item));
     }
     const auto heading = (query.empty() ? std::string("可用技能") : "匹配「" + one_line(query, 20) + "」的技能") +
                          "(发送 /技能名 [要求] 使用):";
@@ -313,7 +351,8 @@ void Conversations::list_skills(const im::Inbound& inbound, const std::string& s
         reply(inbound, "只有 " + std::to_string(output.pages.size()) + " 页。");
         return;
     }
-    show_paged(inbound, std::move(output), page);
+    cards.title = list_card_title(heading);
+    show_paged(inbound, std::move(output), page, std::move(cards));
 }
 
 // ---- 与 Desktop 同名的内置命令 ----

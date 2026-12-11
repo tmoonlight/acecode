@@ -50,6 +50,11 @@ struct PlatformSpec {
     // 外部平台插件:由清单注册,传输层是插件子进程。内置平台为空。
     std::optional<PluginLaunch> plugin;
     bool watched_groups = false;  // 支持群聊代答(D5)
+    // 插件平台:卡片上的一句说明(空 = 设置页用默认说法),以及可以改写 label / description 的
+    // 插件选项名(清单的 labelOption / descriptionOption,由 apply_plugin_display_options 生效)。
+    std::string description;
+    std::string label_option;
+    std::string description_option;
 };
 
 // 当前平台表的副本:内置平台在前,插件平台在后。插件平台可以在运行期增删

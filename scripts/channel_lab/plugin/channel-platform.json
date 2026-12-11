@@ -1,0 +1,11 @@
+{
+  "schema": "acecode.channel-platform.v1",
+  "name": "channel-lab",
+  "label": "演示 IM",
+  "description": "在演示 IM 里给自己发消息即可使用 ACECode。",
+  "labelOption": "displayName",
+  "descriptionOption": "cardDescription",
+  "command": "bin/connector",
+  "commandWindows": "bin/connector.cmd",
+  "account": "self"
+}

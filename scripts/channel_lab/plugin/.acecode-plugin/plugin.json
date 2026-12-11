@@ -1,0 +1,29 @@
+{
+  "name": "channel-lab",
+  "version": "1.0.0",
+  "description": "本机 IM 通道实验室:在浏览器里的演示 IM 给自己发消息,就能使用 ACECode。演示消息通道插件协议的流式回复、卡片和命令补全。",
+  "userConfig": {
+    "displayName": {
+      "type": "string",
+      "title": "显示名称",
+      "default": "演示 IM"
+    },
+    "cardDescription": {
+      "type": "string",
+      "title": "卡片简介",
+      "default": ""
+    },
+    "plainText": {
+      "type": "boolean",
+      "title": "纯文本模式",
+      "description": "不声明流式和卡片,看 ACECode 的纯文本兜底",
+      "default": false
+    },
+    "runtimeDir": {
+      "type": "string",
+      "title": "运行目录",
+      "description": "演示 IM 的运行目录;留空时用系统临时目录下的 acecode-channel-lab",
+      "default": ""
+    }
+  }
+}

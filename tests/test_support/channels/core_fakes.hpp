@@ -311,6 +311,58 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         typing.push_back(on);
     }
+    // 富消息:定稿也算一条文字(texts() 里看得到),另记下它的 stream_id。
+    im::SendResult send_stream_final(const im::Address& to, const std::string& text, const nlohmann::json& context,
+                                     const std::string& stream_id) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        sent_.push_back({to, text, context, {}});
+        finals_.push_back({{"text", text}, {"stream_id", stream_id}});
+        return {im::SendOutcome::Sent, {}};
+    }
+    void stream_delta(const im::Address&, const nlohmann::json& params) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        deltas_.push_back(params);
+    }
+    void stream_discard(const im::Address&, const nlohmann::json& params) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        discards_.push_back(params);
+    }
+    im::SendResult send_card(const im::Address&, const nlohmann::json& card, const nlohmann::json&) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        cards_.push_back(card);
+        return {im::SendOutcome::Sent, {}};
+    }
+    im::SendResult update_card(const im::Address&, const nlohmann::json& update) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        updates_.push_back(update);
+        return {im::SendOutcome::Sent, {}};
+    }
+    std::vector<nlohmann::json> deltas() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return deltas_;
+    }
+    std::vector<nlohmann::json> finals() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return finals_;
+    }
+    std::vector<nlohmann::json> discards() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return discards_;
+    }
+    std::vector<nlohmann::json> cards() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return cards_;
+    }
+    std::vector<nlohmann::json> updates() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return updates_;
+    }
+    // 第一张该类型的卡片(没有时为 null)。
+    nlohmann::json card_of(const std::string& type) const {
+        for (const auto& card : cards())
+            if (card.value("type", "") == type) return card;
+        return nullptr;
+    }
     bool download(const im::Attachment&, const std::filesystem::path& dest, std::string* error) override {
         std::lock_guard<std::mutex> lock(mu_);
         if (!download_ok) {
@@ -398,7 +450,18 @@ private:
     im::TransportCallbacks callbacks_;
     im::TransportStatus status_;
     std::vector<Sent> sent_;
+    std::vector<nlohmann::json> finals_, deltas_, discards_, cards_, updates_;
 };
+
+// 声明了全部富消息能力的插件平台(流式 + 所有卡片类型)。
+inline im::Capabilities rich_capabilities() {
+    im::Capabilities caps;
+    caps.text_stream = true;
+    caps.stream_interval_ms = 100;
+    caps.card_types = im::known_card_types();
+    caps.commands = true;
+    return caps;
+}
 
 inline im::Address private_address(const std::string& user, const std::string& platform = "telegram",
                                    const std::string& account = "100") {

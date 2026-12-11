@@ -66,11 +66,45 @@ nlohmann::json address_json(const Address& address) {
 std::uint64_t positive_u64(const nlohmann::json& object, const char* key, std::uint64_t fallback) {
     if (!object.is_object()) return fallback;
     const auto it = object.find(key);
-    if (it == object.end() || !it->is_number_unsigned()) return fallback;
-    return it->get<std::uint64_t>();
+    if (it == object.end() || !it->is_number_integer()) return fallback;
+    // 非负整数都收(插件可能把数字写成有符号整数);负数按缺省处理。
+    if (it->is_number_unsigned()) return it->get<std::uint64_t>();
+    const auto value = it->get<std::int64_t>();
+    return value < 0 ? fallback : static_cast<std::uint64_t>(value);
 }
 
 } // namespace
+
+Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
+    Capabilities caps;
+    if (!c.is_object()) return caps;
+    caps.max_text_units = static_cast<std::size_t>(
+        std::clamp<std::uint64_t>(positive_u64(c, "max_text_units", caps.max_text_units), 64, 65536));
+    caps.count_utf16 = flag(c, "count_utf16");
+    caps.batch_turn_output = flag(c, "batch_turn_output");
+    caps.supports_typing = flag(c, "supports_typing");
+    caps.max_upload_bytes = positive_u64(c, "max_upload_bytes", 0);
+    caps.max_download_bytes = positive_u64(c, "max_download_bytes", 0);
+    caps.text_stream = flag(c, "text_stream");
+    caps.stream_interval_ms = static_cast<std::size_t>(
+        std::clamp<std::uint64_t>(positive_u64(c, "stream_interval_ms", caps.stream_interval_ms), 100, 5000));
+    caps.commands = flag(c, "commands");
+    // cards:true = 全部类型;数组只留认识的类型,按定义顺序,不重复。
+    if (const auto it = c.find("cards"); it != c.end()) {
+        for (const auto& type : known_card_types()) {
+            bool wanted = it->is_boolean() && it->get<bool>();
+            if (it->is_array())
+                for (const auto& item : *it)
+                    if (item.is_string() && item.get<std::string>() == type) wanted = true;
+            if (wanted) caps.card_types.push_back(type);
+        }
+    }
+    return caps;
+}
+
+nlohmann::json plugin_host_features() {
+    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands"});
+}
 
 LinkState parse_plugin_link_state(const std::string& state) {
     if (state == "connected") return LinkState::Connected;
@@ -107,6 +141,13 @@ bool parse_plugin_inbound(const nlohmann::json& params, const std::string& platf
         inbound.reply_context = *it;
     if (const auto it = params.find("timestamp_ms"); it != params.end() && it->is_number_integer())
         inbound.timestamp_ms = it->get<std::int64_t>();
+    // 卡片按钮:只留两个短字符串;格式不对就当用户自己打的字(不拒收整条消息)。
+    if (const auto it = params.find("card_action"); it != params.end() && it->is_object()) {
+        const auto card_id = str(*it, "card_id");
+        const auto action_id = str(*it, "action_id");
+        if (!card_id.empty() && card_id.size() <= 128 && action_id.size() <= 128)
+            inbound.card_action = {{"card_id", card_id}, {"action_id", action_id}};
+    }
     if (const auto it = params.find("attachments"); it != params.end() && it->is_array()) {
         for (const auto& item : *it) {
             if (!item.is_object()) continue;
@@ -265,22 +306,13 @@ bool PluginTransport::run_process_once() {
                                     {{"protocol_version", kProtocolVersion},
                                      {"platform", options_.platform},
                                      {"reason", user_initiated ? "user" : "auto"},
-                                     {"settings", settings}},
+                                     {"settings", settings},
+                                     {"host_features", plugin_host_features()}},
                                     options_.initialize_timeout);
         const auto version = result.is_object() ? result.value("protocol_version", 0) : 0;
         if (version != kProtocolVersion)
             throw std::runtime_error("插件协议版本不兼容:" + std::to_string(version));
-        Capabilities caps;
-        const auto c = result.value("capabilities", nlohmann::json::object());
-        if (c.is_object()) {
-            caps.max_text_units = static_cast<std::size_t>(
-                std::clamp<std::uint64_t>(positive_u64(c, "max_text_units", caps.max_text_units), 64, 65536));
-            caps.count_utf16 = flag(c, "count_utf16");
-            caps.batch_turn_output = flag(c, "batch_turn_output");
-            caps.supports_typing = flag(c, "supports_typing");
-            caps.max_upload_bytes = positive_u64(c, "max_upload_bytes", 0);
-            caps.max_download_bytes = positive_u64(c, "max_download_bytes", 0);
-        }
+        const auto caps = parse_plugin_capabilities(result.value("capabilities", nlohmann::json::object()));
         {
             std::lock_guard<std::mutex> lock(mu_);
             capabilities_ = caps;
@@ -289,6 +321,9 @@ bool PluginTransport::run_process_once() {
             std::lock_guard<std::mutex> lock(io_mu_);
             initialized_ = alive_;
         }
+        // 命令表先于积压的入站事件交出去:插件的输入框补全不必等第一条消息。
+        if (caps.commands && options_.commands.is_array() && !options_.commands.empty())
+            notify("set_commands", {{"commands", options_.commands}});
         flush_early_events();
     } catch (const std::exception& e) {
         fail_process(std::string("插件初始化失败:") + e.what());
@@ -568,6 +603,58 @@ SendResult PluginTransport::send_file(const Address& to, const std::filesystem::
                                     {"reply_context", reply_context.is_object() ? reply_context
                                                                                 : nlohmann::json::object()}},
                                    options_.file_timeout));
+    } catch (const std::exception& e) {
+        return {SendOutcome::Failed, e.what()};
+    }
+}
+
+SendResult PluginTransport::send_stream_final(const Address& to, const std::string& text,
+                                              const nlohmann::json& reply_context, const std::string& stream_id) {
+    try {
+        nlohmann::json params{{"address", address_json(to)},
+                              {"text", text},
+                              {"reply_context", reply_context.is_object() ? reply_context : nlohmann::json::object()}};
+        if (!stream_id.empty()) params["stream_id"] = stream_id;
+        return send_result(request("send_text", params, options_.send_timeout));
+    } catch (const std::exception& e) {
+        return {SendOutcome::Failed, e.what()};
+    }
+}
+
+void PluginTransport::stream_delta(const Address& to, const nlohmann::json& params) {
+    auto frame = params.is_object() ? params : nlohmann::json::object();
+    frame["address"] = address_json(to);
+    notify("stream_delta", frame);
+}
+
+void PluginTransport::stream_discard(const Address& to, const nlohmann::json& params) {
+    auto frame = params.is_object() ? params : nlohmann::json::object();
+    frame["address"] = address_json(to);
+    notify("stream_discard", frame);
+}
+
+SendResult PluginTransport::send_card(const Address& to, const nlohmann::json& card,
+                                      const nlohmann::json& reply_context) {
+    try {
+        return send_result(request("send_card",
+                                   {{"address", address_json(to)},
+                                    {"card", card},
+                                    {"reply_context", reply_context.is_object() ? reply_context
+                                                                                : nlohmann::json::object()}},
+                                   options_.send_timeout));
+    } catch (const std::exception& e) {
+        return {SendOutcome::Failed, e.what()};
+    }
+}
+
+SendResult PluginTransport::update_card(const Address& to, const nlohmann::json& update) {
+    try {
+        auto params = update.is_object() ? update : nlohmann::json::object();
+        params["address"] = address_json(to);
+        const auto result = request("update_card", params, options_.send_timeout);
+        // 只认状态的插件可以回空对象:没说失败就算送到。
+        if (result.is_object() && !result.contains("outcome")) return {SendOutcome::Sent, {}};
+        return send_result(result);
     } catch (const std::exception& e) {
         return {SendOutcome::Failed, e.what()};
     }

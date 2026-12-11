@@ -573,6 +573,7 @@ nlohmann::json PlatformRuntime::snapshot() const {
     if (const auto* spec = find_platform_spec(platform_); spec && spec->plugin) {
         out["plugin"] = true;
         out["label"] = spec->label;
+        if (!spec->description.empty()) out["description"] = spec->description;
         out["account_model"] = "self";
         out["login_required"] = status.extra.is_object() && status.extra.value("login_required", false);
     }

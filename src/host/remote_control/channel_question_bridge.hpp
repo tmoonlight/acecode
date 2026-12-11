@@ -26,6 +26,14 @@ struct ChannelQuestionAction {
     bool handled = false;
     std::vector<std::string> outbound_texts;
     std::optional<ChannelQuestionSubmission> submission;
+    // 当前题目的结构化内容(插件平台画成提问卡片),prompt_index 是 outbound_texts 里
+    // 对应那段文字(卡片的兜底文字)的下标。没有题目时为空。prompt 形如
+    // {request_id, index(1 起), total, header, text, options:[{label,description}],
+    //  multi_select, remaining_s(可无)}。
+    std::optional<std::size_t> prompt_index;
+    nlohmann::json prompt;
+    // 把 other 的文字接在后面,题目一并带过来(下标随之平移)。
+    void append(ChannelQuestionAction&& other);
 };
 
 // AskUserQuestion 在通用纯文本 channel 上的内存投影。它不写 transcript、
@@ -83,6 +91,8 @@ public:
 
     std::size_t pending_count() const;
     std::string current_request_id() const;
+    // 正在问的是不是这一批的第 index 题(1 起),且还没提交:提问卡片的按钮据此判断是否已失效。
+    bool is_current_question(const std::string& request_id, std::size_t index) const;
 
 private:
     struct Option {

@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -31,7 +32,17 @@ struct OutboundMessage {
     std::int64_t timestamp_ms = 0;
     std::uint64_t seq = 0;   // hub 内单调递增
     nlohmann::json attachment; // Optional structured channel file delivery.
+    // 卡片、流式片段等结构化内容,由发送方解释。
+    nlohmann::json payload;
 };
+
+// 流式草稿片段(type == kStreamDeltaType,payload 带 stream_id、interval_ms):
+//   - 入队时与队尾同一条流的片段合并(text 追加),一条流在队列里最多占一个位置,
+//     不会因为逐字推送挤掉权限请求等消息;
+//   - 队列里只剩这一片时,距上一片不足 interval_ms 就再等一会儿(期间新片段继续并进来);
+//     后面排着别的消息时立即发,保证顺序;
+//   - 不计入发送 / 失败统计(草稿只是预览,送达只看定稿)。
+inline constexpr const char* kStreamDeltaType = "stream_delta";
 
 // 出站投递抽象。实现必须设置有限超时并最终返回;disable 会 join 投递 worker,
 // 无法安全强杀停在任意第三方实现内部的线程。失败返回 false 并填 error。
@@ -99,6 +110,7 @@ private:
     std::uint64_t drain_through_seq_ = 0;
     std::function<void()> drain_wait_hook_;
     RemoteControlStats stats_;
+    std::chrono::steady_clock::time_point next_stream_at_{};  // 下一片流式草稿最早的发送时刻
 };
 
 } // namespace acecode::rc

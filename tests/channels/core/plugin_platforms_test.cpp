@@ -61,6 +61,48 @@ TEST_F(PluginManifest, ParsesRelativeCommandAndManifestDirPlaceholder) {
     EXPECT_TRUE(spec.fields.empty());
 }
 
+// 场景:清单写了卡片说明,并把 label / description 交给插件选项 displayName / cardDescription;
+// 用户在插件详情里只填了 displayName,cardDescription 留空;另一次填了超过 64 字节的名字。
+// 期望:说明取清单里的;名字换成选项的值;选项为空或超长时保留清单默认值。平台名不变。
+TEST_F(PluginManifest, DisplayOptionsOverrideLabelAndDescription) {
+    auto manifest = valid();
+    manifest["description"] = "  在示例 IM 里给自己发消息。 ";
+    manifest["labelOption"] = "displayName";
+    manifest["descriptionOption"] = "cardDescription";
+    auto spec = parse_plugin_manifest(manifest, root / "example", nullptr);
+    ASSERT_TRUE(spec);
+    EXPECT_EQ(spec->description, "在示例 IM 里给自己发消息。");
+    apply_plugin_display_options(*spec, {{"displayName", "内部消息"}, {"cardDescription", "  "}});
+    EXPECT_EQ(spec->label, "内部消息");
+    EXPECT_EQ(spec->description, "在示例 IM 里给自己发消息。");
+    EXPECT_EQ(spec->name, "example");
+
+    auto other = parse_plugin_manifest(manifest, root / "example", nullptr);
+    apply_plugin_display_options(*other, {{"displayName", std::string(65, 'x')}, {"cardDescription", "新的说明"}});
+    EXPECT_EQ(other->label, "Example IM");
+    EXPECT_EQ(other->description, "新的说明");
+
+    // 没有指向选项的清单:选项里同名的值也不生效。
+    auto plain = parse_plugin_manifest(valid(), root / "example", nullptr);
+    apply_plugin_display_options(*plain, {{"displayName", "内部消息"}});
+    EXPECT_EQ(plain->label, "Example IM");
+    EXPECT_TRUE(plain->description.empty());
+}
+
+// 场景:description 不是字符串或超过 300 字节、labelOption 不是字符串。
+// 期望:整份清单跳过并说明原因。
+TEST_F(PluginManifest, InvalidDisplayFieldsAreRejected) {
+    auto long_description = valid();
+    long_description["description"] = std::string(301, 'x');
+    std::string error;
+    EXPECT_FALSE(parse_plugin_manifest(long_description, root / "example", &error));
+    EXPECT_NE(error.find("description"), std::string::npos);
+    auto bad_option = valid();
+    bad_option["labelOption"] = 3;
+    EXPECT_FALSE(parse_plugin_manifest(bad_option, root / "example", &error));
+    EXPECT_NE(error.find("labelOption"), std::string::npos);
+}
+
 // 场景:名字与内置平台重名、schema 不对、程序不存在、账号模型未知、名字带大写。
 // 期望:每份都整份跳过并给出原因;不影响同一目录里其它合法清单。
 TEST_F(PluginManifest, InvalidManifestsAreSkippedWithReasons) {

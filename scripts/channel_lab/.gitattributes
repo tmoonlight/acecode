@@ -1,0 +1,2 @@
+# The POSIX launcher must keep LF endings; the Windows one keeps CRLF (see the root .gitattributes).
+plugin/bin/connector text eol=lf

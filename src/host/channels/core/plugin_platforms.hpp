@@ -35,6 +35,9 @@ PluginScanResult scan_plugin_platforms(const std::filesystem::path& connectors_r
 // 读一份清单文件;清单目录就是文件所在目录。失败时返回空并写 error(不含清单以外的内容)。
 std::optional<PlatformSpec> load_plugin_manifest_file(const std::filesystem::path& manifest_path,
                                                       std::string* error);
+// 清单的 labelOption / descriptionOption:插件选项里对应的值非空且不超长时替换 label / description,
+// 否则保留清单里的默认值。options 是插件已保存的选项(含默认值)。
+void apply_plugin_display_options(PlatformSpec& spec, const nlohmann::json& options);
 // 把 extra 并进 base:extra 里与 base 已有平台同名的条目跳过并记一条 error。
 void merge_plugin_platforms(PluginScanResult& base, PluginScanResult extra);
 

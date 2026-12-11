@@ -319,6 +319,17 @@ the plugin reports that you must sign in again (for example after another client
 took over your account), the card shows **Sign in required** and a **Sign in**
 button, and the channel stays unusable until you sign in.
 
+A plugin can also declare **rich messages**: the model's reply arrives as a
+growing draft followed by the final text, and permission requests, questions,
+the next-step box and command replies arrive as cards with buttons. A button
+sends the same command you could type; pressing a button on a card that is no
+longer valid (an answered question, a replaced list) only gets a short notice.
+Plugins that declare nothing receive the plain text described above, unchanged.
+The manifest can also give the card a description and let plugin options rename
+it. Both are in [channel-platform-plugin.md](channel-platform-plugin.md);
+[scripts/channel_lab](../scripts/channel_lab/README.md) shows them in a local
+chat page.
+
 A plugin that declares `watched_groups` adds **Group chat delegate** to the
 card's **Manage** dialog: group IDs, poll interval, message prefix and a delegate
 prompt. Messages in those groups are collected and, once per interval when
@@ -333,7 +344,7 @@ platforms; the delegate settings are the `group_watch` section of its
 `config.json`.
 
 ```sh
-acecode_unit_tests --gtest_filter='PluginManifest.*:PluginTransportTest.*:GroupWatch*:GroupDelegate.*:AgentLoopChannelDelegate.*:ImChannelPluginEndToEnd.*'
+acecode_unit_tests --gtest_filter='PluginManifest.*:PluginTransportTest.*:PluginCapabilitiesParse.*:ChannelCards.*:RichOutbound.*:RichRouter.*:GroupWatch*:GroupDelegate.*:AgentLoopChannelDelegate.*:ImChannelPluginEndToEnd.*'
 ```
 
 `ImChannelPluginEndToEnd.*` runs the production wiring with a real session

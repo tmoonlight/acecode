@@ -424,6 +424,17 @@ run('插件平台进入快照、卡片与 WS 合并', () => {
   assert.equal(isPluginPlatformName('Bad_Name'), false);
 });
 
+// 场景:插件清单写了卡片说明(或用户在插件选项里改过),另一个插件什么都没写。
+// 期望:写了的卡片用它的说明,没写的仍是默认说法「在 <标题> 里给自己发消息即可使用 ACECode。」。
+run('插件平台卡片说明可以由清单或插件选项改写', () => {
+  const custom = { ...PLUGIN, platform: 'custom-im', label: '内部消息', description: '在内部消息里找机器人对话。' };
+  const state = normalizeChannelsSnapshot({ platforms: [PLUGIN, custom] });
+  const cards = pluginChannelCards(state);
+  assert.deepEqual(cards.map((card) => card.title), ['Example IM', '内部消息']);
+  assert.equal(cards[0].description, '在 Example IM 里给自己发消息即可使用 ACECode。');
+  assert.equal(cards[1].description, '在内部消息里找机器人对话。');
+});
+
 // 场景:插件报告需要登录(被别处登录踢下线);用户点「连接」。
 // 期望:卡片状态为「需要登录」并给出 login 操作;插件平台连接不走向导。
 run('插件平台需要登录时卡片给出登录操作', () => {

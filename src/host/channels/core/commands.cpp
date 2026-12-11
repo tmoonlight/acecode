@@ -151,7 +151,86 @@ void validate(Command& command) {
     }
 }
 
+// /help 的分组与顺序;每条的说明只写在这里,/help 文字、命令菜单卡片与插件的命令补全都从它生成。
+struct MenuSpec {
+    CommandKind kind;
+    const char* group;
+    const char* args;         // 显示用的参数;以 < 开头 = 必须带参数
+    const char* description;
+    const char* help_line;    // 非空时 /help 用这一行代替自动拼的;"-" = 不单独成行
+};
+
+constexpr MenuSpec kMenu[] = {
+    {CommandKind::Status, "会话", "", "当前会话、模型和待处理事项", ""},
+    {CommandKind::Stop, "会话", "", "停止当前回合", ""},
+    {CommandKind::New, "会话", "", "新建会话", ""},
+    {CommandKind::Sessions, "会话", "[关键词|页码]", "列出或搜索可切换的会话", ""},
+    {CommandKind::Resume, "会话", "<编号|会话 ID>", "切换会话", ""},
+    {CommandKind::History, "会话", "[轮数]", "回看当前会话最近几轮(默认 1 轮,最新的在前)", ""},
+    {CommandKind::RefList, "会话", "[关键词|页码]", "列出可引用的会话;之后在消息里写 @编号 引用它的上下文", ""},
+    {CommandKind::More, "会话", "[页码]", "翻看上一条列表或长回复的下一页", ""},
+    {CommandKind::Turn, "执行", "<补充说明>", "把补充说明加入正在执行的回合", ""},
+    {CommandKind::Side, "执行", "<问题>", "基于当前上下文旁问,不影响回合", ""},
+    {CommandKind::Compact, "执行", "", "压缩对话上下文", ""},
+    {CommandKind::Init, "执行", "", "分析项目并生成 AGENTS.md", ""},
+    {CommandKind::Goal, "执行", "[目标|pause|resume|clear]", "查看或设置线程目标", ""},
+    {CommandKind::Plan, "执行", "[任务]", "进入计划模式", ""},
+    {CommandKind::Swarm, "执行", "[star|mesh|off]", "查看或切换蜂群模式", ""},
+    {CommandKind::Skills, "执行", "[关键词|页码]", "列出可用技能,发送 /技能名 使用", ""},
+    {CommandKind::Model, "设置", "[名称]", "查看或切换模型", ""},
+    {CommandKind::Mode, "设置", "[default|auto|auto-review|yolo]", "查看或切换权限模式", ""},
+    {CommandKind::Yolo, "设置", "", "切换到完全访问权限", ""},
+    {CommandKind::Effort, "设置", "[档位|default]", "查看或切换思考深度", ""},
+    {CommandKind::Sandbox, "设置", "[on|off]", "查看或开关命令沙盒", ""},
+    {CommandKind::Memory, "设置", "[list|view|forget|flush|on|off]", "管理记忆", ""},
+    {CommandKind::Lsp, "设置", "", "语言服务器状态", ""},
+    {CommandKind::Approve, "确认", "<编号>", "允许权限请求(仅这一次)",
+     "/approve(/a) <编号>、/deny(/d) <编号> 处理权限请求"},
+    {CommandKind::Deny, "确认", "<编号>", "拒绝权限请求", "-"},
+    {CommandKind::Question, "确认", "<序号|答案>", "回答提问", "/aq 回答提问"},
+};
+
+// 简写:别名表里的第一个(没有别名时为空)。
+std::string short_name(const CommandSpec& spec) {
+    const std::string aliases = spec.aliases;
+    return aliases.substr(0, aliases.find(' '));
+}
+
 } // namespace
+
+std::vector<CommandMenuEntry> command_menu() {
+    std::vector<CommandMenuEntry> entries;
+    for (const auto& item : kMenu) {
+        const auto* spec = spec_for(item.kind);
+        CommandMenuEntry entry;
+        entry.kind = item.kind;
+        entry.name = spec->name;
+        entry.short_name = short_name(*spec);
+        entry.args = item.args;
+        entry.description = item.description;
+        entry.group = item.group;
+        entry.needs_argument = item.args[0] == '<';
+        entries.push_back(std::move(entry));
+    }
+    return entries;
+}
+
+nlohmann::json command_menu_json() {
+    nlohmann::json commands = nlohmann::json::array();
+    commands.push_back({{"name", "/help"}, {"short", "/h"}, {"args", ""}, {"description", "查看全部命令"},
+                        {"group", "会话"}, {"command", "/help"}});
+    for (const auto& entry : command_menu()) {
+        nlohmann::json item{{"name", entry.name},
+                            {"short", entry.short_name},
+                            {"args", entry.args},
+                            {"description", entry.description},
+                            {"group", entry.group}};
+        if (entry.needs_argument) item["fill"] = entry.name + " ";
+        else item["command"] = entry.name;
+        commands.push_back(std::move(item));
+    }
+    return commands;
+}
 
 Command parse_command(const std::string& raw) {
     Command command;
@@ -210,41 +289,31 @@ std::vector<SessionRefMention> find_session_ref_mentions(const std::string& text
 namespace texts {
 
 std::string help(bool owner) {
-    std::string text =
-        "可用命令(括号内是简写):\n"
-        "【会话】\n"
-        "/status(/st) 当前会话、模型和待处理事项\n"
-        "/stop(/x) 停止当前回合\n"
-        "/new(/n) 新建会话\n"
-        "/sessions(/s) [关键词|页码] 列出或搜索可切换的会话\n"
-        "/resume(/r) <编号|会话 ID> 切换会话\n"
-        "/history(/hi) [轮数] 回看当前会话最近几轮(默认 1 轮,最新的在前)\n"
-        "@ref(@r) [关键词|页码] 列出可引用的会话;之后在消息里写 @编号 引用它的上下文\n"
-        "/more(/mr) [页码] 翻看上一条列表或长回复的下一页\n"
-        "【执行】\n"
-        "/turn(/t) <补充说明> 把补充说明加入正在执行的回合\n"
-        "/btw(/b) <问题> 基于当前上下文旁问,不影响回合\n"
-        "/compact(/c) 压缩对话上下文\n"
-        "/init(/i) 分析项目并生成 AGENTS.md\n"
-        "/goal(/g) [目标|pause|resume|clear] 查看或设置线程目标\n"
-        "/plan(/p) [任务] 进入计划模式\n"
-        "/swarm(/sw) [star|mesh|off] 查看或切换蜂群模式\n"
-        "/skills(/sk) [关键词|页码] 列出可用技能,发送 /技能名 使用\n"
-        "【设置】\n"
-        "/model(/m) [名称] 查看或切换模型\n"
-        "/mode(/pm) [default|auto|auto-review|yolo] 查看或切换权限模式\n"
-        "/yolo(/y) 切换到完全访问权限\n"
-        "/effort(/e) [档位|default] 查看或切换思考深度\n"
-        "/sandbox(/sb) [on|off] 查看或开关命令沙盒\n"
-        "/memory(/me) [list|view|forget|flush|on|off] 管理记忆\n"
-        "/lsp(/l) 语言服务器状态\n"
-        "【确认】\n"
-        "/approve(/a) <编号>、/deny(/d) <编号> 处理权限请求\n"
-        "/aq 回答提问\n"
-        "其它文字会直接发给当前会话。";
-    if (!owner) text += "\n(你只能在自己创建的会话之间切换和引用;/memory 只有机主可用。)";
+    std::string text = "可用命令(括号内是简写):\n";
+    std::string group;
+    for (const auto& item : kMenu) {
+        if (group != item.group) {
+            group = item.group;
+            text += "【" + group + "】\n";
+        }
+        const std::string override_line = item.help_line;
+        if (override_line == "-") continue;
+        if (!override_line.empty()) {
+            text += override_line + "\n";
+            continue;
+        }
+        const auto* spec = spec_for(item.kind);
+        const auto alias = short_name(*spec);
+        text += std::string(spec->name) + (alias.empty() ? "" : "(" + alias + ")");
+        if (item.args[0] != '\0') text += std::string(" ") + item.args;
+        text += std::string(" ") + item.description + "\n";
+    }
+    text += "其它文字会直接发给当前会话。";
+    if (!owner) text += "\n" + help_owner_note();
     return text;
 }
+
+std::string help_owner_note() { return "(你只能在自己创建的会话之间切换和引用;/memory 只有机主可用。)"; }
 
 std::string pairing_notice() {
     return "你还没有被授权使用这个 ACECode 机器人。已向机主发送请求,机主在 ACECode 设置页批准后,"

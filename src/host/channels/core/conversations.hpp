@@ -12,6 +12,7 @@
 
 #include "agent/side_question/side_chat.hpp"
 #include "channels/core/access.hpp"
+#include "channels/core/cards.hpp"
 #include "channels/core/commands.hpp"
 #include "channels/core/paging.hpp"
 #include "channels/core/projection.hpp"
@@ -52,6 +53,15 @@ struct SessionList {
     std::string heading;
     std::vector<rc::RcSessionTarget> targets;
 };
+
+// 绑定的位置在提示里的写法(无项目 / 项目文件夹名)。
+std::string binding_location_label(const BindingRecord& record);
+// 权限模式的显示名,如「自动模式 (auto)」。
+std::string permission_mode_label(const std::string& mode);
+// 「思考深度:…」;list_options 时附上可用档位与用法。
+std::string effort_status_text(const std::optional<SessionModelState>& state, bool list_options);
+// 当前模型可选的思考深度档位;不可用或不支持时为空。
+std::vector<std::string> available_efforts(const std::optional<SessionModelState>& state);
 
 struct ConversationDeps {
     SessionClient* sessions = nullptr;
@@ -156,9 +166,27 @@ private:
     void list_sessions(const im::Inbound& inbound, bool owner, const std::string& argument);
     void resume(const im::Inbound& inbound, bool owner, const std::string& argument);
 
+    // ---- conversation_cards.cpp ----
+    // 命令回复的卡片:记进这个聊天的卡片簿(按钮按下时据此判断是否已失效),经投影或直接发出;
+    // 没有卡片能力的平台收到卡片的兜底文字。tag 相同的旧卡片可以成批关闭。
+    void reply_card(const im::Inbound& inbound, const nlohmann::json& card, const std::string& tag);
+    // 关闭这个聊天里 tag 相同、还开着的卡片(例如被新列表取代的旧列表)。
+    void expire_cards(const im::Inbound& inbound, const std::string& tag);
+    // 卡片按钮:卡片已失效时回复说明并返回 true(这条消息不再处理)。
+    bool reject_stale_card_action(const im::Inbound& inbound);
+    // 没有投影时直接发提示(插件声明了 notice 卡片时以卡片发出)。
+    void send_notice_direct(const im::Address& address, const std::string& text, const nlohmann::json& reply_context);
+    void show_help(const im::Inbound& inbound, bool owner);
+    void show_status(const im::Inbound& inbound, const BindingRecord& record,
+                     const std::shared_ptr<Projection>& projection);
+    void show_models(const im::Inbound& inbound, const std::string& session_id);
+    void show_mode(const im::Inbound& inbound, const std::string& session_id);
+    // /effort 不带参数;list = false 时只显示当前值(切换后的回复)。
+    void show_effort(const im::Inbound& inbound, const std::string& session_id);
+
     // ---- conversation_commands.cpp ----
-    // 记下这次分页输出(/more 翻页用)并回复第 page 页。
-    void show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page = 1);
+    // 记下这次分页输出(/more 翻页用)并回复第 page 页;list 非空时画成列表卡片。
+    void show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page = 1, CardList list = {});
     void more(const im::Inbound& inbound, const std::string& argument);
     // /sessions 与 @ref 共用:按参数(空 / 关键词 / 页码)建立或翻看列表。
     void show_session_list(const im::Inbound& inbound, bool owner, const std::string& argument, bool refs);
@@ -226,6 +254,7 @@ private:
     struct Pager {
         PagedOutput output;
         std::size_t page = 1;
+        CardList list;
     };
     std::map<std::string, Pager> pagers_;  // IM 会话 → 最近一次分页输出
     struct Background {
@@ -233,6 +262,7 @@ private:
         std::chrono::steady_clock::time_point since;
     };
     std::map<std::string, Background> background_;  // ACECode 会话 → 切走时仍在执行的投影
+    std::map<std::string, CardBook> card_books_;     // IM 会话 → 命令回复发出的卡片
 
     mutable std::mutex groups_mu_;
     std::map<std::string, GroupBuffer> groups_;           // 群 id → 自上次汇总以来的消息

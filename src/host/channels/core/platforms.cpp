@@ -103,7 +103,9 @@ PluginRegistry& plugin_registry() {
 }
 
 bool same_plugin_platform(const PlatformSpec& a, const PlatformSpec& b) {
-    if (a.name != b.name || a.label != b.label || a.watched_groups != b.watched_groups) return false;
+    if (a.name != b.name || a.label != b.label || a.watched_groups != b.watched_groups ||
+        a.description != b.description)
+        return false;
     if (!a.plugin || !b.plugin) return !a.plugin && !b.plugin;
     return a.plugin->manifest_dir == b.plugin->manifest_dir && a.plugin->command == b.plugin->command &&
            a.plugin->args == b.plugin->args && a.plugin->env == b.plugin->env;

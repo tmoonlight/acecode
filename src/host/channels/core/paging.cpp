@@ -53,6 +53,7 @@ PagedOutput paginate_rows(std::string heading, const std::vector<std::string>& r
             push_page(output, body);
             in_page = 0;
         }
+        if (in_page == 0) output.page_first_row.push_back(i);
         if (!body.empty()) body += "\n";
         body += line;
         ++in_page;

@@ -9,7 +9,11 @@
 // - 回复引用:用户消息若来自 IM(metadata.channel.reply_context),本回合输出就引用它;
 //   Desktop 里输入的消息没有引用(QQ 上表现为主动消息)。
 // - 平台支持“正在输入”时,会话忙碌期间保持该状态。
+// - 富消息(插件平台声明了才有):助手回复边写边推草稿(stream_delta),写完以带 stream_id 的
+//   定稿收尾;权限请求、提问、「下一步」与各种提示做成卡片,没有卡片能力的平台收到卡片的
+//   兜底文字,与以前逐字相同。本投影发出的卡片记在卡片簿里,按钮按下时据此判断是否已失效。
 
+#include "channels/core/cards.hpp"
 #include "channels/core/store.hpp"
 #include "im/transport.hpp"
 #include "remote_control/channel_question_bridge.hpp"
@@ -66,6 +70,13 @@ public:
     const BindingRecord& record() const { return record_; }
     // 命令回复等:按 reply_context 引用触发它的消息,走同一个有序队列。
     void say(const std::string& text, const nlohmann::json& reply_context);
+    // 命令回复的卡片(由 Conversations 记进它自己的卡片簿);没有卡片能力的平台发兜底文字。
+    // 卡片状态变化(update_card)同样走这个队列。
+    void say_card(const nlohmann::json& card, const nlohmann::json& reply_context);
+    void update_card(const nlohmann::json& card, const std::string& state, const std::string& text);
+    // 按钮所在的卡片是不是本投影发的、现在还有效。
+    enum class CardCheck { Unknown, Valid, Stale };
+    CardCheck check_card(const std::string& card_id);
     // 一次性取走权限请求;不存在或已关闭返回 false。
     bool take_permission(const std::string& request_id);
     std::vector<std::string> pending_permission_ids() const;
@@ -89,9 +100,23 @@ public:
     rc::RemoteControlStats stats() const { return hub_.stats(); }
 
 private:
+    enum class TextKind { Assistant, Notice };
     void on_event(const SessionEvent& event);
     void background_event_locked(const SessionEvent& event);
-    void enqueue_text_locked(const std::string& text, const nlohmann::json& reply_context);
+    void enqueue_text_locked(const std::string& text, const nlohmann::json& reply_context,
+                             TextKind kind = TextKind::Notice, bool error = false);
+    // tag 非空时记进卡片簿(成批关闭用)。
+    void enqueue_card_locked(const nlohmann::json& card, const nlohmann::json& reply_context, const std::string& tag);
+    // fallback 是没有卡片能力的平台收到的文字(可空)。
+    void update_cards_locked(const std::vector<CardBook::Entry>& entries, const std::string& state,
+                             const std::string& text, const std::string& fallback = {});
+    im::Capabilities capabilities() const;
+    // 流式草稿(projection_stream.cpp)。
+    void stream_token_locked(const std::string& text);
+    // 有草稿时把 text 作为它的定稿入队并返回 true。
+    bool finish_stream_locked(const std::string& text);
+    void discard_stream_locked(const std::string& reason);
+    bool assistant_event_locked(const SessionEvent& event, bool batch);
     void flush_locked();
     void permission_locked(const nlohmann::json& request);
     void system_message_locked(const nlohmann::json& payload);
@@ -117,6 +142,15 @@ private:
     std::chrono::steady_clock::time_point relay_deadline_{};
     bool background_ = false;
     bool background_waiting_noted_ = false;
+    CardBook cards_;
+    struct Stream {
+        std::string id;
+        std::string raw;      // 收到的全部片段
+        std::string emitted;  // 已入队的可见文本
+        std::size_t emitted_codepoints = 0;
+        bool diverged = false;  // 可见文本不再以已发出的部分开头:不再推片段,等定稿
+    };
+    std::optional<Stream> stream_;
     std::string background_title_;
     std::optional<std::chrono::steady_clock::time_point> background_finished_at_;
 };

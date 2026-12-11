@@ -312,3 +312,53 @@ TEST(RemoteControlHub, ReenableRebindsSessionAndRestartsWorker) {
     EXPECT_EQ(second->sent()[0].session_id, "sess-b");
     EXPECT_GT(second->sent()[0].seq, first->sent()[0].seq);
 }
+
+namespace {
+
+OutboundMessage delta_message(const std::string& stream_id, const std::string& text, int interval_ms) {
+    OutboundMessage message;
+    message.type = acecode::rc::kStreamDeltaType;
+    message.text = text;
+    message.payload = {{"stream_id", stream_id}, {"interval_ms", interval_ms}};
+    return message;
+}
+
+} // namespace
+
+// 场景:平台正在发一条慢消息(闸门卡住 worker),其间同一条流来了 300 片草稿,随后是一条普通消息。
+// 期望:300 片在队列里合并成一片(文字按顺序拼接),普通消息排在它后面;没有任何消息因队列满被丢弃。
+// 回归保护:逐字入队会让 256 条上限的队列挤掉权限请求等重要消息。
+TEST(RemoteControlHub, StreamDeltasMergeWhileQueued) {
+    RemoteControlHub hub;
+    auto gate = std::make_shared<GateSender>();
+    hub.enable("sess", gate);
+    hub.notify_outbound(text_message("slow"));
+    ASSERT_TRUE(gate->wait_until_entered(std::chrono::seconds(5)));
+    for (int i = 0; i < 300; ++i) hub.notify_outbound(delta_message("s1", "a", 0));
+    hub.notify_outbound(text_message("after"));
+    gate->release();
+    hub.drain_outbound();
+    hub.disable();
+    const auto sent = gate->sent();
+    ASSERT_EQ(sent.size(), 3u);
+    EXPECT_EQ(sent[1].type, acecode::rc::kStreamDeltaType);
+    EXPECT_EQ(sent[1].text, std::string(300, 'a'));
+    EXPECT_EQ(sent[2].text, "after");
+    EXPECT_EQ(hub.stats().outbound_dropped, 0u);
+}
+
+// 场景:流式草稿按 200 毫秒的间隔发;第一片发出后紧接着又来一片,队列里只有它。
+// 期望:第二片至少等到间隔满才发;草稿不计入发送统计(送达只看定稿)。
+TEST(RemoteControlHub, StreamDeltasArePacedByTheirInterval) {
+    RemoteControlHub hub;
+    auto sender = std::make_shared<FakeSender>();
+    hub.enable("sess", sender);
+    hub.notify_outbound(delta_message("s1", "a", 200));
+    ASSERT_TRUE(sender->wait_for_count(1, std::chrono::seconds(5)));
+    const auto first_sent = std::chrono::steady_clock::now();
+    hub.notify_outbound(delta_message("s1", "b", 200));
+    ASSERT_TRUE(sender->wait_for_count(2, std::chrono::seconds(5)));
+    EXPECT_GE(std::chrono::steady_clock::now() - first_sent, std::chrono::milliseconds(150));
+    hub.disable();
+    EXPECT_EQ(hub.stats().outbound_sent, 0u);
+}

@@ -14,6 +14,8 @@
 //   --refuse <说明>        启动后只报一条失败状态(带这段说明)就退出,不回复 initialize
 //   --log-env <变量名>     把启动时这个环境变量的值记进 --log 文件(可重复)
 //   --hold <毫秒>          只睡这么久就退出,不读写任何东西(--spawn-holder 拉起的子进程用)
+//   --rich                 initialize 声明全部富消息能力(流式、所有卡片、命令表)
+//   --press-cards          收到带 command 按钮的卡片时,模拟用户按下第一个按钮(入站带 card_action)
 
 #include <nlohmann/json.hpp>
 
@@ -48,6 +50,8 @@ struct Options {
     bool inbound = true;
     std::string spawn_holder_ms;
     std::vector<std::string> log_env;
+    bool rich = false;
+    bool press_cards = false;
 };
 
 // 拉起一个继承标准句柄的子进程;它不碰管道,只是让写端在插件退出后仍然打开。
@@ -137,6 +141,8 @@ int main(int argc, char** argv) {
         else if (arg == "--no-inbound") options.inbound = false;
         else if (arg == "--spawn-holder") options.spawn_holder_ms = next();
         else if (arg == "--log-env") options.log_env.push_back(next());
+        else if (arg == "--rich") options.rich = true;
+        else if (arg == "--press-cards") options.press_cards = true;
         else if (arg == "--refuse") {
             emit({{"event", "status"}, {"params", {{"state", "failed"}, {"detail", next()}}}});
             return 1;
@@ -176,8 +182,14 @@ int main(int argc, char** argv) {
             if (has_id) emit({{"id", frame["id"]}, {"ok", true}, {"result", result}});
         };
         if (method == "initialize") {
-            reply({{"protocol_version", options.version},
-                   {"capabilities", {{"max_text_units", 3000}, {"supports_typing", true}}}});
+            json capabilities{{"max_text_units", 3000}, {"supports_typing", true}};
+            if (options.rich) {
+                capabilities["text_stream"] = true;
+                capabilities["stream_interval_ms"] = 50;  // 低于下限,宿主应按 100 处理
+                capabilities["cards"] = true;
+                capabilities["commands"] = true;
+            }
+            reply({{"protocol_version", options.version}, {"capabilities", capabilities}});
             if (started <= options.crash_times) return 3;
             if (options.login_required) {
                 emit({{"event", "status"},
@@ -198,6 +210,25 @@ int main(int argc, char** argv) {
             } else {
                 reply({{"outcome", "sent"}});
             }
+        } else if (method == "send_card") {
+            reply({{"outcome", "sent"}});
+            const auto card = params.value("card", json::object());
+            if (options.press_cards) {
+                for (const auto& action : card.value("actions", json::array())) {
+                    if (!action.is_object() || !action.contains("command")) continue;
+                    static int presses = 0;
+                    emit({{"event", "inbound"},
+                          {"params",
+                           {{"address", {{"kind", "private"}, {"chat", options.account}, {"sender", options.account}}},
+                            {"message_id", "press-" + std::to_string(++presses)},
+                            {"text", action.value("command", std::string{})},
+                            {"card_action",
+                             {{"card_id", card.value("id", std::string{})}, {"action_id", action.value("id", std::string{})}}}}}});
+                    break;
+                }
+            }
+        } else if (method == "update_card") {
+            reply(json::object());
         } else if (method == "send_file") {
             reply({{"outcome", "failed"}, {"error", "files unsupported"}});
         } else if (method == "download") {

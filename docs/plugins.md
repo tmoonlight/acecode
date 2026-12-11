@@ -123,6 +123,8 @@ my-chat/
 - 清单有问题（`schema` 不对、`command` 指向的文件不存在、平台名与内置平台重名）时插件其余部分照常安装，通道不出现，兼容性报告的「需要作者修改」里写明原因。
 - 平台名与 `<数据目录>/connectors/` 里的清单相同时，插件里的生效。
 - 同一个包要在 Windows 和其它系统上都能用时，清单里加 `commandWindows`（`.exe` / `.cmd` / `.bat`）：无扩展名的脚本在 Windows 上启动不了。
+- 卡片的名字和一句说明可以交给用户改：清单写 `description` 作默认说明，`labelOption` / `descriptionOption` 指向 `userConfig` 里的选项。用户在插件详情里填了，卡片就用填的；清空就回到清单里的默认值。只有这两个被点名的选项值会出现在通道状态和日志里。
+- 连接程序可以声明流式回复与卡片（权限确认、提问、命令菜单等），IM 据此做打字机效果和可点的按钮；不声明就照旧收纯文字。协议见 [channel-platform-plugin.md](channel-platform-plugin.md) 的「Rich messages」，可运行的例子是 [scripts/channel_lab](../scripts/channel_lab/README.md)。
 
 连接程序要保存登录状态、日志等，写 `${ACECODE_PLUGIN_DATA}`，不要写安装目录（每次升级都换新目录）。
 

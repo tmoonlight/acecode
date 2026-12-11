@@ -62,8 +62,10 @@ protected:
         std::filesystem::remove_all(dir, ec);
     }
 
-    void start(std::vector<std::string> extra_args, nlohmann::json settings = nlohmann::json::object()) {
+    void start(std::vector<std::string> extra_args, nlohmann::json settings = nlohmann::json::object(),
+               nlohmann::json commands = nlohmann::json::array()) {
         PluginTransportOptions options;
+        options.commands = std::move(commands);
         options.platform = "example";
         options.command = ACECODE_FAKE_CHANNEL_PLUGIN_PATH;
         options.args = {"--log", path_to_utf8(dir / "frames.log"), "--counter", path_to_utf8(dir / "starts.log")};
@@ -293,6 +295,83 @@ TEST_F(PluginTransportTest, BatchEntryStartsFromAFolderWithSpaces) {
     EXPECT_TRUE(logged(folder / "frames.log", "shutdown"));
 }
 #endif
+
+// 场景:插件在 initialize 里声明全部富消息能力;宿主随后发命令表、卡片、卡片更新、流式草稿与定稿。
+// 期望:initialize 带 host_features;能力解析为流式(间隔低于下限按 100 毫秒)、全部卡片类型、命令表;
+// 初始化后立即收到 set_commands;send_card / update_card 是带 id 的请求(插件回空对象也算送达);
+// stream_delta / stream_discard 是不带 id 的单向通知;定稿是带 stream_id 的 send_text。
+TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
+    start({"--rich", "--no-inbound"}, nlohmann::json::object(),
+          nlohmann::json::array({{{"name", "/status"}, {"command", "/status"}}}));
+    ASSERT_TRUE(wait_until([this] { return transport->status().state == LinkState::Connected; }));
+    const auto caps = transport->capabilities();
+    EXPECT_TRUE(caps.text_stream);
+    EXPECT_EQ(caps.stream_interval_ms, 100u);
+    EXPECT_EQ(caps.card_types, known_card_types());
+    EXPECT_TRUE(caps.commands);
+    ASSERT_TRUE(wait_until([this] { return logged(dir / "frames.log", "set_commands"); }));
+
+    Address to;
+    to.platform = "example";
+    to.account = "me";
+    to.chat = "me";
+    to.sender = "me";
+    EXPECT_EQ(transport->send_card(to, {{"acecode", "card/1"}, {"type", "notice"}, {"id", "c_1"}}, nlohmann::json::object())
+                  .outcome,
+              SendOutcome::Sent);
+    EXPECT_TRUE(transport->update_card(to, {{"card_id", "c_1"}, {"type", "notice"}, {"state", "closed"}}).ok());
+    transport->stream_delta(to, {{"stream_id", "s_1"}, {"seq", 1}, {"offset", 0}, {"text", "你"}});
+    transport->stream_discard(to, {{"stream_id", "s_1"}, {"reason", "ended"}});
+    EXPECT_TRUE(transport->send_stream_final(to, "你好", nlohmann::json::object(), "s_1").ok());
+    ASSERT_TRUE(wait_until([this] { return logged(dir / "frames.log", "stream_discard"); }));
+
+    const auto frames = read_log(dir / "frames.log");
+    EXPECT_EQ(frames.front()["params"]["host_features"],
+              nlohmann::json::array({"text_stream", "cards", "card_actions", "commands"}));
+    bool final_has_stream = false;
+    for (const auto& frame : frames) {
+        const auto method = frame.value("method", std::string{});
+        if (method == "stream_delta" || method == "stream_discard" || method == "set_commands")
+            EXPECT_FALSE(frame.contains("id")) << method;
+        if (method == "send_card" || method == "update_card") EXPECT_TRUE(frame.contains("id")) << method;
+        if (method == "stream_delta") EXPECT_EQ(frame["params"]["address"].value("chat", ""), "me");
+        if (method == "send_text") final_has_stream = frame["params"].value("stream_id", "") == "s_1";
+    }
+    EXPECT_TRUE(final_has_stream);
+}
+
+// 场景:各种写法的 capabilities:cards 为数组(含未知类型与重复)、为 true、缺省;间隔越界。
+// 期望:只留认识的类型、按定义顺序不重复;true 等于全部;缺省没有卡片也没有流式;间隔夹在 100–5000。
+TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
+    const auto some = parse_plugin_capabilities(
+        {{"cards", {"question", "nonsense", "permission", "question"}}, {"stream_interval_ms", 99999}});
+    EXPECT_EQ(some.card_types, (std::vector<std::string>{"permission", "question"}));
+    EXPECT_EQ(some.stream_interval_ms, 5000u);
+    EXPECT_FALSE(some.text_stream);
+    EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types, known_card_types());
+    const auto none = parse_plugin_capabilities(nlohmann::json::object());
+    EXPECT_FALSE(none.has_cards());
+    EXPECT_EQ(none.stream_interval_ms, 300u);
+}
+
+// 场景:入站消息带卡片按钮来源;另一条的 card_action 格式不对(card_id 不是字符串)。
+// 期望:前者保留 card_id / action_id;后者当作用户自己打的字(card_action 为空),消息本身照收。
+TEST(PluginInboundParse, CardActionIsKeptOnlyWhenWellFormed) {
+    Inbound out;
+    ASSERT_TRUE(parse_plugin_inbound({{"address", {{"kind", "private"}, {"chat", "me"}, {"sender", "me"}}},
+                                      {"message_id", "1"},
+                                      {"text", "/approve 7"},
+                                      {"card_action", {{"card_id", "c_abc"}, {"action_id", "approve"}}}},
+                                     "example", "me", out));
+    EXPECT_EQ(out.card_action.value("card_id", ""), "c_abc");
+    EXPECT_EQ(out.card_action.value("action_id", ""), "approve");
+    ASSERT_TRUE(parse_plugin_inbound({{"address", {{"kind", "private"}, {"chat", "me"}, {"sender", "me"}}},
+                                      {"message_id", "2"},
+                                      {"text", "/approve 7"},
+                                      {"card_action", {{"card_id", 5}}}},
+                                     "example", "me", out));
+    EXPECT_FALSE(out.card_action.is_object());
+}
 
 // 场景:插件给的入站地址不合法(私聊 chat 与 sender 不同、缺 message_id)。
 // 期望:解析拒绝,不交给核心。

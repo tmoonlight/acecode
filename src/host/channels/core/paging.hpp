@@ -17,6 +17,8 @@ constexpr std::size_t kMaxListItems = 100;     // 一次列表最多保留的条
 struct PagedOutput {
     std::string heading;             // 每页第一行;可为空
     std::vector<std::string> pages;  // 每页正文,不含标题与页脚
+    // paginate_rows 时每页第一行的下标(卡片据此取出这一页的条目);长文本分页为空。
+    std::vector<std::size_t> page_first_row;
 };
 
 // 列表:rows 是单行文本(不含编号),编号从 1 连续。
