@@ -126,10 +126,8 @@ private:
     bool finish_stream_locked(const std::string& text);
     void discard_stream_locked(const std::string& reason);
     bool assistant_event_locked(const SessionEvent& event, bool batch);
-    // 插件能收图片时:把回复里的 visual / mermaid 图换成「[图 N]」,每张图之后单独发。
-    // 返回换过标记的正文;没有图时返回 nullopt。
-    std::optional<std::string> split_figures_locked(const std::string& content, const std::string& stream_id);
-    std::vector<rc::OutboundMessage> pending_figures_;  // split_figures_locked 切出的图,正文入队后紧跟着入队
+    // 按正文顺序将文字与图片入队。没有图时返回 false，沿用普通回复路径。
+    bool enqueue_figure_reply_locked(const std::string& content);
     void flush_locked();
     void permission_locked(const nlohmann::json& request);
     void system_message_locked(const nlohmann::json& payload);

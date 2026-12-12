@@ -29,6 +29,21 @@ using test::private_address;
 using test::rich_capabilities;
 using test::wait_until;
 
+// FakeTransport 分开记录文字和卡片。额外记下每张图之前的文字条数，投影停下后再读取。
+struct RichTransport final : FakeTransport {
+    using FakeTransport::FakeTransport;
+    im::SendResult send_card(const im::Address& to, const nlohmann::json& card,
+                             const nlohmann::json& context) override {
+        if (card.value("type", "") == "image") {
+            texts_before_image.push_back(texts().size());
+            image_contexts.push_back(context);
+        }
+        return FakeTransport::send_card(to, card, context);
+    }
+    std::vector<std::size_t> texts_before_image;
+    std::vector<nlohmann::json> image_contexts;
+};
+
 class RichOutbound : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -45,7 +60,7 @@ protected:
         std::filesystem::remove_all(home_dir, ec);
     }
     void start(im::Capabilities caps = rich_capabilities(), ImageServices images = {}) {
-        transport = std::make_shared<FakeTransport>("example", caps);
+        transport = std::make_shared<RichTransport>("example", caps);
         slot->set(transport);
         BindingRecord record;
         record.address = private_address("me", "example", "me");
@@ -67,7 +82,7 @@ protected:
     std::filesystem::path home_dir;
     std::unique_ptr<channels::test::Home> home;
     FakeSessions sessions;
-    std::shared_ptr<FakeTransport> transport;
+    std::shared_ptr<RichTransport> transport;  // 测试与投影的 TransportSlot 共享
     std::shared_ptr<TransportSlot> slot = std::make_shared<TransportSlot>();
     std::shared_ptr<Projection> projection;
 };
@@ -299,19 +314,31 @@ ImageServices fake_images(const std::shared_ptr<RenderLog>& log) {
     return images;
 }
 
-// 场景:插件能收图片;回复是「前文 + visual 图 + 后文 + mermaid 图」,边写边推后落盘。
-// 期望:定稿里两张图换成「[图 1]」「[图 2]」,随后各发一条 image 卡片(base64 的 PNG、带序号与类型、
-// 属于同一条回复),渲染收到的是围栏之间的源码;草稿里不出现图的源码。
-TEST_F(RichOutbound, FiguresBecomeSeparateImageMessagesAfterTheText) {
+// 草稿只预览第一段。定稿按原序发送，所有段落和图都引用同一条用户消息。
+TEST_F(RichOutbound, FiguresStayBetweenTheirTextSegments) {
     auto log = std::make_shared<RenderLog>();
     start(rich_capabilities(), fake_images(log));
-    const std::string content = "前文\n```visual\n<svg>s</svg>\n```\n后文\n```mermaid\ngraph TD; A-->B\n```";
-    token(content);
-    sessions.assistant("s-1", content);
-    ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 2; }));
+    const nlohmann::json context{{"message_id", "m1"}};
+    sessions.emit("s-1", SessionEventKind::Message,
+                  {{"role", "user"}, {"metadata", {{"channel", {{"reply_context", context}}}}}});
+    const std::string prefix = "前文\n```vi";
+    const std::string rest = "sual\n<svg>s</svg>\n```\n\n中间\n```mermaid\ngraph TD; A-->B\n```\n后文";
+    token(prefix);
+    token(rest);
+    sessions.assistant("s-1", prefix + rest);
+    projection->stop();
+    EXPECT_EQ(joined_deltas(), "前文\n");
+    EXPECT_EQ(transport->texts(), (std::vector<std::string>{"前文", "中间", "后文"}));
+    EXPECT_EQ(transport->texts_before_image, (std::vector<std::size_t>{1, 2}));
+    for (const auto& sent : transport->sent()) EXPECT_EQ(sent.context, context);
+    EXPECT_EQ(transport->image_contexts, (std::vector<nlohmann::json>{context, context}));
     ASSERT_EQ(transport->finals().size(), 1u);
-    EXPECT_EQ(transport->finals()[0].value("text", ""), "前文\n[图 1]\n后文\n[图 2]");
+    EXPECT_EQ(transport->finals()[0].value("text", ""), "前文");
+    ASSERT_FALSE(transport->deltas().empty());
+    EXPECT_EQ(transport->finals()[0].value("stream_id", ""), transport->deltas()[0].value("stream_id", ""));
+    EXPECT_TRUE(transport->discards().empty());
     const auto cards = transport->cards();
+    ASSERT_EQ(cards.size(), 2u);
     EXPECT_EQ(cards[0].value("type", ""), "image");
     EXPECT_EQ(cards[0].value("kind", ""), "visual");
     EXPECT_EQ(cards[0].value("index", 0), 1);
@@ -326,18 +353,42 @@ TEST_F(RichOutbound, FiguresBecomeSeparateImageMessagesAfterTheText) {
     EXPECT_EQ(log->calls[1], (std::pair<std::string, std::string>{"mermaid", "graph TD; A-->B"}));
 }
 
-// 场景:同样的回复,但这台机器画不出图(没有浏览器)。
-// 期望:正文照样带「[图 N]」标记;visual 退回原来的占位行,mermaid 退回它的源码,内容不丢。
+// 关闭流式并开启回合合并时，前一条消息不能留到图片之后。保留缩进和作者自己写的图号。
+TEST_F(RichOutbound, FiguresFlushBatchedTextAndSkipBlankSegments) {
+    auto caps = rich_capabilities();
+    caps.text_stream = false;
+    caps.batch_turn_output = true;
+    start(caps, fake_images(std::make_shared<RenderLog>()));
+    sessions.assistant("s-1", "上一条");
+    sessions.assistant("s-1", "\r\n~~~visual\r\n<svg/>\r\n~~~\r\n \t\r\n```mermaid\nA-->B\n```\n\n    [图 1]\n下文");
+    projection->stop();
+    EXPECT_EQ(transport->texts(), (std::vector<std::string>{"上一条", "    [图 1]\n下文"}));
+    EXPECT_EQ(transport->texts_before_image, (std::vector<std::size_t>{1, 1}));
+    EXPECT_TRUE(transport->finals().empty());
+    for (const auto& card : transport->cards()) EXPECT_FALSE(card.contains("stream_id"));
+}
+
+TEST_F(RichOutbound, FigureFirstReplyDiscardsAnEarlierDraftBeforeSendingTheCaption) {
+    start(rich_capabilities(), fake_images(std::make_shared<RenderLog>()));
+    token("先前的草稿");
+    sessions.assistant("s-1", "```visual\n<svg/>\n```\n说明");
+    projection->stop();
+    EXPECT_EQ(transport->texts_before_image, (std::vector<std::size_t>{0}));
+    EXPECT_EQ(transport->texts(), std::vector<std::string>{"说明"});
+    EXPECT_TRUE(transport->finals().empty());
+    ASSERT_EQ(transport->discards().size(), 1u);
+    EXPECT_EQ(transport->discards()[0].value("reason", ""), "replaced");
+}
+
+// 画不出图时，visual 占位行与 mermaid 源码各自在原位发出，后文仍能到达。
 TEST_F(RichOutbound, FiguresFallBackToTextWhenTheyCannotBeRendered) {
     auto log = std::make_shared<RenderLog>();
     log->fail = true;
     start(rich_capabilities(), fake_images(log));
-    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```\n```mermaid\ngraph TD; A-->B\n```");
-    ASSERT_TRUE(wait_until([&] { return transport->texts().size() == 3; }));
-    const auto texts = transport->texts();
-    EXPECT_EQ(texts[0], "看图\n[图 1]\n[图 2]");
-    EXPECT_EQ(texts[1], kInlineVisualPlaceholder);
-    EXPECT_EQ(texts[2], "```mermaid\ngraph TD; A-->B\n```");
+    const std::string mermaid = "```mermaid\ngraph TD; A-->B\n```";
+    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```\n说明\n" + mermaid + "\n结尾");
+    projection->stop();
+    EXPECT_EQ(transport->texts(), (std::vector<std::string>{"看图", kInlineVisualPlaceholder, "说明", mermaid, "结尾"}));
     EXPECT_TRUE(transport->cards().empty());
 }
 
@@ -394,9 +445,10 @@ TEST_F(RichOutbound, PluginsWithoutImageCardsKeepThePlaceholder) {
     auto caps = rich_capabilities();
     caps.card_types.erase(std::remove(caps.card_types.begin(), caps.card_types.end(), "image"), caps.card_types.end());
     start(caps, fake_images(log));
-    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```");
-    ASSERT_TRUE(wait_until([&] { return transport->texts().size() == 1; }));
-    EXPECT_NE(transport->texts()[0].find(kInlineVisualPlaceholder), std::string::npos);
+    const std::string mermaid = "```mermaid\ngraph TD; A-->B\n```";
+    sessions.assistant("s-1", "看图\n```visual\n<svg/>\n```\n" + mermaid);
+    projection->stop();
+    EXPECT_EQ(transport->texts(), std::vector<std::string>{"看图\n" + std::string(kInlineVisualPlaceholder) + "\n" + mermaid});
     std::lock_guard<std::mutex> lock(log->mu);
     EXPECT_TRUE(log->calls.empty());
 }

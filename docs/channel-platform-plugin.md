@@ -235,7 +235,8 @@ forwards both to a browser over SSE.
 
 ### Text streams
 
-A model reply is streamed as a draft and then sent once more as a whole:
+ACECode streams a draft for the text up to the first image card. For a reply
+without figures, this covers the whole reply.
 
 1. `stream_delta` notifications append text to the draft. `stream_id` is new for
    every reply (each stretch of text the model writes between two tool calls is
@@ -244,13 +245,13 @@ A model reply is streamed as a draft and then sent once more as a whole:
    acknowledged and can be dropped when the plugin falls behind, so a plugin that
    sees a gap in `seq` or a wrong `offset` should stop appending and wait.
 2. The final text arrives as an ordinary `send_text` request carrying the same
-   `stream_id`. Replace the draft with it; it is the only message whose delivery
-   counts. ```` ```visual ```` blocks appear in neither drafts nor final texts:
-   they are replaced by a placeholder line, or, when the plugin renders `image`
-   cards, by a figure marker (see [Figures and images](#figures-and-images)).
+   `stream_id`. Replace the draft with this text. With `image` support, text
+   following a figure arrives in separate `send_text` requests without a
+   `stream_id` (see [Figures and images](#figures-and-images)).
 3. `stream_discard` removes a draft that will never get a final text: `reason` is
    `corrupted` (the reply was rejected and is being regenerated), `replaced`
-   (the transcript was rewritten) or `ended` (the turn stopped or failed).
+   (the transcript was rewritten or the reply starts with an image) or
+   `ended` (the turn stopped or failed).
 
 Deltas are merged while the plugin is busy, travel in the same ordered queue as
 every other message, and never push other messages out of it. Thinking and tool
@@ -315,11 +316,15 @@ for an input box that completes `/`.
 
 ### Figures and images
 
-With `image` in `cards`, a figure the model draws reaches the IM as a picture of
-its own. Each top-level ```` ```visual ```` or ```` ```mermaid ```` block of a reply
-is taken out of the text and replaced by a marker, `[图 1]`, `[图 2]` and so on in
-order, in the drafts as well as in the final text. After the final text, every
-figure follows as one `send_card` with an `image` card:
+With `image` in `cards`, each top-level ```` ```visual ```` or ```` ```mermaid ````
+block splits the reply at that position. Display the messages in delivery
+order. For an introduction, a diagram and a conclusion, the plugin receives
+`send_text`, `send_card` and `send_text` with the same `reply_context`. Empty
+segments are skipped. The conclusion waits for the diagram or its fallback.
+
+ACECode 1.0.48 sent the full text with numbered markers followed by the
+images. Plugins that display each frame as it arrives work with both orders.
+The image card fields are unchanged.
 
 ```json
 {"acecode": "card/1", "type": "image", "id": "c_2bQe0Tn5Xr8L",
@@ -329,8 +334,10 @@ figure follows as one `send_card` with an `image` card:
  "fallback_text": "[可视化图表] 请在 ACECode 桌面版或网页中查看"}
 ```
 
-`index` matches the marker and `stream_id` the reply the figure came from. A reply
-that is nothing but figures sends no text at all, and its draft is discarded.
+`index` counts figures from one within the reply. The optional `stream_id`
+identifies the originating stream. When the reply starts with an image, any
+visible draft is discarded. A reply containing only figures sends no text.
+
 Images in a tool result also arrive as `image` cards, one per image, at the
 moment the tool finishes. These are the images the model looked at, the ones the
 Web UI shows as "已查看 N 张图像": browser and desktop screenshots, an image the

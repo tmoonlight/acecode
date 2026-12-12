@@ -8,7 +8,7 @@
 #include "remote_control/channel_session_events.hpp"
 #include "tool/task_complete_tool.hpp"
 
-#include <cctype>
+#include <string_view>
 
 namespace acecode::channels::core {
 namespace {
@@ -17,10 +17,11 @@ std::string context_text(const nlohmann::json& reply_context) {
     return reply_context.is_object() && !reply_context.empty() ? reply_context.dump() : std::string{};
 }
 
-bool blank(const std::string& text) {
-    for (const unsigned char c : text)
-        if (!std::isspace(c)) return false;
-    return true;
+// 围栏两侧的换行不带到新消息里，保留正文行的 Markdown 缩进。
+std::string figure_text_segment(std::string_view text) {
+    if (text.find_first_not_of(" \t\r\n\v\f") == std::string_view::npos) return {};
+    const auto begin = text.find_first_not_of("\r\n");
+    return std::string(text.substr(begin, text.find_last_not_of("\r\n") - begin + 1));
 }
 
 } // namespace
@@ -80,18 +81,25 @@ void Projection::discard_stream_locked(const std::string& reason) {
     stream_.reset();
 }
 
-std::optional<std::string> Projection::split_figures_locked(const std::string& content, const std::string& stream_id) {
+bool Projection::enqueue_figure_reply_locked(const std::string& content) {
     const auto figures = find_inline_figure_blocks(content);
-    if (figures.empty()) return std::nullopt;
-    std::string text, rest;
+    if (figures.empty()) return false;
+
+    flush_locked();
+    const auto stream_id = stream_ ? stream_->id : std::string{};
+    const std::string_view view(content);
     std::size_t cursor = 0;
     int index = 0;
     for (const auto& figure : figures) {
-        text += content.substr(cursor, figure.begin - cursor);
-        rest += content.substr(cursor, figure.begin - cursor);
+        const auto text = figure_text_segment(view.substr(cursor, figure.begin - cursor));
+        // 仅首图前的文字能替换草稿。以图开头时先撤回草稿，图后的文字单独发送。
+        if (text.empty()) {
+            if (stream_) discard_stream_locked("replaced");
+        } else if (!finish_stream_locked(text)) {
+            enqueue_text_locked(text, reply_context_, TextKind::Assistant);
+        }
         cursor = figure.end;
         ++index;
-        text += figure_marker(index);
         const bool visual = figure.kind == InlineFigureKind::Visual;
         rc::OutboundMessage message;
         message.type = "figure";
@@ -102,12 +110,10 @@ std::optional<std::string> Projection::split_figures_locked(const std::string& c
                            {"index", index},
                            {"stream_id", stream_id}};
         message.in_reply_to = context_text(reply_context_);
-        pending_figures_.push_back(std::move(message));
+        hub_.notify_outbound(std::move(message));
     }
-    text += content.substr(cursor);
-    rest += content.substr(cursor);
-    // 整条回复只有图:不另发一条只有「[图 1]」的文字。
-    return blank(rest) ? std::string{} : text;
+    enqueue_text_locked(figure_text_segment(view.substr(cursor)), reply_context_, TextKind::Assistant);
+    return true;
 }
 
 bool Projection::assistant_event_locked(const SessionEvent& event, bool batch) {
@@ -144,17 +150,9 @@ bool Projection::assistant_event_locked(const SessionEvent& event, bool batch) {
         if (assistant_message) discard_stream_locked("ended");  // 这一步只有工具调用,草稿作废
         return false;
     }
-    if (assistant_message && caps.supports_card("image") && p.contains("content") && p["content"].is_string()) {
-        const auto stream_id = stream_ ? stream_->id : std::string{};
-        if (const auto text = split_figures_locked(p["content"].get<std::string>(), stream_id)) {
-            if (text->empty()) discard_stream_locked("replaced");
-            else if (!finish_stream_locked(*text)) enqueue_text_locked(*text, reply_context_, TextKind::Assistant);
-            auto figures = std::move(pending_figures_);
-            pending_figures_.clear();
-            for (auto& figure : figures)
-                if (!closed_) hub_.notify_outbound(std::move(figure));
-            return false;
-        }
+    if (assistant_message && caps.supports_card("image") &&
+        enqueue_figure_reply_locked(p["content"].get_ref<const std::string&>())) {
+        return false;
     }
     if (assistant_message && finish_stream_locked(output.text)) return false;
     if (batch && !caps.text_stream) {

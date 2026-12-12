@@ -69,7 +69,7 @@ bool latest_user_message_gets_still_figures(const std::vector<ChatMessage>& hist
 
 std::string build_channel_figures_context_prompt() {
     return "The user is reading this conversation in an instant-messaging app. ```visual and ```mermaid figures "
-           "reach them as still images sent right after your text, so anything interactive inside a figure "
+           "reach them as still images where they appear in your reply, so anything interactive inside a figure "
            "(clicks, hover, sliders, ace.send) does not work there. Draw figures as before, and keep anything the "
            "user needs to act on in the text.";
 }

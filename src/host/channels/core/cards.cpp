@@ -226,8 +226,6 @@ nlohmann::json image_card(const ImageCardFields& fields, const std::string& fall
     return card;
 }
 
-std::string figure_marker(int index) { return "[图 " + std::to_string(index) + "]"; }
-
 nlohmann::json card_update(const nlohmann::json& card, const std::string& state, const std::string& text) {
     return {{"card_id", card.value("id", std::string{})},
             {"type", card.value("type", std::string{})},
@@ -241,21 +239,9 @@ std::string stream_visible_text(const std::string& raw, bool figures_as_images) 
     const auto line_start = newline == std::string_view::npos ? 0 : newline + 1;
     if (tail_may_open_fence(view.substr(line_start))) view = view.substr(0, line_start);
     if (figures_as_images) {
-        std::string visible;
-        std::size_t cursor = 0;
-        int index = 0;
-        for (const auto& figure : find_inline_figure_blocks(view)) {
-            visible.append(view.substr(cursor, figure.begin - cursor));
-            if (!figure.closed) {
-                cursor = view.size();
-                break;
-            }
-            visible += figure_marker(++index);
-            cursor = figure.end;
-        }
-        if (cursor < view.size()) visible.append(view.substr(cursor));
-        visible.resize(visible.size() - incomplete_utf8_tail(visible));
-        return visible;
+        const auto figures = find_inline_figure_blocks(view);
+        if (!figures.empty()) view = view.substr(0, figures.front().begin);
+        return std::string(view.substr(0, view.size() - incomplete_utf8_tail(view)));
     }
     for (const auto& block : find_inline_visual_blocks(view)) {
         if (block.closed) continue;

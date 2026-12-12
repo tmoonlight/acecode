@@ -70,7 +70,7 @@ nlohmann::json status_card(const std::string& title, const std::vector<std::pair
 
 // 图片消息(image 卡片):data 是 base64。kind 为 visual / mermaid(回复里的图画成的图片)、
 // viewed(工具结果里 AI 看过的图:截图、读图、MCP 返回的图)、generated(image_generate 生成的图)
-// 或 attachment(回复里附带的图片);index 对应正文里的「[图 N]」(其它为 0)。
+// 或 attachment(回复里附带的图片);index 为图在回复中的序号，从 1 开始(其它为 0)。
 // 工具结果里的图另带 title(「已查看图像」/「已生成图像」)、tool(原生工具名)与 tool_call_id。
 struct ImageCardFields {
     std::string kind;
@@ -87,8 +87,6 @@ struct ImageCardFields {
     std::string tool_call_id;
 };
 nlohmann::json image_card(const ImageCardFields& fields, const std::string& fallback_text);
-// 正文里图的位置标记:「[图 1]」。
-std::string figure_marker(int index);
 
 // 一张卡片之后的状态变化(update_card 的参数,不含 address)。
 nlohmann::json card_update(const nlohmann::json& card, const std::string& state, const std::string& text);
@@ -96,7 +94,7 @@ nlohmann::json card_update(const nlohmann::json& card, const std::string& state,
 // 流式草稿里可以先发出去的部分:顶层 visual 代码块换成占位行,还没闭合的 visual 块
 // 以及可能是代码块围栏开头的末行先不发(否则后面会变成占位,已发出的前缀对不上),
 // 末尾残缺的 UTF-8 字节也不发。
-// figures_as_images:插件收图片消息时,visual 与 mermaid 块都换成「[图 N]」(与定稿一致),没闭合的先不发。
+// figures_as_images:草稿只显示首个顶层 visual / mermaid 块之前的文字，后文要等图片发出。
 std::string stream_visible_text(const std::string& raw, bool figures_as_images = false);
 std::size_t utf8_codepoints(const std::string& text);
 

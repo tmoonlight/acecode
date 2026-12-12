@@ -54,6 +54,7 @@ TEST(ChannelFiguresContext, TextIsStable) {
     const auto text = acecode::agent::detail::build_channel_figures_context_prompt();
     EXPECT_EQ(text, acecode::agent::detail::build_channel_figures_context_prompt());
     EXPECT_NE(text.find("still images"), std::string::npos);
+    EXPECT_NE(text.find("where they appear in your reply"), std::string::npos);
     EXPECT_NE(text.find("```mermaid"), std::string::npos);
 }
 
