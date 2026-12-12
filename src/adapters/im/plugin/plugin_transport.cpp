@@ -89,7 +89,12 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
     caps.stream_interval_ms = static_cast<std::size_t>(
         std::clamp<std::uint64_t>(positive_u64(c, "stream_interval_ms", caps.stream_interval_ms), 100, 5000));
     caps.commands = flag(c, "commands");
-    caps.max_image_base64_bytes = positive_u64(c, "max_image_base64_bytes", 0);
+    // 一帧最多 1 MiB(kMaxFrameBytes),超过就发不出去:图片的 base64 给其它字段留出 64 KiB。
+    // 全局设置(channel_images.max_base64_bytes)可以调得比这大,对插件平台不起作用。
+    constexpr std::uint64_t kImageFrameCap = PluginTransport::kMaxFrameBytes - 64 * 1024;
+    const auto declared_image_limit = positive_u64(c, "max_image_base64_bytes", 0);
+    caps.max_image_base64_bytes = static_cast<std::size_t>(
+        declared_image_limit > 0 ? std::min(declared_image_limit, kImageFrameCap) : kImageFrameCap);
     // cards:true = 全部类型;数组只留认识的类型,按定义顺序,不重复。
     if (const auto it = c.find("cards"); it != c.end()) {
         for (const auto& type : known_card_types()) {

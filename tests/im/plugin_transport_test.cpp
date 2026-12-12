@@ -340,8 +340,11 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
     EXPECT_TRUE(final_has_stream);
 }
 
-// 场景:各种写法的 capabilities:cards 为数组(含未知类型与重复)、为 true、缺省;间隔越界。
-// 期望:只留认识的类型、按定义顺序不重复;true 等于全部;缺省没有卡片也没有流式;间隔夹在 100–5000。
+// 场景:各种写法的 capabilities:cards 为数组(含未知类型与重复)、为 true、缺省;间隔越界;
+// 图片上限声明得比一帧还大、或者不声明。
+// 期望:只留认识的类型、按定义顺序不重复;true 等于全部;缺省没有卡片也没有流式;间隔夹在 100–5000;
+// 图片上限最多 960 KiB(一帧 1 MiB 减去留给其它字段的 64 KiB),不声明时也是它。
+// 回归:全局图片上限调到 1 MiB 以上时,大图卡片超过一帧,整条发送失败、也不退回文字。
 TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
     const auto some = parse_plugin_capabilities(
         {{"cards", {"question", "nonsense", "permission", "question"}}, {"stream_interval_ms", 99999}});
@@ -350,6 +353,9 @@ TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
     EXPECT_FALSE(some.text_stream);
     EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types, known_card_types());
     EXPECT_EQ(parse_plugin_capabilities({{"max_image_base64_bytes", 65536}}).max_image_base64_bytes, 65536u);
+    EXPECT_EQ(parse_plugin_capabilities({{"max_image_base64_bytes", 5 * 1024 * 1024}}).max_image_base64_bytes,
+              960u * 1024u);
+    EXPECT_EQ(parse_plugin_capabilities(nlohmann::json::object()).max_image_base64_bytes, 960u * 1024u);
     const auto none = parse_plugin_capabilities(nlohmann::json::object());
     EXPECT_FALSE(none.has_cards());
     EXPECT_EQ(none.stream_interval_ms, 300u);

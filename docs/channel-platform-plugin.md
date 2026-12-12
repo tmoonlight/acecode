@@ -8,6 +8,9 @@ stdin/stdout. Logging in, the IM connection, message storage and echo
 suppression all stay inside the plugin; ACECode only sees the generic protocol
 below.
 
+A step-by-step guide in Chinese, covering the demo in `scripts/channel_lab` and
+how to build or upgrade a plugin, is [channel-plugin-guide.md](channel-plugin-guide.md).
+
 ## Manifest
 
 A manifest is a file named `channel-platform.json`. The daemon reads it from two
@@ -228,7 +231,7 @@ forwards both to a browser over SSE.
 | `stream_interval_ms` | 100–5000, default 300: the shortest gap between two deltas of one stream. |
 | `cards` | The card types the plugin renders, or `true` for all of them. A type that is not listed is sent as `send_text` with the card's `fallback_text`. |
 | `commands` | Send `set_commands` after every successful `initialize`. |
-| `max_image_base64_bytes` | Optional. The largest `image` card picture the IM accepts, counted as base64 text. ACECode uses the smaller of this and its own setting (300 KB by default). |
+| `max_image_base64_bytes` | Optional. The largest `image` card picture the IM accepts, counted as base64 text. ACECode uses the smaller of this and its own setting (300 KB by default), and never more than 960 KB, so that the whole `send_card` line stays within the 1 MiB frame limit. |
 
 ### Text streams
 
