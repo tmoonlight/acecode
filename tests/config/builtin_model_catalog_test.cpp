@@ -19,10 +19,11 @@ TEST(BuiltinModelCatalog, AceModelCanonicalMetadata) {
     ASSERT_EQ(provider.env.size(), 1u);
     EXPECT_EQ(provider.env[0], "ACEMODEL_API_KEY");
     EXPECT_TRUE(provider.openai_compatible);
-    ASSERT_EQ(provider.models.size(), 3u);
+    ASSERT_EQ(provider.models.size(), 4u);
     EXPECT_EQ(provider.models[0].id, "moonlight");
     EXPECT_EQ(provider.models[1].id, "starrylight");
     EXPECT_EQ(provider.models[2].id, "aurora");
+    EXPECT_EQ(provider.models[3].id, "gpt-6.3-astra");
     for (const auto& model : provider.models) {
         ASSERT_TRUE(model.context.has_value());
         EXPECT_EQ(*model.context, 250000);
@@ -46,6 +47,10 @@ TEST(BuiltinModelCatalog, AceModelLookupAndEndpointIdentityAreCanonical) {
     ASSERT_NE(aurora, nullptr);
     ASSERT_TRUE(aurora->context.has_value());
     EXPECT_EQ(*aurora->context, 250000);
+    const ModelEntry* astra = find_acemodel_catalog_model("GPT-6.3-ASTRA");
+    ASSERT_NE(astra, nullptr);
+    EXPECT_EQ(astra->name, "GPT-6.3 Astra");
+    EXPECT_TRUE(astra->tool_call);
     EXPECT_EQ(find_acemodel_catalog_model("unknown"), nullptr);
 
     std::string uppercase_url = constants::ACEMODEL_API_BASE_URL;

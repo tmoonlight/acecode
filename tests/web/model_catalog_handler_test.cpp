@@ -265,13 +265,15 @@ TEST(ModelCatalogHandler, AceModelUsesBuiltinCatalogEvenWithoutRegistryEntry) {
     auto all = acecode::web::query_model_catalog_to_json(
         providers, "acemodel", "", 10);
     ASSERT_TRUE(all.has_value());
-    ASSERT_EQ((*all)["models"].size(), 3u);
+    ASSERT_EQ((*all)["models"].size(), 4u);
     EXPECT_EQ((*all)["models"][0]["id"], "aurora");
     EXPECT_EQ((*all)["models"][0]["name"], "Aurora");
-    EXPECT_EQ((*all)["models"][1]["id"], "moonlight");
-    EXPECT_EQ((*all)["models"][1]["name"], "Moonlight");
-    EXPECT_EQ((*all)["models"][2]["id"], "starrylight");
-    EXPECT_EQ((*all)["models"][2]["name"], "Starrylight");
+    EXPECT_EQ((*all)["models"][1]["id"], "gpt-6.3-astra");
+    EXPECT_EQ((*all)["models"][1]["name"], "GPT-6.3 Astra");
+    EXPECT_EQ((*all)["models"][2]["id"], "moonlight");
+    EXPECT_EQ((*all)["models"][2]["name"], "Moonlight");
+    EXPECT_EQ((*all)["models"][3]["id"], "starrylight");
+    EXPECT_EQ((*all)["models"][3]["name"], "Starrylight");
     for (const auto& model : (*all)["models"]) {
         EXPECT_EQ(model["context_window"], 250000);
         EXPECT_EQ(model["capabilities"],

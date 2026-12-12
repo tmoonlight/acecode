@@ -54,6 +54,7 @@ ProviderEntry build_acemodel_provider() {
         builtin_model("moonlight", "Moonlight"),
         builtin_model("starrylight", "Starrylight"),
         builtin_model("aurora", "Aurora"),
+        builtin_model("gpt-6.3-astra", "GPT-6.3 Astra"),
     };
     return provider;
 }
