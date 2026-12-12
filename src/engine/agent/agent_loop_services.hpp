@@ -32,6 +32,7 @@ struct AgentLoopServices {
     AgentProviderAccessor review_provider;
     AgentRuntimeEnv runtime;
     PromptConfigProvider prompt_config;
+    std::function<std::shared_ptr<LlmProvider>(const std::string&)> advisor_provider;
 };
 struct AgentLoopOptions {
     std::string cwd;

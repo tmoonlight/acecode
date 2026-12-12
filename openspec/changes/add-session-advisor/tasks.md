@@ -1,0 +1,15 @@
+# Tasks
+
+## 1. Session controls
+
+- [x] 1.1 Persist session choice and implement TUI and daemon commands. Cover parsing and restored metadata with tests and document the command API.
+
+## 2. Consultation
+
+- [x] 2.1 Add the tool-free advisor with scope, call budget, cancellation and token reporting. Cover these with fake-provider tests.
+- [x] 2.2 Integrate the turn policy, guidance and tool lifecycle. Verify enabled and disabled turns against a fake model.
+
+## 3. User interface and integration
+
+- [x] 3.1 Add a desktop/web picker, scope disclosure and command routing. Cover routes in JS tests and check the picker in the app.
+- [x] 3.2 Run focused native tests, web tests and build, OpenSpec validation and diff checks.

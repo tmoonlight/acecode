@@ -113,6 +113,7 @@ import { TranscriptHistoryBoundary } from './TranscriptHistoryBoundary.jsx';
 import { useTranscriptHistory } from '../lib/useTranscriptHistory.js';
 import { PreviewDetailsPanel, previewTabListMode } from './PreviewDetailsPanel.jsx';
 import { Modal } from './Modal.jsx';
+import { AdvisorDialog } from './AdvisorDialog.jsx';
 import { CreateProjectModal } from './CreateProjectModal.jsx';
 import { ChangeGlassDock } from './ChangeReview.jsx';
 import { TurnFileList } from './TurnFileList.jsx';
@@ -945,6 +946,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const projectAnchorRef = useRef(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [modelOptions, setModelOptions] = useState([]);
+  const [advisorSid, setAdvisorSid] = useState('');
+  useEffect(() => { setAdvisorSid((target) => target === sid ? target : ''); }, [sid]);
   const [modelListLoaded, setModelListLoaded] = useState(false);
   const [homeModelName, setHomeModelName] = useState('');
   const [homeReasoningEffort, setHomeReasoningEffort] = useState(null);
@@ -3831,6 +3834,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           args: requestPayload.swarm_mode,
           display_text: `/swarm ${requestPayload.swarm_mode}`,
         });
+      }
+      if (route.command.command === 'advisor' && !route.command.args) {
+        setAdvisorSid(targetSid);
+        return;
       }
       return executeBuiltinCommand(targetSid, route.command);
     }
@@ -8153,6 +8160,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             </div>
           )}
         </Modal>
+      )}
+      {advisorSid && advisorSid === sid && (
+        <AdvisorDialog models={modelOptions} current={transcript.advisorModel}
+          fullText={!!transcript.advisorFullText} unsupported={modelState?.provider === 'codex'}
+          onClose={() => setAdvisorSid('')}
+          onPick={(args) => executeBuiltinCommand(advisorSid, { command: 'advisor', args })} />
       )}
       {messageEdit.dialog ? <MessageEditDialog {...messageEdit.dialog} /> : null}
       <SelectionActionPopover

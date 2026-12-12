@@ -6,6 +6,8 @@
 #include "channels/core/group_watch.hpp"
 #include "channels/core/history_text.hpp"
 #include "utils/logger.hpp"
+#include "utils/utf8_path.hpp"
+#include "workspace/workspace_registry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,7 +16,6 @@
 namespace acecode::channels::core {
 namespace {
 
-constexpr std::size_t kMaxSearchItems = 50;
 constexpr std::size_t kMaxPageArgumentDigits = 4;
 constexpr std::size_t kSessionTitleChars = 40;
 constexpr std::size_t kSkillDescriptionChars = 60;
@@ -105,7 +106,8 @@ std::string side_failure(const SideQuestionResult& result) {
 
 // ---- 分页 ----
 
-void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page, CardList list) {
+void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page, CardList list,
+                               bool owner_only) {
     // 卡片的兜底文字就是以前的回复(render_page)。翻页按钮对应 /more,所以新的分页输出出来时,
     // 旧的分页卡片失效。
     const auto card = paged_card(output, page, list);
@@ -113,7 +115,7 @@ void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, s
         std::lock_guard<std::mutex> lock(mu_);
         const auto key = inbound.address.key();
         if (output.pages.size() > 1 && page >= 1 && page <= output.pages.size())
-            pagers_[key] = Pager{std::move(output), page, std::move(list)};
+            pagers_[key] = Pager{std::move(output), page, std::move(list), owner_only};
         else
             pagers_.erase(key);
     }
@@ -121,14 +123,14 @@ void Conversations::show_paged(const im::Inbound& inbound, PagedOutput output, s
     reply_card(inbound, card, "paged");
 }
 
-void Conversations::more(const im::Inbound& inbound, const std::string& argument) {
+void Conversations::more(const im::Inbound& inbound, const std::string& argument, bool owner) {
     const auto key = inbound.address.key();
     std::string text;
     nlohmann::json card;
     {
         std::lock_guard<std::mutex> lock(mu_);
         const auto it = pagers_.find(key);
-        if (it == pagers_.end()) {
+        if (it == pagers_.end() || (it->second.owner_only && !owner)) {
             text = "没有可以翻页的内容。";
         } else {
             auto& pager = it->second;
@@ -150,6 +152,106 @@ void Conversations::more(const im::Inbound& inbound, const std::string& argument
     reply_card(inbound, card, "paged");
 }
 
+// ---- /workspaces 与 /new <工作区> ----
+
+void Conversations::show_workspaces(const im::Inbound& inbound, const std::string& argument) {
+    const auto key = inbound.address.key();
+    const bool by_page = page_argument(argument);
+    const auto page = by_page ? static_cast<std::size_t>(std::stoul(argument)) : 1u;
+    std::vector<WorkspaceListing> list;
+    if (by_page) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto it = workspace_lists_.find(key);
+        if (it != workspace_lists_.end()) list = it->second;
+    }
+    const bool refresh = list.empty();
+    if (refresh) {
+        list = deps_.list_workspaces();
+        if (!by_page && !argument.empty()) {
+            list.erase(std::remove_if(list.begin(), list.end(), [&argument](const WorkspaceListing& entry) {
+                return !contains_folded(entry.name, argument) && !contains_folded(entry.cwd, argument) &&
+                       !contains_folded(entry.hash, argument);
+            }), list.end());
+        }
+    }
+    if (list.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            workspace_lists_.erase(key);
+        }
+        const auto text = argument.empty() || by_page ? "没有可用的工作区。"
+                                                     : "没有匹配「" + one_line(argument, 20) + "」的工作区。";
+        show_paged(inbound, paginate_text({}, text));
+        return;
+    }
+    const auto current = store_.binding(key);
+    CardList cards;
+    cards.title = "工作区";
+    std::vector<std::string> rows;
+    for (const auto& entry : list) {
+        CardListItem item;
+        item.title = one_line(entry.name, 64);
+        item.subtitle = inbound.address.kind == im::ChatKind::Private ? one_line(entry.cwd, 100) : entry.hash;
+        item.current = current && !current->no_workspace && current->workspace_hash == entry.hash;
+        item.actions.push_back(command_action("new", "新建会话", "/n " + entry.hash));
+        rows.push_back(item.title + " · " + item.subtitle + (item.current ? " ·(当前)" : ""));
+        cards.items.push_back(std::move(item));
+    }
+    auto output = paginate_rows("工作区(发送 /n <编号> 新建会话):", rows);
+    if (page == 0 || page > output.pages.size()) {
+        reply(inbound, render_page(output, page));
+        return;
+    }
+    if (refresh) {
+        std::lock_guard<std::mutex> lock(mu_);
+        workspace_lists_[key] = std::move(list);
+    }
+    show_paged(inbound, std::move(output), page, std::move(cards), true);
+}
+
+std::optional<WorkspaceListing> Conversations::select_workspace(const im::Inbound& inbound,
+                                                               const std::string& argument) {
+    // 编号始终取自这个聊天上次看到的列表，不按最新顺序重新编号。
+    std::string hash;
+    if (argument.size() < 16 && argument.find_first_not_of("0123456789") == std::string::npos) {
+        const auto index = std::stoull(argument);
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const auto it = workspace_lists_.find(inbound.address.key());
+            if (it != workspace_lists_.end() && index > 0 && index <= it->second.size())
+                hash = it->second[index - 1].hash;
+        }
+        if (hash.empty()) {
+            reply(inbound, "工作区编号无效。发送 /w 查看工作区。");
+            return std::nullopt;
+        }
+    } else if (argument.size() == 16 && argument.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+        // 卡片使用完整哈希。项目隐藏后不能误选恰好同名的另一项。
+        hash = lower(argument);
+    }
+
+    std::optional<WorkspaceListing> match;
+    const auto folded = lower(argument);
+    for (const auto& entry : deps_.list_workspaces()) {
+        const bool matches = hash.empty() ? entry.cwd == argument || lower(entry.name) == folded : entry.hash == hash;
+        if (!matches) continue;
+        if (match) {
+            reply(inbound, "有多个同名工作区。发送 /w 查看列表，再用 /n <编号> 新建会话。");
+            return std::nullopt;
+        }
+        match = entry;
+    }
+    // 只检查最终选中的登记目录，避免查询时逐个探测网络盘，也不访问用户传来的任意路径。
+    std::error_code ec;
+    const auto path = match ? path_from_utf8(match->cwd) : std::filesystem::path{};
+    if (!match || !path.is_absolute() || !std::filesystem::is_directory(path, ec) ||
+        !desktop::workspace_hash_matches_cwd(match->hash, match->cwd)) {
+        reply(inbound, "工作区不存在或不可用。发送 /w 重新查看工作区。");
+        return std::nullopt;
+    }
+    return match;
+}
+
 // ---- /sessions 与 @ref ----
 
 SessionList Conversations::build_session_list(const std::string& key, bool owner,
@@ -166,8 +268,6 @@ SessionList Conversations::build_session_list(const std::string& key, bool owner
                                list.targets.end());
         }
     }
-    const auto cap = query ? kMaxSearchItems : kMaxListItems;
-    if (list.targets.size() > cap) list.targets.resize(cap);
     const auto subject = query ? "匹配「" + one_line(*query, 20) + "」的会话" : std::string{};
     if (refs)
         list.heading = (query ? subject : std::string("可引用的会话")) + "(在消息里写 @编号 引用,一次最多 " +

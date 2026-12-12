@@ -61,7 +61,9 @@ protected:
         s.current_pid = [pid] { return pid; };
         s.standby_retry = std::chrono::milliseconds(30);
         s.make_transport = [this](const std::string& platform, const PlatformConfig& config, ChannelStore&) {
-            auto transport = std::make_shared<FakeTransport>(platform);
+            im::Capabilities caps;
+            caps.batch_turn_output = platform == "qq";
+            auto transport = std::make_shared<FakeTransport>(platform, caps);
             transport->account = platform == "qq" ? config.credentials.value("app_id", std::string{}) : "100";
             if (platform == "telegram") transport->extra = {{"username", "ace_bot"}};
             std::lock_guard<std::mutex> lock(mu);
@@ -479,8 +481,8 @@ rc::RcSessionTarget switch_target(const std::string& id, const std::string& titl
 }
 
 // 场景:Telegram 已连接、机主还没说过话(没有任何绑定),用户在 ACECode 的会话右键菜单里选 Telegram;
-// 之后机主在 Telegram 里发消息,用户又对同一个会话再选一次。
-// 期望:机主私聊绑到这个会话并收到提示;消息进入这个会话而不是另开新会话;重复选择不再发提示。
+// 之后机主在 Telegram 里发消息,客户端重试同一个绑定请求。
+// 期望:机主私聊绑到这个会话并收到提示;消息进入这个会话而不是另开新会话;重试不再发提示。
 // 快照的 owner_chat 跟着变,菜单据此打勾。
 TEST_F(ChannelHostTest, DesktopSwitchBindsOwnerChat) {
     ChannelHost host(root, services());
@@ -501,6 +503,61 @@ TEST_F(ChannelHostTest, DesktopSwitchBindsOwnerChat) {
     const auto count = telegram->sent_count();
     host.platform("telegram").switch_owner_chat(switch_target("s-desktop", "修复登录"));
     EXPECT_EQ(telegram->sent_count(), count);
+    host.stop();
+}
+
+// 再次点击已勾选的 QQ，解除绑定并停止投递，保留机主授权、连接和本地任务。
+TEST_F(ChannelHostTest, DesktopUnbindStopsQqOutputAndKeepsOwnerConnected) {
+    ChannelHost host(root, services());
+    host.start();
+    auto& runtime = host.platform("qq");
+    runtime.set_credentials({{"app_id", "A1"}, {"app_secret", "secret-1"}});
+    runtime.set_owner("user:Q1", "机主");
+    runtime.set_enabled(true);
+    const auto transport = latest("qq");
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "长任务");
+    runtime.switch_owner_chat(switch_target("s1", "长任务"));
+    ASSERT_TRUE(transport->wait_said("已切换到会话:长任务"));
+    sessions.set_busy("s1", true);
+    sessions.assistant("s1", "尚未发送的回复");
+    const auto before = transport->sent_count();
+    runtime.unbind_owner_chat("s1");
+    runtime.unbind_owner_chat("s1");
+    EXPECT_TRUE(host.bound_sessions().empty());
+    EXPECT_EQ(sessions.listener_count("s1"), 0u);
+    EXPECT_TRUE(sessions.abort_log().empty());
+    sessions.assistant("s1", "解除后的回复");
+    sessions.emit("s1", SessionEventKind::Done, nlohmann::json::object());
+    EXPECT_EQ(transport->sent_count(), before);
+    const auto snapshot = platform_of(host, "qq");
+    EXPECT_EQ(snapshot["owner_chat"].value("session_id", "?"), "");
+    EXPECT_EQ(snapshot.value("state", ""), "connected");
+    EXPECT_EQ(snapshot.value("owner", ""), "user:Q1");
+    ChannelStore saved(root / "qq");
+    saved.load();
+    EXPECT_TRUE(saved.bindings().empty());
+
+    // 下一条普通私聊按未绑定规则新建会话，不能继续控制 s1。
+    transport->inject(message(private_address("Q1", "qq", "A1"), "你好", "q1"));
+    ASSERT_TRUE(wait_until([&] { return !sessions.input_log().empty(); }));
+    EXPECT_NE(sessions.input_log().front().first, "s1");
+    host.stop();
+}
+
+// 菜单打开后机主已切到其他会话，旧的解除请求不能影响新绑定。
+TEST_F(ChannelHostTest, DesktopUnbindIgnoresStaleSession) {
+    ChannelHost host(root, services());
+    host.start();
+    connect_telegram(host);
+    auto& runtime = host.platform("telegram");
+    sessions.add_session("s1", "C:/work/s1", "ws1", false, "会话一");
+    sessions.add_session("s2", "C:/work/s2", "ws1", false, "会话二");
+    runtime.switch_owner_chat(switch_target("s1", "会话一"));
+    runtime.switch_owner_chat(switch_target("s2", "会话二"));
+    runtime.unbind_owner_chat("s1");
+    EXPECT_EQ(platform_of(host, "telegram")["owner_chat"].value("session_id", ""), "s2");
+    sessions.assistant("s2", "新会话的回复");
+    EXPECT_TRUE(latest("telegram")->wait_said("新会话的回复"));
     host.stop();
 }
 

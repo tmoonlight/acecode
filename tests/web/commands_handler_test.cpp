@@ -94,7 +94,7 @@ TEST_F(CommandsHandlerTest, NoWorkspaceCwdOmitsSkillsField) {
     EXPECT_FALSE(payload.contains("skills")) << "缺 workspace_cwd 不应输出 skills 字段";
     EXPECT_FALSE(payload.contains("commands")) << "缺 workspace_cwd 不应输出 commands 字段";
 
-    ASSERT_EQ(payload["builtins"].size(), 9u);
+    ASSERT_EQ(payload["builtins"].size(), 10u);
     EXPECT_EQ(payload["builtins"][0]["name"].get<std::string>(), "init");
     EXPECT_EQ(payload["builtins"][1]["name"].get<std::string>(), "compact");
     EXPECT_EQ(payload["builtins"][2]["name"].get<std::string>(), "feedback");
@@ -106,6 +106,7 @@ TEST_F(CommandsHandlerTest, NoWorkspaceCwdOmitsSkillsField) {
     EXPECT_EQ(payload["builtins"][7]["name"].get<std::string>(), "memory");
     // /swarm 切换会话级蜂群模式(openspec add-mesh-swarm-mode),三端同一份实现。
     EXPECT_EQ(payload["builtins"][8]["name"].get<std::string>(), "swarm");
+    EXPECT_EQ(payload["builtins"][9]["name"].get<std::string>(), "advisor");
     // 旧的 /rc(/remote-control)已随旧远程控制协议删除,不再出现在下拉里。
     for (const auto& builtin : payload["builtins"]) {
         EXPECT_NE(builtin["name"].get<std::string>(), "remote-control");

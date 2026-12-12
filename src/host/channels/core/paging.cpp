@@ -41,15 +41,14 @@ std::string one_line(const std::string& text, std::size_t max_codepoints) {
     return out;
 }
 
-PagedOutput paginate_rows(std::string heading, const std::vector<std::string>& rows, std::size_t page_size,
-                          std::size_t max_bytes) {
+PagedOutput paginate_rows(std::string heading, const std::vector<std::string>& rows, std::size_t page_size) {
     PagedOutput output;
     output.heading = std::move(heading);
     std::string body;
     std::size_t in_page = 0;
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto line = std::to_string(i + 1) + ". " + rows[i];
-        if (in_page > 0 && (in_page >= page_size || body.size() + 1 + line.size() > max_bytes)) {
+        if (in_page > 0 && in_page >= page_size) {
             push_page(output, body);
             in_page = 0;
         }

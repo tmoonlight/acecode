@@ -30,6 +30,7 @@ const BUILTIN_COMMANDS = Object.freeze([
   { name: 'lsp', descriptionKey: 'lsp' },
   { name: 'sandbox', descriptionKey: 'sandbox' },
   { name: 'memory', descriptionKey: 'memory' },
+  { name: 'advisor', descriptionKey: 'advisor' },
 ]);
 
 const BUILTIN_BY_NAME = new Map(BUILTIN_COMMANDS.map((c) => [c.name, c]));
@@ -320,7 +321,7 @@ export function resolveLeadingSlashCommand(text, commands = []) {
 
 export function parseExecutableBuiltinCommand(value) {
   const text = typeof value === 'string' ? value.trim() : '';
-  const leading = parseLeadingCommand(text, ['init', 'compact', 'goal', 'plan', 'lsp', 'sandbox', 'memory', 'swarm']);
+  const leading = parseLeadingCommand(text, ['init', 'compact', 'goal', 'plan', 'lsp', 'sandbox', 'memory', 'swarm', 'advisor']);
   if (!leading.name) return null;
   return {
     name: leading.name,

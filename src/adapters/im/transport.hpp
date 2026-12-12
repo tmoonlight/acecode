@@ -130,6 +130,8 @@ public:
     // 阻塞直到内部线程全部退出;之后不再回调。
     virtual void stop() = 0;
     virtual TransportStatus status() const = 0;
+    // 主动解除绑定后，丢弃该聊天中留待下次入站时补发的消息。
+    virtual void discard_held(const Address& to) { (void)to; }
     // text 为 Markdown;由实现按平台格式化。reply_context 来自触发本回合的入站消息。
     virtual SendResult send_text(const Address& to, const std::string& text,
                                  const nlohmann::json& reply_context) = 0;

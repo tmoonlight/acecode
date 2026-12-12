@@ -226,6 +226,8 @@ public:
     // 蜂群模式与网状 agent 路径(session_manager_agent.cpp)。模式取
     // "" / "off" / "star" / "mesh";根会话与非网状会话的路径为空。
     void set_swarm_mode(std::string swarm_mode);
+    bool set_advisor(AdvisorChoice choice);
+    AdvisorChoice current_advisor() const;
     void set_mesh_agent_path(std::string agent_path);
     std::string current_swarm_mode() const;
     std::string current_agent_path() const;
@@ -394,6 +396,7 @@ private:
     std::string loop_run_id_;
     WorktreeSessionInfo worktree_;
     std::string swarm_mode_;
+    AdvisorChoice advisor_;
     std::string agent_path_;
     ChannelDelegate channel_delegate_;
     void write_swarm_identity_locked(SessionMeta& meta) const;

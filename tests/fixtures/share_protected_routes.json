@@ -957,6 +957,14 @@
   },
   {
     "method": "POST",
+    "path": "/api/channels/invite-test/sessions/invite-test"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/channels/invite-test/sessions/invite-test"
+  },
+  {
+    "method": "POST",
     "path": "/api/channels/telegram/remove-webhook"
   },
   {

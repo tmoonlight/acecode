@@ -87,6 +87,7 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
         {"name", "swarm"},
         {"description", "Show or switch swarm mode: /swarm star|mesh|off"},
     });
+    builtins.push_back({{"name", "advisor"}, {"description", "Choose a second model for advice"}});
     out["builtins"] = std::move(builtins);
 
     // workspace_cwd 三态:

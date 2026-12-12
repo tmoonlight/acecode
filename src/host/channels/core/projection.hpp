@@ -68,8 +68,9 @@ public:
     Projection& operator=(const Projection&) = delete;
 
     void start();
-    // 退订并排空发送队列;之后不再发送任何东西。
-    void stop();
+    // 主动解除绑定时丢弃暂存的回复，其他关闭路径照常排空发送队列。
+    enum class StopMode { Drain, DiscardPending };
+    void stop(StopMode mode = StopMode::Drain);
     // 换绑时会话仍在执行:之后不再转发内容,只在回合结束时、以及第一次停下等确认时各提示一次
     // (title 是提示里的会话名)。
     void move_to_background(std::string title);

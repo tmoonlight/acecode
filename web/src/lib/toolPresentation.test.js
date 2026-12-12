@@ -171,3 +171,12 @@ run('不会把用户输入当作枚举翻译，异常旧参数不导致渲染失
   assert.equal(thread.detail, 'thread-1');
   assert.equal(thread.fields.length, 1);
 });
+
+run('advisor displays the selected name and its own token usage', () => {
+  const entry = { tool: 'advisor', args: {}, isDone: true, success: true,
+    summary: { verb: 'Consulted', object: 'My reviewer', metrics: [['advisorInput', '51'], ['advisorOutput', '9']] } };
+  const view = presentTool(entry, zh);
+  assert.equal(view.detail, 'My reviewer');
+  assert.equal(view.label, '咨询顾问');
+  assert.deepEqual(view.fields.map((item) => item.value), ['51', '9']);
+});

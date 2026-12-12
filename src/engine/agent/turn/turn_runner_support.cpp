@@ -1,5 +1,10 @@
 #include "turn_runner.hpp"
 #include "turn_context.hpp"
+#include "agent/advisor/advisor.hpp"
+#include "agent/side_question/side_question_service.hpp"
+#include "llm/tool_protocol_names.hpp"
+#include "session/session_manager.hpp"
+#include <algorithm>
 #include "active_turn_gate.hpp"
 #include "agent/background/notice_mail.hpp"
 #include "agent/mailbox/agent_mailbox.hpp"
@@ -60,6 +65,17 @@ bool TurnRunner::drain_inputs(bool close_if_empty) {
 
 ToolBatchOutcome TurnRunner::execute_tools(TurnContext& turn, const ChatResponse& response,
     const std::shared_ptr<LlmProvider>& provider, const ProgressEmitter& progress) {
+    ToolContext::ConsultAdvisor consult;
+    if (source_.advisor && response.tool_calls.size() == 1 &&
+        response.tool_calls.front().function_name == "advisor" &&
+        std::find(turn.model_tool_names.begin(), turn.model_tool_names.end(),
+                  model_tool_name_for_native("advisor")) != turn.model_tool_names.end()) {
+        // Published immediately before this step. The current draft is not yet in that snapshot.
+        consult = [advisor = source_.advisor, messages = side_questions_.snapshot(), draft = response.content,
+                   id = session_ ? session_->current_session_id() : std::string{}](const std::atomic<bool>& abort) {
+            return advisor->consult(messages, draft, id, abort);
+        };
+    }
     auto pipeline = std::make_unique<ToolBatchScheduler>(
         ToolExecutionServices{tools_, callbacks_, permissions_, history_, transcript_, hooks_,
             tool_hooks_, boundary_, security_, prompt_cache_, goal_, events_, abort_, config_,
@@ -67,7 +83,7 @@ ToolBatchOutcome TurnRunner::execute_tools(TurnContext& turn, const ChatResponse
             permission_prompter_, question_prompter_},
         ToolExecutionOptions{options_.provider, options_.question_channel,
             turn.progress_clock, turn.model_tool_names, options_.background,
-            !source_.delegate_context.empty()});
+            !source_.delegate_context.empty(), std::move(consult)});
     auto outcome = pipeline->execute(response, provider, progress, turn.doom_guard, turn.preamble);
     for (auto& action : outcome.post_turn_actions) {
         if (!action) continue;

@@ -437,7 +437,7 @@ export function buildDesktopContextMenuItems({
         { path: workspacePath, kind: 'workspace' },
         { enabled: !!workspacePath },
       );
-      // 有消息通道在运行时才出现:选一个平台,它就切到这个会话;打勾的是现在连着的。
+      // 点未勾选的平台切到这个会话，再点已勾选的平台解除绑定。
       if (sessionChannels.length > 0) {
         addAction(items, DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS, sessionTarget, {
           children: sessionChannels.map((channel) => actionDescriptor(

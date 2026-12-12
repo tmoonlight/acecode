@@ -1,5 +1,6 @@
 // Native tool identities stay stable; only presentation is localized.
 const names = {
+  advisor: ['咨询顾问', 'Consult Advisor'],
   file_read: ['读取文件', 'Read File'], file_write: ['写入文件', 'Write File'],
   file_edit: ['编辑文件', 'Edit File'], apply_patch: ['应用补丁', 'Apply Patch'],
   pptx_read: ['读取 PPT', 'Read Presentation'], pptx_edit: ['修改 PPT', 'Edit Presentation'],
@@ -68,6 +69,7 @@ const actions = {
   logs: ['读取模拟器日志', 'Read Simulator Logs'], hardware_keyboard: ['设置模拟器键盘', 'Set Simulator Keyboard'],
 };
 const fields = {
+  advisorInput: ['顾问输入 Token', 'Advisor input tokens'], advisorOutput: ['顾问输出 Token', 'Advisor output tokens'],
   path: ['路径', 'Path'], scope: ['范围', 'Scope'], files: ['文件', 'Files'], limit: ['返回上限', 'Result Limit'],
   range: ['行范围', 'Line Range'], lines: ['读取行数', 'Lines Read'], outputLines: ['输出行数', 'Output Lines'],
   size: ['大小', 'Size'], enc: ['编码', 'Encoding'], eol: ['换行符', 'Line Endings'],

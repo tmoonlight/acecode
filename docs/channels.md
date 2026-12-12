@@ -156,7 +156,8 @@ spellings behave the same.
 | `/help` (`/h`) | Commands available to the sender |
 | `/status` (`/st`) | Platform, session, location, model, permission mode, reasoning effort, busy state, pending approvals and questions |
 | `/stop` (`/x`) | Stop the current turn |
-| `/new` (`/n`) | New session in the bound session's workspace, or a no-workspace session |
+| `/workspaces` (`/w`) `[keyword\|page]` | List or search visible Desktop workspaces, including empty ones (owner only) |
+| `/new` (`/n`) `[workspace number\|name]` | Start a session in the selected workspace (owner only for explicit selection). With no argument, keep the current workspace or start without one |
 | `/sessions` (`/s`) `[keyword\|page]` | Numbered, paged list of sessions to switch to; a keyword searches (`search <text>` and `more` still work) |
 | `/resume` (`/r`) `<number or session id>` | Switch the binding; numbers refer to the latest list and continue across pages |
 | `/history` (`/hi`) `[turns]` | Read back the bound session's latest turns (default 1, at most 20), newest first: your messages and ACECode's text replies, with tool calls only counted |
@@ -178,10 +179,22 @@ spellings behave the same.
 | `/memory` (`/me`) `[...]` | Same as Desktop `/memory`; owner only, because memory is global |
 | `/lsp` (`/l`) | Language server status |
 | `/approve` (`/a`) `<id>`, `/deny` (`/d`) `<id>` | Decide a permission request once |
-| `/aq` `<number\|option label\|custom answer>` | Answer an AskUserQuestion (`/aq 1,3` for multiple choice); `/aq --repeat`, `--back`, `--status` and `--cancel` manage the open question |
+| `/aq` (`/q`) `<number\|option label\|custom answer>` | Answer an AskUserQuestion (`/q 1,3` for multiple choice). Use `/q --repeat`, `--back`, `--status` and `--cancel` to manage the open question |
 
-Lists hold at most 10 rows and about 1800 bytes per message; long command
-output is split the same way, and `/more` pages through the latest one.
+Send `/w` (also `/ws` or `/workspace`), then `/n 2` to start in the second
+workspace. Numbers follow the latest workspace list in that chat, including
+searches such as `/w mobile`. They stay the same across pages and Desktop
+reordering. Send `/w` again after a restart. Private chats show the project
+path. Groups show the workspace hash instead.
+
+To skip the list, use `/new My Project` or `/new --workspace My Project`
+(`/n -w My Project`). A registered path or full workspace hash also works.
+If a name matches multiple projects, use the list number. An invalid,
+hidden or unavailable workspace leaves the current binding unchanged.
+
+Session, reference, workspace and skill lists show up to 2,000 items per page,
+including search results. Long command output still uses 1,800-byte pages.
+Use `/more` for the next page. A platform may split one page into several messages.
 `@<number>` only counts after `@ref` has been sent in that chat, so ordinary text
 such as "@3 meeting" is left alone. Desktop commands run in the daemon exactly
 as when typed in Desktop and their output is sent back as the reply; `/feedback`

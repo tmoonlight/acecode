@@ -19,7 +19,7 @@ ToolBatchScheduler::ToolBatchScheduler(ToolExecutionServices services, ToolExecu
       contexts_(services.boundary, services.security, services.prompt_cache,
           services.permissions, services.goal, services.events, services.abort,
           services.session, services.skills, services.policy, services.config,
-          options.provider, options.background),
+          options.provider, options.background, std::move(options.consult)),
       paths_(services.tools, services.permissions, services.boundary, contexts_, services.session),
       exec_(services.security, services.permissions, services.boundary, contexts_,
           services.goal, services.session),

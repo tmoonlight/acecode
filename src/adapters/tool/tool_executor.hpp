@@ -69,6 +69,9 @@ struct ScratchPathResolution {
 // Populated by AgentLoop before each tool call so the tool can push
 // interim output to the TUI and react to Esc-driven aborts.
 struct ToolContext {
+    // Optional, only during an enabled main-session turn. No model-controlled input.
+    using ConsultAdvisor = std::function<ToolResult(const std::atomic<bool>&)>;
+    ConsultAdvisor consult_advisor;
     // Session workspace cwd. Tools that support a default working directory
     // should prefer this over the daemon process cwd when their own arguments
     // omit a cwd/path.

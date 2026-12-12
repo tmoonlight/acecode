@@ -80,6 +80,10 @@ function fullUrl(path, base) {
   return origin ? origin + path : path;
 }
 
+function channelSessionPath(platform, sessionId) {
+  return `/api/channels/${encodeURIComponent(platform)}/sessions/${encodeURIComponent(sessionId)}`;
+}
+
 function sessionsPath(path, opts = {}) {
   const qs = new URLSearchParams();
   if (opts && opts.archived) qs.set('archived', '1');
@@ -945,9 +949,11 @@ export function createApi(base = null) {
       request('POST', `/api/channels/${encodeURIComponent(platform)}/owner-link`, {}, base),
     // 把该平台机主的私聊换到这个会话(会话右键菜单「消息通道」)。
     switchChannelSession: (platform, sessionId, workspaceHash = '') =>
-      request('POST', `/api/channels/${encodeURIComponent(platform)}/sessions/${encodeURIComponent(sessionId)}`
+      request('POST', channelSessionPath(platform, sessionId)
         + (workspaceHash && workspaceHash !== '__local__' ? `?workspace=${encodeURIComponent(workspaceHash)}` : ''),
       {}, base),
+    unbindChannelSession: (platform, sessionId) =>
+      request('DELETE', channelSessionPath(platform, sessionId), undefined, base),
     removeTelegramWebhook: ()        => request('POST', '/api/channels/telegram/remove-webhook', {}, base),
     decideChannelRequest: (platform, id, approve) =>
       request('POST', `/api/channels/${encodeURIComponent(platform)}/requests/${encodeURIComponent(id)}/`

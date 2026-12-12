@@ -46,6 +46,18 @@ TEST(ChannelCommands, ParsesKnownCommands) {
     EXPECT_EQ(parse_command("/aq 1 2").kind, CommandKind::Question);
 }
 
+TEST(ChannelCommands, WorkspaceArgumentsKeepNamesAndRejectMissingFlagValues) {
+    EXPECT_EQ(parse_command(" /WS  中文 Project  ").kind, CommandKind::Workspaces);
+    EXPECT_EQ(parse_command("/workspace").kind, CommandKind::Workspaces);
+    EXPECT_EQ(parse_command("/w  中文 Project  ").argument, "中文 Project");
+    EXPECT_EQ(parse_command("/n  中文 Project  ").argument, "中文 Project");
+    EXPECT_EQ(parse_command("/new --workspace 中文 Project").argument, "中文 Project");
+    EXPECT_EQ(parse_command("/n -w\t3").argument, "3");
+    EXPECT_EQ(parse_command("/new --workspace=demo").argument, "demo");
+    for (const auto* text : {"/n -w", "/new --workspace ", "/n --workspace="})
+        EXPECT_FALSE(parse_command(text).error.empty()) << text;
+}
+
 // 场景:普通文字与不认识的斜杠命令(例如技能命令 /review)。
 // 期望:都不是通道命令,交给会话(技能命令随后按 Web 输入的规则展开)。
 TEST(ChannelCommands, UnknownSlashTextIsPlainInput) {
@@ -106,6 +118,7 @@ TEST(ChannelCommands, HelpAndPromptsAreChinese) {
 TEST(ChannelCommands, ShortAliasesMatchFullNames) {
     const std::pair<const char*, const char*> pairs[] = {
         {"/h", "/help"},     {"/st", "/status"},  {"/x", "/stop"},     {"/n", "/new"},
+        {"/w 项目", "/workspaces 项目"}, {"/n 3", "/new 3"}, {"/q 1", "/aq 1"},
         {"/s", "/sessions"}, {"/r 3", "/resume 3"}, {"/m", "/model"},  {"/pm", "/mode"},
         {"/y", "/yolo"},     {"/e", "/effort"},   {"/a p1", "/approve p1"}, {"/d p1", "/deny p1"},
         {"/c", "/compact"},  {"/i", "/init"},     {"/g", "/goal"},     {"/p", "/plan"},
@@ -124,6 +137,19 @@ TEST(ChannelCommands, ShortAliasesMatchFullNames) {
     }
     EXPECT_EQ(parse_command("/side 问题").kind, CommandKind::Side);
     EXPECT_EQ(parse_command("/ref 登录").kind, CommandKind::RefList);
+}
+
+TEST(ChannelCommands, EveryMenuCommandHasAWorkingShortForm) {
+    for (const auto& item : command_menu_json()) {
+        const auto name = item.at("name").get<std::string>();
+        const auto alias = item.at("short").get<std::string>();
+        SCOPED_TRACE(name);
+        EXPECT_NE(name, alias);
+        EXPECT_GE(alias.size(), 2u);
+        EXPECT_LE(alias.size(), 3u);
+        EXPECT_NE(parse_command(name).kind, CommandKind::None);
+        EXPECT_EQ(parse_command(alias).kind, parse_command(name).kind);
+    }
 }
 
 // 场景:与 Desktop 同名的命令(/compact、/goal、/swarm 等)带参数或缺参数。
@@ -160,10 +186,10 @@ TEST(ChannelCommands, RefListParsing) {
 }
 
 // 场景:消息正文里出现 @编号 与形似的写法;中文里常不加空格(「总结@1和@2」)。
-// 期望:@ 前不是 ASCII 字母数字(或 . _ - @)、后面 1–3 位数字且再往后不是字母数字才算引用,
-// 位置与编号准确;邮箱 a@163.com、x@4、@1234、@12ab 都不算(避免把普通文字误当成引用)。
+// 期望:@ 前不是 ASCII 字母数字(或 . _ - @)、后面 1–6 位数字且再往后不是字母数字才算引用,
+// 位置与编号准确;邮箱 a@163.com、x@4、@1234567、@12ab 都不算(避免把普通文字误当成引用)。
 TEST(ChannelCommands, FindsSessionRefMentions) {
-    const auto mentions = find_session_ref_mentions("@1 和 @12,还有@3 a@4 x@163.com @1234 @12ab 总结@5和@6。");
+    const auto mentions = find_session_ref_mentions("@1 和 @12,还有@3 a@4 x@163.com @1234567 @12ab 总结@5和@6。");
     ASSERT_EQ(mentions.size(), 5u);
     EXPECT_EQ(mentions[0].index, 1u);
     EXPECT_EQ(mentions[0].offset, 0u);
@@ -172,6 +198,10 @@ TEST(ChannelCommands, FindsSessionRefMentions) {
     EXPECT_EQ(mentions[2].index, 3u);
     EXPECT_EQ(mentions[3].index, 5u);
     EXPECT_EQ(mentions[4].index, 6u);
+    const auto large = find_session_ref_mentions("比较@2000和@2001");
+    ASSERT_EQ(large.size(), 2u);
+    EXPECT_EQ(large[0].index, 2000u);
+    EXPECT_EQ(large[1].index, 2001u);
     EXPECT_TRUE(find_session_ref_mentions("没有引用").empty());
 }
 

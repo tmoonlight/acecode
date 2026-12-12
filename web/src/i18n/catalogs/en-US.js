@@ -104,11 +104,22 @@ export const enUS = {
     toolsCalled_one: 'Called {{formattedCount}} tool',
     toolsCalled_other: 'Called {{formattedCount}} tools',
   },
+  advisor: {
+    title: 'Advisor model',
+    off: 'Turn off advisor',
+    compact: 'Compact text',
+    full: 'Full text',
+    notice: 'Consultations send conversation text and tool results to the selected provider and may cost extra.',
+    empty: 'No supported models',
+    close: 'Close',
+    unsupported: 'The current main model does not support an advisor',
+  },
   commands: {
     kindBuiltin: 'Built-in tool',
     kindCommand: 'Command',
     kindSkill: 'Skill',
     descriptions: {
+      advisor: 'Choose an advisor for this session',
       init: 'Analyze this codebase and generate (or improve) AGENTS.md',
       compact: 'Compress conversation history',
       feedback: 'Send feedback with current-session desktop and daemon diagnostics',

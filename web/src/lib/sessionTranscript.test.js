@@ -3144,3 +3144,17 @@ run('history load 普通工具的 cancelled metadata 不生成问答结果', () 
   assert.equal(loaded.items[0].kind, 'msg');
   assert.equal(loaded.items[0].tool_name, 'bash');
 });
+
+run('advisor selection follows the latest session event and off clears full text', () => {
+  const chosen = reduceMany([
+    { type: 'session_updated', seq: 7, payload: { advisor_model: 'Review model', advisor_full_text: true } },
+    { type: 'session_updated', seq: 6, payload: { advisor_model: '' } },
+  ]);
+  assert.equal(chosen.advisorModel, 'Review model');
+  assert.equal(chosen.advisorFullText, true);
+  const disabled = reduceTranscriptEvent(chosen, {
+    type: 'session_updated', seq: 8, payload: { advisor_model: '', advisor_full_text: false },
+  }).state;
+  assert.equal(disabled.advisorModel, '');
+  assert.equal(disabled.advisorFullText, false);
+});

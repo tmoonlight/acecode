@@ -75,7 +75,7 @@ BuiltinCommandHttpParseResult parse_command_text(
 
 bool is_supported_builtin_command(const std::string& name) {
     return name == "init" || name == "compact" || name == "goal" || name == "plan" ||
-           name == "lsp" || name == "sandbox" || name == "memory" || name == "swarm";
+           name == "lsp" || name == "sandbox" || name == "memory" || name == "swarm" || name == "advisor";
 }
 
 BuiltinCommandHttpParseResult parse_builtin_command_request(const std::string& body) {

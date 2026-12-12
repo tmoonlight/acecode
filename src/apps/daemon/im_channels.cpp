@@ -18,6 +18,7 @@
 #include "web/handlers/models_handler.hpp"
 #include "web/handlers/opencode_command_expander.hpp"
 #include "web/session_reference_context.hpp"
+#include "workspace/workspace_registry.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -48,6 +49,16 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
         return entry ? entry->cwd : std::string{};
     };
     conversation.catalog = std::move(deps.catalog);
+    // 各平台共享通道宿主的只读扫描缓存，空工作区也会出现在列表里。
+    auto workspaces = std::make_shared<desktop::WorkspaceRegistry>();
+    const auto projects = path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects");
+    conversation.list_workspaces = [workspaces, projects] {
+        workspaces->scan(projects);
+        std::vector<channels::core::WorkspaceListing> result;
+        for (auto& entry : workspaces->list())
+            result.push_back({std::move(entry.hash), std::move(entry.cwd), std::move(entry.name)});
+        return result;
+    };
     conversation.resume_target = [client](const rc::RcSessionTarget& target) {
         return rc::resume_session_target_exact(*client, target);
     };

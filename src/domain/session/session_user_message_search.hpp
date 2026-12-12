@@ -123,12 +123,18 @@ public:
         const std::function<bool()>& should_cancel = {},
         std::vector<SessionMeta>* listed_metadata = nullptr);
 
+    // A paged catalog needs every matching session. Other search surfaces
+    // keep their existing bounded lookup.
+    std::vector<SessionUserMessageSearchResult> catalog_matches(const std::string& query,
+                                                               std::string* error);
     std::vector<SessionUserMessageSearchResult> search(const std::string& query,
                                                        int limit,
                                                        std::string* error = nullptr,
                                                        const std::function<bool()>& should_cancel = {});
 
 private:
+    std::vector<SessionUserMessageSearchResult> search_index(
+        const std::string& query, int limit, std::string* error, const std::function<bool()>& should_cancel);
     bool open(std::string* error);
     bool exec(const char* sql, std::string* error);
     bool source_matches_signature(const std::string& session_id,

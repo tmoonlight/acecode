@@ -1533,6 +1533,9 @@ void WebServer::Impl::append_session_runtime_snapshot(json& wrapper,
                 const std::string live_summary = entry->sm->current_summary();
                 wrapper["summary"] = !live_summary.empty() ? live_summary : meta.summary;
                 // 会话级蜂群模式(add-mesh-swarm-mode):输入框芯片的初值。
+                const auto advisor = entry->sm->current_advisor();
+                wrapper["advisor_model"] = advisor.model_name;
+                wrapper["advisor_full_text"] = advisor.full_text;
                 const std::string swarm = entry->sm->current_swarm_mode();
                 wrapper["swarm_mode"] = swarm.empty() ? std::string("off") : swarm;
                 if (const std::string path = entry->sm->current_agent_path(); !path.empty()) {
@@ -1576,6 +1579,10 @@ void WebServer::Impl::append_session_runtime_snapshot(json& wrapper,
             wrapper["title_source"] = meta.title_source;
         }
         if (!wrapper.contains("summary")) wrapper["summary"] = meta.summary;
+        if (!wrapper.contains("advisor_model")) {
+            wrapper["advisor_model"] = meta.advisor.model_name;
+            wrapper["advisor_full_text"] = meta.advisor.full_text;
+        }
         if (!wrapper.contains("swarm_mode")) {
             wrapper["swarm_mode"] = meta.swarm_mode.empty() ? std::string("off") : meta.swarm_mode;
             if (!meta.agent_path.empty()) wrapper["agent_path"] = meta.agent_path;

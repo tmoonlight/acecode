@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "tool/agent_browser/browser_tools.hpp"
 #include "apply_patch_tool.hpp"
+#include "advisor_tool.hpp"
 #include "bash_tool.hpp"
 #include "computer_use_tool.hpp"
 #include "file_edit_tool.hpp"
@@ -47,6 +48,7 @@ inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig&
     tools.register_tool(create_theme_create_tool());
     tools.register_tool(create_todo_write_tool());
     tools.register_tool(create_get_goal_tool());
+    tools.register_tool(create_advisor_tool());
     tools.register_tool(create_create_goal_tool());
     tools.register_tool(create_update_goal_tool());
     tools.register_tool(create_enter_plan_mode_tool());

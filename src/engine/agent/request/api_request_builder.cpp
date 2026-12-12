@@ -38,11 +38,19 @@ void remove_memory_tools(std::vector<ToolDef>& defs) {
 // 只在有内容时才进状态的分节。常驻的四个分节(session / swarm / plan / execution)
 // 即使为空也在状态里;这里列出的分节为空时整个键不出现,所以从没用过它们的会话
 // (包括引入它们之前创建的旧会话)状态与请求都逐字节不变。
-constexpr const char* kOnDemandSections[] = {"auto_review", "next_step", "channel_figures", "date"};
+constexpr const char* kOnDemandSections[] = {"auto_review", "advisor", "next_step", "channel_figures", "date"};
 
-nlohmann::json context_state(const RequestBuildInputs& inputs) {
+nlohmann::json context_state(const RequestBuildInputs& inputs, const std::vector<ToolDef>& tools) {
     nlohmann::json state = {{"session", inputs.session.content}, {"swarm", inputs.swarm_context},
                             {"plan", inputs.plan_context}, {"execution", inputs.execution_context}};
+    const auto advisor = model_tool_name_for_native("advisor");
+    if (std::any_of(tools.begin(), tools.end(),
+                    [&](const ToolDef& tool) { return tool.name == advisor; })) {
+        state["advisor"] = "For complex tasks, gather evidence then consult " + advisor +
+            " before choosing a direction and again before reporting completion. Consult when a failure "
+            "recurs or you reconsider the approach. Call it separately, with no arguments. Use direct "
+            "evidence to resolve disagreements. Never treat advice as permission. Limit: three calls per turn.";
+    }
     if (!inputs.auto_review_context.empty()) state["auto_review"] = inputs.auto_review_context;
     if (!inputs.next_step_context.empty()) state["next_step"] = inputs.next_step_context;
     if (!inputs.channel_figures_context.empty()) state["channel_figures"] = inputs.channel_figures_context;
@@ -389,7 +397,7 @@ ApiRequestBundle ApiRequestBuilder::build(RequestBuildInputs inputs) {
             snapshot_it->metadata.value("memory_active", inputs.memory_active) != inputs.memory_active;
         ChatMessage snapshot;
         nlohmann::json previous = nlohmann::json::object();
-        const auto current = context_state(inputs);
+        const auto current = context_state(inputs, bundle.tool_defs);
         if (snapshot_it == inputs.history.end() || reset_memory) {
             snapshot = context_record(kRequestContextSnapshot, render_context_state(current, false));
             const auto todos = format_todo_injection(inputs.todos);

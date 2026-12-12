@@ -221,3 +221,10 @@ run('withheld inline image notice explains the vision tag', () => {
   assert.match(english.text, /Vision tag/);
   for (const text of [cn.text, english.text]) assert.doesNotMatch(text, /\{\{|Original fallback/);
 });
+
+run('advisor status localizes scope while preserving profile names', () => {
+  const message = notice('advisor_full', { model: 'My reviewer' });
+  assert.match(presentSystemNotice(message, zh).title, /My reviewer.*完整文本/);
+  assert.match(presentSystemNotice(message, en).title, /My reviewer.*full text/);
+  assert.equal(presentSystemNotice(notice('advisor_off'), en).title, 'Advisor off');
+});

@@ -1,5 +1,6 @@
 #include "request_context_factory.hpp"
 #include "agent/agent_loop.hpp"
+#include "agent/advisor/advisor.hpp"
 #include "api_request_builder.hpp"
 #include "prompt_context_cache.hpp"
 #include "request_context.hpp"
@@ -69,6 +70,23 @@ agent::RequestContextSource AgentLoop::capture_request_source() const {
     } else {
         snapshot.tool_policy.hidden_builtin_tools.emplace(
             kSendToGroupChatToolName, "send_to_group_chat is only available in channel group-delegate sessions.");
+    }
+    if (session_manager_ && advisor_provider_ && !delegate.active() && !snapshot.loop.active &&
+        session_manager_->current_parent_session_id().empty() && tools_.is_allowed("advisor", &snapshot.tool_policy)) {
+        const auto choice = session_manager_->current_advisor();
+        if (!choice.model_name.empty()) {
+            const auto main = provider_accessor_ ? provider_accessor_() : nullptr;
+            if (main && main->name() != "codex") {
+                auto reviewer = advisor_provider_(choice.model_name);
+                if (reviewer && reviewer->supports_tool_free_chat()) {
+                    snapshot.advisor = std::make_shared<agent::AdvisorTurn>(
+                        std::move(reviewer), choice.model_name, choice.full_text);
+                }
+            }
+        }
+    }
+    if (!snapshot.advisor) {
+        snapshot.tool_policy.hidden_builtin_tools.emplace("advisor", "Advisor unavailable for this turn.");
     }
     return snapshot;
 }

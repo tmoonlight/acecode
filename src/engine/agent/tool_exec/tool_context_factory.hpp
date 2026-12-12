@@ -34,7 +34,7 @@ public:
         EventDispatcher& events, AbortSignal& abort, SessionManager* session,
         const SkillRegistry* skills, const ToolCapabilityPolicy& policy,
         const AgentLoopConfig& config, ProviderAccessor provider,
-        BackgroundToolSignals background = {});
+        BackgroundToolSignals background = {}, ToolContext::ConsultAdvisor consult = {});
     ToolContext for_tool();
     static ToolContext for_user_shell(
         WorkspaceBoundary& boundary, AbortSignal& abort, SessionManager* session);
@@ -71,6 +71,7 @@ private:
     const AgentLoopConfig& loop_cfg_;
     ProviderAccessor provider_accessor_;
     BackgroundToolSignals background_;
+    ToolContext::ConsultAdvisor consult_;
     LifetimeToken lifetime_; // Revoke/drain before any dependency can be released.
 };
 

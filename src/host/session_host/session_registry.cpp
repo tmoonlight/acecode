@@ -1034,6 +1034,13 @@ SessionRegistry::make_entry_locked(const std::string& id,
         ref.with([&](SessionRegistry& registry) { snapshot = registry.prompt_config_snapshot(); });
         return snapshot;
     };
+    // The advisor and the permission reviewer have separate per-session provider caches.
+    loop_services.advisor_provider =
+        [cache = std::make_shared<AutoReviewProviderCache>(), ref = lifetime_.ref(*this)](const std::string& name) {
+            std::optional<ModelProfile> profile;
+            ref.with([name, &profile](SessionRegistry& registry) { profile = registry.advisor_profile_snapshot(name); });
+            return profile ? cache->resolve({name, std::move(profile)}) : nullptr;
+        };
     // 自动模式（试验）的裁决模型:每次裁决时读当前配置,同一份连接配置复用同一个
     // provider(缓存归这个会话的 AgentLoop 所有)。没配置时返回空,用会话当前模型。
     loop_services.review_provider =
@@ -1234,7 +1241,7 @@ BuiltinCommandResult SessionRegistry::execute_builtin_command(
     const BuiltinCommandRequest& request) {
     if (request.name != "init" && request.name != "compact" && request.name != "goal" &&
         request.name != "plan" && request.name != "lsp" && request.name != "sandbox" &&
-        request.name != "memory" && request.name != "swarm") {
+        request.name != "memory" && request.name != "swarm" && request.name != "advisor") {
         return {BuiltinCommandStatus::UnsupportedCommand, "unsupported command"};
     }
 
@@ -1247,6 +1254,7 @@ BuiltinCommandResult SessionRegistry::execute_builtin_command(
         return queued_builtin_result(entry->loop->submit_compact());
     }
 
+    if (request.name == "advisor") return execute_advisor_builtin(*entry, request);
     if (request.name == "swarm") return execute_swarm_builtin(*entry, request);
     if (request.name == "goal") {
         return execute_goal_builtin(*entry, request);

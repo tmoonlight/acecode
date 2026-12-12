@@ -144,6 +144,29 @@ TEST(QqTransport, HoldsOutputAndFlushesOnNextInbound) {
     EXPECT_EQ(transport.held_count(), 0u);
 }
 
+// 取消远控后，同一私聊的下一条消息不会触发补发，其他私聊的队列保留。
+TEST(QqTransport, DiscardHeldOnlyClearsTheSelectedChat) {
+    test::FakeQqServer server;
+    server.message_handler = [](const test::FakeQqServer::Request&) {
+        return std::make_pair(403, nlohmann::json{{"code", 304}, {"message", "proactive disabled"}});
+    };
+    Recorder recorder;
+    QqTransport transport(local_options(server));
+    transport.start(recorder.callbacks());
+    ASSERT_TRUE(wait_connected(transport));
+    const Address owner{"qq", "APP", ChatKind::Private, "U1", "U1", {}};
+    const Address other{"qq", "APP", ChatKind::Private, "U2", "U2", {}};
+    ASSERT_EQ(transport.send_text(owner, "owner reply", nlohmann::json::object()).outcome, SendOutcome::Held);
+    ASSERT_EQ(transport.send_text(other, "other reply", nlohmann::json::object()).outcome, SendOutcome::Held);
+    transport.discard_held(owner);
+    EXPECT_EQ(transport.held_count(), 1u);
+    const auto before = server.requests_to("/v2/users/U1/messages").size();
+    server.push_c2c("M1", "U1", "hello");
+    ASSERT_TRUE(test::FakeQqServer::wait_until([&] { return recorder.inbound_count() == 1; }));
+    EXPECT_EQ(server.requests_to("/v2/users/U1/messages").size(), before);
+    EXPECT_EQ(transport.held_count(), 1u);
+}
+
 // 场景:机器人不支持 Markdown,平台对 msg_type 2 返回带 markdown 字样的 400。
 // 期望:同一段内容改用纯文本(msg_type 0,去掉标记)重发成功;之后的发送直接用纯文本。
 TEST(QqTransport, FallsBackToPlainTextWhenMarkdownIsRejected) {

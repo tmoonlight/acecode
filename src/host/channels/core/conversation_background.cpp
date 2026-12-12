@@ -80,6 +80,20 @@ void Conversations::switch_owner_chat(const rc::RcSessionTarget& target) {
     if (const auto projection = projection_for(key)) projection->say(*text, nlohmann::json::object());
 }
 
+void Conversations::unbind_owner_chat(const std::string& session_id) {
+    const auto address = owner_address();
+    if (!address) throw std::runtime_error(platform_label(platform_) + " 尚未连接或还没有机主");
+    const auto key = address->key();
+    const auto current = store_.binding(key);
+    if (!current || current->session_id != session_id) return;  // 菜单打开后可能已经换绑
+
+    // 写盘失败时保留原投影。主动解除不发送转移提示，也不保留后台提醒。
+    store_.erase_binding(key);
+    if (auto projection = take_projection(key)) projection->stop(Projection::StopMode::DiscardPending);
+    if (const auto transport = transport_->get()) transport->discard_held(*address);
+    if (deps_.on_bindings_changed) deps_.on_bindings_changed();
+}
+
 std::string Conversations::retire_projection(const std::shared_ptr<Projection>& projection) {
     const auto session_id = projection->record().session_id;
     const auto info = session_info(session_id);

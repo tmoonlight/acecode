@@ -546,6 +546,7 @@ download when nothing changed.
 | POST / DELETE | `/api/channels/:platform/bind` | start or cancel scan-to-configure (QQ, WeChat) |
 | POST | `/api/channels/:platform/owner-link` | one-time owner link (Telegram) or 6-digit owner code (Feishu, DingTalk, Discord, LINE) |
 | POST | `/api/channels/:platform/sessions/:id?workspace=<hash>` | switch the owner's private chat on that platform to this session |
+| DELETE | `/api/channels/:platform/sessions/:id` | unbind the owner's private chat from this session |
 | POST | `/api/channels/telegram/remove-webhook` | remove a Telegram webhook after confirmation |
 | POST | `/api/channels/:platform/requests/:id/{approve,reject}` | decide a pairing request |
 | DELETE | `/api/channels/:platform/access/:principal` | revoke a contact or group |
@@ -2575,7 +2576,17 @@ Runs daemon-owned builtin slash commands. Body:
 
 `command` can also be slash text like `"/compact"`. Supported commands are
 the daemon builtin commands accepted by `parse_builtin_command_request`:
-`init`, `compact`, `goal`, `plan`, `lsp`, `sandbox`, `memory` and `swarm`.
+`init`, `compact`, `goal`, `plan`, `lsp`, `sandbox`, `memory`, `advisor` and `swarm`.
+The `advisor` command reports the current session choice with empty arguments.
+Use `/advisor <saved name>` for compact text, `/advisor --full <saved name>` for
+the whole active text window, or `/advisor off` to disable it. Changes apply
+on the next turn. The session detail and update event expose `advisor_model`
+(empty when off) and `advisor_full_text`. A consultation sends conversation
+text and tool results to that model, potentially at a different provider,
+and incurs its usage charges. The advisor has no tools or approval authority.
+The main model can consult it up to three times per turn. Codex app-server
+sessions and advisors are unsupported.
+
 Skill slash commands must use
 `POST /api/sessions/:id/messages`.
 
@@ -7298,7 +7309,20 @@ no other contact or group can be chosen. `workspace` is the session's workspace
 hash; omit it for no-workspace sessions. The session is resumed when needed.
 Nothing happens when the chat is already bound to it. `400` when `owner_chat` is
 null, or when the session is missing, archived or a subagent session. The session
-menu (right-click) calls this from its **Messaging channels** submenu.
+menu (right-click) calls this when selecting an unchecked **Messaging channels** item.
+
+### `DELETE /api/channels/:platform/sessions/:id`
+
+Selecting the checked platform again unbinds the owner's private chat if it
+still points to this session. The local task keeps running and the platform
+stays connected with its existing permissions. Forwarding stops without a
+transfer notice or a background completion reminder. QQ drops replies held
+for that private chat. The next ordinary message follows the usual unbound
+chat behavior and starts a new session.
+
+Returns the current channel snapshot, including when the binding is already
+gone or points elsewhere. No workspace parameter is required. Returns `400`
+if `owner_chat` is null.
 
 ### `POST /api/channels/telegram/remove-webhook`
 
