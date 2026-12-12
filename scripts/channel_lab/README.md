@@ -73,7 +73,7 @@ python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [
 | `send_text` 不带 `stream_id` | 一条普通回复 |
 | `stream_discard` | 草稿消失 |
 | `send_card` | 按 `type` 画卡片;不认识的类型显示 `fallback_text` |
-| `send_card`(`image`) | 一条图片消息,下面标出「图 N · 宽×高 · 大小」,点开看大图;对应回复正文里的「[图 N]」 |
+| `send_card`(`image`) | 一条图片消息,下面标出「图 N · 宽×高 · 大小」,点开看大图;对应回复正文里的「[图 N]」。AI 在工具里看过的图(截图、`show_image`)标题是「已查看图像」,生成的图是「已生成图像」,旁边标出工具名 |
 | `update_card` | 卡片按钮变灰,显示 `text`(例如「已允许」) |
 | `set_commands` | 输入 `/` 时弹出命令列表 |
 | `send_file` | 文件给下载链接(图片附件走 `image` 卡片;纯文本模式下图片直接显示) |

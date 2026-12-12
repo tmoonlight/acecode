@@ -126,7 +126,7 @@ private:
                 if (error) *error = "附件不在会话附件目录内";
                 return false;
             }
-            const auto card = attachment_card(*record, caps);
+            const auto card = attachment_card(*record, caps, payload);
             if (card.is_object()) {
                 result = transport->send_card(address_, card, context);
             } else {
@@ -194,8 +194,10 @@ private:
         return image_card(fields, msg.text);
     }
 
-    // 工具生成或展示的图片:插件能收图片时以 base64 发,压不到上限以内就照旧发文件路径。
-    nlohmann::json attachment_card(const AttachmentRecord& record, const im::Capabilities& caps) const {
+    // 工具结果或回复里的图片:插件能收图片时以 base64 发,压不到上限以内就照旧发文件路径。
+    // 来自工具结果(payload 里 source = tool)的标成 AI 查看过 / 生成的图,带工具名。
+    nlohmann::json attachment_card(const AttachmentRecord& record, const im::Capabilities& caps,
+                                   const nlohmann::json& payload) const {
         if (!caps.supports_card("image") || record.mime_type.rfind("image/", 0) != 0) return nullptr;
         std::error_code ec;
         const auto size = std::filesystem::file_size(path_from_utf8(record.path), ec);
@@ -217,7 +219,16 @@ private:
         fields.height = fitted.height;
         fields.bytes = fitted.bytes.size();
         fields.name = record.name;
-        return image_card(fields, record.name);
+        std::string fallback = record.name;
+        if (payload.is_object() && payload.value("source", std::string{}) == "tool") {
+            fields.tool = payload.value("tool", std::string{});
+            const bool generated = fields.tool == "image_generate";
+            fields.kind = generated ? "generated" : "viewed";
+            fields.title = generated ? "已生成图像" : "已查看图像";
+            fields.tool_call_id = payload.value("tool_call_id", std::string{});
+            fallback = fields.title + ":" + record.name;
+        }
+        return image_card(fields, fallback);
     }
 
     // 流式片段的 seq 在真正发出时编号:hub 会把排队中的片段合并,入队时编号会留下空洞。
@@ -649,7 +660,14 @@ void Projection::on_event(const SessionEvent& event) {
         nlohmann::json files = nlohmann::json::array();
         if (event.kind == SessionEventKind::Message && p.value("role", std::string{}) == "assistant")
             files = output_attachments_from_content_parts(p.value("content_parts", nlohmann::json::array()));
-        if (event.kind == SessionEventKind::ToolEnd) files = p.value("attachments", nlohmann::json::array());
+        nlohmann::json source;
+        if (event.kind == SessionEventKind::ToolEnd) {
+            files = p.value("attachments", nlohmann::json::array());
+            // 工具结果里的图是 AI 看过的(网页上的「已查看 N 张图像」):带上是哪个工具。
+            source = {{"source", "tool"},
+                      {"tool", p.value("tool", std::string{})},
+                      {"tool_call_id", p.value("tool_call_id", std::string{})}};
+        }
         if (files.is_array() && !files.empty()) {
             flush_locked();
             for (const auto& file : files) {
@@ -659,6 +677,7 @@ void Projection::on_event(const SessionEvent& event) {
                 rc::OutboundMessage message;
                 message.type = "file";
                 message.attachment = file;
+                message.payload = source;
                 message.in_reply_to = reply_context_.empty() ? std::string{} : reply_context_.dump();
                 hub_.notify_outbound(std::move(message));
             }

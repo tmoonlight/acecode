@@ -220,6 +220,9 @@ nlohmann::json image_card(const ImageCardFields& fields, const std::string& fall
     if (fields.index > 0) card["index"] = fields.index;
     if (!fields.stream_id.empty()) card["stream_id"] = fields.stream_id;
     if (!fields.name.empty()) card["name"] = fields.name;
+    if (!fields.title.empty()) card["title"] = fields.title;
+    if (!fields.tool.empty()) card["tool"] = fields.tool;
+    if (!fields.tool_call_id.empty()) card["tool_call_id"] = fields.tool_call_id;
     return card;
 }
 

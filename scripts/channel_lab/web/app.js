@@ -582,7 +582,7 @@ function renderCard(msg) {
   const head = h('div', 'card-head');
   if (str(card.title)) head.append(h('div', 'card-title', card.title));
   const chips = h('div', 'chips');
-  if (type === 'permission' && str(card.tool)) chips.append(chip(card.tool));
+  if ((type === 'permission' || type === 'image') && str(card.tool)) chips.append(chip(card.tool));
   head.append(chips);
   box.append(head);
   render(msg, card, box, chips);

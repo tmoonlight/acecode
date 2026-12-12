@@ -68,8 +68,10 @@ nlohmann::json choice_card(const std::string& title, const std::vector<ChoiceOpt
 nlohmann::json status_card(const std::string& title, const std::vector<std::pair<std::string, std::string>>& fields,
                            const std::string& body, const std::string& fallback_text);
 
-// 图片消息(image 卡片):data 是 base64。kind 为 visual / mermaid(回复里的图画成的图片)或
-// attachment(工具生成或展示的图片);index 对应正文里的「[图 N]」(附件为 0)。
+// 图片消息(image 卡片):data 是 base64。kind 为 visual / mermaid(回复里的图画成的图片)、
+// viewed(工具结果里 AI 看过的图:截图、读图、MCP 返回的图)、generated(image_generate 生成的图)
+// 或 attachment(回复里附带的图片);index 对应正文里的「[图 N]」(其它为 0)。
+// 工具结果里的图另带 title(「已查看图像」/「已生成图像」)、tool(原生工具名)与 tool_call_id。
 struct ImageCardFields {
     std::string kind;
     std::string data_base64;
@@ -80,6 +82,9 @@ struct ImageCardFields {
     int index = 0;
     std::string stream_id;
     std::string name;
+    std::string title;
+    std::string tool;
+    std::string tool_call_id;
 };
 nlohmann::json image_card(const ImageCardFields& fields, const std::string& fallback_text);
 // 正文里图的位置标记:「[图 1]」。

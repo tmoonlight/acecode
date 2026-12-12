@@ -298,7 +298,7 @@ always one `send_text`, however long; split it yourself if the IM needs that.
 | `list` | `items` [{`index`, `title`, `subtitle`, `current`, `actions`}], `page` {`current`, `total`} | Per item (switch session, use skill); previous / next page |
 | `choice` | `options` [{`label`, `description`, `current`, `command`}] | In the options |
 | `status` | `fields` [{`label`, `value`}] | None |
-| `image` | `kind` (`visual` / `mermaid` / `attachment`), `data` (base64), `mime_type` (`image/png` / `image/jpeg`), `width`, `height`, `bytes`, optional `index`, `stream_id`, `name` | None |
+| `image` | `kind` (`visual` / `mermaid` / `viewed` / `generated` / `attachment`), `data` (base64), `mime_type` (`image/png` / `image/jpeg`), `width`, `height`, `bytes`, optional `index`, `stream_id`, `name`; images from a tool result also `title`, `tool`, `tool_call_id` | None |
 
 `update_card` reports that a card changed: `state` is `closed` (the request was
 answered, `text` says how, for example `已允许`) or `expired` (a newer card
@@ -328,8 +328,15 @@ figure follows as one `send_card` with an `image` card:
 
 `index` matches the marker and `stream_id` the reply the figure came from. A reply
 that is nothing but figures sends no text at all, and its draft is discarded.
-Images the model or a tool sends as files (`send_file` with an image type) also
-arrive as `image` cards, with `kind` `attachment` and the file `name`.
+Images in a tool result also arrive as `image` cards, one per image, at the
+moment the tool finishes. These are the images the model looked at, the ones the
+Web UI shows as "已查看 N 张图像": browser and desktop screenshots, an image the
+model opened with `show_image`, images an MCP tool returned. They have `kind`
+`viewed` and `title` `已查看图像`, except images made by `image_generate`, which
+have `kind` `generated` and `title` `已生成图像`. `tool` is the tool's native name
+(`browser_screenshot`, the desktop `computer_*` tools, an MCP tool's name and so
+on) and `tool_call_id` identifies the call. Images attached to the model's reply
+itself have `kind` `attachment`. Every one of them carries the file `name`.
 
 ACECode draws the figure in the system's Edge or Chrome without a window (setting
 `channel_images.browser` overrides the browser path), takes a picture of it at

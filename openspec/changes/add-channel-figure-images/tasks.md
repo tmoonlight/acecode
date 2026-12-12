@@ -6,6 +6,7 @@
 - [x] 1.4 投影:定稿切图、草稿标记、`image` 卡片、附件图片、失败退回文字
 - [x] 1.5 设置 `channel_images`、插件能力 `max_image_base64_bytes`、`host_features` 的 `image_cards`
 - [x] 1.6 请求上下文按需分节 `channel_figures`
+- [x] 1.7 工具结果里的图片标成 `viewed` / `generated`,带标题、工具名与 `tool_call_id`
 
 ## 2. 插话
 

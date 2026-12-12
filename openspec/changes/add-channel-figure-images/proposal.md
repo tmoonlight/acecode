@@ -8,7 +8,10 @@
 
 - 插件在 `cards` 里声明 `image`:回复里每个顶层 visual / mermaid 块从正文里拿出,换成「[图 N]」,
   定稿之后每张图单独发一条 `image` 卡片(base64 的 PNG / JPEG,带 kind、序号、所属回复、宽高、字节数);
-  流式草稿里也用同样的标记。整条回复只有图时不发文字。模型或工具发的图片附件同样走 `image` 卡片。
+  流式草稿里也用同样的标记。整条回复只有图时不发文字。
+- 工具结果里的图片(网页上的「已查看 N 张图像」:浏览器 / 桌面截图、`show_image`、MCP 返回的图)在工具
+  结束时各发一条 `image` 卡片,`kind` 为 `viewed`、标题「已查看图像」,`image_generate` 的为 `generated`、
+  「已生成图像」,都带原生工具名与 `tool_call_id`,让 IM 用户知道 AI 看了图;回复里附带的图片是 `attachment`。
 - daemon 用系统的 Edge / Chrome 无头模式打开自带的渲染页 `/visual-render.html` 截图
   (源码经一次性地址 `/api/visual-render/<token>` 取,60 秒过期),visual 仍画在 `allow-scripts` 沙箱里。
 - 全局设置 `channel_images.max_base64_bytes`(默认 300 KB,16 KB 到 20 MB)与插件能力

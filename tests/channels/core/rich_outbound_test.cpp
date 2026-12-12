@@ -3,6 +3,8 @@
 #include "channels/core/projection.hpp"
 #include "image/channel_image.hpp"
 #include "llm/inline_visual_blocks.hpp"
+#include "session/attachment_store.hpp"
+#include "session/session_storage.hpp"
 #include "test_support/channels/core_fakes.hpp"
 #include "utils/base64.hpp"
 
@@ -350,6 +352,40 @@ TEST_F(RichOutbound, FigureOnlyRepliesSendJustTheImage) {
     ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 1; }));
     EXPECT_TRUE(transport->texts().empty());
     ASSERT_EQ(transport->discards().size(), 1u);
+}
+
+// 场景:插件能收图片;AI 调浏览器截图看了一张图,随后又用 image_generate 生成了一张图
+// (两个工具结果都带图片附件,即网页上的「已查看 N 张图像」)。
+// 期望:每张图在回复文字之前单独发一条 image 卡片:截图是 kind viewed、标题「已查看图像」,
+// 生成的是 kind generated、标题「已生成图像」;都带原生工具名与 tool_call_id,data 解码后就是那张 PNG。
+// 回归:以前这些图发成 kind attachment、没有标题,IM 里看不出这是 AI 看过的图。
+TEST_F(RichOutbound, ToolResultImagesSayTheAiLookedAtThem) {
+    start();
+    const auto project = SessionStorage::get_project_dir("C:/fake-no-workspace/s-1");
+    std::string error;
+    const auto shot = save_attachment(project, "s-1", "page.png", "image/png", tiny_png(), &error);
+    ASSERT_TRUE(shot.has_value()) << error;
+    const auto made = save_attachment(project, "s-1", "made.png", "image/png", tiny_png(), &error);
+    ASSERT_TRUE(made.has_value()) << error;
+    sessions.emit("s-1", SessionEventKind::ToolEnd,
+                  {{"tool", "browser_screenshot"}, {"tool_call_id", "call-1"},
+                   {"attachments", {{{"id", shot->id}}}}});
+    sessions.emit("s-1", SessionEventKind::ToolEnd,
+                  {{"tool", "image_generate"}, {"tool_call_id", "call-2"},
+                   {"attachments", {{{"id", made->id}}}}});
+    ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 2; }));
+    const auto cards = transport->cards();
+    EXPECT_EQ(cards[0].value("type", ""), "image");
+    EXPECT_EQ(cards[0].value("kind", ""), "viewed");
+    EXPECT_EQ(cards[0].value("title", ""), "已查看图像");
+    EXPECT_EQ(cards[0].value("tool", ""), "browser_screenshot");
+    EXPECT_EQ(cards[0].value("tool_call_id", ""), "call-1");
+    EXPECT_EQ(cards[0].value("name", ""), "page.png");
+    EXPECT_EQ(base64_decode(cards[0].value("data", "")).value_or(""), tiny_png());
+    EXPECT_EQ(cards[1].value("kind", ""), "generated");
+    EXPECT_EQ(cards[1].value("title", ""), "已生成图像");
+    EXPECT_EQ(cards[1].value("tool", ""), "image_generate");
+    EXPECT_TRUE(transport->sent().empty());
 }
 
 // 场景:插件没有声明 image(只有别的卡片)。期望:图照旧换成占位行留在正文里,不请求渲染。
