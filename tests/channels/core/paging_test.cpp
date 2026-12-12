@@ -2,7 +2,7 @@
 
 #include "channels/core/paging.hpp"
 
-// channels/core/paging:IM 回复的分页(纯逻辑)。列表按条数与字节数切页、编号跨页连续,
+// channels/core/paging:IM 回复的分页(纯逻辑)。列表按条数切页、编号跨页连续,
 // 长文本按行切页;页脚给出 /mr 翻页提示。
 
 namespace acecode::channels::core {
@@ -14,11 +14,11 @@ std::vector<std::string> numbered_rows(std::size_t count) {
     return rows;
 }
 
-// 场景:25 条会话按默认每页 10 条分页。
+// 场景:25 条会话按自定义每页 10 条分页。
 // 期望:共 3 页;编号跨页连续(第二页从 11 开始),/resume 15 才能直接用列表里看到的编号;
 // 多页时页脚给出页码与 /mr,最后一页标明。
 TEST(ChannelPaging, RowsAreNumberedAcrossPages) {
-    const auto output = paginate_rows("可切换的会话:", numbered_rows(25));
+    const auto output = paginate_rows("可切换的会话:", numbered_rows(25), 10);
     ASSERT_EQ(output.pages.size(), 3u);
     const auto first = render_page(output, 1);
     EXPECT_EQ(first.rfind("可切换的会话:\n1. 会话 1\n", 0), 0u);
@@ -41,16 +41,19 @@ TEST(ChannelPaging, SinglePageHasNoFooter) {
     EXPECT_EQ(render_page(output, 1), "列表:\n1. 会话 1\n2. 会话 2\n3. 会话 3");
 }
 
-// 场景:每条都很长(例如技能描述),10 条加起来超过单条消息的字节上限。
-// 期望:按字节上限提前换页,每页正文不超过上限;单条超过上限时仍独占一页、不会丢。
-TEST(ChannelPaging, RowsRespectByteLimit) {
-    std::vector<std::string> rows(10, std::string(300, 'x'));
-    const auto output = paginate_rows({}, rows, 10, 1000);
-    EXPECT_GT(output.pages.size(), 1u);
-    for (const auto& page : output.pages) EXPECT_LE(page.size(), 1000u);
-    const auto oversized = paginate_rows({}, {std::string(2000, 'y'), "短"}, 10, 1000);
-    ASSERT_EQ(oversized.pages.size(), 2u);
-    EXPECT_EQ(oversized.pages[1], "2. 短");
+TEST(ChannelPaging, OnlyItem2001StartsAnotherPage) {
+    auto rows = numbered_rows(2000);
+    const auto single = paginate_rows({}, rows);
+    ASSERT_EQ(single.pages.size(), 1u);
+    EXPECT_GT(single.pages.front().size(), kPageMaxBytes);
+    EXPECT_EQ(render_page(single, 1).find("/mr"), std::string::npos);
+    rows.push_back("last");
+    const auto two = paginate_rows({}, rows);
+    ASSERT_EQ(two.pages.size(), 2u);
+    EXPECT_EQ(two.pages.front(), single.pages.front());
+    EXPECT_EQ(two.pages.back(), "2001. last");
+    EXPECT_EQ(two.page_first_row, (std::vector<std::size_t>{0, 2000}));
+    EXPECT_EQ(paginate_text({}, std::string(1801, 'x')).pages.size(), 2u);
 }
 
 // 场景:内置命令(/memory list 等)输出一大段多行文字。

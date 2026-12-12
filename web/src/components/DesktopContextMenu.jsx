@@ -361,11 +361,13 @@ async function runAction(
       }
       break;
     case DESKTOP_CONTEXT_ACTIONS.SWITCH_SESSION_CHANNEL:
-      if (item.checked) break;
       try {
-        // 成功后 daemon 推送新的绑定,电脑图标随之移动。
-        await api.switchChannelSession(actionTarget.channel, actionTarget.sessionId,
-          actionTarget.noWorkspace ? '' : actionTarget.workspaceHash);
+        const { channel, sessionId, noWorkspace, workspaceHash } = actionTarget;
+        if (item.checked) {
+          await api.unbindChannelSession(channel, sessionId);
+        } else {
+          await api.switchChannelSession(channel, sessionId, noWorkspace ? '' : workspaceHash);
+        }
       } catch (error) {
         toast({ kind: 'err', text: '切换消息通道失败:' + channelErrorText(error) });
       }

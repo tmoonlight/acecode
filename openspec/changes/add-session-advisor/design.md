@@ -1,0 +1,22 @@
+# Design
+
+## Context
+
+/swarm already stores session state. The request builder has per-turn policy and on-demand context sections. Automatic approval uses a tool-free provider but excludes ordinary tool outputs.
+
+## Goals / Non-Goals
+
+Keep the choice independent of the main model. Support saved profiles that can chat without tools. Leave provider-native server tools, child inheritance and Codex app-server integration out of this change.
+
+## Decisions
+
+- Keep only a profile reference and text scope in session metadata. Resolve the saved choice at turn start. Missing or incompatible profiles disable consultation without substituting another provider.
+- A regular serialized advisor tool lets the main model choose when to ask. Give the model guidance before major decisions, on repeated errors and before completing complex work. Use the normal tool lifecycle for events, history and permissions.
+- Capture the current model-facing context, including recent tool evidence, as quoted text for a separate, cancellable, tool-free request. Omit private reasoning, binary payloads and connection secrets. Compact mode bounds text, full mode uses the active text window. Keep guidance advisory and separate usage from main model consumption.
+- Limit to three requests per turn. Reject tool calls in advice. Report unavailable on errors and preserve cancellation.
+
+## Risks / Trade-offs
+
+- Cross-provider data sharing → show scope and cost in the picker, keep off by default.
+- Slow model → bound the wait and let an interruption cancel it. A late answer cannot write to the session.
+- Previous configuration → missing fields mean off. Rollback ignores optional metadata.

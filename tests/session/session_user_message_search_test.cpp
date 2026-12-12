@@ -379,3 +379,20 @@ TEST(SessionUserMessageIndex, CurrentSchemaInitializationDoesNotAcquireAWriteLoc
     EXPECT_TRUE(reader.initialize(&error)) << error;
     EXPECT_EQ(sqlite3_exec(writer.get(), "ROLLBACK;", nullptr, nullptr, nullptr), SQLITE_OK);
 }
+
+TEST(SessionUserMessageIndex, PagedCatalogKeepsMatchesBeyondOrdinarySearchLimit) {
+    const auto dir = temp_dir("paged-catalog");
+    {
+        acecode::SessionUserMessageIndex index(dir.string());
+        std::string error;
+        for (int i = 0; i < 101; ++i) {
+            const auto id = "session-" + std::to_string(i);
+            const auto path = acecode::SessionStorage::session_path(dir.string(), id);
+            acecode::SessionStorage::write_messages(path, {user_message("catalog match")});
+            ASSERT_TRUE(index.rebuild_session(id, path, &error)) << error;
+        }
+        EXPECT_EQ(index.search("catalog match", 101, &error).size(), 100u) << error;
+        EXPECT_EQ(index.catalog_matches("catalog match", &error).size(), 101u) << error;
+    }
+    fs::remove_all(dir);
+}

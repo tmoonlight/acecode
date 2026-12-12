@@ -475,6 +475,12 @@ void PlatformRuntime::switch_owner_chat(const rc::RcSessionTarget& target) {
     conversations_->switch_owner_chat(target);
 }
 
+void PlatformRuntime::unbind_owner_chat(const std::string& session_id) {
+    ensure_loaded();
+    std::lock_guard<std::mutex> process(process_mu_);
+    conversations_->unbind_owner_chat(session_id);
+}
+
 bool PlatformRuntime::release_session(const std::string& session_id, const std::string& except_key,
                                       const std::string& label) {
     return conversations_->release_session(session_id, except_key, label);

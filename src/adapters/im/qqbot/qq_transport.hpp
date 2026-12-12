@@ -44,6 +44,7 @@ public:
     void start(TransportCallbacks callbacks) override;
     void stop() override;
     TransportStatus status() const override;
+    void discard_held(const Address& to) override { held_.take(to.key()); }
     SendResult send_text(const Address& to, const std::string& text,
                          const nlohmann::json& reply_context) override;
     SendResult send_file(const Address& to, const std::filesystem::path& path, const std::string& name,

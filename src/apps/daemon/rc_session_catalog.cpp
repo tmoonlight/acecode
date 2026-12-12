@@ -11,7 +11,7 @@ std::vector<rc::RcSessionTarget> build_rc_session_catalog(const std::string& pro
                                                           const std::optional<std::string>& query) {
     GlobalSessionCatalogOptions options;
     options.content_query = query;
-    options.content_limit_per_project = 100;
+    options.content_limit_per_project = -1; // Keep every match for channel paging and numeric selection.
     const auto catalog = build_global_session_catalog(projects_dir, client.list_sessions(), options);
 
     std::vector<rc::RcSessionTarget> out;

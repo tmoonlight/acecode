@@ -182,6 +182,10 @@ nlohmann::json SessionStorage::meta_to_json(const SessionMeta& meta) {
     }
     if (!meta.memory_mode.empty()) j["memory_mode"] = meta.memory_mode;
     if (!meta.surface.empty()) j["surface"] = meta.surface;
+    if (!meta.advisor.model_name.empty()) {
+        j["advisor_model"] = meta.advisor.model_name;
+        j["advisor_full_text"] = meta.advisor.full_text;
+    }
     if (!meta.swarm_mode.empty() && meta.swarm_mode != "off") j["swarm_mode"] = meta.swarm_mode;
     if (!meta.agent_path.empty()) j["mesh_agent"] = {{"path", meta.agent_path}};
     if (meta.channel_delegate.active()) j["channel_delegate"] = channel_delegate_to_json(meta.channel_delegate);
@@ -264,6 +268,10 @@ SessionMeta SessionStorage::meta_from_json(const nlohmann::json& j, bool* explic
         meta.no_workspace    = j.value("no_workspace",    false);
         meta.memory_mode     = j.value("memory_mode",     std::string{});
         meta.surface         = j.value("surface",         std::string{});
+        if (j.contains("advisor_model") && j["advisor_model"].is_string()) {
+            meta.advisor.model_name = j["advisor_model"].get<std::string>();
+            meta.advisor.full_text = j.contains("advisor_full_text") && j["advisor_full_text"] == true;
+        }
         meta.swarm_mode      = j.value("swarm_mode",      std::string{});
         if (j.contains("mesh_agent") && j["mesh_agent"].is_object()) {
             meta.agent_path = j["mesh_agent"].value("path", std::string{});

@@ -74,10 +74,10 @@ run('flattenCommands 注入 kind 字段并保留 builtin/skill 顺序', () => {
 
 run('fallbackCommands 返回基础 builtin 命令', () => {
   const r = fallbackCommands();
-  assert.equal(r.length, 10);
+  assert.equal(r.length, 11);
   assert.ok(r.every((x) => x.kind === 'builtin'));
   assert.deepEqual(r.map((x) => x.name), [
-    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory',
+    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory', 'advisor',
   ]);
 });
 
@@ -124,7 +124,7 @@ run('commandsWithFallback:空响应回退到基础命令', () => {
   const r1 = commandsWithFallback(null);
   const r2 = commandsWithFallback({ builtins: [], skills: [] });
   const expected = [
-    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory',
+    'init', 'compact', 'feedback', 'goal', 'plan', 'turn', 'btw', 'lsp', 'sandbox', 'memory', 'advisor',
   ];
   assert.deepEqual(r1.map((x) => x.name), expected);
   assert.deepEqual(r2.map((x) => x.name), expected);
@@ -151,6 +151,7 @@ run('commandsWithFallback:后端返回 skills 时保留 skill + builtin 组合',
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
+    'builtin:advisor',
     'skill:calculator',
   ]);
 });
@@ -171,6 +172,7 @@ run('commandsWithFallback:保留 command kind 并放在基础 builtin 后', () =
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
+    'builtin:advisor',
     'command:opsx-apply',
     'skill:calculator',
   ]);
@@ -191,6 +193,7 @@ run('commandsWithFallback:skills-only 响应也补上基础命令', () => {
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
+    'builtin:advisor',
     'skill:calculator',
   ]);
 });
@@ -211,6 +214,7 @@ run('commandsWithFallback:partial builtin 响应补齐缺失基础命令', () =>
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
+    'builtin:advisor',
     'skill:calculator',
   ]);
   assert.equal(r[0].description, '分析此代码库并生成（或改进）AGENTS.md');
@@ -234,6 +238,7 @@ run('commandsWithFallback:额外 builtin 保留在基础命令之后', () => {
     'builtin:lsp',
     'builtin:sandbox',
     'builtin:memory',
+    'builtin:advisor',
     'builtin:custom',
   ]);
 });
@@ -603,4 +608,11 @@ run('Chinese prose and punctuation bound inline skill queries without consuming 
   for (const text of ['https://host/review', 'src/review', 'C:/review', 'foo$review']) {
     assert.equal(commandQueryAtCursor(text, text.length), null);
   }
+});
+
+run('advisor keeps multiword saved names together and supports off', () => {
+  assert.equal(parseExecutableBuiltinCommand('/advisor').args, '');
+  assert.equal(parseExecutableBuiltinCommand('/advisor --full My model').args, '--full My model');
+  assert.equal(parseExecutableBuiltinCommand('/advisor off').name, 'advisor');
+  assert.equal(parseExecutableBuiltinCommand('/advisor-test'), null);
 });

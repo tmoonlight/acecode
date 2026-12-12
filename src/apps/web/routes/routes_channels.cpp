@@ -176,6 +176,16 @@ void WebServer::Impl::register_channels() {
         });
     });
 
+    // 再点已勾选的平台时只核对现有绑定，无需重新打开会话。
+    CROW_ROUTE(app, "/api/channels/<string>/sessions/<string>").methods(crow::HTTPMethod::DELETE)
+    ([this, gate, run](const crow::request& req, const std::string& platform, const std::string& session_id) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        return run(req, [this, &platform, &session_id] {
+            deps.channel_host->platform(platform).unbind_owner_chat(session_id);
+            return deps.channel_host->snapshot();
+        });
+    });
+
     // 群聊代答设置(插件平台声明了 watched_groups 才可用,openspec add-channel-platform-plugins D5)。
     CROW_ROUTE(app, "/api/channels/<string>/settings").methods(crow::HTTPMethod::PUT)
     ([this, gate, run, respond, parse_body](const crow::request& req, const std::string& platform) {

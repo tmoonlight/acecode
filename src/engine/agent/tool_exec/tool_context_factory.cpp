@@ -19,11 +19,11 @@ ToolContextFactory::ToolContextFactory(
     PermissionManager& permissions, GoalRuntime& goal, EventDispatcher& events,
     AbortSignal& abort, SessionManager* session, const SkillRegistry* skills,
     const ToolCapabilityPolicy& policy, const AgentLoopConfig& config,
-    ProviderAccessor provider, BackgroundToolSignals background)
+    ProviderAccessor provider, BackgroundToolSignals background, ToolContext::ConsultAdvisor consult)
     : boundary_(boundary), security_(security), cache_(cache), permissions_(permissions),
       goal_(goal), events_(events), abort_signal_(abort), session_manager_(session),
       skill_registry_(skills), capability_policy_(policy), loop_cfg_(config),
-      provider_accessor_(std::move(provider)), background_(background) {}
+      provider_accessor_(std::move(provider)), background_(background), consult_(std::move(consult)) {}
 
 std::string ToolContextFactory::cwd() const { return boundary_.cwd(); }
 std::string ToolContextFactory::write_root() const { return boundary_.write_root(session_manager_); }
@@ -60,6 +60,7 @@ ToolContext ToolContextFactory::for_user_shell(
 
 ToolContext ToolContextFactory::for_tool() {
     ToolContext tool_ctx;
+    tool_ctx.consult_advisor = consult_;
     tool_ctx.cwd = boundary_.cwd();
     tool_ctx.write_root = write_root();
     tool_ctx.abort_flag = &abort_signal_.flag_for_legacy_api();

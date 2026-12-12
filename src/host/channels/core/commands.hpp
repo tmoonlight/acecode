@@ -13,7 +13,7 @@
 namespace acecode::channels::core {
 
 enum class CommandKind {
-    None, Help, Status, Stop, New, Sessions, Resume, Model, Mode, Yolo, Effort, Approve, Deny, Question,
+    None, Help, Status, Stop, New, Workspaces, Sessions, Resume, Model, Mode, Yolo, Effort, Approve, Deny, Question,
     // 与 Desktop 输入框相同的命令
     Compact, Init, Goal, Plan, Turn, Side, Lsp, Sandbox, Memory, Swarm,
     // IM 专有:技能列表、翻页、可引用会话列表(@ref)、回看最近几轮
@@ -48,7 +48,7 @@ const char* command_name(CommandKind kind);
 // 与 Desktop 同名、交给 daemon 内置命令执行的命令名(不带斜杠);其它命令返回空。
 const char* builtin_command_name(CommandKind kind);
 
-// 消息正文里的会话引用「@编号」:@ 前不是 ASCII 字母数字(或 . _ - @),后面是 1–3 位数字,
+// 消息正文里的会话引用「@编号」:@ 前不是 ASCII 字母数字(或 . _ - @),后面是 1–6 位数字,
 // 再往后不是 ASCII 字母数字。
 struct SessionRefMention {
     std::size_t offset = 0;  // '@' 的字节位置

@@ -10,6 +10,7 @@
 //      当前打开的会话不变,机主私聊收到提示;
 //   3. 同一会话换到另一个平台、从顶栏右键换回来都生效,打勾的始终是现在连着的;
 //   4. 只在内存里的新会话(项目内、无项目)也能换;子代理、已归档、不存在的会话被拒。
+//   5. 只有一个平台时，再点已勾选项解除绑定，图标随之消失，平台仍能重新绑定。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -138,11 +139,27 @@ try {
 
   await openMenu(row(one));
   check('没有通道在运行时没有菜单项', await entry.count() === 0);
-  for (const name of ['alpha', 'beta']) await call('POST', `/api/channels/${name}/enabled`, { enabled: true });
+  await call('POST', '/api/channels/alpha/enabled', { enabled: true });
+  check('首个通道已连接', await until(async () => (await call('GET', '/api/channels')).json.platforms
+    .some((item) => item.platform === 'alpha' && item.state === 'connected' && item.owner_chat)));
+  let menu = await channels(row(one));
+  await menu.pick('Alpha IM');
+  check('绑定后侧栏和顶栏显示图标', await until(async () => await platformOf(one) === 'alpha' && await titleIcon.count() === 1, ICON_MS));
+  menu = await channels(row(one));
+  check('唯一的平台已勾选', menu.listed === JSON.stringify([['Alpha IM', true]]), menu.listed);
+  await shot('single-channel-checked');
+  await menu.pick('Alpha IM');
+  check('再点一次解除绑定，侧栏和顶栏图标消失', await until(async () => await platformOf(one) === '' && await titleIcon.count() === 0, ICON_MS));
+  menu = await channels(row(one));
+  check('平台仍可用且勾选已清除', menu.listed === JSON.stringify([['Alpha IM', false]]), menu.listed);
+  await shot('single-channel-unchecked');
+  await page.keyboard.press('Escape');
+
+  await call('POST', '/api/channels/beta/enabled', { enabled: true });
   check('两个通道都在运行', await until(async () => (await call('GET', '/api/channels')).json.platforms
     .filter((item) => item.state === 'connected' && item.owner_chat).length === 2));
 
-  let menu = await channels(row(one));
+  menu = await channels(row(one));
   check('列出两个平台,都没打勾', menu.listed === listed(false, false), menu.listed);
   await menu.pick('Alpha IM');
   check('侧栏图标立即出现', await until(async () => await platformOf(one) === 'alpha', ICON_MS));
@@ -154,6 +171,9 @@ try {
   check('图标立即移到另一个会话', await until(async () => await platformOf(one) === '' && await platformOf(two) === 'alpha', ICON_MS));
   check('顶栏图标随之消失', await until(async () => await titleIcon.count() === 0, ICON_MS));
   check('打开的会话不变', (await title.innerText()).includes('Session One'));
+  const stale = await call('DELETE', `/api/channels/alpha/sessions/${one}`);
+  check('过期的解除请求保留新绑定', stale.status === 200 && stale.json.platforms
+    .some((item) => item.platform === 'alpha' && item.owner_chat?.session_id === two));
 
   menu = await channels(row(two));
   check('打勾的是现在连着的平台', menu.listed === listed(true, false), menu.listed);
@@ -185,10 +205,17 @@ try {
   }
   check('被拒之后绑定不变', await platformOf(one) === 'alpha');
 
-  await page.route('**/api/channels/*/sessions/*', (route) => route.fulfill({
-    status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'CHANNEL_ERROR', message: '会话不存在或无法打开' }),
-  }));
+  await page.route('**/api/channels/*/sessions/*', (route) => {
+    const message = route.request().method() === 'DELETE' ? '无法保存通道状态' : '会话不存在或无法打开';
+    return route.fulfill({
+      status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'CHANNEL_ERROR', message }),
+    });
+  });
+  menu = await channels(title);
+  await menu.pick('Alpha IM');
+  check('解除失败时显示原因', await until(async () => (await page.locator('body').innerText()).includes('无法保存通道状态'), 3000));
   menu = await channels(row(one));
+  check('解除失败后仍有勾选和图标', menu.listed === listed(true, false) && await platformOf(one) === 'alpha' && await titleIcon.count() === 1);
   await menu.pick('Beta IM');
   check('失败时提示原因', await until(async () => (await page.locator('body').innerText()).includes('切换消息通道失败:会话不存在或无法打开'), 3000));
 

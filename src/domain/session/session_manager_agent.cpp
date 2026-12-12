@@ -4,6 +4,20 @@
 
 namespace acecode {
 
+bool SessionManager::set_advisor(AdvisorChoice choice) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (choice.model_name.empty()) choice.full_text = false;
+    std::swap(choice, advisor_);
+    if (!created_ || update_meta()) return true;
+    std::swap(choice, advisor_);
+    return false;
+}
+
+AdvisorChoice SessionManager::current_advisor() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return advisor_;
+}
+
 void SessionManager::set_swarm_mode(std::string swarm_mode) {
     std::lock_guard<std::mutex> lk(mu_);
     if (swarm_mode == "off") swarm_mode.clear();
@@ -56,12 +70,14 @@ ChannelDelegate SessionManager::current_channel_delegate() const {
 
 // 群聊代答身份与蜂群身份一样随 meta 写出、随 resume 读回,共用这两个写读点。
 void SessionManager::write_swarm_identity_locked(SessionMeta& meta) const {
+    meta.advisor = advisor_;
     meta.swarm_mode = swarm_mode_;
     meta.agent_path = agent_path_;
     meta.channel_delegate = channel_delegate_;
 }
 
 void SessionManager::adopt_swarm_identity_locked(const SessionMeta& meta) {
+    advisor_ = meta.advisor;
     swarm_mode_ = meta.swarm_mode == "off" ? std::string{} : meta.swarm_mode;
     agent_path_ = meta.agent_path;
     channel_delegate_ = meta.channel_delegate;

@@ -4,7 +4,7 @@
 // 「机主与会话切换范围」,design D6):
 //   - 每个 IM 会话同一时刻绑定一个 ACECode 会话;第一条普通消息新建无项目会话
 //     (default 权限,不继承 daemon 的危险标志);绑定持久化,重启后续接。
-//   - /new 在当前位置新建;/sessions + /resume 切换(机主可选任意会话,其他人只能选
+//   - /new 在当前位置新建,机主可从 /workspaces 指定位置;/sessions + /resume 切换(机主可选任意会话,其他人只能选
 //     自己创建过的会话)。会话忙碌时也能切换:原会话转到后台继续执行,结束或停下等确认时
 //     在原 IM 会话里各提示一次,不再转发内容;切回后用 /history 回看。
 //   - 一个 ACECode 会话只绑定一个 IM 会话:被别处接管时通知原 IM 会话并解除绑定。
@@ -42,6 +42,13 @@ struct SkillListing {
     std::string description;
 };
 
+// /workspaces 只列桌面可见的工作区，编号与聊天最近一次查询的顺序对应。
+struct WorkspaceListing {
+    std::string hash;
+    std::string cwd;
+    std::string name;
+};
+
 // 消息里 @编号 引用会话后,交给模型的文本与随消息保存的引用信息(与 Web 的 session_references 同形)。
 struct SessionReferenceExpansion {
     std::string text;
@@ -67,6 +74,7 @@ struct ConversationDeps {
     SessionClient* sessions = nullptr;
     std::function<std::vector<nlohmann::json>(const std::string&)> pending_permissions;
     std::function<std::string(const std::string&)> session_cwd;
+    std::function<std::vector<WorkspaceListing>()> list_workspaces;
     std::function<std::vector<rc::RcSessionTarget>(const std::optional<std::string>&)> catalog;
     std::function<bool(const rc::RcSessionTarget&)> resume_target;
     std::function<std::vector<std::string>()> model_names;
@@ -142,6 +150,8 @@ public:
     // 已经绑着就什么都不做;通道没在运行、还没有机主或会话打不开时抛 std::runtime_error。
     // 与 handle() 串行调用(由 PlatformRuntime 的 process_mu_ 保证)。
     void switch_owner_chat(const rc::RcSessionTarget& target);
+    // 只解除仍指向该会话的机主私聊绑定。与换绑和入站处理串行。
+    void unbind_owner_chat(const std::string& session_id);
     // 机主私聊当前绑定的会话 {"session_id"}(还没绑定为空串);现在不能换绑时返回 null。
     nlohmann::json owner_chat_json() const;
 
@@ -188,8 +198,11 @@ private:
 
     // ---- conversation_commands.cpp ----
     // 记下这次分页输出(/more 翻页用)并回复第 page 页;list 非空时画成列表卡片。
-    void show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page = 1, CardList list = {});
-    void more(const im::Inbound& inbound, const std::string& argument);
+    void show_paged(const im::Inbound& inbound, PagedOutput output, std::size_t page = 1, CardList list = {},
+                    bool owner_only = false);
+    void more(const im::Inbound& inbound, const std::string& argument, bool owner);
+    void show_workspaces(const im::Inbound& inbound, const std::string& argument);
+    std::optional<WorkspaceListing> select_workspace(const im::Inbound& inbound, const std::string& argument);
     // /sessions 与 @ref 共用:按参数(空 / 关键词 / 页码)建立或翻看列表。
     void show_session_list(const im::Inbound& inbound, bool owner, const std::string& argument, bool refs);
     SessionList build_session_list(const std::string& key, bool owner, const std::optional<std::string>& query,
@@ -213,11 +226,12 @@ private:
     bool post_task(std::function<void(Conversations&)> task);
     void task_loop();
     void stop_tasks();
-    void new_session(const im::Inbound& inbound);
-    BindingRecord create_binding(const im::Address& address, const std::optional<BindingRecord>& near);
+    void new_session(const im::Inbound& inbound, const std::string& argument);
+    BindingRecord create_binding(const im::Address& address, const std::optional<WorkspaceListing>& workspace);
     // 换下来的旧会话仍在执行时,left 收到给用户的说明(它已转到后台)。
     std::shared_ptr<Projection> ensure_projection(const BindingRecord& record, std::string* left = nullptr);
     std::shared_ptr<Projection> projection_for(const std::string& key) const;
+    std::shared_ptr<Projection> take_projection(const std::string& key);
     // 返回值同 ensure_projection 的 left。
     std::string switch_binding(const BindingRecord& record);
     // ---- conversation_background.cpp ----
@@ -253,10 +267,12 @@ private:
     std::map<std::string, std::shared_ptr<Projection>> projections_;
     std::map<std::string, SessionList> session_lists_;  // IM 会话 → 最近一次 /sessions
     std::map<std::string, SessionList> ref_lists_;      // IM 会话 → 最近一次 @ref
+    std::map<std::string, std::vector<WorkspaceListing>> workspace_lists_;
     struct Pager {
         PagedOutput output;
         std::size_t page = 1;
         CardList list;
+        bool owner_only = false;
     };
     std::map<std::string, Pager> pagers_;  // IM 会话 → 最近一次分页输出
     struct Background {

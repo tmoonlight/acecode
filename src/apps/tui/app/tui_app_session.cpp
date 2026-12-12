@@ -28,6 +28,7 @@
 #include "session_host/memory_runtime.hpp"
 #include "hooks/hook_manager.hpp"
 #include "provider/auto_review_model.hpp"
+#include "session_host/advisor_command.hpp"
 #include "provider/model_resolver.hpp"
 #include "platform/power_inhibitor.hpp"
 #include "platform/terminal/terminal_title.hpp"
@@ -54,6 +55,13 @@ void TuiApp::initialize_agent() {
     loop_services.memory = services_->memory->service();
     loop_services.skills = services_->skills->snapshot();
     loop_services.prompt_config = bind(&TuiApp::prompt_config_snapshot);
+    // The advisor and the permission reviewer have separate per-session provider caches.
+    loop_services.advisor_provider =
+        [cache = std::make_shared<AutoReviewProviderCache>(), config = bind(&TuiApp::config_snapshot)]
+        (const std::string& name) {
+            auto profile = advisor_profile(config(), name);
+            return profile ? cache->resolve({name, std::move(profile)}) : nullptr;
+        };
     // 自动模式（试验）的裁决模型:每次裁决读已发布的配置;没配置时返回空,用当前模型。
     loop_services.review_provider =
         [cache = std::make_shared<AutoReviewProviderCache>(),

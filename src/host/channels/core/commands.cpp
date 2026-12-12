@@ -38,6 +38,7 @@ constexpr CommandSpec kCommands[] = {
     {CommandKind::Status, "/status", "/st"},
     {CommandKind::Stop, "/stop", "/x"},
     {CommandKind::New, "/new", "/n"},
+    {CommandKind::Workspaces, "/workspaces", "/w /ws /workspace"},
     {CommandKind::Sessions, "/sessions", "/s /session"},
     {CommandKind::Resume, "/resume", "/r"},
     {CommandKind::Model, "/model", "/m /models"},
@@ -46,7 +47,7 @@ constexpr CommandSpec kCommands[] = {
     {CommandKind::Effort, "/effort", "/e"},
     {CommandKind::Approve, "/approve", "/a"},
     {CommandKind::Deny, "/deny", "/d"},
-    {CommandKind::Question, "/aq", ""},
+    {CommandKind::Question, "/aq", "/q"},
     {CommandKind::Compact, "/compact", "/c"},
     {CommandKind::Init, "/init", "/i"},
     {CommandKind::Goal, "/goal", "/g"},
@@ -89,6 +90,16 @@ const CommandSpec* spec_for(CommandKind kind) {
 void validate(Command& command) {
     const auto& argument = command.argument;
     switch (command.kind) {
+        case CommandKind::New: {
+            const auto end = argument.find_first_of(" \t\r\n=");
+            const auto flag = argument.substr(0, end);
+            if (flag == "--workspace" || flag == "-w") {
+                command.argument = end == std::string::npos ? std::string{} : trim(argument.substr(end + 1));
+                if (command.argument.empty())
+                    command.error = "请指定工作区。先发 /w 查看列表，再发 /n <编号或名称>。";
+            }
+            break;
+        }
         case CommandKind::Resume:
             if (argument.empty()) command.error = "用法:/resume <编号或会话 ID>(简写 /r)。先发 /s 查看可切换的会话。";
             break;
@@ -163,7 +174,8 @@ struct MenuSpec {
 constexpr MenuSpec kMenu[] = {
     {CommandKind::Status, "会话", "", "当前会话、模型和待处理事项", ""},
     {CommandKind::Stop, "会话", "", "停止当前回合", ""},
-    {CommandKind::New, "会话", "", "新建会话", ""},
+    {CommandKind::Workspaces, "会话", "[关键词|页码]", "列出或搜索工作区", ""},
+    {CommandKind::New, "会话", "[工作区编号|名称]", "新建会话", ""},
     {CommandKind::Sessions, "会话", "[关键词|页码]", "列出或搜索可切换的会话", ""},
     {CommandKind::Resume, "会话", "<编号|会话 ID>", "切换会话", ""},
     {CommandKind::History, "会话", "[轮数]", "回看当前会话最近几轮(默认 1 轮,最新的在前)", ""},
@@ -187,7 +199,7 @@ constexpr MenuSpec kMenu[] = {
     {CommandKind::Approve, "确认", "<编号>", "允许权限请求(仅这一次)",
      "/approve(/a) <编号>、/deny(/d) <编号> 处理权限请求"},
     {CommandKind::Deny, "确认", "<编号>", "拒绝权限请求", "-"},
-    {CommandKind::Question, "确认", "<序号|答案>", "回答提问", "/aq 回答提问"},
+    {CommandKind::Question, "确认", "<序号|答案>", "回答提问", ""},
 };
 
 // 简写:别名表里的第一个(没有别名时为空)。
@@ -275,10 +287,10 @@ std::vector<SessionRefMention> find_session_ref_mentions(const std::string& text
     for (std::size_t i = 0; i < text.size(); ++i) {
         if (text[i] != '@' || (i > 0 && word_char(text[i - 1]))) continue;
         std::size_t end = i + 1;
-        while (end < text.size() && end - i <= 3 && text[end] >= '0' && text[end] <= '9') ++end;
+        while (end < text.size() && end - i <= 6 && text[end] >= '0' && text[end] <= '9') ++end;
         const auto digits = end - i - 1;
-        if (digits == 0 || digits > 3) continue;
-        // 后面紧跟 ASCII 字母数字(@12ab、@1234)不算引用;中文、标点、空白都可以。
+        if (digits == 0 || digits > 6) continue;
+        // 后面紧跟 ASCII 字母数字(@12ab、@1234567)不算引用;中文、标点、空白都可以。
         if (end < text.size() && std::isalnum(static_cast<unsigned char>(text[end]))) continue;
         mentions.push_back({i, end - i, static_cast<std::size_t>(std::stoul(text.substr(i + 1, digits)))});
         i = end - 1;
@@ -313,7 +325,9 @@ std::string help(bool owner) {
     return text;
 }
 
-std::string help_owner_note() { return "(你只能在自己创建的会话之间切换和引用;/memory 只有机主可用。)"; }
+std::string help_owner_note() {
+    return "(你只能在自己创建的会话之间切换和引用。只有机主可以查询或指定工作区、管理记忆。)";
+}
 
 std::string pairing_notice() {
     return "你还没有被授权使用这个 ACECode 机器人。已向机主发送请求,机主在 ACECode 设置页批准后,"

@@ -138,7 +138,7 @@ TEST(ChannelCards, PagedListCardShowsOnlyThatPage) {
         item.title = "会话 " + std::to_string(i);
         list.items.push_back(item);
     }
-    const auto output = paginate_rows(list.title, rows);
+    const auto output = paginate_rows(list.title, rows, 10);
     ASSERT_EQ(output.pages.size(), 2u);
     const auto card = paged_card(output, 2, list);
     EXPECT_EQ(card.value("type", ""), "list");
@@ -170,16 +170,15 @@ TEST(ChannelCards, CardBookClosesByTagAndForgetsOldest) {
     EXPECT_EQ(book.close_tag_prefix("q:r1:").size(), 1u);
 }
 
-// 场景:/help 改成由命令表生成(同一张表还生成命令菜单卡片与插件的命令补全)。
-// 期望:没有卡片能力的平台收到的帮助文字与改动前逐字相同。
-// 回归保护:命令表重构不能改变 QQ / 微信等平台上 /help 的回复。
-TEST(ChannelCards, HelpTextIsByteIdenticalToTheOldLiteral) {
-    const std::string legacy =
+// 无卡片能力的平台收到的完整文字帮助，覆盖简写、参数和权限提示。
+TEST(ChannelCards, HelpTextIncludesAllCommands) {
+    const std::string expected =
         "可用命令(括号内是简写):\n"
         "【会话】\n"
         "/status(/st) 当前会话、模型和待处理事项\n"
         "/stop(/x) 停止当前回合\n"
-        "/new(/n) 新建会话\n"
+        "/workspaces(/w) [关键词|页码] 列出或搜索工作区\n"
+        "/new(/n) [工作区编号|名称] 新建会话\n"
         "/sessions(/s) [关键词|页码] 列出或搜索可切换的会话\n"
         "/resume(/r) <编号|会话 ID> 切换会话\n"
         "/history(/hi) [轮数] 回看当前会话最近几轮(默认 1 轮,最新的在前)\n"
@@ -204,10 +203,11 @@ TEST(ChannelCards, HelpTextIsByteIdenticalToTheOldLiteral) {
         "/lsp(/l) 语言服务器状态\n"
         "【确认】\n"
         "/approve(/a) <编号>、/deny(/d) <编号> 处理权限请求\n"
-        "/aq 回答提问\n"
+        "/aq(/q) <序号|答案> 回答提问\n"
         "其它文字会直接发给当前会话。";
-    EXPECT_EQ(texts::help(true), legacy);
-    EXPECT_EQ(texts::help(false), legacy + "\n(你只能在自己创建的会话之间切换和引用;/memory 只有机主可用。)");
+    EXPECT_EQ(texts::help(true), expected);
+    EXPECT_EQ(texts::help(false),
+              expected + "\n(你只能在自己创建的会话之间切换和引用。只有机主可以查询或指定工作区、管理记忆。)");
 }
 
 // 场景:交给插件的命令表(set_commands)。

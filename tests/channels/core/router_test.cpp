@@ -2,6 +2,8 @@
 
 #include "channels/core/conversations.hpp"
 #include "test_support/channels/core_fakes.hpp"
+#include "utils/cwd_hash.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -54,6 +56,10 @@ protected:
     void make_conversations() {
         ConversationDeps deps;
         deps.sessions = &sessions;
+        deps.list_workspaces = [this] {
+            ++workspace_queries;
+            return workspaces;
+        };
         deps.pending_permissions = [](const std::string&) { return std::vector<nlohmann::json>{}; };
         deps.session_cwd = [this](const std::string& id) {
             std::lock_guard<std::mutex> lock(sessions.mu);
@@ -143,6 +149,18 @@ protected:
         const auto record = store->binding(private_address(user).key());
         return record ? record->session_id : std::string{};
     }
+    void add_workspace(const std::string& name) {
+        const auto dir = home_dir / ("project-" + std::to_string(workspaces.size()));
+        std::filesystem::create_directories(dir);
+        const auto cwd = path_to_utf8(dir);
+        workspaces.push_back({compute_cwd_hash(cwd), cwd, name});
+    }
+    void ask_question(const std::string& id) {
+        sessions.emit(id, SessionEventKind::QuestionRequest,
+                      {{"request_id", "q1"},
+                       {"questions", {{{"id", "pick"}, {"header", "选择"}, {"text", "选哪个?"},
+                                       {"options", {{{"label", "A"}}, {{"label", "B"}}}}}}}});
+    }
 
     std::filesystem::path home_dir;
     std::unique_ptr<channels::test::Home> home;
@@ -158,6 +176,8 @@ protected:
     std::map<std::string, SessionModelState> model_states;
     bool fail_controls = false;
     std::vector<SkillListing> skills;
+    std::vector<WorkspaceListing> workspaces;
+    int workspace_queries = 0;
     std::function<SideQuestionResult(const std::string&, const std::string&, SideChatCancellation&)> side;
     std::vector<std::vector<rc::RcSessionTarget>> referenced;
     int binding_changes = 0;
@@ -249,6 +269,133 @@ TEST_F(ChannelRouter, NewSessionFollowsCurrentWorkspace) {
     EXPECT_TRUE(transport->wait_said("已新建会话(proj)"));
     EXPECT_FALSE(transport->said("后台"));       // 原会话空闲:直接换掉,没有后台提示
     EXPECT_TRUE(sessions.input_log().empty());  // 命令本身不进会话
+}
+
+TEST_F(ChannelRouter, WorkspaceSearchAndNewUseTheLastListIndependentlyOfSessions) {
+    add_workspace("其他");
+    add_workspace("项目 Alpha");
+    add_workspace("项目 Beta");
+    const auto target = workspaces[2];
+    send("1", "/workspaces 项目", "m1");
+    ASSERT_TRUE(transport->wait_said("2. 项目 Beta"));
+    EXPECT_FALSE(transport->said("其他"));
+    EXPECT_TRUE(bound("1").empty());
+    EXPECT_TRUE(sessions.created_log().empty());
+
+    sessions.add_session("old", "C:/other", "old-hash", false, "旧会话");
+    send("1", "/s", "m2");
+    std::swap(workspaces[0], workspaces[2]);
+    send("1", "/n 2", "m3");
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_EQ(created.front().second.cwd, target.cwd);
+    EXPECT_EQ(created.front().second.workspace_hash, target.hash);
+    EXPECT_FALSE(created.front().second.no_workspace);
+    EXPECT_FALSE(created.front().second.inherit_dangerous_mode);
+    EXPECT_EQ(created.front().second.permission_mode, "default");
+    EXPECT_EQ(bound("1"), created.front().first);
+    EXPECT_TRUE(transport->wait_said("已新建会话(项目 Beta)"));
+    send("1", "/w", "m4");
+    EXPECT_TRUE(transport->wait_said("(当前)"));
+    send("1", "/r 1", "m5");
+    EXPECT_EQ(bound("1"), "old");
+    EXPECT_TRUE(sessions.input_log().empty());
+}
+
+TEST_F(ChannelRouter, NewByNameOrRegisteredPathWorksWithoutListingAndWhileBusy) {
+    add_workspace("My Project");
+    add_workspace("第二个");
+    send("1", "/new --workspace My Project", "m1");
+    ASSERT_FALSE(bound("1").empty());
+    sessions.set_busy(bound("1"), true);
+    send("1", "/n -w " + workspaces[1].cwd, "m2");
+    EXPECT_TRUE(transport->wait_said("后台"));
+    send("1", "/n", "m3");
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 3u);
+    EXPECT_EQ(created[0].second.workspace_hash, workspaces[0].hash);
+    EXPECT_EQ(created[1].second.workspace_hash, workspaces[1].hash);
+    EXPECT_EQ(created[2].second.workspace_hash, workspaces[1].hash);
+    EXPECT_TRUE(sessions.abort_log().empty());
+}
+
+TEST_F(ChannelRouter, InvalidOrStaleWorkspaceNeverCreatesOrChangesBinding) {
+    add_workspace("同名");
+    add_workspace("同名");
+    send("1", "/n", "m0");
+    const auto original = bound("1");
+    send("1", "/n 1", "m1");
+    EXPECT_TRUE(transport->wait_said("编号无效"));
+    send("1", "/new 同名", "m2");
+    EXPECT_TRUE(transport->wait_said("多个同名工作区"));
+    send("1", "/w", "m3");
+    send("1", "/n 0", "m4");
+    send("1", "/n 3", "m5");
+    send("1", "/new " + path_to_utf8(home_dir), "m6");
+    send("1", "/n -w", "m7");
+    workspaces.erase(workspaces.begin());
+    send("1", "/n 1", "m8");
+    EXPECT_TRUE(transport->wait_said("工作区不存在或不可用"));
+    send("1", "/w missing", "m9");
+    EXPECT_TRUE(transport->wait_said("没有匹配"));
+    send("1", "/n 2", "m10");
+    ASSERT_TRUE(std::filesystem::remove(path_from_utf8(workspaces.front().cwd)));
+    send("1", "/n 同名", "missing-dir");
+    workspaces.front().cwd = path_to_utf8(home_dir);
+    send("1", "/n 同名", "m11");
+    EXPECT_EQ(bound("1"), original);
+    EXPECT_EQ(sessions.created_log().size(), 1u);
+    EXPECT_TRUE(sessions.input_log().empty());
+}
+
+TEST_F(ChannelRouter, WorkspacePagesAndNumbersAreScopedToChat) {
+    for (int i = 1; i <= 12; ++i) add_workspace("Project " + std::to_string(i));
+    workspaces.resize(2000, workspaces.front());
+    workspaces.push_back({"last", "", "Final"});
+    const auto group = group_address("-100", "1");
+    send(message(group, "/w", "g1"));
+    ASSERT_TRUE(transport->wait_said("第 1/2 页"));
+    EXPECT_FALSE(transport->said(workspaces[0].cwd));
+    send(message(group, "/mr", "g2"));
+    EXPECT_TRUE(transport->wait_said("2001. Final"));
+    send("1", "/n 11", "m1");
+    EXPECT_TRUE(bound("1").empty());
+    send("1", "/w Project 12", "m2");
+    send(message(group, "/w 1", "g3"));
+    send(message(group, "/n 11", "g4"));
+    send("1", "/n 1", "m3");
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 2u);
+    EXPECT_EQ(created[0].second.workspace_hash, workspaces[10].hash);
+    EXPECT_EQ(created[1].second.workspace_hash, workspaces[11].hash);
+}
+
+TEST_F(ChannelRouter, NonOwnerCannotListOrTargetWorkspacesButCanStillUseNew) {
+    add_workspace("PrivateProject");
+    send("2", "/w", "m1");
+    send("2", "/n 1", "m2");
+    send("2", "/new " + workspaces[0].hash, "m3");
+    EXPECT_EQ(count_said(*transport, "只有机主"), 3u);
+    EXPECT_FALSE(transport->said("PrivateProject"));
+    EXPECT_EQ(workspace_queries, 0);
+    EXPECT_TRUE(bound("2").empty());
+    send("2", "/n", "m4");
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_TRUE(created.front().second.no_workspace);
+}
+
+TEST_F(ChannelRouter, WorkspacePagerChecksOwnerAgain) {
+    workspaces.resize(2000, {"first", "", "Project"});
+    workspaces.push_back({"last", "", "Final"});
+    send("1", "/w", "m1");
+    ASSERT_TRUE(transport->wait_said("第 1/2 页"));
+    store->update_config([](PlatformConfig& config) { config.owner = "user:2"; });
+    send("1", "/mr", "m2");
+    EXPECT_TRUE(transport->wait_said("没有可以翻页的内容"));
+    EXPECT_FALSE(transport->said("2001. Final"));
+    send("1", "/n 1", "m3");
+    EXPECT_TRUE(sessions.created_log().empty());
 }
 
 // 场景:绑定会话正在执行(模型在推理)时 /resume 到另一个会话,原会话随后输出正文并结束;
@@ -554,20 +701,22 @@ TEST_F(ChannelRouter, PermissionRequestsFirstAnswerWins) {
 // 期望:作为插话交给当前提问,不作为新的普通输入排队。
 TEST_F(ChannelRouter, PlainTextDuringQuestionInterjects) {
     send("1", "开始", "m1");
-    const auto id = bound("1");
-    sessions.emit(id, SessionEventKind::QuestionRequest,
-                  {{"request_id", "q1"},
-                   {"questions",
-                    {{{"id", "pick"},
-                      {"header", "选择"},
-                      {"text", "选哪个?"},
-                      {"options", {{{"label", "A"}}, {{"label", "B"}}}}}}}});
+    ask_question(bound("1"));
     ASSERT_TRUE(transport->wait_said("/aq"));
     send("1", "我想要 C", "m2");
     ASSERT_EQ(sessions.interjections.size(), 1u);
     EXPECT_EQ(sessions.interjections[0].request_id, "q1");
     EXPECT_EQ(sessions.interjections[0].input.text, "我想要 C");
     EXPECT_EQ(sessions.input_log().size(), 1u);
+}
+
+TEST_F(ChannelRouter, ShortQuestionCommandSubmitsAnAnswer) {
+    send("1", "/n", "m1");
+    ask_question(bound("1"));
+    ASSERT_TRUE(transport->wait_said("/aq"));
+    send("1", "/q 1", "m2");
+    EXPECT_EQ(sessions.answered.count("q1"), 1u);
+    EXPECT_TRUE(sessions.input_log().empty());
 }
 
 // 场景:联系人发来带识别文字的语音,以及一段视频。
@@ -665,26 +814,23 @@ std::string two_digits(int value) {
     return buffer;
 }
 
-// 场景:机主有 25 个会话,用简写 /s 列出,/mr 翻页,/s 3 直接看第三页,再 /r 15 切换。
-// 期望:每页 10 条、编号跨页连续;/r 15 切到列表里第 15 个会话(不是当前页的第 5 个)。
-// 回归:旧版 /sessions 只列 10 条,/sessions more 一次性列 50 条,超出单条消息长度。
 TEST_F(ChannelRouter, SessionListPaginatesWithContinuousNumbers) {
-    for (int i = 1; i <= 25; ++i)
-        sessions.add_session("s-" + two_digits(i), "C:/work/p", "hash-p", false, "会话 " + two_digits(i));
+    for (int i = 1001; i <= 3001; ++i)
+        sessions.add_session("s-" + std::to_string(i), "C:/work/p", "hash-p", false, "会话 " + std::to_string(i));
     send("1", "/s", "m1");
-    ASSERT_TRUE(transport->wait_said("第 1/3 页"));
-    EXPECT_TRUE(transport->said("1. 会话 01"));
-    EXPECT_FALSE(transport->said("11. 会话 11"));
+    ASSERT_TRUE(transport->wait_said("第 1/2 页"));
+    EXPECT_TRUE(transport->said("2000. 会话 3000"));
+    EXPECT_FALSE(transport->said("2001. 会话 3001"));
     send("1", "/mr", "m2");
-    ASSERT_TRUE(transport->wait_said("11. 会话 11"));
-    EXPECT_TRUE(transport->said("第 2/3 页"));
-    send("1", "/s 3", "m3");
-    ASSERT_TRUE(transport->wait_said("21. 会话 21"));
-    EXPECT_TRUE(transport->said("(最后一页)"));
-    send("1", "/mr", "m4");
+    ASSERT_TRUE(transport->wait_said("2001. 会话 3001"));
+    send("1", "/s 会话", "m3");
+    EXPECT_EQ(count_said(*transport, "第 1/2 页"), 2u);
+    send("1", "/s 2", "m4");
+    EXPECT_EQ(count_said(*transport, "2001. 会话 3001"), 2u);
+    send("1", "/mr", "m5");
     EXPECT_TRUE(transport->wait_said("已经是最后一页"));
-    send("1", "/r 15", "m5");
-    EXPECT_EQ(bound("1"), "s-15");
+    send("1", "/r 2001", "m6");
+    EXPECT_EQ(bound("1"), "s-3001");
 }
 
 // 场景:/s 后面直接跟关键词(不再需要 search),以及旧写法 /sessions search。
@@ -719,11 +865,12 @@ TEST_F(ChannelRouter, SkillsListPaginatesAndFilters) {
     send("1", "/sk", "m1");
     ASSERT_TRUE(transport->wait_said("可用技能"));
     EXPECT_TRUE(transport->said("1. /review — 代码审查"));
-    EXPECT_TRUE(transport->said("第 1/2 页"));
+    EXPECT_TRUE(transport->said("13. /skill-12"));
+    EXPECT_FALSE(transport->said("第 1/2 页"));
     send("1", "/sk 审查", "m2");
     ASSERT_TRUE(transport->wait_said("匹配「审查」的技能"));
     send("1", "/sk 9", "m3");
-    EXPECT_TRUE(transport->wait_said("只有 2 页"));
+    EXPECT_TRUE(transport->wait_said("只有 1 页"));
 }
 
 // 场景:先 @ref 列出可引用的会话,再发「对比@1和@2的结论」(中文常不加空格)。

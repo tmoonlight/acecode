@@ -20,6 +20,7 @@
 #include "tool/tool_executor.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
+#include "workspace/workspace_registry.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -434,6 +435,40 @@ TEST_F(ImChannelsEndToEnd, TelegramGroupNeedsApprovalAndMention) {
     ASSERT_TRUE(wait_until([&] { return telegram_sent(-100, "群里的答复"); }));
     EXPECT_FALSE(model_saw("大家好"));
     EXPECT_FALSE(bound("telegram", "-100", "42").empty());
+}
+
+TEST_F(ImChannelsEndToEnd, TelegramListsEmptyDesktopWorkspaceAndCreatesThere) {
+    start_host();
+    connect_telegram_as_owner();
+    const auto projects = path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects");
+    desktop::WorkspaceRegistry workspaces;
+    const auto visible = workspaces.register_new(projects, workspace);
+    ASSERT_TRUE(workspaces.set_name(projects, visible.hash, "Empty Project"));
+    fs::create_directories(home / "HiddenProject");
+    const auto hidden = workspaces.register_new(projects, path_to_utf8(home / "HiddenProject"));
+    ASSERT_TRUE(workspaces.hide(projects, hidden.hash));
+
+    telegram.push_update(telegram_message(42, "private", 42, 2, "/w"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "1. Empty Project"); }));
+    EXPECT_FALSE(telegram_sent(42, "HiddenProject"));
+    EXPECT_TRUE(bound("telegram", "42", "42").empty());
+    EXPECT_TRUE(client->list_sessions().empty());
+
+    telegram.push_update(telegram_message(42, "private", 42, 3, "/n 1"));
+    ASSERT_TRUE(wait_until([&] { return !bound("telegram", "42", "42").empty(); }));
+    const auto sessions = client->list_sessions();
+    ASSERT_EQ(sessions.size(), 1u);
+    EXPECT_EQ(sessions[0].id, bound("telegram", "42", "42"));
+    EXPECT_EQ(sessions[0].workspace_hash, visible.hash);
+    EXPECT_EQ(path_from_utf8(sessions[0].cwd), path_from_utf8(workspace));
+    EXPECT_FALSE(sessions[0].no_workspace);
+
+    ASSERT_TRUE(workspaces.hide(projects, visible.hash));
+    telegram.push_update(telegram_message(42, "private", 42, 4, "/new 1"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "工作区不存在或不可用"); }));
+    EXPECT_EQ(bound("telegram", "42", "42"), sessions[0].id);
+    EXPECT_EQ(client->list_sessions().size(), 1u);
+    EXPECT_EQ(provider->turn_count(), 0);
 }
 
 // 场景:机主先在私聊里开始,然后 /sessions 列出会话、/resume 切到一个工作区会话继续提问,

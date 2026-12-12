@@ -47,7 +47,7 @@ struct GlobalSessionCatalogOptions {
     // Absent or empty means metadata-only discovery. A non-empty query reuses
     // each project's existing user-message index and annotates matching rows.
     std::optional<std::string> content_query;
-    int content_limit_per_project = 100;
+    int content_limit_per_project = 100; // -1 requests all matches for paged IM lists.
 
     // Project scans use a bounded worker pool. Zero selects the default cap.
     std::size_t max_workers = 0;

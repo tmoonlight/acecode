@@ -118,6 +118,12 @@ std::shared_ptr<Projection> Conversations::projection_for(const std::string& key
     return it == projections_.end() ? nullptr : it->second;
 }
 
+std::shared_ptr<Projection> Conversations::take_projection(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto node = projections_.extract(key);
+    return node.empty() ? nullptr : std::move(node.mapped());
+}
+
 HandleOutcome Conversations::handle(const im::Inbound& inbound) {
     HandleOutcome outcome;
     // 本人账号模型的群消息只进群聊代答缓冲:不解析命令、不走配对审批,不在群里回复。
@@ -181,13 +187,24 @@ void Conversations::dispatch(const im::Inbound& inbound, bool owner) {
         LOG_INFO("[channels/" + platform_ + "] command " + command_name(command.kind) + " in " +
                  label_for(inbound.address) + " chat " + inbound.address.chat);
     }
+    if (command.kind == CommandKind::Workspaces || (command.kind == CommandKind::New && !command.argument.empty())) {
+        if (!owner) {
+            reply(inbound, "只有机主可以查询或指定工作区。");
+            return;
+        }
+        if (!deps_.list_workspaces) {
+            reply(inbound, "当前 ACECode 不支持查询工作区。");
+            return;
+        }
+    }
     switch (command.kind) {
         case CommandKind::Help: show_help(inbound, owner); return;
+        case CommandKind::Workspaces: show_workspaces(inbound, command.argument); return;
         case CommandKind::Sessions: list_sessions(inbound, owner, command.argument); return;
         case CommandKind::RefList: show_session_list(inbound, owner, command.argument, true); return;
-        case CommandKind::More: more(inbound, command.argument); return;
+        case CommandKind::More: more(inbound, command.argument, owner); return;
         case CommandKind::Resume: resume(inbound, owner, command.argument); return;
-        case CommandKind::New: new_session(inbound); return;
+        case CommandKind::New: new_session(inbound, command.argument); return;
         case CommandKind::None: submit(inbound); return;
         default: handle_bound_command(inbound, command, owner); return;
     }
@@ -290,8 +307,9 @@ void Conversations::handle_bound_command(const im::Inbound& inbound, const Comma
             return;
         }
         case CommandKind::Question: {
-            const auto action = projection->with_questions(
-                [&inbound](rc::ChannelQuestionBridge& questions) { return questions.handle_input(inbound.text); });
+            const auto action = projection->with_questions([&command](rc::ChannelQuestionBridge& questions) {
+                return questions.handle_input(std::string(command_name(command.kind)) + " " + command.argument);
+            });
             projection->emit_question_action(action);
             if (!action.submission) return;
             // respond_question 可能同步触发 QuestionClosed,必须在问题状态机锁外调用。
@@ -362,13 +380,14 @@ void Conversations::resume(const im::Inbound& inbound, bool owner, const std::st
     reply(inbound, text ? *text : texts::session_missing());
 }
 
-BindingRecord Conversations::create_binding(const im::Address& address, const std::optional<BindingRecord>& near) {
+BindingRecord Conversations::create_binding(const im::Address& address,
+                                            const std::optional<WorkspaceListing>& workspace) {
     SessionOptions options;
     options.permission_mode = "default";
     options.inherit_dangerous_mode = false;
-    if (near && !near->no_workspace) {
-        options.cwd = near->cwd;
-        options.workspace_hash = near->workspace_hash;
+    if (workspace) {
+        options.cwd = workspace->cwd;
+        options.workspace_hash = workspace->hash;
     } else {
         options.no_workspace = true;
     }
@@ -385,11 +404,19 @@ BindingRecord Conversations::create_binding(const im::Address& address, const st
     return record;
 }
 
-void Conversations::new_session(const im::Inbound& inbound) {
-    const auto current = store_.binding(inbound.address.key());
-    const auto record = create_binding(inbound.address, current);
+void Conversations::new_session(const im::Inbound& inbound, const std::string& argument) {
+    std::optional<WorkspaceListing> workspace;
+    if (!argument.empty()) {
+        workspace = select_workspace(inbound, argument);
+        if (!workspace) return;
+    } else if (const auto current = store_.binding(inbound.address.key()); current && !current->no_workspace) {
+        workspace = WorkspaceListing{current->workspace_hash, current->cwd, {}};
+    }
+    const auto record = create_binding(inbound.address, workspace);
     const auto left = switch_binding(record);
-    reply(inbound, texts::new_session(binding_location_label(record)) + (left.empty() ? "" : "\n" + left));
+    const auto location = workspace && !workspace->name.empty() ? one_line(workspace->name, 64)
+                                                                : binding_location_label(record);
+    reply(inbound, texts::new_session(location) + (left.empty() ? "" : "\n" + left));
 }
 
 std::shared_ptr<Projection> Conversations::ensure_projection(const BindingRecord& record, std::string* left) {
@@ -443,17 +470,8 @@ bool Conversations::release_session(const std::string& session_id, const std::st
             released = true;
             continue;
         }
-        std::shared_ptr<Projection> projection;
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            const auto it = projections_.find(key);
-            if (it != projections_.end()) {
-                projection = it->second;
-                projections_.erase(it);
-            }
-        }
         const auto notice = texts::bound_elsewhere(taker_label);
-        if (projection) {
+        if (auto projection = take_projection(key)) {
             projection->say(notice, nlohmann::json::object());
             projection->stop();
         } else {
@@ -624,6 +642,7 @@ void Conversations::shutdown() {
         background.swap(background_);
         session_lists_.clear();
         ref_lists_.clear();
+        workspace_lists_.clear();
         pagers_.clear();
     }
     for (auto& [key, projection] : projections) projection->stop();

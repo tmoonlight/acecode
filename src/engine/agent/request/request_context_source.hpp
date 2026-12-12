@@ -21,6 +21,7 @@ struct LoopExecutionPolicy {
 };
 }
 namespace acecode::agent {
+class AdvisorTurn;
 
 // Fixed services plus owned configuration/capability snapshots. A turn copies
 // this value once, and every request/compaction within that turn retains it.
@@ -36,6 +37,7 @@ struct RequestContextSource {
     ToolCapabilityPolicy tool_policy;
     LoopExecutionPolicy loop;
     SwarmContext swarm;
+    std::shared_ptr<AdvisorTurn> advisor; // Shared with the joined tool batch for this turn only.
     // 群聊代答会话的系统提示补充(channel_delegate.hpp);普通会话为空。
     std::string delegate_context;
 };

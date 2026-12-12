@@ -2,6 +2,8 @@
 
 #include "channels/core/conversations.hpp"
 #include "test_support/channels/core_fakes.hpp"
+#include "utils/cwd_hash.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -39,6 +41,7 @@ protected:
         });
         ConversationDeps deps;
         deps.sessions = &sessions;
+        deps.list_workspaces = [this] { return workspaces; };
         deps.pending_permissions = [](const std::string&) { return std::vector<nlohmann::json>{}; };
         deps.session_cwd = [this](const std::string& id) {
             std::lock_guard<std::mutex> lock(sessions.mu);
@@ -95,6 +98,7 @@ protected:
     std::filesystem::path home_dir;
     std::unique_ptr<channels::test::Home> home;
     FakeSessions sessions;
+    std::vector<WorkspaceListing> workspaces;
     std::shared_ptr<FakeTransport> transport;
     std::shared_ptr<TransportSlot> slot = std::make_shared<TransportSlot>();
     std::unique_ptr<ChannelStore> store;
@@ -116,6 +120,30 @@ TEST_F(RichRouter, HelpIsAMenuCard) {
         if (item.value("name", "") == "/resume") resume_fills = item.value("fill", "") == "/resume ";
     EXPECT_TRUE(resume_fills);
     EXPECT_TRUE(transport->texts().empty());
+}
+
+TEST_F(RichRouter, WorkspaceCardUsesStableHashAndChecksVisibilityAgain) {
+    const auto cwd = path_to_utf8(home_dir);
+    const auto hash = compute_cwd_hash(cwd);
+    workspaces.push_back({hash, cwd, "Demo"});
+    send("/w", "m1");
+    const auto card = wait_card("list");
+    ASSERT_TRUE(card.is_object());
+    EXPECT_NE(card.value("fallback_text", "").find("1. Demo"), std::string::npos);
+    const auto action = card.at("items").at(0).at("actions").at(0);
+    EXPECT_EQ(action.value("command", ""), "/n " + hash);
+    workspaces[0].name = "Renamed";
+    send(action.value("command", ""), "m2", {{"card_id", card.value("id", "")}, {"action_id", "new"}});
+    ASSERT_FALSE(bound().empty());
+    EXPECT_TRUE(notice_said("已新建会话(Renamed)"));
+    send("/workspaces", "m3");
+    const auto updated = wait_card("list", 1);
+    ASSERT_TRUE(updated.is_object());
+    EXPECT_TRUE(updated.at("items").at(0).value("current", false));
+    workspaces.clear();
+    send(action.value("command", ""), "m4", {{"card_id", updated.value("id", "")}, {"action_id", "new"}});
+    EXPECT_TRUE(notice_said("工作区不存在或不可用"));
+    EXPECT_EQ(sessions.created_log().size(), 1u);
 }
 
 // 场景:机主先聊一句(建出会话),另有一个旧会话;发 /s 得到列表卡片,按下旧会话那一条的「切换」。

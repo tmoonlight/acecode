@@ -51,6 +51,10 @@ await run('取快照后跟随 channels_state 推送', async () => {
   assert.equal(notified, 2);
   emit(connection, 'session_updated', { id: 's1' });
   assert.equal(notified, 2);
+  emit(connection, 'channels_state', telegram(''));
+  assert.equal(switchableChannels(channelBindings(), 's2')[0].active, false);
+  assert.equal(sessionChannelLabel(channelBindings(), 's2'), '');
+  assert.equal(notified, 3);
   disconnect();
   unsubscribe();
   emit(connection, 'channels_state', telegram('s3'));

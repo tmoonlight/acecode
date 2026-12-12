@@ -449,6 +449,8 @@ private:
                                              const SessionMeta* resumed_meta);
     BuiltinCommandResult execute_swarm_builtin(SessionEntry& entry,
                                                const BuiltinCommandRequest& request);
+    BuiltinCommandResult execute_advisor_builtin(SessionEntry& entry, const BuiltinCommandRequest& request);
+    std::optional<ModelProfile> advisor_profile_snapshot(const std::string& name) const;
     SessionPromptConfig prompt_config_snapshot() const;
     std::shared_ptr<SessionEntry> make_entry_locked(const std::string& id,
                                                      const SessionOptions& opts,

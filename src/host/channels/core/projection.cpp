@@ -297,13 +297,14 @@ void Projection::start() {
     }
 }
 
-void Projection::stop() {
+void Projection::stop(StopMode mode) {
     SessionClient::SubscriptionId subscription = 0;
     bool background = false;
     {
         std::lock_guard<std::recursive_mutex> lock(mu_);
         if (!started_ || closed_) return;
-        flush_locked();
+        if (mode == StopMode::Drain) flush_locked();
+        else batch_.clear();
         discard_stream_locked("ended");
         closed_ = true;
         background = background_;
@@ -313,7 +314,7 @@ void Projection::stop() {
     if (subscription) deps_.sessions->unsubscribe(record_.session_id, subscription);
     // 后台投影所在的 IM 会话已归别的会话使用,「正在输入」由那边管。
     if (!background) set_typing(false);
-    hub_.drain_outbound();
+    if (mode == StopMode::Drain) hub_.drain_outbound();
     hub_.disable();
 }
 

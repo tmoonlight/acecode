@@ -735,7 +735,18 @@ bool SessionUserMessageIndex::ensure_project_indexed(
     return true;
 }
 
+std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::catalog_matches(
+    const std::string& query, std::string* error) {
+    return search_index(query, -1, error, {});
+}
+
 std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::search(
+    const std::string& query, int limit, std::string* error, const std::function<bool()>& should_cancel) {
+    if (limit <= 0) limit = kDefaultSearchLimit;
+    return search_index(query, (std::min)(limit, kMaxSearchLimit), error, should_cancel);
+}
+
+std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::search_index(
     const std::string& query,
     int limit,
     std::string* error,
@@ -743,8 +754,6 @@ std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::search(
     std::vector<SessionUserMessageSearchResult> out;
     const std::string query_norm = ascii_lower(trim_copy(query));
     if (query_norm.empty()) return out;
-    if (limit <= 0) limit = kDefaultSearchLimit;
-    limit = (std::min)(limit, kMaxSearchLimit);
     if (!initialize(error)) return out;
     if (should_cancel && should_cancel()) {
         set_error(error, "cancelled");
@@ -777,7 +786,7 @@ std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::search(
         return out;
     }
     bind_text(stmt, 1, query_norm);
-    sqlite3_bind_int(stmt, 2, limit * 8);
+    sqlite3_bind_int(stmt, 2, limit < 0 ? -1 : limit * 8);
 
     int step_rc = SQLITE_OK;
     while ((step_rc = sqlite3_step(stmt)) == SQLITE_ROW) {
@@ -818,7 +827,7 @@ std::vector<SessionUserMessageSearchResult> SessionUserMessageIndex::search(
                   if (a.score != b.score) return a.score > b.score;
                   return a.message_ordinal > b.message_ordinal;
               });
-    if (static_cast<int>(out.size()) > limit) {
+    if (limit >= 0 && static_cast<int>(out.size()) > limit) {
         out.erase(out.begin() + limit, out.end());
     }
     return out;

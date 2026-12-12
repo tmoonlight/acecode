@@ -183,6 +183,8 @@ function sessionTitleFieldsFromRef(ref) {
     // 会话级蜂群模式(add-mesh-swarm-mode)同理:侧栏对象给初值,之后由
     // messages 快照与 session_updated 刷新;输入框芯片跟随它。
     swarmMode: normalizeSwarmMode(s.swarm_mode ?? s.swarmMode),
+    advisorModel: s.advisor_model ?? s.advisorModel ?? '',
+    advisorFullText: !!(s.advisor_full_text ?? s.advisorFullText),
   };
 }
 
@@ -1358,6 +1360,8 @@ export function createTranscriptState(overrides = {}) {
     summaryRevision: 0,
     // 服务端会话的蜂群模式 off | star | mesh。
     swarmMode: 'off',
+    advisorModel: '',
+    advisorFullText: false,
     status: 'idle',
     lastSeq: 0,
     isLive: false,
@@ -1882,6 +1886,10 @@ export function reduceTranscriptEvent(state, msg) {
         next.summaryEventSeq = seq ?? current.summaryEventSeq;
         next.summaryRevision = (current.summaryRevision || 0) + 1;
       }
+      if (typeof p.advisor_model === 'string' && (seq === null || seq > (current.lastSeq || 0))) {
+        next.advisorModel = p.advisor_model;
+        next.advisorFullText = p.advisor_full_text === true;
+      }
       if (Object.prototype.hasOwnProperty.call(p, 'swarm_mode')
         && (seq === null || seq > (current.lastSeq || 0))) {
         next.swarmMode = normalizeSwarmMode(p.swarm_mode);
@@ -2168,6 +2176,8 @@ export function loadTranscriptHistory(state, data = {}, requestState = state) {
     titleRevision: current.titleRevision || 0,
     summaryRevision: current.summaryRevision || 0,
     swarmMode: normalizeSwarmMode(current.swarmMode),
+    advisorModel: current.advisorModel || '',
+    advisorFullText: !!current.advisorFullText,
     status: current.status || 'idle',
     isLive: !!current.isLive,
     lastSeq: 0,
@@ -2192,6 +2202,10 @@ export function loadTranscriptHistory(state, data = {}, requestState = state) {
     next.titleSource = typeof data.title_source === 'string' ? data.title_source : '';
   }
   if (typeof data.summary === 'string') next.summary = data.summary;
+  if (typeof data.advisor_model === 'string') {
+    next.advisorModel = data.advisor_model;
+    next.advisorFullText = data.advisor_full_text === true;
+  }
   if (typeof data.swarm_mode === 'string') next.swarmMode = normalizeSwarmMode(data.swarm_mode);
 
   const seenMessages = new Set(msgs.map(replayMessageKey));

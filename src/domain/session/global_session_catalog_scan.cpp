@@ -113,7 +113,9 @@ ProjectScanResult scan_project(const fs::path& project_path,
                 error.empty() ? "failed to refresh user-message index" : error));
         } else {
             const int per_project_limit = std::max(1, options.content_limit_per_project);
-            auto matches = index.search(query, per_project_limit, &error);
+            auto matches = options.content_limit_per_project == -1
+                ? index.catalog_matches(query, &error)
+                : index.search(query, per_project_limit, &error);
             if (!error.empty()) {
                 result.errors.push_back(make_error(
                     project_dir, workspace_hash, "content-search", error));

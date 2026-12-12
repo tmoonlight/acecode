@@ -453,6 +453,7 @@ private:
     HookManager* const hook_manager_; // Nullable borrowed; fixed at construction.
     AgentRuntimeEnv runtime_;
     const PromptConfigProvider prompt_config_provider_;
+    const std::function<std::shared_ptr<LlmProvider>(const std::string&)> advisor_provider_;
     SteadyClockFn progress_clock_;
     ComputerUseReleaseFn computer_use_release_;
     std::string no_model_config_prompt_;

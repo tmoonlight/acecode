@@ -104,11 +104,22 @@ export const zhCN = {
     toolsCalled_one: '调用 {{formattedCount}} 个工具',
     toolsCalled_other: '调用 {{formattedCount}} 个工具',
   },
+  advisor: {
+    title: '顾问模型',
+    off: '关闭顾问',
+    compact: '精简文本',
+    full: '完整文本',
+    notice: '咨询会把对话文本和工具结果发送给所选模型的服务商，可能产生额外费用。',
+    empty: '暂无支持的模型',
+    close: '关闭',
+    unsupported: '当前主模型不支持顾问',
+  },
   commands: {
     kindBuiltin: '内置工具',
     kindCommand: '命令',
     kindSkill: '技能',
     descriptions: {
+      advisor: '选择本会话的顾问模型',
       init: '分析此代码库并生成（或改进）AGENTS.md',
       compact: '压缩对话历史记录',
       feedback: '发送反馈并附带当前会话、桌面与 daemon 诊断日志',
