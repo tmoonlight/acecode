@@ -10,6 +10,7 @@
 import { previewFileLocatePlan } from '../lib/fileTreeLocate.js';
 import {
   Component,
+  Fragment,
   Suspense,
   lazy,
   useCallback,
@@ -115,6 +116,8 @@ import { Modal } from './Modal.jsx';
 import { CreateProjectModal } from './CreateProjectModal.jsx';
 import { ChangeGlassDock } from './ChangeReview.jsx';
 import { TurnFileList } from './TurnFileList.jsx';
+import { TurnOutputCards } from './TurnOutputCards.jsx';
+import { changesWithoutOutputCards, collectTurnOutputCards } from '../lib/turnOutputCards.js';
 import { toast } from './Toast.jsx';
 import { playThemeSound } from '../lib/themeSounds.js';
 import { useMessageEdit } from '../lib/useMessageEdit.js';
@@ -5710,10 +5713,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   // user 行 —— user 行不参与活动折叠,id 与 rawItems 一致;万一锚找不到
   // (极端投影差异)兜底进 tail,列表不丢。
   const turnChangeSets = useMemo(() => collectTurnChangeSetsFromItems(items), [items]);
+  // 回合末尾的文件卡片(本轮交付的 Office / PDF,lib/turnOutputCards.js)与变更列表
+  // 用同一套锚点:每组排在该轮的变更列表前面;画成卡片的文件不再列进变更列表。
+  const turnOutputCardSets = useMemo(
+    () => collectTurnOutputCards(items, { cwd: sidePanelCwd, skipOpenTurn: busy }),
+    [busy, items, sidePanelCwd],
+  );
   const turnFileListPlacement = useMemo(() => {
     const before = new Map();
     const tail = [];
-    if (!turnChangeSets.length) return { before, tail };
+    if (!turnChangeSets.length && !turnOutputCardSets.length) return { before, tail };
     const userIds = [];
     const userIndexById = new Map();
     for (const it of renderedItems) {
@@ -5722,7 +5731,23 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         userIds.push(it.id);
       }
     }
+    const turnSets = [];
+    const changeByUser = new Map();
     for (const set of turnChangeSets) {
+      const entry = { userItemId: set.userItemId, userMessageId: set.userMessageId, changes: set, outputs: null };
+      changeByUser.set(set.userItemId || '', entry);
+      turnSets.push(entry);
+    }
+    for (const set of turnOutputCardSets) {
+      const existing = changeByUser.get(set.userItemId || '');
+      if (existing) {
+        existing.outputs = set;
+        existing.changes = changesWithoutOutputCards(existing.changes, set, sidePanelCwd);
+      } else {
+        turnSets.push({ userItemId: set.userItemId, userMessageId: set.userMessageId, changes: null, outputs: set });
+      }
+    }
+    for (const set of turnSets) {
       let nextUserId;
       if (set.userItemId) {
         const anchorIndex = userIndexById.get(set.userItemId);
@@ -5744,7 +5769,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       before.set(nextUserId, list);
     }
     return { before, tail };
-  }, [renderedItems, turnChangeSets]);
+  }, [renderedItems, sidePanelCwd, turnChangeSets, turnOutputCardSets]);
   // 回合末尾的「下一步」框(task_complete 的问题与回复按钮):最后一项是带问题的
   // 完成总结、回合已结束、会话可发消息时才可操作。
   const [dismissedNextSteps, setDismissedNextSteps] = useState(readDismissedNextSteps);
@@ -6355,6 +6380,37 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
   }, [locateInFileTree, openFilePreview, showSidePanel, sidePanelCwd, sidePanelFilesEnabled]);
+
+  // 回合末尾的两行:本轮交付的文件卡片,再是「已修改 N 个文件」。
+  const renderTurnEndRows = (set) => (
+    <Fragment key={`turn-end-${set.userItemId || 'head'}`}>
+      {set.outputs && (
+        <div
+          className="ace-chat-row flex flex-col ace-chat-row-assistant-gutter"
+          data-chat-row="true"
+          data-chat-kind="turn_outputs"
+        >
+          <TurnOutputCards files={set.outputs.files} onOpenFile={openFilePreview} />
+        </div>
+      )}
+      {set.changes && (
+        <div
+          className="ace-chat-row flex flex-col ace-chat-row-assistant-gutter"
+          data-chat-row="true"
+          data-chat-kind="turn_files"
+        >
+          <TurnFileList
+            groups={set.changes.groups}
+            summary={set.changes.summary}
+            cwd={sidePanelCwd}
+            turnUserMessageId={set.userMessageId}
+            onOpenChanges={openSessionChangePreview}
+            onOpenFile={openFilePreview}
+          />
+        </div>
+      )}
+    </Fragment>
+  );
 
   // transcript 里本地文件链接的兜底入口。assistant 气泡在 Message.jsx 里自带
   // 拦截,但同一片区域还有别的 markdown 渲染位置没有各自的拦截器
@@ -7668,23 +7724,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             annotationPresentations={selectionAnnotationPresentations}
             activeNextStepItemId={nextStep?.itemId || ''}
             renderBeforeItem={(it) => (
-              (turnFileListPlacement.before.get(it.id) || []).map((set) => (
-                <div
-                  key={`turn-files-${set.userItemId || 'head'}`}
-                  className="ace-chat-row flex flex-col ace-chat-row-assistant-gutter"
-                  data-chat-row="true"
-                  data-chat-kind="turn_files"
-                >
-                  <TurnFileList
-                    groups={set.groups}
-                    summary={set.summary}
-                    cwd={sidePanelCwd}
-                    turnUserMessageId={set.userMessageId}
-                    onOpenChanges={openSessionChangePreview}
-                    onOpenFile={openFilePreview}
-                  />
-                </div>
-              ))
+              (turnFileListPlacement.before.get(it.id) || []).map(renderTurnEndRows)
             )}
           />
           </MessageEditContext.Provider>
@@ -7695,23 +7735,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
               流式期间变更集随 tool_end 实时增长,列表会先于/夹着正文出现,
               观感突兀;等整轮吐完(busy 结束)再一次性显示在正文之后。
               历史回合(before 锚定)不受影响。 */}
-          {!busy && turnFileListPlacement.tail.map((set) => (
-            <div
-              key={`turn-files-${set.userItemId || 'head'}`}
-              className="ace-chat-row flex flex-col ace-chat-row-assistant-gutter"
-              data-chat-row="true"
-              data-chat-kind="turn_files"
-            >
-              <TurnFileList
-                groups={set.groups}
-                summary={set.summary}
-                cwd={sidePanelCwd}
-                turnUserMessageId={set.userMessageId}
-                onOpenChanges={openSessionChangePreview}
-                onOpenFile={openFilePreview}
-              />
-            </div>
-          ))}
+          {!busy && turnFileListPlacement.tail.map(renderTurnEndRows)}
           {!busy && nextStep && (
             <div
               key={`next-step-${nextStep.key}`}

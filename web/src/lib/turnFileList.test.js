@@ -178,15 +178,18 @@ run('轮次文件入口把稳定 user message UUID 贯穿列表、页签和详�
 
   assert.match(turnFileList, /onOpenChanges\?\.\(item\.file, turnUserMessageId\)/);
   assert.match(turnFileList, /onOpenFile\?\.\(item\.openPath\)/);
+  // 历史回合(下一条用户消息之前)与最后一轮(末尾)共用 renderTurnEndRows 这一处。
   const lists = [...chatView.matchAll(/<TurnFileList\b[^>]*\/>/g)];
-  assert.equal(lists.length, 2);
+  assert.equal(lists.length, 1);
+  assert.match(chatView, /turnFileListPlacement\.before\.get\(it\.id\) \|\| \[\]\)\.map\(renderTurnEndRows\)/);
+  assert.match(chatView, /turnFileListPlacement\.tail\.map\(renderTurnEndRows\)/);
   for (const [list] of lists) {
     assert.match(list, /onOpenChanges=\{openSessionChangePreview\}/);
     assert.match(list, /onOpenFile=\{openFilePreview\}/);
   }
   assert.equal(
     [...chatView.matchAll(/turnUserMessageId=\{set\.userMessageId\}/g)].length,
-    2,
+    1,
   );
   assert.match(chatView, /turnChangeSets=\{turnChangeSets\}/);
   assert.match(previewDetails, /resolveSessionChangesTabContent\(active,/);

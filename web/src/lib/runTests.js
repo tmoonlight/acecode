@@ -213,6 +213,7 @@ import './messageEdit.test.js';
 import './taskSuggestions.test.js';
 import './previewRefresh.test.js';
 import './turnFileList.test.js';
+import './turnOutputCards.test.js';
 import './gitSessionPill.test.js';
 import './gitInfoCache.test.js';
 import './workspaceGitInfoRefreshArchitecture.test.js';

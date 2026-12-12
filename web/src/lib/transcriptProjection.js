@@ -114,7 +114,7 @@ function toolCallIdForItem(item) {
   return id || '';
 }
 
-function isTaskCompleteTool(item) {
+export function isTaskCompleteTool(item) {
   const tool = item?.tool || {};
   if (!isToolItem(item)) return false;
   const name = normalizedToolName(tool);
@@ -484,7 +484,7 @@ function taskCompleteSummaryText(item) {
   return cleanSummaryText(taskCompleteSummaryMarkdownText(item)) || '已完成';
 }
 
-function taskCompleteSummaryMarkdownText(item) {
+export function taskCompleteSummaryMarkdownText(item) {
   const tool = item?.tool || {};
   const summary = tool.summary || {};
   const metricSummary = metricMarkdownText(summary.metrics, 'summary');

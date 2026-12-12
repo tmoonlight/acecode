@@ -7847,6 +7847,98 @@ a.ace-thread-link:focus-visible {
   color: var(--ace-fg);
 }
 
+/* 回合末尾的文件卡片(TurnOutputCards,仿 Codex 回复末尾的文件卡片):图标块 + 文件名 /
+   类型两行 + 右侧「打开」;悬停时类型换成「打开预览」,整张卡是一个按钮。 */
+.ace-output-cards {
+  width: min(100%, 810px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.ace-output-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px 12px 12px;
+  border: 1px solid var(--ace-border);
+  border-radius: 14px;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  transition: background 0.15s ease;
+}
+.ace-output-card:hover {
+  background: var(--ace-surface-alt);
+}
+.ace-output-card-target {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.ace-output-card-target:focus-visible {
+  outline: 2px solid var(--ace-accent);
+  outline-offset: -2px;
+}
+.ace-output-card-icon,
+.ace-output-card-text,
+.ace-output-card-open {
+  pointer-events: none;
+}
+.ace-output-card-icon {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--ace-surface-alt);
+}
+.ace-output-card:hover .ace-output-card-icon {
+  background: var(--ace-surface-hi);
+}
+.ace-output-card-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ace-output-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ace-output-card-type,
+.ace-output-card-hover {
+  color: var(--ace-fg-mute);
+  white-space: nowrap;
+}
+.ace-output-card-hover {
+  display: none;
+}
+.ace-output-card:is(:hover, :focus-within) .ace-output-card-type {
+  display: none;
+}
+.ace-output-card:is(:hover, :focus-within) .ace-output-card-hover {
+  display: inline;
+}
+.ace-output-card-open {
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border: 1px solid var(--ace-border);
+  border-radius: 9px;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+}
+
 /* 变更详情栏「N 个文件已更改」行右端的 diff 布局与折叠按钮。 */
 .ace-review-layout-btn,
 .ace-review-collapse-all-btn {

@@ -1055,6 +1055,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '快捷入口': 'Quick access',
   '打开文件': 'Open file',
   '打开': 'Open',
+  '打开预览': 'Open preview',
   '查看变更': 'View changes',
   '找不到路径:{{p0}}': 'Path not found: {{p0}}',
   '无权限读取这个目录:{{p0}}': 'No permission to read this folder: {{p0}}',

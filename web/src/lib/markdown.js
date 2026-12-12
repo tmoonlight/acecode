@@ -326,6 +326,31 @@ export function renderMarkdown(src, { external = false } = {}) {
   }
 }
 
+// 正文里的本地文件链接(与渲染时打 data-file-path 的判据相同):只取真正的
+// Markdown 链接,代码块、行内代码、图片里的路径都不算。回合末尾的文件卡片用它
+// 找「回复里交付的文件」。
+export function extractLocalFileLinks(src) {
+  if (!src) return [];
+  let tokens;
+  try {
+    const text = String(src);
+    tokens = md.parse(text, markdownEnv(text));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const block of tokens) {
+    const children = block?.type === 'inline' && Array.isArray(block.children) ? block.children : [];
+    for (let i = 0; i < children.length; i += 1) {
+      const token = children[i];
+      if (token.type !== 'link_open') continue;
+      const info = classifyFileLink(token.attrGet('href') || '', { label: collectLinkLabel(children, i) });
+      if (info.kind === 'file' && info.path) out.push(info.path);
+    }
+  }
+  return out;
+}
+
 export function renderMarkdownInline(src) {
   if (!src) return '';
   try {
