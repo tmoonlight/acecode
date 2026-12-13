@@ -21,7 +21,7 @@ export function observeThemeWorkshopUrl({ loadConfig, onUrl, onError, target = g
     onUrl('');
     onError('');
     Promise.resolve().then(loadConfig).then((config) => {
-      if (request === revision) onUrl(themeWorkshopUrl(config.base_url));
+      if (request === revision) onUrl(themeWorkshopUrl(config.workshop_base_url ?? config.base_url));
     }).catch((error) => {
       if (request === revision) onError(error.message || '无法读取主题工坊地址，请重试');
     });

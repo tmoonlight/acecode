@@ -48,7 +48,7 @@ fs::path make_temp_home() {
 
 TEST(ConfigUpgrade, DefaultsNormalizeAndValidate) {
     acecode::AppConfig cfg;
-    EXPECT_EQ(cfg.upgrade.base_url, "http://2017studio.imwork.net:82/aupdate/");
+    EXPECT_EQ(cfg.upgrade.base_url, "https://acecode.cc/");
     EXPECT_EQ(cfg.upgrade.timeout_ms, 30000);
     EXPECT_FALSE(cfg.upgrade.auto_update);
     EXPECT_EQ(acecode::normalize_upgrade_base_url(" https://u.test/base "),
@@ -62,6 +62,18 @@ TEST(ConfigUpgrade, DefaultsNormalizeAndValidate) {
         if (e.find("upgrade.base_url") != std::string::npos) found = true;
     }
     EXPECT_TRUE(found);
+}
+
+TEST(ConfigUpgrade, OfficialCdnOnlyReplacesSelfUpdate) {
+    acecode::UpgradeConfig cfg;
+    const std::string legacy = "http://2017studio.imwork.net:82/aupdate/";
+    EXPECT_EQ(cfg.service_base_url(), legacy);
+    cfg.base_url = "https://acecode.cc/aupdate";
+    EXPECT_EQ(cfg.service_base_url(), legacy);
+    cfg.base_url = "https://acecode.cc/custom";
+    EXPECT_EQ(cfg.service_base_url(), "https://acecode.cc/custom/");
+    cfg.base_url = "https://updates.example.test/custom";
+    EXPECT_EQ(cfg.service_base_url(), "https://updates.example.test/custom/");
 }
 
 TEST(ConfigUpgrade, LoadConfigReadsUpgradeAndEnvOverride) {

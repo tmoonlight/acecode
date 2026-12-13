@@ -10054,7 +10054,8 @@ TEST(WebServerHttp, GetUpgradeConfigReturnsDefaultBaseUrl) {
     ASSERT_EQ(r.status_code, 200) << r.text;
     auto j = json::parse(r.text);
     ASSERT_TRUE(j.contains("base_url"));
-    EXPECT_EQ(j["base_url"], "http://2017studio.imwork.net:82/aupdate/");
+    EXPECT_EQ(j["base_url"], "https://acecode.cc/");
+    EXPECT_EQ(j["workshop_base_url"], "http://2017studio.imwork.net:82/aupdate/");
 }
 
 // 场景:PUT /api/config/upgrade 规范化 URL、更新内存并落盘。
@@ -10067,6 +10068,7 @@ TEST(WebServerHttp, PutUpgradeConfigPersistsNormalizedBaseUrl) {
     ASSERT_EQ(put.status_code, 200) << put.text;
     auto body = json::parse(put.text);
     EXPECT_EQ(body["base_url"], "https://updates.example.test/ace/");
+    EXPECT_EQ(body["workshop_base_url"], "https://updates.example.test/ace/");
     EXPECT_EQ(fx.cfg.upgrade.base_url, "https://updates.example.test/ace/");
 
     std::ifstream ifs(fx.tmp_dir / "config.json");

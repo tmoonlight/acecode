@@ -32,7 +32,7 @@ console.log('[pass] workshop URL derives port +10000 and rejects invalid address
   await tick();
   target.dispatchEvent(new Event(UPGRADE_CONFIG_CHANGED_EVENT));
   await tick();
-  pending[1].resolve({ base_url: 'http://host:1234/aupdate/' });
+  pending[1].resolve({ base_url: 'https://acecode.cc/', workshop_base_url: 'http://host:1234/aupdate/' });
   await tick();
   pending[0].resolve({ base_url: 'http://old:82/aupdate/' });
   await tick();

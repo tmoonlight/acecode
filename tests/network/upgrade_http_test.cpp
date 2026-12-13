@@ -334,6 +334,29 @@ TEST_F(UpgradeHttp, UpgradeCancellationUsesDedicatedExitCodeBeforeInstall) {
     EXPECT_NE(log_text().find("cancel_cleanup"), std::string::npos);
 }
 
+TEST_F(UpgradeHttp, VersionedPackageRedirectKeepsChecksumValidation) {
+    LocalHttpServer cdn([](httplib::Server& s) {
+        s.Get("/v9.9.9/acecode-windows-x64.zip", [](const httplib::Request&, httplib::Response& res) {
+            res.set_content("unexpected", "application/zip");
+        });
+    });
+    LocalHttpServer site([origin = cdn.base_url()](httplib::Server& s) {
+        s.Get("/aceupdate.json", [](const httplib::Request&, httplib::Response& res) {
+            res.set_content(manifest_for("9.9.9", current_manifest_target(),
+                "v9.9.9/acecode-windows-x64.zip", acecode::sha256_hex("expected")), "application/json");
+        });
+        s.Get("/v9.9.9/acecode-windows-x64.zip", [origin](const httplib::Request&, httplib::Response& res) {
+            res.set_redirect(origin + "v9.9.9/acecode-windows-x64.zip", 302);
+        });
+    });
+
+    std::ostringstream out, err;
+    EXPECT_NE(acecode::upgrade::run_upgrade_command(
+        upgrade_config_for(site), "acecode-test", "1.0.0", out, err, false), 0);
+    EXPECT_NE(err.str().find("checksum mismatch"), std::string::npos) << err.str();
+    EXPECT_NE(log_text().find(acecode::sha256_hex("unexpected")), std::string::npos);
+}
+
 TEST_F(UpgradeHttp, ChecksumMismatchReturnsBeforeExtraction) {
     LocalHttpServer server([](httplib::Server& s) {
         s.Get("/aceupdate.json", [](const httplib::Request&, httplib::Response& res) {

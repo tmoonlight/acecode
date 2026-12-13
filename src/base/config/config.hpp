@@ -531,9 +531,13 @@ struct GitContextConfig {
 };
 
 struct UpgradeConfig {
-    std::string base_url = "http://2017studio.imwork.net:82/aupdate/";
+    static constexpr const char* default_base_url = "https://acecode.cc/";
+    std::string base_url = default_base_url;
     int timeout_ms = 30000;
     bool auto_update = false;
+
+    // The official release CDN does not host workshop catalogs or feedback uploads.
+    std::string service_base_url() const;
 };
 
 // Native session notification settings shared by supported application

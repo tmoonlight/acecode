@@ -195,6 +195,14 @@ std::string normalize_upgrade_base_url(std::string raw) {
     return raw;
 }
 
+std::string UpgradeConfig::service_base_url() const {
+    const auto url = normalize_upgrade_base_url(base_url);
+    if (url == default_base_url || url == "https://acecode.cc/aupdate/") {
+        return "http://2017studio.imwork.net:82/aupdate/";
+    }
+    return url;
+}
+
 bool is_valid_upgrade_base_url(const std::string& raw) {
     const std::string url = normalize_upgrade_base_url(raw);
     return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
