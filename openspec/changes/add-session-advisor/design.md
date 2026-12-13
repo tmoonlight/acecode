@@ -20,3 +20,7 @@ Keep the choice independent of the main model. Support saved profiles that can c
 - Cross-provider data sharing → show scope and cost in the picker, keep off by default.
 - Slow model → bound the wait and let an interruption cancel it. A late answer cannot write to the session.
 - Previous configuration → missing fields mean off. Rollback ignores optional metadata.
+
+## Activation feedback
+
+Save successful changes as transcript-only notices before broadcasting them. A task created by a direct command may load history after the live event. The same record covers initial load, live delivery and resume. Keep status queries transient and preserve the selected text scope in the picker. No extra user turn or model request is needed.
