@@ -103,7 +103,7 @@ run('右侧局部遮罩不复用全屏导航遮罩且不会挡住侧栏', () => 
   assert.match(loading, /absolute inset-0 z-\[80\]/);
   assert.doesNotMatch(loading, /fixed inset-0/);
   assert.match(loading, /DEFAULT_REVEAL_DELAY_MS = 160/);
-  assert.match(loading, /data-ace-native-overlay="blocking"/);
+  assert.match(loading, /data-ace-native-overlay=\{onCancel \? 'overlap' : 'blocking'\}/);
   assert.match(loading, /data-session-content-loading=\{phase\}/);
   assert.match(loading, /sessionContentLoadingAnchorFrame\(/);
   assert.match(loading, /new window\.ResizeObserver\(update\)/);

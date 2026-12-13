@@ -536,8 +536,9 @@ struct UpgradeConfig {
     int timeout_ms = 30000;
     bool auto_update = false;
 
-    // The official release CDN does not host workshop catalogs or feedback uploads.
+    // Official aliases share one HTTPS origin. Custom servers keep their own paths.
     std::string service_base_url() const;
+    std::string feedback_upload_url() const;
 };
 
 // Native session notification settings shared by supported application

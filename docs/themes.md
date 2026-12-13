@@ -43,9 +43,9 @@
 
 在「设置 → 外观」的主题标题旁，使用「本地导入」和「主题工坊」。本地导入接受最大 16 MiB 的完整自定义主题 ZIP，先校验并展示名称、色系、缩略图、图标色、首页标题色和通顶参数；确认后才安装，是否立即应用由复选框决定。同一主题 ID/版本的不同内容不会覆盖已安装主题。
 
-「主题工坊」使用独立服务。使用官方更新源 `https://acecode.cc/` 或其 `/aupdate/` 别名时，主题目录仍由 `http://2017studio.imwork.net:82/aupdate/` 提供，工坊入口仍为 `http://2017studio.imwork.net:10082/`。使用自定义更新源时，工坊沿用其协议和主机，将端口加 10000，并打开根路径。省略端口时 HTTP 使用 10080、HTTPS 使用 10443。原端口必须介于 1 和 55535。
+官方[主题工坊](https://acecode.cc/workshop/)和[内置主题目录](https://acecode.cc/themes/catalog-v2.json)均由 acecode.cc 提供。使用自定义更新源时，工坊沿用其协议和主机，将端口加 10000，并打开根路径。省略端口时 HTTP 使用 10080、HTTPS 使用 10443。原端口必须介于 1 和 55535。
 
-桌面使用系统浏览器，Web 打开新标签页。更新源保存后或窗口重新获得焦点时刷新入口。工坊可搜索、预览和下载主题。上传先预览，再提交审核。待审核与驳回主题及其图片、ZIP 不公开。管理员在独立站点的 `/admin` 通过后才进入公开列表。旧 `/aupdate/workshop` 页面入口跳转至新站点。
+桌面使用系统浏览器，Web 打开新标签页。更新源保存后或窗口重新获得焦点时刷新入口。工坊可搜索、预览和下载主题。上传先预览，再提交审核。待审核与驳回主题及其图片、ZIP 不公开。管理员在[官方审核页](https://acecode.cc/workshop/admin)批准后，主题才进入公开列表。
 
 服务使用 C#，与现有 aupdate 反馈上传共用 IIS 项目，参见 [部署和管理方式](../services/iis-feedback-upload/README.md)。AI 主题技能已包含用户指定的 ACECode v0.9.14 深、浅两套首页模板，按已确认色系选择对应底图并保留实际布局。
 
@@ -238,8 +238,8 @@ Use a new version if any approved artwork or palette changes after publication.
 ## Independent publication
 
 The Appearance theme grid also reads approved themes dynamically from the
-independent workshop. Its address uses the update server's effective port plus
-10000 (for example, 82 → 10082). Opening Settings, returning from the workshop,
+official workshop at `https://acecode.cc/workshop/`. Custom deployments use the
+update server's port plus 10000. Opening Settings, returning from the workshop,
 or changing the update source refreshes the list. All public pages are read;
 the newest semantic version of each theme ID appears as one card with its local
 installation state. Select a card to download, verify, install and apply it;
@@ -247,10 +247,9 @@ there is no manual ZIP import step. Workshop updates use the same confirmation
 and progress flow as built-in downloads. Installed themes remain usable offline
 or after withdrawal. A workshop connection failure shows a retry action.
 
-The current aupdate root is `J:/jenkins_green/aupdate`, publicly served at
-`http://2017studio.imwork.net:82/aupdate/`. Copy the versioned ZIP and thumbnail
-under `themes/eva-01/1.0.2/`, verify the public downloads against their SHA-256
-and byte counts, then publish `themes/catalog.json` last with an atomic rename.
+Publish built-in themes using the [remote service](../services/acecode-remote/README.md).
+Stage the versioned ZIP and thumbnail under `themes/eva-01/1.0.2/`, verify
+SHA-256 and byte counts, then publish the catalogs with the release.
 Preserve unrelated catalogue entries if future catalogue versions add themes.
 This operation does not update `aceupdate.json`, an application version, or a
 Git release tag.

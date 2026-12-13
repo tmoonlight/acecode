@@ -1,0 +1,28 @@
+# Import inside the acecode.cc site block only.
+redir /workshop /workshop/ 308
+
+@ace_legacy_feedback {
+    method POST
+    path / /aupdate /aupdate/
+    header User-Agent acecode-feedback
+}
+rewrite @ace_legacy_feedback /feedback/
+
+@ace_legacy_themes path /aupdate/themes/*
+uri @ace_legacy_themes strip_prefix /aupdate
+
+@ace_remote_public path /feedback /feedback/ /themes/*
+handle @ace_remote_public {
+    reverse_proxy 127.0.0.1:17777 {
+        header_up -Authorization
+        header_up -Cookie
+        header_up -X-Api-Key
+    }
+}
+
+handle /workshop/* {
+    reverse_proxy 127.0.0.1:17777 {
+        header_up -Authorization
+        header_up -X-Api-Key
+    }
+}

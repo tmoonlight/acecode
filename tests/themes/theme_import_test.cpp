@@ -171,6 +171,8 @@ TEST_F(ThemeImportTest, SoundsMustBeDeclaredIntactAndOggOpus) {
 }
 
 TEST(ThemeWorkshopAddress, UsesEffectivePortAndRejectsUnsafeAddresses) {
+    EXPECT_EQ(theme_workshop_base("https://acecode.cc/"), "https://acecode.cc/workshop/");
+    EXPECT_EQ(theme_workshop_base("https://acecode.cc/custom/"), "https://acecode.cc:10443/");
     EXPECT_EQ(theme_workshop_base("http://host:82/aupdate/?x=1#part"), "http://host:10082/");
     EXPECT_EQ(theme_workshop_base("http://host:1234/custom"), "http://host:11234/");
     EXPECT_EQ(theme_workshop_base("http://host/aupdate/"), "http://host:10080/");

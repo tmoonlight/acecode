@@ -64,16 +64,23 @@ TEST(ConfigUpgrade, DefaultsNormalizeAndValidate) {
     EXPECT_TRUE(found);
 }
 
-TEST(ConfigUpgrade, OfficialCdnOnlyReplacesSelfUpdate) {
+TEST(ConfigUpgrade, OfficialServicesUseHttpsAndCustomServersKeepTheirPaths) {
     acecode::UpgradeConfig cfg;
-    const std::string legacy = "http://2017studio.imwork.net:82/aupdate/";
-    EXPECT_EQ(cfg.service_base_url(), legacy);
-    cfg.base_url = "https://acecode.cc/aupdate";
-    EXPECT_EQ(cfg.service_base_url(), legacy);
+    for (const auto* base : {"https://acecode.cc/", " https://acecode.cc/aupdate ",
+                             "http://2017studio.imwork.net:82/aupdate/"}) {
+        cfg.base_url = base;
+        EXPECT_EQ(cfg.service_base_url(), "https://acecode.cc/");
+        EXPECT_EQ(cfg.feedback_upload_url(), "https://acecode.cc/feedback/");
+        EXPECT_EQ(cfg.base_url, base);
+    }
     cfg.base_url = "https://acecode.cc/custom";
     EXPECT_EQ(cfg.service_base_url(), "https://acecode.cc/custom/");
+    EXPECT_EQ(cfg.feedback_upload_url(), "https://acecode.cc/custom/");
     cfg.base_url = "https://updates.example.test/custom";
     EXPECT_EQ(cfg.service_base_url(), "https://updates.example.test/custom/");
+    EXPECT_EQ(cfg.feedback_upload_url(), "https://updates.example.test/custom/");
+    cfg.base_url = "http://host:7777/aupdate/";
+    EXPECT_EQ(cfg.feedback_upload_url(), cfg.base_url);
 }
 
 TEST(ConfigUpgrade, LoadConfigReadsUpgradeAndEnvOverride) {

@@ -1,0 +1,29 @@
+[Unit]
+Description=ACECode workshop and private feedback
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=acecode-remote
+StateDirectoryMode=0700
+WorkingDirectory=/opt/acecode-remote/current
+ExecStart=/usr/bin/dotnet /opt/acecode-remote/current/Acecode.Remote.dll --urls http://127.0.0.1:17777 --Workshop:DataRoot /var/lib/acecode-remote
+Environment=DOTNET_EnableDiagnostics=0
+UMask=0077
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=768M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

@@ -496,7 +496,7 @@ static void cmd_feedback(CommandContext& ctx, const std::string& raw_args) {
         return;
     }
 
-    const std::string upload_url = ctx.config.upgrade.service_base_url();
+    const std::string upload_url = ctx.config.upgrade.feedback_upload_url();
     const std::string session_id = ctx.session_manager->ensure_active_session_id();
     if (session_id.empty()) {
         std::lock_guard<std::mutex> lk(ctx.state.mu);

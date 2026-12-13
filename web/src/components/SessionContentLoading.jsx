@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { sessionContentLoadingAnchorFrame } from '../lib/sessionContentLoading.js';
+import { isDismissShortcut } from '../lib/shortcutBindings.js';
 
 const DEFAULT_REVEAL_DELAY_MS = 160;
 
@@ -16,6 +17,7 @@ export function SessionContentLoading({
   // 遮罩显示期间把焦点留在自己身上:被盖住的区域里有代码把焦点挪走(比如切进
   // 新会话后自动聚焦输入框)就拿回来,否则用户看着遮罩还能往输入框里打字。
   trapFocus = false,
+  onCancel,
 }) {
   const { t } = useTranslation();
   const overlayRef = useRef(null);
@@ -138,9 +140,15 @@ export function SessionContentLoading({
       aria-live="polite"
       aria-busy={phase === 'error' ? undefined : 'true'}
       aria-label={label}
-      data-ace-native-overlay="blocking"
+      data-ace-native-overlay={onCancel ? 'overlap' : 'blocking'}
       data-session-content-loading={phase}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (!onCancel || !isDismissShortcut(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
       onPointerDown={(event) => event.preventDefault()}
     >
       {noticeVisible && (
