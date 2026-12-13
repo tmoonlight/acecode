@@ -28,6 +28,35 @@ TEST(InviteClipboard, PrivacyFlagsPrecedeInvitationExtraction) {
     EXPECT_TRUE(acecode::extract_clipboard_invitation("ordinary private clipboard text").empty());
 }
 
+TEST(InviteProtocol, LinuxDesktopEntryCarriesWindowIdentity) {
+    // 场景：任务栏靠 app id / StartupWMClass 找到 acecode.desktop，再取它的图标。
+    const std::string entry = acecode::platform::linux_invite_desktop_entry(
+        "/home/user/apps/acecode/acecode-desktop",
+        "/home/user/apps/acecode/acecode-logo.png");
+    EXPECT_NE(entry.find("Exec=\"/home/user/apps/acecode/acecode-desktop\" --open-invite %u\n"),
+              std::string::npos);
+    EXPECT_NE(entry.find("Icon=/home/user/apps/acecode/acecode-logo.png\n"), std::string::npos);
+    EXPECT_NE(entry.find("StartupWMClass=acecode\n"), std::string::npos);
+    EXPECT_NE(entry.find("MimeType=x-scheme-handler/acecode;\n"), std::string::npos);
+}
+
+TEST(InviteProtocol, LinuxDesktopEntryFallsBackToThemeIconAndEscapesExec) {
+    // 场景：没有随包图标时退回主题名；Exec 里的 % 和引号仍按 desktop entry 规则转义。
+    const std::string entry = acecode::platform::linux_invite_desktop_entry(
+        "/opt/%weird \"dir\"/acecode-desktop", "");
+    EXPECT_NE(entry.find("Icon=acecode\n"), std::string::npos);
+    EXPECT_NE(entry.find("Exec=\"/opt/%%weird \\\"dir\\\"/acecode-desktop\" --open-invite %u\n"),
+              std::string::npos);
+    const std::string unsafe_icon = acecode::platform::linux_invite_desktop_entry(
+        "/opt/acecode-desktop", "/opt/icon\nname.png");
+    EXPECT_NE(unsafe_icon.find("Icon=acecode\n"), std::string::npos);
+}
+
+TEST(InviteProtocol, LinuxDesktopEntryRejectsUnsafeExecutable) {
+    EXPECT_TRUE(acecode::platform::linux_invite_desktop_entry("", "acecode").empty());
+    EXPECT_TRUE(acecode::platform::linux_invite_desktop_entry("bad\npath", "acecode").empty());
+}
+
 #ifdef _WIN32
 TEST(InviteProtocol, CurrentUserSandboxRegistrationAndOwnedRemoval) {
     // 场景：在专用 HKCU 测试键注册、保护另一安装、仅卸载自己拥有的关联。

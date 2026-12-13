@@ -8,6 +8,16 @@
 
 namespace acecode::desktop {
 
+// Normalize the Linux process identity to the installed desktop entry before
+// the first GTK window exists. Wayland derives the toplevel application id from
+// the program name, and GTK derives the X11 WM_CLASS from the same name at
+// initialization, so compositors can resolve the taskbar icon from
+// acecode.desktop.
+void configure_linux_application_identity();
+// Apply the window icon where the platform still supports one, and fall back
+// to the theme icon named by the same id.
+void apply_linux_window_identity(void* window);
+
 // GTK uses logical coordinates for both monitor work areas and window sizes.
 WindowRect linux_active_work_area();
 // 返回摆放的目标矩形(请求值,窗口管理器可能稍后才生效)。

@@ -279,6 +279,19 @@ All four are additive; no existing daemon invocations change behavior.
   a desktop entry and uses a per-user Unix datagram wakeup. Platform and real
   network acceptance remains tracked in `add-acecode-invite-links`.
 
+### 8.7 Linux application identity and taskbar icon
+
+- Wayland has no client window-icon protocol. The Desktop process names itself
+  `acecode` (`g_set_prgname`) before GTK initializes, which supplies both the
+  Wayland application id and the X11 `WM_CLASS`, so compositors associate it
+  with `acecode.desktop` and take that entry's icon.
+- The per-user invite entry written at startup keeps `Icon` and
+  `StartupWMClass=acecode`; `Icon` is the `acecode-logo.png` beside the
+  executable when present, otherwise the theme name. An unchanged entry is not
+  rewritten.
+- The shipped entry declares the same `StartupWMClass`, and the Desktop CMake
+  install places the artwork in `share/icons/hicolor/256x256/apps/acecode.png`.
+
 ---
 
 ## 9. Build / packaging

@@ -1,4 +1,5 @@
 #include "invite_protocol.hpp"
+#include "platform/linux_desktop_entry.hpp"
 #include "platform/unique_resource.hpp"
 #include "utils/utf8_path.hpp"
 #include "utils/atomic_file.hpp"
@@ -6,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <algorithm>
+#include <fstream>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -19,6 +21,29 @@ std::string normalize(std::string path) {
     });
     return path;
 }
+
+// Desktop-entry values are single-line and treat backslash as an escape.
+bool append_desktop_entry_value(std::string& out, const std::string& value) {
+    for (const char c : value) {
+        if (c == '\n' || c == '\r' || c == '\0') return false;
+        if (c == '\\') out += "\\\\";
+        else out += c;
+    }
+    return true;
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+// Compare before writing: an identical rewrite would make desktop services
+// rescan the application database on every launch.
+bool stored_file_matches(const std::string& path, const std::string& content) {
+    std::ifstream in(path_from_utf8(path), std::ios::binary);
+    if (!in.is_open()) return false;
+    std::string existing(content.size() + 1, '\0');
+    in.read(existing.data(), static_cast<std::streamsize>(existing.size()));
+    existing.resize(static_cast<std::size_t>(in.gcount()));
+    return existing == content;
+}
+#endif
 #ifdef _WIN32
 struct RegKeyTraits {
     using handle_type = HKEY;
@@ -58,6 +83,31 @@ bool write_value(const std::wstring& path, const wchar_t* name, const std::wstri
 bool should_register_invite_protocol(const std::string& registered, bool exists, const std::string& current) {
     return !current.empty() && (registered.empty() || !exists || normalize(registered) == normalize(current));
 }
+
+std::string linux_invite_desktop_entry(const std::string& executable,
+                                       const std::string& icon) {
+    std::string escaped;
+    for (const char c : executable) {
+        if (c == '\n' || c == '\r' || c == '\0') return {};
+        if (c == '"' || c == '\\' || c == '$' || c == '`') escaped += '\\';
+        if (c == '%') escaped += '%';
+        escaped += c;
+    }
+    if (escaped.empty()) return {};
+    std::string icon_value;
+    if (!append_desktop_entry_value(icon_value, icon) || icon_value.empty())
+        icon_value = kLinuxDesktopEntryId;
+    return "[Desktop Entry]\n"
+           "Type=Application\n"
+           "Name=ACECode\n"
+           "Exec=\"" + escaped + "\" --open-invite %u\n"
+           "Icon=" + icon_value + "\n"
+           "Terminal=false\n"
+           "Categories=Development;\n"
+           "MimeType=x-scheme-handler/acecode;\n"
+           "StartupNotify=true\n"
+           "StartupWMClass=" + kLinuxDesktopEntryId + "\n";
+}
 bool register_invite_protocol(const std::string& executable, const std::string& registry_root) {
 #ifdef _WIN32
     if (executable.empty()) return false;
@@ -83,20 +133,24 @@ bool register_invite_protocol(const std::string& executable, const std::string& 
         : path_from_utf8(user_home) / ".local/share") / "applications";
     std::error_code ec; std::filesystem::create_directories(directory, ec);
     if (ec) return false;
+    const std::string entry_id = std::string(kLinuxDesktopEntryId) + ".desktop";
     const auto existing = run_hook_process({"xdg-mime", {"query", "default", "x-scheme-handler/acecode"}}, "", 3000, "");
     if (existing.exit_code == 0 && !existing.stdout_text.empty() &&
-        existing.stdout_text.find("acecode.desktop") == std::string::npos) return true;
-    std::string escaped;
-    for (const char c : executable) {
-        if (c == '\n' || c == '\r' || c == '\0') return false;
-        if (c == '"' || c == '\\' || c == '$' || c == '`') escaped += '\\';
-        if (c == '%') escaped += '%';
-        escaped += c;
-    }
-    const std::string entry = "[Desktop Entry]\nType=Application\nName=ACECode\nExec=\"" + escaped +
-        "\" --open-invite %u\nTerminal=false\nCategories=Development;\nMimeType=x-scheme-handler/acecode;\n";
-    if (!atomic_write_file(path_to_utf8(directory / "acecode.desktop"), entry)) return false;
-    const auto registered = run_hook_process({"xdg-mime", {"default", "acecode.desktop", "x-scheme-handler/acecode"}}, "", 3000, "");
+        existing.stdout_text.find(entry_id) == std::string::npos) return true;
+    // The artwork beside the executable keeps the green package self-contained;
+    // installed packages resolve the same id from the hicolor icon theme.
+    std::string icon = kLinuxDesktopEntryId;
+    std::error_code icon_ec;
+    const auto sibling_icon = path_from_utf8(executable).parent_path() / "acecode-logo.png";
+    if (std::filesystem::is_regular_file(sibling_icon, icon_ec) && !icon_ec)
+        icon = path_to_utf8(sibling_icon);
+    const std::string entry = linux_invite_desktop_entry(executable, icon);
+    if (entry.empty()) return false;
+    const std::string entry_path = path_to_utf8(directory / entry_id);
+    if (!stored_file_matches(entry_path, entry) && !atomic_write_file(entry_path, entry))
+        return false;
+    const auto registered = run_hook_process(
+        {"xdg-mime", {"default", entry_id, "x-scheme-handler/acecode"}}, "", 3000, "");
     return registered.started && registered.exit_code == 0;
 #else
     (void)executable; (void)registry_root; return true;

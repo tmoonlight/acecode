@@ -21,7 +21,11 @@ if(NOT ACECODE_BUILD_DESKTOP)
 endif()
 
 if(UNIX AND NOT APPLE)
+    # The entry names an icon by id; install the artwork where the icon theme
+    # lookup used for taskbar/dock icons can resolve it.
     install(FILES "${CMAKE_SOURCE_DIR}/assets/acecode.desktop" DESTINATION share/applications)
+    install(FILES "${CMAKE_SOURCE_DIR}/web/public/acecode-logo.png"
+        DESTINATION share/icons/hicolor/256x256/apps RENAME acecode.png)
 endif()
 
 include(FetchContent)
