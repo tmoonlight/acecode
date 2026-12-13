@@ -14,6 +14,61 @@ function columnWidthForText(text) {
   return Math.round(width * 7);
 }
 
+// Read CSV directly into the grid. Workbook format detection can mistake text
+// for XML or SYLK, and walking a rectangular range is costly for ragged rows.
+export function parseCsvText(source) {
+  const rows = { len: 1 };
+  const cols = { len: 1 };
+  let row = 0;
+  let col = 0;
+  let start = source.startsWith('\uFEFF') ? 1 : 0;
+  let quoted = false;
+  for (let i = start; i <= source.length; i += 1) {
+    const ch = source[i];
+    if (quoted) {
+      if (ch === undefined) throw new Error('CSV 引号未闭合，请切换到文本检查原文');
+      if (ch === '"') {
+        if (source[i + 1] === '"') i += 1;
+        else {
+          const next = source[i + 1];
+          if (next !== undefined && next !== ',' && next !== '\r' && next !== '\n') {
+            throw new Error('CSV 引号后有多余字符，请切换到文本检查原文');
+          }
+          quoted = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '"' && i === start) {
+      quoted = true;
+      continue;
+    }
+    if (ch !== ',' && ch !== '\r' && ch !== '\n' && ch !== undefined) continue;
+    if (ch === undefined && i === start && col === 0) break;
+    let text = source.slice(start, i);
+    if (text.startsWith('"')) {
+      text = text.slice(1, -1).replaceAll('""', '"');
+    }
+    if (text) {
+      rows[row] ??= { cells: {} };
+      rows[row].cells[col] = { text };
+      const width = columnWidthForText(text);
+      if (width > (cols[col]?.width || 0)) cols[col] = { width };
+    }
+    rows.len = row + 1;
+    cols.len = Math.max(cols.len, col + 1);
+    if (ch === ',') {
+      col += 1;
+    } else {
+      if (ch === '\r' && source[i + 1] === '\n') i += 1;
+      row += 1;
+      col = 0;
+    }
+    start = i + 1;
+  }
+  return [{ name: 'CSV', rows, cols, merges: [] }];
+}
+
 export function worksheetToXSpreadsheetData(name, worksheet = {}) {
   const ref = worksheet['!ref'];
   const range = ref

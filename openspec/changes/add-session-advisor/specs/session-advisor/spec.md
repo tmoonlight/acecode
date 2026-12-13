@@ -31,3 +31,15 @@ The agent SHALL offer a parameterless consultation only when enabled and allowed
 #### Scenario: Cancellation
 - **WHEN** a user interrupts during consultation
 - **THEN** waiting stops and late advice cannot mutate the session
+
+### Requirement: Visible activation on a new task
+
+A successful advisor selection SHALL show a single activation notice naming the saved model even when it is the first command of a new task. Changing scope SHALL keep the same concise title. Changes SHALL remain available in transcript history and outside provider input.
+
+#### Scenario: Direct command before subscription
+- **WHEN** a user runs /advisor with a saved name from the new-task page before live events are connected
+- **THEN** the loaded conversation shows the activation once with no user turn and first-message worktree selection remains available
+
+#### Scenario: Select in the picker
+- **WHEN** a user selects a compact or full text advisor through the picker
+- **THEN** the Chinese title reads “开启顾问” followed by the model name and remains visible after switching away and returning

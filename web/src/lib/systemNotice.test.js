@@ -222,9 +222,12 @@ run('withheld inline image notice explains the vision tag', () => {
   for (const text of [cn.text, english.text]) assert.doesNotMatch(text, /\{\{|Original fallback/);
 });
 
-run('advisor status localizes scope while preserving profile names', () => {
-  const message = notice('advisor_full', { model: 'My reviewer' });
-  assert.match(presentSystemNotice(message, zh).title, /My reviewer.*完整文本/);
-  assert.match(presentSystemNotice(message, en).title, /My reviewer.*full text/);
+run('advisor activation names the selected model once for either text scope', () => {
+  for (const code of ['advisor_compact', 'advisor_full']) {
+    const message = notice(code, { model: 'My reviewer' });
+    assert.equal(presentSystemNotice(message, zh).title, '开启顾问 My reviewer');
+    assert.equal(presentSystemNotice(message, en).title, 'Enabled advisor My reviewer');
+  }
+  assert.equal(presentSystemNotice(notice('advisor_off'), zh).title, '已关闭顾问');
   assert.equal(presentSystemNotice(notice('advisor_off'), en).title, 'Advisor off');
 });

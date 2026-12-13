@@ -328,7 +328,7 @@ export function renderMarkdown(src, { external = false } = {}) {
 
 // 正文里的本地文件链接(与渲染时打 data-file-path 的判据相同):只取真正的
 // Markdown 链接,代码块、行内代码、图片里的路径都不算。回合末尾的文件卡片用它
-// 找「回复里交付的文件」。
+// 匹配本轮写过的文件并确定展示顺序。
 export function extractLocalFileLinks(src) {
   if (!src) return [];
   let tokens;

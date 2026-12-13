@@ -143,6 +143,7 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
 
 json upgrade_config_to_json(const UpgradeConfig& cfg) {
     return json{{"base_url", normalize_upgrade_base_url(cfg.base_url)},
+                {"workshop_base_url", cfg.service_base_url()},
                 {"auto_update", cfg.auto_update}};
 }
 

@@ -287,7 +287,7 @@ void WebServer::Impl::register_plugins() {
     const auto official = std::make_shared<plugins::OfficialPluginCatalog>();
     const auto update_base = [this]() {
         std::shared_lock<std::shared_mutex> lock(app_config_mu);
-        return deps.app_config ? deps.app_config->upgrade.base_url : UpgradeConfig{}.base_url;
+        return (deps.app_config ? deps.app_config->upgrade : UpgradeConfig{}).service_base_url();
     };
     CROW_ROUTE(app, "/api/plugins/catalog").methods(crow::HTTPMethod::GET)
     ([this, official, update_base](const crow::request& req) {

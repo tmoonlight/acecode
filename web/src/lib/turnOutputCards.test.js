@@ -8,7 +8,6 @@ import {
   outputCardTypeLabel,
   outputLinksInText,
   splitOutputCards,
-  toolOutputPaths,
 } from './turnOutputCards.js';
 
 function run(name, fn) {
@@ -26,11 +25,54 @@ const user = (id) => ({ kind: 'msg', role: 'user', id, messageId: `m-${id}`, con
 const assistant = (id, content) => ({ kind: 'msg', role: 'assistant', id, content });
 const tool = (id, fields) => ({ kind: 'tool', id, tool: { isDone: true, success: true, ...fields } });
 
-run('正文里链接的 pptx 画卡片,txt 不画', () => {
+run('前两轮分别生成 PPT 和 Word,第三轮追问只引用两份旧文件', () => {
+  const sets = collectTurnOutputCards([
+    user('u1'),
+    tool('t1', { tool: 'pptx_edit', summary: { verb: 'Created', object: 'one-slide.pptx' } }),
+    assistant('a1', '[打开一页 PPT](one-slide.pptx)'),
+    user('u2'),
+    tool('t2', { tool: 'bash', metadata: { output_files: ['rainy-walk.docx'] } }),
+    assistant('a2', '[打开 Word 文档](rainy-walk.docx)'),
+    user('u3'),
+    assistant('a3', '[雨后散步指南](rainy-walk.docx) 里没有表格,要参考[一页 PPT](one-slide.pptx)吗?'),
+  ], { cwd: CWD });
+  assert.deepEqual(sets.map((s) => [s.userItemId, ...s.files.map((f) => f.name)]), [
+    ['u1', 'one-slide.pptx'], ['u2', 'rainy-walk.docx'],
+  ]);
+});
+
+run('仅引用未交付的文件、只读、写入失败和删除都不出卡片', () => {
+  const items = [
+    user('u1'),
+    assistant('a1', '[示例](example.pdf)'),
+    user('u2'),
+    tool('t1', { tool: 'pptx_read', summary: { verb: 'Read', object: 'slides.pptx' } }),
+    tool('t2', { tool: 'file_write', success: false, summary: { verb: 'Created', object: 'failed.docx' } }),
+    tool('t3', { tool: 'apply_patch', metadata: { files: [{ type: 'delete', path: 'old.pdf' }] } }),
+    assistant('a2', '[参考](slides.pptx) [失败](failed.docx)'),
+    tool('t4', { tool: 'task_complete', metadata: { wrap_up: { recap: '[旧文件](old.pdf)' } } }),
+  ];
+  assert.deepEqual(collectTurnOutputCards(items, { cwd: CWD }), []);
+});
+
+run('混合交付按完整路径匹配,链接的编辑排在未链接的新文件前', () => {
+  const sets = collectTurnOutputCards([
+    user('u1'),
+    tool('t1', { tool: 'bash', metadata: { output_files: ['out/new.xlsx'] } }),
+    tool('t2', { tool: 'pptx_edit', summary: { verb: 'Edited', object: 'N:/Users/shao/proj/out/Deck.pptx' } }),
+    tool('t3', { tool: 'apply_patch', metadata: { files: [{ type: 'update', path: 'out/v2.pdf' }] } }),
+    assistant('a1', '[原稿](in/deck.pptx) 和 [新版](out/deck.pptx)'),
+    tool('t4', { tool: 'task_complete', metadata: { wrap_up: { recap: '[参考](old.docx) [新版](out/v2.pdf)' } } }),
+  ], { cwd: CWD });
+  assert.deepEqual(sets[0].files.map((f) => f.name), ['deck.pptx', 'v2.pdf', 'new.xlsx']);
+});
+
+run('本轮写出并链接的 pptx 画卡片,txt 不画', () => {
   // 场景:用户截图里的对比 —— 同样写成 Markdown 链接,PPT 有卡片、TXT 只有正文链接。
   // 期望:只收 pptx;路径按工作目录还原成绝对路径,卡片标题是文件名、副标题是 PowerPoint。
   const sets = collectTurnOutputCards([
     user('u1'),
+    tool('t1', { tool: 'bash', metadata: { output_files: ['散步时,找个圆.pptx', 'notes.txt'] } }),
     assistant('a1', '共 4 页:[散步时,找个圆.pptx](散步时,找个圆.pptx)\n\n另有 [notes.txt](notes.txt)'),
   ], { cwd: CWD });
   assert.equal(sets.length, 1);
@@ -42,7 +84,7 @@ run('正文里链接的 pptx 画卡片,txt 不画', () => {
 
 run('代码块、行内代码、图片里的路径不算链接', () => {
   // 场景:模型在代码块里举例 `[a](report.pdf)`,或只用反引号写了路径。
-  // 期望:都不产生卡片(Codex 同样只认真正的链接语法)。
+  // 期望:没有可用于排序或匹配编辑的链接。
   const text = [
     '```md',
     '[x](a.pdf)',
@@ -50,7 +92,7 @@ run('代码块、行内代码、图片里的路径不算链接', () => {
     '`[y](b.pdf)` 和 `c.docx`',
     '![img](d.pdf)',
   ].join('\n');
-  assert.deepEqual(collectTurnOutputCards([user('u1'), assistant('a1', text)], { cwd: CWD }), []);
+  assert.deepEqual(outputLinksInText(text), []);
 });
 
 run('中文文件名的百分号编码与盘符路径能还原', () => {
@@ -58,17 +100,19 @@ run('中文文件名的百分号编码与盘符路径能还原', () => {
   // 期望:卡片拿到解码后的真实路径。
   const sets = collectTurnOutputCards([
     user('u1'),
+    tool('t1', { tool: 'file_edit', summary: { verb: 'Edited', object: 'N:/Users/shao/Desktop/季度报告.docx' } }),
     assistant('a1', '[报告](<N:\\Users\\shao\\Desktop\\季度报告.docx>)'),
   ], { cwd: CWD });
   assert.equal(sets[0].files[0].path, 'N:\\Users\\shao\\Desktop\\季度报告.docx');
   assert.equal(sets[0].files[0].typeLabel, 'Word');
 });
 
-run('task_complete 完成总结里的链接也算', () => {
+run('task_complete 完成总结能链接本轮编辑的文件', () => {
   // 场景:ACECode 的回合多以 task_complete 收尾,文件链接只写在 wrap_up.recap 里,
   // 原始条目里它是工具行而不是助手正文。期望:照样出卡片。
   const sets = collectTurnOutputCards([
     user('u1'),
+    tool('t0', { tool: 'pptx_edit', summary: { verb: 'Edited', object: 'out/deck.pptx' } }),
     tool('t1', { tool: 'task_complete', metadata: { wrap_up: { recap: '已生成 [deck](out/deck.pptx)' } } }),
   ], { cwd: CWD });
   assert.deepEqual(sets[0].files.map((f) => f.path), ['N:\\Users\\shao\\proj\\out\\deck.pptx']);
@@ -117,7 +161,9 @@ run('只取本轮最后一条助手正文,按用户消息切回合', () => {
   const sets = collectTurnOutputCards([
     user('u1'),
     assistant('a1', '先写 [草稿](draft.pdf)'),
-    tool('t1', { tool: 'bash' }),
+    tool('t1', { tool: 'apply_patch', metadata: { files: [
+      { type: 'update', path: 'draft.pdf' }, { type: 'update', path: 'final.pdf' },
+    ] } }),
     assistant('a2', '完成:[最终版](final.pdf)'),
     user('u2'),
     assistant('a3', '好的'),
@@ -152,14 +198,17 @@ run('扩展名白名单:旧版 Office 格式没有预览,不画卡片', () => {
 run('回合头没有用户消息时归到开头那组', () => {
   // 场景:截断的 resume 第一条不是用户消息。期望:userItemId 为空,ChatView 把它排在
   // 第一条用户消息之前。
-  const sets = collectTurnOutputCards([assistant('a1', '[x](x.pdf)'), user('u1')], { cwd: CWD });
+  const sets = collectTurnOutputCards([
+    tool('t1', { tool: 'file_write', summary: { verb: 'Created', object: 'x.pdf' } }),
+    assistant('a1', '[x](x.pdf)'), user('u1'),
+  ], { cwd: CWD });
   assert.equal(sets.length, 1);
   assert.equal(sets[0].userItemId, '');
 });
 
-run('toolOutputPaths 对非工具条目返回空', () => {
-  assert.deepEqual(toolOutputPaths(assistant('a', 'x')), []);
-  assert.deepEqual(toolOutputPaths(null), []);
+run('忽略无效条目和未完成的工具', () => {
+  const pending = tool('t1', { isDone: false, summary: { verb: 'Created', object: 'pending.pdf' } });
+  assert.deepEqual(collectTurnOutputCards([null, pending, assistant('a', '[预告](pending.pdf)')]), []);
 });
 
 run('超过收起上限时折叠剩余卡片', () => {
@@ -192,8 +241,10 @@ run('没有候选扩展名或链接语法的正文不解析 Markdown,同一段�
 run('回合进行中跳过最后一轮,已结束的回合照常', () => {
   // 场景:第二轮还在流式输出(busy),它的卡片要等回合结束才画。期望:只返回第一轮。
   const items = [
-    user('u1'), assistant('a1', '[x](x.pdf)'),
-    user('u2'), assistant('a2', '[y](y.pdf)'),
+    user('u1'), tool('t1', { tool: 'file_write', summary: { verb: 'Created', object: 'x.pdf' } }),
+    assistant('a1', '[x](x.pdf)'),
+    user('u2'), tool('t2', { tool: 'file_write', summary: { verb: 'Wrote', object: 'x.pdf' } }),
+    assistant('a2', '[新版](x.pdf)'),
   ];
   assert.deepEqual(collectTurnOutputCards(items, { cwd: CWD, skipOpenTurn: true }).map((s) => s.userItemId), ['u1']);
   assert.deepEqual(collectTurnOutputCards(items, { cwd: CWD }).map((s) => s.userItemId), ['u1', 'u2']);
@@ -247,17 +298,22 @@ run('既改代码又出卡片时,只从列表里去掉有卡片的文件,汇总�
 run('列表里的绝对路径与卡片的相对链接大小写不同也认作同一文件', () => {
   // 场景:回合净差异记的是 N:/Users/shao/proj/OUT/Deck.PDF,回复链接写的是 out/deck.pdf。
   // 期望:Windows 路径大小写不敏感,照样从列表去掉。
-  const outputs = collectTurnOutputCards([user('u1'), assistant('a1', '[报告](out/deck.pdf)')], { cwd: CWD })[0];
+  const outputs = collectTurnOutputCards([
+    user('u1'), tool('t1', { tool: 'file_write', summary: { verb: 'Wrote', object: 'out/deck.pdf' } }),
+    assistant('a1', '[报告](out/deck.pdf)'),
+  ], { cwd: CWD })[0];
   const changes = changeSet([{ file: 'N:/Users/shao/proj/OUT/Deck.PDF', totalAdditions: 0, totalDeletions: 0, hunks: [] }]);
   assert.equal(changesWithoutOutputCards(changes, outputs, CWD), null);
 });
 
 run('这一轮没有卡片或卡片文件不在列表里时,列表原样返回', () => {
-  // 场景:只改了代码没有交付文件;或回复链接了一个这轮没改过的旧 PDF。
+  // 场景:只改了代码没有交付文件;或脚本交付了列表以外的 PDF。
   // 期望:返回同一个对象,不重算(ChatView 的 memo 不会因此多渲染)。
   const changes = changeSet([{ file: 'src/a.js', totalAdditions: 1, totalDeletions: 0, hunks: [] }]);
   assert.equal(changesWithoutOutputCards(changes, null, CWD), changes);
-  const outputs = collectTurnOutputCards([user('u1'), assistant('a1', '[旧报告](old.pdf)')], { cwd: CWD })[0];
+  const outputs = collectTurnOutputCards([
+    user('u1'), tool('t1', { tool: 'bash', metadata: { output_files: ['new.pdf'] } }),
+  ], { cwd: CWD })[0];
   assert.equal(changesWithoutOutputCards(changes, outputs, CWD), changes);
   assert.equal(changesWithoutOutputCards(null, outputs, CWD), null);
 });

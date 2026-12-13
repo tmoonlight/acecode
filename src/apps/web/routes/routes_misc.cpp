@@ -567,7 +567,7 @@ void WebServer::Impl::register_feedback() {
                 std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
                 upgrade_cfg = deps.app_config->upgrade;
             }
-            const std::string upload_url = normalize_upgrade_base_url(upgrade_cfg.base_url);
+            const std::string upload_url = upgrade_cfg.service_base_url();
             if (!is_valid_upgrade_base_url(upload_url)) {
                 return json_err(req, 400, "BAD_REQUEST",
                                 "upgrade.base_url must be a non-empty http or https URL");

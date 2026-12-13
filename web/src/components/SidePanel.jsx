@@ -1,5 +1,5 @@
 // 详情面板页签里的列表(右侧那一栏)。它不再是独立的面板,而是跟着当前页签走:
-//   - 「文件」页签: lazy 加载的文件树,点文件就在这个页签里原地换预览
+//   - 「文件」页签: lazy 加载的文件树,点文件在当前页签切换,已打开的文件直接激活
 //   - 「变更」页签: 变更文件列表(Git 仓库是 git 级视图,否则是会话内 tool_end.hunks 的聚合;
 //     按回合打开的变更页签只列那一回合的文件),点文件在左边的详情里定位到它
 // 其它类型的页签没有列表。显示哪一种由 mode 决定,见 PreviewDetailsPanel。
@@ -438,11 +438,12 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
               'hover:bg-surface-hi cursor-pointer',
               isActive && 'bg-accent-soft text-accent',
             )}
-            onClick={(event) => {
+            onClick={async (event) => {
               // Shift / Ctrl 点击只改选区,不展开目录、不打开文件。
               if (!selection.click(event, rowEntry)) return;
               if (isDir) toggleDir(e.path);
-              else onPickFile(e);
+              // 取消替换时保留原文件的选中行,清掉鼠标按下时的新选区。
+              else if (await onPickFile(e) === false) selection.clear();
             }}
             onPointerDown={(event) => selection.pointerDown(event, rowEntry)}
             onMouseDown={(event) => {
@@ -754,14 +755,14 @@ export function SidePanel({
     });
   }, [owner, cwd, fileLocateRequest, filesEnabled, setExpandedDirs]);
 
-  // 页签里换了文件(对话里的文件链接、文件选择器):树上的选中行跟过去。挂载时不动,
-  // 「在文件列表中定位」选中的可以是目录,不能被这里盖掉。
-  const lastActiveFilePath = useRef(activeFilePath);
+  // 文件树随页签挂载。跨过浏览器等没有文件树的页签后也要跟随新文件,
+  // 回到同一文件时则保留用户显式定位的目录。
   useEffect(() => {
-    if (lastActiveFilePath.current === activeFilePath) return;
-    lastActiveFilePath.current = activeFilePath;
+    const field = `activeFilePath:${cwd}`;
+    if (sessionWorkbench.get(owner, field, '') === activeFilePath) return;
+    sessionWorkbench.set(owner, field, activeFilePath);
     if (activeFilePath) setSelectedPath(activeFilePath);
-  }, [activeFilePath, setSelectedPath]);
+  }, [activeFilePath, cwd, owner, setSelectedPath]);
 
   // 返回 false = 预览没有打开(被取消),批量预览据此停下。
   const onPickFile = useCallback(async (entry) => {

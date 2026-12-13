@@ -4653,7 +4653,7 @@ updates. The application bundles only the small card thumbnail and three
 preview swatches; it does not bundle or automatically download the full EVA
 theme. See [theme packaging](themes.md) for the independent publish layout.
 
-`GET /api/themes?refresh=1` refreshes `upgrade.base_url + "themes/catalog-v2.json"`,
+`GET /api/themes?refresh=1` refreshes `workshop_base_url + "themes/catalog-v2.json"`,
 falling back to `themes/catalog.json` when the expanded catalogue returns HTTP
 404 or 410. The legacy EVA-only public catalogue remains available to old clients.
 The expanded catalogue supports `national-day-2026` and `eva-01`; entries are
@@ -5663,8 +5663,14 @@ Persists the default and updates the in-memory session registry default.
 Returns:
 
 ```json
-{"base_url":"https://example.com/acecode/","auto_update":false}
+{"base_url":"https://acecode.cc/","workshop_base_url":"http://2017studio.imwork.net:82/aupdate/","auto_update":false}
 ```
+
+The default updater reads `https://acecode.cc/aceupdate.json`. Versioned relative
+ZIP paths redirect to the GitHub Releases mirror on Bunny. The official root
+and its `/aupdate/` alias keep the existing service for themes, plugins and
+feedback. Custom servers continue to supply all four services. The read-only
+`workshop_base_url` is the catalog base used to derive the workshop link.
 
 ### `PUT /api/config/upgrade`
 
@@ -6060,7 +6066,8 @@ A missing trajectory file is skipped without failing the upload. `feedback.json`
 records it under `trajectory` (`entry_name`, `path`, `available`, `size_bytes`,
 `tail_bytes`, `truncated`), and `included_files` lists the entry right after the
 session JSONL when it was packed. Terminal `/feedback` attaches the active
-session's trajectory the same way. The upload target is derived from `upgrade.base_url`.
+session's trajectory the same way. The upload target follows the service
+selection described under `GET /api/config/upgrade`.
 
 Success:
 

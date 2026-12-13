@@ -104,6 +104,10 @@ run('shared icons preserve size, caller color, accessibility and panel state', (
 });
 
 run('file-type and PPTX artwork remains on its existing independent renderer', () => {
+  const log = renderToStaticMarkup(React.createElement(FileTypeIcon, { path: 'build.log', fallback: 'BlankPage' }));
+  assert.match(log, /data-icon-name="BlankPage"/);
+  const plain = renderToStaticMarkup(React.createElement(FileTypeIcon, { path: 'build.log' }));
+  assert.match(plain, /data-file-type-icon="_default"/);
   const js = renderToStaticMarkup(React.createElement(FileTypeIcon, { path: 'index.js' }));
   const pptx = renderToStaticMarkup(React.createElement(FileTypeIcon, { path: 'slides.pptx' }));
   assert.match(js, /data-file-type-icon="_javascript"/);

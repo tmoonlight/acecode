@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   buildPillModel,
   buildWorktreeIntent,
+  sessionStartedForWorktree,
   shouldLoadGitInfo,
 } from './gitSessionPill.js';
 
@@ -23,6 +24,16 @@ function run(name, fn) {
     throw error;
   }
 }
+
+run('advisor notices leave the first-message worktree choice available', () => {
+  const notices = ['advisor_compact', 'advisor_off', 'advisor_full'].map((code) => ({
+    kind: 'msg', role: 'system', metadata: { transcript_only: true, system_notice: { code } },
+  }));
+  assert.equal(sessionStartedForWorktree([]), false);
+  assert.equal(sessionStartedForWorktree(notices), false);
+  assert.equal(sessionStartedForWorktree([...notices, { role: 'user' }]), true);
+  assert.equal(sessionStartedForWorktree([{ role: 'system', content: '开启顾问 A' }]), true);
+});
 
 const repoInfo = {
   is_repo: true,

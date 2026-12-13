@@ -1,6 +1,12 @@
 // Human-reviewed product terminology and phrases where generic machine
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
+  '表格预览': 'Table view',
+  '文本编辑': 'Edit text',
+  '查看文本': 'View text',
+  '表格预览失败': 'Could not preview the spreadsheet',
+  'CSV 引号未闭合，请切换到文本检查原文': 'Unclosed CSV quote. Switch to text to review the file.',
+  'CSV 引号后有多余字符，请切换到文本检查原文': 'Unexpected text after a closing CSV quote. Switch to text to review the file.',
   // 幻灯片编辑器
   '复制页面': 'Duplicate slide',
   '改文字': 'Change text',

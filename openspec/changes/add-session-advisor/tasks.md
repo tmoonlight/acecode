@@ -13,3 +13,9 @@
 
 - [x] 3.1 Add a desktop/web picker, scope disclosure and command routing. Cover routes in JS tests and check the picker in the app.
 - [x] 3.2 Run focused native tests, web tests and build, OpenSpec validation and diff checks.
+
+## 4. Activation feedback
+
+- [x] 4.1 Persist changes as transcript-only notices, verified by a fresh-session command regression test.
+- [x] 4.2 Show the concise activation title for both scopes and verify direct and picker activation from the new-task page, including history reload.
+- [x] 4.3 Keep first-message worktree selection available after advisor-only notices and cover the boundary in JS tests.

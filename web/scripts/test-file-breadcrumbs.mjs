@@ -128,14 +128,13 @@ try {
   await nav.getByRole('button',{name:'web',exact:true}).click();
   await row('web').waitFor();
   assert.equal(await row('web').getAttribute('aria-selected'),'true');
-  // 「文件」页签只有一个:从面包屑里开别的文件是原地换预览,不多开页签。
   await row('docs').click();await row('docs/guide.md').click();await active('docs/guide.md');
-  assert.equal(await page.getByRole('tab').count(),1);
+  assert.deepEqual(await page.locator('.ace-preview-details-tab-label').allTextContents(),['guide.md']);
   await openRoot();await row('web').click();await row('web/index.html').click();await active('web/index.html');
   assert.equal(await page.getByRole('tab').count(),1);
   assert.equal(await page.getByRole('button',{name:'展开列表'}).getAttribute('aria-expanded'),'false');
   assert.equal(await page.evaluate(()=>window.listToggles||0),0);
-  console.log('[pass] directory segment browses siblings; nested file opens in the single file tab');
+  console.log('[pass] breadcrumbs switch files in place');
   await nav.getByRole('button',{name:'index.html',exact:true}).focus();await page.keyboard.press('ArrowDown');
   await row('web/index.html').waitFor();
   await page.waitForFunction(()=>document.activeElement?.dataset.path==='web/index.html');
@@ -173,14 +172,15 @@ try {
   }
   console.log('[pass] all seven file kinds expose shared navigation; outside/no-workspace files hide it');
   await page.evaluate(()=>window.fixture.root('C:/workspace/acecode'));await active('web/index.html');
-  await page.evaluate(()=>window.fixture.dirty());await settle();
+  await page.evaluate(()=>window.fixture.dirty());
+  await page.waitForFunction(()=>window.fixture.tabs[0]?.edit?.dirty === true);
   await nav.getByRole('button',{name:'index.html',exact:true}).click();await row('web/style.css').click();
   await page.waitForFunction(()=>window.fixture.pending?.dirtyCount===1);assert.equal(await page.evaluate(()=>window.fixture.active),'web/index.html');
   await page.evaluate(()=>window.fixture.choose('cancel'));await settle();await active('web/index.html');
   await nav.getByRole('button',{name:'index.html',exact:true}).click();await row('web/style.css').click();
   await page.waitForFunction(()=>window.fixture.pending?.dirtyCount===1);
   await page.evaluate(()=>window.fixture.choose('discard'));await active('web/style.css');
-  // 放弃修改后原来那个文件被换掉:文件页签仍然只有一个,旧文件的编辑状态不带到新文件上。
+  // 放弃修改后原来那个文件被换掉:文件页签数量不变,旧文件的编辑状态不带到新文件上。
   assert.deepEqual(await page.evaluate(()=>window.fixture.tabs.map(t=>[t.path,t.edit?.text??null])), [['web/style.css',null]]);
   console.log('[pass] breadcrumb callback respects unsaved-file cancel and discard before switching');
   await page.waitForFunction(()=>document.querySelector('.ace-preview-details-body')?.textContent.includes('Workspace navigation'));

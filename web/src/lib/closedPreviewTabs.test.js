@@ -20,6 +20,7 @@ import {
   closeVisiblePreviewTabs,
   openBrowserTab,
   openFileTab,
+  openFilesTab,
   openGitChangesTab,
   openNewTab,
   openSideChatTab,
@@ -191,6 +192,10 @@ run('reopen skips records whose tab is already open', () => {
   const fileRecord = { type: PREVIEW_TAB_TYPES.FILE, cwd: '/repo', path: 'a.js' };
   assert.equal(closedPreviewTabIsOpen(state, view, fileRecord), true);
   assert.equal(closedPreviewTabIsOpen(state, view, { ...fileRecord, path: 'b.js' }), false);
+  state = openFileTab(openFilesTab(state, view), { ...view, cwd: '/elsewhere', path: 'a.js' });
+  assert.equal(closedPreviewTabIsOpen(state, view, fileRecord), true);
+  assert.equal(closedPreviewTabIsOpen(state, view, { ...fileRecord, cwd: '/third' }), false);
+  assert.equal(closedPreviewTabIsOpen(state, view, { ...fileRecord, cwd: '/', path: 'repo/a.js' }), true);
   state = openGitChangesTab(state, { ...view, cwd: '/repo' });
   assert.equal(closedPreviewTabIsOpen(state, view, { type: PREVIEW_TAB_TYPES.GIT_CHANGES }), true);
   assert.equal(closedPreviewTabIsOpen(state, view, { type: PREVIEW_TAB_TYPES.TERMINAL, shellId: '' }), false);

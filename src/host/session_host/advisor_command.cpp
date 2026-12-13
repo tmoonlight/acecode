@@ -29,6 +29,7 @@ AdvisorCommandResult run_advisor_command(SessionManager& session, const AppConfi
             }
         }
         if (!session.set_advisor(choice)) return {false, "Could not save the session advisor."};
+        return {true, choice.model_name.empty() ? "已关闭顾问" : "开启顾问 " + choice.model_name};
     }
     std::string text = "Advisor: ";
     if (choice.model_name.empty()) text += "off";
@@ -36,12 +37,10 @@ AdvisorCommandResult run_advisor_command(SessionManager& session, const AppConfi
         text += choice.model_name + (choice.full_text ? " (full text)" : " (compact)");
         if (!advisor_profile(config, choice.model_name) || main_provider == "codex") text += " (unavailable)";
     }
-    if (input.empty()) {
-        text += "\n/advisor [--compact|--full] <saved model> | /advisor off\n"
-                "Consultations send conversation text and tool results to that model and may cost extra.";
-        for (const auto& model : config.saved_models) {
-            if (model.provider != "codex") text += "\n  " + model.name + " (" + model.provider + ")";
-        }
+    text += "\n/advisor [--compact|--full] <saved model> | /advisor off\n"
+            "Consultations send conversation text and tool results to that model and may cost extra.";
+    for (const auto& model : config.saved_models) {
+        if (model.provider != "codex") text += "\n  " + model.name + " (" + model.provider + ")";
     }
     return {true, std::move(text)};
 }

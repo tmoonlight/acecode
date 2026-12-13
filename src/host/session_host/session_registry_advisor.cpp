@@ -24,12 +24,16 @@ BuiltinCommandResult SessionRegistry::execute_advisor_builtin(
     auto result = run_advisor_command(*entry.sm, config, main ? main->provider : "", request.args);
     if (!result.ok) return {BuiltinCommandStatus::Failed, result.message};
     const auto choice = entry.sm->current_advisor();
-    const auto code = request.args.empty() ? "advisor_status" :
-        choice.model_name.empty() ? "advisor_off" :
-        choice.full_text ? "advisor_full" : "advisor_compact";
-    entry.loop->emit_system_message(result.message,
-        make_system_notice_metadata(code, {{"model", choice.model_name}}));
-    if (!request.args.empty()) {
+    if (request.args.empty()) {
+        entry.loop->emit_system_message(result.message,
+            make_system_notice_metadata("advisor_status", {{"model", choice.model_name}}));
+    } else {
+        // A task created by /advisor may subscribe after the command finishes.
+        // Save the notice for history replay, outside the model conversation.
+        const auto code = choice.model_name.empty() ? "advisor_off" :
+            choice.full_text ? "advisor_full" : "advisor_compact";
+        entry.loop->emit_transcript_system_message(result.message,
+            make_system_notice_metadata(code, {{"model", choice.model_name}}));
         entry.loop->events().emit(SessionEventKind::SessionUpdated,
             nlohmann::json{{"advisor_model", choice.model_name}, {"advisor_full_text", choice.full_text}});
     }

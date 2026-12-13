@@ -23,7 +23,7 @@ import {
 import { CLEAR_PREVIEW_SELECTION_EVENT } from '../lib/inactiveSelection.js';
 import { copyTextToSystemClipboard } from '../lib/systemClipboard.js';
 import { clsx, formatBytes } from '../lib/format.js';
-import { filePreviewKind, isBlobFilePreview } from '../lib/filePreviewKind.js';
+import { extensionForPath, filePreviewKind, isBlobFilePreview } from '../lib/filePreviewKind.js';
 import { isMissingFileError, missingResourceMessage } from '../lib/previewResourceMissing.js';
 import { htmlPreviewFileUrl, isHtmlPreviewPath } from '../lib/htmlPreview.js';
 import {
@@ -61,7 +61,7 @@ const loadSpreadsheetRuntime = () => Promise.all([
   import('../lib/officePreview.js'),
   import('x-data-spreadsheet/dist/xspreadsheet.css'),
   import('x-data-spreadsheet/dist/xspreadsheet.js'),
-]).then(([office]) => office.parseWorkbookArrayBuffer);
+]).then(([office]) => office);
 
 function escapeHtml(s) {
   return String(s)
@@ -211,6 +211,9 @@ export function FilePreviewContent({
     blob: null,
   });
   const [markdownSource, setMarkdownSource] = useWorkbenchState(owner, `markdownSource:${cwd}:${path}`, false);
+  const isCsv = extensionForPath(path) === 'csv';
+  const [csvSource, setCsvSource] = useWorkbenchState(owner, `csvSource:${cwd}:${path}`, false);
+  const showCsvGrid = isCsv && !csvSource;
   // HTML:默认浏览渲染后的页面;htmlSource 切到源代码,htmlEditing 是页面上的可视化编辑。
   const isHtmlFile = isHtmlPreviewPath(path);
   const [htmlSource, setHtmlSource] = useWorkbenchState(owner, `htmlSource:${cwd}:${path}`, false);
@@ -241,7 +244,7 @@ export function FilePreviewContent({
 
   useEffect(() => {
     setInactiveSourceSelection(null);
-  }, [cwd, markdownSource, path]);
+  }, [cwd, csvSource, markdownSource, path]);
 
   useEffect(() => {
     const handler = (event) => {
@@ -515,6 +518,8 @@ export function FilePreviewContent({
   // 声明序执行,加载 effect 会把 markdownSource 重置为 false,这里要排在它后面
   // set true 才能赢。(移到加载 effect 之前会被重置覆盖,勿动。)
   useEffect(() => {
+    // CSV records can span physical lines. Line links target the source.
+    if (focusLine != null && isCsv) setCsvSource(true);
     if (focusLine != null && filePreviewKind(path) === 'markdown') {
       setMarkdownSource(true);
     }
@@ -541,7 +546,7 @@ export function FilePreviewContent({
       handledFocusRequestRef.current = requestKey;
       row.scrollIntoView({ block: 'center' });
     }
-  }, [cwd, focusLine, focusLineRevision, markdownSource, path, state.status]);
+  }, [cwd, csvSource, focusLine, focusLineRevision, markdownSource, path, state.status]);
 
   if (!path) {
     return <div className="ace-empty-state">未选中文件,请在「文件」中点击一个文件</div>;
@@ -551,7 +556,7 @@ export function FilePreviewContent({
     'data-desktop-preview-path': path || undefined,
     'data-desktop-preview-cwd': cwd || undefined,
     'data-desktop-preview-source-path': sourcePath || path || undefined,
-    'data-desktop-preview-kind': state.kind || undefined,
+    'data-desktop-preview-kind': showCsvGrid ? 'spreadsheet' : state.kind || undefined,
     'data-desktop-preview-size': Number.isFinite(state.size) ? String(state.size) : undefined,
     'data-desktop-preview-content-type': state.contentType || undefined,
     'data-desktop-preview-copy-image-url': state.kind === 'image' ? state.previewUrl || undefined : undefined,
@@ -566,9 +571,15 @@ export function FilePreviewContent({
   const readOnlyBadge = readOnlyReason ? (
     <span className="ace-file-readonly-badge" data-file-readonly="true" title={readOnlyReason}>只读</span>
   ) : null;
+  const csvToggle = isCsv && state.status === 'ok' ? (
+    <button type="button" className="ace-preview-details-action ace-csv-view-toggle"
+      onClick={() => setCsvSource((source) => !source)}>
+      {csvSource ? '表格预览' : activeEdit?.editing ? '文本编辑' : '查看文本'}
+    </button>
+  ) : null;
   const renderMenu = (actions = [], leading = null) => actionsHost && createPortal(
     <FilePreviewMenu cwd={cwd} path={path} actions={actions}
-      leading={readOnlyBadge ? <>{readOnlyBadge}{leading}</> : leading} />, actionsHost,
+      leading={<>{readOnlyBadge}{csvToggle}{leading}</>} />, actionsHost,
   );
   if (state.status === 'loading') {
     return <div className="ace-empty-state" {...previewAttrs}>{renderMenu()}加载中...</div>;
@@ -640,10 +651,11 @@ export function FilePreviewContent({
       </div>
     );
   }
-  if (state.kind === 'spreadsheet') {
+  if (state.kind === 'spreadsheet' || showCsvGrid) {
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
-        <SpreadsheetPreview blob={state.blob} path={path} renderMenu={renderMenu} />
+        <SpreadsheetPreview blob={state.blob} csvText={showCsvGrid ? previewText : undefined}
+          path={path} renderMenu={renderMenu} />
       </div>
     );
   }
@@ -969,7 +981,7 @@ function WordPreview({ blob, path, renderMenu }) {
   );
 }
 
-function SpreadsheetPreview({ blob, path, renderMenu }) {
+function SpreadsheetPreview({ blob, csvText, path, renderMenu }) {
   const hostRef = useRef(null);
   const shellRef = useRef(null);
   const spreadsheetRef = useRef(null);
@@ -997,7 +1009,8 @@ function SpreadsheetPreview({ blob, path, renderMenu }) {
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !blob) return undefined;
+    const isCsv = csvText !== undefined;
+    if (!host || (!blob && !isCsv)) return undefined;
     let cancelled = false;
     let resizeObserver = null;
     let spreadsheet = null;
@@ -1006,18 +1019,19 @@ function SpreadsheetPreview({ blob, path, renderMenu }) {
 
     const render = async () => {
       try {
-        const [buffer, parseWorkbookArrayBuffer] = await Promise.all([
-          blob.arrayBuffer(),
+        const [buffer, office] = await Promise.all([
+          blob?.arrayBuffer(),
           loadSpreadsheetRuntime(),
         ]);
         if (cancelled) return;
-        const data = parseWorkbookArrayBuffer(buffer);
+        const data = isCsv ? office.parseCsvText(csvText) : office.parseWorkbookArrayBuffer(buffer);
         const factory = window.x_spreadsheet;
         if (typeof factory !== 'function') {
           throw new Error('x-spreadsheet renderer unavailable');
         }
         spreadsheet = factory(host, {
           mode: 'read',
+          evalPaused: isCsv,
           showToolbar: false,
           showGrid: true,
           showContextmenu: false,
@@ -1046,7 +1060,7 @@ function SpreadsheetPreview({ blob, path, renderMenu }) {
         }
       } catch (err) {
         if (cancelled) return;
-        setError(err?.message || 'Excel 文件预览失败');
+        setError(err?.message || '表格预览失败');
       }
     };
     render();
@@ -1058,22 +1072,13 @@ function SpreadsheetPreview({ blob, path, renderMenu }) {
       if (spreadsheetRef.current === spreadsheet) spreadsheetRef.current = null;
       spreadsheet = null;
     };
-  }, [blob, syncSpreadsheetGeometry]);
-
-  if (error) {
-    return (
-      <div className="ace-empty-state">
-        {renderMenu()}
-        <div className="text-danger text-[12px] mb-1">{error}</div>
-        <div className="text-fg-mute text-[10px] opacity-70 break-all">{path}</div>
-      </div>
-    );
-  }
+  }, [blob, csvText, syncSpreadsheetGeometry]);
 
   return (
     <div ref={shellRef} className="ace-office-preview-shell">
-      <div ref={hostRef} className="ace-side-spreadsheet-preview" />
-      {renderMenu(officeZoomActions(zoom, zoomIn, zoomOut))}
+      <div ref={hostRef} className="ace-side-spreadsheet-preview" hidden={!!error} />
+      {error && <div role="alert" className="ace-empty-state text-danger">{error}</div>}
+      {renderMenu(error ? [] : officeZoomActions(zoom, zoomIn, zoomOut))}
     </div>
   );
 }

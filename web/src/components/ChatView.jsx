@@ -275,7 +275,7 @@ import {
   sessionCreateOptionsForText,
 } from '../lib/builtinCommandRouting.js';
 import { buildCurrentSessionDesktopFeedbackPayload } from '../lib/desktopFeedback.js';
-import { buildWorktreeIntent } from '../lib/gitSessionPill.js';
+import { buildWorktreeIntent, sessionStartedForWorktree } from '../lib/gitSessionPill.js';
 import { fileTreeRefreshKeyFromItems } from '../lib/fileTreeRefresh.js';
 import { buildAssistantRunDirectives } from '../lib/assistantRunDirectives.js';
 import { notifySessionListChanged } from '../lib/sessionListEvents.js';
@@ -1237,8 +1237,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     [items, pendingNewSessionFirstUserMessage, sid],
   );
   // GitSessionPill 的 sessionStarted 判定在 submit 回调里读(ref 免 dep churn)。
-  const rawItemsLengthRef = useRef(0);
-  rawItemsLengthRef.current = rawItems.length;
+  const sessionStarted = sessionStartedForWorktree(rawItems);
+  const sessionStartedRef = useRef(sessionStarted);
+  sessionStartedRef.current = sessionStarted;
   // 上下键翻的历史:per-cwd 输入历史 + 当前 transcript 会话中用户发过的消息
   const composerHistoryEntries = useMemo(
     () => buildComposerHistoryEntries({ cwdHistory: history, transcriptItems: rawItems }),
@@ -4258,7 +4259,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const sessionWorktreeIntent = !isBuiltin
       ? buildWorktreeIntent({
           ...gitPillIntentRef.current,
-          sessionStarted: rawItemsLengthRef.current > 0,
+          sessionStarted: sessionStartedRef.current,
         })
       : null;
     const sessionSendPayload = sessionWorktreeIntent
@@ -6029,17 +6030,17 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
 
   // 文件树在「文件」页签里:先把页签开出来(里面开着的文件不动),再在树上定位。
-  const showFilesTab = useStableCallback(() => {
+  const showFilesTab = useStableCallback((locatePath) => {
     if (!previewScope || !sidePanelFilesEnabled) return false;
     return selectPreview(
-      (prev) => openFilesTab(prev, { ...previewContext, cwd: sidePanelCwd }),
+      (prev) => openFilesTab(prev, { ...previewContext, cwd: sidePanelCwd, locatePath }),
       revealPreviewList,
     );
   });
 
   const locateInFileTree = useStableCallback((path) => {
     if (!showSidePanel || !path) return;
-    void Promise.resolve(showFilesTab()).then((shown) => {
+    void Promise.resolve(showFilesTab(path)).then((shown) => {
       if (!shown) return;
       setFileLocateRequest((prev) => ({ path, includeSelf: true, token: (prev.token || 0) + 1 }));
     });
@@ -6049,7 +6050,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (!showSidePanel || sessionIsNoWorkspace) return;
     const plan = previewFileLocatePlan({ workspaceCwd: sidePanelCwd, cwd, path });
     if (!plan) return;
-    void Promise.resolve(showFilesTab()).then((shown) => {
+    void Promise.resolve(showFilesTab(plan.selectedPath)).then((shown) => {
       if (!shown) return;
       setFileLocateRequest((prev) => ({
         path: plan.selectedPath, includeSelf: false, emphasize: true,
@@ -6190,18 +6191,17 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const selectPreview = useStableCallback((producer, afterSelect) => {
     if (previewFileGuardRef.current.isPending()) return false;
     const state = getPreviewTabState();
-    const current = activePreviewTab(state, previewContext);
-    const produced = producer(state);
-    const next = activePreviewTab(produced, previewContext);
-    // 「文件」页签只有一个,换文件就是把原来那个文件换掉:它不是当前页签时也要先问未保存的修改。
-    const kept = new Set(visiblePreviewTabs(produced, previewContext).map((tab) => tab.key));
+    // 页签之间切换保留草稿。在同一位置换文件会移除旧键,需要先确认旧草稿。
+    const kept = new Set(visiblePreviewTabs(producer(state), previewContext).map((tab) => tab.key));
     const leaving = new Set(visiblePreviewTabs(state, previewContext)
       .filter((tab) => !kept.has(tab.key)).map((tab) => tab.key));
-    if (current?.key && current.key !== next?.key) leaving.add(current.key);
     const approval = leaving.size === 0 ? true : requestPreviewApproval(
       () => visiblePreviewTabs(getPreviewTabState(), previewContext).filter((tab) => leaving.has(tab.key)),
     );
     return runAfterFileApproval(approval, () => {
+      // 等待确认时另一窗口可能已切换文件。不要把许可用到另一个页签上。
+      if (approval !== true && activePreviewTab(getPreviewTabState(), previewContext)?.key
+          !== activePreviewTab(state, previewContext)?.key) return false;
       setPreviewTabState(producer);
       afterSelect?.();
       return true;
@@ -6451,8 +6451,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     }
   });
 
-  // 「文件」卡片:「文件」页签接替空白页签。页签里右边是文件树,左边等着选文件;
-  // 已经有文件页签时回到它那里(里面开着的文件不动)。
+  // 「＋ → 文件」在新标签页的位置增加一个待选文件页,保留其余文件页。
   const openNewTabFiles = useStableCallback((tabKey) => {
     if (!previewScope || !sidePanelFilesEnabled) return false;
     return selectPreview((prev) => {
@@ -6480,7 +6479,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     setCreatedDecks((count) => count + 1);
     if (workbenchOwnerRef.current !== viewOwner) return false;
     return selectPreview((prev) => {
-      const opened = openFileTab(prev, { ...previewContext, cwd, path: created.path });
+      const opened = openFileTab(prev, { ...previewContext, cwd, path: created.path, newTab: true });
       return replacePreviewTab(opened, {
         ...previewContext,
         fromKey: tabKey,
@@ -6653,7 +6652,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     browserOpenPendingRef.current = true;
     let pageId = null;
     try {
-      if (!await requestActiveFileLeave() || !isCurrentView()) return false;
+      if (previewFileGuardRef.current.isPending() || !isCurrentView()) return false;
       const created = await createAgentBrowserPage(agentBrowserOwnerForSession({
         sessionId: ownerSessionId,
         workspaceHash: ref?.workspaceHash || '',
@@ -6780,7 +6779,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     showBrowserPage(agentBrowserActivePageId);
   }, [agentBrowserActivePageId, hostOwnsNativeTabs, sessionBrowserPages, showBrowserPage, sid]);
 
-  // iOS 模拟器页签。聚焦打开走 selectPreview(离开未保存文件需确认);不抢焦点的补开
+  // iOS 模拟器页签。聚焦打开走 selectPreview,不抢焦点的补开
   // 不切换当前页签,直接写状态。
   const showSimulatorTab = useStableCallback((udid = '', title = '', { focus = true } = {}) => {
     if (!sid) return false;
@@ -7054,7 +7053,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       // 面板在别的窗口里:页签出现在那边,主窗口这边不用展开。
       if (panelWindowRoleRef.current !== 'host') revealPreviewPanel();
     };
-    // 同步就能打开的:打开并放回原位在同一次状态更新里完成,经 selectPreview 先问未保存的修改。
+    // 同步打开的页签在同一次状态更新里放回原位。
     const openWith = async (producer, after) => {
       const opened = await selectPreview((prev) => {
         const next = producer(prev);
@@ -7069,7 +7068,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       case PREVIEW_TAB_TYPES.FILE:
         if (!previewScope) return unavailable();
         return openWith((prev) => (record.path
-          ? openFileTab(prev, { ...context, cwd: record.cwd, path: record.path, line: record.line || null })
+          ? openFileTab(prev, { ...context, cwd: record.cwd, path: record.path, line: record.line || null, newTab: true })
           : openFilesTab(prev, { ...context, cwd: record.cwd })));
       case PREVIEW_TAB_TYPES.SESSION_CHANGES:
         if (!sid) return unavailable();
@@ -7969,7 +7968,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             cwd={sidePanelCwd}
             variant="bar"
             sessionLoaded={transcriptLoadState === 'loaded'}
-            sessionStarted={rawItems.length > 0}
+            sessionStarted={sessionStarted}
             worktreeSession={sessionWorktree}
             busy={busy}
             onIntentChange={handleGitPillIntentChange}

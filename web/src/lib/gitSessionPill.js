@@ -11,6 +11,16 @@
 // GitChangesPanel 等监听并失效缓存)。detail: {cwd}。
 export const GIT_STATE_CHANGED_EVENT = 'acecode:git-state-changed';
 
+// Advisor changes are visible before the first input. The daemon also keeps
+// these transcript-only notices out of the conversation used to gate worktrees.
+export function sessionStartedForWorktree(items) {
+  return items.some((item) => {
+    if (item.role !== 'system') return true;
+    const code = item.metadata?.system_notice?.code;
+    return code !== 'advisor_compact' && code !== 'advisor_full' && code !== 'advisor_off';
+  });
+}
+
 export function shouldLoadGitInfo({
   variant = 'bar',
   sessionLoaded = true,

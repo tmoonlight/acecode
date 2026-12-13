@@ -1,15 +1,8 @@
 // 回合末尾的文件卡片(仿 Codex 桌面版回复末尾的 resource-card):一轮做完后,把这一轮
 // 交付的 Office / PDF 文件画成卡片,点整张卡在右侧预览打开。
 //
-// Codex 的做法(webview.asar 的 fsCW / FaQ1 模块,2026-12-11 核对):回合完成后从
-// 「最终回复里的本地文件链接」和「本轮明确记录的输出文件」两处收集,按扩展名白名单
-// 筛,去重后画卡片;.txt 不在名单里,所以只有正文链接、没有卡片。
-//
-// 这里的两处来源:
-//   1. 回复里的文件链接:本轮最后一条助手正文 + task_complete 的完成总结,只认真正的
-//      Markdown 链接(markdown.js::extractLocalFileLinks,判据与渲染文件链接相同);
-//   2. 工具证据:摘要动词 Created / Wrote 的对象(file_write、幻灯片工具新建)、
-//      apply_patch 新增的文件、bash 命令结束后探测到的 metadata.output_files。
+// 每张卡片都要有本轮对同一路径的写入记录。新建、覆写和命令产物直接展示,
+// 普通编辑仅在最终回复或 task_complete 总结里有链接时展示。只引用旧文件不出卡片。
 // 只看会话记录里已有的数据,不发请求;文件后来被删,点开时预览显示失效页。
 //
 // 卡片不进 transcript 条目(会打乱「下一步」框和 footer 归属),由 ChatView 按回合
@@ -106,24 +99,25 @@ function stringList(value) {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === 'string' && entry.trim()) : [];
 }
 
-// 一个工具行留下的产物路径(顺序即出现顺序)。
-export function toolOutputPaths(item) {
+// 编辑已有文件通常只进变更列表。分开记录,等回合结束时再与回复里的链接匹配。
+function collectToolPaths(turn, item) {
   const tool = toolOf(item);
-  if (!tool) return [];
-  const out = [];
+  if (!tool || tool.isDone === false) return;
   const metadata = tool.metadata && typeof tool.metadata === 'object' ? tool.metadata : {};
   // bash 命令结束后探测到的文件:命令失败也算(与会话产物一致)。
-  out.push(...stringList(metadata.output_files));
-  if (tool.success === false) return out;
+  turn.toolPaths.push(...stringList(metadata.output_files));
+  if (tool.success === false) return;
   const verb = String(tool.summary?.verb || '').trim().toLowerCase();
   const object = String(tool.summary?.object || '').trim();
-  if (CREATED_VERBS.has(verb) && object) out.push(object);
+  if (CREATED_VERBS.has(verb) && object) turn.toolPaths.push(object);
+  if (verb === 'edited' && object) turn.editedPaths.push(object);
   if (toolName(tool) === 'apply_patch' && Array.isArray(metadata.files)) {
     for (const file of metadata.files) {
-      if (file && file.type === 'add' && typeof file.path === 'string') out.push(file.path);
+      if (typeof file?.path !== 'string') continue;
+      if (file.type === 'add') turn.toolPaths.push(file.path);
+      if (file.type === 'update' || file.type === 'move') turn.editedPaths.push(file.path);
     }
   }
-  return out;
 }
 
 function replyText(item) {
@@ -139,18 +133,21 @@ function makeTurn(userItem) {
     lastAssistantText: '',
     summaryTexts: [],
     toolPaths: [],
+    editedPaths: [],
   };
 }
 
 function finishTurn(turn, cwd) {
+  const written = new Set([...turn.toolPaths, ...turn.editedPaths]
+    .filter(isOutputCardPath)
+    .map((path) => outputCardKey(cwd, path)));
+  if (!written.size) return null;
   const files = [];
-  const seen = new Set();
   const add = (path) => {
     const raw = String(path || '').trim();
-    if (!raw || !isOutputCardPath(raw)) return;
     const key = outputCardKey(cwd, raw);
-    if (!key || seen.has(key) || insideAceCodeDir(cwd, key)) return;
-    seen.add(key);
+    // 链接只能取走本轮写过的文件,同一路径只取一次。
+    if (!written.delete(key) || insideAceCodeDir(cwd, key)) return;
     const absolute = resolveFileLinkAbsolutePath(cwd, raw);
     const openPath = absolute || raw;
     files.push({
@@ -201,7 +198,7 @@ export function collectTurnOutputCards(items, { cwd = '', skipOpenTurn = false }
       if (text.trim()) turn.summaryTexts.push(text);
       continue;
     }
-    turn.toolPaths.push(...toolOutputPaths(item));
+    collectToolPaths(turn, item);
   }
   if (!skipOpenTurn) flush();
   return sets;

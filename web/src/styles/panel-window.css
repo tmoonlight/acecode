@@ -26,7 +26,6 @@
    标题条。右边给窗口按钮留位,再留一段页签占不到的空隙(.ace-preview-details-drag-gap)
    拖动窗口;macOS 左边给系统的红绿灯留位,全屏时红绿灯不在,不留。 */
 .ace-panel-window-shell[data-window-chrome] {
-  --ace-panel-window-strip-height: 32px;
   /* 右上角按钮的个数,页签栏按它们的总宽让位。按钮就是主窗口顶栏的窗口按钮(globals.css
      .ace-window-controls / .ace-window-control:宽是边长的 1.2 倍、间隔 1px),右边距同主窗口
      顶栏的 px-2。 */
@@ -48,7 +47,7 @@
 }
 /* 面板占满窗口时详情外壳没有左上圆角和边线,页签栏贴着窗口顶边。 */
 .ace-panel-window-titlestrip {
-  flex: 0 0 var(--ace-panel-window-strip-height);
+  flex: 0 0 var(--ace-preview-strip-height);
   background: var(--ace-surface-hi);
   border-bottom: 1px solid var(--ace-border);
 }
@@ -64,7 +63,7 @@
   top: 0;
   right: 0;
   z-index: 1001;
-  height: var(--ace-panel-window-strip-height, 32px);
+  height: var(--ace-preview-strip-height);
   margin: 0;
   padding-right: var(--ace-panel-window-controls-inset);
 }

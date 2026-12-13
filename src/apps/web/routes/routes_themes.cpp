@@ -22,7 +22,7 @@ void WebServer::Impl::register_themes() {
         ? path_from_utf8(get_acecode_dir()) : path_from_utf8(deps.config_path).parent_path();
     theme_store = std::make_unique<acecode::themes::ThemeStore>(config_dir / "themes", [this] {
         std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
-        return deps.app_config ? deps.app_config->upgrade.base_url : UpgradeConfig{}.base_url;
+        return (deps.app_config ? deps.app_config->upgrade : UpgradeConfig{}).service_base_url();
     });
     const auto respond = [this](const crow::request& req, const std::function<json()>& action) {
         crow::response response;

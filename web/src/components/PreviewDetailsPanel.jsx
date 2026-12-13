@@ -56,8 +56,7 @@ function tabLabel(tab) {
   if (tab.type === PREVIEW_TAB_TYPES.TERMINAL) {
     return (terminalTabLabel(tab.title) || '终端') + (tab.exited ? ' (已退出)' : '');
   }
-  // 「文件」页签每个视图只有一个,文件树和预览都在里面;正在看哪个文件看面包屑和树上的选中行。
-  if (tab.type === PREVIEW_TAB_TYPES.FILE) return '文件';
+  if (tab.type === PREVIEW_TAB_TYPES.FILE) return fileName(tab.path);
   return tab.title || fileName(tab.path);
 }
 
@@ -101,7 +100,7 @@ function BrowserTabIcon({ favicon }) {
   }, [favicon]);
 
   if (!favicon || failed) {
-    return <VsIcon name="globe" size={17} className="ace-preview-details-tab-icon" />;
+    return <VsIcon name="globe" size={16} className="ace-preview-details-tab-icon" />;
   }
   return (
     <img
@@ -938,7 +937,7 @@ export function PreviewDetailsPanel({
       aria-label="新标签页"
       onClick={() => onOpenNewTab?.()}
     >
-      <VsIcon name="add" size={15} />
+      <VsIcon name="add" size={16} />
     </button>
   );
 
@@ -997,7 +996,7 @@ export function PreviewDetailsPanel({
                       && tabDragState.placement === 'after'
                       && 'is-drop-after',
                   )}
-                  title={tab.path || label}
+                  title={tabAbsolutePath || tab.path || label}
                   onPointerDown={(event) => handleTabPointerDown(event, tab.key)}
                   onMouseDown={(event) => handleTabMouseDown(event, tab.key)}
                   onAuxClick={(event) => {
@@ -1018,7 +1017,8 @@ export function PreviewDetailsPanel({
                   {hasFile && (
                     <FileTypeIcon
                       path={tab.path}
-                      size={20}
+                      fallback="BlankPage"
+                      size={16}
                       className="ace-preview-details-tab-icon"
                     />
                   )}
@@ -1035,27 +1035,29 @@ export function PreviewDetailsPanel({
                     <VsIcon name={typeIcon} size={16} className="ace-preview-details-tab-icon" />
                   )}
                   <span className="ace-preview-details-tab-label">{label}</span>
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    className={clsx('ace-preview-details-tab-close', dirty && 'is-dirty')}
-                    title="关闭标签页"
-                    aria-label={`关闭 ${label}`}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                    }}
-                    onMouseDown={(event) => {
-                      event.stopPropagation();
-                    }}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      onCloseTab?.(tab.key);
-                    }}
-                  >
-                    {dirty && <span className="ace-preview-details-tab-dirty-dot" aria-hidden="true" />}
-                    <VsIcon name="close" size={18} className="ace-preview-details-tab-close-icon" />
-                  </span>
+                  {dirty && <span className="ace-preview-details-tab-dirty-dot" aria-hidden="true" />}
+                  {selected && (
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className="ace-preview-details-tab-close"
+                      title="关闭标签页"
+                      aria-label={`关闭 ${label}`}
+                      onPointerDown={(event) => {
+                        event.stopPropagation();
+                      }}
+                      onMouseDown={(event) => {
+                        event.stopPropagation();
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onCloseTab?.(tab.key);
+                      }}
+                    >
+                      <VsIcon name="close" size={15} />
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1161,7 +1163,8 @@ export function PreviewDetailsPanel({
           {tabDragGhost.isFileTab && tabDragGhost.path && (
             <FileTypeIcon
               path={tabDragGhost.path}
-              size={20}
+              fallback="BlankPage"
+              size={16}
               className="ace-preview-details-tab-icon"
             />
           )}

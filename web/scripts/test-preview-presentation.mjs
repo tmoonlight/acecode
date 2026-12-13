@@ -26,14 +26,14 @@ window.aceDesktop_openInExplorer=async path=>{window.openedFiles.push(path);retu
 window.aceDesktop_writeClipboardText=async text=>{window.copiedText=text;return {ok:true};};
 const code=Array.from({length:130},(_,i)=>'const line'+i+' = "detail text and long source line '.repeat(i===3?12:1)+'";').join('\n');
 const markdown='# Preview heading\n\nEditable Markdown text.\n\n'+String.fromCharCode(96).repeat(3)+'js\nconst example = 42;\n'+String.fromCharCode(96).repeat(3)+'\n\n- List item\n';
-const textFor=p=>p.endsWith('.md')?markdown:code;
+const textFor=p=>p.endsWith('.md')?markdown:p.toLowerCase().endsWith('.csv')?'编号,项目,备注\n001,测试,"a,b"\n':code;
 let reads=0,saves=0;
 const api={listFiles:async()=>[],readFile:async(_c,p)=>{reads++;if(p==='error.txt')throw Error('fixture error');if(p==='loading.txt')return new Promise(()=>{});return textFor(p);},
  readEditableFile:async(_c,p)=>{reads++;if(p==='error.txt')throw Error('fixture error');if(p==='loading.txt')return new Promise(()=>{});return {text:textFor(p),read_id:'v1'};},
  readFileBlob:async(_c,p)=>p.endsWith('.png')?new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="skyblue"/></svg>'],{type:'image/svg+xml'}):new Blob(['fixture']),
  readSlides:async()=>({bytes:new Uint8Array(await (await fetch('/__deck.pptx')).arrayBuffer()),revision:'r',editable:true,eastAsianFont:''}),
  slidesRevision:async()=>({revision:'r'}),slidesFonts:async faces=>({faces:faces.map(()=>({found:false}))}),
- saveEditableFile:async()=>{saves++;return{};}};
+ saveEditableFile:async(_cwd,path,text,readId)=>{saves++;window.lastSave={path,text,readId};return{read_id:'v2'};}};
 const defaults={sidebarCollapsed:false,sidePanelCollapsed:false,sidePanelListCollapsed:false,sidePanelMaximized:false,fontSize:'medium'};
 function Fixture(){
  const [base,setBase]=useState(defaults),[owner,setOwner]=useState('preview-test'),[visible,setVisible]=useState(true),[tab,setTab]=useState({key:'source',type:PREVIEW_TAB_TYPES.FILE,path:'source.js'}),[dialog,setDialog]=useState(false);
@@ -44,7 +44,7 @@ function Fixture(){
  const change=(key)=>set(old=>({...old,[key]:!old[key]}));
  window.fixture={get prefs(){return p},get base(){return base},get active(){return active},get tab(){return tab},get reads(){return reads},get saves(){return saves},
   reset:value=>{setBase({...defaults,...value});setVisible(true);},owner:setOwner,visible:setVisible,dialog:setDialog,toggle,
-  select:(p)=>setTab({key:p,type:PREVIEW_TAB_TYPES.FILE,path:p}),
+  select:(p,line)=>setTab({key:p,type:PREVIEW_TAB_TYPES.FILE,path:p,line}),
   readonly:()=>setTab(t=>({...t,edit:{...t.edit,editing:false}})),
   diff:()=>setTab({key:'diff',type:PREVIEW_TAB_TYPES.SESSION_CHANGES,expandedFile:'source.js'}),
   zoom:value=>sessionWorkbench.set(owner,'previewTextZoom',value,1),
@@ -187,6 +187,57 @@ try {
  const diffSize=await diff.evaluate(e=>parseFloat(getComputedStyle(e).fontSize));await diff.hover();await page.keyboard.down('Control');await page.mouse.wheel(0,-120);await page.keyboard.up('Control');await settle();
  assert.ok(await diff.evaluate((e,s)=>parseFloat(getComputedStyle(e).fontSize)>s,diffSize));
  console.log('[pass] read-only Markdown context menu and rendered diff font scaling');
+ // Verify what the shared Excel canvas actually draws, including unsaved CSV edits.
+ await page.evaluate(()=>{
+  window.drawnCells=new Set();
+  const draw=CanvasRenderingContext2D.prototype.fillText;
+  window.restoreDraw=()=>{CanvasRenderingContext2D.prototype.fillText=draw;};
+  CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+   if(this.canvas.closest('.ace-side-spreadsheet-preview'))window.drawnCells.add(text);
+   return draw.call(this,text,...args);
+  };
+  window.fixture.select('data.CSV');
+ });
+ const grid=page.locator('.ace-side-spreadsheet-preview .x-spreadsheet');
+ const editCsv=page.getByRole('button',{name:'文本编辑',exact:true});
+ const previewCsv=page.getByRole('button',{name:'表格预览',exact:true});
+ await grid.waitFor();
+ await page.waitForFunction(()=>window.drawnCells.has('001')&&window.drawnCells.has('a,b'));
+ const csvReads=await page.evaluate(()=>window.fixture.reads);
+ const csvSaves=await page.evaluate(()=>window.fixture.saves);
+ await editCsv.click();
+ assert.equal(await editor.inputValue(),'编号,项目,备注\n001,测试,"a,b"\n');
+ const csvDraft='编号,项目,备注\n009,草稿,=1+2\n';
+ await editor.fill(csvDraft);
+ await previewCsv.click();
+ await page.waitForFunction(()=>window.drawnCells.has('009')&&window.drawnCells.has('=1+2'));
+ assert.equal(await page.evaluate(()=>window.fixture.tab.edit.dirty),true);
+ await page.screenshot({path:path.join(output,'csv-grid.png')});
+ await editCsv.click();
+ assert.equal(await editor.inputValue(),csvDraft);
+ assert.equal(await page.evaluate(()=>window.fixture.reads),csvReads);
+ assert.equal(await page.evaluate(()=>window.fixture.saves),csvSaves);
+ await editor.press('Control+s');
+ await page.waitForFunction(()=>!window.fixture.tab.edit.dirty);
+ assert.deepEqual(await page.evaluate(()=>window.lastSave),{path:'data.CSV',text:csvDraft,readId:'v1'});
+ await editor.fill('a,"incomplete');
+ await previewCsv.click();
+ await page.getByRole('alert').filter({hasText:'引号未闭合'}).waitFor();
+ await editCsv.click();
+ assert.equal(await editor.inputValue(),'a,"incomplete');
+ await page.evaluate(()=>window.fixture.select('readonly.csv'));
+ await grid.waitFor();
+ await page.evaluate(()=>window.fixture.readonly());
+ await page.getByRole('button',{name:'查看文本',exact:true}).click();
+ await page.locator('.ace-line-table').waitFor();
+ assert.equal(await editor.count(),0);
+ await page.evaluate(()=>window.fixture.select('lines.csv',2));
+ await page.locator('.ace-line-focus').waitFor();
+ assert.match(await page.locator('.ace-line-focus').innerText(),/001/);
+ await previewCsv.click();
+ await grid.waitFor();
+ await page.evaluate(()=>{window.restoreDraw();delete window.drawnCells;});
+ console.log('[pass] CSV grid, literal cells, draft, save, error recovery, read-only view and line links');
  await page.evaluate(()=>window.fixture.select('slides.pptx'));
  const slide=page.locator('[data-slide-stage]');await page.locator('.ace-slide-overlay').waitFor();
  await fileActions.click();

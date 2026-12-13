@@ -43,7 +43,9 @@
 
 在「设置 → 外观」的主题标题旁，使用「本地导入」和「主题工坊」。本地导入接受最大 16 MiB 的完整自定义主题 ZIP，先校验并展示名称、色系、缩略图、图标色、首页标题色和通顶参数；确认后才安装，是否立即应用由复选框决定。同一主题 ID/版本的不同内容不会覆盖已安装主题。
 
-「主题工坊」使用独立服务：保留当前更新源的协议和主机，将端口加 10000，并打开根路径。例如 `http://2017studio.imwork.net:82/aupdate/` 对应 `http://2017studio.imwork.net:10082/`，端口 1234 对应 11234。省略端口时 HTTP 使用 10080、HTTPS 使用 10443；原端口必须介于 1 和 55535。桌面使用系统浏览器，Web 打开新标签页；更新源保存后或窗口重新获得焦点时刷新入口。工坊可搜索、预览和下载主题。上传先预览，再提交审核。待审核与驳回主题及其图片、ZIP 不公开；管理员在独立站点的 `/admin` 通过后才进入公开列表。旧 `/aupdate/workshop` 页面入口跳转至新站点。
+「主题工坊」使用独立服务。使用官方更新源 `https://acecode.cc/` 或其 `/aupdate/` 别名时，主题目录仍由 `http://2017studio.imwork.net:82/aupdate/` 提供，工坊入口仍为 `http://2017studio.imwork.net:10082/`。使用自定义更新源时，工坊沿用其协议和主机，将端口加 10000，并打开根路径。省略端口时 HTTP 使用 10080、HTTPS 使用 10443。原端口必须介于 1 和 55535。
+
+桌面使用系统浏览器，Web 打开新标签页。更新源保存后或窗口重新获得焦点时刷新入口。工坊可搜索、预览和下载主题。上传先预览，再提交审核。待审核与驳回主题及其图片、ZIP 不公开。管理员在独立站点的 `/admin` 通过后才进入公开列表。旧 `/aupdate/workshop` 页面入口跳转至新站点。
 
 服务使用 C#，与现有 aupdate 反馈上传共用 IIS 项目，参见 [部署和管理方式](../services/iis-feedback-upload/README.md)。AI 主题技能已包含用户指定的 ACECode v0.9.14 深、浅两套首页模板，按已确认色系选择对应底图并保留实际布局。
 
@@ -253,7 +255,7 @@ Preserve unrelated catalogue entries if future catalogue versions add themes.
 This operation does not update `aceupdate.json`, an application version, or a
 Git release tag.
 
-The daemon reads the current `upgrade.base_url` for each catalogue operation, so
+The daemon resolves `workshop_base_url` for each catalogue operation, so
 changing the update server takes effect without restarting. Catalogue caches
 are scoped to their source; a request to a different server cannot silently
 reuse the previous server's metadata. An already started download retains its

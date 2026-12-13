@@ -151,7 +151,7 @@ try {
     return null;
   }, selector);
   const tab = type => page.locator(`.ace-preview-details-tab[data-desktop-preview-tab-type="${type}"]`);
-  const closeTab = async type => { await tab(type).hover(); await tab(type).locator('.ace-preview-details-tab-close').click(); await settle(); };
+  const closeTab = async type => { await tab(type).click(); await tab(type).locator('.ace-preview-details-tab-close').click(); await settle(); };
   const prefs = () => page.evaluate(async () => {
     const { sessionWorkbench } = await import('/src/lib/sessionWorkbench.js');
     sessionWorkbench.flush();

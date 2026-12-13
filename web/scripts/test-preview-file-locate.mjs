@@ -128,7 +128,49 @@ try {
     await page.keyboard.press('Control+BracketLeft');
     await waitPulse(0);
     assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
+    // 点右侧另一行会替换当前文件。取消后原草稿、页签和文件树选中行保持不变。
+    const dialog = page.getByRole('dialog').filter({ hasText: '有未保存的修改' });
+    const otherRow = page.locator('.ace-file-tree [data-desktop-file-path="other.js"]');
+    await otherRow.click();
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await activePath(), 'src/deep/target.js');
+    assert.equal(await page.locator('.ace-preview-details-tab').count(), 1);
+    assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
+    assert.equal(await row.getAttribute('data-desktop-file-selected'), 'true');
+    assert.equal(await otherRow.getAttribute('data-file-multi-selected'), null);
+
+    // 显式新增文件页签后,两份草稿可以同时存在。
+    const first = page.locator('[data-desktop-preview-tab-path="src/deep/target.js"]');
+    const second = page.locator('[data-desktop-preview-tab-path="other.js"]');
+    await page.getByRole('button', { name: '新标签页', exact: true }).click();
+    await page.locator('.ace-preview-newtab').getByRole('button', { name: '文件' }).click();
+    await page.locator('.ace-preview-files-empty').waitFor();
+    await otherRow.click();
+    await second.waitFor();
+    assert.equal(await page.locator('.ace-preview-details-tab').count(), 2);
+    await editor.fill('export const other = 7;\n');
+    await first.hover();
+    assert.equal(await first.locator('.ace-preview-details-tab-close').count(), 0);
+    assert.equal(await first.locator('.ace-preview-details-tab-dirty-dot').count(), 1);
+    await first.click();
+    assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
+    await second.click();
+    assert.equal(await editor.inputValue(), 'export const other = 7;\n');
+    const close = second.locator('.ace-preview-details-tab-close');
+    await close.click();
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await editor.inputValue(), 'export const other = 7;\n');
+    // 在第二个页签换文件,只处理它的草稿。
+    await page.locator('.ace-file-tree [data-desktop-file-path="src/deep/a00.js"]').click();
+    await dialog.getByRole('button', { name: '不保存', exact: true }).click();
+    await second.waitFor({ state: 'detached' });
+    assert.equal(await activePath(), 'src/deep/a00.js');
+    assert.equal(await page.locator('.ace-preview-details-tab').count(), 2);
+    await page.locator('[data-desktop-preview-tab-path="src/deep/a00.js"] .ace-preview-details-tab-close').click();
+    await first.waitFor();
+    assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
     await editor.fill('export const answer = 42;\n');
+    console.log('[pass] right-hand file navigation replaces only the current tab; new file cards preserve other drafts');
   } else {
     const line = page.locator('.ace-line-code[data-source-line="1"]');
     const bounds = await line.evaluate(cell => {

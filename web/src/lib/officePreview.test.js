@@ -1,10 +1,35 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
+  parseCsvText,
   parseWorkbookArrayBuffer,
   workbookToXSpreadsheetData,
   worksheetToXSpreadsheetData,
 } from './officePreview.js';
+
+run('CSV preview keeps identifiers, quotes, line breaks and formulas literal', () => {
+  const [sheet] = parseCsvText('\uFEFF编号,说明,原文,\r\n001,"中文, ""引号""\r\n第二行",=A2,\r\n\r\n,2026-01-02,12345678901234567890,');
+  assert.equal(sheet.rows.len, 4);
+  assert.equal(sheet.cols.len, 4);
+  assert.equal(sheet.rows[0].cells[0].text, '编号');
+  assert.equal(sheet.rows[1].cells[0].text, '001');
+  assert.equal(sheet.rows[1].cells[1].text, '中文, "引号"\r\n第二行');
+  assert.equal(sheet.rows[1].cells[2].text, '=A2');
+  assert.equal(sheet.rows[2], undefined);
+  assert.equal(sheet.rows[3].cells[1].text, '2026-01-02');
+  assert.equal(sheet.rows[3].cells[2].text, '12345678901234567890');
+});
+
+run('CSV preview handles empty and ragged rows without interpreting other formats', () => {
+  assert.deepEqual(parseCsvText('')[0].rows, { len: 1 });
+  const [sheet] = parseCsvText('<tag>,one\n,,\r""," a ","b",\r\n');
+  assert.equal(sheet.rows.len, 3);
+  assert.equal(sheet.cols.len, 4);
+  assert.equal(sheet.rows[0].cells[0].text, '<tag>');
+  assert.equal(sheet.rows[2].cells[1].text, ' a ');
+  assert.throws(() => parseCsvText('a,"incomplete'), /引号/);
+  assert.throws(() => parseCsvText('a,"closed"extra"'), /多余字符/);
+});
 
 function run(name, fn) {
   try {
