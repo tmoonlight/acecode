@@ -18,6 +18,7 @@
 import {
   PREVIEW_TAB_TYPES,
   activePreviewTab,
+  previewFileIdentity,
   previewViewKey,
   terminalTabLabel,
   visiblePreviewTabs,
@@ -123,11 +124,10 @@ export function closedPreviewTabRecord(tab, { index = 0, url = '' } = {}) {
   }
 }
 
-// 同一个东西只留最新的一条:「文件」「变更」「后台任务」「侧边聊天」每个视图只有一个页签,
-// 反复开关会塞满队列,恢复时还会一直撞到已经开着的那个。浏览器和终端每次都是新的,不去重。
+// 文件按实际路径去重,其他单例按类型去重。浏览器和终端每次都是新的。
 function identity(record) {
   switch (record?.type) {
-    case PREVIEW_TAB_TYPES.FILE: return `file:${record.cwd}\n${record.path}`;
+    case PREVIEW_TAB_TYPES.FILE: return `file:${previewFileIdentity(record)}`;
     case PREVIEW_TAB_TYPES.SESSION_CHANGES:
     case PREVIEW_TAB_TYPES.GIT_CHANGES: return 'changes';
     case PREVIEW_TAB_TYPES.BACKGROUND_TASKS: return 'background-tasks';
@@ -201,14 +201,14 @@ export function forgetClosedPreviewTab(state, context = {}, id = '') {
 }
 
 // 记录对应的页签已经开着了(恢复它看不到任何变化):跳过它,接着恢复下一条。
-// 「文件」页签只有一个,开着别的文件时恢复 = 在里面换回这个文件,不算已经开着。
+// 同名文件可能来自不同的目录,与打开文件时使用同一个路径判断。
 export function closedPreviewTabIsOpen(state, context = {}, record = null) {
   if (!record) return false;
   const visible = visiblePreviewTabs(state, context);
   switch (record.type) {
     case PREVIEW_TAB_TYPES.FILE:
       return visible.some((tab) => tab.type === PREVIEW_TAB_TYPES.FILE
-        && text(tab.path) === record.path && text(tab.cwd) === record.cwd);
+        && previewFileIdentity(tab) === previewFileIdentity(record));
     case PREVIEW_TAB_TYPES.SESSION_CHANGES:
     case PREVIEW_TAB_TYPES.GIT_CHANGES:
     case PREVIEW_TAB_TYPES.BACKGROUND_TASKS:

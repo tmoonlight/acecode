@@ -100,32 +100,21 @@ run('preview plus button follows the last tab until measured overflow pins it', 
   );
 });
 
-// 场景:详情面板里页签开得很多。
-// 期望:页签先压窄再横向滚动。下限 72px(图标加两三个字),当前页签与有未保存修改的
-//       页签一直露着关闭按钮,下限 90px;没露出来的关闭按钮不占位(收缩系数远大于标题,
-//       压窄时先把宽度让给标题),标题截断处渐隐,不用省略号。
-// 回归:页签最窄 104px 就开始滚动,8 个页签只看得见不到 4 个;或没被截断的标题被渐隐弄淡。
-run('preview tabs compress before they scroll and hidden close buttons yield to the title', () => {
+// 标题决定页签宽度。关闭控件只属于当前页签,未选中的悬停状态只改变底色和文字。
+run('compact preview tabs follow filenames and only the selected tab has a close control', () => {
   const styles = source('../styles/globals.css');
+  const preview = source('../components/PreviewDetailsPanel.jsx');
   const tab = between(styles, '\n.ace-preview-details-tab {', '}');
+  assert.match(tab, /flex: 0 1 auto;/);
+  assert.match(tab, /min-width: 72px;/);
+  assert.doesNotMatch(tab, /^\s*width:/m);
+  assert.match(preview, /PREVIEW_TAB_TYPES\.FILE\) return fileName\(tab\.path\)/);
+  assert.match(preview, /\{selected && \(\s*<span\s+role="button"\s+tabIndex=\{-1\}\s+className="ace-preview-details-tab-close"/);
+  assert.match(styles, /\.ace-preview-details-tab:not\(\.is-active\):hover/);
+  assert.match(styles, /\.ace-preview-details-tab\.is-active,\s*\.ace-preview-details-tab-drag-ghost\s*\{[^}]*box-shadow: var\(--ace-shadow\)/);
   const label = between(styles, '\n.ace-preview-details-tab-label {', '}');
-  const close = between(styles, '\n.ace-preview-details-tab-close {', '}');
-
-  assert.match(tab, /flex: 0 1 180px;\s*min-width: 72px;\s*max-width: 240px;/);
-  assert.match(
-    styles,
-    /\.ace-preview-details-tab\.is-active,\s*\.ace-preview-details-tab\[data-preview-tab-dirty="true"\]\s*\{\s*min-width: 90px;/,
-  );
-  // 渐隐区就是标题右边多出的内边距,两个数必须相等。
-  assert.match(label, /padding-right: 10px;/);
-  assert.match(label, /text-overflow: clip;/);
-  assert.match(label, /mask-image: linear-gradient\(to right, #000 calc\(100% - 10px\), transparent\);/);
-  assert.match(close, /flex: 0 1000 24px;\s*min-width: 0;/);
-  assert.match(
-    styles,
-    /\.ace-preview-details-tab\.is-active \.ace-preview-details-tab-close,\s*\.ace-preview-details-tab:hover \.ace-preview-details-tab-close,\s*\.ace-preview-details-tab:focus-visible \.ace-preview-details-tab-close\s*\{\s*flex-shrink: 0;\s*opacity: 1;\s*pointer-events: auto;/,
-  );
-  assert.match(styles, /\.ace-preview-details-tab-close\.is-dirty\s*\{\s*flex-shrink: 0;/);
+  assert.match(styles, /\.ace-preview-details-tab-label::after\s*\{[^}]*width: 7px;/);
+  assert.match(label, /mask-image: linear-gradient\(to right, #000 calc\(100% - 7px\), transparent\);/);
 });
 
 // 场景:右侧面板收着,用户点顶栏的右侧面板按钮或按快捷键把它打开。
@@ -169,8 +158,7 @@ run('top bar right-panel toggle opens details without forcing the list out', () 
 // 场景:文件树 / 变更列表并入页签。
 // 期望:右侧没有独立的列表栏;列表由 PreviewDetailsPanel 摆在页签内容右边,显示哪一种跟着
 //       当前页签的类型;「文件」卡片打开的是带文件树的「文件」页签(接替空白页签);
-//       文件页签每个视图只有一个,在树里点别的文件是原地换预览。
-// 回归:列表又成了页签栏旁边的独立一栏;或每点一个文件多开一个页签。
+//       文件页签按完整路径复用,切换不移除仍然打开的草稿。
 run('lists live inside their tabs: file tree in the file tab, change list in the changes tab', () => {
   const preview = source('../components/PreviewDetailsPanel.jsx');
   const chat = source('../components/ChatView.jsx');
@@ -184,7 +172,8 @@ run('lists live inside their tabs: file tree in the file tab, change list in the
   assert.match(chat, /mode=\{previewListMode\}/);
   assert.match(chat, /onNewTabFile=\{sidePanelFilesEnabled \? openNewTabFiles : null\}/);
   assert.match(chat, /const opened = openFilesTab\(prev, \{ \.\.\.previewContext, cwd: sidePanelCwd \}\);\s*return replacePreviewTab\(opened, \{/);
-  assert.match(tabs, /fileTabsByView: \{ \.\.\.\(source\.fileTabsByView \|\| \{\}\), \[view\]: \[tab\] \}/);
+  assert.match(tabs, /files\.find\(\(tab\) => previewFileIdentity\(tab\) === identity\)/);
+  assert.doesNotMatch(chat, /leaving\.add\(current\.key\)/);
 });
 
 run('preview file action uses the native single-file picker when present and the web picker otherwise', () => {
@@ -282,7 +271,7 @@ run('dirty file tabs show a solid dot and every destructive tab action is guarde
 
   assert.match(preview, /const dirty = previewTabHasUnsavedDraft\(tab\)/);
   assert.match(preview, /ace-preview-details-tab-dirty-dot/);
-  assert.match(styles, /\.ace-preview-details-tab-dirty-dot\s*\{[\s\S]*width: 9px;[\s\S]*border-radius: 999px/);
+  assert.match(styles, /\.ace-preview-details-tab-dirty-dot\s*\{[^}]*border-radius: 50%/);
   assert.match(chat, /requestPreviewApproval\([\s\S]*'close'/);
   for (const kind of ['one', 'all', 'others', 'right']) {
     assert.match(chat, new RegExp(`requestPreviewClose\\('${kind}'`));

@@ -67,14 +67,15 @@ function run(name, fn) {
   }
 }
 
-// 触发场景:同一个工作区里的两个会话 A、B 各开了几个页签(「文件」页签每个视图只有一个,
-// 其余用空白页签凑数),A 的文件页签里有未保存的修改。
+// 同一工作区的两个会话各自打开多个文件,A 的第一个文件有未保存的修改。
 // 期望行为:B 这边排序、激活、关闭都不影响 A 的页签、当前页签和草稿;拿 A 的页签键在 B 里操作无效。
 run('same workspace sessions keep independent order, active item and drafts', () => {
   const a = { scopeKey: 'shared', sessionId: 'a', cwd: '/same' };
   const b = { ...a, sessionId: 'b' };
   let state = openFileTab({}, { ...a, path: '1.txt' });
-  for (let index = 0; index < 4; index += 1) state = openNewTab(state, a);
+  for (let index = 2; index <= 5; index += 1) {
+    state = openFileTab(openFilesTab(state, a), { ...a, path: `${index}.txt` });
+  }
   assert.equal(visiblePreviewTabs(state, b).length, 0);
   state = openFileTab(state, { ...b, path: '1.txt' });
   state = openNewTab(state, b);
@@ -1237,75 +1238,99 @@ run('空白页签里点卡片:目标页签接替空白页签的位置', () => {
   assert.equal(replacePreviewTab(state, { ...context, fromKey: blank, toKey: blank }), state);
 });
 
-// 触发场景:「文件」页签里开着 a.js,页签被拖到空白页签后面;随后在文件树里点了 b.js。
-// 期望行为:视图里仍然只有一个文件页签,内容换成 b.js,排在原来的位置上并且是当前页签;
-//           旧文件的编辑状态不带过来。
-// 回归表现:每点一个文件多出一个页签。
-run('「文件」页签每个视图只有一个:打开别的文件是原地换内容', () => {
-  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
-  let state = openFileTab({}, { ...context, cwd: '/repo', path: 'a.js' });
-  const a = activePreviewTab(state, context).key;
-  state = updateFileTabDraft(state, { ...context, tabKey: a, patch: { text: 'edited', baselineText: '' } });
-  state = openNewTab(state, context);
-  const blank = activePreviewTab(state, context).key;
-  state = reorderPreviewTab(state, { ...context, sourceKey: a, targetKey: blank, placement: 'after' });
-  assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.key), [blank, a]);
-
-  state = openFileTab(state, { ...context, cwd: '/repo', path: 'src/b.js', line: 7 });
-  const tabs = visiblePreviewTabs(state, context);
-  assert.deepEqual(tabs.map((tab) => tab.type), ['new-tab', 'file']);
-  assert.equal(tabs[1].path, 'src/b.js');
-  assert.equal(tabs[1].line, 7);
-  assert.equal(tabs[1].edit, undefined);
-  assert.notEqual(tabs[1].key, a);
-  assert.equal(activePreviewTab(state, context).key, tabs[1].key);
-  assert.equal(Object.values(state.tabOrderByView).some((order) => order.includes(a)), false);
-
-  // 再点同一个文件(不带行号):页签对象不换,已有的行定位留着。
-  const again = openFileTab(state, { ...context, cwd: '/repo', path: 'src/b.js' });
-  assert.equal(visiblePreviewTabs(again, context)[1], tabs[1]);
+run('ordinary navigation switches in place and preserves the other file and mixed tab order', () => {
+  const view = { scopeKey: 'workspace-a', sessionId: 's1', cwd: '/repo' };
+  let state = openFileTab({}, { ...view, path: 'one.js', line: 4 });
+  state = openFileTab(state, { ...view, path: 'a.js' });
+  assert.deepEqual(visiblePreviewTabs(state, view).map((tab) => tab.path), ['a.js']);
+  const a = activePreviewTab(state, view);
+  assert.equal(a.line, undefined);
+  state = updateFileTabDraft(state, { ...view, tabKey: a.key, patch: { text: 'edited', baselineText: '' } });
+  state = openNewTab(state, view);
+  const tool = activePreviewTab(state, view).key;
+  state = openFileTab(openFilesTab(state, view), { ...view, path: 'b.js', line: 7 });
+  const b = activePreviewTab(state, view);
+  state = reorderPreviewTab(state, { ...view, sourceKey: b.key, targetKey: a.key, placement: 'before' });
+  state = openFileTab(state, { ...view, path: 'src/c.js' });
+  const c = activePreviewTab(state, view);
+  assert.deepEqual(visiblePreviewTabs(state, view).map((tab) => tab.key), [c.key, a.key, tool]);
+  assert.equal(c.path, 'src/c.js');
+  assert.equal(c.line, undefined);
+  assert.equal(c.edit, undefined);
+  assert.equal(updateFileTabDraft(state, { ...view, tabKey: b.key, patch: { text: 'late' } }), state);
+  state = openFileTab(state, { ...view, path: '/repo/a.js', line: 9 });
+  assert.equal(activePreviewTab(state, view).edit.text, 'edited');
+  assert.equal(activePreviewTab(state, view).line, 9);
+  assert.deepEqual(visiblePreviewTabs(state, view).map((tab) => tab.key), [c.key, a.key, tool]);
+  state = openFileTab(state, { ...view, path: 'restored.js', newTab: true });
+  assert.equal(visiblePreviewTabs(state, view).length, 4);
+  assert.equal(visibleUnsavedPreviewTabs(state, view).length, 1);
 });
 
-// 触发场景:新标签页的「文件」卡片(或「在文件列表中定位」)要打开「文件」页签本身。
-// 期望行为:还没有文件页签时建一个没选文件的(path 为空,页签里只有文件树);已经有时只激活它,
-//           里面开着的文件不动;在空的文件页签里点了文件,同一个位置换成那个文件。
-run('openFilesTab:没有就建一个空的,有就只激活', () => {
-  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
-  let state = openNewTab({}, context);
-  const blank = activePreviewTab(state, context).key;
-  state = openFilesTab(state, { ...context, cwd: '/repo' });
-  const empty = activePreviewTab(state, context);
-  assert.equal(empty.type, 'file');
-  assert.equal(empty.path, '');
-  assert.equal(previewTabHasUnsavedDraft(empty), false);
+run('consecutive files cards remain independent through transfer; tools never get overwritten', () => {
+  const view = { scopeKey: 'repo', sessionId: 'draft' };
+  const to = { scopeKey: 'repo', sessionId: 'live' };
+  let state = openFilesTab(openFilesTab({}, view), view);
+  state = transferPreviewTabs(state, view, to);
+  const tabs = visiblePreviewTabs(state, to);
+  assert.equal(tabs.length, 2);
+  assert.notEqual(tabs[0].key, tabs[1].key);
+  assert.equal(activePreviewTab(state, to).key, tabs[1].key);
+  state = openFileTab(state, { ...to, path: 'b.js' });
+  state = openNewTab(state, to);
+  state = openFileTab(state, { ...to, path: 'a.js' });
+  assert.deepEqual(visiblePreviewTabs(state, to).map((tab) => tab.path ?? tab.type), ['a.js', 'b.js', 'new-tab']);
+});
 
-  state = openFileTab(state, { ...context, cwd: '/repo', path: 'a.js' });
-  assert.equal(visiblePreviewTabs(state, context).filter((tab) => tab.type === 'file').length, 1);
-  assert.equal(activePreviewTab(state, context).path, 'a.js');
+run('same basename in two roots keeps separate drafts across session transfer', () => {
+  const view = { scopeKey: 'workspace-a', sessionId: 'home' };
+  let state = openFileTab({}, { ...view, cwd: 'C:/one', path: 'index.js' });
+  const left = activePreviewTab(state, view);
+  state = updateFileTabDraft(state, { ...view, tabKey: left.key, patch: { text: 'one' } });
+  state = openFileTab(openFilesTab(state, view), { ...view, cwd: 'C:/two', path: 'index.js' });
+  const right = activePreviewTab(state, view);
+  assert.notEqual(left.key, right.key);
+  state = updateFileTabDraft(state, { ...view, tabKey: right.key, patch: { text: 'two' } });
+  state = openFileTab(state, { ...view, cwd: 'c:/ONE', path: 'INDEX.js', line: 9 });
+  assert.equal(activePreviewTab(state, view).key, left.key);
+  const to = { ...view, sessionId: 'real' };
+  const moved = transferPreviewTabs(state, view, to);
+  assert.deepEqual(visibleUnsavedPreviewTabs(moved, to).map((tab) => tab.edit.text), ['one', 'two']);
+  assert.equal(activePreviewTab(moved, to).line, 9);
+  assert.equal(visiblePreviewTabs(moved, view).length, 0);
+});
 
-  state = activatePreviewTab(state, { ...context, tabKey: blank });
-  state = openFilesTab(state, { ...context, cwd: '/repo' });
-  assert.equal(activePreviewTab(state, context).path, 'a.js');
+run('a new files card fills its own slot and locating a file reuses the matching tab', () => {
+  const view = { scopeKey: 'workspace-a', sessionId: 's1', cwd: '/repo' };
+  let state = openFileTab({}, { ...view, path: 'a.js' });
+  state = openFilesTab(state, view);
+  assert.equal(activePreviewTab(state, view).path, '');
+  assert.equal(visiblePreviewTabs(state, view).length, 2);
+  state = openFileTab(state, { ...view, path: 'b.js' });
+  assert.deepEqual(visiblePreviewTabs(state, view).map((tab) => tab.path), ['a.js', 'b.js']);
+  state = openFilesTab(state, { ...view, locatePath: 'a.js' });
+  assert.equal(activePreviewTab(state, view).path, 'a.js');
+  state = openFileTab(openFilesTab(state, view), { ...view, path: 'b.js' });
+  assert.equal(activePreviewTab(state, view).path, 'b.js');
+  assert.equal(visiblePreviewTabs(state, view).length, 2);
   assert.equal(openFilesTab({}, { scopeKey: '', sessionId: 's1' }).fileTabsByView, undefined);
 });
 
-// 触发场景:旧版本存下的状态里一个视图有多个文件页签(以前一个文件一个页签)。
-// 期望行为:只显示当前激活的那个;没有激活记录时显示最后一个。
-run('旧状态里的多个文件页签只显示一个', () => {
-  const context = { scopeKey: 'workspace-a', sessionId: 's1' };
+run('legacy relative file keys remain selectable without duplicates', () => {
+  const context = { scopeKey: 'workspace-a', sessionId: 's1', cwd: '/repo' };
   const view = JSON.stringify(['workspace-a', 's1']);
   const legacy = {
     fileTabsByView: { [view]: [
-      { key: 'file:x:a.js', type: 'file', path: 'a.js' },
-      { key: 'file:x:b.js', type: 'file', path: 'b.js' },
-      { key: 'file:x:c.js', type: 'file', path: 'c.js' },
+      { key: 'file:x:a.js', type: 'file', cwd: '/repo', path: 'a.js' },
+      { key: 'file:x:b.js', type: 'file', cwd: '/repo', path: 'b.js' },
     ] },
     activeTabByView: { [view]: 'file:x:b.js' },
   };
-  assert.deepEqual(visiblePreviewTabs(legacy, context).map((tab) => tab.path), ['b.js']);
-  assert.deepEqual(visiblePreviewTabs({ ...legacy, activeTabByView: {} }, context).map((tab) => tab.path), ['c.js']);
+  assert.equal(activePreviewTab(legacy, context).path, 'b.js');
+  const state = openFileTab(legacy, { ...context, path: 'a.js' });
+  assert.deepEqual(visiblePreviewTabs(state, context).map((tab) => tab.path), ['a.js', 'b.js']);
+  assert.equal(activePreviewTab(state, context).key, 'file:x:a.js');
 });
-
 // 触发场景:终端页签里的程序改了标题,随后进程退出;另一个视图里也开着终端页签。
 // 期望行为:标题与退出标记落在对应页签上,内容没变时返回原状态;
 //           previewTerminalPtyIds 汇总所有视图的终端(控制台停靠区恢复时据此跳过)。

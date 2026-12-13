@@ -167,7 +167,25 @@ try {
   await transcript.getByText('target.js', { exact: true }).click();
   await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
   // 列表在页签里面:文件页签的右边是文件树,右侧没有独立的列表栏;拉出按钮在页签栏操作区第一个。
-  assert.deepEqual(await main.locator('.ace-preview-details-tab-label').allTextContents(), ['文件']);
+  assert.deepEqual(await main.locator('.ace-preview-details-tab-label').allTextContents(), ['target.js']);
+  const fileTab = (page, path) => page.locator(`.ace-preview-details-tab[data-desktop-preview-tab-path="${path}"]`);
+  const target = fileTab(main, 'src/target.js');
+  const tabStyle = (locator) => locator.evaluate(async (tab) => {
+    await Promise.all(tab.getAnimations().map((animation) => animation.finished));
+    const css = getComputedStyle(tab);
+    const rect = tab.getBoundingClientRect();
+    return {
+      height: rect.height, width: rect.width, background: css.backgroundColor,
+      border: css.borderTopColor, radius: parseFloat(css.borderTopLeftRadius), shadow: css.boxShadow,
+      close: tab.querySelectorAll('.ace-preview-details-tab-close').length,
+    };
+  });
+  const selected = await tabStyle(target);
+  assert.equal(selected.height, 28);
+  assert.ok(selected.width < 150 && selected.radius >= 6);
+  assert.notEqual(selected.shadow, 'none');
+  assert.notEqual(selected.border, 'rgba(0, 0, 0, 0)');
+  assert.equal(selected.close, 1);
   await main.locator('.ace-preview-details-list .ace-file-tree [data-desktop-file-path="other.js"]').waitFor();
   const actions = await main.locator('.ace-preview-details-actions').evaluate((row) => [...row.querySelectorAll('button')]
     .map((button) => button.dataset.panelWindowAction || button.getAttribute('aria-label')));
@@ -181,10 +199,37 @@ try {
   assert.ok(place.left <= 1 && place.top <= 1, `拉出按钮不在操作区第一个:${JSON.stringify(place)}`);
   console.log('[pass] 文件树在文件页签里,拉出按钮在页签栏操作区第一个');
 
-  // 在树里点别的文件:原地换预览,不多开页签。
-  await main.locator('.ace-file-tree [data-desktop-file-path="other.js"]').click();
+  // 文件树和对话链接在原位置换文件。显式点「＋ → 文件」才增加文件页签。
+  const otherRow = main.locator('.ace-file-tree [data-desktop-file-path="other.js"]');
+  await otherRow.click();
   await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
   assert.deepEqual(await tabPaths(main), ['other.js']);
+  await transcript.getByText('target.js', { exact: true }).click();
+  await target.waitFor();
+  assert.deepEqual(await tabPaths(main), ['src/target.js']);
+  await main.getByRole('button', { name: '新标签页', exact: true }).click();
+  await main.locator('.ace-preview-newtab').getByRole('button', { name: '文件' }).click();
+  await main.locator('.ace-preview-files-empty').waitFor();
+  assert.deepEqual(await tabPaths(main), ['src/target.js', 'file']);
+  await otherRow.click();
+  await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
+  const both = ['src/target.js', 'other.js'];
+  assert.deepEqual(await tabPaths(main), both);
+  const inactive = await tabStyle(target);
+  assert.equal(inactive.close, 0);
+  assert.equal(inactive.background, 'rgba(0, 0, 0, 0)');
+  await target.hover();
+  const hovered = await tabStyle(target);
+  assert.equal(hovered.close, 0);
+  assert.notEqual(hovered.background, inactive.background);
+  assert.equal(hovered.width, selected.width);
+  assert.equal((await tabStyle(fileTab(main, 'other.js'))).close, 1);
+  await target.click();
+  assert.equal(await activePath(main), 'src/target.js');
+  assert.equal((await tabStyle(target)).close, 1);
+  await transcript.getByText('other.js', { exact: true }).click();
+  assert.deepEqual(await tabPaths(main), both);
+  assert.equal(await activePath(main), 'other.js');
   // 触发场景:列表展开时点页签栏的列表按钮收起,再点同一个按钮展开。
   // 期望行为:列表按钮只有页签栏这一个(列表头部没有),收起 / 展开前后位置不变,连点两下回到原状。
   // 回归表现:展开时按钮在文件树头部、收起后跑到页签栏,用户在同一处连点无法来回开合。
@@ -204,27 +249,30 @@ try {
   await main.locator('.ace-preview-details-list .ace-file-tree').waitFor();
   assert.equal(await listToggle.getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await toggleBox(), expandedBox);
-  // 新标签页没有列表;「文件」卡片回到文件页签,「变更」卡片打开带变更列表的变更页签。
+  // 「文件」卡片开空文件页,从中选回已打开的文件时不留下空页或副本。
   await main.getByRole('button', { name: '新标签页', exact: true }).click();
   assert.equal(await main.locator('.ace-preview-details-list:visible').count(), 0);
   await main.locator('.ace-preview-newtab').getByRole('button', { name: '文件' }).click();
+  await main.locator('.ace-preview-files-empty').waitFor();
+  assert.deepEqual(await tabPaths(main), [...both, 'file']);
+  await main.locator('.ace-file-tree [data-desktop-file-path="other.js"]').click();
   await main.locator('[data-desktop-preview-path="other.js"]').waitFor();
-  assert.deepEqual(await tabPaths(main), ['other.js']);
+  assert.deepEqual(await tabPaths(main), both);
   await main.getByRole('button', { name: '新标签页', exact: true }).click();
   await main.locator('.ace-preview-newtab').getByRole('button', { name: '变更' }).click();
   await main.locator('.ace-preview-details-list .ace-side-panel[data-list-mode="changes"]').waitFor();
-  assert.deepEqual(await tabPaths(main), ['other.js', 'session-changes']);
+  assert.deepEqual(await tabPaths(main), [...both, 'session-changes']);
   await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="session-changes"]').hover();
   await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="session-changes"] .ace-preview-details-tab-close').click();
   await transcript.getByText('target.js', { exact: true }).click();
   await main.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
-  assert.deepEqual(await tabPaths(main), ['src/target.js']);
-  console.log('[pass] 文件页签只有一个,变更列表在变更页签里');
+  assert.deepEqual(await tabPaths(main), both);
+  console.log('[pass] 多文件并排、重复打开复用、仅选中项显示关闭按钮');
 
   // ── 拉出 ──────────────────────────────────────────────────────────────
   let panel = await popOut();
   assert.equal(await activePath(panel), 'src/target.js');
-  assert.deepEqual(await tabPaths(panel), ['src/target.js']);
+  assert.deepEqual(await tabPaths(panel), both);
   // 面板窗口:对话区不显示,文件列表在,按钮是「放回主窗口」,没有最大化 / 隐藏按钮。
   assert.equal(await panel.locator('[data-main-composer="true"]:visible').count(), 0);
   await panel.locator('.ace-file-tree [data-desktop-file-path="other.js"]').waitFor();
@@ -241,7 +289,7 @@ try {
   await transcript.getByText('other.js', { exact: true }).click();
   await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab[aria-selected="true"]')
     ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
-  assert.deepEqual(await tabPaths(panel), ['other.js']);
+  assert.deepEqual(await tabPaths(panel), both);
   assert.equal(await hostStatus(), 0, '主窗口这边不该再把面板展开');
   console.log('[pass] 主窗口打开的文件出现在面板窗口');
 
@@ -298,7 +346,7 @@ try {
   await openSession(session);
   await panel.waitForFunction(() => document.querySelector('.ace-preview-details-tab')
     ?.getAttribute('data-desktop-preview-tab-path') === 'src/target.js');
-  assert.deepEqual(await tabPaths(panel), ['src/target.js']);
+  assert.deepEqual(await tabPaths(panel), both);
   assert.equal(await activePath(panel), 'src/target.js');
   console.log('[pass] 面板窗口跟随主窗口当前会话,页签各归各的会话');
 
@@ -330,6 +378,9 @@ try {
     ?.getAttribute('data-desktop-preview-tab-path') === 'other.js');
   assert.equal(await hostStatus(), 0);
   console.log('[pass] 主页面卡住十几秒后面板仍在面板窗口里');
+  await fileTab(panel, 'src/target.js').click({ button: 'middle' });
+  await fileTab(panel, 'src/target.js').waitFor({ state: 'detached' });
+  assert.equal(await activePath(panel), 'other.js');
 
   // ── 面板窗口里点「放回主窗口」 ─────────────────────────────────────────
   await clickThatCloses(panel, panel.locator('[data-panel-window-action="dock"]:visible').first());
@@ -384,9 +435,18 @@ try {
   await main.locator('.ace-preview-details-tab[data-desktop-preview-tab-type="new-tab"] .ace-preview-details-tab-close').click();
   assert.deepEqual(await tabPaths(main), ['other.js']);
 
-  const dragBox = await grabTab(main, '.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]');
+  // Screen coordinates include browser chrome, and the tab can change width on activation.
+  await main.evaluate(() => {
+    window.addEventListener('pointerdown', (event) => {
+      const box = event.target.closest('.ace-preview-details-tab').getBoundingClientRect();
+      window.grabPoint = { x: event.clientX - box.left, y: event.clientY - box.top };
+    }, { capture: true, once: true });
+    window.addEventListener('pointerup', (event) => {
+      window.releasePoint = { x: event.screenX, y: event.screenY };
+    }, { capture: true, once: true });
+  });
+  await grabTab(main, '.ace-preview-details-tab[data-desktop-preview-tab-path="other.js"]');
   await main.mouse.move(outsideRight, 260, { steps: 8 });
-  const releaseScreen = await main.evaluate(() => ({ x: window.screenX, y: window.screenY }));
   const [detached] = await Promise.all([context.waitForEvent('page'), main.mouse.up()]);
   await detached.locator('.ace-preview-details-panel').waitFor();
   panel = detached;
@@ -396,9 +456,9 @@ try {
   assert.equal(features.length, 1);
   const placed = /,left=(-?\d+),top=(-?\d+)$/.exec(features[0]);
   assert.ok(placed, `拖出时窗口参数没带位置:${features[0]}`);
-  // 新窗口左上角 = 松手的屏幕坐标减去按下时指针在页签里的位置(按在页签正中)。
-  assert.equal(Number(placed[1]), Math.round(releaseScreen.x + outsideRight - dragBox.width / 2));
-  assert.equal(Number(placed[2]), Math.round(releaseScreen.y + 260 - dragBox.height / 2));
+  const [grab, release] = await main.evaluate(() => [window.grabPoint, window.releasePoint]);
+  assert.equal(Number(placed[1]), Math.round(release.x - grab.x));
+  assert.equal(Number(placed[2]), Math.round(release.y - grab.y));
 
   // 面板窗口里把页签拖出它的窗口:不放回、不再开窗口。
   const panelViewport = panel.viewportSize();
@@ -560,6 +620,8 @@ try {
     const gap = rect('.ace-preview-details-drag-gap');
     return {
       narrowest: Math.round(Math.min(...tabs.map((tab) => tab.width))),
+      height: rect('.ace-preview-details-tabs').height,
+      controlsHeight: rect('.ace-panel-window-controls').height,
       lastTabRight: Math.round(Math.max(...tabs.map((tab) => tab.right))),
       gapLeft: Math.round(gap.left), gapWidth: Math.round(gap.width), gapRight: Math.round(gap.right),
       gapCenter: [gap.left + gap.width / 2, gap.top + gap.height / 2],
@@ -567,6 +629,13 @@ try {
     };
   });
   assert.equal(strip.narrowest, 40, '页签压窄到只剩图标');
+  assert.equal(strip.height, 38);
+  assert.equal(strip.controlsHeight, strip.height, '独立窗口按钮与页签栏等高');
+  const narrow = panel.locator('.ace-preview-details-tab:not(.is-active)').last();
+  await narrow.hover();
+  assert.equal((await tabStyle(narrow)).close, 0);
+  await narrow.click();
+  assert.equal(await panel.locator('.ace-preview-details-tab.is-active .ace-preview-details-tab-close').count(), 1);
   assert.equal(strip.gapWidth, 96);
   assert.ok(strip.lastTabRight <= strip.gapLeft, `页签占到了拖动空隙:${JSON.stringify(strip)}`);
   assert.ok(strip.gapRight <= strip.controlsLeft, `拖动空隙被窗口按钮盖住:${JSON.stringify(strip)}`);

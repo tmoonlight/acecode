@@ -181,13 +181,13 @@ export function FileTypeIcon({
   size = 20,
   className = '',
   glyphClassName = '',
-  fallback = 'file',
+  fallback,
   style,
   ...props
 }) {
   const icon = fileTypeIconForPath(path);
-  if (!icon) {
-    return <VsIcon name={fallback} size={size} mono={false} className={className} {...props} />;
+  if (!icon || (fallback && icon.id === '_default')) {
+    return <VsIcon name={fallback || 'file'} size={size} mono={false} className={className} style={style} {...props} />;
   }
   if (icon.id === '_pptx') {
     return (

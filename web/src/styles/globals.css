@@ -67,6 +67,9 @@
 
 :root {
   --ace-topbar-height: 41px;
+  /* 详情页签栏、拖动中的页签和独立面板窗口的标题条共用。 */
+  --ace-preview-strip-height: 38px;
+  --ace-preview-tab-height: 28px;
   /* 顶栏按钮的边长;窗口按钮(.ace-window-control)按它画,面板窗口右上角的窗口按钮不在顶栏里,
      也从这里取同一个值。触屏时顶栏自己放大(@media (pointer: coarse))。 */
   --ace-topbar-control-size: 24px;
@@ -5252,11 +5255,11 @@ a.ace-thread-link:focus-visible {
   overflow: hidden;
 }
 .ace-preview-details-tabs {
-  height: 32px;
+  height: var(--ace-preview-strip-height);
   flex: 0 0 auto;
   display: flex;
   align-items: stretch;
-  border-bottom: 1px solid var(--ace-border);
+  box-shadow: inset 0 -1px var(--ace-border);
   background: var(--ace-surface-hi);
 }
 .ace-preview-details-tab-scroll-shell {
@@ -5269,6 +5272,9 @@ a.ace-thread-link:focus-visible {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -5286,8 +5292,8 @@ a.ace-thread-link:focus-visible {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
-  height: var(--ace-scrollbar-hit-size);
+  bottom: 0;
+  height: 6px;
   z-index: 3;
   opacity: 0;
   pointer-events: none;
@@ -5305,7 +5311,7 @@ a.ace-thread-link:focus-visible {
 .ace-preview-details-tab-scrollbar-thumb {
   position: absolute;
   left: 0;
-  bottom: var(--ace-scrollbar-thin-inset);
+  bottom: 1px;
   height: var(--ace-scrollbar-thin-size);
   border-radius: 999px;
   background: var(--ace-scrollbar-thumb-color);
@@ -5322,29 +5328,46 @@ a.ace-thread-link:focus-visible {
   .ace-preview-details-tab-scrollbar,
   .ace-preview-details-tab-scrollbar-thumb { transition: none; }
 }
-/* 页签多了先压窄、压到下限才横向滚动(做法照 Codex 桌面版的页签栏):
-   没露出来的关闭按钮不占位,标题截断处渐隐。下限是图标加两三个字;当前页签和
-   有未保存修改的页签一直露着关闭按钮(圆点),下限留宽一些,标题不至于被挤没。 */
-.ace-preview-details-tab {
-  flex: 0 1 180px;
-  min-width: 72px;
-  max-width: 240px;
-  height: 32px;
-  position: relative;
+/* 页签按标题取宽。预留关闭区域,切换时相邻页签和标题不移动。 */
+.ace-preview-details-tab,
+.ace-preview-details-tab-drag-ghost {
   display: inline-flex;
   align-items: center;
-  padding: 0 5px 0 8px;
-  border: 0;
-  border-right: 1px solid rgba(var(--ace-border-rgb), 0.70);
-  border-bottom: 2px solid transparent;
+  height: var(--ace-preview-tab-height);
+  max-width: 240px;
+  padding: 0 22px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  user-select: none;
+}
+.ace-preview-details-tab {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 72px;
   background: transparent;
   color: var(--ace-fg-2);
   cursor: pointer;
-  user-select: none;
 }
 .ace-preview-details-tab.is-active,
 .ace-preview-details-tab[data-preview-tab-dirty="true"] {
   min-width: 90px;
+}
+.ace-preview-details-tab:not(.is-active):hover,
+.ace-preview-details-add:hover {
+  border-radius: 4px;
+  background: rgba(var(--ace-fg-rgb), 0.075);
+  color: var(--ace-fg);
+}
+.ace-preview-details-tab.is-active,
+.ace-preview-details-tab-drag-ghost {
+  background: var(--ace-surface);
+  border-color: var(--ace-border);
+  box-shadow: var(--ace-shadow);
+  color: var(--ace-fg);
+}
+.ace-preview-details-tab:focus-visible {
+  outline: 2px solid var(--ace-accent);
+  outline-offset: -1px;
 }
 .ace-preview-tab-reordering .ace-preview-details-tab {
   cursor: grabbing;
@@ -5355,21 +5378,9 @@ a.ace-thread-link:focus-visible {
 .ace-preview-details-tab-drag-ghost {
   position: fixed;
   z-index: 90;
-  box-sizing: border-box;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
   min-width: 104px;
-  max-width: 240px;
-  padding: 0 8px;
-  border: 1px solid rgba(var(--ace-border-rgb), 0.92);
-  border-bottom: 2px solid var(--ace-accent);
-  border-radius: 6px 6px 4px 4px;
-  background: var(--ace-surface);
-  color: var(--ace-fg);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+  padding-right: 6px;
   pointer-events: none;
-  user-select: none;
 }
 .ace-preview-details-tab.is-drop-before::before,
 .ace-preview-details-tab.is-drop-after::after {
@@ -5390,36 +5401,33 @@ a.ace-thread-link:focus-visible {
 }
 .ace-preview-details-tab-icon {
   flex: 0 0 auto;
-  margin-right: 5px;
+  margin-right: 4px;
 }
 .ace-preview-details-tab-favicon {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
+  margin-inline: 1px 5px;
   border-radius: 2px;
   object-fit: contain;
 }
-.ace-preview-details-tab:hover {
-  background: var(--ace-surface-alt);
-  color: var(--ace-fg);
-}
-.ace-preview-details-tab.is-active {
-  background: var(--ace-surface);
-  border-bottom-color: var(--ace-accent);
-  color: var(--ace-fg);
-}
-/* 标题截断处渐隐,不用省略号。右边多出的内边距就是渐隐区:没被截断的标题落不到
-   里面,不会被弄淡;被截断的文字从这一段里淡出去。 */
+/* 末尾的空白保护完整标题不被渐隐。用行内占位,使极窄页签的标题能收至零宽。 */
 .ace-preview-details-tab-label {
   flex: 1 1 auto;
   min-width: 0;
-  padding-right: 10px;
+  margin-right: -3px;
   overflow: hidden;
   text-overflow: clip;
   white-space: nowrap;
   text-align: left;
   font-size: 12px;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
+  line-height: 16px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent);
+}
+.ace-preview-details-tab-label::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
 }
 .ace-preview-details-tab-close,
 .ace-preview-details-action {
@@ -5433,55 +5441,26 @@ a.ace-thread-link:focus-visible {
   cursor: pointer;
   flex: 0 0 auto;
 }
-/* 没露出来的关闭按钮不占位:页签被压窄时它先把宽度让给标题(收缩系数远大于标题),
-   露出来时(悬停 / 当前页签 / 未保存)才固定占 24px。左边的负外边距抵掉标题的渐隐区,
-   页签不压窄时的宽度与原来一样。 */
 .ace-preview-details-tab-close {
-  width: 24px;
-  height: 24px;
-  flex: 0 1000 24px;
-  min-width: 0;
-  margin-left: -5px;
-  overflow: hidden;
-  color: #444444;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-.ace-preview-details-tab-close.is-dirty {
-  flex-shrink: 0;
-  opacity: 1;
-  pointer-events: auto;
+  position: absolute;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  color: var(--ace-fg);
 }
 .ace-preview-details-tab-dirty-dot {
   position: absolute;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--ace-fg);
-  opacity: 1;
-  transition: opacity 100ms ease;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  pointer-events: none;
 }
-.ace-preview-details-tab-close.is-dirty .ace-preview-details-tab-close-icon {
-  opacity: 0;
-  transition: opacity 100ms ease;
-}
-.ace-preview-details-tab.is-active .ace-preview-details-tab-close,
-.ace-preview-details-tab:hover .ace-preview-details-tab-close,
-.ace-preview-details-tab:focus-visible .ace-preview-details-tab-close {
-  flex-shrink: 0;
-  opacity: 1;
-  pointer-events: auto;
-}
-.ace-preview-details-tab:hover .ace-preview-details-tab-close.is-dirty .ace-preview-details-tab-dirty-dot,
-.ace-preview-details-tab:focus-visible .ace-preview-details-tab-close.is-dirty .ace-preview-details-tab-dirty-dot,
-.ace-preview-details-tab-close.is-dirty:hover .ace-preview-details-tab-dirty-dot {
-  opacity: 0;
-}
-.ace-preview-details-tab:hover .ace-preview-details-tab-close.is-dirty .ace-preview-details-tab-close-icon,
-.ace-preview-details-tab:focus-visible .ace-preview-details-tab-close.is-dirty .ace-preview-details-tab-close-icon,
-.ace-preview-details-tab-close.is-dirty:hover .ace-preview-details-tab-close-icon {
-  opacity: 1;
+.ace-preview-details-tab.is-active .ace-preview-details-tab-dirty-dot {
+  left: 19px;
+  top: calc(50% + 3px);
+  box-shadow: 0 0 0 1px var(--ace-surface);
 }
 .ace-preview-details-tab-close:hover,
 .ace-preview-details-action:hover {
@@ -5492,31 +5471,22 @@ a.ace-thread-link:focus-visible {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  border-left: 1px solid var(--ace-border);
 }
 .ace-preview-details-actions:empty {
   display: none;
 }
 .ace-preview-details-add {
-  width: 28px;
-  height: 32px;
-  flex: 0 0 28px;
+  align-self: center;
+  flex: 0 0 24px;
+  height: var(--ace-preview-tab-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 0;
-  border-left: 1px solid var(--ace-border);
+  border-radius: 5px;
   background: transparent;
   color: var(--ace-fg-mute);
   cursor: pointer;
-}
-.ace-preview-details-tab-scroll-shell.is-add-inline .ace-preview-details-add {
-  border-left: 0;
-  border-right: 1px solid var(--ace-border);
-}
-.ace-preview-details-add:hover {
-  background: var(--ace-surface-alt);
-  color: var(--ace-fg);
 }
 .ace-preview-details-add:focus-visible,
 .ace-preview-details-action:focus-visible {
@@ -5526,6 +5496,15 @@ a.ace-thread-link:focus-visible {
 .ace-preview-details-action {
   width: 28px;
   height: 32px;
+}
+.ace-preview-details-actions .ace-preview-details-action {
+  height: 100%;
+}
+.ace-preview-details-action.ace-csv-view-toggle {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 .ace-preview-details-action[aria-pressed="true"] {
   color: var(--ace-accent);
