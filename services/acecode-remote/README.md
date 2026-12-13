@@ -34,7 +34,7 @@
 dotnet restore --locked-mode
 dotnet publish --no-restore -c Release -o $publish
 python stage_catalogs.py --builtins $builtins --themes $themes --plugins $plugins --publish $publish
-python tests/verify.py --publish $publish
+python ./tests/verify.py --publish $publish
 ```
 
 首次迁移仅从 `approved` 记录复制经过大小和 SHA-256 校验的 ZIP。内置主题只复制两份目录及引用的资源。不要复制整个旧站、私有配置、历史反馈或管理员目录。后续部署可复用已验证的内置目录和种子包。运行数据与版本目录分开保留。测试使用临时目录和随机回环端口，验证包摘要、审核、上传、隐私、体积和速率限制。
@@ -42,7 +42,7 @@ python tests/verify.py --publish $publish
 ## 部署与回退
 
 1. 在 Linux 上保留 ASP.NET Core 10 运行时。把验证过的发布目录放在 `/opt/acecode-remote/releases/<version>`，只允许 root 修改。保留上一版本路径，将 `/opt/acecode-remote/current` 链接到新版本。
-2. 安装 [systemd 单元](deploy/acecode-remote.service)，执行 `systemctl daemon-reload`，首次使用 `systemctl enable --now acecode-remote`，升级用 `systemctl restart acecode-remote`。确认 `python3 tests/verify.py --public http://127.0.0.1:17777` 通过。
+2. 安装 [systemd 单元](deploy/acecode-remote.service)，执行 `systemctl daemon-reload`，首次使用 `systemctl enable --now acecode-remote`，升级用 `systemctl restart acecode-remote`。确认 `python3 ./tests/verify.py --public http://127.0.0.1:17777` 通过。
 3. 备份 Caddyfile，将[路由](deploy/acecode-remote.caddy)安装到 `/etc/caddy/acecode-remote.caddy`。在 `acecode.cc` 区块内加入一行 `import /etc/caddy/acecode-remote.caddy`。先执行 `caddy validate --config /etc/caddy/Caddyfile`，再执行 `systemctl reload caddy`。
-4. 执行 `python3 tests/verify.py --public https://acecode.cc` 只读检查公开资源。使用合成反馈包检查 201 回执、私有文件摘要和公开读取拒绝。核对首页、升级清单及版本包跳转。
+4. 执行 `python3 ./tests/verify.py --public https://acecode.cc` 只读检查公开资源。使用合成反馈包检查 201 回执、私有文件摘要和公开读取拒绝。核对首页、升级清单及版本包跳转。
 5. 回退时撤回本次新增的路由并重新校验、热加载，恢复上一个服务链接并重启。首次部署可停用新增单元。保留私有目录和其他服务的配置。
