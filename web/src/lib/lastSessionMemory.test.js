@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createLastSessionRecorder, lastSessionRecordFromRef } from './lastSessionMemory.js';
+import { createLastSessionRecorder, lastSessionRecordFromRef, restoreLastSession } from './lastSessionMemory.js';
 import { openSessionTargetFromSearch, stripOpenSessionParams } from './sessionJump.js';
 
 function test(name, fn) {
@@ -108,16 +108,45 @@ test('restore marker is parsed and stripped with the open params', () => {
   assert.equal(stripOpenSessionParams('?token=t&open=s1&workspace=w1&restore=1'), 'token=t');
 });
 
+await testAsync('automatic restore keeps the actual working directory and handles stale workspace records', async () => {
+  const calls = [];
+  const client = {
+    async resumeWorkspaceSession(hash, id) {
+      calls.push([hash, id]);
+      if (hash === 'old') throw { status: 404 };
+      return { session_id: id, cwd: '/project', working_cwd: '/branch', worktree: { path: '/branch' } };
+    },
+    async resumeSession(id) {
+      calls.push([id]);
+      return { session_id: id, no_workspace: true, working_cwd: '/loose' };
+    },
+  };
+  const restore = query => restoreLastSession(client, openSessionTargetFromSearch('?open=s&restore=1&' + query));
+  const active = await restore('workspace=w');
+  assert.equal(active.workingCwd, '/branch');
+  assert.equal(active.worktree.path, '/branch');
+  assert.equal(active.workspaceHash, 'w');
+  assert.equal((await restore('workspace=old')).noWorkspace, true);
+  assert.equal((await restore('no_workspace=1')).workingCwd, '/loose');
+  assert.equal((await restore('workspace=w&read_only=1')).readOnly, true);
+  assert.deepEqual(calls, [['w', 's'], ['old', 's'], ['s'], ['s']]);
+});
+
+await testAsync('automatic restore returns home after a timeout', async () => {
+  const client = { resumeSession: async () => { throw { status: 408 }; } };
+  assert.equal(await restoreLastSession(client, { sessionId: 's', noWorkspace: true }), null);
+});
+
 // 架构守护:App 只在启动跳转落定后上报(否则空的 activeRef 会清掉上次的记录),
 // 自动恢复失败不弹错误;桌面壳要绑定 bridge 并在导航前拼上落地参数。
 test('App and Desktop wire the last-session memory end to end', () => {
   const app = readFileSync(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(
     app,
-    /if \(authState !== 'ok' \|\| !startupNavigationSettled\) return;\s+lastSessionRecorderRef\.current\.remember\(activeRef\);/,
+    /if \(authState !== 'ok' \|\| !startupNavigationSettled \|\| sessionNavigationPending\) return;\s+lastSessionRecorderRef\.current\.remember\(activeRef\);/,
   );
-  assert.match(app, /const silent = target\?\.restored === true;/);
-  assert.equal(app.match(/navigationIsPending\(\) && !silent/g)?.length, 2);
+  assert.match(app, /if \(target\.restored\) return;\s+resumeAndOpenSession\(target,/);
+  assert.match(app, /if \(lastSessionRestoreTimerRef\.current !== timer\) return;/);
 
   const desktop = readFileSync(
     new URL('../../../src/apps/desktop/main.cpp', import.meta.url), 'utf8');

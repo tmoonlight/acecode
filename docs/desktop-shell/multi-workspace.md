@@ -28,14 +28,19 @@ acecode-desktop.exe / ACECode.app (父)
 6. `pool.activate(__shared_daemon__/default)` → 拿到 `{port, token}` → `host.navigate("http://127.0.0.1:port/?token=...")`
 7. 主窗口 `host.run()`
 
+主窗口首次就绪后，桌面壳在后台检查旧版 `projects/<hash>/run` 子目录，只记录日志。工作区选择和窗口显示都无需等待这轮检查。退出时可以中止，旧目录保留原状。
+
 ## 回到上次会话
 
 启动时直接打开上次停留的会话,实现在 [last_session.cpp](../../src/apps/desktop/last_session.cpp) 与 [lastSessionMemory.js](../../web/src/lib/lastSessionMemory.js):
 
 - **记**:前端在当前会话变化时调 `aceDesktop_setLastSession({session_id, workspace_hash?, no_workspace?, read_only?})`,停在首页 / 定时任务 / 专家组件页时传 `null`,桌面壳写进 `state.json::last_session`(内容没变不落盘)。启动跳转落定之前不上报 —— 那时 `activeRef` 还是空的,会把上次的记录清掉。
-- **用**:启动时 `restorable_last_session(registry)` 读回记录(带工作区的会话要求该工作区仍在 registry 且目录还在),该工作区优先成为 active,导航前给 URL 拼上 `?open=<会话>&workspace=<hash>`(或 `no_workspace=1`)`&restore=1`,走与跨 workspace 跳转相同的启动落地。`restore=1` 让前端静默处理失败:会话已被删除时回到首页,不弹「恢复失败」。
+- **恢复**时，桌面壳通过 `restorable_last_session(registry)` 读回记录。有工作区的会话要求工作区仍已登记且目录存在，启动时优先激活该工作区。导航 URL 携带 `open`、`workspace`（或 `no_workspace=1`）和 `restore=1`。
+- 认证成功后优先请求自动恢复，等待时只在会话区显示进度，顶栏和侧栏可用。取消快捷键（默认 Esc）、超时或恢复失败会静默回到首页。用户改选后，旧请求返回也不会把页面切回去。显式跳转仍显示全屏遮罩。
 - TUI 的 `--open-session` / 邀请链接等显式打开请求优先,此时不恢复。
 - 记录只由桌面壳读写:端口每次启动都变,浏览器本地存储留不住;浏览器直连 daemon 与 webapp 兼容模式没有 bridge,不记也不恢复。
+
+在 `web/` 中先运行 `pnpm build`，将 `ACE_DAEMON_BINARY` 指向当前工作树编译出的 `acecode`，再运行 `node scripts/test-startup-restore.mjs`。脚本使用临时用户目录和 Playwright，延迟恢复响应，检查等待时改选、快捷键、迟到响应、静默回退及显式跳转。可通过 `ACE_PLAYWRIGHT_MODULE`、`ACE_CHROMIUM_EXECUTABLE` 指定本地浏览器工具。
 
 ## 升级后重启
 

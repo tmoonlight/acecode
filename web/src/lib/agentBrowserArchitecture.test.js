@@ -713,7 +713,6 @@ run('every current floating-surface owner participates in the native overlay con
     'SelectionActionPopover.jsx',
     'SelectionAnnotationBadge.jsx',
     'SelectionAnnotationOverlay.jsx',
-    'SessionContentLoading.jsx',
     'SessionNavigationMask.jsx',
     'SettingsPage.jsx',
     'Sidebar.jsx',
@@ -728,6 +727,8 @@ run('every current floating-surface owner participates in the native overlay con
       file,
     );
   }
+  assert.match(source('web/src/components/SessionContentLoading.jsx'),
+    /data-ace-native-overlay=\{onCancel \? 'overlap' : 'blocking'\}/);
   for (const file of ['ChatView.jsx', 'ConsoleDock.jsx', 'GitChangesPanel.jsx', 'SidebarQuickMenu.jsx']) {
     assert.match(source(`web/src/components/${file}`), /<AnchoredMenu/, file);
   }

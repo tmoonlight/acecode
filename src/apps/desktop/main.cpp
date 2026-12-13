@@ -37,6 +37,7 @@
 #include "platform/invite_protocol.hpp"
 #include "invite_controller.hpp"
 #include "last_session.hpp"
+#include "legacy_workspace_diagnostics.hpp"
 #include "open_in_explorer_bridge.hpp"
 #include "pick_active.hpp"
 #include "single_instance.hpp"
@@ -341,32 +342,6 @@ std::string choose_launch_cwd(const std::string& preferred,
     std::string exe_dir = daemon_exe_parent_dir(daemon_exe);
     if (is_existing_directory(exe_dir)) return exe_dir;
     return "";
-}
-
-void log_legacy_workspace_run_dirs(const std::string& proj_dir) {
-    std::error_code ec;
-    fs::path native_proj_dir = path_from_utf8(proj_dir);
-    if (!fs::is_directory(native_proj_dir, ec) || ec) return;
-    int count = 0;
-    for (const auto& project_entry : fs::directory_iterator(native_proj_dir, ec)) {
-        if (ec) break;
-        if (!project_entry.is_directory(ec) || ec) continue;
-        fs::path run_dir = project_entry.path() / "run";
-        if (!fs::is_directory(run_dir, ec) || ec) continue;
-        for (const auto& run_entry : fs::directory_iterator(run_dir, ec)) {
-            if (ec) break;
-            if (!run_entry.is_directory(ec) || ec) continue;
-            ++count;
-            if (count <= 8) {
-                LOG_WARN("[desktop] legacy workspace run dir ignored by shared daemon: " +
-                         path_to_utf8(run_entry.path()));
-            }
-        }
-    }
-    if (count > 8) {
-        LOG_WARN("[desktop] legacy workspace run dirs ignored by shared daemon: " +
-                 std::to_string(count) + " total");
-    }
 }
 
 // JSON 工具:把 daemon_state 枚举转成前端用的字符串
@@ -837,7 +812,6 @@ int main(int argc, char** argv) {
     mark_startup("workspace_scan_begin");
     WorkspaceRegistry registry;
     registry.scan(proj_dir);
-    log_legacy_workspace_run_dirs(proj_dir);
     mark_startup("workspace_scan_end");
 
     // 2. 决定 active workspace
@@ -1013,6 +987,7 @@ int main(int argc, char** argv) {
     // 父窗口在屏幕外保持可见状态完成 WebView2 渲染,页面 ready 后再移回
     // 当前屏幕中央。这样用户启动时只看到透明 icon,不会看到白屏。
     const bool desktop_debug = is_desktop_debug_mode();
+    acecode::JoiningThread legacy_run_diagnostics;
     std::unique_ptr<WebHost> host_storage;
     mark_startup("webhost_create_begin");
     try {
@@ -1319,6 +1294,18 @@ int main(int argc, char** argv) {
             const auto show = [&host] { host.set_visible(true); };
             reveal_in_foreground ? (void)show_window_in_foreground(host.native_window(), show) : show();
         }); });
+        // 旧版运行目录只用于诊断。首屏就绪后再查，避免启动时同步遍历两次 projects。
+        try {
+            legacy_run_diagnostics = acecode::JoiningThread([proj_dir](acecode::StopToken stop) {
+                try {
+                    log_legacy_workspace_run_dirs(proj_dir, stop);
+                } catch (const std::exception& error) {
+                    LOG_WARN(std::string("[desktop] legacy run directory scan failed: ") + error.what());
+                }
+            });
+        } catch (const std::system_error& error) {
+            LOG_WARN(std::string("[desktop] legacy run directory scan unavailable: ") + error.what());
+        }
     };
 
     // 前端首屏完成后让启动浮窗收尾,再把屏幕外的主窗口移回前台。
@@ -2769,6 +2756,7 @@ int main(int argc, char** argv) {
 
     // 5. Run the GUI message loop.
     host.run();
+    legacy_run_diagnostics.request_stop();
     // 浮窗收尾的回调引用 host,在 host 析构前停掉它。
     splash.close();
 

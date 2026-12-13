@@ -78,3 +78,12 @@ run('native bridge injects snapshots and keeps pageReady as the visibility gate'
     /host\.bind\("aceDesktop_pageReady"[\s\S]*?mark_startup\("dom_ready", "frontend"\)[\s\S]*?close_splash_once\(\)/,
   );
 });
+
+run('legacy run diagnostics start off the UI thread after the one-shot splash handoff', () => {
+  const main = readCppSource('desktop/main.cpp');
+  const startup = main.slice(main.indexOf('mark_startup("workspace_scan_begin")'));
+  assert.equal(startup.match(/log_legacy_workspace_run_dirs\(/g)?.length, 1);
+  assert.match(startup, /registry\.scan\(proj_dir\);\s*mark_startup\("workspace_scan_end"\)/);
+  assert.match(startup, /auto close_splash_once[\s\S]*?compare_exchange_strong[\s\S]*?splash\.finish\([\s\S]*?acecode::JoiningThread\(\[proj_dir\][\s\S]*?log_legacy_workspace_run_dirs\(proj_dir, stop\)/);
+  assert.match(startup, /host\.run\(\);\s*legacy_run_diagnostics\.request_stop\(\)/);
+});

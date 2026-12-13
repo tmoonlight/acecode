@@ -39,7 +39,7 @@ run('App starts masked for redirected session targets and renders one shell-leve
   assert.match(startupState, /sessionNavigationTimersRef = useRef\(new Map\(\)\)/);
   assert.match(
     startupState,
-    /sessionNavigationPending, setSessionNavigationPending\] = useState\(\s*\(\) => !!startupOpenTargetRef\.current/,
+    /sessionNavigationPending, setSessionNavigationPending\] = useState\(\s*\(\) => !!startupOpenTargetRef\.current && !startupOpenTargetRef\.current\.restored/,
   );
   assert.match(
     app,
@@ -130,11 +130,12 @@ run('session navigation mask blocks the viewport and exposes accessible progress
   assert.match(mask, /aria-label=\{label\}/);
   assert.match(mask, /className="ace-spinner text-\[28px\]"/);
   assert.match(mask, />\{label\}<\/span>/);
-  assert.match(mask, /tabIndex=\{0\}[\s\S]*autoFocus/);
-  // Esc 走 onKeyDown 分流到 onCancel,其余按键仍然被吞掉。
-  assert.match(mask, /onKeyDown=\{onKeyDown\}/);
+  assert.match(mask, /tabIndex=\{0\}[\s\S]*ref=\{maskRef\}/);
+  assert.match(mask, /maskRef\.current\?\.focus\(/);
+  assert.match(mask, /window\.addEventListener\('keydown', onKeyDown, true\)/);
+  assert.match(mask, /window\.removeEventListener\('keydown', onKeyDown, true\)/);
   assert.match(mask, /isDismissShortcut\(event\)/);
-  assert.match(mask, /onCancel\(\)/);
+  assert.match(mask, /onCancel\?\.\(\)/);
   assert.match(mask, /onPointerDown=\{stopInteraction\}/);
   // 遮罩本身仍然不持有任何计时器 —— 生命周期归 App 管。
   assert.doesNotMatch(mask, /setTimeout|requestAnimationFrame/);

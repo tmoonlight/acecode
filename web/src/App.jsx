@@ -180,7 +180,7 @@ import {
   resumeSessionFromTarget,
   stripOpenSessionParams,
 } from './lib/sessionJump.js';
-import { createLastSessionRecorder } from './lib/lastSessionMemory.js';
+import { createLastSessionRecorder, restoreLastSession } from './lib/lastSessionMemory.js';
 import { threadSessionTargetFromClickEvent } from './lib/fileLink.js';
 import { desktopUiMode } from './lib/desktopShellMode.js';
 import {
@@ -614,17 +614,25 @@ export function App() {
     typeof window === 'undefined' ? null : openSessionTargetFromSearch(window.location.search),
   );
   const startupNavigationStartedRef = useRef(false);
+  const lastSessionRestoreTimerRef = useRef(null);
   const lastSessionRecorderRef = useRef(null);
   if (!lastSessionRecorderRef.current) lastSessionRecorderRef.current = createLastSessionRecorder();
   const pendingSessionNavigationIdsRef = useRef(new Set());
   const nextSessionNavigationIdRef = useRef(0);
   const sessionNavigationTimersRef = useRef(new Map());
   const [sessionNavigationPending, setSessionNavigationPending] = useState(
-    () => !!startupOpenTargetRef.current,
+    () => !!startupOpenTargetRef.current && !startupOpenTargetRef.current.restored,
   );
   const [startupNavigationSettled, setStartupNavigationSettled] = useState(
     () => !startupOpenTargetRef.current,
   );
+  const restoringLastSession = !startupNavigationSettled && startupOpenTargetRef.current?.restored;
+  const cancelLastSessionRestore = useCallback(() => {
+    if (lastSessionRestoreTimerRef.current === null) return;
+    clearTimeout(lastSessionRestoreTimerRef.current);
+    lastSessionRestoreTimerRef.current = null;
+    setStartupNavigationSettled(true);
+  }, []);
   const [guidedTourState, setGuidedTourState] = useState({
     loaded: false,
     dismissed: true,
@@ -762,6 +770,8 @@ export function App() {
       ? nextRefOrUpdater(current)
       : nextRefOrUpdater;
     return runAfterFileApproval(requestPreviewLeave(next), () => {
+      // 和新目标一起提交。侧栏的预检查还会 await，此时取消会先把空首页写回桌面壳。
+      cancelLastSessionRestore();
       if (!options.preserveSidebarSessionLoading) resetSidebarSessionLoading();
       const nextHistory = pushNavigation(navHistoryRef.current, current, next);
       navHistoryRef.current = nextHistory;
@@ -770,7 +780,7 @@ export function App() {
       setActiveRef(next);
       return true;
     });
-  }, [requestPreviewLeave, resetSidebarSessionLoading]);
+  }, [cancelLastSessionRestore, requestPreviewLeave, resetSidebarSessionLoading]);
 
   // 共享任务(别人分享给我的会话):邀请确认连接成功、侧栏点开、对话框里点开都走这里。
   useEffect(() => {
@@ -784,6 +794,7 @@ export function App() {
 
   const replaceNavigationState = useCallback((nextRef, nextHistory) => {
     return runAfterFileApproval(requestPreviewLeave(nextRef), () => {
+      cancelLastSessionRestore();
       resetSidebarSessionLoading();
       const normalized = normalizeHistory(nextHistory);
       navHistoryRef.current = normalized;
@@ -792,7 +803,7 @@ export function App() {
       setActiveRef(nextRef);
       return true;
     });
-  }, [requestPreviewLeave, resetSidebarSessionLoading]);
+  }, [cancelLastSessionRestore, requestPreviewLeave, resetSidebarSessionLoading]);
 
   const finishSessionNavigation = useCallback((navigationId) => {
     const timer = sessionNavigationTimersRef.current.get(navigationId);
@@ -842,12 +853,11 @@ export function App() {
     if (!sessionId) return false;
     beginSessionOpen(sessionId);
     if (!await requestPreviewLeave(target)) return false;
+    cancelLastSessionRestore();
     resetSidebarSessionLoading();
     const navigationId = beginSessionNavigation();
     const navigationIsPending = () =>
       pendingSessionNavigationIdsRef.current.has(navigationId);
-    // 桌面版启动时自动回到上次会话(?restore=1):会话已被删除等失败静默回到首页。
-    const silent = target?.restored === true;
     let handedOffToPageLoad = false;
     try {
       const noWorkspace = sessionJumpNoWorkspace(target);
@@ -879,7 +889,7 @@ export function App() {
             try {
               resumed = await resumeWith(createApi({ port: r.port, token: r.token }), targetHash);
             } catch (e) {
-              if (navigationIsPending() && !silent) {
+              if (navigationIsPending()) {
                 toast({ kind: 'err', text: '恢复失败:' + (e.message || '') });
               }
               return false;
@@ -928,7 +938,7 @@ export function App() {
         }));
         return true;
       } catch (e) {
-        if (navigationIsPending() && !silent) {
+        if (navigationIsPending()) {
           toast({ kind: 'err', text: '恢复失败:' + (e.message || '') });
         }
         return false;
@@ -938,6 +948,7 @@ export function App() {
     }
   }, [
     beginSessionNavigation,
+    cancelLastSessionRestore,
     finishSessionNavigation,
     navigateToRef,
     replaceActiveRef,
@@ -1125,8 +1136,26 @@ export function App() {
     };
   }, [authState]);
 
-  // 解析 URL 上的 ?open=<sessionId>&workspace=<hash>(跨 workspace 跳转后落地用)。
-  // 解析后立即从 URL 抹掉,避免刷新二次触发。
+  // 认证通过的首帧先发恢复请求，避免排在侧栏和首页的批量请求后面。
+  // 用户改选会同步撤销这次恢复，即使重新选中同一会话也不能用旧响应覆盖。
+  useLayoutEffect(() => {
+    if (authState !== 'ok' || !restoringLastSession) return undefined;
+    const target = startupOpenTargetRef.current;
+    const timer = setTimeout(cancelLastSessionRestore, SESSION_NAVIGATION_MASK_TIMEOUT_MS);
+    lastSessionRestoreTimerRef.current = timer;
+    beginSessionOpen(target.sessionId);
+    void restoreLastSession(api, target).then((next) => {
+      if (lastSessionRestoreTimerRef.current !== timer) return;
+      cancelLastSessionRestore();
+      if (next) replaceActiveRef(next);
+    });
+    return () => {
+      clearTimeout(timer);
+      lastSessionRestoreTimerRef.current = null;
+    };
+  }, [authState, restoringLastSession, cancelLastSessionRestore, replaceActiveRef]);
+
+  // 所有启动目标都只消费一次。仅显式跳转使用全屏导航保护。
   useEffect(() => {
     if (typeof window === 'undefined' || authState !== 'ok') return;
     const target = startupOpenTargetRef.current;
@@ -1138,6 +1167,7 @@ export function App() {
       + (qs ? '?' + qs : '')
       + (hash ? '#' + hash : '');
     window.history.replaceState(null, '', newUrl);
+    if (target.restored) return;
     resumeAndOpenSession(target, { replace: true, allowDesktopActivate: false })
       .catch(() => {})
       .finally(() => setStartupNavigationSettled(true));
@@ -1146,9 +1176,9 @@ export function App() {
   // 桌面版记住当前停留的会话,下次启动直接回到它(lib/lastSessionMemory.js)。
   // 启动跳转落定之前不上报:那时 activeRef 还是空的,会把上次的记录清掉。
   useEffect(() => {
-    if (authState !== 'ok' || !startupNavigationSettled) return;
+    if (authState !== 'ok' || !startupNavigationSettled || sessionNavigationPending) return;
     lastSessionRecorderRef.current.remember(activeRef);
-  }, [authState, startupNavigationSettled, activeRef]);
+  }, [authState, startupNavigationSettled, sessionNavigationPending, activeRef]);
 
   // 桌面壳 native 通知 click_handler 走 webview eval 调这两个 window 全局函数。
   // 同 workspace:focusSessionFromBridge → resume + setActiveRef
@@ -1947,6 +1977,7 @@ export function App() {
 
   const createDesktopTraySession = useStableCallback(async () => {
     if (!await requestPreviewLeave()) return;
+    cancelLastSessionRestore();
     try {
       const next = await createNewSessionForActiveWorkspace(api, activeRefRef.current, health);
       void refreshWorkspaceGitInfo(createApi(next), next).catch(() => {});
@@ -2410,7 +2441,13 @@ export function App() {
           ].join(' ')}
         >
           <div className="relative flex-1 flex overflow-hidden min-h-0">
-            {view === 'single' && (
+            {restoringLastSession ? (
+              <SessionContentLoading
+                phase="loading"
+                label={t('sessionNavigation.opening')}
+                onCancel={cancelLastSessionRestore}
+              />
+            ) : view === 'single' && (
               <ChatView
                 titleTarget={sessionTitleTarget}
                 actionsTarget={sessionActionsTarget}
