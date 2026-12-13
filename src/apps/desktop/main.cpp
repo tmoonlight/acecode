@@ -57,6 +57,9 @@
 #ifdef ACECODE_DEEPIN
 #include "deepin_window_effects.hpp"
 #endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include "linux_desktop.hpp"
+#endif
 
 #include "config/config.hpp"
 #include "platform/process/os_process.hpp"
@@ -677,6 +680,11 @@ int main(int argc, char** argv) {
     if (force_webapp) {
         LOG_INFO("[desktop] --webapp requested; embedded WebView will be skipped");
     }
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Before the first GTK window: the program name becomes the Wayland
+    // application id the desktop matches against acecode.desktop.
+    configure_linux_application_identity();
+#endif
 #ifdef _WIN32
     LOG_INFO(std::string("[desktop] DPI awareness ") +
              (acecode::desktop::enable_desktop_dpi_awareness() ? "enabled" : "not enabled"));

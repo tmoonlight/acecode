@@ -7,3 +7,5 @@ Icon=acecode
 Terminal=false
 Categories=Development;
 MimeType=x-scheme-handler/acecode;
+StartupNotify=true
+StartupWMClass=acecode

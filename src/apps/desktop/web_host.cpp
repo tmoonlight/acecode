@@ -1,7 +1,6 @@
 #include "web_host.hpp"
 #include "web_host_invites.hpp"
 
-#include "application_icon.hpp"
 #include "external_url.hpp"
 #include "linux_webview_scale_policy.hpp"
 #include "microphone_permission.hpp"
@@ -2054,9 +2053,10 @@ struct WebHost::Impl {
             gtk_window_set_accept_focus(GTK_WINDOW(widget), FALSE);
             gtk_window_set_focus_on_map(GTK_WINDOW(widget), FALSE);
         }
-        if (native_window.ok() && native_window.value() &&
-            !set_linux_window_icon(native_window.value(), application_icon_path())) {
-            LOG_WARN("[desktop] could not load the Linux application window icon");
+        if (native_window.ok() && native_window.value()) {
+            // Wayland resolves the taskbar icon from the application id, which
+            // configure_linux_application_identity() already supplied.
+            apply_linux_window_identity(native_window.value());
         }
         configure_linux_window_chrome(*w);
 #ifdef ACECODE_DEEPIN

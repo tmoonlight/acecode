@@ -1,7 +1,10 @@
 #include "linux_desktop.hpp"
 
+#include "application_icon.hpp"
 #include "microphone_permission.hpp"
+#include "platform/linux_desktop_entry.hpp"
 #include "platform/native_ui/strings.hpp"
+#include "utils/logger.hpp"
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
@@ -148,6 +151,29 @@ void move_linux_window(GtkWindow* window, WindowRect rect, bool center_hint) {
     gtk_window_move(window, rect.left, rect.top);
 }
 } // namespace
+
+void configure_linux_application_identity() {
+    // g_get_prgname() is the Wayland xdg_toplevel app_id; GTK also derives the
+    // X11 WM_CLASS from the name captured at init. Both must equal the
+    // installed desktop entry so compositors can associate the window with it.
+    g_set_prgname(platform::kLinuxDesktopEntryId);
+    g_set_application_name("ACECode");
+}
+
+void apply_linux_window_identity(void* window) {
+    if (!window) return;
+    // Wayland has no client window-icon protocol: compositors resolve the icon
+    // from the window's application id and acecode.desktop. Keep an actual
+    // window icon for X11/XWayland, preferring the packaged artwork.
+    const auto icon_path = application_icon_path();
+    if (!icon_path.empty() && set_linux_window_icon(window, icon_path)) return;
+    GtkIconTheme* theme = gtk_icon_theme_get_default();
+    if (theme && gtk_icon_theme_has_icon(theme, platform::kLinuxDesktopEntryId)) {
+        gtk_window_set_icon_name(GTK_WINDOW(window), platform::kLinuxDesktopEntryId);
+        return;
+    }
+    LOG_WARN("[desktop] could not load the Linux application window icon");
+}
 
 void configure_linux_native_services(void* webview_widget) {
     set_linux_folder_picker(pick_linux_folder);
