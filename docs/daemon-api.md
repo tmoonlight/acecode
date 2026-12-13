@@ -376,6 +376,7 @@ download when nothing changed.
 | GET | `/api/files/blob` | read previewable binary file |
 | POST | `/api/files/export` | save a file through the native Save as dialog |
 | GET / PUT | `/api/files/editable` | read or safely save a Desktop workspace text file |
+| POST | `/api/files/import` | copy files dragged in from the system into a workspace folder (Desktop) |
 | POST | `/api/files/html-site` | register the resource site for an HTML file preview |
 | GET | `/api/html-site/<id>/<path>` | serve a page resource for the HTML preview iframe |
 | GET / PUT | `/api/slides/document` | open or safely replace a whole `.pptx` |
@@ -3189,6 +3190,46 @@ encoding, BOM, and dominant line-ending style, uses the common safe-write
 path, invalidates Git snapshots, and clears the Agent file-read baseline so a
 later Agent edit must read the human-authored version first. This route is not
 registered on standalone Web daemons.
+
+### `POST /api/files/import`
+
+Desktop-only: the file tree's drop target for files and folders dragged in from
+the system file manager (see
+[web-chat/file-tree-external-drop.md](web-chat/file-tree-external-drop.md)).
+Body:
+`{"cwd":"<abs>","dir":"<rel or empty for the root>","sources":["<abs>", ...],"conflict":"ask"}`.
+Requires a Desktop-managed daemon and a trusted local client
+(`is_trusted_local_client_address`, so `127.0.0.2` is refused too); otherwise
+`403 {"error":"file import unavailable"}`. The sources are read on the daemon's
+machine, which is why remote clients are refused. `dir` is resolved with the
+file-tree rule (`validate_path_within` against the registered roots) and must
+be an existing directory (`404` otherwise). At most 1000 sources.
+
+`conflict` decides what happens when the target already has an entry with the
+same name:
+
+- `ask` (default): if any source clashes, nothing is written and the route
+  returns `409 {"error":"conflict","conflicts":[{"name":"a.txt","kind":"file"}]}`.
+- `replace`: a clashing file is overwritten; a clashing folder is merged (files
+  with the same name are overwritten, everything else stays). A file against a
+  folder of the same name is not replaced and fails with `type_mismatch`.
+- `keep_both`: the copy gets a numbered name (`a (2).txt`, `docs (2)`).
+
+Two sources with the same name in one request never overwrite each other (the
+second is numbered). A source that is the target entry itself is skipped under
+`replace` (`same_location`) and copied under `keep_both`. A folder dropped into
+itself or one of its subfolders fails with `into_itself`. Symbolic links and
+junctions inside a copied folder are not followed: a link is recreated when the
+OS allows it, otherwise it is skipped and counted.
+
+Success returns `200 {"items":[...]}`, one entry per source in request order:
+`{source_name, name, kind, status: "imported"|"skipped"|"failed", path?, reason?, detail?, entries_failed?, links_skipped?}`.
+`path` (imported only) is relative to `cwd`; `name` is the final name;
+`reason` is one of `invalid`, `missing`, `into_itself`, `type_mismatch`, `io`,
+`same_location`; `entries_failed` counts files inside a folder that could not be
+copied. Overwritten files have their Agent read baseline cleared, and Git
+snapshots for `cwd` are invalidated when anything was written. The copy runs
+synchronously and may take a long time for large folders.
 
 ### `POST /api/files/html-site`
 

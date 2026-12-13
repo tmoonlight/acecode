@@ -1,3 +1,5 @@
+import { FILE_TREE_EXTERNAL_DROP_ATTR, nativeFileTreeDropReceiver } from './fileTreeExternalDrop.js';
+
 const composerReceivers = new WeakMap();
 
 export function registerNativeComposerFileDrop(element, receiver) {
@@ -42,6 +44,9 @@ export function nativeFileDropTarget(element) {
   if (terminal && tabId && terminal.style?.display !== 'none') {
     return { kind: 'console', tabId };
   }
+  // 右侧文件树:落点(哪个文件夹)由树按命中的元素自己算,所以把元素一并带出去。
+  const tree = element.closest(`[${FILE_TREE_EXTERNAL_DROP_ATTR}="true"]`);
+  if (tree) return { kind: 'file-tree', element: tree, hit: element };
   return null;
 }
 
@@ -78,6 +83,13 @@ export function routeNativeFileDrop(payload, win = globalThis.window, doc = glob
     win.__aceConsoleAcceptFileDrop({ paths, nativeLocation: true, tabId: target.tabId });
     return true;
   }
+  if (target?.kind === 'file-tree') {
+    const receiver = nativeFileTreeDropReceiver(target.element);
+    if (receiver) {
+      receiver({ paths, nativeLocation: true, element: target.hit });
+      return true;
+    }
+  }
   fileDropDiagnostic('drop-result', {
     count: paths.length, accepted: false, target: target.kind, reason: 'receiver-missing',
   }, win);
@@ -95,8 +107,10 @@ export function installNativeFileDropRouter(win = globalThis.window, doc = globa
     const point = nativeFileDropViewportPoint(location, { width: win.innerWidth, height: win.innerHeight });
     const hit = point && doc?.elementFromPoint?.(point.x, point.y);
     const scope = nativeFileDropTarget(hit);
+    // 文件树的悬停事件发在命中的那一行上,树据此算出高亮哪个文件夹。
     const target = scope?.kind === 'composer' ? scope.element
-      : scope?.kind === 'console' ? hit.closest('.ace-console-term') : null;
+      : scope?.kind === 'console' ? hit.closest('.ace-console-term')
+        : scope?.kind === 'file-tree' ? hit : null;
     if (target !== dragTarget) leave();
     if (!target || typeof win.DataTransfer !== 'function' || typeof win.DragEvent !== 'function') return;
     const dataTransfer = new win.DataTransfer();

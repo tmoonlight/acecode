@@ -789,6 +789,7 @@ struct WebServer::Impl {
     void register_themes();
     void register_history();
     void register_files();
+    void register_file_import();
     void register_fs();
     void register_git();
     void register_lsp();

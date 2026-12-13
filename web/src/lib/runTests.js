@@ -410,6 +410,7 @@ import './changeFileTree.test.js';
 import './sidePanelContextActions.test.js';
 import './fileTreeSelection.test.js';
 import './fileTreeDrop.test.js';
+import './fileTreeExternalDrop.test.js';
 import './assistantRunDirectives.test.js';
 import './turnFooterStabilityArchitecture.test.js';
 import './assistantAvatarDisplay.test.js';

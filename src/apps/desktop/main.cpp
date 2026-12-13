@@ -2222,6 +2222,7 @@ int main(int argc, char** argv) {
             "return;}"
             "if(" + coordinate_required + "){return;}"
             "var legacy=p.paths;"
+            "try{if(typeof window.__aceFileTreeAcceptFileDrop==='function'&&window.__aceFileTreeAcceptFileDrop(legacy)===true){return;}}catch(e){}"
             "try{if(c){window.__aceConsoleAcceptFileDrop(legacy);}}catch(e){}"
             "try{if(m){window.__aceComposerAcceptFileDrop(legacy);}}catch(e){}"
             "})();";

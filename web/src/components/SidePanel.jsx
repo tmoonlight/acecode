@@ -42,10 +42,13 @@ import {
 } from '../lib/fileTreeRefresh.js';
 import { toggleFileTreeDirectories } from '../lib/fileTreeSelection.js';
 import { FILE_TREE_SELECTION_DELEGATE, useFileTreeSelection } from '../lib/useFileTreeSelection.js';
+import { fileTreeExternalDropSupported } from '../lib/fileTreeExternalDrop.js';
+import { useFileTreeExternalDrop } from '../lib/useFileTreeExternalDrop.js';
 import { clsx } from '../lib/format.js';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
 import { ChangeCompactList } from './ChangeReview.jsx';
 import { openFileTreeBatchMenu } from './fileTreeBatchMenu.js';
+import { FileTreeImportConflictDialog } from './FileTreeImportConflictDialog.jsx';
 import { GitChangesPanel } from './GitChangesPanel.jsx';
 import { GIT_STATE_CHANGED_EVENT } from '../lib/gitSessionPill.js';
 import { gitInfoCache } from '../lib/gitInfoCache.js';
@@ -257,6 +260,34 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
     }),
   });
 
+  // 从系统拖文件 / 文件夹进来(桌面版):复制进落点所在的文件夹。
+  const [externalDropAllowed, setExternalDropAllowed] = useState(false);
+  useEffect(() => {
+    if (!fileTreeExternalDropSupported() || typeof api.health !== 'function') return undefined;
+    let alive = true;
+    api.health().then(
+      (health) => { if (alive) setExternalDropAllowed(health?.desktop_managed === true); },
+      () => {},
+    );
+    return () => { alive = false; };
+  }, [api]);
+  const externalDrop = useFileTreeExternalDrop({
+    enabled: externalDropAllowed && !!cwd,
+    api,
+    cwd,
+    treeRef,
+    expandedDirs,
+    onExpandDir: (path) => {
+      loadDir(path, { force: true });
+      setExpandedDirs(prev => toggleFileTreeDirectories(prev, [path], true));
+    },
+    onImported: ({ dir, openFile }) => {
+      if (dir) setExpandedDirs(prev => toggleFileTreeDirectories(prev, [dir], true));
+      onRefreshTree?.();
+      if (openFile) onPickFile?.(openFile);
+    },
+  });
+
   useEffect(() => {
     const handler = (event) => {
       const detail = event.detail || {};
@@ -382,7 +413,11 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
         ? selectedParentGuideIndex
         : -1;
       return (
-        <div key={e.path}>
+        <div
+          key={e.path}
+          data-file-tree-drop-dir={isDir ? e.path : undefined}
+          className={isDir && externalDrop.targetDir === e.path ? 'ace-file-tree-drop-target' : undefined}
+        >
           <button
             type="button"
             data-desktop-open-in-explorer-kind={isDir ? 'directory' : undefined}
@@ -461,13 +496,47 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
         className="ace-file-tree flex-1 overflow-y-auto py-1"
         ref={treeRef}
         data-multi-select={selection.multiple ? 'true' : undefined}
+        data-file-tree-external-drop={externalDropAllowed ? 'true' : undefined}
+        data-external-drop-root={externalDrop.targetDir === '' ? 'true' : undefined}
+        aria-busy={externalDrop.busy ? 'true' : undefined}
         onKeyDown={selection.keyDown}
         onClick={(event) => {
           if (event.target === event.currentTarget) selection.clear();
         }}
+        {...externalDrop.dropProps}
       >
         {renderEntries('', 0)}
       </div>
+      {(externalDrop.busy || externalDrop.error) && (
+        <div
+          className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-t border-border text-[12px]"
+          role={externalDrop.error && !externalDrop.busy ? 'alert' : 'status'}
+        >
+          {externalDrop.busy ? (
+            <>
+              <span className="ace-spinner w-3 h-3" aria-hidden="true" />
+              <span className="text-fg-mute">正在复制…</span>
+            </>
+          ) : (
+            <>
+              <span className="flex-1 min-w-0 text-danger break-all">{externalDrop.error}</span>
+              <button
+                type="button"
+                className="ace-side-panel-refresh-btn shrink-0"
+                onClick={externalDrop.dismissError}
+                title="关闭"
+                aria-label="关闭"
+              >
+                <VsIcon name="close" size={14} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <FileTreeImportConflictDialog
+        conflict={externalDrop.conflict}
+        onResolve={externalDrop.resolveConflict}
+      />
       {selection.ghost && createPortal(
         <div
           ref={selection.ghostRef}
