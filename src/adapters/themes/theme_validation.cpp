@@ -1,5 +1,6 @@
 #include "theme_store.hpp"
 #include "theme_validation.hpp"
+#include "config/config.hpp"
 #include "image/image_processor.hpp"
 #include "utils/sha256.hpp"
 
@@ -124,6 +125,7 @@ using detail::kMaxPreviewBytes;
 using detail::kMaxSoundBytes;
 
 std::string theme_workshop_base(const std::string& update_base) {
+    if (update_base == UpgradeConfig::default_base_url) return update_base + "workshop/";
     std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
     const auto invalid = [] { return ThemeError(400, "THEME_WORKSHOP_ADDRESS_INVALID", "Invalid workshop address in update configuration"); };
     if (!url || update_base.find('\0') != std::string::npos ||

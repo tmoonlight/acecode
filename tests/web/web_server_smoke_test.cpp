@@ -10055,7 +10055,7 @@ TEST(WebServerHttp, GetUpgradeConfigReturnsDefaultBaseUrl) {
     auto j = json::parse(r.text);
     ASSERT_TRUE(j.contains("base_url"));
     EXPECT_EQ(j["base_url"], "https://acecode.cc/");
-    EXPECT_EQ(j["workshop_base_url"], "http://2017studio.imwork.net:82/aupdate/");
+    EXPECT_EQ(j["workshop_base_url"], "https://acecode.cc/");
 }
 
 // 场景:PUT /api/config/upgrade 规范化 URL、更新内存并落盘。

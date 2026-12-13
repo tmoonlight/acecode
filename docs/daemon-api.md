@@ -354,7 +354,7 @@ download when nothing changed.
 | POST | `/api/plugins/:name/trust-hooks` | trust the plugin's current hook commands (what the confirmation after an install and the plugin detail's **Trust hooks** call). `{plugin, trustedHooks}`; the definitions are trusted as they are now, so a later update that changes a command goes back to pending. 404 `PLUGIN_NOT_FOUND` |
 | GET | `/api/plugins/claude` | plugins installed in Claude Code (`~/.claude/plugins/installed_plugins.json`) |
 | POST | `/api/plugins/claude/import` | `{ids, trustHooks?}`; copy Claude Code plugins into ACECode |
-| GET | `/api/plugins/catalog?refresh=1` | official plugins listed by the theme workshop (`<workshop>/api/plugins`; workshop address = update source port + 10000): `{plugins:[{key, name, displayName, version, description, author, license, homepage, bytes, components, installed, installedVersion, updateAvailable}], error?}`. Cached per update source (10 min, failures 1 min); `refresh=1` bypasses the cache. An unreachable workshop still returns 200 with empty `plugins` and `error:{code:"PLUGIN_CATALOG_UNAVAILABLE", message}` |
+| GET | `/api/plugins/catalog?refresh=1` | official plugins listed by the theme workshop (`<workshop>/api/plugins`; official workshop at `https://acecode.cc/workshop/`, custom update source port + 10000): `{plugins:[{key, name, displayName, version, description, author, license, homepage, bytes, components, installed, installedVersion, updateAvailable}], error?}`. Cached per update source (10 min, failures 1 min); `refresh=1` bypasses the cache. An unreachable workshop still returns 200 with empty `plugins` and `error:{code:"PLUGIN_CATALOG_UNAVAILABLE", message}` |
 | POST | `/api/plugins/catalog/:key/install` | install or update the catalog entry whose `key` (the package SHA-256) is in the current catalog; the daemon builds the download URL itself, verifies the hash, installs with source type `official` (hooks stay pending until the user trusts them) and refreshes hooks / MCP / messaging channels. `{plugin, updated}`; 422 `PLUGIN_INSTALL_FAILED` for unknown keys, download or hash failures |
 | GET | `/api/plugins/effects?session=<id>&workspace=<hash>` | effects to play now (plugins enabled for that session whose controlling option is on). `session` layers by the in-memory session's own folder (a no-workspace session sees only the global layer); without a live session it falls back to `workspace`, then to the global layer |
 | GET | `/api/plugins/:name/effects/:effect?session=<id>&workspace=<hash>` | effect page source as `text/plain` + `nosniff`, resolved the same way; the Web UI plays it in a sandboxed frame |
@@ -5663,14 +5663,17 @@ Persists the default and updates the in-memory session registry default.
 Returns:
 
 ```json
-{"base_url":"https://acecode.cc/","workshop_base_url":"http://2017studio.imwork.net:82/aupdate/","auto_update":false}
+{"base_url":"https://acecode.cc/","workshop_base_url":"https://acecode.cc/","auto_update":false}
 ```
 
 The default updater reads `https://acecode.cc/aceupdate.json`. Versioned relative
-ZIP paths redirect to the GitHub Releases mirror on Bunny. The official root
-and its `/aupdate/` alias keep the existing service for themes, plugins and
-feedback. Custom servers continue to supply all four services. The read-only
-`workshop_base_url` is the catalog base used to derive the workshop link.
+ZIP paths redirect to the GitHub Releases mirror on Bunny. The official root,
+its `/aupdate/` alias and the former `http://2017studio.imwork.net:82/aupdate/`
+default resolve to `https://acecode.cc/` for the read-only `workshop_base_url`.
+Built-in themes use `/themes/`, the plugin and theme workshop uses `/workshop/`,
+and user-submitted diagnostics go to `POST https://acecode.cc/feedback/`.
+Custom servers receive feedback at their own base and host the workshop on
+the same host at the effective port plus 10000. The update URL itself is unchanged.
 
 ### `PUT /api/config/upgrade`
 

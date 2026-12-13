@@ -3,7 +3,10 @@ import { themeWorkshopUrl, validateThemeImportFile, observeThemeWorkshopUrl, UPG
 import { createThemeDownloadController } from './themePackages.js';
 
 for (const [source, expected] of [
-  ['http://2017studio.imwork.net:82/aupdate/', 'http://2017studio.imwork.net:10082/'],
+  ['https://acecode.cc/', 'https://acecode.cc/workshop/'],
+  ['https://acecode.cc/aupdate/', 'https://acecode.cc/workshop/'],
+  ['http://2017studio.imwork.net:82/aupdate/', 'https://acecode.cc/workshop/'],
+  ['https://acecode.cc/custom/', 'https://acecode.cc:10443/'],
   ['http://192.168.1.2:1234/aupdate/', 'http://192.168.1.2:11234/'],
   ['http://updates.example/custom/path?x=1#part', 'http://updates.example:10080/'],
   ['https://updates.example/custom/path?x=1#part', 'https://updates.example:10443/'],

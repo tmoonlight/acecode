@@ -197,10 +197,15 @@ std::string normalize_upgrade_base_url(std::string raw) {
 
 std::string UpgradeConfig::service_base_url() const {
     const auto url = normalize_upgrade_base_url(base_url);
-    if (url == default_base_url || url == "https://acecode.cc/aupdate/") {
-        return "http://2017studio.imwork.net:82/aupdate/";
+    if (url == "https://acecode.cc/aupdate/" || url == "http://2017studio.imwork.net:82/aupdate/") {
+        return default_base_url;
     }
     return url;
+}
+
+std::string UpgradeConfig::feedback_upload_url() const {
+    const auto base = service_base_url();
+    return base == default_base_url ? base + "feedback/" : base;
 }
 
 bool is_valid_upgrade_base_url(const std::string& raw) {
