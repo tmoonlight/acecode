@@ -200,7 +200,7 @@ class FakeAce:
         return self.request('initialize', {'protocol_version': 1, 'platform': 'channel-lab', 'reason': reason,
                                            'settings': {'watched_groups': []},
                                            'host_features': ['text_stream', 'cards', 'card_actions', 'commands',
-                                                             'image_cards']})
+                                                             'image_cards', 'split_question_cards']})
 
     def close(self):
         if self.proc.poll() is None:
@@ -274,7 +274,8 @@ class ConnectorProtocolTest(unittest.TestCase):
         caps = result['capabilities']
         self.assertTrue(caps['text_stream'])
         self.assertEqual(300, caps['stream_interval_ms'])
-        self.assertEqual({'notice', 'permission', 'question', 'next_step', 'menu', 'list', 'choice', 'status', 'image'},
+        self.assertEqual({'notice', 'permission', 'question', 'question_single', 'question_multi',
+                          'next_step', 'menu', 'list', 'choice', 'status', 'image'},
                          set(caps['cards']))
         self.assertTrue(caps['commands'])
 

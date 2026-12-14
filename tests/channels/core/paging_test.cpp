@@ -41,8 +41,9 @@ TEST(ChannelPaging, SinglePageHasNoFooter) {
     EXPECT_EQ(render_page(output, 1), "列表:\n1. 会话 1\n2. 会话 2\n3. 会话 3");
 }
 
-TEST(ChannelPaging, OnlyItem2001StartsAnotherPage) {
-    auto rows = numbered_rows(2000);
+TEST(ChannelPaging, OnlyItem101StartsAnotherPage) {
+    auto rows = numbered_rows(100);
+    rows.front().append(kPageMaxBytes, 'x');  // 长行不改变列表分页边界。
     const auto single = paginate_rows({}, rows);
     ASSERT_EQ(single.pages.size(), 1u);
     EXPECT_GT(single.pages.front().size(), kPageMaxBytes);
@@ -51,8 +52,8 @@ TEST(ChannelPaging, OnlyItem2001StartsAnotherPage) {
     const auto two = paginate_rows({}, rows);
     ASSERT_EQ(two.pages.size(), 2u);
     EXPECT_EQ(two.pages.front(), single.pages.front());
-    EXPECT_EQ(two.pages.back(), "2001. last");
-    EXPECT_EQ(two.page_first_row, (std::vector<std::size_t>{0, 2000}));
+    EXPECT_EQ(two.pages.back(), "101. last");
+    EXPECT_EQ(two.page_first_row, (std::vector<std::size_t>{0, 100}));
     EXPECT_EQ(paginate_text({}, std::string(1801, 'x')).pages.size(), 2u);
 }
 

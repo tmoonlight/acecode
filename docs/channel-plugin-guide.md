@@ -252,7 +252,7 @@ ACECode 发来:
 {"id": 1, "method": "initialize", "params": {
   "protocol_version": 1, "platform": "your-im", "reason": "user",
   "settings": {"watched_groups": []},
-  "host_features": ["text_stream", "cards", "card_actions", "commands", "image_cards"]}}
+  "host_features": ["text_stream", "cards", "card_actions", "commands", "image_cards", "split_question_cards"]}}
 ```
 
 你回复(**30 秒内**,连接 IM、装依赖这类慢事放到回复之后,进度用 `status` 报告):
@@ -264,7 +264,7 @@ ACECode 发来:
   "max_upload_bytes": 26214400,
   "text_stream": true,
   "stream_interval_ms": 300,
-  "cards": ["notice", "permission", "question", "next_step", "menu", "list", "choice", "status", "image"],
+  "cards": ["notice", "permission", "question", "question_single", "question_multi", "next_step", "menu", "list", "choice", "status", "image"],
   "commands": true,
   "max_image_base64_bytes": 524288}}}
 ```
@@ -278,7 +278,7 @@ ACECode 发来:
 | `max_upload_bytes` / `max_download_bytes` | 能发 / 能收的文件大小上限 |
 | `text_stream` | 要流式回复(打字机效果),见第 6 节 |
 | `stream_interval_ms` | 两段草稿之间最短间隔,100–5000,默认 300 |
-| `cards` | 能画的卡片类型列表,或 `true` 表示全部;没列出的类型改发文字。见第 7、8 节 |
+| `cards` | 插件支持的卡片类型列表。填 `true` 启用全部常规卡片，提问沿用 `question`。未支持的卡片改发文字。见第 7、8 节 |
 | `commands` | 要命令表(用来做 `/` 补全),每次 `initialize` 成功后收到一条 `set_commands` |
 | `max_image_base64_bytes` | 你的 IM 一条图片消息能收多大(按 base64 后的长度算)。ACECode 取它和自己的设置(默认 300 KB)中较小的,最多 960 KB |
 
@@ -418,20 +418,24 @@ ACECode 发来的每样东西,靠**帧的方法名和卡片的 `type`** 区分,�
 | --- | --- | --- |
 | `notice` | `level`(`info` / `error`),可选 `page` | 长文字分页时有「上一页 / 下一页」 |
 | `permission` | `request_id`、`tool`;`body` 是参数 | 「允许」(只这一次)/「拒绝」 |
-| `question` | `request_id`、`index`(从 1 开始)、`total`、`header`、`options`、`multi_select`、`allow_custom`、`answer`、可选 `expires_at_ms` | 单选时每个选项一个按钮;第 2 题起有「上一题」;「取消提问」 |
+| `question` | `request_id`、`index`(从 1 开始)、`total`、`header`、`options`、`multi_select`、`allow_custom`、`answer`、可选 `expires_at_ms` | 根据 `multi_select` 选择下方交互。三种提问卡片都能取消、填写答案，第 2 题起可返回上一题 |
+| `question_single` | 同 `question`，`multi_select: false` | 单选，每个选项一个按钮，点击即发送，如 `/aq 1` |
+| `question_multi` | 同 `question`，`multi_select: true` | 多选，勾选后一次提交，如 `/aq 1,3` |
 | `next_step` | `ask` | 一到两个;第一个是推荐项,按下就把它的文字作为回答 |
 | `menu` | `groups`、可选 `note` | 在条目里 |
-| `list` | `items`、`page` | 每项的按钮(切换会话、使用技能);上一页 / 下一页 |
+| `list` | `items` 每页最多 100 条，编号跨页连续。多页时有 `page` | 每项的按钮(切换会话、使用技能)、上一页 / 下一页 |
 | `choice` | `options` | 在选项里 |
 | `status` | `fields` | 无 |
 | `image` | 见第 8 节 | 无 |
+
+在 `capabilities.cards` 数组中声明 `"question_single"` 和 `"question_multi"`，即可按 `card.type` 分别渲染 AskUserQuestion 的每一题。主机在 `host_features` 中用 `split_question_cards` 标明支持。建议同时保留 `"question"` 兼容旧主机。某个题型未单独声明时，主机优先发通用 `question`，也不支持通用卡片时才发文字。切题和关闭时，`update_card` 的 `type` 与原卡片一致。
 
 几个真实样本(长文字截短):
 
 **提问**(多选或自己填写时,把 `answer.prefix` 加上用 `answer.separator` 连起来的选项值,或 `answer.prefix` 加上用户写的字,作为消息发回,同样带 `card_action`):
 
 ```json
-{"acecode": "card/1", "type": "question", "id": "c_qiQYcTFlYSyS", "index": 1,
+{"acecode": "card/1", "type": "question_single", "id": "c_qiQYcTFlYSyS", "index": 1,
  "header": "随便问问", "body": "如果能立刻学会一项技能,你最想学会什么?",
  "multi_select": false, "allow_custom": true, "answer": {"prefix": "/aq ", "separator": ","},
  "options": [{"value": "1", "label": "一门新语言", "description": "能和更多地方的人交流"}, ...],

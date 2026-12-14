@@ -1,5 +1,6 @@
 #include "cards.hpp"
 
+#include "im/transport.hpp"
 #include "llm/inline_visual_blocks.hpp"
 #include "platform/crypto/secure_random.hpp"
 #include "tool/task_complete_tool.hpp"
@@ -102,10 +103,10 @@ nlohmann::json permission_card(const std::string& request_id, const std::string&
 }
 
 nlohmann::json question_card(const nlohmann::json& prompt, const std::string& fallback_text, std::int64_t now_ms) {
-    auto card = make_card("question", fallback_text);
+    const bool multi = prompt.value("multi_select", false);
+    auto card = make_card(multi ? im::kQuestionMulti : im::kQuestionSingle, fallback_text);
     const auto header = prompt.value("header", std::string{});
     const auto index = prompt.value("index", static_cast<std::size_t>(1));
-    const bool multi = prompt.value("multi_select", false);
     card["title"] = header.empty() ? std::string("需要你回答") : header;
     card["body"] = prompt.value("text", std::string{});
     card["request_id"] = prompt.value("request_id", std::string{});

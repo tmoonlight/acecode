@@ -395,7 +395,15 @@ const CARD_RENDERERS = {
     box.append(actionRow(msg, arr(card.actions)));
   },
 
-  question(msg, card, box, chips) {
+  question_single(msg, card, box, chips) {
+    CARD_RENDERERS.question(msg, card, box, chips, false);
+  },
+
+  question_multi(msg, card, box, chips) {
+    CARD_RENDERERS.question(msg, card, box, chips, true);
+  },
+
+  question(msg, card, box, chips, multi = card.multi_select) {
     if (str(card.header) && card.header !== card.title) chips.append(chip(card.header));
     const total = Number(card.total) || 0;
     if (total > 1) chips.append(chip(`${Number(card.index) + 1 - GUESS.questionIndexBase}/${total}`, 'muted'));
@@ -412,7 +420,7 @@ const CARD_RENDERERS = {
     const separator = typeof answer.separator === 'string' ? answer.separator : ',';
     let rest = arr(card.actions).filter((a) => a && typeof a === 'object');
     const list = h('div', 'options');
-    if (!card.multi_select) {
+    if (!multi) {
       // 单选:每个选项一个按钮(找对应的 action;找不到就按「前缀 + 值」作答),其余按钮放到底部。
       for (const [index, option] of options.entries()) {
         const label = str(option.label) || str(option.value);
