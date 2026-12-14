@@ -93,10 +93,10 @@ LegacyTrajectoryPage project_legacy_trajectory(
     std::size_t limit) {
     RecordedTrajectoryCoverage coverage;
     for (const auto& record : recorded_records) coverage.observe(record);
-    return project_legacy_trajectory(messages, coverage, after, limit);
+    return project_legacy_trajectory_covered(messages, coverage, after, limit);
 }
 
-LegacyTrajectoryPage project_legacy_trajectory(
+LegacyTrajectoryPage project_legacy_trajectory_covered(
     const std::vector<ChatMessage>& messages,
     const RecordedTrajectoryCoverage& coverage,
     std::size_t after,

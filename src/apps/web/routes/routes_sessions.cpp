@@ -1816,14 +1816,14 @@ void WebServer::Impl::register_sessions() {
             LegacyTrajectoryPage legacy_page;
             bool legacy_has_older = false;
             if (tail) {
-                const auto legacy_probe = project_legacy_trajectory(
+                const auto legacy_probe = project_legacy_trajectory_covered(
                     messages, coverage, 0, 1);
                 const std::size_t end = has_legacy_before
                     ? std::min(legacy_before, legacy_probe.total)
                     : legacy_probe.total;
                 const std::size_t begin = end > limit ? end - limit : 0;
                 if (begin < end) {
-                    legacy_page = project_legacy_trajectory(
+                    legacy_page = project_legacy_trajectory_covered(
                         messages, coverage, begin, end - begin);
                 } else {
                     legacy_page = legacy_probe;
@@ -1833,7 +1833,7 @@ void WebServer::Impl::register_sessions() {
                 }
                 legacy_has_older = begin > 0;
             } else {
-                legacy_page = project_legacy_trajectory(
+                legacy_page = project_legacy_trajectory_covered(
                     messages, coverage, legacy_after, limit);
             }
 

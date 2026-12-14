@@ -24,10 +24,6 @@ struct LegacyTrajectoryPage {
 // so the route can collect it while streaming the file instead of holding
 // every record in memory.
 struct RecordedTrajectoryCoverage {
-    // explicit: a braced `{}` argument keeps meaning "no recorded records"
-    // (the vector overload) instead of becoming ambiguous.
-    explicit RecordedTrajectoryCoverage() = default;
-
     std::unordered_set<std::string> message_ids;
     std::unordered_set<std::string> tool_call_ids;
     std::unordered_set<std::string> turn_ids;
@@ -38,7 +34,9 @@ struct RecordedTrajectoryCoverage {
 // Projects only facts present in the canonical transcript. The recorded
 // coverage is used for stable-id/tool-call/turn de-duplication when an old
 // session has since accumulated a precise trajectory suffix.
-LegacyTrajectoryPage project_legacy_trajectory(
+// The two entry points have different names on purpose: as overloads, a
+// braced `{}` argument ("no recorded records") is ambiguous between them.
+LegacyTrajectoryPage project_legacy_trajectory_covered(
     const std::vector<ChatMessage>& messages,
     const RecordedTrajectoryCoverage& coverage,
     std::size_t after = 0,
