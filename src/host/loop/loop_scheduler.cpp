@@ -396,6 +396,11 @@ void LoopScheduler::cleanup_old_sessions(const LoopDefinition& loop) {
 
 void LoopScheduler::run() {
     constexpr std::int64_t kLiveWakeGraceMs = 5000;
+    // 启动是在这条线程上同步做的(建会话、建 worktree、清理旧会话),一次可能几十秒,
+    // 同一批到点的任务排在后面等。从这批开始领(backlog_since)起到点的都照常运行,不算
+    // 离线错过;积压超过这个上限的才算,避免进程在启动途中被挂起很久后把每一次都补跑出来。
+    constexpr std::int64_t kLaunchBacklogLimitMs = 10 * 60 * 1000;
+    std::optional<std::int64_t> backlog_since;
     while (!stop_requested_.load()) {
         ClaimResult pending;
         std::uint64_t generation;
@@ -409,20 +414,25 @@ void LoopScheduler::run() {
             }
         }
         if (pending.loop && pending.run) {
+            if (!backlog_since) backlog_since = clock_();
             launch(*pending.loop, *pending.run, true);
             continue;
         }
         StoreError error;
         const auto now = clock_();
         // If the process stayed alive through sleep, aggregate occurrences that
-        // are clearly stale. A one-minute grace avoids classifying normal wake
+        // are clearly stale. A short grace avoids classifying normal wake
         // jitter as missed.
-        store_.record_offline_missed(now - kLiveWakeGraceMs, owner_id_, &error);
+        const auto live_from = backlog_since
+            ? std::max(*backlog_since, now - kLaunchBacklogLimitMs) : now;
+        store_.record_offline_missed(live_from - kLiveWakeGraceMs, owner_id_, &error);
         auto claim = store_.claim_due(now, owner_id_, &error);
         if (claim.disposition == ClaimDisposition::Claimed && claim.loop && claim.run) {
+            if (!backlog_since) backlog_since = now;
             launch(*claim.loop, *claim.run);
             continue;
         }
+        backlog_since.reset();
 
         auto next = store_.earliest_next_run_at(&error);
         std::unique_lock<std::mutex> lock(wait_mu_);

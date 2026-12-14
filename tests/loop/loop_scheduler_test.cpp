@@ -10,11 +10,13 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <thread>
+#include <vector>
 
 namespace acecode::loop {
 namespace {
@@ -303,6 +305,80 @@ void check_scheduler_execution(bool manual, bool stop_with_pending = false) {
 
 TEST(LoopScheduler, DueRunCreatesVisibleSessionAndCapturesTerminalEvent) {
     check_scheduler_execution(false);
+}
+
+// 场景:同一工作区两个任务同一时刻到点;调度线程逐个同步启动,第一个启动时建会话
+// 耗时 6 秒(建 worktree、清理旧会话在真实环境里都可能这么慢,这里推进假时钟模拟)。
+// 期望:两个任务都开出自己的会话,没有一条运行记录是错过。
+// 回归:调度循环每一圈先把「到点超过 5 秒还没领」的任务记成 missed/daemon_offline,
+// 第二个任务排在第一个的启动后面,被当成离线错过、不再运行。
+TEST(LoopScheduler, SlowLaunchDoesNotMissOtherTasksDueAtTheSameTime) {
+    const auto root = std::filesystem::temp_directory_path() /
+        ("acecode-loop-scheduler-" + generate_uuid());
+    std::filesystem::create_directories(root);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    } cleanup{root};
+
+    AppConfig config;
+    ModelProfile model;
+    model.name = "model-a";
+    model.provider = "openai";
+    model.model = "stub";
+    config.saved_models.push_back(model);
+    ToolExecutor tools;
+    PermissionManager permissions;
+    SessionRegistryDeps deps;
+    deps.tools = &tools;
+    deps.cwd = root.string();
+    deps.no_workspace_cache_root = (root / "no-workspace").string();
+    deps.template_permissions = &permissions;
+    SessionRegistry registry(std::move(deps));
+
+    constexpr std::int64_t now = 2'000'000;
+    std::atomic<std::int64_t> clock{now};
+    FakeLoopSessionClient client;
+    client.before_create = [&clock] { clock += 6'000; };
+    LoopStore store(root / "loops.sqlite3");
+    StoreError error;
+    ASSERT_TRUE(store.initialize(&error)) << error.message;
+
+    std::vector<std::string> ids;
+    for (const char* name : {"first", "second"}) {
+        auto loop = sample_loop();
+        loop.id.clear();
+        loop.name = name;
+        loop.model_name = "model-a";
+        loop.workspace_hash = "workspace";
+        loop.workspace_cwd = root.string();
+        loop.schedule.kind = ScheduleKind::Once;
+        loop.schedule.once_at_ms = now;
+        auto created = store.create_loop(loop, now - 1, &error);
+        ASSERT_TRUE(created.has_value()) << error.message;
+        ids.push_back(created->id);
+    }
+
+    LoopScheduler scheduler(store, registry, client, config, [&clock] { return clock.load(); });
+    ASSERT_TRUE(scheduler.start(&error)) << error.message;
+    std::vector<LoopRun> first_runs, second_runs;
+    for (int i = 0; i < 200; ++i) {
+        first_runs = store.list_runs(ids[0]);
+        second_runs = store.list_runs(ids[1]);
+        if (!first_runs.empty() && !second_runs.empty() &&
+            !first_runs.front().session_id.empty() &&
+            (second_runs.front().status == RunStatus::Missed ||
+             !second_runs.front().session_id.empty())) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    scheduler.stop();
+
+    ASSERT_EQ(first_runs.size(), 1u);
+    ASSERT_EQ(second_runs.size(), 1u);
+    EXPECT_NE(first_runs.front().status, RunStatus::Missed);
+    EXPECT_NE(second_runs.front().status, RunStatus::Missed) << second_runs.front().reason;
+    EXPECT_FALSE(second_runs.front().session_id.empty());
+    EXPECT_EQ(client.create_count, 2);
 }
 
 TEST(LoopScheduler, OverlappingManualRunsCreateSeparateSessionsAndPreserveDisabledTask) {
