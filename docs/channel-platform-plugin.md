@@ -124,8 +124,9 @@ list when the user changes it.
 `max_image_base64_bytes` are described in [Rich messages](#rich-messages).
 
 `host_features` lists what this ACECode can send beyond plain text:
-`text_stream`, `cards`, `card_actions`, `commands`, `image_cards` (figures and
-images arrive as `image` cards, see [Figures and images](#figures-and-images)).
+`text_stream`, `cards`, `card_actions`, `commands`, `image_cards` (see
+[Figures and images](#figures-and-images)) and `split_question_cards`
+(separate single-select and multi-select question types).
 Older versions do not send the
 field; a plugin that needs these features should fall back to plain text when
 it is missing. The protocol version stays 1: ACECode refuses any other version.
@@ -219,7 +220,7 @@ forwards both to a browser over SSE.
 {"protocol_version": 1, "capabilities": {
   "text_stream": true,
   "stream_interval_ms": 300,
-  "cards": ["notice", "permission", "question", "next_step", "menu", "list", "choice", "status", "image"],
+  "cards": ["notice", "permission", "question", "question_single", "question_multi", "next_step", "menu", "list", "choice", "status", "image"],
   "commands": true,
   "max_image_base64_bytes": 1048576
 }}
@@ -229,7 +230,7 @@ forwards both to a browser over SSE.
 | --- | --- |
 | `text_stream` | Stream the model's reply while it is written. |
 | `stream_interval_ms` | 100–5000, default 300: the shortest gap between two deltas of one stream. |
-| `cards` | The card types the plugin renders, or `true` for all of them. A type that is not listed is sent as `send_text` with the card's `fallback_text`. |
+| `cards` | List the card types the plugin renders. Boolean `true` enables all standard cards with generic `question` prompts. Unsupported cards use `send_text` with `fallback_text`. |
 | `commands` | Send `set_commands` after every successful `initialize`. |
 | `max_image_base64_bytes` | Optional. The largest `image` card picture the IM accepts, counted as base64 text. ACECode uses the smaller of this and its own setting (300 KB by default), and never more than 960 KB, so that the whole `send_card` line stays within the 1 MiB frame limit. |
 
@@ -289,20 +290,29 @@ button is pressed. `fill` is put into the input box for the user to finish and
 send (commands that need an argument). `style` is `primary`, `danger` or absent.
 Menu items and choice options carry `command` or `fill` themselves and have no
 `id`; any string will do as `action_id`, because ACECode checks only the card.
-`page` is `{current, total}` on long `list` and `notice` cards. A final text is
+`page` is `{current, total}` on long `list` and `notice` cards. List pages contain
+up to 100 items, numbered continuously across pages. A final text is
 always one `send_text`, however long; split it yourself if the IM needs that.
 
 | Type | Extra fields | Actions |
 | --- | --- | --- |
 | `notice` | `level` (`info` / `error`), optional `page` | Paging (`/more N`) for long text |
 | `permission` | `request_id`, `tool`; `body` is the arguments in a code block | Allow / deny (allow once, as in plain text) |
-| `question` | `request_id`, `index` (from 1), `total`, `header`, `options` [{`value`, `label`, `description`}], `multi_select`, `allow_custom`, `answer` {`prefix`, `separator`}, optional `expires_at_ms` | One per option for single choice, back (`/aq --back`) from the second question on, and cancel. For several choices or a typed answer, send `answer.prefix` + values joined by `answer.separator`, or `answer.prefix` + the text, with `card_action` naming the card |
+| `question` | `request_id`, `index` (from 1), `total`, `header`, `options` [{`value`, `label`, `description`}], `multi_select`, `allow_custom`, `answer` {`prefix`, `separator`}, optional `expires_at_ms` | Use `multi_select` to choose the interaction below. All question types support cancel, back from the second question, and a typed answer with `answer.prefix`. |
+| `question_single` | Same fields as `question`, with `multi_select: false` | One action per option, e.g. `/aq 1`. |
+| `question_multi` | Same fields as `question`, with `multi_select: true` | Submit once with `answer.prefix` followed by option values joined with `answer.separator`, e.g. `/aq 1,3`. |
 | `next_step` | `ask` | One or two; pressing one sends its label as the reply |
 | `menu` | `groups` [{`title`, `items` [{`name`, `short`, `args`, `description`, `command` or `fill`}]}], optional `note` | In the items |
 | `list` | `items` [{`index`, `title`, `subtitle`, `current`, `actions`}], `page` {`current`, `total`} | Per item (switch session, use skill); previous / next page |
 | `choice` | `options` [{`label`, `description`, `current`, `command`}] | In the options |
 | `status` | `fields` [{`label`, `value`}] | None |
 | `image` | `kind` (`visual` / `mermaid` / `viewed` / `generated` / `attachment`), `data` (base64), `mime_type` (`image/png` / `image/jpeg`), `width`, `height`, `bytes`, optional `index`, `stream_id`, `name`; images from a tool result also `title`, `tool`, `tool_call_id` | None |
+
+Each AskUserQuestion prompt uses the matching explicit type in `capabilities.cards`.
+If it is absent, ACECode uses `question` when supported, then plain text.
+Include all three names for compatibility with older hosts. Send `card_action`
+with the current card ID for option clicks, multi-select submissions and typed
+answers. Each `update_card` carries the same type and ID as the original card.
 
 `update_card` reports that a card changed: `state` is `closed` (the request was
 answered, `text` says how, for example `已允许`) or `expired` (a newer card

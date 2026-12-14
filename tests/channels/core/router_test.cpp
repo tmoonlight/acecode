@@ -350,14 +350,14 @@ TEST_F(ChannelRouter, InvalidOrStaleWorkspaceNeverCreatesOrChangesBinding) {
 
 TEST_F(ChannelRouter, WorkspacePagesAndNumbersAreScopedToChat) {
     for (int i = 1; i <= 12; ++i) add_workspace("Project " + std::to_string(i));
-    workspaces.resize(2000, workspaces.front());
+    workspaces.resize(100, workspaces.front());
     workspaces.push_back({"last", "", "Final"});
     const auto group = group_address("-100", "1");
     send(message(group, "/w", "g1"));
     ASSERT_TRUE(transport->wait_said("第 1/2 页"));
     EXPECT_FALSE(transport->said(workspaces[0].cwd));
     send(message(group, "/mr", "g2"));
-    EXPECT_TRUE(transport->wait_said("2001. Final"));
+    EXPECT_TRUE(transport->wait_said("101. Final"));
     send("1", "/n 11", "m1");
     EXPECT_TRUE(bound("1").empty());
     send("1", "/w Project 12", "m2");
@@ -386,14 +386,14 @@ TEST_F(ChannelRouter, NonOwnerCannotListOrTargetWorkspacesButCanStillUseNew) {
 }
 
 TEST_F(ChannelRouter, WorkspacePagerChecksOwnerAgain) {
-    workspaces.resize(2000, {"first", "", "Project"});
+    workspaces.resize(100, {"first", "", "Project"});
     workspaces.push_back({"last", "", "Final"});
     send("1", "/w", "m1");
     ASSERT_TRUE(transport->wait_said("第 1/2 页"));
     store->update_config([](PlatformConfig& config) { config.owner = "user:2"; });
     send("1", "/mr", "m2");
     EXPECT_TRUE(transport->wait_said("没有可以翻页的内容"));
-    EXPECT_FALSE(transport->said("2001. Final"));
+    EXPECT_FALSE(transport->said("101. Final"));
     send("1", "/n 1", "m3");
     EXPECT_TRUE(sessions.created_log().empty());
 }
@@ -815,22 +815,22 @@ std::string two_digits(int value) {
 }
 
 TEST_F(ChannelRouter, SessionListPaginatesWithContinuousNumbers) {
-    for (int i = 1001; i <= 3001; ++i)
+    for (int i = 1001; i <= 1101; ++i)
         sessions.add_session("s-" + std::to_string(i), "C:/work/p", "hash-p", false, "会话 " + std::to_string(i));
     send("1", "/s", "m1");
     ASSERT_TRUE(transport->wait_said("第 1/2 页"));
-    EXPECT_TRUE(transport->said("2000. 会话 3000"));
-    EXPECT_FALSE(transport->said("2001. 会话 3001"));
+    EXPECT_TRUE(transport->said("100. 会话 1100"));
+    EXPECT_FALSE(transport->said("101. 会话 1101"));
     send("1", "/mr", "m2");
-    ASSERT_TRUE(transport->wait_said("2001. 会话 3001"));
+    ASSERT_TRUE(transport->wait_said("101. 会话 1101"));
     send("1", "/s 会话", "m3");
     EXPECT_EQ(count_said(*transport, "第 1/2 页"), 2u);
     send("1", "/s 2", "m4");
-    EXPECT_EQ(count_said(*transport, "2001. 会话 3001"), 2u);
+    EXPECT_EQ(count_said(*transport, "101. 会话 1101"), 2u);
     send("1", "/mr", "m5");
     EXPECT_TRUE(transport->wait_said("已经是最后一页"));
-    send("1", "/r 2001", "m6");
-    EXPECT_EQ(bound("1"), "s-3001");
+    send("1", "/r 101", "m6");
+    EXPECT_EQ(bound("1"), "s-1101");
 }
 
 // 场景:/s 后面直接跟关键词(不再需要 search),以及旧写法 /sessions search。

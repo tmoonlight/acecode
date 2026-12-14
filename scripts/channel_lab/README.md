@@ -107,7 +107,7 @@ python scripts/channel_lab/lab.py --acecode <acecode 可执行文件> [--open] [
 
 与协议文档一致,集中在 `web/app.js` 开头的 `GUESS`:
 
-- 问题卡片的 `index` 从 1 开始。
+- 单选卡片用 `question_single`，多选卡片用 `question_multi`。旧主机发送 `question` 时按 `multi_select` 区分。题号 `index` 从 1 开始。
 - 多选提交和自己填写的答案也带 `card_action`,`action_id` 用 `submit` / `custom`;ACECode 判断按钮是否过期只看 `card_id`。
 - `menu` 的条目和 `choice` 的选项没有 `id`,按下时 `action_id` 分别用条目的 `name` 和选项的序号。
 

@@ -307,7 +307,7 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
     const auto caps = transport->capabilities();
     EXPECT_TRUE(caps.text_stream);
     EXPECT_EQ(caps.stream_interval_ms, 100u);
-    EXPECT_EQ(caps.card_types, known_card_types());
+    EXPECT_EQ(caps.card_types, parse_plugin_capabilities({{"cards", true}}).card_types);
     EXPECT_TRUE(caps.commands);
     ASSERT_TRUE(wait_until([this] { return logged(dir / "frames.log", "set_commands"); }));
 
@@ -327,7 +327,8 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
 
     const auto frames = read_log(dir / "frames.log");
     EXPECT_EQ(frames.front()["params"]["host_features"],
-              nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards"}));
+              nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards",
+                                     "split_question_cards"}));
     bool final_has_stream = false;
     for (const auto& frame : frames) {
         const auto method = frame.value("method", std::string{});
@@ -342,7 +343,7 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
 
 // 场景:各种写法的 capabilities:cards 为数组(含未知类型与重复)、为 true、缺省;间隔越界;
 // 图片上限声明得比一帧还大、或者不声明。
-// 期望:只留认识的类型、按定义顺序不重复;true 等于全部;缺省没有卡片也没有流式;间隔夹在 100–5000;
+// 期望:只留认识的类型、按定义顺序不重复;true 使用通用提问;缺省没有卡片也没有流式;间隔夹在 100–5000;
 // 图片上限最多 960 KiB(一帧 1 MiB 减去留给其它字段的 64 KiB),不声明时也是它。
 // 回归:全局图片上限调到 1 MiB 以上时,大图卡片超过一帧,整条发送失败、也不退回文字。
 TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
@@ -351,7 +352,11 @@ TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
     EXPECT_EQ(some.card_types, (std::vector<std::string>{"permission", "question"}));
     EXPECT_EQ(some.stream_interval_ms, 5000u);
     EXPECT_FALSE(some.text_stream);
-    EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types, known_card_types());
+    EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types,
+              (std::vector<std::string>{"notice", "permission", "question", "next_step", "menu", "list",
+                                        "choice", "status", "image"}));
+    const auto split = parse_plugin_capabilities({{"cards", {"question_multi", "question_single", "question_multi"}}});
+    EXPECT_EQ(split.card_types, (std::vector<std::string>{"question_single", "question_multi"}));
     EXPECT_EQ(parse_plugin_capabilities({{"max_image_base64_bytes", 65536}}).max_image_base64_bytes, 65536u);
     EXPECT_EQ(parse_plugin_capabilities({{"max_image_base64_bytes", 5 * 1024 * 1024}}).max_image_base64_bytes,
               960u * 1024u);

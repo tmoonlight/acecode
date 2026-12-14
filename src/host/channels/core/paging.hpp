@@ -8,7 +8,7 @@
 
 namespace acecode::channels::core {
 
-constexpr std::size_t kListPageSize = 2000;      // 每页条数
+constexpr std::size_t kListPageSize = 100;      // 每页条数
 constexpr std::size_t kPageMaxBytes = 1800;    // 每页正文的字节上限(不含页脚)
 
 struct PagedOutput {

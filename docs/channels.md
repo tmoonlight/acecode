@@ -192,7 +192,7 @@ To skip the list, use `/new My Project` or `/new --workspace My Project`
 If a name matches multiple projects, use the list number. An invalid,
 hidden or unavailable workspace leaves the current binding unchanged.
 
-Session, reference, workspace and skill lists show up to 2,000 items per page,
+Session, reference, workspace and skill lists show up to 100 items per page,
 including search results. Long command output still uses 1,800-byte pages.
 Use `/more` for the next page. A platform may split one page into several messages.
 `@<number>` only counts after `@ref` has been sent in that chat, so ordinary text

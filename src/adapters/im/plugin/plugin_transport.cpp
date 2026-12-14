@@ -95,10 +95,10 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
     const auto declared_image_limit = positive_u64(c, "max_image_base64_bytes", 0);
     caps.max_image_base64_bytes = static_cast<std::size_t>(
         declared_image_limit > 0 ? std::min(declared_image_limit, kImageFrameCap) : kImageFrameCap);
-    // cards:true = 全部类型;数组只留认识的类型,按定义顺序,不重复。
+    // cards:true 保留旧版提问格式。数组只留认识的类型,按定义顺序,不重复。
     if (const auto it = c.find("cards"); it != c.end()) {
         for (const auto& type : known_card_types()) {
-            bool wanted = it->is_boolean() && it->get<bool>();
+            bool wanted = it->is_boolean() && it->get<bool>() && !is_split_question_card(type);
             if (it->is_array())
                 for (const auto& item : *it)
                     if (item.is_string() && item.get<std::string>() == type) wanted = true;
@@ -109,7 +109,8 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
 }
 
 nlohmann::json plugin_host_features() {
-    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards"});
+    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards",
+                                  "split_question_cards"});
 }
 
 LinkState parse_plugin_link_state(const std::string& state) {

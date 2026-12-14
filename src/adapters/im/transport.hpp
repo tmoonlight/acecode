@@ -96,7 +96,13 @@ struct Capabilities {
     bool has_cards() const { return !card_types.empty(); }
 };
 
-// 已定义的卡片类型(cards 能力声明 true 时即为全部)。
+// 单选和多选类型需要显式声明。旧插件的 cards:true 继续使用通用 question。
+inline constexpr const char* kQuestionSingle = "question_single";
+inline constexpr const char* kQuestionMulti = "question_multi";
+inline bool is_split_question_card(const std::string& type) {
+    return type == kQuestionSingle || type == kQuestionMulti;
+}
+
 const std::vector<std::string>& known_card_types();
 
 enum class SendOutcome {

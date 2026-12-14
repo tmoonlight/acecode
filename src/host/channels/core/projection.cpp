@@ -101,9 +101,16 @@ private:
             else result = transport->send_text(address_, msg.text, context);
         } else if (msg.type == "card" || msg.type == "card_update") {
             const auto type = payload.value("type", std::string{});
+            const auto send = [&](const nlohmann::json& frame) {
+                return msg.type == "card" ? transport->send_card(address_, frame, context)
+                                          : transport->update_card(address_, frame);
+            };
             if (caps.supports_card(type)) {
-                result = msg.type == "card" ? transport->send_card(address_, payload, context)
-                                            : transport->update_card(address_, payload);
+                result = send(payload);
+            } else if (im::is_split_question_card(type) && caps.supports_card("question")) {
+                auto legacy = payload;
+                legacy["type"] = "question";
+                result = send(legacy);
             } else if (msg.text.empty()) {
                 return true;  // 状态变化没有对应的文字:没有卡片能力的平台什么都不收
             } else {

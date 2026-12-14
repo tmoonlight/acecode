@@ -94,6 +94,8 @@ TEST(ChannelCards, QuestionCardDescribesHowToAnswer) {
                                 {"multi_select", false},
                                 {"remaining_s", 30}};
     const auto card = question_card(prompt, "兜底", 1000);
+    EXPECT_EQ(card["type"], "question_single");
+    EXPECT_EQ(card["multi_select"], false);
     EXPECT_EQ(card.value("request_id", ""), "q1");
     EXPECT_EQ(card.value("index", 0), 2);
     EXPECT_EQ(card.value("expires_at_ms", 0LL), 31000LL);
@@ -108,6 +110,8 @@ TEST(ChannelCards, QuestionCardDescribesHowToAnswer) {
     multi["multi_select"] = true;
     multi["index"] = 1;
     const auto multi_card = question_card(multi, "兜底", 1000);
+    EXPECT_EQ(multi_card["type"], "question_multi");
+    EXPECT_EQ(multi_card["multi_select"], true);
     ASSERT_EQ(multi_card["actions"].size(), 1u);
     EXPECT_EQ(multi_card["actions"][0].value("command", ""), "/aq --cancel");
     EXPECT_EQ(multi_card["answer"].value("separator", ""), ",");
@@ -125,26 +129,30 @@ TEST(ChannelCards, NextStepCardOnlyWhenThereIsAQuestion) {
     EXPECT_TRUE(next_step_card(R"({"summary":"改完了。"})", "兜底").is_null());
 }
 
-// 场景:12 个会话的列表分两页,看第 2 页。
-// 期望:list 卡片只含第 11、12 条(编号跨页连续),带「上一页」按钮(/more 1)、没有「下一页」;
+// 场景:102 个会话的列表分两页,看第 2 页。
+// 期望:list 卡片只含第 101、102 条(编号跨页连续),带「上一页」按钮(/more 1)、没有「下一页」;
 // 兜底文字与以前的分页文字(render_page)完全相同。
 TEST(ChannelCards, PagedListCardShowsOnlyThatPage) {
     std::vector<std::string> rows;
     CardList list;
     list.title = "可切换的会话";
-    for (int i = 1; i <= 12; ++i) {
+    for (int i = 1; i <= 102; ++i) {
         rows.push_back("会话 " + std::to_string(i));
         CardListItem item;
         item.title = "会话 " + std::to_string(i);
         list.items.push_back(item);
     }
-    const auto output = paginate_rows(list.title, rows, 10);
+    const auto output = paginate_rows(list.title, rows);
     ASSERT_EQ(output.pages.size(), 2u);
+    const auto first = paged_card(output, 1, list);
+    ASSERT_EQ(first["items"].size(), 100u);
+    EXPECT_EQ(first["items"].back()["index"], 100);
+    EXPECT_EQ(first["actions"][0]["command"], "/more 2");
     const auto card = paged_card(output, 2, list);
     EXPECT_EQ(card.value("type", ""), "list");
     EXPECT_EQ(card.value("fallback_text", ""), render_page(output, 2));
     ASSERT_EQ(card["items"].size(), 2u);
-    EXPECT_EQ(card["items"][0].value("index", 0), 11);
+    EXPECT_EQ(card["items"][0].value("index", 0), 101);
     ASSERT_EQ(card["actions"].size(), 1u);
     EXPECT_EQ(card["actions"][0].value("command", ""), "/more 1");
 

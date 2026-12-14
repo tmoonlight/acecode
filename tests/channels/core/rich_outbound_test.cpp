@@ -206,38 +206,81 @@ TEST_F(RichOutbound, ApprovingFromTheImStillClosesTheCard) {
     EXPECT_TRUE(transport->texts().empty());
 }
 
-// 场景:提问一批两题;回答第 1 题后出现第 2 题。
-// 期望:每题一张 question 卡片;第 2 题出现时第 1 题卡片失效(/aq 不带编号,答的是正在问的那题,
-// 点旧卡片会答错题),第 2 题卡片有效;整批关闭后第 2 题卡片收到 closed 更新。
+// 混合题组按题选择类型。切题时旧按钮失效,更新沿用各自的卡片类型和 ID。
 TEST_F(RichOutbound, OnlyTheQuestionBeingAskedHasLiveButtons) {
     start();
     sessions.emit("s-1", SessionEventKind::QuestionRequest,
                   {{"request_id", "q1"},
                    {"questions",
                     {{{"id", "a"}, {"header", "一"}, {"text", "第一题?"}, {"options", {{{"label", "甲"}}, {{"label", "乙"}}}}},
-                     {{"id", "b"}, {"header", "二"}, {"text", "第二题?"}, {"options", {{{"label", "丙"}}, {{"label", "丁"}}}}}}}});
+                     {{"id", "b"}, {"header", "二"}, {"text", "第二题?"}, {"multiSelect", true},
+                      {"options", {{{"label", "丙"}}, {{"label", "丁"}}}}}}}});
     ASSERT_TRUE(wait_until([&] { return transport->cards().size() == 1; }));
-    const auto first = transport->card_of("question");
+    const auto first = transport->card_of("question_single");
+    ASSERT_TRUE(first.is_object());
+    EXPECT_EQ(first["multi_select"], false);
     EXPECT_EQ(first.value("index", 0), 1);
     EXPECT_EQ(projection->check_card(first.value("id", "")), Projection::CardCheck::Valid);
     projection->emit_question_action(projection->with_questions(
         [](rc::ChannelQuestionBridge& questions) { return questions.handle_input("/aq 1"); }));
     // 先到的可能是「已记录第 1/2 题」的提示卡片:等第 2 题的卡片本身。
-    nlohmann::json second;
-    ASSERT_TRUE(wait_until([&] {
-        for (const auto& card : transport->cards())
-            if (card.value("type", "") == "question" && card.value("index", 0) == 2) second = card;
-        return second.is_object();
-    }));
+    ASSERT_TRUE(wait_until([&] { return transport->card_of("question_multi").is_object(); }));
+    const auto second = transport->card_of("question_multi");
+    EXPECT_EQ(second["index"], 2);
+    EXPECT_EQ(second["multi_select"], true);
+    EXPECT_TRUE(transport->card_of("question").is_null());
+    ASSERT_EQ(transport->updates().size(), 1u);
+    const auto expired = transport->updates().front();
+    EXPECT_EQ(expired["card_id"], first["id"]);
+    EXPECT_EQ(expired["type"], "question_single");
+    EXPECT_EQ(expired["state"], "expired");
     EXPECT_EQ(projection->check_card(first.value("id", "")), Projection::CardCheck::Stale);
     EXPECT_EQ(projection->check_card(second.value("id", "")), Projection::CardCheck::Valid);
     sessions.emit("s-1", SessionEventKind::QuestionClosed, {{"request_id", "q1"}, {"reason", "timeout"}});
-    ASSERT_TRUE(wait_until([&] {
-        for (const auto& update : transport->updates())
-            if (update.value("card_id", "") == second.value("id", "") && update.value("text", "") == "已超时") return true;
-        return false;
-    }));
+    ASSERT_TRUE(wait_until([&] { return transport->updates().size() == 2; }));
+    const auto closed = transport->updates().back();
+    EXPECT_EQ(closed["card_id"], second["id"]);
+    EXPECT_EQ(closed["type"], "question_multi");
+    EXPECT_EQ(closed["state"], "closed");
+    EXPECT_EQ(closed["text"], "已超时");
     EXPECT_EQ(projection->check_card(second.value("id", "")), Projection::CardCheck::Stale);
+}
+
+TEST_F(RichOutbound, GenericQuestionIsUsedWhenOnlySingleHasASpecialRenderer) {
+    im::Capabilities caps;
+    caps.card_types = {"question", "question_single"};
+    start(caps);
+    sessions.emit("s-1", SessionEventKind::QuestionRequest,
+                  {{"request_id", "q1"},
+                   {"questions", {{{"id", "a"}, {"header", "一"}, {"text", "多选?"}, {"multiSelect", true},
+                                   {"options", {{{"label", "甲"}}, {{"label", "乙"}}}}}}}});
+    ASSERT_TRUE(wait_until([&] { return transport->card_of("question").is_object(); }));
+    const auto card = transport->card_of("question");
+    EXPECT_EQ(card["multi_select"], true);
+    EXPECT_EQ(card["answer"]["separator"], ",");
+    sessions.emit("s-1", SessionEventKind::QuestionClosed, {{"request_id", "q1"}, {"reason", "timeout"}});
+    ASSERT_TRUE(wait_until([&] { return transport->updates().size() == 1; }));
+    const auto update = transport->updates().front();
+    EXPECT_EQ(update["card_id"], card["id"]);
+    EXPECT_EQ(update["type"], "question");
+    EXPECT_EQ(transport->cards().size(), 1u);
+}
+
+TEST_F(RichOutbound, MissingQuestionRendererFallsBackToTextOnce) {
+    im::Capabilities caps;
+    caps.card_types = {"question_single"};
+    start(caps);
+    sessions.emit("s-1", SessionEventKind::QuestionRequest,
+                  {{"request_id", "q1"},
+                   {"questions", {{{"id", "a"}, {"header", "一"}, {"text", "多选?"}, {"multiSelect", true},
+                                   {"options", {{{"label", "甲"}}, {{"label", "乙"}}}}}}}});
+    ASSERT_TRUE(transport->wait_said("多选?"));
+    EXPECT_EQ(transport->texts().size(), 1u);
+    sessions.emit("s-1", SessionEventKind::QuestionClosed, {{"request_id", "q1"}, {"reason", "timeout"}});
+    projection->say("done", nlohmann::json::object());
+    ASSERT_TRUE(transport->wait_said("done"));
+    EXPECT_TRUE(transport->cards().empty());
+    EXPECT_TRUE(transport->updates().empty());
 }
 
 // 场景:回合以 task_complete 收尾,带「下一步」问题与按钮;之后用户发了新消息。
