@@ -13,6 +13,7 @@
 #include "session/global_session_catalog.hpp"
 #include "session/session_rewind.hpp"
 #include "session/session_trajectory.hpp"
+#include "session/session_trajectory_reader.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -1116,6 +1117,7 @@ void WebServer::Impl::register_sessions() {
         CROW_ROUTE(app, "/api/sessions").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req) {
             SessionLoadTimer timer("session_list", "");
+            timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
             if (auto rej = require_auth(req)) return std::move(*rej);
             const char* parent_raw = req.url_params.get("parent");
             const auto parent = parent_raw ? std::string(parent_raw) : std::string{};
@@ -1785,44 +1787,28 @@ void WebServer::Impl::register_sessions() {
                 }
             }
 
+            // 一遍流式扫描:页内的记录留下,其余记录只取去重要用的 id。整份读进
+            // 内存的旧做法在几个 GB 的轨迹文件上会把 daemon 撑爆。
             const auto trajectory_path =
                 SessionTrajectoryStorage::file_path(project_dir, id);
-            SessionTrajectoryLoadDiagnostics coverage_diagnostics;
-            const auto precise_records = SessionTrajectoryStorage::load_all(
-                trajectory_path, &coverage_diagnostics);
+            SessionTrajectoryWindowQuery window_query;
+            window_query.tail = tail;
+            window_query.has_before = has_before;
+            window_query.before = before;
+            window_query.after = after;
+            window_query.limit = limit;
+            RecordedTrajectoryCoverage coverage;
+            auto window = load_trajectory_window(
+                trajectory_path, window_query,
+                [&coverage](const SessionTrajectoryRecord& record) {
+                    coverage.observe(record);
+                });
+            const SessionTrajectoryLoadDiagnostics coverage_diagnostics =
+                window.diagnostics;
+            const bool recorded_has_older = window.has_older;
             SessionTrajectoryPage precise_page;
-            precise_page.diagnostics = coverage_diagnostics;
-            bool recorded_has_older = false;
-            if (tail) {
-                std::size_t end = precise_records.size();
-                if (has_before) {
-                    const auto boundary = std::lower_bound(
-                        precise_records.begin(),
-                        precise_records.end(),
-                        before,
-                        [](const SessionTrajectoryRecord& record,
-                           std::uint64_t sequence) {
-                            return record.sequence < sequence;
-                        });
-                    end = static_cast<std::size_t>(
-                        std::distance(precise_records.begin(), boundary));
-                }
-                const std::size_t begin = end > limit ? end - limit : 0;
-                precise_page.records.insert(
-                    precise_page.records.end(),
-                    precise_records.begin() + static_cast<std::ptrdiff_t>(begin),
-                    precise_records.begin() + static_cast<std::ptrdiff_t>(end));
-                recorded_has_older = begin > 0;
-            } else {
-                for (const auto& record : precise_records) {
-                    if (record.sequence <= after) continue;
-                    if (precise_page.records.size() >= limit) {
-                        precise_page.has_more = true;
-                        break;
-                    }
-                    precise_page.records.push_back(record);
-                }
-            }
+            precise_page.records = std::move(window.records);
+            precise_page.has_more = window.has_more;
             precise_page.next_after = precise_page.records.empty()
                 ? after
                 : precise_page.records.back().sequence;
@@ -1831,14 +1817,14 @@ void WebServer::Impl::register_sessions() {
             bool legacy_has_older = false;
             if (tail) {
                 const auto legacy_probe = project_legacy_trajectory(
-                    messages, precise_records, 0, 1);
+                    messages, coverage, 0, 1);
                 const std::size_t end = has_legacy_before
                     ? std::min(legacy_before, legacy_probe.total)
                     : legacy_probe.total;
                 const std::size_t begin = end > limit ? end - limit : 0;
                 if (begin < end) {
                     legacy_page = project_legacy_trajectory(
-                        messages, precise_records, begin, end - begin);
+                        messages, coverage, begin, end - begin);
                 } else {
                     legacy_page = legacy_probe;
                     legacy_page.records.clear();
@@ -1848,7 +1834,7 @@ void WebServer::Impl::register_sessions() {
                 legacy_has_older = begin > 0;
             } else {
                 legacy_page = project_legacy_trajectory(
-                    messages, precise_records, legacy_after, limit);
+                    messages, coverage, legacy_after, limit);
             }
 
             json records = json::array();
@@ -1861,7 +1847,7 @@ void WebServer::Impl::register_sessions() {
                 records.push_back(std::move(encoded));
             }
 
-            const bool has_precise = !precise_records.empty();
+            const bool has_precise = window.any_record;
             const bool has_legacy = legacy_page.total > 0;
             const std::string source = has_precise && has_legacy
                 ? "mixed"
@@ -1874,8 +1860,7 @@ void WebServer::Impl::register_sessions() {
                 ? json(nullptr)
                 : legacy_page.records.front().value(
                       "legacy_index", json(nullptr));
-            const std::uint64_t recorded_latest_sequence =
-                precise_records.empty() ? 0 : precise_records.back().sequence;
+            const std::uint64_t recorded_latest_sequence = window.latest_sequence;
             const bool page_has_more = tail
                 ? recorded_has_older || legacy_has_older
                 : precise_page.has_more || legacy_page.has_more;
@@ -1911,6 +1896,7 @@ void WebServer::Impl::register_sessions() {
                      coverage_diagnostics.ignored_partial_tail},
                     {"recovered_unterminated_record",
                      coverage_diagnostics.recovered_unterminated_record},
+                    {"recorded_skipped_oversize", window.skipped_oversize},
                 }},
             };
             crow::response r(body.dump());

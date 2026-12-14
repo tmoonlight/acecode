@@ -114,6 +114,30 @@ TEST_F(SessionTrajectoryStorageTest, RecoversValidUnterminatedRecord) {
     EXPECT_EQ(acecode::SessionTrajectoryStorage::last_sequence(path_), 7u);
 }
 
+// 触发场景:恢复会话后写第一条轨迹记录前,要知道文件里最后一条记录的序号。文件
+// 末尾依次是:一条 200 KB 的长记录、一行损坏的完整行、一段崩溃留下的半行。
+// 期望:返回那条长记录的序号 —— 从文件尾往前找,跳过半行和坏行。
+// 回归:旧实现为了取这个序号把整份文件读进内存并逐行解析,旧格式文件有几个 GB,
+// 每次恢复会话都要付这个代价;磁盘满时每条记录写失败后还会再来一遍。
+// 200 KB 是为了跨过往回读取时 64 KB 的分块边界。
+TEST_F(SessionTrajectoryStorageTest, LastSequenceReadsBackwardsPastDamage) {
+    ASSERT_TRUE(acecode::SessionTrajectoryStorage::append(path_, record(1)));
+    auto large = record(2, "tool_end");
+    large.payload = {{"output", std::string(200 * 1024, 'x')}};
+    ASSERT_TRUE(acecode::SessionTrajectoryStorage::append(path_, large));
+    {
+        std::ofstream output(acecode::path_from_utf8(path_),
+                             std::ios::binary | std::ios::app);
+        output << "{broken}\n" << "{\"schema_version\":1,\"sequ";
+    }
+
+    EXPECT_EQ(acecode::SessionTrajectoryStorage::last_sequence(path_), 2u);
+
+    const std::string missing = acecode::SessionTrajectoryStorage::file_path(
+        acecode::path_to_utf8(root_), "no-such-session");
+    EXPECT_EQ(acecode::SessionTrajectoryStorage::last_sequence(missing), 0u);
+}
+
 TEST(SessionTrajectoryRecordTest, RejectsInvalidRequiredFields) {
     acecode::SessionTrajectoryRecord record;
     EXPECT_FALSE(acecode::session_trajectory_record_from_json(

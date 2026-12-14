@@ -5,6 +5,7 @@
 #include "detail_panel_context.hpp"
 #include "session_storage.hpp"
 #include "session_trajectory.hpp"
+#include "session_trajectory_requests.hpp"
 #include "session_writer_lease.hpp"
 #include "thread_goal_store.hpp"
 #include "llm/llm_provider.hpp"
@@ -306,6 +307,13 @@ public:
         nlohmann::json payload = nlohmann::json::object(),
         std::int64_t timestamp_ms = 0);
 
+    // 记录一次模型请求。head 是 messages / tools 以外的字段,messages 每个元素是
+    // 一条消息序列化后的 JSON 对象文本,tools 是工具表序列化后的 JSON 数组文本。
+    // 与上一次请求相同的内容不再重复落盘(session_trajectory_requests.hpp)。
+    bool record_model_request(nlohmann::json head,
+                              const std::vector<std::string>& messages,
+                              const std::string& tools);
+
     // Resolved sidecar path for the current session. Empty until a session id
     // has been allocated.
     std::string current_trajectory_path() const;
@@ -339,6 +347,9 @@ private:
         std::string type,
         nlohmann::json payload,
         std::int64_t timestamp_ms);
+    // 解析轨迹文件路径并初始化 sequence / 文件大小;换会话或上次落盘失败后
+    // 重新初始化时一并清空请求的增量状态。调用方持有 mu_。
+    bool prepare_trajectory_locked(std::string* path);
 
     std::string cwd_;
     std::string provider_name_;
@@ -356,6 +367,8 @@ private:
     std::string meta_path_str_;
     std::uint64_t trajectory_sequence_ = 0;
     bool trajectory_sequence_initialized_ = false;
+    std::uint64_t trajectory_bytes_ = 0;
+    TrajectoryRequestEncoder trajectory_requests_;
 
     bool started_ = false;    // start_session() called
     bool created_ = false;    // Files actually created (lazy)

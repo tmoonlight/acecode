@@ -17,6 +17,7 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                                            const std::string& reveal,
                                            const json& move) const {
     SessionLoadTimer timer("sidebar_tree", no_workspace ? "no-workspace" : ws.hash);
+    timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
     // 这里不拿全局锁:读 meta 是整个请求里最慢的一步(冷读每个文件几毫秒),缓存按
     // 目录各自加锁,一个项目读得慢、或者目录连不上,都不该让别的项目的列表跟着等。
     std::vector<std::string> directories;

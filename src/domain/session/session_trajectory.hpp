@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,8 @@ struct SessionTrajectoryRecord {
     std::int64_t timestamp_ms = 0;
     std::string type;
     nlohmann::json payload = nlohmann::json::object();
+    // 读文件时填:这条记录在文件里占的字节数。不落盘,内存里构造的记录为 0。
+    std::size_t encoded_bytes = 0;
 };
 
 struct SessionTrajectoryLoadDiagnostics {
@@ -53,8 +56,19 @@ public:
 
     // Appends one compact JSONL record. A missing newline after an existing
     // tail is inserted first so crash residue cannot swallow the new record.
+    // bytes_written receives the number of bytes added to the file.
     static bool append(const std::string& path,
-                       const SessionTrajectoryRecord& record);
+                       const SessionTrajectoryRecord& record,
+                       std::size_t* bytes_written = nullptr);
+
+    // Streams valid records in file order, one line in memory at a time. The
+    // visitor may move from the record; returning false stops the scan.
+    // model_request payloads are passed as stored (delta-encoded, see
+    // session_trajectory_requests.hpp); load_page / load_all return them
+    // restored to the full form.
+    using RecordVisitor = std::function<bool(SessionTrajectoryRecord&)>;
+    static SessionTrajectoryLoadDiagnostics scan(const std::string& path,
+                                                 const RecordVisitor& visitor);
 
     // Reads valid records with sequence > after in ascending file order.
     // limit is clamped to [1, kSessionTrajectoryMaxPageSize].
@@ -69,7 +83,9 @@ public:
         const std::string& path,
         SessionTrajectoryLoadDiagnostics* diagnostics = nullptr);
 
-    // Returns the greatest valid sequence in the file, or zero when absent.
+    // Returns the sequence of the last valid record, or zero when absent.
+    // Records are appended with increasing sequences, so only the tail of the
+    // file is read: a session resume must not cost a scan of the whole file.
     static std::uint64_t last_sequence(const std::string& path);
 };
 

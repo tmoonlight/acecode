@@ -1683,6 +1683,20 @@ be retained by paged or polling clients. Malformed complete JSONL records and
 an incomplete crash tail are skipped and reported in `diagnostics` without
 affecting the canonical transcript.
 
+`model_request` records are returned in a reduced form: `payload.messages`
+holds only the `system` / `developer` messages of that request,
+`payload.messages_total` is the number of messages the request actually
+carried, and `payload.tools` is the complete tool list. The rest of the
+request history is not sent to the page (it used to make one page tens of MB).
+`payload.request_incomplete: true` marks a request whose content could not be
+fully restored from the file. On disk the same records are delta-encoded so
+that a session's history is written once instead of once per request; see
+[session-trajectory.md](session-trajectory.md). The file is read as a stream,
+so the response costs memory proportional to the page, not to the file. A
+trajectory file above 512 MiB (only possible for a file written by an older
+version and not yet compacted) is not scanned: the response then carries the
+legacy projection only and `diagnostics.recorded_skipped_oversize` is `true`.
+
 ### `POST /api/sessions/:id/export-markdown`
 
 Exports the current session's visible transcript as a UTF-8 Markdown file. This
@@ -6095,9 +6109,13 @@ window the entry is omitted. If `session_id` is empty, the package contains
 those logs only. When a session is selected, the package also carries that
 session's request trajectory (`<project_dir>/<session_id>/trajectory.jsonl`:
 every model request's full messages and tool list, plus each response's text,
-tool calls and usage) as `session/<session_id>.trajectory.jsonl`. It keeps the
-newest 4 MiB, starting at the first complete line after the cut so every packed
-line is valid JSON; a single record larger than the cap keeps its partial tail.
+tool calls and usage) as `session/<session_id>.trajectory.jsonl`. The file
+stores requests delta-encoded ([session-trajectory.md](session-trajectory.md)),
+so the package carries the restored form: each packed `model_request` line has
+its complete `messages` and `tools` again, and every other line is copied
+verbatim. It keeps the newest lines that fit in 4 MiB after restoring, so every
+packed line is valid JSON; a single record larger than the cap keeps its
+partial tail.
 A missing trajectory file is skipped without failing the upload. `feedback.json`
 records it under `trajectory` (`entry_name`, `path`, `available`, `size_bytes`,
 `tail_bytes`, `truncated`), and `included_files` lists the entry right after the

@@ -14,6 +14,7 @@
 #include "skills/skill_usage_store.hpp"
 #include "session_host/agent_browser_store_lifecycle.hpp"
 #include "session_host/memory_runtime.hpp"
+#include "session_host/trajectory_maintenance.hpp"
 #include "workspace/workspace_registry.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
@@ -55,6 +56,7 @@ bool TuiServices::initialize(const InteractiveCliOptions& cli, const std::string
     register_workspace_tools(*tools, workspace_tool_deps);
     skill_usage = std::make_shared<SkillUsageStore>(get_acecode_dir() + "/.skill_usage_state.json");
     agent_browser_stores = std::make_unique<AgentBrowserStoreLifecycle>();
+    trajectory_maintenance = std::make_unique<TrajectoryMaintenance>(get_acecode_dir());
     return true;
 }
 }

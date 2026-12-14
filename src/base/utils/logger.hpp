@@ -25,6 +25,7 @@
 
 #include "append_file.hpp"
 #include "generated_file_names.hpp"
+#include "log_retention.hpp"
 
 namespace acecode {
 
@@ -226,6 +227,9 @@ private:
         if (ofs_.is_open()) ofs_.close();
         auto path = path_from_utf8_(rotation_dir_) /
                     generated_file_name(rotation_base_ + "_" + date + ".log");
+        // 启动和每天换文件时顺手清理旧日志(log_retention.hpp):以前只滚动不删除,
+        // 日志目录会一直长下去。
+        prune_log_directory(path_from_utf8_(rotation_dir_));
         ofs_.open(path);
         last_open_date_ = date;
         enabled_ = ofs_.is_open();

@@ -14,50 +14,6 @@
 namespace acecode::web {
 namespace {
 
-struct RecordedCoverage {
-    std::unordered_set<std::string> message_ids;
-    std::unordered_set<std::string> tool_call_ids;
-    std::unordered_set<std::string> turn_ids;
-};
-
-RecordedCoverage collect_recorded_coverage(
-    const std::vector<SessionTrajectoryRecord>& records) {
-    RecordedCoverage coverage;
-    for (const auto& record : records) {
-        const auto& payload = record.payload;
-        if (!payload.is_object()) continue;
-        if (record.type == "message") {
-            const std::string id = payload.value("id", std::string{});
-            if (!id.empty()) coverage.message_ids.insert(id);
-        } else if (record.type == "model_response") {
-            const std::string id = payload.value("message_id", std::string{});
-            if (!id.empty()) coverage.message_ids.insert(id);
-            if (auto calls = payload.find("tool_calls");
-                calls != payload.end() && calls->is_array()) {
-                for (const auto& call : *calls) {
-                    if (!call.is_object()) continue;
-                    const std::string call_id =
-                        call.value("id", std::string{});
-                    if (!call_id.empty()) {
-                        coverage.tool_call_ids.insert(call_id);
-                    }
-                }
-            }
-        } else if (record.type == "tool_start" ||
-                   record.type == "tool_end") {
-            const std::string call_id =
-                payload.value("tool_call_id", std::string{});
-            if (!call_id.empty()) coverage.tool_call_ids.insert(call_id);
-        } else if (record.type == "turn_start" ||
-                   record.type == "turn_end") {
-            const std::string turn_id =
-                payload.value("turn_id", std::string{});
-            if (!turn_id.empty()) coverage.turn_ids.insert(turn_id);
-        }
-    }
-    return coverage;
-}
-
 std::unordered_map<std::string, TurnTimingRecord> collect_turn_timings(
     const std::vector<ChatMessage>& messages) {
     std::unordered_map<std::string, TurnTimingRecord> timings;
@@ -86,7 +42,7 @@ nlohmann::json make_legacy_record(std::size_t index,
 }
 
 bool assistant_calls_are_covered(const ChatMessage& message,
-                                 const RecordedCoverage& coverage) {
+                                 const RecordedTrajectoryCoverage& coverage) {
     if (!message.tool_calls.is_array() || message.tool_calls.empty()) {
         return false;
     }
@@ -103,9 +59,46 @@ bool assistant_calls_are_covered(const ChatMessage& message,
 
 } // namespace
 
+void RecordedTrajectoryCoverage::observe(const SessionTrajectoryRecord& record) {
+    const auto& payload = record.payload;
+    if (!payload.is_object()) return;
+    if (record.type == "message") {
+        const std::string id = payload.value("id", std::string{});
+        if (!id.empty()) message_ids.insert(id);
+    } else if (record.type == "model_response") {
+        const std::string id = payload.value("message_id", std::string{});
+        if (!id.empty()) message_ids.insert(id);
+        if (auto calls = payload.find("tool_calls");
+            calls != payload.end() && calls->is_array()) {
+            for (const auto& call : *calls) {
+                if (!call.is_object()) continue;
+                const std::string call_id = call.value("id", std::string{});
+                if (!call_id.empty()) tool_call_ids.insert(call_id);
+            }
+        }
+    } else if (record.type == "tool_start" || record.type == "tool_end") {
+        const std::string call_id =
+            payload.value("tool_call_id", std::string{});
+        if (!call_id.empty()) tool_call_ids.insert(call_id);
+    } else if (record.type == "turn_start" || record.type == "turn_end") {
+        const std::string turn_id = payload.value("turn_id", std::string{});
+        if (!turn_id.empty()) turn_ids.insert(turn_id);
+    }
+}
+
 LegacyTrajectoryPage project_legacy_trajectory(
     const std::vector<ChatMessage>& messages,
     const std::vector<SessionTrajectoryRecord>& recorded_records,
+    std::size_t after,
+    std::size_t limit) {
+    RecordedTrajectoryCoverage coverage;
+    for (const auto& record : recorded_records) coverage.observe(record);
+    return project_legacy_trajectory(messages, coverage, after, limit);
+}
+
+LegacyTrajectoryPage project_legacy_trajectory(
+    const std::vector<ChatMessage>& messages,
+    const RecordedTrajectoryCoverage& coverage,
     std::size_t after,
     std::size_t limit) {
     LegacyTrajectoryPage page;
@@ -121,8 +114,6 @@ LegacyTrajectoryPage project_legacy_trajectory(
         1,
         kSessionTrajectoryMaxPageSize);
 
-    const RecordedCoverage coverage =
-        collect_recorded_coverage(recorded_records);
     const auto timings = collect_turn_timings(messages);
     std::vector<nlohmann::json> projected;
     projected.reserve(messages.size());

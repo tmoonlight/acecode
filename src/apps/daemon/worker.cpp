@@ -70,6 +70,7 @@
 #include "daemon_memory.hpp"
 #include "session_host/agent_browser_store_lifecycle.hpp"
 #include "session_host/memory_runtime.hpp"
+#include "session_host/trajectory_maintenance.hpp"
 #include "tool/skill_view_tool.hpp"
 #include "tool/skills_tool.hpp"
 #include "tool/task_complete_tool.hpp"
@@ -451,6 +452,8 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
         cfg_mut, acecode::get_acecode_dir(), acecode::MemorySurface::Daemon);
     // Agent Browser 按会话 cookie 存储:会话永久删除 / 分叉时给 Desktop 记待办。
     acecode::AgentBrowserStoreLifecycle agent_browser_stores;
+    // 后台压缩旧版本留下的超大轨迹文件;只碰数据目录里的文件,不依赖别的服务。
+    acecode::TrajectoryMaintenance trajectory_maintenance(acecode::get_acecode_dir());
 
     acecode::ToolExecutor tools;
     acecode::register_session_builtin_tools(tools, cfg_mut);

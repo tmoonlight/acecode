@@ -858,6 +858,7 @@ void WebServer::Impl::register_workspaces() {
         CROW_ROUTE(app, "/api/workspaces/<string>/sessions").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req, const std::string& hash) {
             SessionLoadTimer timer("workspace_list", hash);
+            timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
             if (auto rej = require_auth(req)) return std::move(*rej);
             auto ws = resolve_workspace(hash);
             if (!ws.has_value()) {
@@ -1153,6 +1154,7 @@ void WebServer::Impl::register_pinned_sessions() {
         CROW_ROUTE(app, "/api/no-workspace/pinned-sessions").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req) {
             SessionLoadTimer timer("pinned_sessions", "no-workspace");
+            timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
             if (auto rej = require_auth(req)) return std::move(*rej);
 
             const auto path = no_workspace_pinned_sessions_path();
@@ -1217,6 +1219,7 @@ void WebServer::Impl::register_pinned_sessions() {
         CROW_ROUTE(app, "/api/pinned-sessions/order").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req) {
             SessionLoadTimer timer("pinned_order", "");
+            timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
             if (auto rej = require_auth(req)) return std::move(*rej);
 
             const auto path = pinned_session_order_path();
@@ -1290,6 +1293,7 @@ void WebServer::Impl::register_pinned_sessions() {
         CROW_ROUTE(app, "/api/workspaces/<string>/pinned-sessions").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req, const std::string& hash) {
             SessionLoadTimer timer("pinned_sessions", hash);
+            timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
             if (auto rej = require_auth(req)) return std::move(*rej);
             auto ws = resolve_workspace(hash);
             if (!ws.has_value()) {

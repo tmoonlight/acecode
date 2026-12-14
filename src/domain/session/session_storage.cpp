@@ -544,6 +544,7 @@ SessionStorage::MetadataPage SessionStorage::list_session_metadata_page(
     const std::function<bool(const SessionMeta&)>& accept,
     const std::function<bool()>& should_cancel) {
     SessionLoadTimer timer("metadata_list", path_to_utf8(path_from_utf8(project_dir).filename()));
+    timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
     MetadataPage page;
     fs::path project_path = path_from_utf8(project_dir);
     std::error_code dir_ec;

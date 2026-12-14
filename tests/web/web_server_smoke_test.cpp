@@ -4013,6 +4013,55 @@ TEST(WebServerHttp, CreateSessionAdoptsClientReservedSessionId) {
     EXPECT_TRUE(fx.registry->list_active().empty());
 }
 
+// 触发场景:会话连续发了三次模型请求(磁盘上是增量形式:相同的历史只写一次),
+// 轨迹页面取最后两条记录。
+// 期望:接口返回的 model_request 已经还原 —— messages 只有 system 消息,
+// messages_total 是那次请求实际的消息数,tools 是完整工具表,磁盘上的编码字段
+// (messages_base / tools_hash / _h)一个都不外露;并报告前面还有更早的记录。
+// 回归:旧实现每次请求把整份历史写一遍,单个会话的轨迹文件到过 6.4 GB,接口又
+// 把整份文件读进内存。页面只用系统提示和工具表,所以接口只还原这两样。
+TEST(WebServerHttp, TrajectoryRouteRestoresDeltaEncodedRequests) {
+    WebServerFixture fx;
+    auto created = cpr::Post(cpr::Url{fx.url("/api/sessions")},
+                             cpr::Header{{"Content-Type", "application/json"}},
+                             cpr::Body{R"({"no_workspace":true})"});
+    ASSERT_EQ(created.status_code, 201) << created.text;
+    const auto sid = json::parse(created.text)["session_id"].get<std::string>();
+    auto* entry = fx.registry->lookup(sid);
+    ASSERT_NE(entry, nullptr);
+    ASSERT_NE(entry->sm, nullptr);
+    EXPECT_EQ(entry->sm->ensure_active_session_id(), sid);
+
+    const json system = {{"role", "system"}, {"content", "system-prompt"}};
+    const json tools = json::array({json{{"name", "probe"}}});
+    std::vector<std::string> history{system.dump()};
+    for (int step = 1; step <= 3; ++step) {
+        history.push_back(json{{"role", "user"},
+                               {"content", "turn " + std::to_string(step)}}.dump());
+        ASSERT_TRUE(entry->sm->record_model_request(
+            {{"step_index", step}}, history, tools.dump()));
+    }
+
+    auto response = cpr::Get(cpr::Url{
+        fx.url("/api/sessions/" + sid + "/trajectory?tail=1&limit=2")});
+    ASSERT_EQ(response.status_code, 200) << response.text;
+    const auto body = json::parse(response.text);
+    ASSERT_EQ(body["records"].size(), 2u);
+    EXPECT_EQ(body["source"], "recorded");
+    EXPECT_EQ(body["recorded_has_older"], true);
+    EXPECT_EQ(body["recorded_latest_sequence"], 3);
+    EXPECT_EQ(body["diagnostics"]["recorded_skipped_oversize"], false);
+    const auto& last = body["records"][1];
+    EXPECT_EQ(last["type"], "model_request");
+    EXPECT_EQ(last["sequence"], 3);
+    EXPECT_EQ(last["payload"]["messages"], json::array({system}));
+    EXPECT_EQ(last["payload"]["messages_total"], 4);
+    EXPECT_EQ(last["payload"]["tools"], tools);
+    EXPECT_FALSE(last["payload"].contains("messages_base"));
+    EXPECT_FALSE(last["payload"].contains("tools_hash"));
+    EXPECT_EQ(response.text.find("\"_h\""), std::string::npos);
+}
+
 // 场景:首页选择"不使用工作区"创建的 session 要出现在兼容会话列表,
 // 但不能出现在任何 workspace-scoped 会话列表里。
 TEST(WebServerHttp, CreateNoWorkspaceSessionIsListedOutsideWorkspaces) {

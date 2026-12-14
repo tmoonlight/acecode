@@ -3022,6 +3022,7 @@ json WebServer::Impl::status_snapshot_sessions(const acecode::desktop::Workspace
 void WebServer::Impl::send_status_snapshot(crow::websocket::connection& conn,
                                              const acecode::desktop::WorkspaceMeta& ws) {
     SessionLoadTimer timer("status_snapshot", ws.hash);
+    timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
     json sessions = status_snapshot_sessions(ws);
     json msg;
     msg["type"] = "session_status_snapshot";

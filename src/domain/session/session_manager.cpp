@@ -1751,57 +1751,6 @@ int SessionManager::current_turn_count() const {
     return turn_count_;
 }
 
-bool SessionManager::record_trajectory_event(
-    std::string type,
-    nlohmann::json payload,
-    std::int64_t timestamp_ms) {
-    std::lock_guard<std::mutex> lk(mu_);
-    return record_trajectory_event_locked(
-        std::move(type), std::move(payload), timestamp_ms);
-}
-
-std::string SessionManager::current_trajectory_path() const {
-    std::lock_guard<std::mutex> lk(mu_);
-    return SessionTrajectoryStorage::file_path(project_dir_, session_id_);
-}
-
-bool SessionManager::record_trajectory_event_locked(
-    std::string type,
-    nlohmann::json payload,
-    std::int64_t timestamp_ms) {
-    if (!started_ || type.empty()) return false;
-    if (!ensure_created()) return false;
-
-    const std::string path = SessionTrajectoryStorage::file_path(
-        project_dir_, session_id_);
-    if (path.empty()) return false;
-    if (!trajectory_sequence_initialized_) {
-        trajectory_sequence_ =
-            SessionTrajectoryStorage::last_sequence(path);
-        trajectory_sequence_initialized_ = true;
-    }
-    if (timestamp_ms <= 0) {
-        timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-    }
-
-    SessionTrajectoryRecord record;
-    record.sequence = trajectory_sequence_ + 1;
-    record.timestamp_ms = timestamp_ms;
-    record.type = std::move(type);
-    record.payload = payload.is_null()
-        ? nlohmann::json::object()
-        : std::move(payload);
-    if (!SessionTrajectoryStorage::append(path, record)) {
-        trajectory_sequence_initialized_ = false;
-        LOG_WARN("[trajectory] failed to append session=" + session_id_ +
-                 " type=" + record.type);
-        return false;
-    }
-    trajectory_sequence_ = record.sequence;
-    return true;
-}
-
 bool SessionManager::acquire_writer_lease_locked() {
     if (project_dir_.empty() || session_id_.empty()) return true;
 

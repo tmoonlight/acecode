@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -19,9 +20,29 @@ struct LegacyTrajectoryPage {
     std::vector<std::string> missing_capabilities;
 };
 
-// Projects only facts present in the canonical transcript. recorded_records
-// are used for stable-id/tool-call/turn de-duplication when an old session has
-// since accumulated a precise trajectory suffix.
+// Stable ids the recorded trajectory already covers. Fed one record at a time
+// so the route can collect it while streaming the file instead of holding
+// every record in memory.
+struct RecordedTrajectoryCoverage {
+    // explicit: a braced `{}` argument keeps meaning "no recorded records"
+    // (the vector overload) instead of becoming ambiguous.
+    explicit RecordedTrajectoryCoverage() = default;
+
+    std::unordered_set<std::string> message_ids;
+    std::unordered_set<std::string> tool_call_ids;
+    std::unordered_set<std::string> turn_ids;
+
+    void observe(const SessionTrajectoryRecord& record);
+};
+
+// Projects only facts present in the canonical transcript. The recorded
+// coverage is used for stable-id/tool-call/turn de-duplication when an old
+// session has since accumulated a precise trajectory suffix.
+LegacyTrajectoryPage project_legacy_trajectory(
+    const std::vector<ChatMessage>& messages,
+    const RecordedTrajectoryCoverage& coverage,
+    std::size_t after = 0,
+    std::size_t limit = kSessionTrajectoryDefaultPageSize);
 LegacyTrajectoryPage project_legacy_trajectory(
     const std::vector<ChatMessage>& messages,
     const std::vector<SessionTrajectoryRecord>& recorded_records,

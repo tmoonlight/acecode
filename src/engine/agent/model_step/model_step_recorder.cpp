@@ -6,7 +6,9 @@
 #include "session/session_manager.hpp"
 #include "session/session_serializer.hpp"
 #include "tool/tool_executor.hpp"
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace acecode::agent {
 
@@ -29,16 +31,19 @@ void ModelStepRecorder::request(SessionManager* session, int step_index,
     const std::shared_ptr<LlmProvider>& provider, const ApiRequestBundle& bundle,
     int context_window) {
     if (!session || !provider) return;
-    nlohmann::json messages = nlohmann::json::array();
+    // 消息与工具表以序列化文本交给会话:与上一次请求相同的部分不再重复落盘
+    // (session_trajectory_requests.hpp),否则每一步都把整份历史重写一遍。
+    std::vector<std::string> messages;
+    messages.reserve(bundle.messages_with_system.size());
     for (const auto& message : bundle.messages_with_system) {
         try {
-            messages.push_back(
-                nlohmann::json::parse(serialize_message(message)));
+            messages.push_back(serialize_message(message));
         } catch (...) {
+            // 非法 UTF-8 等序列化失败:留下角色与替换过坏字节的正文。
             messages.push_back(nlohmann::json{
                 {"role", message.role},
                 {"content", message.content},
-            });
+            }.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
         }
     }
     nlohmann::json tools = nlohmann::json::array();
@@ -52,18 +57,17 @@ void ModelStepRecorder::request(SessionManager* session, int step_index,
             {"parameters", tool.parameters},
         });
     }
-    session->record_trajectory_event(
-        "model_request",
+    session->record_model_request(
         {{"step_index", step_index},
          {"provider", provider->name()},
          {"model", provider->model()},
          {"context_window", context_window},
-         {"messages", std::move(messages)},
-         {"tools", std::move(tools)},
          {"context_usage_estimate",
           context_usage_breakdown_to_json(
               bundle.context_usage_estimate)},
-         {"prompt_diagnostics", bundle.prompt_diag}});
+         {"prompt_diagnostics", bundle.prompt_diag}},
+        messages,
+        tools.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 void ModelStepRecorder::response(SessionManager* session, int step_index,
     const ProviderCallResult& result, const TokenUsage& usage, std::string status) {

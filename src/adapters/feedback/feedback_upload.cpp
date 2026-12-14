@@ -5,6 +5,7 @@
 #include "network/proxy_resolver.hpp"
 #include "session/session_storage.hpp"
 #include "session/session_trajectory.hpp"
+#include "session/session_trajectory_reader.hpp"
 #include "upgrade/manifest.hpp"
 #include "utils/encoding.hpp"
 #include "utils/utf8_path.hpp"
@@ -510,6 +511,10 @@ FeedbackPackageResult build_feedback_package(const FeedbackPackageRequest& reque
     // 文件不存在不算失败。超限保留尾部(最近的请求),并丢掉被截断的半行,让每一行
     // 仍是完整 JSON;但如果截完一个换行都没有(单条记录就超限),保留这段残行,
     // 好过什么都不给。
+    //
+    // 文件里的 model_request 是增量形式(与上一次请求相同的内容不重复落盘),直接
+    // 截文件尾部拿不到完整请求,所以这里取的是还原后的尾部。只有还没被压缩的
+    // 超大旧文件(每行自带全量)才直接截尾,免得为一次反馈解析几个 GB。
     std::optional<FeedbackTrajectoryInclusion> trajectory;
     std::string trajectory_payload;
     if (has_session && !request.session_trajectory_path.empty()) {
@@ -521,9 +526,19 @@ FeedbackPackageResult build_feedback_package(const FeedbackPackageRequest& reque
         std::error_code size_ec;
         const auto size = fs::file_size(request.session_trajectory_path, size_ec);
         std::size_t tail_bytes = 0;
-        if (!size_ec && read_tail(request.session_trajectory_path,
-                                  request.max_trajectory_bytes,
-                                  &trajectory_payload, &tail_bytes)) {
+        if (!size_ec && size <= kSessionTrajectoryMaxScanBytes) {
+            auto hydrated = load_hydrated_trajectory_tail(
+                inclusion.source_path, request.max_trajectory_bytes);
+            if (hydrated.available) {
+                trajectory_payload = std::move(hydrated.text);
+                inclusion.included = true;
+                inclusion.size_bytes = size;
+                inclusion.truncated = hydrated.truncated;
+                inclusion.tail_bytes = trajectory_payload.size();
+            }
+        } else if (!size_ec && read_tail(request.session_trajectory_path,
+                                         request.max_trajectory_bytes,
+                                         &trajectory_payload, &tail_bytes)) {
             inclusion.included = true;
             inclusion.size_bytes = size;
             if (tail_bytes < size) {

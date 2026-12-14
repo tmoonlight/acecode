@@ -56,9 +56,15 @@ public:
           clock_(std::move(clock)), sink_(std::move(sink)), started_(clock_()),
           baseline_(session_read_metrics()) {}
 
+    // 界面定时轮询的操作(侧栏列表、置顶、状态快照)每天上万次,快的那些不值得
+    // 各记一行:实测 daemon 日志 99% 是这类行,每天 30~50 MB。设了阈值之后,
+    // 耗时低于它的调用不写日志;慢的照常记(超过 500 毫秒仍是警告)。
+    void quiet_under_ms(double milliseconds) { quiet_under_ms_ = milliseconds; }
+
     ~SessionLoadTimer() noexcept {
         try {
             const auto elapsed = std::chrono::duration<double, std::milli>(clock_() - started_).count();
+            if (elapsed < quiet_under_ms_) return;
             const auto counts = session_read_metrics() - baseline_;
             const nlohmann::json payload{
                 {"operation", operation_}, {"identifier", identifier_},
@@ -83,6 +89,10 @@ private:
     Sink sink_;
     std::chrono::steady_clock::time_point started_;
     SessionReadMetrics baseline_;
+    double quiet_under_ms_ = 0.0;
 };
+
+// 轮询类操作的静默阈值:低于它的调用不写日志。
+constexpr double kRoutineSessionLoadQuietMs = 50.0;
 
 } // namespace acecode

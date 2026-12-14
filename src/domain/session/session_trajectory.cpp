@@ -1,5 +1,7 @@
 #include "session_trajectory.hpp"
 
+#include "session_trajectory_lines.hpp"
+#include "session_trajectory_requests.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -13,6 +15,45 @@
 namespace fs = std::filesystem;
 
 namespace acecode {
+
+TrajectoryLineReader::TrajectoryLineReader(const std::string& path)
+    : file_(path) {}
+
+bool TrajectoryLineReader::next(std::string& line, bool* terminated) {
+    constexpr std::uint64_t kBlock = 1024 * 1024;
+    line.clear();
+    for (;;) {
+        if (cursor_ >= block_.size()) {
+            if (failed_ || offset_ >= file_.size()) {
+                if (terminated) *terminated = false;
+                return !failed_ && !line.empty();
+            }
+            try {
+                block_ = file_.read(offset_, kBlock);
+            } catch (...) {
+                block_.clear();
+            }
+            cursor_ = 0;
+            if (block_.empty()) {
+                // 文件在读的过程中被截短或换掉了。
+                failed_ = true;
+                continue;
+            }
+            offset_ += block_.size();
+        }
+        const auto newline = block_.find('\n', cursor_);
+        if (newline == std::string::npos) {
+            line.append(block_, cursor_, std::string::npos);
+            cursor_ = block_.size();
+            continue;
+        }
+        line.append(block_, cursor_, newline - cursor_);
+        cursor_ = newline + 1;
+        if (terminated) *terminated = true;
+        return true;
+    }
+}
+
 namespace {
 
 std::mutex& trajectory_append_mutex() {
@@ -35,22 +76,20 @@ template <typename Visitor>
 SessionTrajectoryLoadDiagnostics visit_records(const std::string& path,
                                                 Visitor&& visitor) {
     SessionTrajectoryLoadDiagnostics diagnostics;
-    std::ifstream input(path_from_utf8(path), std::ios::binary);
-    if (!input.is_open()) return diagnostics;
+    TrajectoryLineReader input(path);
+    if (!input.valid()) return diagnostics;
 
-    const std::string content((std::istreambuf_iterator<char>(input)),
-                              std::istreambuf_iterator<char>());
-    std::size_t start = 0;
-    while (start < content.size()) {
-        const std::size_t newline = content.find('\n', start);
-        const bool is_tail = newline == std::string::npos;
-        const std::size_t end = is_tail ? content.size() : newline;
-        std::string_view line(content.data() + start, end - start);
+    std::string buffer;
+    bool terminated = true;
+    while (input.next(buffer, &terminated)) {
+        const bool is_tail = !terminated;
+        std::string_view line(buffer);
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
 
         if (!line.empty()) {
             SessionTrajectoryRecord record;
             if (parse_record_line(line, &record)) {
+                record.encoded_bytes = buffer.size() + 1;
                 if (is_tail) diagnostics.recovered_unterminated_record = true;
                 if (!visitor(record)) return diagnostics;
             } else if (is_tail) {
@@ -59,10 +98,48 @@ SessionTrajectoryLoadDiagnostics visit_records(const std::string& path,
                 ++diagnostics.malformed_complete_records;
             }
         }
-        if (is_tail) break;
-        start = newline + 1;
     }
     return diagnostics;
+}
+
+// 把 model_request 从文件里的增量形式换回全量。
+void restore_request(TrajectoryRequestHydrator& hydrator,
+                     SessionTrajectoryRecord& record) {
+    if (!TrajectoryRequestHydrator::is_request(record)) return;
+    hydrator.consume(record);
+    record.payload = TrajectoryRequestHydrator::hydrate(
+        std::move(record.payload), hydrator.current());
+}
+
+bool read_range(const SessionFileReader& input, std::uint64_t start,
+                std::string& out, std::uint64_t size) {
+    try {
+        out = input.read(start, size);
+    } catch (...) {
+        return false;
+    }
+    return out.size() == size;
+}
+
+// 从 end 往前找上一行的起点(end 指向这一行末尾的换行符或文件结尾)。
+// 读失败返回 false。
+bool line_start_before(const SessionFileReader& input, std::uint64_t end,
+                       std::uint64_t* start) {
+    constexpr std::uint64_t kBlock = 64 * 1024;
+    std::string block;
+    std::uint64_t cursor = end;
+    while (cursor > 0) {
+        const std::uint64_t size = std::min(kBlock, cursor);
+        cursor -= size;
+        if (!read_range(input, cursor, block, size)) return false;
+        const auto newline = block.rfind('\n');
+        if (newline != std::string::npos) {
+            *start = cursor + newline + 1;
+            return true;
+        }
+    }
+    *start = 0;
+    return true;
 }
 
 } // namespace
@@ -142,7 +219,9 @@ std::string SessionTrajectoryStorage::file_path(
 
 bool SessionTrajectoryStorage::append(
     const std::string& path,
-    const SessionTrajectoryRecord& record) {
+    const SessionTrajectoryRecord& record,
+    std::size_t* bytes_written) {
+    if (bytes_written) *bytes_written = 0;
     if (path.empty() || record.sequence == 0 || record.type.empty() ||
         record.schema_version <= 0 || record.timestamp_ms < 0) {
         return false;
@@ -188,7 +267,18 @@ bool SessionTrajectoryStorage::append(
     output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
     output.put('\n');
     output.flush();
-    return output.good();
+    if (!output.good()) return false;
+    if (bytes_written) {
+        *bytes_written = encoded.size() + 1 + (isolate_existing_tail ? 1 : 0);
+    }
+    return true;
+}
+
+SessionTrajectoryLoadDiagnostics SessionTrajectoryStorage::scan(
+    const std::string& path,
+    const RecordVisitor& visitor) {
+    if (!visitor) return {};
+    return visit_records(path, visitor);
 }
 
 SessionTrajectoryPage SessionTrajectoryStorage::load_page(
@@ -202,15 +292,20 @@ SessionTrajectoryPage SessionTrajectoryStorage::load_page(
         kSessionTrajectoryMaxPageSize);
 
     bool saw_extra = false;
-    page.diagnostics = visit_records(path, [&](const SessionTrajectoryRecord& record) {
-        if (record.sequence <= after) return true;
-        if (page.records.size() >= limit) {
-            saw_extra = true;
-            return false;
-        }
-        page.records.push_back(record);
-        return true;
-    });
+    TrajectoryRequestHydrator hydrator;
+    page.diagnostics = visit_records(
+        path, [&page, &saw_extra, &hydrator, after, limit](
+                  SessionTrajectoryRecord& record) {
+            // 页外的请求也要过还原器:后面的记录可能引用它的内容。
+            restore_request(hydrator, record);
+            if (record.sequence <= after) return true;
+            if (page.records.size() >= limit) {
+                saw_extra = true;
+                return false;
+            }
+            page.records.push_back(std::move(record));
+            return true;
+        });
     page.has_more = saw_extra;
     page.next_after = page.records.empty()
         ? after
@@ -222,9 +317,11 @@ std::vector<SessionTrajectoryRecord> SessionTrajectoryStorage::load_all(
     const std::string& path,
     SessionTrajectoryLoadDiagnostics* diagnostics) {
     std::vector<SessionTrajectoryRecord> records;
+    TrajectoryRequestHydrator hydrator;
     auto loaded_diagnostics = visit_records(
-        path, [&records](const SessionTrajectoryRecord& record) {
-            records.push_back(record);
+        path, [&records, &hydrator](SessionTrajectoryRecord& record) {
+            restore_request(hydrator, record);
+            records.push_back(std::move(record));
             return true;
         });
     if (diagnostics) *diagnostics = loaded_diagnostics;
@@ -233,12 +330,28 @@ std::vector<SessionTrajectoryRecord> SessionTrajectoryStorage::load_all(
 
 std::uint64_t SessionTrajectoryStorage::last_sequence(
     const std::string& path) {
-    std::uint64_t last = 0;
-    visit_records(path, [&](const SessionTrajectoryRecord& record) {
-        last = std::max(last, record.sequence);
-        return true;
-    });
-    return last;
+    const SessionFileReader input(path);
+    if (!input.valid() || input.size() == 0) return 0;
+
+    // 从最后一行往前找第一条能解析的记录:最后一行可能是崩溃留下的半行。
+    std::uint64_t end = input.size();
+    std::string line;
+    while (end > 0) {
+        std::uint64_t start = 0;
+        if (!line_start_before(input, end, &start) ||
+            !read_range(input, start, line, end - start)) {
+            return 0;
+        }
+        std::string_view view(line);
+        while (!view.empty() && (view.back() == '\n' || view.back() == '\r')) {
+            view.remove_suffix(1);
+        }
+        SessionTrajectoryRecord record;
+        if (parse_record_line(view, &record)) return record.sequence;
+        if (start == 0) break;
+        end = start - 1;
+    }
+    return 0;
 }
 
 } // namespace acecode
