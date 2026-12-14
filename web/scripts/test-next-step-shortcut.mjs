@@ -57,7 +57,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     localStorage.setItem('ace.locale', 'zh-CN');
-    window.__ACECODE_OS__ = 'windows';
+    window.__ACECODE_OS__ = location.search.includes('mac') ? 'macos' : 'windows';
     class FixtureWebSocket extends EventTarget {
       static OPEN = 1;
       constructor() { super(); this.readyState = 1; }
@@ -175,6 +175,17 @@ try {
   await page.evaluate(() => window.fixture.sending(false)); await settle();
   await keyEvent({ repeat: true }); assert.equal(await page.evaluate(() => (window.cardReplies || []).length), 0);
   await keyEvent({}); assert.deepEqual(await page.evaluate(() => window.cardReplies), ['Recommended']);
+  await page.goto(url + '?mac'); await primary.waitFor(); await editor.waitFor();
+  assert.equal(await primary.getAttribute('aria-keyshortcuts'), 'Meta+Enter');
+  assert.equal(await primary.locator('kbd').first().textContent(), '⌘ Cmd');
+  await editor.click();
+  assert.equal(await editor.textContent(), draft);
+  await page.keyboard.press('Meta+Enter');
+  await card.waitFor({ state: 'detached' });
+  assert.equal(sends.length, 3);
+  assert.equal(sends[2].text, label);
+  assert.equal(await editor.textContent(), draft);
+  console.log('[pass] Cmd+Enter confirms one reply on Mac and preserves the draft');
   assert.deepEqual(errors, []);
   console.log('[pass] disabled sending and StrictMode listener cleanup; no browser errors');
   console.log(JSON.stringify({ artifacts: output }));

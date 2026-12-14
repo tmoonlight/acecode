@@ -9,6 +9,8 @@
 
 #include <cstddef>
 #include <map>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -676,6 +678,16 @@ struct FeaturesConfig {
     bool completed_turn_self_heal = true;
 };
 
+// Runtime snapshot shared by the desktop daemon and its session/tool snapshots.
+// No account data is part of persisted settings.
+struct DesktopCatalog {
+    static constexpr const char* endpoint = "https://acecode.cc/aceapi/v1";
+    std::vector<ModelProfile> profiles;
+    std::map<std::string, double> input_multipliers;
+    std::map<std::string, std::string> images;
+    std::function<std::string()> access_token;
+};
+
 struct AppConfig {
     std::string provider; // active runtime provider; empty = not configured
     OpenAiConfig openai;
@@ -731,6 +743,8 @@ struct AppConfig {
 
     // --- model profiles (openspec/changes/model-profiles) ---
     // 用户维护的命名模型列表。
+    // Immutable during a turn, shared with the active desktop account.
+    std::shared_ptr<const DesktopCatalog> desktop_catalog;
     std::vector<ModelProfile> saved_models;
     // 指向 saved_models 中一个 entry 的 name;空字符串 = 未设定。
     std::string default_model_name;

@@ -1232,10 +1232,10 @@ static AppConfig load_config_from_path_once(
                     cfg.image_generation.enabled = igj["enabled"].get<bool>();
                 if (igj.contains("source") && igj["source"].is_string()) {
                     std::string src = igj["source"].get<std::string>();
-                    if (src != "saved_model" && src != "inline") {
+                    if (src != "saved_model" && src != "inline" && src != "account") {
                         fatal_config_value(
                             "image_generation.source is invalid; expected "
-                            "\"saved_model\" or \"inline\"");
+                            "\"saved_model\", \"account\" or \"inline\"");
                     }
                     cfg.image_generation.source = std::move(src);
                 }

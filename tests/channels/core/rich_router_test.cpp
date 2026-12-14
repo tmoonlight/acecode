@@ -52,6 +52,11 @@ protected:
             return sessions.resume_session(target.session_id, {});
         };
         deps.model_names = [] { return std::vector<std::string>{"fast", "smart"}; };
+        deps.set_permission_mode = [this](const std::string& id, const std::string& mode) {
+            std::lock_guard<std::mutex> lock(sessions.mu);
+            sessions.sessions.at(id).permission_mode = mode;
+            return true;
+        };
         deps.utc_offset_minutes = [] { return 480; };
         deps.media_dir = home_dir / "media";
         conversations = std::make_unique<Conversations>("telegram", *store, access, slot, deps);
@@ -120,6 +125,51 @@ TEST_F(RichRouter, HelpIsAMenuCard) {
         if (item.value("name", "") == "/resume") resume_fills = item.value("fill", "") == "/resume ";
     EXPECT_TRUE(resume_fills);
     EXPECT_TRUE(transport->texts().empty());
+}
+
+TEST_F(RichRouter, PermissionChoiceSelectsAutoReviewIndependentlyOfAuto) {
+    send("/new", "m1");
+    send("/pm", "m2");
+    const auto card = wait_card("choice");
+    ASSERT_TRUE(card.is_object());
+    ASSERT_EQ(card.at("options").size(), 4u);
+    const auto& options = card.at("options");
+    EXPECT_EQ(options[1].at("command"), "/pm auto");
+    EXPECT_EQ(options[2].at("label"), "自动模式（试验） (auto-review)");
+    EXPECT_EQ(options[2].at("command"), "/pm auto-review");
+    send(options[2].value("command", ""), "m3", {{"card_id", card.at("id")}, {"action_id", "select"}});
+    ASSERT_TRUE(notice_said("已切换权限模式为 自动模式（试验）"));
+    send("/mode", "m4");
+    const auto updated = wait_card("choice", 1);
+    ASSERT_TRUE(updated.is_object());
+    EXPECT_TRUE(updated.at("options")[2].value("current", false));
+    EXPECT_FALSE(updated.at("options")[1].value("current", false));
+}
+
+TEST_F(RichRouter, WorkspaceCardsSortBeforePagingAndFreezePageNumbers) {
+    for (std::size_t i = 0; i < kListPageSize; ++i) {
+        const auto name = "Empty" + std::to_string(i);
+        workspaces.push_back({name, "", name});
+    }
+    const auto last = workspaces.back().hash;
+    workspaces.push_back({"recent", "", "Recent"});
+    sessions.add_session("active", "", "recent", false, "Active");
+    {
+        std::lock_guard<std::mutex> lock(sessions.mu);
+        sessions.sessions.at("active").updated_at = "2026-12-12T12:00:00Z";
+    }
+    send("/w", "m1");
+    const auto first = wait_card("list");
+    ASSERT_TRUE(first.is_object());
+    EXPECT_EQ(first.at("items")[0].at("title"), "Recent");
+    EXPECT_EQ(first.at("items")[0].at("actions")[0].at("command"), "/n recent");
+    EXPECT_NE(first.at("fallback_text").get<std::string>().find("1. Recent"), std::string::npos);
+    sessions.remove("active");
+    send("/w 2", "m2");
+    const auto second = wait_card("list", 1);
+    ASSERT_TRUE(second.is_object());
+    EXPECT_EQ(second.at("items")[0].at("title"), last);
+    EXPECT_EQ(second.at("items")[0].at("index"), kListPageSize + 1);
 }
 
 TEST_F(RichRouter, WorkspaceCardUsesStableHashAndChecksVisibilityAgain) {

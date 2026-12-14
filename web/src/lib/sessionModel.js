@@ -1,10 +1,24 @@
 import { normalizeModelReasoning } from './modelReasoning.js';
 import { normalizePermissionMode } from './permissionMode.js';
 
+export function inputMultiplier(value) {
+  if (!Number.isFinite(value) || value < 0) return '—';
+  if (value > 0 && value < 0.01) return '<0.01×';
+  return Number(value.toFixed(2)) + '×';
+}
+
+const accountModel = /^\(acecode:\d+\) (.+)$/;
+export function accountModelLabel(name) {
+  const id = accountModel.exec(name)?.[1];
+  if (!id) return name;
+  return ({ aurora: 'Aurora', moonlight: 'Moonlight', starrylight: 'Starrylight' })[id] || id;
+}
+
 export function normalizeModelState(raw) {
   if (!raw || typeof raw !== 'object') return null;
   return {
     name: String(raw.name || raw.model_name || raw.model_preset || ''),
+    ...(raw.managed ? { managed: true, input_multiplier: raw.input_multiplier } : {}),
     provider: String(raw.provider || ''),
     reasoning: normalizeModelReasoning(raw.reasoning),
     reasoningEffort: raw.reasoning_effort ?? raw.reasoningEffort ?? null,
@@ -18,6 +32,9 @@ export function normalizeModelState(raw) {
 export function modelDisplayLabel(state, fallback = '加载中') {
   const normalized = normalizeModelState(state);
   if (!normalized) return fallback;
+  if (accountModel.test(normalized.name)) {
+    return accountModelLabel(normalized.name) + (normalized.deleted ? ' (deleted)' : '');
+  }
   if (normalized.deleted && normalized.name) return `${normalized.name} (deleted)`;
   if (normalized.name) return normalized.name;
   const displayProvider = normalized.models_dev_provider_id || normalized.provider;
@@ -51,9 +68,18 @@ export function normalizeModelOptions(list) {
   return out;
 }
 
+export function sessionPickerOptions(options, current) {
+  const state = normalizeModelState(current);
+  // A running session can still reference a model no longer published.
+  if (!state?.name || state.managed || accountModel.test(state.name) ||
+      options.some(option => option.name === state.name)) return options;
+  return [state, ...options];
+}
+
 export function optionLabel(option) {
   const state = normalizeModelState(option);
   if (!state) return '';
+  if (state.managed) return accountModelLabel(state.name);
   if (state.deleted && state.name) return `${state.name} (deleted)`;
   const displayProvider = state.models_dev_provider_id || state.provider;
   if (state.name && displayProvider && state.model) {
@@ -78,6 +104,7 @@ export function buildStatusBarModelMenu({ modelOptions = [], selectedModelName =
     ? optionLabel(selectedOption)
     : (selected || String(fallbackLabel || '—'));
   const items = options.map((option) => ({
+    ...(option.managed ? { managed: true, rate: inputMultiplier(option.input_multiplier) } : {}),
     name: option.name,
     label: optionLabel(option),
     provider: option.provider,
@@ -106,7 +133,7 @@ export function resolveHomeModelName(modelOptions = [], defaultModelName = '', p
   if (hasOption(previous)) return previous;
   const defaultName = String(defaultModelName || '');
   if (hasOption(defaultName)) return defaultName;
-  return options[0]?.name || previous || defaultName || '';
+  return options[0]?.name || (accountModel.test(previous) ? '' : previous) || defaultName || '';
 }
 
 export function sessionModelReloadFeedback(outcome, warning = '') {

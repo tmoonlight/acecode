@@ -4,7 +4,7 @@
 import { isFindShortcut } from './globalFind.js';
 import { isDesktopShell } from './desktopShellMode.js';
 import { APP_SHORTCUT_BROWSER_GUARD, matchAppShortcut } from './appShortcuts.js';
-import { CONTEXT_SHORTCUTS, isShortcut, isShortcutRecording } from './shortcutBindings.js';
+import { CONTEXT_SHORTCUTS, isShortcut, isShortcutRecording, matchesShortcutBinding, shortcutDefaults } from './shortcutBindings.js';
 
 const ZOOM_SHORTCUT_KEYS = new Set(['+', '=', '-', '_', '0']);
 const ZOOM_SHORTCUT_CODES = new Set([
@@ -28,7 +28,7 @@ export function isBrowserZoomShortcut(event) {
 }
 
 export function isBlockedBrowserDefaultShortcut(event) {
-  const nativeFind = (event?.ctrlKey || event?.metaKey) && !event?.altKey && event?.key?.toLowerCase() === 'f';
+  const nativeFind = matchesShortcutBinding(event, shortcutDefaults().find);
   return event?.key === 'F5' || isBrowserZoomShortcut(event) || nativeFind || isFindShortcut(event);
 }
 

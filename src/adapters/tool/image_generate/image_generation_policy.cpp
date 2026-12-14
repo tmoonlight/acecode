@@ -73,6 +73,18 @@ ResolvedEndpoint resolve_endpoint(const AppConfig& cfg) {
         return out;
     }
 
+    const bool automatic = ig.source == "inline" && ig.api_key.empty() &&
+        ig.base_url == constants::ACEMODEL_API_BASE_URL && cfg.desktop_catalog;
+    if (ig.source == "account" || automatic) {
+        if (!cfg.desktop_catalog || !cfg.desktop_catalog->images.count("acemodel-image")) {
+            out.reason = "ACECode image generation unavailable";
+            return out;
+        }
+        out.account = cfg.desktop_catalog;
+        out.base_url = DesktopCatalog::endpoint;
+        out.ok = true;
+        return out;
+    }
     if (ig.source == "saved_model") {
         if (ig.saved_model_name.empty()) {
             out.reason = "image_generation.source = saved_model but "

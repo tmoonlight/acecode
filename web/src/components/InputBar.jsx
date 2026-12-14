@@ -1,4 +1,5 @@
-import { isDismissShortcut, isMacShortcutHost } from '../lib/shortcutBindings.js';
+import { isDismissShortcut } from '../lib/shortcutBindings.js';
+import { shortcutLabel } from '../lib/appShortcuts.js';
 // 输入框:富文本 composer 自动撑高(最多 8 行) + Enter 发 / Shift+Enter 换行 +
 // 空输入或未编辑的历史项用上下键翻 history。
 //
@@ -1453,15 +1454,13 @@ export const InputBar = forwardRef(function InputBar({
   };
 
   const actionState = getInputBarActionState({ value: draftValue, disabled, busy, hasExtras, hasPendingAnnotations, submitting, canRetryLastUserMessage, queuePaused, busySendMode, canSteer });
-  const macKeys = isMacShortcutHost();
-  const primaryKey = macKeys ? '⌘' : 'Ctrl';
   // 回复中按设置对调:选了排队时 Enter 排到回合结束、Ctrl+Enter 插话。
   const busyQueuesOnEnter = busySendAction('send', busySendMode) === 'queue';
   const sendShortcutRows = mainComposer ? [
-    { label: busy && busyQueuesOnEnter ? '排到回合结束' : '发送', keys: ['Enter'] },
-    ...(busy ? [{ label: busyQueuesOnEnter ? '插话' : '排到回合结束', keys: [primaryKey, 'Enter'] }] : []),
-    ...(forkSendAvailable ? [{ label: '在分叉会话中发送', keys: [primaryKey, macKeys ? '⌥' : 'Alt', 'Enter'] }] : []),
-  ] : [];
+    { label: busy && busyQueuesOnEnter ? '排到回合结束' : '发送', keys: shortcutLabel('send') },
+    busy && { label: busyQueuesOnEnter ? '插话' : '排到回合结束', keys: shortcutLabel('alternateSend') },
+    forkSendAvailable && { label: '在分叉会话中发送', keys: shortcutLabel('forkSend') },
+  ].filter(row => row?.keys).map(row => ({ ...row, keys: row.keys.split('+') })) : [];
   const speech = useSpeechRecognition({
     client: pathReferenceApi || defaultApi, scope: fileIntakeScope, editorRef: ta, rootRef, mainComposer,
     disabled: !!disabled || !!submitting,

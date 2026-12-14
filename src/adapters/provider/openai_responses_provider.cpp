@@ -4,6 +4,7 @@
 #include "retry_policy.hpp"
 #include "stream_diagnostic_capture.hpp"
 #include "config/request_headers.hpp"
+#include "config/config.hpp"
 #include "network/proxy_resolver.hpp"
 
 #include <cpr/cpr.h>
@@ -228,7 +229,11 @@ ChatResponse OpenAiResponsesProvider::chat_impl(
     if (!resolved) {
         return failed_response(request_error(ProviderErrorKind::Unknown, 0, model_, error));
     }
-    const auto headers = request_headers(api_key_, *resolved, false);
+    const auto token = account_token_ && url == std::string(DesktopCatalog::endpoint) + "/responses"
+        ? account_token_() : api_key_;
+    if (account_token_ && token.empty())
+        return failed_response(request_error(ProviderErrorKind::Unknown, 401, model_, "ACECode login required"));
+    const auto headers = request_headers(token, *resolved, false);
     cpr::Response upstream;
     do {
         if (cancelled()) return cancellation();
@@ -309,7 +314,13 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
         emit_error(callback, request_error(ProviderErrorKind::Unknown, 0, model_, error));
         return;
     }
-    const auto headers = request_headers(api_key_, *resolved, true);
+    const auto token = account_token_ && url == std::string(DesktopCatalog::endpoint) + "/responses"
+        ? account_token_() : api_key_;
+    if (account_token_ && token.empty()) {
+        emit_error(callback, request_error(ProviderErrorKind::Unknown, 401, model_, "ACECode login required"));
+        return;
+    }
+    const auto headers = request_headers(token, *resolved, true);
     std::uint64_t retry_number = 0;
     for (;;) {
         if (cancelled()) {

@@ -5,6 +5,7 @@
 #include "conversations.hpp"
 
 #include "channels/core/platforms.hpp"
+#include "config/vocab/permission_mode.hpp"
 #include "utils/logger.hpp"
 
 namespace acecode::channels::core {
@@ -16,8 +17,6 @@ std::pair<std::string, std::string> split_label(const std::string& line) {
     if (colon == std::string::npos) return {line, {}};
     return {line.substr(0, colon), line.substr(colon + 1)};
 }
-
-std::string normalized_mode(const std::string& mode) { return mode == "accept-edits" ? "auto" : mode; }
 
 } // namespace
 
@@ -152,12 +151,16 @@ void Conversations::show_models(const im::Inbound& inbound, const std::string& s
 
 void Conversations::show_mode(const im::Inbound& inbound, const std::string& session_id) {
     const auto info = session_info(session_id);
-    const auto text = "权限模式:" + (info ? permission_mode_label(info->permission_mode) : std::string("不可用")) +
-                      "\n用法:/mode default|auto|auto-review|yolo,或 /yolo 直接切换到完全访问权限。";
+    const auto current = info ? canonical_permission_mode_name(info->permission_mode) : std::string{};
+    auto text = "权限模式:" + (info ? permission_mode_label(current) : std::string("不可用"));
     std::vector<ChoiceOption> options;
-    for (const char* mode : {"default", "auto", "auto-review", "yolo"}) {
-        const bool current = info && normalized_mode(info->permission_mode) == mode;
-        options.push_back({permission_mode_label(mode), {}, current, std::string("/pm ") + mode});
+    for (const auto mode : {PermissionMode::Default, PermissionMode::Auto, PermissionMode::AutoReview,
+                            PermissionMode::Yolo}) {
+        const auto name = permission_mode_name(mode);
+        const auto label = permission_mode_label(name);
+        const auto command = std::string("/pm ") + name;
+        options.push_back({label, {}, current == name, command});
+        text += "\n" + command + "  " + label;
     }
     reply_card(inbound, choice_card("权限模式", options, {}, text), "choice");
 }

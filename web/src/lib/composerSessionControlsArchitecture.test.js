@@ -353,7 +353,7 @@ run('active refresh forces model reload while home refresh keeps defaults-only b
   // 旧缺陷只调用 side-effect-free GET,所以模型配置实际上没有生效。
   assert.match(
     chatView,
-    /targetSid\s*\? \[api\.listModels\(\), api\.reloadSessionModel\(targetSid\)\]\s*: \[api\.listModels\(\), api\.getDefaultModel\(\), api\.getDefaultPermissionMode\(\)\]/s,
+    /targetSid\s*\? \[api\.listModels\(true\), api\.reloadSessionModel\(targetSid\)\]\s*: \[api\.listModels\(true\), api\.getDefaultModel\(\), api\.getDefaultPermissionMode\(\)\]/s,
   );
   assert.match(chatView, /setModelState\(normalizeModelState\(stateResult\.value\?\.model_state\)\)/);
   assert.match(chatView, /模型配置刷新失败:/);
@@ -391,7 +391,7 @@ run('compressed composer controls retain the model name while other controls use
   assert.match(styles, /\.ace-composer-model-glyph\s*\{[^}]*display: inline-flex;/s);
   assert.match(styles, /\.ace-composer-model-control\[data-compact="true"\] \.ace-composer-model-chevron\s*\{[^}]*display: none;/s);
   assert.doesNotMatch(styles, /\.ace-composer-model-(?:label|button)\s*\{[^}]*max-width:/s);
-  assert.match(component, /const modelLabel = selectedModelName \|\| modelMenu\.selectedOption\?\.name \|\| modelMenu\.displayLabel/);
+  assert.match(component, /const modelLabel = accountModelLabel\(selectedModelName \|\| modelMenu\.selectedOption\?\.name \|\| modelMenu\.displayLabel/);
   assert.match(component, /aria-label=\{modelMenu\.displayLabel\}/);
   assert.match(component, /layoutRect\(element\)\.width - overflowWidth\(\)/);
   // 触发场景:侧边聊天窗口打开时从顶栏按钮缩放出来,动画期间底栏重新测量。

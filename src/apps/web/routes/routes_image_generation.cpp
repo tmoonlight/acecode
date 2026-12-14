@@ -92,6 +92,11 @@ void WebServer::Impl::register_image_generation() {
         request.api_key = endpoint.api_key;
         request.model = image_generation::model_for_quality(
             candidate.image_generation, image_generation::Quality::Standard);
+        if (endpoint.account) {
+            request.api_key = endpoint.account->access_token();
+            if (request.api_key.empty()) return respond(req, 403, {{"error", "ACCOUNT_UNAVAILABLE"}});
+            request.model = endpoint.account->images.at("acemodel-image");
+        }
         request.prompt = "A small blue square centered on a plain white background.";
         request.timeout_ms = candidate.image_generation.timeout_ms;
         try {

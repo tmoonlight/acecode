@@ -149,6 +149,18 @@ acecode_collect_group_sources(_web apps/web)
 acecode_add_layer_library(acecode_web apps ${_web}
     "${CMAKE_BINARY_DIR}/generated/static_assets_data.cpp")
 target_link_libraries(acecode_web PUBLIC acecode_host acecode_crow PRIVATE ZLIB::ZLIB)
+if(APPLE)
+    target_link_libraries(acecode_web PRIVATE "-framework Security")
+elseif(UNIX AND NOT ANDROID AND NOT CMAKE_CROSSCOMPILING)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(SECRET_SERVICE QUIET IMPORTED_TARGET libsecret-1)
+        if(TARGET PkgConfig::SECRET_SERVICE)
+            target_link_libraries(acecode_web PRIVATE PkgConfig::SECRET_SERVICE)
+            target_compile_definitions(acecode_web PRIVATE ACE_HAS_SECRET_SERVICE)
+        endif()
+    endif()
+endif()
 
 acecode_collect_group_sources(_tui apps/tui)
 acecode_add_layer_library(acecode_tui apps ${_tui}

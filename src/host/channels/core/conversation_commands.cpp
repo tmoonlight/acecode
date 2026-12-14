@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include <unordered_map>
 
 namespace acecode::channels::core {
 namespace {
@@ -172,6 +173,19 @@ void Conversations::show_workspaces(const im::Inbound& inbound, const std::strin
                 return !contains_folded(entry.name, argument) && !contains_folded(entry.cwd, argument) &&
                        !contains_folded(entry.hash, argument);
             }), list.end());
+        }
+        // 只在生成编号快照时读取会话目录。相同时间和空项目沿用桌面顺序。
+        if (list.size() > 1 && deps_.catalog) {
+            std::unordered_map<std::string, std::string> latest;
+            for (const auto& entry : list) latest.try_emplace(entry.hash);
+            for (const auto& session : deps_.catalog(std::nullopt)) {
+                if (session.no_workspace) continue;
+                auto it = latest.find(session.workspace_hash);
+                if (it != latest.end() && session.updated_at > it->second) it->second = session.updated_at;
+            }
+            std::stable_sort(list.begin(), list.end(), [&latest](const auto& left, const auto& right) {
+                return latest.at(left.hash) > latest.at(right.hash);
+            });
         }
     }
     if (list.empty()) {

@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
+import { DEFAULT_SHORTCUTS } from '../src/lib/shortcutBindings.js';
 
 // Real App/Settings/ChatView; all daemon requests and WebSockets are fixtures.
 const web = fileURLToPath(new URL('../', import.meta.url));
-const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
+const { chromium, webkit } = await import(process.env.ACE_PLAYWRIGHT_MODULE
   ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
+const mac = process.argv.includes('--mac');
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'ace-shortcut-editing-'));
 const server = await createServer({ root: web, configFile: path.join(web, 'vite.config.js'),
   cacheDir: path.join(output, 'vite-cache'),
@@ -28,14 +30,18 @@ const efforts = {};
 const drafts = {};
 let browser;
 let page;
-try {
+async function run() {
   await server.listen();
-  browser = await chromium.launch({ headless: true, executablePath: process.env.ACE_CHROMIUM_EXECUTABLE || undefined });
+  browser = process.argv.includes('--webkit')
+    ? await webkit.launch({ headless: true, executablePath: process.env.ACE_WEBKIT_EXECUTABLE || undefined })
+    : await chromium.launch({ headless: true, executablePath: process.env.ACE_CHROMIUM_EXECUTABLE || undefined });
   const browserContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   page = await browserContext.newPage();
   page.setDefaultTimeout(30000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.context().addInitScript(() => {
+  await page.context().addInitScript(mac => {
+    window.__ACECODE_OS__ = mac ? 'macos' : 'windows';
+    if (mac) window.__ACECODE_DESKTOP_SHELL__ = true;
     window.keyRecords = [];
     window.addEventListener('keydown', event => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -57,7 +63,7 @@ try {
       try { window.sentFrames.push(JSON.parse(data)); }
       catch { window.sentFrames.push({ terminalData: data }); }
     };
-  });
+  }, mac);
   await page.context().route('**/api/**', async route => {
     const req = route.request();
     const pathname = new URL(req.url()).pathname;
@@ -66,6 +72,7 @@ try {
     const sid = pathname.match(/\/sessions\/([^/]+)/)?.[1];
     let data = {};
     if (pathname === '/api/health') data = { status: 'ok', cwd: 'C:/shortcut-fixture', version: 'fixture', console: { available: true } };
+    else if (pathname === '/api/home/intent-prompts') data = { suggestions: [], next_refresh_at_ms: Date.now() + 1800000 };
     else if (pathname === '/api/channels') data = { platforms: channels };
     else if (/\/channels\/[^/]+\/enabled$/.test(pathname)) {
       const channel = channels.find(item => pathname.includes(`/${item.platform}/`));
@@ -108,11 +115,12 @@ try {
     await target.waitForFunction(() => window.fixtureRecoveryReady);
     await target.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
+  const unblocked = () => page.waitForFunction(() => ![...document.querySelectorAll('[data-ace-native-overlay="blocking"]')]
+    .some(el => el.getClientRects().length && !el.matches('[data-settings-mask]')));
   const open = async () => {
     await ready();
-    await page.waitForFunction(() => ![...document.querySelectorAll('[data-ace-native-overlay="blocking"]')]
-      .some(el => el.getClientRects().length && !el.matches('[data-settings-mask]')));
-    await page.keyboard.press('Control+/');
+    await unblocked();
+    await page.keyboard.press(mac ? 'Meta+/' : 'Control+/');
     await page.locator('[data-shortcut-search]').waitFor();
   };
   const edit = async id => {
@@ -130,7 +138,88 @@ try {
     connection.dispatchEvent(new CustomEvent('message', { detail: { type, payload, session_id } }));
   }, { type, payload, session_id });
   await open();
-  assert.equal(await page.locator('[data-edit-shortcut]').count(), 25);
+  assert.equal(await page.locator('[data-edit-shortcut]').count(), Object.keys(DEFAULT_SHORTCUTS).length);
+  if (mac) {
+    const search = page.locator('[data-shortcut-search]');
+    const keys = id => page.locator(`[data-shortcut-id="${id}"] kbd`).allTextContents();
+    assert.deepEqual(await keys('newSession'), ['⌘ Cmd', 'N']);
+    assert.deepEqual(await keys('previewPresentation'), ['Ctrl', '⌘ Cmd', 'F']);
+    assert.deepEqual(await keys('dictation'), ['⌘ Cmd', 'D']);
+    assert.deepEqual(await keys('console'), ['Ctrl', '`']);
+    assert.deepEqual(await keys('alternateSend'), ['⌘ Cmd', 'Enter']);
+    assert.deepEqual(await keys('forkSend'), ['⌘ Cmd', 'Option', 'Enter']);
+    await search.fill('⌥⌘[');
+    assert.deepEqual(await keys('revealPreviewFile'), ['⌘ Cmd', 'Option', '[']);
+    await search.fill('Command');
+    assert.equal(await page.locator('[data-shortcut-id="console"]').count(), 0);
+    await page.screenshot({ path: path.join(output, 'mac-command.png'), animations: 'disabled' });
+    await search.fill('');
+    await edit('newSession');
+    await recorder.press('Meta+k');
+    await page.getByText(/此快捷键已用于“全局搜索”/).waitFor();
+    await recorder.press('Meta+q');
+    await page.getByText(/此组合键由系统/).waitFor();
+    await recorder.press('Control+Meta+j');
+    assert.equal(await recorder.inputValue(), 'Ctrl+⌘ Cmd+J');
+    assert.equal(sessions.length, 0);
+    await save();
+    await assign('forkSend', 'Meta+Alt+u');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await open();
+    assert.deepEqual(await keys('newSession'), ['Ctrl', '⌘ Cmd', 'J']);
+    assert.deepEqual(await keys('forkSend'), ['⌘ Cmd', 'Option', 'U']);
+    pass('Mac settings: Command search, system reservations, conflicts and automatic persistence');
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state: 'detached' });
+    await page.keyboard.press('Meta+n');
+    assert.equal(sessions.length, 0);
+    await page.keyboard.press('Control+Meta+j');
+    await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 1'));
+    assert.equal(sessions.length, 1);
+    await unblocked();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Meta+Alt+i');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-main-composer="true"]'));
+    await page.waitForFunction(() => document.querySelector('[data-main-composer] [data-send-shortcuts]')?.textContent.includes('⌘ CmdOptionU'));
+    const sidebar = page.locator('[data-sidebar-toggle="left"]');
+    const previous = await sidebar.getAttribute('aria-expanded');
+    await page.keyboard.press('Meta+b');
+    await page.waitForFunction(value => document.querySelector('[data-sidebar-toggle="left"]').getAttribute('aria-expanded') !== value, previous);
+    await page.keyboard.press('Meta+k');
+    await page.locator('[data-search-palette]').waitFor();
+    await page.keyboard.press('Meta+k');
+    await page.locator('[data-search-palette]').waitFor({ state: 'detached' });
+    await page.keyboard.press('Meta+,');
+    await settings.waitFor();
+    await open();
+    await edit('newSession');
+    await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+    await save();
+    assert.deepEqual(await keys('newSession'), ['⌘ Cmd', 'N']);
+    assert.deepEqual(await keys('forkSend'), ['⌘ Cmd', 'Option', 'U']);
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state: 'detached' });
+    await page.keyboard.press('Meta+n');
+    await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 2'));
+    assert.equal(sessions.length, 2);
+    pass('Mac actions: rebound and restored new session, focus, sidebar, global search and settings');
+    await unblocked();
+    await page.keyboard.press('Meta+[');
+    await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 1'));
+    await unblocked();
+    await page.keyboard.press('Meta+]');
+    await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 2'));
+    await unblocked();
+    await page.keyboard.press('Control+Meta+f');
+    assert.equal(await page.getByPlaceholder('搜索当前对话内容').count(), 0);
+    await page.keyboard.press('Meta+f');
+    await page.getByPlaceholder('搜索当前对话内容').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByPlaceholder('搜索当前对话内容').waitFor({ state: 'detached' });
+    pass('Mac navigation and find remain distinct from reveal and presentation');
+    return;
+  }
+
   await edit('newSession');
   await recorder.press('Control+Alt+j');
   assert.equal(await recorder.inputValue(), 'Ctrl+Alt+J');
@@ -221,6 +310,7 @@ try {
   pass('other windows update immediately; failed storage retains the draft and supports retry');
 
   await assign('send', 'Control+Alt+s');
+  await assign('forkSend', 'Control+Alt+h');
   await assign('newline', 'Control+Alt+Enter');
   await assign('historyPrevious', 'Control+Alt+ArrowUp');
   await assign('historyNext', 'Control+Alt+ArrowDown');
@@ -335,6 +425,10 @@ try {
     await page.screenshot({ path: path.join(output, `shortcut-recorder-${width}-${theme}.png`) });
     await save();
   }
+}
+
+try {
+  await run();
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(output, 'results.json'), JSON.stringify({ checks, errors }, null, 2));
   console.log('Evidence:', output);

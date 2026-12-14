@@ -272,6 +272,37 @@ TEST_F(ChannelRouter, NewSessionFollowsCurrentWorkspace) {
     EXPECT_TRUE(sessions.input_log().empty());  // 命令本身不进会话
 }
 
+TEST_F(ChannelRouter, WorkspaceRecencySortsBeforePagingAndKeepsTheDisplayedNumbers) {
+    add_workspace("Empty");
+    add_workspace("Project A");
+    add_workspace("Project B");
+    add_workspace("Project C");
+    const auto add = [&](const std::string& id, std::size_t index, const std::string& updated) {
+        sessions.add_session(id, workspaces[index].cwd, workspaces[index].hash, false, id);
+        std::lock_guard<std::mutex> lock(sessions.mu);
+        sessions.sessions.at(id).updated_at = updated;
+    };
+    add("a", 1, "2026-12-10T12:00:00Z");
+    add("b", 2, "2026-12-10T12:00:00Z");
+    add("c", 3, "2026-12-12T12:00:00Z");
+    add("c-old", 3, "2026-12-01T12:00:00Z");
+    send("1", "/w", "m1");
+    ASSERT_TRUE(transport->wait_said("1. Project C"));
+    EXPECT_TRUE(transport->said("2. Project A"));
+    EXPECT_TRUE(transport->said("3. Project B"));
+    EXPECT_TRUE(transport->said("4. Empty"));
+
+    add("b-new", 2, "2026-12-13T12:00:00Z");
+    send("1", "/w 1", "m2");
+    send("1", "/n 1", "m3");
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_EQ(created[0].second.workspace_hash, workspaces[3].hash);
+    send("1", "/workspaces Project", "m4");
+    EXPECT_TRUE(transport->wait_said("1. Project B"));
+    EXPECT_TRUE(transport->wait_said("2. Project C"));
+}
+
 TEST_F(ChannelRouter, WorkspaceSearchAndNewUseTheLastListIndependentlyOfSessions) {
     add_workspace("其他");
     add_workspace("项目 Alpha");
@@ -490,6 +521,8 @@ TEST_F(ChannelRouter, ModeCommandsStayInBoundSessionWhileBusy) {
     sessions.set_busy(id, true);
     send("2", "/mode", "m3");
     EXPECT_TRUE(transport->wait_said("权限模式:默认权限 (default)"));
+    EXPECT_TRUE(transport->said("/pm auto  自动模式 (auto)"));
+    EXPECT_TRUE(transport->said("/pm auto-review  自动模式（试验） (auto-review)"));
     send("2", "/mode auto", "m4");
     EXPECT_TRUE(transport->wait_said("已切换权限模式为 自动模式 (auto)"));
     send("2", "/yolo", "m5");

@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { filterShortcuts, shortcutCatalog, shortcutLabel } from '../lib/appShortcuts.js';
-import { bindingLabel, captureShortcut, DEFAULT_SHORTCUTS, effectiveShortcut, getShortcutOverrides, shortcutStore, validateShortcut } from '../lib/shortcutBindings.js';
+import { bindingLabel, captureShortcut, effectiveShortcut, getShortcutOverrides, isMacShortcutHost,
+  shortcutDefaults, shortcutStore, validateShortcut } from '../lib/shortcutBindings.js';
 import { useShortcutPreferences } from '../lib/useShortcutPreferences.js';
 import { VsIcon } from './Icon.jsx';
 import { Modal } from './Modal.jsx';
 
+// Keep other descriptions searchable without repeating the action under each row.
+const contextualHints = new Set(['previewPresentation', 'alternateSend', 'dictation', 'history']);
+
 function ShortcutKeys({ label }) {
+  if (!label) return <span className="text-[12px] text-fg-mute">未设置</span>;
   return label.split('+').map((key, index) => (
-    <kbd key={`${index}-${key}`} className="inline-flex h-7 min-w-7 items-center justify-center rounded border border-border bg-surface-alt px-1.5 font-sans text-[12px] text-fg-2">{key}</kbd>
+    <kbd key={`${index}-${key}`} className="inline-flex h-7 min-w-7 items-center justify-center whitespace-nowrap rounded border border-border bg-surface-alt px-1.5 font-sans text-[12px] text-fg-2">{key}</kbd>
   ));
 }
 
@@ -19,17 +24,19 @@ function shortcutError(issue) {
   }
   if (issue.reason === 'storage') return '无法保存快捷键，请检查本地存储后重试。';
   if (issue.reason === 'reserved') return '此组合键由系统、浏览器或文本编辑保留，请换一组按键。';
-  if (issue.reason === 'modifier') return '请搭配 Ctrl、Cmd 或 Alt，或使用功能键，避免影响正常输入。';
+  if (issue.reason === 'modifier') return isMacShortcutHost()
+    ? '请搭配 Cmd、Option 或 Ctrl，或使用功能键。' : '请搭配 Ctrl 或 Alt，或使用功能键。';
   return '请按下完整的快捷键组合。';
 }
 
 function ShortcutEditor({ editing, onClose }) {
-  const [candidate, setCandidate] = useState(() => shortcutStore().getDraft(editing.id) || effectiveShortcut(editing.id));
+  const original = shortcutDefaults()[editing.id];
+  const [candidate, setCandidate] = useState(() => shortcutStore().getDraft(editing.id) || effectiveShortcut(editing.id) || original);
   const [error, setError] = useState(() => shortcutStore().getDraft(editing.id) ? shortcutError({ reason: 'storage' }) : '');
   const recordRef = useRef(null);
   const issue = validateShortcut(editing.id, candidate, getShortcutOverrides());
   const save = (value) => {
-    setCandidate(value || DEFAULT_SHORTCUTS[editing.id]);
+    setCandidate(value || original);
     const result = shortcutStore().save(editing.id, value);
     if (!result.ok) { setError(shortcutError(result)); return; }
     setCandidate(effectiveShortcut(editing.id));
@@ -65,7 +72,7 @@ function ShortcutEditor({ editing, onClose }) {
         </label>
         <div id="shortcut-record-error" role="status" className="mt-2 min-h-5 text-[12px] text-danger">{error || shortcutError(issue)}</div>
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <button type="button" onClick={() => save(null)} title={bindingLabel(DEFAULT_SHORTCUTS[editing.id])}
+          <button type="button" onClick={() => save(null)} title={bindingLabel(original)}
             className="mr-auto rounded px-2 py-1 text-[12px] text-fg-mute hover:bg-surface-hi hover:text-fg">恢复默认</button>
           {error && !issue && <button type="button" onClick={() => save(candidate)}
             className="rounded border border-border px-3 py-1 text-[12px] hover:bg-surface-hi">重试</button>}
@@ -102,7 +109,7 @@ export function ShortcutsSettings() {
               <div key={row.id} data-shortcut-id={row.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
                 <dt className="min-w-0 flex-1 basis-48">
                   <div className="text-[13px] text-fg">{row.title}</div>
-                  {row.description && <div className="mt-0.5 text-[11px] text-fg-mute">{row.description}</div>}
+                  {contextualHints.has(row.id) && <div className="mt-0.5 text-[11px] text-fg-mute">{row.description}</div>}
                 </dt>
                 <dd className="flex max-w-full flex-wrap items-center justify-end gap-2">
                   {row.bindings.map((id) => (

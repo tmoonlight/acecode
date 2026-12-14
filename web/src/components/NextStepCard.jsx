@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { clsx } from '../lib/format.js';
 import { appShortcutContextAllows } from '../lib/appShortcuts.js';
-import { matchesShortcutBinding } from '../lib/shortcutBindings.js';
+import { isMacShortcutHost, matchesShortcutBinding, primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { VsIcon } from './Icon.jsx';
 
-const CONFIRM_SHORTCUT = { code: 'Enter', key: 'Enter', control: true };
+const CONFIRM_SHORTCUT = { code: 'Enter', key: 'Enter', ...(isMacShortcutHost() ? { command: true } : { control: true }) };
 
 // 回合末尾的「下一步」框(仿 Claude 桌面版 wrap_up):模型在 task_complete 里给出的
 // 问题与 1–2 个回复按钮,第一个是推荐项。点按钮把按钮文字作为用户回复发出;
@@ -59,7 +59,7 @@ export function NextStepCard({ step, onReply, onDismiss, sending = false }) {
               disabled={sending}
               ref={index === 0 ? primaryRef : undefined}
               data-next-step-primary={index === 0 ? 'true' : undefined}
-              aria-keyshortcuts={index === 0 ? 'Control+Enter' : undefined}
+              aria-keyshortcuts={index === 0 ? (isMacShortcutHost() ? 'Meta+Enter' : 'Control+Enter') : undefined}
               onClick={() => onReply?.(label)}
               className={clsx(
                 'inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-md px-3 text-[12px] font-medium transition',
@@ -72,7 +72,7 @@ export function NextStepCard({ step, onReply, onDismiss, sending = false }) {
               <span className="min-w-0 truncate">{label}</span>
               {index === 0 && (
                 <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-1">
-                  <kbd className="inline-flex h-5 items-center rounded border border-current px-1 font-sans text-[11px] leading-none">Ctrl</kbd>
+                  <kbd className="inline-flex h-5 items-center rounded border border-current px-1 font-sans text-[11px] leading-none">{primaryKeyLabel()}</kbd>
                   <kbd className="inline-flex h-5 w-5 items-center justify-center rounded border border-current">
                     <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12.5 3v5a2 2 0 0 1-2 2h-7m3-3-3 3 3 3" />

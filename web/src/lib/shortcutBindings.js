@@ -1,4 +1,5 @@
 import { readWithFallback, writeSafely } from './usePreference.js';
+import { isDesktopShell } from './desktopShellMode.js';
 
 const binding = (code, key, extra = {}) => Object.freeze({ code, key, ...extra });
 export const APP_SHORTCUTS = Object.freeze({
@@ -20,6 +21,8 @@ export const APP_SHORTCUTS = Object.freeze({
 export const CONTEXT_SHORTCUTS = Object.freeze({
   find: binding('KeyF', 'F', { optionalShift: true }),
   send: binding('Enter', 'Enter', { unmodified: true }),
+  alternateSend: binding('Enter', 'Enter'),
+  forkSend: binding('Enter', 'Enter', { alt: true }),
   newline: binding('Enter', 'Enter', { unmodified: true, shift: true }),
   historyPrevious: binding('ArrowUp', '↑', { unmodified: true }),
   historyNext: binding('ArrowDown', '↓', { unmodified: true }),
@@ -29,6 +32,33 @@ export const CONTEXT_SHORTCUTS = Object.freeze({
   dismiss: binding('Escape', 'Esc', { unmodified: true }),
 });
 export const DEFAULT_SHORTCUTS = Object.freeze({ ...APP_SHORTCUTS, ...CONTEXT_SHORTCUTS });
+
+// A Mac Control chord may be an editor or shell command (e.g. Ctrl+D, Ctrl+K).
+// Keep it distinct from Command, including when both are required.
+const macBinding = (code, key, extra = {}) => binding(code, key, { command: true, ...extra });
+const MAC_ACTIONS = Object.freeze({
+  newSession: macBinding('KeyN', 'N'),
+  toggleSidebar: macBinding('KeyB', 'B'),
+  dictation: macBinding('KeyD', 'D'),
+  previewPresentation: macBinding('KeyF', 'F', { control: true }),
+  revealPreviewFile: macBinding('BracketLeft', '[', { alt: true }),
+  stop: macBinding('Period', '.'),
+  back: macBinding('BracketLeft', '['),
+  forward: macBinding('BracketRight', ']'),
+});
+const MAC_DEFAULTS = Object.freeze({
+  ...Object.fromEntries(Object.entries(DEFAULT_SHORTCUTS).map(([id, spec]) => [
+    id, spec.unmodified || spec.control ? spec : Object.freeze({ ...spec, command: true }),
+  ])),
+  ...MAC_ACTIONS,
+});
+// Browsers own Cmd+N for opening a new window.
+const MAC_BROWSER_DEFAULTS = Object.freeze({ ...MAC_DEFAULTS, newSession: macBinding('KeyN', 'N', { alt: true }) });
+
+export function shortcutDefaults(mac = isMacShortcutHost()) {
+  if (!mac) return DEFAULT_SHORTCUTS;
+  return isDesktopShell() ? MAC_DEFAULTS : MAC_BROWSER_DEFAULTS;
+}
 export const SHORTCUT_STORAGE_KEY = 'acecode.shortcuts.v1';
 export const APP_SHORTCUT_BROWSER_GUARD = Symbol('ace-shortcut-browser-guard');
 const EMPTY = Object.freeze({});
@@ -41,8 +71,13 @@ const KEY_NAMES = Object.freeze({
 });
 const keyName = (code) => KEY_NAMES[code] || (/^Key[A-Z]$/.test(code) ? code.slice(3)
   : /^Digit[0-9]$/.test(code) ? code.slice(5) : /^F([1-9]|1[0-2])$/.test(code) ? code : '');
-export const isMacShortcutHost = (win = globalThis.window) => win?.__ACECODE_OS__
-  ? win.__ACECODE_OS__ === 'macos' : /Mac|iPhone|iPad/i.test(win?.navigator?.platform || '');
+export function isMacShortcutHost(win = globalThis.window) {
+  if (win?.__ACECODE_OS__) return win.__ACECODE_OS__ === 'macos';
+  const nav = win?.navigator;
+  return /Mac|iPhone|iPad/i.test(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || '');
+}
+const COMMAND_KEY_LABEL = '⌘ Cmd';
+export const primaryKeyLabel = (mac = isMacShortcutHost()) => mac ? COMMAND_KEY_LABEL : 'Ctrl';
 
 export function isShortcutRecording(event) {
   return !!event?.target?.closest?.('[data-shortcut-recorder]');
@@ -50,16 +85,20 @@ export function isShortcutRecording(event) {
 export function isShortcutComposing(event) {
   return !event || event.isComposing || event.nativeEvent?.isComposing
     || event.keyCode === 229 || event.which === 229 || event.nativeEvent?.keyCode === 229
-    || event.nativeEvent?.which === 229 || event.getModifierState?.('AltGraph');
+    || event.nativeEvent?.which === 229
+    // Some Mac browsers expose Option as AltGraph, even in a Command chord.
+    || (event.getModifierState?.('AltGraph') && !(event.altKey && event.metaKey && isMacShortcutHost()));
 }
 
-// Stored overrides use explicit modifiers. Legacy defaults keep Ctrl/Cmd parity.
+// Recorded shortcuts are physical and exact. Defaults also allow key fallback.
 export function matchesShortcutBinding(event, spec) {
   if (!spec || isShortcutComposing(event) || isShortcutRecording(event)) return false;
   if (spec.modifiers) {
     if (Boolean(event.ctrlKey) !== spec.modifiers.ctrl || Boolean(event.metaKey) !== spec.modifiers.meta) return false;
   } else if (spec.unmodified) {
     if (event.ctrlKey || event.metaKey) return false;
+  } else if (spec.command) {
+    if (!event.metaKey || Boolean(event.ctrlKey) !== Boolean(spec.control)) return false;
   } else if (spec.control ? (!event.ctrlKey || event.metaKey)
     : ((!event.ctrlKey && !event.metaKey) || (event.ctrlKey && event.metaKey))) return false;
   if (Boolean(event.altKey) !== Boolean(spec.alt)) return false;
@@ -77,8 +116,9 @@ export function matchesShortcutBinding(event, spec) {
 export function bindingLabel(spec, mac = isMacShortcutHost()) {
   if (!spec) return '';
   const modifiers = spec.modifiers
-    ? [spec.modifiers.ctrl && 'Ctrl', spec.modifiers.meta && 'Cmd']
-    : [!spec.unmodified && (spec.control || !mac ? 'Ctrl' : 'Cmd')];
+    ? [spec.modifiers.ctrl && 'Ctrl', spec.modifiers.meta && COMMAND_KEY_LABEL]
+    : [spec.control && 'Ctrl', spec.command && COMMAND_KEY_LABEL,
+      !spec.unmodified && !spec.control && !spec.command && primaryKeyLabel(mac)];
   return [...modifiers, spec.alt && (mac ? 'Option' : 'Alt'), spec.shift && 'Shift', spec.key].filter(Boolean).join('+');
 }
 
@@ -105,12 +145,17 @@ export function shortcutEventVariants(spec) {
 function validOverride(value) {
   return value && keyName(value.code) && value.key === keyName(value.code)
     && typeof value.modifiers?.ctrl === 'boolean' && typeof value.modifiers?.meta === 'boolean'
-    && typeof value.alt === 'boolean' && typeof value.shift === 'boolean'
-    && !(value.modifiers.ctrl && value.modifiers.meta);
+    && typeof value.alt === 'boolean' && typeof value.shift === 'boolean';
 }
 
 function keyReservation(id, spec) {
   const primary = spec.modifiers?.ctrl || spec.modifiers?.meta;
+  const cmd = spec.modifiers?.meta;
+  if (cmd && (!isMacShortcutHost() || ['KeyQ', 'Space', 'Backquote'].includes(spec.code)
+      || (!spec.shift && !spec.modifiers.ctrl && ['KeyH', 'KeyM'].includes(spec.code))
+      || (spec.alt && spec.code === 'Escape')
+      || (spec.shift && /^Digit[3456]$/.test(spec.code)))) return 'reserved';
+  const ownNewSession = id === 'newSession' && cmd && !spec.modifiers.ctrl && !spec.shift && isDesktopShell();
   const ownHistoryKey = spec.code === 'KeyZ' && ((id === 'undo' && !spec.shift) || (id === 'redo' && spec.shift));
   // 与浏览器一样用 Ctrl+Shift+T 重新打开关闭的标签页:它自己录回这个组合不算占用浏览器按键。
   const ownReopenKey = id === 'reopenPreviewTab' && spec.code === 'KeyT' && spec.shift;
@@ -121,8 +166,8 @@ function keyReservation(id, spec) {
   }
   // These chords are browser/OS focus, editing or native-window commands.
   if (spec.code === 'Tab' || (spec.code === 'F11' && !primary && !spec.alt)
-      || (spec.alt && spec.code === 'F4') || (spec.modifiers?.meta && !isMacShortcutHost())
-      || (primary && !spec.alt && !ownHistoryKey && !ownReopenKey && ['KeyC', 'KeyV', 'KeyX', 'KeyA', 'KeyZ', 'KeyY', 'KeyL', 'KeyT', 'KeyW', 'KeyN', 'KeyR', 'KeyO'].includes(spec.code))
+      || (spec.alt && spec.code === 'F4')
+      || (primary && !spec.alt && !ownHistoryKey && !ownReopenKey && !ownNewSession && ['KeyC', 'KeyV', 'KeyX', 'KeyA', 'KeyZ', 'KeyY', 'KeyL', 'KeyT', 'KeyW', 'KeyN', 'KeyR', 'KeyO'].includes(spec.code))
       || (!primary && spec.alt && ['ArrowLeft', 'ArrowRight'].includes(spec.code))) return 'reserved';
   if (spec.code === 'F3' && id !== 'find') return 'reserved';
   return null;
@@ -140,12 +185,15 @@ export function shortcutBindingsConflict(a, b) {
 }
 
 export function validateShortcut(id, spec, overrides = EMPTY) {
-  if (!Object.hasOwn(DEFAULT_SHORTCUTS, id)) return { reason: 'invalid' };
-  if (spec !== DEFAULT_SHORTCUTS[id] && !validOverride(spec)) return { reason: 'invalid' };
+  const defaults = shortcutDefaults();
+  if (!Object.hasOwn(defaults, id)) return { reason: 'invalid' };
+  if (spec !== defaults[id] && !validOverride(spec)) return { reason: 'invalid' };
   const reserved = spec.modifiers && keyReservation(id, spec);
   if (reserved) return { reason: reserved };
-  for (const [other, original] of Object.entries(DEFAULT_SHORTCUTS)) {
-    if (other !== id && shortcutBindingsConflict(spec, overrides[other] || original)) return { reason: 'conflict', conflict: other };
+  for (const other of Object.keys(defaults)) {
+    if (other === id) continue;
+    const active = effectiveShortcut(other, overrides, defaults);
+    if (active && shortcutBindingsConflict(spec, active)) return { reason: 'conflict', conflict: other };
   }
   return null;
 }
@@ -158,7 +206,27 @@ function normalizeOverrides(value) {
     result[id] = Object.freeze({ code: spec.code, key: spec.key,
       modifiers: Object.freeze({ ctrl: spec.modifiers.ctrl, meta: spec.modifiers.meta }), alt: spec.alt, shift: spec.shift });
   }
-  if (Object.entries(result).some(([id, spec]) => validateShortcut(id, spec, result))) return EMPTY;
+  // An older custom chord can own a newly introduced default. Keep the
+  // customization and leave only that default unassigned until it is released.
+  // Recheck after removing a corrupt override since its default is now active.
+  let removed;
+  do {
+    removed = false;
+    for (const [id, spec] of Object.entries(result)) {
+      if (!spec) continue;
+      const issue = validateShortcut(id, spec, result);
+      if (!issue) continue;
+      const other = issue.conflict;
+      const newDefault = ['alternateSend', 'forkSend'].includes(other)
+        || (isMacShortcutHost() && Object.hasOwn(MAC_ACTIONS, other));
+      if (!result[other] && newDefault) {
+        result[other] = null;
+      } else {
+        delete result[id];
+        removed = true;
+      }
+    }
+  } while (removed);
   return Object.freeze(result);
 }
 
@@ -183,12 +251,13 @@ export function createShortcutStore(storage, events) {
     save(id, value) {
       // Read again before write so other windows' changes are not overwritten.
       const latest = read();
-      const issue = validateShortcut(id, value || DEFAULT_SHORTCUTS[id], latest);
+      const original = shortcutDefaults()[id];
+      const issue = validateShortcut(id, value || original, latest);
       if (issue) return { ok: false, ...issue };
-      const next = { ...latest };
-      if (value) next[id] = value; else delete next[id];
+      const next = Object.fromEntries(Object.entries(latest).filter(([, spec]) => spec));
+      if (value && value !== original) next[id] = value; else delete next[id];
       if (!writeSafely(SHORTCUT_STORAGE_KEY, next, storage)) {
-        drafts.set(id, value || DEFAULT_SHORTCUTS[id]);
+        drafts.set(id, value || original);
         return { ok: false, reason: 'storage' };
       }
       drafts.delete(id);
@@ -208,7 +277,9 @@ export function shortcutStore() {
   return singleton;
 }
 export const getShortcutOverrides = () => shortcutStore().getSnapshot();
-export const effectiveShortcut = (id, overrides = getShortcutOverrides()) => overrides[id] || DEFAULT_SHORTCUTS[id];
+export function effectiveShortcut(id, overrides = getShortcutOverrides(), defaults = shortcutDefaults()) {
+  return Object.hasOwn(overrides, id) ? overrides[id] : defaults[id];
+}
 export const isCustomShortcut = (id) => Object.hasOwn(getShortcutOverrides(), id);
 export const isShortcut = (event, id) => matchesShortcutBinding(event, effectiveShortcut(id));
 export const isDismissShortcut = (event) => isShortcut(event, 'dismiss');
@@ -216,7 +287,7 @@ export const shortcutEventConsumed = (event) => event.defaultPrevented
   && !(event.nativeEvent || event)[APP_SHORTCUT_BROWSER_GUARD];
 
 export function composerShortcutAction(event, desktop = false, overrides = getShortcutOverrides()) {
-  if (isShortcutComposing(event)) return null;
+  if (isShortcutComposing(event) || isShortcutRecording(event)) return null;
   const matches = (id) => matchesShortcutBinding(event, effectiveShortcut(id, overrides));
   const custom = (id) => Object.hasOwn(overrides, id);
   if (matches('send')) return 'send';
@@ -226,12 +297,10 @@ export function composerShortcutAction(event, desktop = false, overrides = getSh
         && !event.ctrlKey && !event.metaKey && !event.altKey) return null;
     return 'newline';
   }
-  // 发送的另外两种方式(与 Claude 桌面版一致,Ctrl 与 Cmd 都认):
-  //   Ctrl+Enter      回复中排到回合结束再发,空闲时等同发送;
-  //   Ctrl+Alt+Enter  复制当前会话,在分叉出的新会话里发送。
-  const primary = event.ctrlKey || event.metaKey;
-  if (event.key === 'Enter' && primary && !event.shiftKey) return event.altKey ? 'fork' : 'queue';
-  if (event.key === 'Enter' && !event.shiftKey && !custom('send')) return 'send';
+  if (matches('alternateSend')) return 'queue';
+  if (matches('forkSend')) return 'fork';
+  // An obsolete modified Enter must never fall through to ordinary send.
+  if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !custom('send')) return 'send';
   if (custom('newline') && matchesShortcutBinding(event, CONTEXT_SHORTCUTS.newline)) return 'ignore';
   return null;
 }

@@ -38,11 +38,10 @@ assert.doesNotMatch(
 // Enter 只添加（保存当前批注），Ctrl/Cmd+Enter 才保存并发送。
 assert.match(component, /if \(event\.key === 'Enter' && \(event\.ctrlKey \|\| event\.metaKey\)\)/);
 assert.match(component, /sendAfterSaveRef\.current = true;/);
-const hint = component.match(/showTooltip\(event, '添加批注', '([^']+)'\)/g) || [];
+const hint = component.match(/showTooltip\(event, '添加批注', `([^`]+)`\)/g) || [];
 assert.equal(hint.length, 2, '添加批注按钮的指针与键盘路径都要给提示');
 for (const call of hint) {
-  assert.match(call, /Enter 添加 · Ctrl\+Enter 发送/, `提示文案要与行为一致，实际: ${call}`);
-  assert.doesNotMatch(call, /(?<!Ctrl\+)Enter 发送/, 'Enter 不发送，提示不能写「Enter 发送」');
+  assert.ok(call.includes('Enter 添加 · ${primaryKeyLabel()}+Enter 发送'), `提示文案要与行为一致，实际: ${call}`);
 }
 
 console.log('[pass] 批注轮询在读取失败后继续重试，浮窗快捷键提示与实际行为一致');

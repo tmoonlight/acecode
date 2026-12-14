@@ -182,6 +182,7 @@ import {
 } from './lib/sessionJump.js';
 import { createLastSessionRecorder, restoreLastSession } from './lib/lastSessionMemory.js';
 import { threadSessionTargetFromClickEvent } from './lib/fileLink.js';
+import { DesktopAccountContext, useDesktopAccount } from './lib/useDesktopAccount.js';
 import { desktopUiMode } from './lib/desktopShellMode.js';
 import {
   initialDesktopStartupProgress,
@@ -610,6 +611,8 @@ export function App() {
   }
   const navHistoryRef = useRef(navHistory);
   const desktopModeRef = useRef(desktopUiMode());
+  const desktopAccount = useDesktopAccount(authState === 'ok' && desktopModeRef.current !== 'browser',
+    setModelProfileRevision);
   const startupOpenTargetRef = useRef(
     typeof window === 'undefined' ? null : openSessionTargetFromSearch(window.location.search),
   );
@@ -1120,7 +1123,7 @@ export function App() {
       return undefined;
     }
     let cancelled = false;
-    Promise.allSettled([api.getDesktopOnboarding(), api.listModels()])
+    Promise.allSettled([api.getDesktopOnboarding(), api.listModels(true)])
       .then(([statusResult, modelsResult]) => {
         if (cancelled || statusResult.status !== 'fulfilled') return;
         setGuidedTourState({
@@ -1882,7 +1885,7 @@ export function App() {
     setGuidedTourForced(true);
     navigateToRef(homeRefFromWorkspace(activeRefRef.current || {}, activeRefRef.current, health));
     try {
-      const models = await api.listModels();
+      const models = await api.listModels(true);
       setGuidedTourState((prev) => ({
         ...prev,
         hasModel: desktopGuidedTourHasModel(models),
@@ -2334,6 +2337,7 @@ export function App() {
   });
 
   return (
+    <DesktopAccountContext.Provider value={desktopAccount}>
     <SlashCommandsProvider workspaceHash={commandWorkspaceHash}>
     <SubagentAvatarStyleProvider value={subagentAvatarStyle}>
     <WeatherPlacementProvider value={weatherPlacement}>
@@ -2694,5 +2698,6 @@ export function App() {
     </WeatherPlacementProvider>
     </SubagentAvatarStyleProvider>
     </SlashCommandsProvider>
+    </DesktopAccountContext.Provider>
   );
 }

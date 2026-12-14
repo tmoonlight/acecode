@@ -13,7 +13,7 @@ import {
   setAnnotationChromeSuspended,
 } from '../lib/annotationChromeSuspension.js';
 import { dialogEnterAction, resolveDialogTabTarget } from '../lib/dialogKeyboard.js';
-import { isDismissShortcut, isShortcutComposing } from '../lib/shortcutBindings.js';
+import { isDismissShortcut, isShortcutComposing, primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { focusAnnotationDescription } from '../lib/annotationFocus.js';
 import { PageAnnotationTextField } from './PageAnnotationTextField.jsx';
 import { toast } from './Toast.jsx';
@@ -1048,9 +1048,9 @@ export function PageAnnotationPopup({
       <div className="ace-annotation-actions">
         {adjusting && <button type="button" className="ace-annotation-cancel" disabled={working} onClick={close}>取消</button>}
         <button type="submit" aria-label="保存批注" data-ace-dialog-primary="true"
-          onPointerEnter={event => showTooltip(event, '添加批注', 'Enter 添加 · Ctrl+Enter 发送')}
+          onPointerEnter={event => showTooltip(event, '添加批注', `Enter 添加 · ${primaryKeyLabel()}+Enter 发送`)}
           onPointerLeave={hideTooltip}
-          onFocus={event => showTooltip(event, '添加批注', 'Enter 添加 · Ctrl+Enter 发送')}
+          onFocus={event => showTooltip(event, '添加批注', `Enter 添加 · ${primaryKeyLabel()}+Enter 发送`)}
           onBlur={hideTooltip}
           disabled={working || saving || snapshot.original || !hasDraft} className="ace-annotation-submit">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

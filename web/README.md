@@ -30,6 +30,25 @@ pnpm dev             # 默认将 /api 与 /ws 代理到 127.0.0.1:28080
 
 这种手动方式需要自行在另一个终端启动 `acecode daemon --foreground --port=28080`。若要验证嵌入 `acecode` 的生产静态资源而非热更新页面，使用 `scripts/dev_web.bat --embedded` 或 `./scripts/dev_web.sh --embedded`；该显式模式会重新构建 `web/dist` 和 native daemon。
 
+## macOS 快捷键
+
+按 `Cmd+/` 打开“设置 → 快捷键”。可搜索 `Cmd`、`Command` 和 `⌘`，也可直接输入 `⇧⌘T` 等组合。录入有效组合后立即生效，恢复默认只影响当前操作。
+
+| 操作 | Windows / Linux | macOS 桌面版 |
+| --- | --- | --- |
+| 新建会话 | Ctrl+Alt+N | Cmd+N |
+| 聚焦输入框 | Ctrl+Alt+I | Cmd+Option+I |
+| 左侧项目栏 / 右侧面板 | Ctrl+Alt+B / Ctrl+Alt+E | Cmd+B / Cmd+Option+E |
+| 后退 / 前进 | Ctrl+Shift+- / Ctrl+- | Cmd+[ / Cmd+] |
+| 全局搜索 / 会话内查找 | Ctrl+K / Ctrl+F | Cmd+K / Cmd+F |
+| 打开设置 / 快捷键 | Ctrl+, / Ctrl+/ | Cmd+, / Cmd+/ |
+| 停止执行 / 录音 | Ctrl+Shift+. / Ctrl+D | Cmd+. / Cmd+D |
+| 全屏演示 / 在文件列表展示 | Ctrl+F11 / Ctrl+[ | Ctrl+Cmd+F / Cmd+Option+[ |
+| 重新打开关闭的标签页 | Ctrl+Shift+T | Cmd+Shift+T |
+| 插话或排队 / 在分叉会话中发送 | Ctrl+Enter / Ctrl+Alt+Enter | Cmd+Enter / Cmd+Option+Enter |
+
+Mac 浏览器中用 `Cmd+Option+N` 新建会话。控制台沿用 Ctrl+反引号，Cmd+反引号留给系统切换窗口。出现“下一步”卡片时，Cmd+Enter 优先确认首个建议，保留输入框草稿。
+
 ## 全屏热浪快捷键
 
 在 Web 界面按 **Ctrl+O**，播放与 `demo/index.html` 中「测试完整动画」相同的一轮效果：彩边渐入、底部中央热浪、短暂停留、渐出关闭，默认约三秒。文字和弹窗一起轻微扭曲，输入焦点和草稿保持不变。

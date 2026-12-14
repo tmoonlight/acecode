@@ -133,6 +133,11 @@ void WebServer::Impl::register_models() {
             std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
             sync_model_config_from_disk_locked();
             auto arr = list_models(*deps.app_config);
+            if (deps.desktop_managed && is_loopback_address(req.remote_ip_address) &&
+                req.url_params.get("session_models")) {
+                auto managed = list_desktop_models(*deps.app_config);
+                arr.insert(arr.end(), managed.begin(), managed.end());
+            }
             crow::response r(arr.dump());
             r.add_header("Content-Type", "application/json");
             return with_cors(req, std::move(r));

@@ -1,4 +1,4 @@
-import { CONTEXT_SHORTCUTS, effectiveShortcut, getShortcutOverrides, isShortcutComposing,
+import { shortcutDefaults, effectiveShortcut, getShortcutOverrides, isShortcutComposing,
   isShortcutRecording, matchesShortcutBinding } from './shortcutBindings.js';
 
 // Each editor owns its history. 'ignore' blocks obsolete native/Slate defaults.
@@ -8,7 +8,7 @@ export function editingHistoryAction(event, overrides = getShortcutOverrides()) 
     if (matchesShortcutBinding(event, effectiveShortcut(id, overrides))) return id;
   }
   for (const id of ['undo', 'redo']) {
-    if (Object.hasOwn(overrides, id) && matchesShortcutBinding(event, CONTEXT_SHORTCUTS[id])) return 'ignore';
+    if (Object.hasOwn(overrides, id) && matchesShortcutBinding(event, shortcutDefaults()[id])) return 'ignore';
   }
   return null;
 }
@@ -32,7 +32,7 @@ export function handleNativeHistoryKey(event, doc = globalThis.document) {
   const action = editingHistoryAction(event);
   if (!action) return false;
   // Preserve the browser's native path when this is already its normal key.
-  if (action !== 'ignore' && matchesShortcutBinding(event, CONTEXT_SHORTCUTS[action])) return false;
+  if (action !== 'ignore' && matchesShortcutBinding(event, shortcutDefaults()[action])) return false;
   event.preventDefault();
   event.stopPropagation();
   if (!event.repeat && action !== 'ignore') doc?.execCommand?.(action);

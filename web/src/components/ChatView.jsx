@@ -259,6 +259,7 @@ import {
   resolveHomeModelName,
   selectedModelName,
   sessionModelReloadFeedback,
+  sessionPickerOptions,
   withCreateSessionPreferences,
 } from '../lib/sessionModel.js';
 import { composerReasoningOptions, nextReasoningEffort } from '../lib/modelReasoning.js';
@@ -2574,7 +2575,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (!sid) {
       setModelState(null);
       Promise.allSettled([
-        api.listModels(),
+        api.listModels(true),
         api.getDefaultModel(),
       ]).then(([modelsResult, defaultResult]) => {
         if (cancelled) return;
@@ -2586,12 +2587,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         const defaultName = defaultResult.status === 'fulfilled'
           ? (defaultResult.value?.name || defaultResult.value?.default_model_name || '')
           : '';
-        setHomeModelName(resolveHomeModelName(options, defaultName, ''));
+        setHomeModelName(previous => resolveHomeModelName(options, defaultName, previous));
       });
       return () => { cancelled = true; };
     }
 
-    api.listModels()
+    api.listModels(true)
       .then((list) => {
         if (!cancelled) {
           setModelOptions(normalizeModelOptions(list));
@@ -2631,8 +2632,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     void requestSavedModelReasoningSync(api);
     try {
       const requests = targetSid
-        ? [api.listModels(), api.reloadSessionModel(targetSid)]
-        : [api.listModels(), api.getDefaultModel(), api.getDefaultPermissionMode()];
+        ? [api.listModels(true), api.reloadSessionModel(targetSid)]
+        : [api.listModels(true), api.getDefaultModel(), api.getDefaultPermissionMode()];
       const [modelsResult, stateResult, permissionResult] = await Promise.allSettled(requests);
       if (targetSid && sidRef.current !== targetSid) return;
       const nextOptions = modelsResult.status === 'fulfilled'
@@ -2648,7 +2649,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         const defaultName = stateResult.status === 'fulfilled'
           ? (stateResult.value?.name || stateResult.value?.default_model_name || '')
           : '';
-        setHomeModelName(resolveHomeModelName(nextOptions, defaultName, ''));
+        setHomeModelName(previous => resolveHomeModelName(nextOptions, defaultName, previous));
         if (permissionResult?.status === 'fulfilled') {
           setPermissionMode(normalizePermissionMode(permissionResult.value?.mode));
         }
@@ -4710,6 +4711,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const previousName = String(homeModelName || '');
     if (!nextName || nextName === previousName || modelRefreshing || modelSwitching || reasoningSwitching) return;
     setHomeModelName(nextName);
+    // Managed profiles exist only for this account. New session creation already
+    // sends the selected name. Keep the user's persisted local default intact.
+    if (modelOptions.some(option => option.managed && option.name === nextName)) return;
     setModelSwitching(true);
     try {
       const state = await api.setDefaultModel(nextName);
@@ -5661,12 +5665,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     usage: null,
     contextWindow: homeContextWindow,
   }), [homeContextWindow]);
-  const displayedModelOptions = useMemo(() => {
-    const currentName = selectedModelName(modelState);
-    if (!currentName || modelOptions.some((m) => m.name === currentName)) return modelOptions;
-    const normalized = normalizeModelState(modelState);
-    return normalized ? [normalized, ...modelOptions] : modelOptions;
-  }, [modelOptions, modelState]);
+  const displayedModelOptions = useMemo(() =>
+    sessionPickerOptions(modelOptions, modelState), [modelOptions, modelState]);
   // 当前/首屏模型的池负载(按 model id 精确匹配 modelPoolName;未命中 → null)。
   const sideChatModel = displayedModelOptions.find((model) => model.name === sideChatState.modelName) || modelState;
 

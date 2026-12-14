@@ -1,3 +1,5 @@
+import { shortcutLabel } from './appShortcuts.js';
+
 // 设置 > 常规 > 输入框「后续消息处理方式」(daemon 的 web_ui.busy_send_mode):回复中按 Enter /
 // 发送按钮是插话(steer,插进当前回合,模型下一步读到)还是排队(queue,回合结束后再发)。
 export const BUSY_SEND_MODES = Object.freeze(['steer', 'queue']);
@@ -45,6 +47,9 @@ export function getInputBarActionState({
   // 回复中有内容时 Enter / 发送按钮默认是「插话」:插进当前回合,模型下一步读到(steer);
   // 排到回合结束是 Ctrl+Enter,不占按钮。设置里选了排队时两者对调(见 busySendAction)。
   const mode = isResume ? 'resume' : isStop ? 'stop' : isBusy ? (canSteer ? 'steer' : 'queue') : 'send';
+  const send = shortcutLabel('send');
+  const newline = shortcutLabel('newline');
+  const alternate = isBusy && shortcutLabel('alternateSend');
   return {
     hasText,
     hasExtras: !!hasExtras,
@@ -54,18 +59,18 @@ export function getInputBarActionState({
     canAbort: isBusy,
     submitLabel: isResume ? '继续' : isStop ? '停止' : mode === 'queue' ? '排队' : '发送',
     submitTitle: isResume
-      ? '继续发送排队的消息 (Enter)'
-      : isStop ? '停止当前任务' : mode === 'queue' ? '排队下一条 (Enter)' : '发送 (Enter)',
+      ? `继续发送排队的消息 (${send})`
+      : isStop ? '停止当前任务' : mode === 'queue' ? `排队下一条 (${send})` : `发送 (${send})`,
     helperText: isResume
-      ? 'Enter 继续发送排队的消息 · Shift+Enter 换行 · 上下键切换历史消息'
+      ? `${send} 继续发送排队的消息 · ${newline} 换行 · 上下键切换历史消息`
       : isStop
-        ? '输入消息可排队 · Shift+Enter 换行 · 上下键切换历史消息'
+        ? `输入消息可排队 · ${newline} 换行 · 上下键切换历史消息`
         : mode === 'queue'
-          ? 'Enter 排队 · Shift+Enter 换行 · 上下键切换历史消息'
-        : isBusy
+          ? `${send} 排队 · ${newline} 换行 · 上下键切换历史消息`
+        : alternate
           ? (normalizeBusySendMode(busySendMode) === 'queue'
-            ? 'Enter 排到回合结束 · Ctrl+Enter 插话 · Shift+Enter 换行'
-            : 'Enter 发送 · Ctrl+Enter 排到回合结束 · Shift+Enter 换行')
-          : 'Enter 发送 · Shift+Enter 换行 · 上下键切换历史消息',
+            ? `${send} 排到回合结束 · ${alternate} 插话 · ${newline} 换行`
+            : `${send} 发送 · ${alternate} 排到回合结束 · ${newline} 换行`)
+          : `${send} 发送 · ${newline} 换行 · 上下键切换历史消息`,
   };
 }

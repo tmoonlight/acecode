@@ -61,6 +61,7 @@ function Fixture(){
   <PreviewDetailsPanel owner={owner} api={api} cwd="C:/fixture" tabs={[tab]} activeTab={tab}
    changeGroups={[{file:'source.js',totalAdditions:1,totalDeletions:1,hunks:[{old_start:1,old_count:1,new_start:1,new_count:1,lines:[{kind:'removed',text:'old text'},{kind:'added',text:'new text'}]}]}]}
    maximized={p.sidePanelMaximized} presenting={active} onTogglePresentation={toggle}
+   onLocateFile={file=>{window.locatedFile=file;}}
    listPane={p.sidePanelListCollapsed?null:<aside id="right" style={{width:'100%'}}>File list</aside>}
    listVisible={!p.sidePanelListCollapsed} listCollapsible listWidth={140}
    onToggleSidePanelList={()=>change('sidePanelListCollapsed')}
@@ -97,6 +98,25 @@ try {
  const errors=[];page.on('pageerror',error=>{errors.push(error.message);console.error('[pageerror]',error.message);});
  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__preview-presentation`);
  const editor=page.locator('.ace-file-text-editor');await editor.waitFor();
+ const mac = await browser.newPage({viewport:{width:1360,height:850}});
+ mac.on('pageerror', error => errors.push(error.message));
+ await mac.addInitScript(() => { window.__ACECODE_OS__ = 'macos'; });
+ await mac.goto(page.url());
+ const macEditor = mac.locator('.ace-file-text-editor');
+ await macEditor.fill('Mac draft');
+ await macEditor.press('Control+Meta+f');
+ await mac.waitForFunction(() => window.fixture.active);
+ await macEditor.press('Control+Meta+f');
+ await mac.waitForFunction(() => !window.fixture.active);
+ await macEditor.press('Meta+Alt+[');
+ assert.deepEqual(await mac.evaluate(() => window.locatedFile), {cwd:'C:/fixture',path:'source.js'});
+ assert.equal(await macEditor.inputValue(), 'Mac draft');
+ await macEditor.press('Meta+s');
+ await mac.waitForFunction(() => window.fixture.saves === 1);
+ await macEditor.click({button:'right'});
+ await mac.getByRole('menuitem').filter({hasText:'Ctrl+⌘ Cmd+F'}).waitFor();
+ await mac.close();
+ console.log('[pass] Mac presentation toggle, file reveal, save and menu hint in the preview editor');
  const fileActions=page.getByRole('button',{name:'文件操作',exact:true});
  const fileMenu=page.getByRole('menu',{name:'文件操作',exact:true});
  async function chooseFileAction(name) {

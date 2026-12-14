@@ -1,4 +1,5 @@
 import './desktopOffice.test.js';
+import './desktopAccount.test.js';
 import './pageAnnotations.test.js';
 import './annotationChromeSuspension.test.js';
 import './pageAnnotationText.test.js';

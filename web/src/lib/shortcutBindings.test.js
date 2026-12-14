@@ -51,6 +51,8 @@ malformed.setItem(SHORTCUT_STORAGE_KEY, '{broken');
 assert.deepEqual(createShortcutStore(malformed).getSnapshot(), {});
 malformed.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newSession: chord('KeyI') }));
 assert.deepEqual(createShortcutStore(malformed).getSnapshot(), {}, 'conflicting storage falls back to valid defaults');
+malformed.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newSession: chord('KeyI'), focusInput: chord('KeyB'), search: custom }));
+assert.deepEqual(createShortcutStore(malformed).getSnapshot(), { search: custom }, 'restored defaults cannot shadow an earlier override');
 assert.equal(captureShortcut({ code: 'ControlLeft', ctrlKey: true }), null);
 assert.equal(captureShortcut({ code: 'KeyJ', ctrlKey: true, isComposing: true }), null);
 assert.equal(captureShortcut({ code: 'KeyJ', ctrlKey: true, repeat: true }), null);
@@ -69,9 +71,24 @@ assert.equal(shortcutBindingsConflict(APP_SHORTCUTS.reasoningUp, chord('Comma'))
 assert.equal(matchesShortcutBinding({ key: '-', code: 'NumpadSubtract', ctrlKey: true }, APP_SHORTCUTS.forward), true);
 assert.equal(matchesShortcutBinding({ key: 'k', code: 'KeyT', ctrlKey: true }, APP_SHORTCUTS.search), true);
 assert.deepEqual(shortcutEventVariants(custom), [{ key: 'J', code: 'KeyJ', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }]);
-for (const [id, code, extra] of [['send', 'Enter', { altKey: false }], ['newline', 'KeyJ', {}], ['save', 'KeyG', {}], ['dismiss', 'KeyQ', {}], ['find', 'KeyF', {}], ['historyPrevious', 'ArrowUp', {}]]) {
+for (const [id, code, extra] of [['send', 'KeyJ', { altKey: false }], ['newline', 'KeyJ', {}], ['save', 'KeyG', {}], ['dismiss', 'KeyQ', {}], ['find', 'KeyF', {}], ['historyPrevious', 'ArrowUp', {}]]) {
   assert.equal(validateShortcut(id, chord(code, extra)), null, id);
 }
+const enter = { key: 'Enter', code: 'Enter', ctrlKey: true };
+assert.equal(validateShortcut('send', captureShortcut(enter)).conflict, 'alternateSend');
+assert.equal(validateShortcut('newline', chord('Enter')).conflict, 'forkSend');
+const remapped = { alternateSend: chord('KeyJ'), forkSend: chord('KeyU') };
+assert.equal(composerShortcutAction(enter, true, remapped), null);
+assert.equal(composerShortcutAction({ ...enter, altKey: true }, true, remapped), null);
+assert.equal(composerShortcutAction({ code: 'KeyJ', ctrlKey: true, altKey: true }, true, remapped), 'queue');
+assert.equal(composerShortcutAction({ code: 'KeyU', ctrlKey: true, altKey: true }, true, remapped), 'fork');
+const legacy = memory();
+legacy.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newline: chord('Enter'), search: custom }));
+const legacyStore = createShortcutStore(legacy);
+assert.deepEqual(legacyStore.getSnapshot(), { newline: chord('Enter'), search: custom, forkSend: null });
+assert.equal(composerShortcutAction({ ...enter, altKey: true }, true, legacyStore.getSnapshot()), 'newline');
+assert.equal(legacyStore.save('newline', null).ok, true);
+assert.equal(composerShortcutAction({ ...enter, altKey: true }, true, legacyStore.getSnapshot()), 'fork');
 // 触发场景:按 Ctrl+Shift+T / Cmd+Shift+T 重新打开详情面板里关掉的标签页;用户在快捷键设置里
 // 把这一项改走又录回 Ctrl+Shift+T,或想把别的动作设成 Ctrl+Shift+T。
 // 期望行为:默认两个平台都认,不带 Shift 的 Ctrl+T 不算;这一项自己录回去允许,别的动作占用它算浏览器保留键。
