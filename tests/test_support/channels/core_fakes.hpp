@@ -223,6 +223,7 @@ public:
             target.session_id = id;
             target.cwd = info.cwd;
             target.workspace_hash = info.workspace_hash;
+            target.updated_at = info.updated_at;
             target.no_workspace = info.no_workspace;
             target.title = info.title;
             out.push_back(target);

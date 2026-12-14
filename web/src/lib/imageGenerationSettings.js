@@ -30,6 +30,7 @@ export function imageGenerationPayload(draft) {
 
 export function imageGenerationCanTest(draft, snapshot) {
   if (!draft) return false;
+  if (draft.source === 'account') return !!snapshot?.account_available;
   if (draft.source === 'saved_model') {
     return !!snapshot.connections?.some((item) => item.name === draft.saved_model_name && item.has_api_key);
   }

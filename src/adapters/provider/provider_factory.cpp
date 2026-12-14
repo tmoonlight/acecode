@@ -35,6 +35,8 @@ bool equals_ascii_ci(const std::string& left, const std::string& right) {
 
 struct EffectiveProviderBuildPlan {
     std::string provider_kind;
+    std::string account_identity;
+    std::function<std::string()> account_token;
     std::string base_url;
     std::string api_key;
     std::string model;
@@ -150,6 +152,7 @@ std::string canonical_plan_bytes(const EffectiveProviderBuildPlan& plan) {
     if (plan.uses_connection_inputs) {
         append_string(out, plan.base_url);
         append_string(out, plan.api_key);
+        if (plan.account_token) append_string(out, plan.account_identity);
         append_u64(out, static_cast<std::uint64_t>(plan.stream_timeout_ms));
         append_u64(out, plan.request_headers.size());
         for (const auto& [name, value] : plan.request_headers) {
@@ -217,7 +220,18 @@ std::optional<EffectiveProviderBuildPlan> effective_plan_from_entry(
             config ? config->openai.stream_timeout_ms
                    : OpenAiConfig::kDefaultStreamTimeoutMs);
         plan.request_headers = entry.request_headers;
-        if (entry.provider == "openai" && plan.request_headers.empty() && config) {
+        if (entry.name.rfind("(acecode:", 0) == 0) {
+            if (!config || !config->desktop_catalog || entry.base_url != DesktopCatalog::endpoint ||
+                entry.api_protocol != "responses" || !entry.request_headers.empty() ||
+                entry.endpoint_mode.value_or("base_url") != "base_url") return std::nullopt;
+            const auto& profiles = config->desktop_catalog->profiles;
+            const auto found = std::find_if(profiles.begin(), profiles.end(), [&](const auto& p) {
+                return p.model == entry.model && p.name == entry.name;
+            });
+            if (found == profiles.end()) return std::nullopt;
+            plan.account_identity = entry.name;
+            plan.account_token = config->desktop_catalog->access_token;
+        } else if (entry.provider == "openai" && plan.request_headers.empty() && config) {
             plan.request_headers = config->openai.request_headers;
         }
         plan.request_options = request_options_from_entry(entry);
@@ -280,13 +294,15 @@ std::shared_ptr<LlmProvider> construct_from_plan(
     std::shared_ptr<LlmProvider> provider;
     if (plan.provider_kind == "openai" &&
         plan.request_options.api_protocol == "responses") {
-        provider = std::make_shared<OpenAiResponsesProvider>(
+        auto responses = std::make_shared<OpenAiResponsesProvider>(
             plan.base_url,
             plan.api_key,
             plan.model,
             plan.stream_timeout_ms,
             plan.request_headers,
             plan.request_options);
+        responses->set_account_token_source(plan.account_token);
+        provider = std::move(responses);
     } else if (plan.provider_kind == "openai") {
         provider = std::make_shared<OpenAiCompatProvider>(
             plan.base_url,

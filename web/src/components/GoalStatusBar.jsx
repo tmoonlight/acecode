@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { getGoalTrayState } from '../lib/goalControl.js';
+import { primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { Modal } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 
@@ -107,7 +108,7 @@ function GoalEditModal({ objective, pending, onCancel, onSave }) {
           >
             {pending && <span className="ace-spinner text-[12px]" aria-hidden="true" />}
             <span>保存</span>
-            <span className="ace-action-shortcut-hint">Ctrl + Enter</span>
+            <span className="ace-action-shortcut-hint">{primaryKeyLabel()} + Enter</span>
           </button>
         </div>
       </form>

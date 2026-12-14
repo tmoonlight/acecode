@@ -1708,6 +1708,19 @@ body {
 .ace-composer-permission-control[data-compact="true"] .ace-composer-permission-menu {
   max-width: 100%;
 }
+.ace-composer-model-menu[data-grouped] {
+  display: flex;
+  flex-direction: column;
+  width: min(348px, calc(100vw - 24px));
+}
+.ace-composer-model-menu[data-grouped] > :not(.ace-composer-model-options) {
+  flex-shrink: 0;
+}
+.ace-composer-model-menu[data-grouped] .ace-composer-model-options {
+  max-height: min(50vh, 420px);
+  min-height: 0;
+  overscroll-behavior: contain;
+}
 .ace-composer-model-menu-header {
   height: 34px;
   padding: 0 7px 0 0;

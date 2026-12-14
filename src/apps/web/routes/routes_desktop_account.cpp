@@ -1,0 +1,65 @@
+#include "web/server_impl.hpp"
+#include "web/handlers/desktop_account.hpp"
+#include "config/saved_models_revision.hpp"
+
+namespace acecode::web {
+
+void WebServer::Impl::register_desktop_account() {
+    desktop_account = std::make_shared<DesktopAccount>(runtime_port);
+    // Serialize snapshot publication across status polls and browser callbacks.
+    // No network operation runs with the app configuration lock held.
+    auto publication = std::make_shared<std::mutex>(); // shared by both route closures
+    const auto publish = [this, publication] {
+        std::lock_guard<std::mutex> serial(*publication);
+        auto catalog = desktop_account->catalog();
+        std::unique_lock<std::shared_mutex> lock(app_config_mu);
+        if (!deps.app_config || deps.app_config->desktop_catalog == catalog) return;
+        publish_desktop_catalog(*deps.app_config, std::move(catalog));
+        refresh_image_generation_tool_locked();
+    };
+    CROW_ROUTE(app, "/api/desktop/account/<string>").methods(crow::HTTPMethod::POST)
+    ([this, publish](const crow::request& req, const std::string& action) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (!is_loopback_address(req.remote_ip_address) ||
+            req.get_header_value("Content-Type").find("application/json") != 0)
+            return crow::response(403);
+        if (action != "sync" && action != "status" && action != "login" &&
+            action != "cancel" && action != "logout") return crow::response(404);
+        try {
+            auto state = desktop_account->command(action);
+            publish();
+            crow::response response(state.dump());
+            response.add_header("Content-Type", "application/json");
+            response.add_header("Cache-Control", "no-store");
+            return with_cors(req, std::move(response));
+        } catch (...) {
+            return crow::response(503);
+        }
+    });
+
+    // Browser navigation has no daemon credential. Only accept an outstanding,
+    // unexpired state on the exact loopback host registered for this login.
+    CROW_ROUTE(app, "/api/desktop/account/callback").methods(crow::HTTPMethod::GET)
+    ([this, publish](const crow::request& req) {
+        if (!is_loopback_address(req.remote_ip_address) ||
+            req.get_header_value("Host") != "127.0.0.1:" + std::to_string(runtime_port))
+            return crow::response(403);
+        const char* state = req.url_params.get("state");
+        const char* code = req.url_params.get("code");
+        bool ok = false;
+        try {
+            if (state) ok = desktop_account->callback(state, code ? code : "");
+            publish();
+        } catch (...) {
+            return crow::response(503);
+        }
+        crow::response response(ok ? 200 : 400, ok
+            ? "登录成功，可以返回 ACECode。"
+            : "登录未完成，请返回 ACECode 重试。");
+        response.add_header("Content-Type", "text/plain; charset=utf-8");
+        response.add_header("Cache-Control", "no-store");
+        response.add_header("Referrer-Policy", "no-referrer");
+        return response;
+    });
+}
+} // namespace acecode::web

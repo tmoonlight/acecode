@@ -304,7 +304,11 @@ struct ResponseCorsMiddleware {
 // =====================================================================
 // WebServer::Impl — hidden pimpl implementation
 // =====================================================================
+class DesktopAccount;
 struct WebServer::Impl {
+    // Owned by this server. Provider and tool callbacks acquire weak leases.
+    std::shared_ptr<DesktopAccount> desktop_account;
+    void register_desktop_account();
     WebServerDeps              deps;
     // Captured after CLI/Desktop overrides are applied. Settings mutations
     // persist config-file values, but a live bind change must never move the

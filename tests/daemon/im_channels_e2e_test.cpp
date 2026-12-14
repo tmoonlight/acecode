@@ -306,7 +306,8 @@ TEST_F(ImChannelsEndToEnd, TelegramModeCommandsChangeAndPersistBoundSession) {
     const auto other = client->create_session(SessionOptions{});
     std::int64_t sequence = 3;
     for (const auto& item : std::vector<std::pair<std::string, PermissionMode>>{
-             {"/mode auto", PermissionMode::Auto}, {"/yolo", PermissionMode::Yolo},
+             {"/mode auto", PermissionMode::Auto}, {"/pm auto-review", PermissionMode::AutoReview},
+             {"/yolo", PermissionMode::Yolo},
              {"/mode default", PermissionMode::Default}}) {
         telegram.push_update(telegram_message(42, "private", 42, sequence++, item.first));
         ASSERT_TRUE(wait_until([&] { return entry->perm->mode() == item.second; }));

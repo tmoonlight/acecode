@@ -2,11 +2,12 @@
 
 // 主窗口 WebView 的故障观察与恢复接线(Windows;其它平台是空实现)。
 //
-// 判定逻辑都在 webview_health.hpp / renderer_recovery.hpp,这里只做三件事:
+// 页面判定逻辑在 webview_health.hpp / renderer_recovery.hpp。这里负责:
 //   1. 把宿主窗口收到的会话 / 电源 / 关机消息记进日志,并在解锁、远程重连、
 //      休眠唤醒后探一次页面(observe_host_window_message);
 //   2. 按探活结论处置:页面没回音或一片空白就重新加载,控件已失效就走恢复;
-//   3. 浏览器主进程退出后,等用户回到窗口再调用恢复回调(由 main 重启程序)。
+//   3. 浏览器主进程退出后,等用户回到窗口再调用恢复回调(由 main 重启程序);
+//   4. 原生弹窗异常消失后恢复主窗口输入,无需重载页面。
 //
 // 全部状态只在 GUI 线程上读写:窗口消息、WebView2 事件回调、托盘菜单回调都在
 // 这个线程。定时用宿主窗口的 SetTimer,不另起线程。
@@ -37,6 +38,7 @@ namespace acecode::desktop::detail {
 inline constexpr UINT_PTR kHealthProbeTimer = 0xACE1;     // 到点执行一次探针脚本
 inline constexpr UINT_PTR kHealthReplyTimer = 0xACE2;     // 等探针回音的超时
 inline constexpr UINT_PTR kHealthRecoveryTimer = 0xACE3;  // 重新评估「控件已失效」
+inline constexpr UINT_PTR kHostInputTimer = 0xACE4;       // 仅在主窗口被禁用时运行
 
 struct MainWebviewHealthTimings {
     UINT settle_ms = 3000;          // 解锁后先等桌面稳定,再探
@@ -50,10 +52,12 @@ struct MainWebviewHealthTimings {
     // 等用户回到窗口期间多久重新看一次。锁屏前就是活动窗口的话,解锁后不一定再收到
     // 激活消息,前台窗口也未必立刻恢复,不能只靠消息触发。定时器只在控件已失效时存在。
     UINT loss_recheck_ms = 2000;
+    UINT input_recheck_ms = 1000;
     std::int64_t min_page_age_ms = kMinimumProbedPageAgeMs;
 };
 
 enum class ProbeStep { Idle, Settling, AwaitingFirst, BetweenSamples, AwaitingSecond };
+enum class HostInputCheck { Idle, Disabled, Confirming };
 
 struct MainWebviewHealth {
     HWND host = nullptr;
@@ -64,6 +68,7 @@ struct MainWebviewHealth {
     bool session_locked = false;
     bool session_disconnected = false;
     bool session_ending = false;
+    HostInputCheck input_check = HostInputCheck::Idle;
     bool page_loaded = false;
     std::int64_t page_loaded_at_ms = 0;
     ProbeStep step = ProbeStep::Idle;
@@ -96,6 +101,68 @@ inline std::string health_hresult(HRESULT hr) {
 inline const char* health_window_label(HWND host) {
     if (!::IsWindowVisible(host)) return "hidden";
     return ::IsIconic(host) ? "minimized" : "visible";
+}
+
+// daemon 的保存对话框也可能以主窗口为所有者。不能只查本进程、#32770 或
+// 最后一个弹窗。按所有权链找可交互弹窗,排除切角阴影、缩放把手等不激活的窗口。
+inline BOOL CALLBACK continue_past_nonmodal_window(HWND window, LPARAM param) {
+    const auto host = reinterpret_cast<HWND>(param);
+    if (window == host || ::GetAncestor(window, GA_ROOTOWNER) != host) return TRUE;
+    const LONG_PTR style = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
+    // 模态对话框可能仍在初始化,还没有显示。
+    if (style & WS_EX_DLGMODALFRAME) return FALSE;
+    return !::IsWindowVisible(window) || (style & WS_EX_NOACTIVATE);
+}
+
+inline bool host_input_clear(const MainWebviewHealth& state) {
+    // 最小化时系统会一并隐藏所属弹窗,不能把它当成弹窗已退出。
+    if (state.session_ending || state.session_locked || state.session_disconnected ||
+        ::GetSystemMetrics(SM_SHUTTINGDOWN) || !::IsWindowVisible(state.host) ||
+        ::IsIconic(state.host)) return false;
+    GUITHREADINFO gui{sizeof(gui)};
+    if (!::GetGUIThreadInfo(::GetCurrentThreadId(), &gui) ||
+        (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE))) {
+        return false;
+    }
+    // 找到弹窗或枚举失败都会返回 FALSE,两种情况均推迟恢复。
+    return ::EnumWindows(continue_past_nonmodal_window, reinterpret_cast<LPARAM>(state.host)) != FALSE;
+}
+
+inline void sync_host_input_check(MainWebviewHealth& state) {
+    if (!::IsWindowEnabled(state.host)) {
+        if (state.input_check != HostInputCheck::Idle) return;
+        if (!::SetTimer(state.host, kHostInputTimer, state.timings.input_recheck_ms, nullptr)) {
+            LOG_WARN("[desktop] could not schedule host input check");
+            return;
+        }
+        state.input_check = HostInputCheck::Disabled;
+        LOG_INFO("[desktop] host input disabled");
+    } else if (state.input_check != HostInputCheck::Idle) {
+        ::KillTimer(state.host, kHostInputTimer);
+        state.input_check = HostInputCheck::Idle;
+        LOG_INFO("[desktop] host input enabled");
+    }
+}
+
+inline void check_host_input(MainWebviewHealth& state) {
+    if (state.input_check == HostInputCheck::Idle) return;
+    const HWND host = state.host;
+    if (::IsWindowEnabled(host)) {
+        sync_host_input_check(state);
+        return;
+    }
+    // WM_ENABLE(FALSE) 可能早于弹窗创建。隔一个定时周期再次确认,中途有弹窗则重来。
+    if (!host_input_clear(state)) {
+        state.input_check = HostInputCheck::Disabled;
+        return;
+    }
+    if (state.input_check != HostInputCheck::Confirming) {
+        state.input_check = HostInputCheck::Confirming;
+        return;
+    }
+    // EnableWindow 同步发送 WM_ENABLE,由同一条路径停止定时器。不要抢前台。
+    ::EnableWindow(host, TRUE);
+    if (::IsWindowEnabled(host)) LOG_WARN("[desktop] restored host input without a live dialog");
 }
 
 // 取主页面的 ICoreWebView2 并在其上执行 fn。WebHost 已析构或控件不在时返回 false。
@@ -380,6 +447,8 @@ inline void set_main_webview_recovery_handler(std::function<void(bool)> handler)
 inline bool reload_main_page_for_user() {
     auto& state = main_webview_health();
     if (!state.host) return false;
+    // 重载渲染进程不能清除宿主的 WS_DISABLED。即使错过 WM_ENABLE 也补做检查。
+    sync_host_input_check(state);
     if (!state.webview_lost) {
         state.reloads = RendererRecoveryTracker{};
         stop_page_probe();
@@ -402,6 +471,7 @@ inline void forget_main_webview_health(HWND hwnd) {
     ::KillTimer(hwnd, kHealthProbeTimer);
     ::KillTimer(hwnd, kHealthReplyTimer);
     ::KillTimer(hwnd, kHealthRecoveryTimer);
+    ::KillTimer(hwnd, kHostInputTimer);
     if (state.session_notifications) ::WTSUnRegisterSessionNotification(hwnd);
     state = MainWebviewHealth{};
 }
@@ -411,6 +481,13 @@ inline void observe_host_window_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     auto& state = main_webview_health();
     if (!state.host || hwnd != state.host) return;
     switch (msg) {
+    case WM_ENABLE:
+        sync_host_input_check(state);
+        break;
+    case WM_STYLECHANGED:
+        // 直接改写 WS_DISABLED 不一定产生 WM_ENABLE。
+        if (static_cast<int>(wparam) == GWL_STYLE) sync_host_input_check(state);
+        break;
     case WM_TIMER:
         if (wparam == kHealthProbeTimer) {
             ::KillTimer(hwnd, kHealthProbeTimer);
@@ -427,6 +504,8 @@ inline void observe_host_window_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         } else if (wparam == kHealthRecoveryTimer) {
             ::KillTimer(hwnd, kHealthRecoveryTimer);
             evaluate_webview_loss(/*user_initiated=*/false);
+        } else if (wparam == kHostInputTimer) {
+            check_host_input(state);
         }
         break;
     case WM_WTSSESSION_CHANGE: {
@@ -526,6 +605,7 @@ inline void install_main_webview_health(webview::webview& host,
     state.host = window.ok() ? static_cast<HWND>(window.value()) : nullptr;
     state.view = std::move(host_ref);
     if (state.host) {
+        sync_host_input_check(state);
         state.session_notifications =
             ::WTSRegisterSessionNotification(state.host, NOTIFY_FOR_THIS_SESSION) != FALSE;
         if (!state.session_notifications) {

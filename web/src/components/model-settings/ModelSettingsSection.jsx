@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DesktopAccountContext } from '../../lib/useDesktopAccount.js';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { connection } from '../../lib/connection.js';
 import { refreshSavedModelReasoning, subscribeModelProfileUpdates } from '../../lib/modelReasoningSync.js';
@@ -37,6 +38,7 @@ function catalogErrorCopy(error) {
 }
 
 export function ModelSettingsSection({ onModelProfileUpdated, addOnly = false, onClose }) {
+  const desktop = useContext(DesktopAccountContext);
   const [models, setModels] = useState([]);
   const [defaultName, setDefaultName] = useState('');
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -560,6 +562,12 @@ export function ModelSettingsSection({ onModelProfileUpdated, addOnly = false, o
               <div className="mt-1 text-[10px] text-fg-mute">{`目录状态：${catalogMeta}`}</div>
             )}
           </div>
+          {desktop?.available && !desktop.account && (
+            <button type="button" className="px-3 py-1 rounded bg-accent text-white text-[12px]"
+              onClick={() => desktop.send(desktop.pending ? 'cancel' : 'login')}>
+              {desktop.pending ? '取消登录' : '登录 ACECode'}
+            </button>
+          )}
         </header>
 
         {modelsError && (

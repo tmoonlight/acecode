@@ -1,9 +1,10 @@
 import { isDismissShortcut } from '../lib/shortcutBindings.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { loadTier, loadTierTextClass } from '../lib/modelLoad.js';
 import { PERMISSION_MODES, normalizePermissionMode, permissionModeOption } from '../lib/permissionMode.js';
-import { buildStatusBarModelMenu } from '../lib/sessionModel.js';
+import { DesktopAccountContext } from '../lib/useDesktopAccount.js';
+import { accountModelLabel, buildStatusBarModelMenu } from '../lib/sessionModel.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { RefreshIcon, VsIcon } from './Icon.jsx';
 import { SwarmModeIcon } from './SwarmModeIcon.jsx';
@@ -260,6 +261,7 @@ export function ComposerSessionControls({
   const [localMode, setLocalMode] = useState(normalizePermissionMode(permissionMode));
   const [openMenu, setOpenMenu] = useState('');
   const rootRef = useRef(null);
+  const modelPopup = useRef(null);
   const reasoningAnchorRef = useRef(null);
   const reasoningCaretRestoreRef = useRef(null);
   const closeReasoningMenu = () => {
@@ -315,7 +317,52 @@ export function ComposerSessionControls({
     fallbackLabel: model,
   }), [model, modelOptions, selectedModelName]);
   const modelDeleted = modelMenu.displayDeleted || String(model || '').includes('(deleted)');
-  const modelLabel = selectedModelName || modelMenu.selectedOption?.name || modelMenu.displayLabel;
+  const desktop = useContext(DesktopAccountContext);
+  const grouped = !!desktop?.account;
+  const [modelQuery, setModelQuery] = useState('');
+  const [customOpen, setCustomOpen] = useState(true);
+  useLayoutEffect(() => {
+    const panel = modelPopup.current;
+    if (!panel || !grouped || openMenu !== 'model') return;
+    const resize = () => {
+      const bottom = panel.getBoundingClientRect().bottom;
+      const topBar = panel.ownerDocument.querySelector('.ace-topbar');
+      const top = topBar?.getBoundingClientRect().bottom || 0;
+      panel.style.maxHeight = Math.max(0, bottom - top - 10) + 'px';
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(rootRef.current);
+    window.addEventListener('resize', resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+      panel.style.maxHeight = '';
+    };
+  }, [openMenu, grouped]);
+  const modelLabel = accountModelLabel(selectedModelName || modelMenu.selectedOption?.name || modelMenu.displayLabel);
+  const search = grouped ? modelQuery.trim().toLowerCase() : '';
+  const matchingModels = modelMenu.items.filter(item => !search || item.label.toLowerCase().includes(search));
+  const managed = matchingModels.filter(item => item.managed);
+  const custom = matchingModels.filter(item => !item.managed);
+  const renderModel = (item) => (
+    <button key={item.name} type="button" role="option" aria-selected={item.active}
+      disabled={modelBusy || (item.deleted && item.managed)}
+      onClick={() => selectModel(item.name)}
+      className={clsx('ace-composer-model-option',
+        item.deleted
+          ? (item.active ? 'bg-danger-bg text-danger' : 'text-danger hover:bg-danger-bg')
+          : (item.active ? 'bg-accent-bg text-accent' : 'text-fg hover:bg-surface-hi'),
+        modelBusy && 'cursor-wait opacity-60')}
+      title={item.label}>
+      <ProviderIcon provider={item} size="sm" />
+      <span className="min-w-0 flex-1 truncate text-[12px]">{item.label}</span>
+      {item.managed && <span className="tabular-nums shrink-0 text-fg-mute text-[12px]">{item.rate}</span>}
+      <span className="w-3 shrink-0 text-center">
+        {item.active && <VsIcon name="ok" size={11} mono={false} />}
+      </span>
+    </button>
+  );
   const compactControls = useAdaptiveComposerControls(rootRef, [
     goalMode, swarmMode, expertName, pendingExpertName, showPermission, mode, modelLabel,
     reasoningOptions?.label, !!addControl, !!contexts, modelLoad?.usageRate, !!tokenBudget,
@@ -520,6 +567,7 @@ export function ComposerSessionControls({
             disabled={modelSwitching || !canOpenModelMenu}
             onClick={() => {
               if (!canOpenModelMenu || modelSwitching) return;
+              setModelQuery('');
               setOpenMenu((current) => (current === 'model' ? '' : 'model'));
             }}
             title={modelMenu.displayLabel}
@@ -543,11 +591,15 @@ export function ComposerSessionControls({
 
           {openMenu === 'model' && (
             <div
+              ref={modelPopup}
+              data-grouped={grouped || undefined}
               className="ace-composer-popup ace-composer-model-menu"
               data-ace-native-overlay="overlap"
             >
               <div className="ace-composer-model-menu-header">
-                <button
+                {grouped ? <input autoFocus type="search" aria-label="搜索模型" placeholder="搜索模型"
+                  value={modelQuery} onChange={event => setModelQuery(event.target.value)}
+                  className="min-w-0 flex-1 bg-transparent mx-2 px-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/40 font-normal text-fg text-[13px]" /> : <button
                   type="button"
                   onClick={openModelSettings}
                   title="打开模型设置"
@@ -555,14 +607,15 @@ export function ComposerSessionControls({
                 >
                   <VsIcon name="settings" size={14} className="shrink-0" />
                   <span>模型设置</span>
-                </button>
+                </button>}
                 {onRefreshModels && (
                   <button
                     type="button"
                     disabled={modelRefreshing}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onRefreshModels();
+                      if (grouped) void desktop.send('sync').then(onRefreshModels);
+                      else onRefreshModels();
                     }}
                     title="刷新模型列表"
                     aria-label="刷新模型列表"
@@ -573,35 +626,33 @@ export function ComposerSessionControls({
                 )}
               </div>
               <div role="listbox" aria-label="选择模型" className="ace-composer-model-options">
-                {modelMenu.items.length > 0 ? modelMenu.items.map((item) => (
-                  <button
-                    key={item.name}
-                    type="button"
-                    role="option"
-                    aria-selected={item.active}
-                    disabled={modelBusy}
-                    onClick={() => selectModel(item.name)}
-                    className={clsx(
-                      'ace-composer-model-option',
-                      item.deleted
-                        ? (item.active ? 'bg-danger-bg text-danger' : 'text-danger hover:bg-danger-bg')
-                        : (item.active ? 'bg-accent-bg text-accent' : 'text-fg hover:bg-surface-hi'),
-                      modelBusy && 'cursor-wait opacity-60',
-                    )}
-                    title={item.label}
-                  >
-                    <ProviderIcon provider={item} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-[12px]">{item.label}</span>
-                    <span className="w-3 shrink-0 text-center">
-                      {item.active && <VsIcon name="ok" size={11} mono={false} />}
-                    </span>
-                  </button>
-                )) : (
+                {grouped ? <>
+                  {managed.length > 0 && <div role="group" aria-label="ACEModel">
+                    <div className="flex justify-between pl-2 pr-7 py-1 text-[11px] text-fg-mute">
+                      <span>ACEModel</span><span>输入倍率</span>
+                    </div>
+                    {managed.map(renderModel)}
+                  </div>}
+                  {custom.length > 0 && <div role="group" aria-label="自定义模型">
+                    <button type="button" aria-expanded={customOpen || !!search}
+                      className="flex items-center gap-1 p-2 text-fg-mute text-[12px]"
+                      onClick={() => setCustomOpen(value => !value)}>
+                      <VsIcon name={customOpen || search ? 'glyphDown' : 'glyphUp'} size={10} />
+                      自定义模型
+                    </button>
+                    {(customOpen || search) && custom.map(renderModel)}
+                  </div>}
+                </> : matchingModels.map(renderModel)}
+                {!matchingModels.length && (
                   <div className="px-3 py-4 text-center text-[11px] text-fg-mute">
-                    暂无可用模型
+                    {search ? '没有匹配的模型' : '暂无可用模型'}
                   </div>
                 )}
               </div>
+              {grouped && <button type="button" onClick={openModelSettings}
+                className="w-full flex items-center gap-2 border-t border-border px-3 py-2 hover:bg-surface-hi text-[12px]">
+                <VsIcon name="settings" size={14} />配置自定义模型
+              </button>}
             </div>
           )}
         </div>

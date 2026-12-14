@@ -95,7 +95,24 @@ export const TOPBAR_QUICK_ACTIONS = Object.freeze([
 // 进程由 App 管(通知栏「停止」),也没有键盘快捷键可提示。
 export const ANDROID_HIDDEN_QUICK_ACTIONS = Object.freeze(['virtual-office', 'check-updates', 'exit']);
 
-export function topBarQuickActionsForShell({ androidApp = false } = {}) {
+export function topBarQuickActionsForShell({
+  androidApp = false, desktop = false, signedIn = false, loginAvailable = false, loginPending = false,
+} = {}) {
+  if (desktop && !androidApp) {
+    const app = TOPBAR_QUICK_ACTIONS.filter(action => action.group === 'application');
+    if (!signedIn) {
+      if (loginPending) return [...app, { id: 'cancel-login', label: '取消登录', icon: 'close', group: 'account' }];
+      if (loginAvailable) return [...app, { id: 'login', label: '登陆ACEModel账号', icon: 'User', group: 'account' }];
+      return app;
+    }
+    return [
+      { id: 'balance', label: '账户余额', icon: 'list', group: 'account' },
+      { id: 'wallet', label: '充值与用量', icon: 'windowPopOut', group: 'account' },
+      { id: 'switch-account', label: '切换账号', icon: 'User', group: 'account' },
+      ...app,
+      { id: 'logout', label: '退出登录', icon: 'arrowRight', group: 'logout' },
+    ];
+  }
   if (!androidApp) return TOPBAR_QUICK_ACTIONS;
   return TOPBAR_QUICK_ACTIONS.filter((action) => !ANDROID_HIDDEN_QUICK_ACTIONS.includes(action.id));
 }

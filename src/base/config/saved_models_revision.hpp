@@ -19,6 +19,9 @@ bool publish_live_config(AppConfig& live_config,
                          const AppConfig& persisted_config,
                          bool publish_saved_models_revision);
 
+void publish_desktop_catalog(AppConfig& live_config,
+                             std::shared_ptr<const DesktopCatalog> catalog);
+
 // Connector-specific publication: only the saved-model list is replaced.
 // Returns true exactly when a structural change was published.
 bool publish_live_saved_models(

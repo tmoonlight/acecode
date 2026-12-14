@@ -197,6 +197,8 @@ ResolvedSessionModel resolve_session_model(const SessionRegistryDeps& deps,
             auto explicit_match = explicit_profile(config, opts.model_name);
             if (explicit_match.has_value()) {
                 profile = *explicit_match;
+            } else if (opts.model_name.rfind("(acecode:", 0) == 0) {
+                throw std::invalid_argument("ACECode account model unavailable");
             } else {
                 LOG_WARN("[registry] requested model preset '" + opts.model_name +
                          "' not found; falling back to default saved model");

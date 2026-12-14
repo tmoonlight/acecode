@@ -10,7 +10,7 @@ const redo = captureShortcut(key('KeyU', { altKey: true, shiftKey: true }));
 assert.equal(editingHistoryAction(key('KeyZ'), {}), 'undo');
 assert.equal(editingHistoryAction(key('KeyZ', { shiftKey: true }), {}), 'redo');
 assert.equal(editingHistoryAction(key('KeyZ', { ctrlKey: false, metaKey: true }), {}), 'undo');
-assert.equal(bindingLabel(effectiveShortcut('redo', {}), true), 'Cmd+Shift+Z');
+assert.equal(bindingLabel(effectiveShortcut('redo', {}), true), '⌘ Cmd+Shift+Z');
 assert.equal(validateShortcut('undo', captureShortcut(key('KeyZ'))), null);
 assert.equal(validateShortcut('redo', captureShortcut(key('KeyZ', { shiftKey: true }))), null);
 assert.equal(validateShortcut('search', captureShortcut(key('KeyZ')))?.reason, 'reserved');

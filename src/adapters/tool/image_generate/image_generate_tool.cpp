@@ -272,6 +272,17 @@ ToolResult execute_image_generate(const std::string& arguments_json,
     request.base_url = endpoint.base_url;
     request.api_key = endpoint.api_key;
     request.model = model_for_quality(cfg, decision.quality);
+    if (endpoint.account) {
+        const auto& images = endpoint.account->images;
+        std::string key = refs.paths.empty() ? "acemodel-image" : "acemodel-image-edit";
+        if (decision.quality == Quality::High) key += "-2k";
+        if (decision.quality == Quality::Ultra) key += "-4k";
+        auto model = images.find(key);
+        if (model == images.end()) return ToolResult{"Image quality unavailable", false};
+        request.model = model->second;
+        request.api_key = endpoint.account->access_token();
+        if (request.api_key.empty()) return ToolResult{"ACECode login required", false};
+    }
     request.prompt = prompt;
     request.reference_image_paths = refs.paths;
     request.timeout_ms = cfg.timeout_ms;
@@ -405,7 +416,13 @@ std::optional<ToolImpl> create_image_generate_tool(const AppConfig& config) {
         return std::nullopt;
     }
 
-    const ImageGenerationConfig cfg = config.image_generation;
+    auto cfg = config.image_generation;
+    if (endpoint.account) {
+        cfg.api_key.clear();
+        cfg.model_standard = "acemodel-image";
+        cfg.model_high = "acemodel-image-2k";
+        cfg.model_ultra = "acemodel-image-4k";
+    }
 
     ToolDef definition;
     definition.name = kToolName;

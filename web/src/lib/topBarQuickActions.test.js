@@ -104,7 +104,7 @@ test('only the find-content quick action carries the search-palette shortcut', (
     if (action.id === 'find-content') continue;
     if (action.id === 'settings') {
       assert.equal(topBarQuickActionShortcutLabel(action, { __ACECODE_OS__: 'windows' }), 'Ctrl+,');
-      assert.equal(topBarQuickActionShortcutLabel(action, { __ACECODE_OS__: 'macos' }), 'Cmd+,');
+      assert.equal(topBarQuickActionShortcutLabel(action, { __ACECODE_OS__: 'macos' }), '⌘ Cmd+,');
       continue;
     }
     assert.equal(action.shortcut, undefined);

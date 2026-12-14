@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
+import { shortcutCatalog } from '../src/lib/appShortcuts.js';
 
 // Real App/Settings/ChatView; all daemon requests and WebSockets are fixtures.
 const web = fileURLToPath(new URL('../', import.meta.url));
@@ -11,7 +12,7 @@ const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE
   ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'ace-shortcuts-channels-'));
 const server = await createServer({ root: web, configFile: path.join(web, 'vite.config.js'),
-  logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  cacheDir: path.join(output, 'vite-cache'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 const channels = ['qq', 'weixin', 'feishu', 'dingtalk', 'telegram', 'discord', 'line'].map(platform => ({
   platform, configured: false, enabled: false, state: 'disabled', contacts: [], pending: [], bindings: [],
 }));
@@ -34,6 +35,7 @@ try {
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
+    window.__ACECODE_OS__ = 'windows';
     window.keyRecords = [];
     window.addEventListener('keydown', event => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -64,6 +66,7 @@ try {
     const sid = pathname.match(/\/sessions\/([^/]+)/)?.[1];
     let data = {};
     if (pathname === '/api/health') data = { status: 'ok', cwd: 'C:/shortcut-fixture', version: 'fixture', console: { available: true } };
+    else if (pathname === '/api/home/intent-prompts') data = { suggestions: [], next_refresh_at_ms: Date.now() + 1800000 };
     else if (pathname === '/api/channels') data = { platforms: channels };
     else if (/\/channels\/[^/]+\/enabled$/.test(pathname)) {
       const channel = channels.find(item => pathname.includes(`/${item.platform}/`));
@@ -96,12 +99,15 @@ try {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`, { waitUntil: 'networkidle' });
+  const waitForSession = () => page.waitForFunction(() => ![...document.querySelectorAll('[data-ace-native-overlay="blocking"]')]
+    .some(el => el.getClientRects().length));
   await page.locator('.ace-topbar').waitFor();
   await page.keyboard.press('Control+/');
   const search = page.locator('[data-shortcut-search]');
   await search.waitFor();
   assert.equal(await search.evaluate(el => el === document.activeElement), true);
-  assert.equal(await page.locator('[data-shortcut-id]').count(), 19);
+  const catalog = shortcutCatalog(false);
+  assert.equal(await page.locator('[data-shortcut-id]').count(), catalog.length);
   await search.fill('Ctrl+Shift+-');
   assert.equal(await page.locator('[data-shortcut-id]').count(), 1);
   assert.equal(await page.locator('[data-shortcut-id]').getAttribute('data-shortcut-id'), 'back');
@@ -116,7 +122,7 @@ try {
   assert.ok(Math.abs(sticky.y - content.y) <= 2, JSON.stringify({ sticky, content }));
   await page.waitForTimeout(250);
   await page.screenshot({ path: path.join(output, 'shortcuts-sticky.png') });
-  pass('shortcut settings: 19 entries, name/key search, empty state, focus and sticky search');
+  pass('shortcut settings: full catalog, name/key search, empty state, focus and sticky search');
 
   const beforeModal = sessions.length;
   await page.keyboard.press('Control+Alt+n');
@@ -134,15 +140,16 @@ try {
   await page.keyboard.press('Control+Alt+n');
   await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 2'));
   await page.waitForLoadState('networkidle');
-  await page.waitForFunction(() => ![...document.querySelectorAll('[data-ace-native-overlay="blocking"]')].some(el => el.getClientRects().length));
-  await page.waitForTimeout(150);
+  await waitForSession();
   await page.keyboard.press('Control+Shift+-');
   await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 1'));
   await page.waitForFunction(() => document.querySelector('[data-main-composer="true"] [contenteditable="true"]')?.textContent.includes('Keep this draft'));
+  await waitForSession();
   await page.keyboard.press('Control+-');
   await page.waitForFunction(() => document.querySelector('.ace-topbar-session-title')?.textContent.includes('Shortcut task 2'));
   assert.equal(sessions.length, 2);
   await page.waitForLoadState('networkidle');
+  await waitForSession();
   const resumed = calls.filter(call => call.path.endsWith('/resume')).length;
   await page.keyboard.press('Control+-');
   assert.equal(calls.filter(call => call.path.endsWith('/resume')).length, resumed, 'forward boundary does not resume current session');
@@ -267,7 +274,7 @@ try {
   await page.keyboard.press('Control+/');
   await search.waitFor();
   await search.fill('Ctrl');
-  assert.equal(await page.locator('[data-shortcut-id]').count(), 15);
+  assert.equal(await page.locator('[data-shortcut-id]').count(), catalog.filter(row => row.keys.includes('Ctrl')).length);
   await page.screenshot({ path: path.join(output, 'shortcuts-420-dark.png') });
   await page.evaluate(async () => { await (await import('/src/i18n/index.js')).applyLocalePreference('en-US'); });
   await search.fill('reasoning');

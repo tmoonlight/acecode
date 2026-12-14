@@ -150,6 +150,7 @@ void WebServer::Impl::register_routes() {
     register_desktop_office();
     register_task_suggestions();
     register_models();
+    if (deps.desktop_managed) register_desktop_account();
     register_image_generation();
     register_image_compression();
     register_network_settings();

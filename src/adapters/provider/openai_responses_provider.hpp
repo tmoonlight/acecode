@@ -1,6 +1,7 @@
 #pragma once
 
 #include "openai_provider.hpp"
+#include <functional>
 
 namespace acecode {
 
@@ -10,6 +11,9 @@ class OpenAiResponsesProvider : public OpenAiCompatProvider {
 public:
     using OpenAiCompatProvider::OpenAiCompatProvider;
 
+    void set_account_token_source(std::function<std::string()> source) {
+        account_token_ = std::move(source);
+    }
     std::string request_url() const override;
 
     ChatResponse chat(const std::vector<ChatMessage>& messages,
@@ -36,6 +40,7 @@ protected:
     bool supports_compaction_tool_choice_none() const override { return true; }
 
 private:
+    std::function<std::string()> account_token_;
     nlohmann::json responses_body(const std::vector<ChatMessage>& messages,
         const std::vector<ToolDef>& tools, bool stream, bool for_compaction,
         const ChatRequestOptions* options, std::string& error) const;

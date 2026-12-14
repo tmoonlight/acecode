@@ -33,6 +33,7 @@ namespace acecode::web {
 //   ]
 // 仅可用于已认证模型管理响应；返回值包含 API Key 原值，不得写入日志。
 nlohmann::json list_models(const AppConfig& cfg);
+nlohmann::json list_desktop_models(const AppConfig& cfg);
 
 // 通过 name 找 ModelProfile。未命中返回 nullopt。
 std::optional<ModelProfile>

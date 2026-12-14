@@ -7,17 +7,30 @@
 
 namespace acecode::session_model_detail {
 
+namespace {
+std::shared_ptr<const AppConfig> session_config(const AppConfig& live) {
+    auto config = std::make_shared<AppConfig>(live);
+    if (const auto& catalog = live.desktop_catalog) {
+        auto& models = config->saved_models;
+        if (models.empty() && config->default_model_name.empty() && !catalog->profiles.empty())
+            config->default_model_name = catalog->profiles.front().name;
+        models.insert(models.end(), catalog->profiles.begin(), catalog->profiles.end());
+    }
+    return config;
+}
+} // namespace
+
 ModelConfigSnapshot snapshot_model_config(const SessionRegistryDeps& deps) {
     if (!deps.config) return {};
     if (deps.config_mutex) {
         std::shared_lock<std::shared_mutex> lock(*deps.config_mutex);
         return {
-            std::make_shared<AppConfig>(*deps.config),
+            session_config(*deps.config),
             current_saved_models_revision(),
         };
     }
     return {
-        std::make_shared<AppConfig>(*deps.config),
+        session_config(*deps.config),
         current_saved_models_revision(),
     };
 }

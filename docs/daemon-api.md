@@ -3942,7 +3942,34 @@ cannot be disabled and return `409 {"error":"HOOK_MANAGED"}`.
 
 ## 9. Models and Managed Provider Auth
 
+### Desktop account
+
+Desktop-managed loopback daemons expose `POST /api/desktop/account/<action>`.
+Send an empty JSON object with normal daemon authentication. The actions are
+`sync` (probe and restore or refresh), `login` (start or switch), `status`
+(poll while the browser is open), `cancel` and `logout`. Responses include
+`available`, `pending`, `account` (null or id, username and wallet_balance in
+micro-USD), `persistent`, `revision` and `error`. Only login returns an authorization
+URL. Open it with the system browser. Never log that URL or the callback query.
+
+`GET /api/desktop/account/callback` is the system browser return path on the
+exact 127.0.0.1 listener. It consumes an outstanding state and exchanges a
+one-time code with PKCE S256. Desktop stores the rotating refresh credential
+using the OS vault when available. A failed probe hides new login only.
+The website wallet key stays on the server. Account credentials do not appear
+in model configuration, settings responses or session records.
+
 ### `GET /api/models`
+
+Desktop session pickers use `?session_models=1` to include temporary managed
+profiles with `managed: true` and an optional numeric `input_multiplier`.
+The managed picker lists only published chat models from ACEModel API discovery
+within the signed-in account scope. Sync refreshes the list. An empty set of
+published models leaves saved profiles and image bindings intact.
+The latter compares the model's input price to gpt-6-sol, excluding output,
+cache and media charges. Managed profile names are opaque account-scoped
+session identifiers. They are valid for session creation and switching only.
+Keep the unqualified endpoint for editable profiles and saved defaults.
 
 返回所有运行时已启用的模型配置。该路由要求通过 Web 认证，响应包含 `api_key`
 原值和 `has_api_key` 布尔值，供编辑表单默认遮罩回填；调用方必须把整个响应视为
@@ -5175,8 +5202,8 @@ secure context. See [Speech recognition](speech-recognition.md).
 
 ### Image generation settings
 
-`GET /api/config/image-generation` returns `enabled`, `source` (`inline` or
-`saved_model`), `saved_model_name`, `base_url`, `api_key` (the stored inline key),
+`GET /api/config/image-generation` returns `enabled`, `source` (`inline`,
+`saved_model` or `account`), `account_available`, `saved_model_name`, `base_url`, `api_key` (the stored inline key),
 `has_api_key` (whether an inline key is stored), `configured` (whether the selected
 connection resolves, regardless
 of the enabled flag), `models` (`standard`, `high`, `ultra`), `default_quality`,
@@ -5186,6 +5213,12 @@ chat-only full endpoint URLs are excluded. As with model settings, the inline
 key is returned after normal API authentication so the password field can be
 prefilled and revealed with its eye button. Reusable connections never include
 their credentials. Do not log or cache settings responses.
+
+When signed in, an empty default image connection automatically resolves to
+`account`. Explicitly disabled tools remain disabled. The account source uses
+the server's generation and editing mappings at standard, high and ultra
+quality. Its bearer token is acquired at invocation time and never returned by
+the settings endpoint. Existing inline configuration remains independent.
 
 The default image API URL comes from `constants::ACEMODEL_API_BASE_URL` in
 `src/base/utils/constants.hpp`, shared with the ACEModel model catalog. The frontend

@@ -38,6 +38,8 @@ struct ResolvedEndpoint {
     std::string base_url;
     std::string api_key;
     std::string reason;  // ok=false 时非空
+    // Shares the immutable account catalog with the registered tool.
+    std::shared_ptr<const DesktopCatalog> account;
 };
 
 // 高档位降级的原因。None = 未降级。

@@ -1,5 +1,5 @@
 import { markTextMatches, unwrapMarks } from './domTextMarks.js';
-import { isCustomShortcut, isShortcut, isShortcutRecording } from './shortcutBindings.js';
+import { isCustomShortcut, isShortcut, isShortcutComposing, isShortcutRecording } from './shortcutBindings.js';
 
 const FIND_HIGHLIGHT = 'ace-global-find-match';
 const FIND_ACTIVE_HIGHLIGHT = 'ace-global-find-active';
@@ -52,21 +52,11 @@ export function requestConversationFindContent(target = globalThis.window) {
   };
 }
 
-function hasFindModifier(event) {
-  return !!(event && (event.ctrlKey || event.metaKey));
-}
-
 export function isFindShortcut(event) {
-  if (!event || isShortcutRecording(event)) return false;
-  if (isCustomShortcut('find')) return isShortcut(event, 'find');
-  if (event.altKey) return false;
-  const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
-  const code = typeof event.code === 'string' ? event.code.toLowerCase() : '';
-  if ((key === 'f3' || code === 'f3') && !event.ctrlKey && !event.metaKey) {
-    return true;
-  }
-  if (!hasFindModifier(event)) return false;
-  return key === 'f';
+  if (isShortcut(event, 'find')) return true;
+  return !isCustomShortcut('find') && !isShortcutComposing(event) && !isShortcutRecording(event)
+    && !event.ctrlKey && !event.metaKey && !event.altKey
+    && (event.key?.toLowerCase() === 'f3' || event.code?.toLowerCase() === 'f3');
 }
 
 export function isComposingInputEvent(event, composing = false) {

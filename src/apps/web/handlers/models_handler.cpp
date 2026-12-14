@@ -264,6 +264,22 @@ nlohmann::json model_probe_reasoning_to_json(
     return result;
 }
 
+nlohmann::json list_desktop_models(const AppConfig& cfg) {
+    auto result = nlohmann::json::array();
+    if (!cfg.desktop_catalog) return result;
+    const auto& catalog = *cfg.desktop_catalog;
+    for (const auto& entry : catalog.profiles) {
+        auto row = entry_to_json(entry);
+        row.erase("api_key");
+        row.erase("has_api_key");
+        row["managed"] = true;
+        auto rate = catalog.input_multipliers.find(entry.model);
+        if (rate != catalog.input_multipliers.end()) row["input_multiplier"] = rate->second;
+        result.push_back(std::move(row));
+    }
+    return result;
+}
+
 nlohmann::json list_models(const AppConfig& cfg) {
     nlohmann::json arr = nlohmann::json::array();
     for (const auto& entry : cfg.saved_models) {
@@ -275,6 +291,11 @@ nlohmann::json list_models(const AppConfig& cfg) {
 
 std::optional<ModelProfile>
 find_model_by_name(const AppConfig& cfg, const std::string& name) {
+    if (cfg.desktop_catalog) {
+        for (const auto& managed : cfg.desktop_catalog->profiles) {
+            if (managed.name == name) return managed;
+        }
+    }
     for (const auto& entry : cfg.saved_models) {
         if (entry.name == name && is_runtime_model_provider_enabled(entry.provider)) {
             ModelProfile profile = entry;

@@ -1,4 +1,4 @@
-# 桌面版界面变白后的自动恢复
+# 桌面版白屏与主窗口输入恢复
 
 用户反馈:机器长时间不关机,解锁屏幕后整个窗口只剩底色,只能重启程序。这个现象至少有四种成因,单凭「白屏」分不出是哪一种:
 
@@ -51,6 +51,8 @@
 - 控件还在:结束渲染进程,页面随即重新加载。用户点它说明页面已经不对劲,而卡死的页面不响应普通的重新加载,所以不先试 `Reload`。
 - 控件已经失效:直接重启桌面壳(见下一节)。
 
+这项操作还会检查主窗口是否被禁用。即使先前漏掉了禁用通知，仍能启动第五节的输入检查。
+
 ## 四、浏览器主进程退出(Windows)
 
 WebView2 的浏览器主进程退出后,控件无法就地修复,只能重启桌面壳。
@@ -66,6 +68,12 @@ WebView2 的浏览器主进程退出后,控件无法就地修复,只能重启桌
 
 自动重启有跨进程的限次,记在 `state.json` 的 `desktop_webview_recovery_restarts` 里:10 分钟内最多 2 次。浏览器进程若一启动就退出,第 3 次不再自动重启,窗口保持原状,日志里有 `webview-recovery restart skipped`;托盘入口不受这个限制。
 
+## 五、界面仍在显示，主窗口无法点击或输入（Windows）
+
+原生对话框会临时禁用主窗口。在隔离环境中，让另一进程以主窗口为所有者打开“另存为”，正常取消后主窗口会立即恢复。如果弹窗进程异常退出，主窗口可能留下 `WS_DISABLED`，此时仍能回应 `WM_NULL`，重载 WebView2 页面也无法清除这个标记。
+
+主窗口只在禁用期间每秒检查一次。检查沿窗口所有权链跨进程查找弹窗，排除不可激活的阴影和缩放把手。主窗口隐藏或最小化、菜单或移动缩放操作进行中、会话锁定、断开或正在结束时，暂停恢复。连续两次检查确认没有阻塞后，只重新启用主窗口，保留页面、前台窗口和子窗口各自的输入状态。正常启用或销毁主窗口会停止检查。
+
 ## 凭日志定因
 
 日志在 `~/.acecode/logs/desktop_<日期>.log`。下面这些行都以 `[desktop]` 开头:
@@ -79,6 +87,8 @@ WebView2 的浏览器主进程退出后,控件无法就地修复,只能重启桌
 | `reloading the page: <原因>` | 宿主发起了一次重新加载 |
 | `ended N unresponsive render process(es); …` | 页面没有回音,宿主结束了卡死的渲染进程 |
 | `user asked to reload the page: ended N render process(es)` | 用户点了托盘的「重新加载界面」 |
+| `host input disabled` / `host input enabled` | 主窗口输入被禁用或重新启用，正常打开和关闭原生对话框也会出现 |
+| `restored host input without a live dialog` | 主窗口在弹窗消失后仍被禁用，宿主已自动恢复输入 |
 | `page needs a reload (…) but the automatic reload limit is reached` | 重载次数用完 |
 | `page probe after <事件> abandoned: script failed …` | 探活途中页面换了文档,本轮作废,不处置 |
 | `main page navigation did not complete (web_error_status=…)` | 一次顶层跳转没完成:可能是 daemon 连不上,也可能只是被取消的外链或下载 |
@@ -101,7 +111,8 @@ WebView2 的浏览器主进程退出后,控件无法就地修复,只能重启桌
 ## 验证
 
 - 单测:`tests/desktop/webview_health_test.cpp`、`tests/desktop/renderer_recovery_test.cpp`、`tests/desktop/desktop_restart_test.cpp`,前端 `web/src/lib/rootErrorRecovery.test.js`。
-- 真实 WebView2 冒烟(需手动运行,不在 CI 里):先构建 `webview_health_smoke` 目标,再运行 `python tests/desktop/webview_health_smoke.py <webview_health_smoke.exe>`。五个场景:正常页面探活、一次被取消的跳转之后照样探活、页面脚本死循环后自动恢复、页面脚本死循环后由用户要求重新加载、结束浏览器主进程后的恢复回调。
+- 真实 WebView2 冒烟需手动运行。先构建 `webview_health_smoke` 目标，再运行 `python tests/desktop/webview_health_smoke.py <webview_health_smoke.exe>`。七个场景覆盖正常页面探活、跳转取消、脚本死循环后的自动与手动重载、弹窗消失后的输入恢复、禁用状态下的手动重载和浏览器主进程退出。
+- 只验证主窗口输入时，在上述命令末尾加 `disabled disabled-user`。前者还会检查弹窗存在时主窗口仍被禁用，恢复后页面没有重载，子窗口仍被禁用，主窗口没有抢占前台。
 
 ## 没有在真实桌面版上跑过的
 

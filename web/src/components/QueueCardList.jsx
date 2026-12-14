@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
+import { primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { buildQueueCardItem, buildQueuePausedBanner } from '../lib/queueCardItem.js';
 import { Modal } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
@@ -184,7 +185,7 @@ function QueueCardEditDialog({
             className="flex h-8 min-w-[64px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] text-white hover:opacity-90 disabled:cursor-default disabled:opacity-50"
           >
             <span>保存</span>
-            <span className="ace-action-shortcut-hint">Ctrl + Enter</span>
+            <span className="ace-action-shortcut-hint">{primaryKeyLabel()} + Enter</span>
           </button>
         </div>
       </form>

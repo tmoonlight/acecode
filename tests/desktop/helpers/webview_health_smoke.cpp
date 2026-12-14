@@ -1,10 +1,12 @@
 // 生产 Desktop WebHost + 独立 WebView2 配置目录(由 webview_health_smoke.py 提供),
-// 在真实 WebView2 上走一遍主页面的探活与恢复。单测只能守判定逻辑,下面三件事
+// 在真实 WebView2 上走一遍主页面的探活与恢复。单测只能守判定逻辑,下面的场景
 // 只有真实控件才测得出来:
 //   healthy       收到「会话解锁」后探活,正常页面的结论是 healthy,不重载;
 //   nav-cancelled 一次被宿主取消的跳转(页面没有离开)之后,解锁照样探活;
 //   hung          页面脚本死循环,探针没有回音,宿主结束渲染进程后页面恢复;
 //   hung-user     页面脚本死循环,用户从原生入口要求重新加载,页面恢复;
+//   disabled      模态窗口存在时主窗口保持禁用,弹窗异常消失后只恢复主窗口输入;
+//   disabled-user 直接设置 WS_DISABLED 后从托盘要求重载,主窗口也能恢复输入;
 //   browser-exit  浏览器主进程被结束,宿主记下控件失效;没人在窗口前时不自动恢复,
 //                 用户从原生入口要求重新加载时调用恢复回调。
 // 用户反馈的场景:机器长时间不关机,解锁屏幕后整个窗口只剩底色,只能重启程序。
@@ -23,10 +25,15 @@ using acecode::desktop::PageHealthVerdict;
 using acecode::desktop::WebHost;
 namespace detail = acecode::desktop::detail;
 
+constexpr UINT kInputCheckMs = 250;
+constexpr UINT kWaitForInputMs = 5 * kInputCheckMs;
+
 // GUI-thread-only state of this single-window runner.
 struct Run {
     std::string scenario;
     HWND window = nullptr;
+    HWND popup = nullptr;
+    HWND child = nullptr;
     WebHost* host = nullptr;  // Borrowed from main; outlives the message loop.
     int result = 1;
     int loads = 0;
@@ -112,6 +119,50 @@ void cancel_marked_navigations() {
     });
 }
 
+void CALLBACK verify_host_input(HWND, UINT, UINT_PTR id, DWORD) {
+    ::KillTimer(nullptr, id);
+    const auto& state = run();
+    if (!::IsWindowEnabled(state.window)) {
+        finish(false, "host still disabled");
+    } else if (detail::main_webview_health().input_check != detail::HostInputCheck::Idle) {
+        finish(false, "host input check did not stop");
+    } else if (state.scenario == "disabled-user") {
+        finish(state.loads == 2, "user reload also restored host input");
+    } else {
+        finish(state.loads == 1 && ::IsWindow(state.child) && !::IsWindowEnabled(state.child) &&
+                   ::GetForegroundWindow() != state.window,
+               "host recovered without a reload, child enable or foreground switch");
+    }
+}
+
+void simulate_lost_dialog() {
+    auto& state = run();
+    // 可交互的自定义弹窗应阻止恢复。不可激活的阴影窗口会一直存在。
+    const auto popup = [](DWORD ex_style) {
+        const HWND hwnd = ::CreateWindowExW(ex_style, L"STATIC", L"", WS_POPUP,
+            -10000, -10000, 100, 100, run().window, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        if (hwnd) ::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        return hwnd;
+    };
+    state.child = ::CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_DISABLED,
+        0, 0, 1, 1, state.window, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    ::EnableWindow(state.window, FALSE);
+    state.popup = popup(0);
+    if (!state.child || !state.popup || !popup(WS_EX_NOACTIVATE) || ::IsWindowEnabled(state.window)) {
+        finish(false, "could not set up the disabled owner");
+        return;
+    }
+    ::SetTimer(nullptr, 0, kWaitForInputMs, +[](HWND, UINT, UINT_PTR id, DWORD) {
+        ::KillTimer(nullptr, id);
+        if (::IsWindowEnabled(run().window)) {
+            finish(false, "host enabled behind a live dialog");
+            return;
+        }
+        ::DestroyWindow(run().popup);  // 异常消失,没有配对的 EnableWindow(TRUE)。
+        ::SetTimer(nullptr, 0, kWaitForInputMs, verify_host_input);
+    });
+}
+
 void on_page_ready(int loads) {
     auto& state = run();
     state.loads = loads;
@@ -137,6 +188,19 @@ void on_page_ready(int loads) {
     } else if (state.scenario == "hung" && loads == 2) {
         finish(state.probes == 1 && state.last_verdict == PageHealthVerdict::NoReply,
                "page came back after the automatic reload");
+    } else if (state.scenario == "disabled" && loads == 1) {
+        simulate_lost_dialog();
+    } else if (state.scenario == "disabled-user" && loads == 1) {
+        ::SetTimer(nullptr, 0, 500, +[](HWND, UINT, UINT_PTR id, DWORD) {
+            ::KillTimer(nullptr, id);
+            const HWND hwnd = run().window;
+            ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_DISABLED);
+            if (::IsWindowEnabled(hwnd) || !run().host->reload_page()) {
+                finish(false, "could not request reload on a disabled host");
+            }
+        });
+    } else if (state.scenario == "disabled-user" && loads == 2) {
+        ::SetTimer(nullptr, 0, kWaitForInputMs, verify_host_input);
     } else if (state.scenario == "browser-exit" && loads == 1) {
         ::SetTimer(nullptr, 0, 500, +[](HWND, UINT, UINT_PTR id, DWORD) {
             ::KillTimer(nullptr, id);
@@ -173,6 +237,7 @@ int main(int argc, char** argv) {
     health.timings.second_sample_ms = 500;
     health.timings.reply_timeout_ms = 4000;
     health.timings.loss_grace_ms = 300;
+    health.timings.input_recheck_ms = kInputCheckMs;
     health.timings.min_page_age_ms = 0;
     health.probe_observer = +[](PageHealthVerdict verdict) { on_probe(verdict); };
     host.set_webview_recovery_handler(+[](bool user_initiated) {

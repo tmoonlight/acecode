@@ -183,7 +183,9 @@ spellings behave the same.
 | `/aq` (`/q`) `<number\|option label\|custom answer>` | Answer an AskUserQuestion (`/q 1,3` for multiple choice). Use `/q --repeat`, `--back`, `--status` and `--cancel` to manage the open question |
 
 Send `/w` (also `/ws` or `/workspace`), then `/n 2` to start in the second
-workspace. Numbers follow the latest workspace list in that chat, including
+workspace. Lists and search results show workspaces by their most recent
+session update, newest first. Ties retain Desktop order and empty workspaces
+come last. Numbers follow the latest workspace list in that chat, including
 searches such as `/w mobile`. They stay the same across pages and Desktop
 reordering. Send `/w` again after a restart. Private chats show the project
 path. Groups show the workspace hash instead.
@@ -227,6 +229,10 @@ from their own chat. Archived and subagent sessions are never listed. Text that
 starts with `/` is expanded as an opencode or skill command exactly like Web
 input. Plain text sent while a question is pending is handed to that question as
 an interjection.
+
+Send `/pm` for the four choices. Use `/pm auto` for automatic mode or
+`/pm auto-review` for automatic mode with model review (experimental).
+Both the choice card and the plain text reply list these commands.
 
 `/mode`, `/yolo`, and `/effort` apply only to the bound session and work while
 it is busy. Permission changes follow the same rules as Desktop. Effort changes

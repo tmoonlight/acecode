@@ -30,7 +30,8 @@ nlohmann::json image_generation_settings(const AppConfig& config) {
                                    {"has_api_key", !profile.api_key.empty()}});
         }
     }
-    return {{"enabled", ig.enabled}, {"source", ig.source},
+    return {{"enabled", ig.enabled}, {"source", endpoint.account ? "account" : ig.source},
+            {"account_available", config.desktop_catalog && config.desktop_catalog->images.count("acemodel-image") != 0},
             {"saved_model_name", ig.saved_model_name}, {"base_url", ig.base_url},
             {"api_key", ig.api_key},
             {"has_api_key", !ig.api_key.empty()},
@@ -69,8 +70,14 @@ bool apply_image_generation_settings(AppConfig& config,
         !text(patch, "base_url", next.base_url, 2048) ||
         !text(patch, "api_key", next.api_key, 16384) ||
         !text(patch, "default_quality", next.default_quality, 32)) return false;
-    if (next.source != "inline" && next.source != "saved_model") {
-        error = "source must be inline or saved_model"; return false;
+    if (next.source != "inline" && next.source != "saved_model" && next.source != "account") {
+        error = "source must be inline, account or saved_model"; return false;
+    }
+    // An explicit switch away from the automatic account source must leave
+    // the inline editor open even before the first custom key is entered.
+    if (patch.contains("source") && next.source == "inline" && next.api_key.empty() &&
+        next.base_url == constants::ACEMODEL_API_BASE_URL && !patch.contains("base_url")) {
+        next.base_url.clear();
     }
     if (!next.base_url.empty() && !utils::is_valid_http_base_url(next.base_url)) {
         error = "API URL must be HTTPS (or loopback HTTP), without credentials, query or fragment";

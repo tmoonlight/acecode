@@ -1,20 +1,24 @@
 // Shared by keyboard dispatch, settings help and terminal forwarding.
-import { APP_SHORTCUTS, effectiveShortcut, isMacShortcutHost, bindingLabel, matchesShortcutBinding } from './shortcutBindings.js';
+import { APP_SHORTCUTS, bindingLabel, effectiveShortcut, getShortcutOverrides, isMacShortcutHost,
+  matchesShortcutBinding, shortcutDefaults } from './shortcutBindings.js';
 export { APP_SHORTCUTS, isMacShortcutHost } from './shortcutBindings.js';
 export { APP_SHORTCUT_BROWSER_GUARD } from './shortcutBindings.js';
 export function matchAppShortcut(event) {
+  const overrides = getShortcutOverrides();
+  const defaults = shortcutDefaults();
   for (const id of Object.keys(APP_SHORTCUTS)) {
-    if (matchesShortcutBinding(event, effectiveShortcut(id))) return id;
+    if (matchesShortcutBinding(event, effectiveShortcut(id, overrides, defaults))) return id;
   }
   return null;
 }
 
 export function shortcutLabel(id, mac = isMacShortcutHost()) {
-  return bindingLabel(effectiveShortcut(id), mac);
+  return bindingLabel(effectiveShortcut(id, undefined, shortcutDefaults(mac)), mac);
 }
 
 export function withAppShortcutHint(label, id) {
-  return `${label} (${shortcutLabel(id)})`;
+  const keys = shortcutLabel(id);
+  return keys ? `${label} (${keys})` : label;
 }
 
 const visible = (element) => !element.hidden && element.getAttribute?.('aria-hidden') !== 'true'
@@ -31,8 +35,10 @@ export function appShortcutContextAllows(id, target, doc = globalThis.document) 
     if (id === 'search' && overlay.matches?.('[data-search-palette]')) continue;
     return false;
   }
+  if (id === 'toggleSidebar' && isMacShortcutHost() && !getShortcutOverrides().toggleSidebar
+      && target?.closest?.('[contenteditable="true"]:not([data-ace-rich-composer]), [data-slide-editor]')) return false;
   if (['reasoningUp', 'reasoningDown', 'stop', 'dictation', 'nextStep'].includes(id)) {
-    if (target?.closest?.('.xterm, [data-side-chat-window], [data-ace-editable-preview-text]')) return false;
+    if (target?.closest?.('.xterm, [data-side-chat-window], [data-ace-editable-preview-text], [data-slide-editor]')) return false;
     const editor = target?.closest?.('input, textarea, select, [contenteditable="true"]');
     if (editor && !editor.closest?.(id === 'dictation' ? '[data-speech-composer]' : '[data-main-composer="true"]')) return false;
   }
@@ -59,6 +65,8 @@ export function shortcutCatalog(mac = isMacShortcutHost()) {
     ['shortcuts', '界面导航', '打开快捷键页签', '进入快捷键并聚焦搜索栏'],
     ['find', '输入与编辑', '当前会话内查找', '在打开的会话中查找文本'],
     ['send', '输入与编辑', '发送消息', '在消息输入框中生效'],
+    ['alternateSend', '输入与编辑', '插话或排队', '回复中执行另一种发送方式'],
+    ['forkSend', '输入与编辑', '在分叉会话中发送', ''],
     ['dictation', '输入与编辑', '开始／停止录音', '语音识别启用后生效，停止后回填文字'],
     ['newline', '输入与编辑', '输入框换行', '在消息输入框中生效'],
     ['history', '输入与编辑', '浏览输入历史', '输入框为空时向上浏览，历史浏览中可向下返回'],
@@ -73,13 +81,24 @@ export function shortcutCatalog(mac = isMacShortcutHost()) {
   });
 }
 
+function normalizeShortcutSearch(value) {
+  const symbols = { '⌘': 'cmd', '⌃': 'ctrl', '⌥': 'option', '⇧': 'shift', '↩': 'enter' };
+  const order = ['ctrl', 'cmd', 'option', 'shift'];
+  return String(value || '').normalize('NFKC').toLowerCase().trim()
+    .replace(/command/g, 'cmd').replace(/⌘\s*cmd/g, 'cmd').replace(/control/g, 'ctrl')
+    .replace(/\s*\+\s*/g, '+')
+    .replace(/[⌘⌃⌥⇧↩]/g, (symbol, offset, text) =>
+      symbols[symbol] + (text[offset + 1] && !/[+\s]/.test(text[offset + 1]) ? '+' : ''))
+    // Apple-style ⇧⌘T and Cmd+Shift+T describe the same chord.
+    .replace(/(?:(?:ctrl|cmd|option|shift)\+){2,}/g, (prefix) =>
+      order.filter(modifier => prefix.includes(modifier)).join('+') + '+');
+}
+
 export function filterShortcuts(rows, query) {
-  const normalize = (value) => String(value || '').normalize('NFKC').toLowerCase()
-    .replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/⌥/g, 'option')
-    .replace(/\s*\+\s*/g, '+').trim();
-  const words = normalize(query).split(/\s+/).filter(Boolean);
+  const words = normalizeShortcutSearch(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return rows;
   return rows.filter((row) => {
-    const text = normalize([row.title, row.description, row.group, row.keys, row.id].join(' '));
+    const text = normalizeShortcutSearch([row.title, row.description, row.group, row.keys, row.id].join(' '));
     return words.every((word) => text.includes(word));
   });
 }

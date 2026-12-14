@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { DesktopAccountContext } from '../lib/useDesktopAccount.js';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../lib/api.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { imageGenerationCanTest, imageGenerationPayload, imageGenerationSettingsStore } from '../lib/imageGenerationSettings.js';
@@ -12,6 +13,7 @@ const fieldClass = 'w-full h-8 px-2 text-[12px] border border-border bg-surface-
 const buttonClass = 'px-3 py-1.5 text-[12px] border border-border bg-surface-alt hover:bg-surface-hi disabled:opacity-50';
 
 export function ImageGenerationSettings({ onCheckUpdates }) {
+  const revision = useContext(DesktopAccountContext)?.revision;
   const store = imageGenerationSettingsStore(api);
   const { snapshot, draft, loading, saving, error: saveError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
@@ -40,7 +42,7 @@ export function ImageGenerationSettings({ onCheckUpdates }) {
         if (!ok) toast({ kind: 'err', text: '保存图像生成配置失败' });
       });
     };
-  }, [store]);
+  }, [store, revision]);
 
   const update = (key, value, immediate = false) => {
     store.update(key, value);
@@ -99,11 +101,15 @@ export function ImageGenerationSettings({ onCheckUpdates }) {
           <label className="block text-[12px] text-fg-mute">
             <span className="block mb-1">连接来源</span>
             <select aria-label="连接来源" className={fieldClass} value={draft.source} onChange={(e) => update('source', e.target.value, true)}>
+              {(snapshot?.account_available || draft.source === 'account') &&
+                <option value="account" disabled={!snapshot?.account_available}>
+                  {snapshot?.account_available ? 'ACECode 账号' : 'ACECode 账号不可用'}
+                </option>}
               <option value="saved_model">复用已保存的模型连接</option>
               <option value="inline">单独配置</option>
             </select>
           </label>
-          {draft.source === 'saved_model' ? <div>
+          {draft.source === 'account' ? null : draft.source === 'saved_model' ? <div>
             <label className="block text-[12px] text-fg-mute">
               <span className="block mb-1">模型连接</span>
               <select aria-label="模型连接" className={fieldClass} value={draft.saved_model_name} required
@@ -145,7 +151,7 @@ export function ImageGenerationSettings({ onCheckUpdates }) {
               <option value="standard">标准</option><option value="high">高</option><option value="ultra">超高</option>
             </select>
           </label>
-          <details>
+          {draft.source !== 'account' && <details>
             <summary className="text-[12px] text-fg-2 cursor-pointer">高级设置</summary>
             <div className="space-y-3 mt-3">
               {[
@@ -162,7 +168,7 @@ export function ImageGenerationSettings({ onCheckUpdates }) {
                   onChange={(e) => update('timeout_ms', e.target.value === '' ? '' : Number(e.target.value) * 1000)} onBlur={saveOnBlur} />
               </label>
             </div>
-          </details>
+          </details>}
           <div className="border-t border-border pt-3">
             <p className="text-[11px] text-fg-mute mb-2">测试会使用标准画质生成一张图片并消耗额度。</p>
             <div className="flex flex-wrap items-center gap-2">

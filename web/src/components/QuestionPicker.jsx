@@ -1,4 +1,4 @@
-import { isDismissShortcut } from '../lib/shortcutBindings.js';
+import { isDismissShortcut, primaryKeyLabel } from '../lib/shortcutBindings.js';
 // AskUserQuestion 内联 picker:停靠在输入框位置(替换 composer 输入区)。
 // 支持单选 / 多选 / 自定义答案 / 多题导航 / 折叠 / 复制 / Enter 快捷键。
 
@@ -346,7 +346,7 @@ export function QuestionPicker({ request, onResolve, originLabel = '', className
   const primaryBtnLabel = primaryLabel === '提交'
     ? (nav.isLast ? '提交' : '提交')
     : '跳过';
-  const primaryKeyHint = nav.isLast ? 'Ctrl + Enter' : 'Enter';
+  const primaryKeyHint = nav.isLast ? `${primaryKeyLabel()} + Enter` : 'Enter';
   const customActive = !!answer.customSelected && answer.custom.trim().length > 0;
   // 草稿态:输入了自定义内容但未选中自定义项(例如单选时改选预设选项),文字变灰。
   const customDraft = !answer.customSelected && (answer.custom || '').trim().length > 0;

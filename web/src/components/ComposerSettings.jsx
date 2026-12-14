@@ -1,5 +1,7 @@
 import { clsx } from '../lib/format.js';
 import { normalizeBusySendMode } from '../lib/inputBarState.js';
+import { shortcutLabel } from '../lib/appShortcuts.js';
+import { useShortcutPreferences } from '../lib/useShortcutPreferences.js';
 import { Toggle } from './Modal.jsx';
 
 // 设置 > 常规 > 输入框。各项都存在 daemon 的 web_ui 里(follow_up_prompts / home_intent_prompts /
@@ -21,6 +23,8 @@ export function ComposerSettings({
   onConfirmMessageEditChange = () => {},
 }) {
   const mode = normalizeBusySendMode(busySendMode);
+  useShortcutPreferences();
+  const alternate = shortcutLabel('alternateSend');
   return (
     <>
       <div className="text-[14px] font-semibold mb-1">输入框</div>
@@ -39,7 +43,7 @@ export function ComposerSettings({
       <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
         <div className="min-w-0">
           <div id="settings-busy-send-mode-label" className="text-[13px] font-normal text-fg">后续消息处理方式</div>
-          <div className="text-[11px] text-fg-mute mt-0.5">回复中按 Enter 生效，Ctrl+Enter 执行另一种</div>
+          {alternate && <div className="text-[11px] text-fg-mute mt-0.5">{`回复中按 ${shortcutLabel('send')} 生效，${alternate} 执行另一种`}</div>}
         </div>
         <div
           role="group"
