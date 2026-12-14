@@ -261,8 +261,10 @@ protected:
 // 一条自己发给自己的消息和一条群消息;时间推进过轮询间隔。
 // 期望:自聊消息进会话、回复经插件发回自聊;群消息到点汇总进单独的代答会话,该会话的工具表
 // 只有白名单工具、系统提示带 <group-delegate>;模型调用 send_to_group_chat 后插件收到带前缀的群消息,
-// 模型的普通回复不进群。
+// 模型的普通回复不进群。设置里的默认权限模式是「完全访问权限」:自聊会话跟随它,代答会话仍是 default
+// (回归:以前消息通道新建的会话一律写死 default)。
 TEST_F(ImChannelPluginEndToEnd, SelfChatAndGroupDelegateRoundTrip) {
+    permissions.set_mode(PermissionMode::Yolo);
     install_plugin();
     start_host();
     ASSERT_TRUE(platform().value("plugin", false));
@@ -308,10 +310,21 @@ TEST_F(ImChannelPluginEndToEnd, SelfChatAndGroupDelegateRoundTrip) {
     EXPECT_EQ(std::find(first.begin(), first.end(), "send_to_group_chat"), first.end());
 
     bool delegate_binding = false;
+    bool self_binding = false;
     const auto snapshot = platform();  // 先存下来:range-for 不延长临时对象子对象的生命周期
-    for (const auto& binding : snapshot["bindings"])
-        if (binding.value("delegate", false) && binding.value("chat", "") == "g1") delegate_binding = true;
+    for (const auto& binding : snapshot["bindings"]) {
+        const auto mode = registry->permission_mode(binding.value("session_id", ""));
+        ASSERT_TRUE(mode.has_value()) << binding.dump();
+        if (binding.value("delegate", false) && binding.value("chat", "") == "g1") {
+            delegate_binding = true;
+            EXPECT_EQ(*mode, PermissionMode::Default);
+        } else {
+            self_binding = true;
+            EXPECT_EQ(*mode, PermissionMode::Yolo);
+        }
+    }
     EXPECT_TRUE(delegate_binding);
+    EXPECT_TRUE(self_binding);
 }
 
 // 场景:插件一启动就报告需要登录(账号在别处登录被踢下线后重启的情形),用户点了卡片上的「登录」。

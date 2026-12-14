@@ -202,6 +202,11 @@ TEST_F(GroupDelegate, MessagesWaitForTheIntervalThenBecomeOneDigest) {
     ASSERT_TRUE(record);
     EXPECT_EQ(record->session_id, inputs[0].first);
     EXPECT_EQ(record->chat_name, "项目群");
+    // 代答会话处理的是群里别人的消息:固定 default 权限,不跟随设置里的默认权限模式。
+    const auto created = sessions.created_log();
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_EQ(created[0].second.permission_mode, "default");
+    EXPECT_FALSE(created[0].second.inherit_dangerous_mode);
     const auto& delegate = delegates[record->session_id];
     EXPECT_TRUE(delegate.active());
     EXPECT_EQ(delegate.chat, "g1");

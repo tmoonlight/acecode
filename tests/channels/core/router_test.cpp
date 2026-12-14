@@ -201,14 +201,15 @@ std::size_t count_said(const FakeTransport& transport, const std::string& needle
 }
 
 // 场景:已授权联系人第一次发普通消息。
-// 期望:新建无项目会话(default 权限、不继承 daemon 危险标志)并持久化绑定;
-// 消息作为用户输入提交,metadata.channel 带平台、地址与回复上下文。
+// 期望:新建无项目会话(不指定权限模式 = 跟随设置里的默认权限模式、不继承 daemon 危险标志)
+// 并持久化绑定;消息作为用户输入提交,metadata.channel 带平台、地址与回复上下文。
+// 回归:以前写死 default,设置里默认是「完全访问权限」时 IM 里新建的会话仍是默认权限。
 TEST_F(ChannelRouter, FirstMessageCreatesNoWorkspaceSession) {
     send("1", "你好", "m1");
     const auto created = sessions.created_log();
     ASSERT_EQ(created.size(), 1u);
     EXPECT_TRUE(created[0].second.no_workspace);
-    EXPECT_EQ(created[0].second.permission_mode, "default");
+    EXPECT_TRUE(created[0].second.permission_mode.empty());
     EXPECT_FALSE(created[0].second.inherit_dangerous_mode);
     EXPECT_EQ(bound("1"), created[0].first);
     const auto inputs = sessions.input_log();
@@ -292,7 +293,7 @@ TEST_F(ChannelRouter, WorkspaceSearchAndNewUseTheLastListIndependentlyOfSessions
     EXPECT_EQ(created.front().second.workspace_hash, target.hash);
     EXPECT_FALSE(created.front().second.no_workspace);
     EXPECT_FALSE(created.front().second.inherit_dangerous_mode);
-    EXPECT_EQ(created.front().second.permission_mode, "default");
+    EXPECT_TRUE(created.front().second.permission_mode.empty());  // /new 跟随设置里的默认权限模式
     EXPECT_EQ(bound("1"), created.front().first);
     EXPECT_TRUE(transport->wait_said("已新建会话(项目 Beta)"));
     send("1", "/w", "m4");

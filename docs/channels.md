@@ -140,13 +140,14 @@ Everyone is denied by default. Each platform has at most one owner.
 ### Conversations And Commands
 
 Each private chat, and each member within a group, is bound to exactly one
-ACECode session. The first accepted message creates a no-workspace session with
-`default` permissions; it never inherits the daemon's dangerous or
-skip-confirmation mode. Bindings survive restarts. A session is bound to at most
-one chat: resuming it from another chat, even on the other platform, moves the
-binding and tells the previous chat. If a bound session was permanently deleted,
-the bot says so and suggests `/new` or `/sessions` instead of silently starting a
-new one.
+ACECode session. The first accepted message creates a no-workspace session; it
+and sessions started with `/new` use the default permission mode chosen in
+settings, and never inherit the daemon's dangerous or skip-confirmation flag.
+Group chat delegate sessions always start with `default` permissions. Bindings
+survive restarts. A session is bound to at most one chat: resuming it from
+another chat, even on the other platform, moves the binding and tells the
+previous chat. If a bound session was permanently deleted, the bot says so and
+suggests `/new` or `/sessions` instead of silently starting a new one.
 
 Every command has a short form of at most two letters (in parentheses); both
 spellings behave the same.

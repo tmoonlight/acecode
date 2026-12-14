@@ -227,7 +227,9 @@ private:
     void task_loop();
     void stop_tasks();
     void new_session(const im::Inbound& inbound, const std::string& argument);
-    BindingRecord create_binding(const im::Address& address, const std::optional<WorkspaceListing>& workspace);
+    // 普通会话跟随设置里的默认权限模式;群聊代答会话处理的是别人的消息,固定 default。
+    BindingRecord create_binding(const im::Address& address, const std::optional<WorkspaceListing>& workspace,
+                                 bool delegate = false);
     // 换下来的旧会话仍在执行时,left 收到给用户的说明(它已转到后台)。
     std::shared_ptr<Projection> ensure_projection(const BindingRecord& record, std::string* left = nullptr);
     std::shared_ptr<Projection> projection_for(const std::string& key) const;

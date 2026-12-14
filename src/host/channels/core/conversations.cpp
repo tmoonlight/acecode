@@ -381,9 +381,10 @@ void Conversations::resume(const im::Inbound& inbound, bool owner, const std::st
 }
 
 BindingRecord Conversations::create_binding(const im::Address& address,
-                                            const std::optional<WorkspaceListing>& workspace) {
+                                            const std::optional<WorkspaceListing>& workspace, bool delegate) {
     SessionOptions options;
-    options.permission_mode = "default";
+    // 留空 = 会话注册表按设置里的默认权限模式建会话(设置页改了会同步过去)。
+    if (delegate) options.permission_mode = "default";
     options.inherit_dangerous_mode = false;
     if (workspace) {
         options.cwd = workspace->cwd;
@@ -793,7 +794,7 @@ BindingRecord Conversations::ensure_delegate_binding(const std::string& account,
         LOG_INFO("[channels/" + platform_ + "] delegate session of group " + chat + " is gone, creating a new one");
         drop_delegate_binding(*existing);
     }
-    auto record = create_binding(address, std::nullopt);
+    auto record = create_binding(address, std::nullopt, /*delegate=*/true);
     record.delegate = true;
     record.chat_name = chat_name;
     store_.put_binding(record);
