@@ -7003,15 +7003,12 @@ Raw Cron/dialect values are deliberately absent from public responses.
 
 Run statuses are `scheduled`, `running`, `waiting_user`, `completed`, `failed`,
 and `missed`. Missed occurrences are recorded and never queued or caught up.
-Common reasons include `daemon_offline`, `workspace_busy`,
-`daemon_interrupted`, `model_unavailable`, and `workspace_unavailable`. A due
-LOOP is also recorded as `missed/workspace_busy` if another LOOP run for the
-same workspace is active.
-
-Creation, update, and re-enable return `409 SCHEDULE_CONFLICT` when two enabled
-LOOPs in the same workspace have a future occurrence at the same minute. The
-payload includes `conflict.loop_id`, `loop_name`, and `first_conflict_at_ms`.
-No-workspace LOOPs are exempt.
+Common reasons include `daemon_offline`, `daemon_interrupted`,
+`model_unavailable`, and `workspace_unavailable`. Runs may overlap: a due
+occurrence starts even when this LOOP's previous run or another LOOP in the same
+workspace is still `running` or `waiting_user`, and several LOOPs may share the
+same minute in one workspace. `workspace_busy` appears only in history written
+by older daemons, which skipped such occurrences.
 
 Execution creates an ordinary visible session with `loop_execution` provenance.
 When `use_worktree` is `false`, the task runs directly in the selected workspace.
@@ -7037,12 +7034,14 @@ run end (detected with `git status --porcelain`). It is empty when no worktree
 was created, when git could not be queried, or when nothing outside the worktree
 changed. A non-empty list means some write bypassed the tool-level boundary (for
 example through a shell script); the run still completes and the UI shows a
-warning. `spawn_subagent` / `wait_subagent` tool results append the same
+warning. The check cannot tell writers apart, so main-checkout writes by other
+sessions in the same window (including overlapping LOOP runs that do not use a
+worktree) are listed too. `spawn_subagent` / `wait_subagent` tool results append the same
 detection for one sub-agent as `metadata.workspace_touched`.
 
 Error codes include `LOOP_UNAVAILABLE` (`501`), validation codes such as
-`INVALID_MODEL` / `INVALID_WORKSPACE` (`400`), `SCHEDULE_CONFLICT` (`409`), and
-SQLite subsystem failures (`503`).
+`INVALID_MODEL` / `INVALID_WORKSPACE` (`400`), and SQLite subsystem failures
+(`503`).
 
 ---
 

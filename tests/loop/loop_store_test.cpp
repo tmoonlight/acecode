@@ -4,9 +4,11 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <random>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace acecode::loop;
@@ -174,10 +176,12 @@ TEST(LoopStore, ConcurrentManualClaimsAtSameTimeCreateDistinctRuns) {
     EXPECT_EQ(first.run->scheduled_at_ms, 10'000);
     EXPECT_EQ(second.run->scheduled_at_ms, 10'000);
     EXPECT_EQ(store.list_runs(loop->id).size(), 2u);
+    // 两次手动运行都还没结束时到点:自动运行照常开始,不再记为 workspace_busy 错过。
     const auto automatic = store.claim_due(10'000, "automatic");
-    EXPECT_EQ(automatic.disposition, ClaimDisposition::MissedWorkspaceBusy);
+    EXPECT_EQ(automatic.disposition, ClaimDisposition::Claimed);
     ASSERT_TRUE(automatic.run);
-    EXPECT_EQ(automatic.run->reason, "workspace_busy");
+    EXPECT_EQ(automatic.run->status, RunStatus::Running);
+    EXPECT_TRUE(automatic.run->reason.empty());
     EXPECT_EQ(store.list_runs(loop->id).size(), 3u);
 }
 
@@ -253,8 +257,13 @@ TEST(LoopStore, MigratesLegacyLoopsToWorktreeWithoutChangingNewDefault) {
     EXPECT_FALSE(reloaded->use_worktree);
 }
 
-TEST(LoopStore, ConflictUpdateRollsBack) {
-    LoopStore store(temp_database("conflict"));
+// 场景:同一工作区里两个每天运行的任务,把第二个改成与第一个同一分钟,再新建第三个
+// 同一分钟的任务。
+// 期望:修改和新建都成功,时间按新值保存。
+// 回归:以前这里返回 SCHEDULE_CONFLICT(网页提示「执行时间与已有定时任务冲突」),
+// 因为同一工作区同时运行会被记为错过;现在允许同时运行,冲突检查随之取消。
+TEST(LoopStore, SameMinuteScheduleInSameWorkspaceIsAccepted) {
+    LoopStore store(temp_database("same_minute"));
     ASSERT_TRUE(store.initialize());
     StoreError error;
     auto first = store.create_loop(daily_loop("first", 9, "same"), 0, &error);
@@ -262,17 +271,16 @@ TEST(LoopStore, ConflictUpdateRollsBack) {
     ASSERT_TRUE(first.has_value()) << error.message;
     ASSERT_TRUE(second.has_value()) << error.message;
 
-    auto conflicting = *second;
-    conflicting.schedule.hour = 9;
-    EXPECT_FALSE(store.update_loop(second->id, conflicting, 0, &error).has_value());
-    EXPECT_EQ(error.code, "SCHEDULE_CONFLICT");
-    ASSERT_TRUE(error.conflict.has_value());
-    EXPECT_EQ(error.conflict->loop_id, first->id);
+    auto same_minute = *second;
+    same_minute.schedule.hour = 9;
+    auto updated = store.update_loop(second->id, same_minute, 0, &error);
+    ASSERT_TRUE(updated.has_value()) << error.message;
+    EXPECT_EQ(updated->schedule.hour, 9);
+    EXPECT_EQ(updated->next_run_at_ms, first->next_run_at_ms);
 
-    error = {};
-    auto unchanged = store.get_loop(second->id, &error);
-    ASSERT_TRUE(unchanged.has_value()) << error.message;
-    EXPECT_EQ(unchanged->schedule.hour, 10);
+    auto third = store.create_loop(daily_loop("third", 9, "same"), 0, &error);
+    ASSERT_TRUE(third.has_value()) << error.message;
+    EXPECT_EQ(third->next_run_at_ms, first->next_run_at_ms);
 }
 
 TEST(LoopStore, TwoConnectionsClaimOccurrenceOnlyOnce) {
@@ -296,20 +304,70 @@ TEST(LoopStore, TwoConnectionsClaimOccurrenceOnlyOnce) {
     EXPECT_EQ(runs[0].status, RunStatus::Running);
 }
 
-TEST(LoopStore, WorkspaceBusyOccurrenceIsMissed) {
+// 场景:同一工作区的第一个任务在等用户确认(waiting_user),第二个任务到点;
+// 再加一个与第二个同一时刻到点的第三个任务。
+// 期望:第二、第三个都开始运行,三条运行记录同时处于活动状态。
+// 回归:以前第二、第三个被记为 missed/workspace_busy,定时任务页显示
+// 「工作空间在该时间已有定时任务运行，已错过且不会补跑」。
+TEST(LoopStore, OtherLoopsInSameWorkspaceRunConcurrently) {
     LoopStore store(temp_database("busy"));
     ASSERT_TRUE(store.initialize());
     auto first = store.create_loop(once_loop("first", 10'000, "workspace"), 0);
     auto second = store.create_loop(once_loop("second", 70'000, "workspace"), 0);
+    auto third = store.create_loop(once_loop("third", 70'000, "workspace"), 0);
     ASSERT_TRUE(first.has_value());
     ASSERT_TRUE(second.has_value());
+    ASSERT_TRUE(third.has_value());
 
-    EXPECT_EQ(store.claim_due(10'000, "owner").disposition, ClaimDisposition::Claimed);
-    auto busy = store.claim_due(70'000, "owner");
-    ASSERT_EQ(busy.disposition, ClaimDisposition::MissedWorkspaceBusy);
-    ASSERT_TRUE(busy.run.has_value());
-    EXPECT_EQ(busy.run->reason, "workspace_busy");
-    EXPECT_EQ(busy.run->status, RunStatus::Missed);
+    auto running = store.claim_due(10'000, "owner");
+    ASSERT_EQ(running.disposition, ClaimDisposition::Claimed);
+    ASSERT_TRUE(store.update_run_state(running.run->id, RunStatus::WaitingUser, 10'001));
+
+    std::vector<std::string> claimed_loops;
+    for (int i = 0; i < 2; ++i) {
+        auto claim = store.claim_due(70'000, "owner");
+        ASSERT_EQ(claim.disposition, ClaimDisposition::Claimed);
+        ASSERT_TRUE(claim.run.has_value());
+        EXPECT_EQ(claim.run->status, RunStatus::Running);
+        EXPECT_TRUE(claim.run->reason.empty());
+        claimed_loops.push_back(claim.loop->id);
+    }
+    std::sort(claimed_loops.begin(), claimed_loops.end());
+    std::vector<std::string> expected{second->id, third->id};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(claimed_loops, expected);
+    EXPECT_EQ(store.claim_due(70'000, "owner").disposition, ClaimDisposition::None);
+    EXPECT_EQ(store.list_runs(first->id).front().status, RunStatus::WaitingUser);
+}
+
+// 场景:每 1 分钟运行一次的任务,上一次运行还没结束(running)时下一次到点。
+// 期望:下一次照常开始,与上一次重叠运行,两条运行记录都在。
+// 回归:以前同一任务有活动运行时到点会被记为 missed/workspace_busy。
+TEST(LoopStore, SameLoopOverlapsItsPreviousRun) {
+    LoopStore store(temp_database("overlap"));
+    ASSERT_TRUE(store.initialize());
+    LoopDefinition value = once_loop("every-minute", 1, "workspace");
+    value.schedule.kind = ScheduleKind::Interval;
+    value.schedule.interval_value = 1;
+    value.schedule.interval_unit = IntervalUnit::Minutes;
+    value.schedule.anchor_ms = 1'000;
+    StoreError error;
+    auto created = store.create_loop(value, 0, &error);
+    ASSERT_TRUE(created.has_value()) << error.message;
+    ASSERT_TRUE(created->next_run_at_ms.has_value());
+    const auto first_due = *created->next_run_at_ms;
+
+    auto first = store.claim_due(first_due, "owner");
+    ASSERT_EQ(first.disposition, ClaimDisposition::Claimed);
+    auto second = store.claim_due(first_due + kLoopMinuteMs, "owner");
+    ASSERT_EQ(second.disposition, ClaimDisposition::Claimed);
+    EXPECT_NE(second.run->id, first.run->id);
+    EXPECT_EQ(second.run->scheduled_at_ms, first_due + kLoopMinuteMs);
+
+    const auto runs = store.list_runs(created->id);
+    ASSERT_EQ(runs.size(), 2u);
+    EXPECT_EQ(runs[0].status, RunStatus::Running);
+    EXPECT_EQ(runs[1].status, RunStatus::Running);
 }
 
 TEST(LoopStore, AggregatesOfflineMissedAndAdvances) {

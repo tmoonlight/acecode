@@ -33,7 +33,6 @@ void set_error(StoreError* error, const std::string& code, const std::string& me
     if (!error) return;
     error->code = code;
     error->message = message;
-    error->conflict.reset();
 }
 
 std::string sqlite_message(sqlite3* db, const std::string& prefix) {
@@ -202,42 +201,6 @@ bool bind_loop_write(sqlite3_stmt* stmt, const LoopDefinition& value, bool inclu
 bool is_terminal(RunStatus status) {
     return status == RunStatus::Completed || status == RunStatus::Failed ||
            status == RunStatus::Missed;
-}
-
-std::string workspace_key(const LoopDefinition& value) {
-    if (!value.workspace_hash.empty()) return "hash:" + value.workspace_hash;
-    if (!value.workspace_cwd.empty()) return "cwd:" + value.workspace_cwd;
-    return {};
-}
-
-bool same_workspace_active(sqlite3* db,
-                           const LoopDefinition& loop,
-                           StoreError* error) {
-    if (workspace_key(loop).empty()) return false;
-    Statement stmt(db,
-        "SELECT 1 FROM loop_runs r JOIN loops l ON l.id=r.loop_id "
-        "WHERE r.status IN ('running','waiting_user') "
-        "AND ((?1<>'' AND l.workspace_hash=?1) OR (?1='' AND l.workspace_cwd=?2)) "
-        "LIMIT 1;", error);
-    if (!stmt || !bind_text(stmt.get(), 1, loop.workspace_hash) ||
-        !bind_text(stmt.get(), 2, loop.workspace_cwd)) return false;
-    const int rc = sqlite3_step(stmt.get());
-    if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
-        set_error(error, "SQLITE_ERROR", sqlite_message(db, "check active workspace failed"));
-    }
-    return rc == SQLITE_ROW;
-}
-
-bool same_loop_active(sqlite3* db, const std::string& id, StoreError* error) {
-    Statement stmt(db,
-        "SELECT 1 FROM loop_runs WHERE loop_id=? AND status IN ('running','waiting_user') LIMIT 1;",
-        error);
-    if (!stmt || !bind_text(stmt.get(), 1, id)) return false;
-    const int rc = sqlite3_step(stmt.get());
-    if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
-        set_error(error, "SQLITE_ERROR", sqlite_message(db, "check active LOOP failed"));
-    }
-    return rc == SQLITE_ROW;
 }
 
 enum class RunTrigger { Scheduled, Manual };
@@ -504,14 +467,6 @@ std::optional<LoopDefinition> LoopStore::create_loop(LoopDefinition value,
 
     std::lock_guard<std::mutex> lock(mu_);
     if (!ensure_available(error) || !begin_locked(error)) return std::nullopt;
-    auto existing = list_loops_locked(error);
-    if (error && !error->code.empty()) { rollback_locked(); return std::nullopt; }
-    if (auto conflict = find_schedule_conflict(value, existing, now_ms)) {
-        rollback_locked();
-        set_error(error, "SCHEDULE_CONFLICT", "workspace schedule conflicts with another LOOP");
-        if (error) error->conflict = *conflict;
-        return std::nullopt;
-    }
     Statement stmt(db_.get(),
         "INSERT INTO loops(id,name,prompt,workspace_hash,workspace_cwd,model_name,"
         "permission_mode,use_worktree,schedule_json,schedule_expr,next_run_at_ms,enabled,"
@@ -552,14 +507,6 @@ std::optional<LoopDefinition> LoopStore::update_loop(const std::string& id,
     value.updated_at_ms = now_ms;
     value.schedule_expr = compiled.expression;
     value.next_run_at_ms = value.enabled ? compiled.next_run_at_ms : std::nullopt;
-    auto existing = list_loops_locked(error);
-    if (error && !error->code.empty()) { rollback_locked(); return std::nullopt; }
-    if (auto conflict = find_schedule_conflict(value, existing, now_ms)) {
-        rollback_locked();
-        set_error(error, "SCHEDULE_CONFLICT", "workspace schedule conflicts with another LOOP");
-        if (error) error->conflict = *conflict;
-        return std::nullopt;
-    }
     Statement stmt(db_.get(),
         "UPDATE loops SET name=?,prompt=?,workspace_hash=?,workspace_cwd=?,model_name=?,"
         "permission_mode=?,use_worktree=?,schedule_json=?,schedule_expr=?,next_run_at_ms=?,"
@@ -713,25 +660,17 @@ ClaimResult LoopStore::claim_due(std::int64_t now_ms,
     if (loop.id.empty() || !loop.next_run_at_ms) { rollback_locked(); return result; }
     const std::int64_t scheduled_at = *loop.next_run_at_ms;
     const auto next = next_occurrence_ms(loop.schedule, scheduled_at);
-    const bool busy = same_loop_active(db_.get(), loop.id, error) ||
-                      same_workspace_active(db_.get(), loop, error);
-    if (error && !error->code.empty()) { rollback_locked(); return result; }
 
+    // 到点就运行:同一任务上一次还没结束、或同工作区别的任务正在运行,都不再
+    // 记为错过(workspace_busy 只会出现在旧版本写下的历史记录里)。
     LoopRun run;
     run.id = generate_uuid();
     run.loop_id = loop.id;
     run.scheduled_at_ms = scheduled_at;
     run.owner_id = owner_id;
-    if (busy) {
-        run.finished_at_ms = now_ms;
-        run.status = RunStatus::Missed;
-        run.reason = "workspace_busy";
-        result.disposition = ClaimDisposition::MissedWorkspaceBusy;
-    } else {
-        run.started_at_ms = now_ms;
-        run.status = RunStatus::Running;
-        result.disposition = ClaimDisposition::Claimed;
-    }
+    run.started_at_ms = now_ms;
+    run.status = RunStatus::Running;
+    result.disposition = ClaimDisposition::Claimed;
     if (!insert_run(db_.get(), run, error) ||
         !update_next_run(db_.get(), loop.id, next, now_ms, error) ||
         !commit_locked(error)) {

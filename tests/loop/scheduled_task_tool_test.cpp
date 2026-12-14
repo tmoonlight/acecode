@@ -172,7 +172,11 @@ TEST_F(ScheduledTaskToolTest, ValidatesBeforeAskingAndRechecksAfterUserAnswers) 
     EXPECT_TRUE(store->list_loops().empty());
 }
 
-TEST_F(ScheduledTaskToolTest, SharedValidationAndConflictSemanticsMatchManualCreation) {
+// 场景:同一工作区已经有一个同样时间的任务(页面手动建的),再让 AI 用工具建一个。
+// 期望:照样创建成功(同一工作区的任务可以同时运行);工作区目录对不上仍按手动创建的
+// 校验返回 INVALID_WORKSPACE。
+// 回归:以前工具返回 SCHEDULE_CONFLICT,AI 只能让用户改时间。
+TEST_F(ScheduledTaskToolTest, SameTimeInSameWorkspaceCreatesAndValidationMatchesManualCreation) {
     const auto workspace = workspaces.register_new((root / "projects").string(), root.string());
     auto args = arguments();
     args["workspace_hash"] = workspace.hash;
@@ -187,9 +191,8 @@ TEST_F(ScheduledTaskToolTest, SharedValidationAndConflictSemanticsMatchManualCre
     ctx.ask_user_questions = [this](const json&) { return response("yolo"); };
     auto tool = create_scheduled_task_tool(service);
     const auto result = tool.execute(args.dump(), ctx);
-    EXPECT_FALSE(result.success);
-    EXPECT_EQ(json::parse(result.output)["error"], "SCHEDULE_CONFLICT");
-    EXPECT_EQ(store->list_loops().size(), 1u);
+    EXPECT_TRUE(result.success) << result.output;
+    EXPECT_EQ(store->list_loops().size(), 2u);
     args["workspace_cwd"] = "wrong-directory";
     EXPECT_EQ(json::parse(tool.execute(args.dump(), ctx).output)["error"], "INVALID_WORKSPACE");
 }

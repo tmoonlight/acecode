@@ -1420,7 +1420,6 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '读取定时任务失败：': 'Failed to load scheduled tasks: ',
   '/scheduled-task 我希望在明天X点提醒我参加会议，重复X天': '/scheduled-task Remind me to attend a meeting tomorrow at X, repeated for X days',
   '在独立的 Git worktree 中运行此定时任务': 'Run this scheduled task in an isolated Git worktree',
-  '启用失败：该工作空间的执行时间与已有定时任务冲突': 'Could not enable: this workspace has a conflicting scheduled task',
   '当前后台不支持定时任务': 'This server does not support scheduled tasks',
   '管理定时提醒和计划执行的任务，查看最近运行记录。': 'Manage reminders and scheduled tasks, and view recent runs.',
   '还没有定时任务，点击“智能添加定时任务”或“手动添加”开始。': 'No scheduled tasks yet. Add one with AI or add one manually.',

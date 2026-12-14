@@ -1861,7 +1861,7 @@ TEST(WebServerHttp, LoopManualRunRequiresAuthAndUsesScheduler) {
     EXPECT_EQ(fx.loop_store->get_loop(created->id)->next_run_at_ms, created->next_run_at_ms);
 }
 
-TEST(WebServerHttp, LoopCrudEnableConflictAndRunHistory) {
+TEST(WebServerHttp, LoopCrudEnableSameTimeAndRunHistory) {
     WebServerFixture fx;
     const auto workspace = fx.workspace_registry->list().front();
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1922,13 +1922,13 @@ TEST(WebServerHttp, LoopCrudEnableConflictAndRunHistory) {
     ASSERT_EQ(get.status_code, 200);
     EXPECT_EQ(json::parse(get.text)["name"], "Review code");
 
-    auto conflict = cpr::Post(cpr::Url{fx.url("/api/loops")},
-                              cpr::Body{body_for("Conflicting review", true).dump()},
-                              cpr::Header{{"Content-Type", "application/json"}});
-    ASSERT_EQ(conflict.status_code, 409) << conflict.text;
-    EXPECT_EQ(json::parse(conflict.text)["error"], "SCHEDULE_CONFLICT");
+    // 同一工作区、同样时间的第二个任务直接创建成功:同一工作区的任务可以同时运行,
+    // 以前这里是 409 SCHEDULE_CONFLICT。
+    auto same_time = cpr::Post(cpr::Url{fx.url("/api/loops")},
+                               cpr::Body{body_for("Same time review", true).dump()},
+                               cpr::Header{{"Content-Type", "application/json"}});
+    ASSERT_EQ(same_time.status_code, 201) << same_time.text;
 
-    // No-workspace LOOPs are intentionally exempt from the workspace guard.
     auto no_workspace = cpr::Post(cpr::Url{fx.url("/api/loops")},
                                   cpr::Body{body_for("Independent review", false).dump()},
                                   cpr::Header{{"Content-Type", "application/json"}});

@@ -76,11 +76,7 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
       const saved = loop ? await api.updateLoop(loop.id, payload) : await api.createLoop(payload);
       onSaved(saved);
     } catch (e) {
-      if (e?.status === 409 && e?.body?.conflict) {
-        setError(`该工作空间的执行时间与“${e.body.conflict.loop_name || '已有定时任务'}”冲突（首次：${formatDate(e.body.conflict.first_conflict_at_ms)}），请调整时间`);
-      } else {
-        setError(e?.message || '保存定时任务失败');
-      }
+      setError(e?.message || '保存定时任务失败');
     } finally {
       setSaving(false);
     }
@@ -389,8 +385,7 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
         ? { ...updated, latest_run: item.latest_run || null }
         : item));
     } catch (e) {
-      const conflict = e?.status === 409 ? '启用失败：该工作空间的执行时间与已有定时任务冲突' : `操作失败：${e?.message || ''}`;
-      toast({ kind: 'err', text: conflict });
+      toast({ kind: 'err', text: `操作失败：${e?.message || ''}` });
     }
   };
   const remove = (loop) => {

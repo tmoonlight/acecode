@@ -18,10 +18,9 @@ namespace acecode::loop {
 struct StoreError {
     std::string code;
     std::string message;
-    std::optional<ScheduleConflict> conflict;
 };
 
-enum class ClaimDisposition { None, Claimed, MissedWorkspaceBusy };
+enum class ClaimDisposition { None, Claimed };
 
 struct ClaimResult {
     ClaimDisposition disposition = ClaimDisposition::None;
@@ -73,8 +72,9 @@ public:
                                const std::string& owner_id,
                                StoreError* error = nullptr);
 
-    // Claims at most one due occurrence. This transaction also advances the
-    // definition's next_run_at and records workspace_busy as missed.
+    // Claims at most one due occurrence and advances the definition's
+    // next_run_at in the same transaction. Active runs of this LOOP or of other
+    // LOOPs in the same workspace do not block it: runs may overlap.
     ClaimResult claim_due(std::int64_t now_ms,
                           const std::string& owner_id,
                           StoreError* error = nullptr);

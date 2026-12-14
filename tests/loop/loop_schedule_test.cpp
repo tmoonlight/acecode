@@ -16,20 +16,6 @@ LoopSchedule daily_at(int hour, int minute) {
     return value;
 }
 
-LoopDefinition loop_for_workspace(const std::string& id,
-                                  const std::string& workspace,
-                                  const LoopSchedule& schedule) {
-    LoopDefinition value;
-    value.id = id;
-    value.name = id;
-    value.prompt = "inspect";
-    value.workspace_hash = workspace;
-    value.workspace_cwd = "/workspace/" + workspace;
-    value.model_name = "model";
-    value.schedule = schedule;
-    return value;
-}
-
 } // namespace
 
 TEST(LoopSchedule, CompilesPeriodIntervalAndOnceExpressions) {
@@ -110,33 +96,6 @@ TEST(LoopSchedule, AdvancesMissedOccurrencesWithoutCatchUp) {
     result = advance_missed_occurrences(once, 5'000, 6'000);
     EXPECT_EQ(result.missed_count, 1);
     EXPECT_FALSE(result.next_run_at_ms.has_value());
-}
-
-TEST(LoopSchedule, DetectsSameWorkspaceConflictAndExemptsNoWorkspace) {
-    const auto schedule = daily_at(9, 0);
-    auto existing = loop_for_workspace("existing", "hash-a", schedule);
-    auto candidate = loop_for_workspace("candidate", "hash-a", schedule);
-    auto conflict = find_schedule_conflict(candidate, {existing}, 0);
-    ASSERT_TRUE(conflict.has_value());
-    EXPECT_EQ(conflict->loop_id, "existing");
-    EXPECT_EQ(conflict->first_conflict_at_ms, 9 * kLoopHourMs);
-
-    candidate.workspace_hash.clear();
-    candidate.workspace_cwd.clear();
-    existing.workspace_hash.clear();
-    existing.workspace_cwd.clear();
-    EXPECT_FALSE(find_schedule_conflict(candidate, {existing}, 0).has_value());
-}
-
-TEST(LoopSchedule, IgnoresDifferentWorkspaceDisabledAndSelf) {
-    auto schedule = daily_at(9, 0);
-    auto candidate = loop_for_workspace("same-id", "hash-a", schedule);
-    auto self = candidate;
-    auto other_workspace = loop_for_workspace("other", "hash-b", schedule);
-    auto disabled = loop_for_workspace("disabled", "hash-a", schedule);
-    disabled.enabled = false;
-    EXPECT_FALSE(find_schedule_conflict(
-        candidate, {self, other_workspace, disabled}, 0).has_value());
 }
 
 TEST(LoopSchedule, ProducesReadableSummaries) {

@@ -1,5 +1,5 @@
 {
-  "bundle_version": "2026-12-10.1",
+  "bundle_version": "2026-12-14.1",
   "description": "Versioned default ACECode global Skill, expert, and managed hook seed bundle reconciled at startup.",
   "skills": [
     {
@@ -66,7 +66,7 @@
       "name": "scheduled-task",
       "source_id": "acecode:scheduled-task@2026-10-04",
       "relative_path": "acecode/scheduled-task",
-      "skill_md_sha256": "ceb41e57a1e131545098086e0ff47e263ce7b40650f17a2bebbeac8f3dfb2531"
+      "skill_md_sha256": "cf78c6c1789ee748ef0b796cdfdcabd9a963b5910272044294fd4ebedc3571f0"
     },
     {
       "name": "inline-visuals",

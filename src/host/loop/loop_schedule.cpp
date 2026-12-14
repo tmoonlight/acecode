@@ -68,16 +68,6 @@ std::string weekday_label(int day) {
     return day >= 0 && day < static_cast<int>(labels.size()) ? labels[day] : "?";
 }
 
-std::string workspace_key(const LoopDefinition& value) {
-    if (!value.workspace_hash.empty()) return "hash:" + value.workspace_hash;
-    if (!value.workspace_cwd.empty()) return "cwd:" + value.workspace_cwd;
-    return {};
-}
-
-std::int64_t minute_bucket(std::int64_t timestamp_ms) {
-    return floor_div(timestamp_ms, kLoopMinuteMs);
-}
-
 std::optional<std::int64_t> first_occurrence_at_or_after(const LoopSchedule& schedule,
                                                         std::int64_t timestamp_ms) {
     if (timestamp_ms == std::numeric_limits<std::int64_t>::min()) {
@@ -252,39 +242,6 @@ std::string schedule_summary(const LoopSchedule& schedule) {
     }
     out << ' ' << time;
     return out.str();
-}
-
-std::optional<ScheduleConflict> find_schedule_conflict(
-    const LoopDefinition& candidate,
-    const std::vector<LoopDefinition>& existing,
-    std::int64_t now_ms,
-    std::int64_t horizon_ms) {
-    const std::string candidate_workspace = workspace_key(candidate);
-    if (candidate_workspace.empty() || !candidate.enabled || horizon_ms <= 0) return std::nullopt;
-    const std::int64_t end_ms = now_ms > std::numeric_limits<std::int64_t>::max() - horizon_ms
-        ? std::numeric_limits<std::int64_t>::max()
-        : now_ms + horizon_ms;
-
-    for (const auto& other : existing) {
-        if (!other.enabled || (!candidate.id.empty() && candidate.id == other.id) ||
-            workspace_key(other) != candidate_workspace) continue;
-
-        auto left = next_occurrence_ms(candidate.schedule, now_ms - 1);
-        auto right = next_occurrence_ms(other.schedule, now_ms - 1);
-        while (left && right && *left <= end_ms && *right <= end_ms) {
-            const auto left_minute = minute_bucket(*left);
-            const auto right_minute = minute_bucket(*right);
-            if (left_minute == right_minute) {
-                return ScheduleConflict{other.id, other.name, std::max(*left, *right)};
-            }
-            if (left_minute < right_minute) {
-                left = next_occurrence_ms(candidate.schedule, *left);
-            } else {
-                right = next_occurrence_ms(other.schedule, *right);
-            }
-        }
-    }
-    return std::nullopt;
 }
 
 } // namespace acecode::loop

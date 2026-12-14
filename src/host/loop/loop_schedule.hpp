@@ -24,12 +24,6 @@ struct MissedAdvance {
     std::optional<std::int64_t> next_run_at_ms;
 };
 
-struct ScheduleConflict {
-    std::string loop_id;
-    std::string loop_name;
-    std::int64_t first_conflict_at_ms = 0;
-};
-
 int current_timezone_offset_minutes(std::int64_t timestamp_ms);
 std::int64_t interval_duration_ms(const LoopSchedule& schedule);
 
@@ -47,11 +41,5 @@ MissedAdvance advance_missed_occurrences(const LoopSchedule& schedule,
                                          std::int64_t now_ms);
 
 std::string schedule_summary(const LoopSchedule& schedule);
-
-std::optional<ScheduleConflict> find_schedule_conflict(
-    const LoopDefinition& candidate,
-    const std::vector<LoopDefinition>& existing,
-    std::int64_t now_ms,
-    std::int64_t horizon_ms = 366 * kLoopDayMs);
 
 } // namespace acecode::loop

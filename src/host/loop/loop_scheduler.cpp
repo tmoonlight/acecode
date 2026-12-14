@@ -195,7 +195,7 @@ void LoopScheduler::notify_changed() {
 std::optional<LoopRun> LoopScheduler::run_now(const std::string& id, StoreError* error) {
     std::unique_lock<std::mutex> lock(wait_mu_);
     if (!running_.load() || stop_requested_.load()) {
-        if (error) *error = {"LOOP_UNAVAILABLE", "Task scheduler is not running", std::nullopt};
+        if (error) *error = {"LOOP_UNAVAILABLE", "Task scheduler is not running"};
         return std::nullopt;
     }
     auto claim = store_.claim_now(id, clock_(), owner_id_, error);
@@ -423,7 +423,6 @@ void LoopScheduler::run() {
             launch(*claim.loop, *claim.run);
             continue;
         }
-        if (claim.disposition == ClaimDisposition::MissedWorkspaceBusy) continue;
 
         auto next = store_.earliest_next_run_at(&error);
         std::unique_lock<std::mutex> lock(wait_mu_);

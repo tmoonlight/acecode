@@ -39,11 +39,7 @@ ToolResult failure(const std::string& code, const std::string& message) {
 }
 
 ToolResult store_failure(const StoreError& error) {
-    json result{{"error", error.code}, {"message", error.message}};
-    if (error.conflict) result["conflict"] = {
-        {"loop_id", error.conflict->loop_id}, {"loop_name", error.conflict->loop_name},
-        {"first_conflict_at_ms", error.conflict->first_conflict_at_ms}};
-    return ToolResult{result.dump(), false};
+    return ToolResult{json{{"error", error.code}, {"message", error.message}}.dump(), false};
 }
 
 // 修改 / 删除的参数里只有任务 id,工具行上的任务名由结果带回:摘要给 TUI 和历史记录,

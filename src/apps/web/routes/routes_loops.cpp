@@ -20,16 +20,8 @@ std::int64_t loop_now_ms() {
 }
 
 json store_error_json(const acecode::loop::StoreError& error) {
-    json out{{"error", error.code.empty() ? "LOOP_STORE_ERROR" : error.code},
-             {"message", error.message.empty() ? "LOOP operation failed" : error.message}};
-    if (error.conflict) {
-        out["conflict"] = {
-            {"loop_id", error.conflict->loop_id},
-            {"loop_name", error.conflict->loop_name},
-            {"first_conflict_at_ms", error.conflict->first_conflict_at_ms},
-        };
-    }
-    return out;
+    return json{{"error", error.code.empty() ? "LOOP_STORE_ERROR" : error.code},
+                {"message", error.message.empty() ? "LOOP operation failed" : error.message}};
 }
 
 } // namespace
@@ -140,8 +132,7 @@ void WebServer::Impl::register_loops() {
         acecode::loop::StoreError error;
         auto created = deps.loop_store->create_loop(std::move(value), loop_now_ms(), &error);
         if (!created) {
-            return json_response(req, error.code == "SCHEDULE_CONFLICT" ? 409 : 400,
-                                 store_error_json(error));
+            return json_response(req, 400, store_error_json(error));
         }
         if (deps.on_loops_changed) deps.on_loops_changed();
         return json_response(req, 201, acecode::loop::loop_to_json(*created));
@@ -157,9 +148,8 @@ void WebServer::Impl::register_loops() {
         acecode::loop::StoreError error;
         auto updated = deps.loop_store->update_loop(id, std::move(value), loop_now_ms(), &error);
         if (!updated) {
-            int status = error.code == "NOT_FOUND" ? 404 :
-                         error.code == "SCHEDULE_CONFLICT" ? 409 : 400;
-            return json_response(req, status, store_error_json(error));
+            return json_response(req, error.code == "NOT_FOUND" ? 404 : 400,
+                                 store_error_json(error));
         }
         if (deps.on_loops_changed) deps.on_loops_changed();
         return json_response(req, 200, acecode::loop::loop_to_json(*updated));
@@ -179,9 +169,8 @@ void WebServer::Impl::register_loops() {
         acecode::loop::StoreError error;
         auto updated = deps.loop_store->set_loop_enabled(id, enabled, loop_now_ms(), &error);
         if (!updated) {
-            int status = error.code == "NOT_FOUND" ? 404 :
-                         error.code == "SCHEDULE_CONFLICT" ? 409 : 400;
-            return json_response(req, status, store_error_json(error));
+            return json_response(req, error.code == "NOT_FOUND" ? 404 : 400,
+                                 store_error_json(error));
         }
         if (deps.on_loops_changed) deps.on_loops_changed();
         return json_response(req, 200, acecode::loop::loop_to_json(*updated));
