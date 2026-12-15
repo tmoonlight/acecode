@@ -84,6 +84,30 @@ const char* to_string(RunStatus value) {
     return "failed";
 }
 
+const char* to_string(RunAttention value) {
+    switch (value) {
+    case RunAttention::None: return nullptr;
+    case RunAttention::Failed: return "failed";
+    case RunAttention::WaitingUser: return "waiting_user";
+    case RunAttention::Stalled: return "stalled";
+    }
+    return nullptr;
+}
+
+RunAttention run_attention(const LoopRun& value, std::int64_t now_ms) {
+    switch (value.status) {
+    case RunStatus::Failed: return RunAttention::Failed;
+    // 定时任务没人守着,弹出确认或提问就停在那里,和卡住一样要用户来处理。
+    case RunStatus::WaitingUser: return RunAttention::WaitingUser;
+    case RunStatus::Running: {
+        const std::int64_t last = value.last_activity_at_ms.value_or(
+            value.started_at_ms.value_or(value.scheduled_at_ms));
+        return now_ms - last >= kLoopRunStallMs ? RunAttention::Stalled : RunAttention::None;
+    }
+    default: return RunAttention::None;
+    }
+}
+
 std::optional<ScheduleKind> parse_schedule_kind(const std::string& value) {
     if (value == "period") return ScheduleKind::Period;
     if (value == "interval") return ScheduleKind::Interval;
@@ -461,7 +485,16 @@ nlohmann::json run_to_json(const LoopRun& value) {
         {"worktree_path", value.worktree_path},
         {"worktree_branch", value.worktree_branch},
         {"workspace_touched", value.workspace_touched},
+        {"last_activity_at_ms", value.last_activity_at_ms
+            ? nlohmann::json(*value.last_activity_at_ms) : nlohmann::json(nullptr)},
     };
+}
+
+nlohmann::json run_to_json(const LoopRun& value, std::int64_t now_ms) {
+    auto item = run_to_json(value);
+    const char* attention = to_string(run_attention(value, now_ms));
+    item["attention"] = attention ? nlohmann::json(attention) : nlohmann::json(nullptr);
+    return item;
 }
 
 } // namespace acecode::loop

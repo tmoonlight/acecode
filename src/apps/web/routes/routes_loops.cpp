@@ -92,6 +92,7 @@ void WebServer::Impl::register_loops() {
         auto loops = deps.loop_store->list_loops(&error);
         if (!error.code.empty()) return json_response(req, 503, store_error_json(error));
         json items = json::array();
+        const auto now = loop_now_ms();
         for (const auto& loop : loops) {
             auto item = acecode::loop::loop_to_json(loop);
             auto latest_runs = deps.loop_store->list_runs(loop.id, 1, &error);
@@ -100,7 +101,7 @@ void WebServer::Impl::register_loops() {
             }
             item["latest_run"] = latest_runs.empty()
                 ? json(nullptr)
-                : acecode::loop::run_to_json(latest_runs.front());
+                : acecode::loop::run_to_json(latest_runs.front(), now);
             items.push_back(std::move(item));
         }
         return json_response(req, 200, {{"loops", std::move(items)}});
@@ -199,7 +200,7 @@ void WebServer::Impl::register_loops() {
             const int status = error.code == "NOT_FOUND" ? 404 : 503;
             return json_response(req, status, store_error_json(error));
         }
-        return json_response(req, 202, acecode::loop::run_to_json(*run));
+        return json_response(req, 202, acecode::loop::run_to_json(*run, loop_now_ms()));
     });
 
     CROW_ROUTE(app, "/api/loops/<string>/runs").methods(crow::HTTPMethod::GET)
@@ -214,7 +215,8 @@ void WebServer::Impl::register_loops() {
         auto runs = deps.loop_store->list_runs(id, limit, &error);
         if (!error.code.empty()) return json_response(req, 503, store_error_json(error));
         json items = json::array();
-        for (const auto& run : runs) items.push_back(acecode::loop::run_to_json(run));
+        const auto now = loop_now_ms();
+        for (const auto& run : runs) items.push_back(acecode::loop::run_to_json(run, now));
         return json_response(req, 200, {{"runs", std::move(items)}});
     });
 }

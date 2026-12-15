@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   LOOP_TEMPLATES,
   buildLoopPayload,
   defaultLoopForm,
   formFromLoop,
+  loopRunAttention,
   loopRunPresentation,
   loopScheduleLabel,
+  loopStatusDot,
   loopSessionCleanupLabel,
   loopFormForTemplate,
   setLoopSessionCleanup,
@@ -65,6 +68,44 @@ assert.deepEqual(touched.workspaceTouched, ['electron/src/im/chat.js', 'docs/not
 assert.match(touched.workspaceTouchedSummary, /2 处 worktree 之外的改动/);
 assert.equal(touched.tone, 'ok');
 assert.equal(loopRunPresentation({ status: 'completed', workspace_touched: 'nope' }).workspaceTouchedSummary, '');
+// 任务前面的圆点:最近一次运行失败、等用户确认、执行中但 30 分钟没动静(daemon 给的
+// attention)都变红;红点排在启停之前 —— 模型被删导致的失败会顺带停用任务,这时
+// 按启停判断会显示灰点,用户就看不到出了问题。
+assert.equal(loopStatusDot({ enabled: true, latest_run: null }), 'enabled');
+assert.equal(loopStatusDot({ enabled: false }), 'disabled');
+assert.equal(loopStatusDot({ enabled: true, latest_run: { status: 'completed', attention: null } }), 'enabled');
+assert.equal(loopStatusDot({ enabled: true, latest_run: { status: 'missed', attention: null } }), 'enabled');
+assert.equal(loopStatusDot({ enabled: true, latest_run: { status: 'running', attention: null } }), 'active');
+assert.equal(loopStatusDot({ enabled: true, latest_run: { status: 'running', attention: 'stalled' } }), 'attention');
+assert.equal(loopStatusDot({ enabled: true, latest_run: { status: 'waiting_user', attention: 'waiting_user' } }), 'attention');
+assert.equal(loopStatusDot({ enabled: false, latest_run: { status: 'failed', reason: 'model_unavailable', attention: 'failed' } }), 'attention');
+// 旧 daemon 不带 attention:只能从状态认出失败和等用户,执行中照旧跳动。
+assert.equal(loopRunAttention({ status: 'failed' }), 'failed');
+assert.equal(loopRunAttention({ status: 'waiting_user' }), 'waiting_user');
+assert.equal(loopRunAttention({ status: 'running' }), '');
+assert.equal(loopRunAttention(null), '');
+// 新 daemon 说没问题(null)就以它为准,不再按状态猜。
+assert.equal(loopRunAttention({ status: 'failed', attention: null }), '');
+// 卡住的运行在「最近运行」和运行记录里显示「卡住」与原因,红色,和红点一致。
+const stalledRun = loopRunPresentation({ status: 'running', attention: 'stalled' });
+assert.equal(stalledRun.label, '卡住');
+assert.match(stalledRun.reason, /30 分钟/);
+assert.equal(stalledRun.tone, 'error');
+assert.equal(loopRunPresentation({ status: 'waiting_user', attention: 'waiting_user' }).tone, 'error');
+assert.equal(loopRunPresentation({ status: 'failed', reason: 'model_unavailable' }).tone, 'error');
+// 回合以错误结束但没有错误消息时,daemon 给 turn_error,显示成中文原因;有错误消息时原样显示。
+assert.equal(loopRunPresentation({ status: 'failed', reason: 'turn_error' }).reason, '运行出错结束');
+assert.equal(loopRunPresentation({ status: 'failed', reason: 'HTTP 400 from openai model x' }).reason, 'HTTP 400 from openai model x');
+
+// 定时任务页的圆点与状态文字只能用主题里定义过的颜色(ok / warn / danger / accent)。
+// 回归:以前写的 bg-success / text-success / text-warning 主题里没有,绿点根本画不出来。
+const loopPageSource = readFileSync(new URL('../components/LoopPage.jsx', import.meta.url), 'utf8');
+assert.doesNotMatch(loopPageSource, /\b(?:bg|text)-(?:success|warning)\b/);
+const globalsCss = readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8');
+for (const token of ['ok', 'warn', 'danger', 'accent', 'fg-mute']) {
+  assert.match(globalsCss, new RegExp(`--color-${token}:`));
+}
+
 const weekly = loopFormForTemplate(LOOP_TEMPLATES[2], 'model-a', Date.UTC(2026, 6, 13));
 assert.equal(weekly.period, 'weekly');
 assert.deepEqual(weekly.weekdays, [5]);

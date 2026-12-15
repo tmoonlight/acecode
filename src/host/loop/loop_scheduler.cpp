@@ -4,6 +4,7 @@
 #include "config/config.hpp"
 #include "loop_session_cleanup.hpp"
 #include "session_host/session_registry.hpp"
+#include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 #include "utils/uuid.hpp"
@@ -33,6 +34,15 @@ std::string event_error(const SessionEvent& event) {
         }
     }
     return "session_error";
+}
+
+// 错误消息形如「[Error] HTTP 400 from openai model x\n{...}」:只留第一行,去掉前缀,截短。
+std::string turn_error_reason(const std::string& content) {
+    std::string line = content.substr(0, content.find('\n'));
+    constexpr const char* kPrefix = "[Error] ";
+    if (line.rfind(kPrefix, 0) == 0) line.erase(0, std::char_traits<char>::length(kPrefix));
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+    return truncate_utf8_prefix(line, 240);
 }
 
 } // namespace
@@ -96,23 +106,51 @@ std::optional<RunStatus> apply_loop_session_event(const SessionEvent& event,
                                                   LoopEventState& state,
                                                   std::string& reason) {
     reason.clear();
+    const auto request_id = [&event] {
+        return event.payload.is_object() ? event.payload.value("request_id", std::string{})
+                                         : std::string{};
+    };
+    const auto clear_waiting = [&state] {
+        state.pending_requests.clear();
+        state.unkeyed_wait = false;
+        state.waiting_user = false;
+    };
     if (event.kind == SessionEventKind::PermissionRequest ||
         event.kind == SessionEventKind::QuestionRequest) {
+        const auto id = request_id();
+        if (id.empty()) state.unkeyed_wait = true;
+        else state.pending_requests.insert(id);
         state.waiting_user = true;
         return RunStatus::WaitingUser;
     }
     if (event.kind == SessionEventKind::AgentProgress && event.payload.is_object() &&
         event.payload.value("phase", std::string{}) == "permission_waiting") {
+        state.unkeyed_wait = true;
         state.waiting_user = true;
         return RunStatus::WaitingUser;
     }
+    // 确认 / 提问答复(或超时、取消)后回合接着跑,忙碌状态不会再翻转一次,只能在这里改回执行中;
+    // 否则记录一直停在「等待用户」,页面会把正常在跑的任务标成要处理。
+    if (event.kind == SessionEventKind::PermissionClosed ||
+        event.kind == SessionEventKind::QuestionClosed) {
+        state.pending_requests.erase(request_id());
+        state.unkeyed_wait = false;
+        if (!state.waiting_user || !state.pending_requests.empty()) return std::nullopt;
+        state.waiting_user = false;
+        return RunStatus::Running;
+    }
     if (event.kind == SessionEventKind::BusyChanged && event.payload.is_object() &&
         event.payload.value("busy", false) && state.waiting_user) {
-        state.waiting_user = false;
+        clear_waiting();
         return RunStatus::Running;
     }
     if (event.kind == SessionEventKind::Error) {
         state.error = event_error(event);
+        return std::nullopt;
+    }
+    if (event.kind == SessionEventKind::Message && event.payload.is_object() &&
+        event.payload.value("role", std::string{}) == "error") {
+        state.turn_error = turn_error_reason(event.payload.value("content", std::string{}));
         return std::nullopt;
     }
     if (event.kind == SessionEventKind::Done) {
@@ -120,9 +158,25 @@ std::optional<RunStatus> apply_loop_session_event(const SessionEvent& event,
             reason = state.error;
             return RunStatus::Failed;
         }
+        // 模型请求失败、压缩失败、到达轮数上限都不发 Error 事件,只在 Done 里给 outcome=error;
+        // 以前只认 Error 事件,这些运行都被记成「已完成」。
+        if (event.payload.is_object() && event.payload.value("outcome", std::string{}) == "error") {
+            reason = state.turn_error.empty() ? std::string("turn_error") : state.turn_error;
+            return RunStatus::Failed;
+        }
         return RunStatus::Completed;
     }
     return std::nullopt;
+}
+
+bool loop_run_activity_due(const SessionEvent& event, LoopEventState& state, std::int64_t now_ms) {
+    if (event.replayed) return false;
+    if (state.last_activity_write_ms != 0 &&
+        now_ms - state.last_activity_write_ms < kLoopRunActivityWriteMs) {
+        return false;
+    }
+    state.last_activity_write_ms = now_ms;
+    return true;
 }
 
 LoopScheduler::LoopScheduler(LoopStore& store,
@@ -316,23 +370,37 @@ void LoopScheduler::launch(const LoopDefinition& loop, const LoopRun& run, bool 
             std::string reason;
             bool persist = false;
             bool terminal = false;
+            bool touch = false;
+            const std::int64_t now = state->clock();
             {
                 std::lock_guard<std::mutex> lock(state->mu);
                 if (!state->active) return;
                 auto& event_state = state->events[session_id];
                 auto next = apply_loop_session_event(event, event_state, reason);
-                if (!next) return;
-                status = *next;
-                persist = true;
-                terminal = status == RunStatus::Completed || status == RunStatus::Failed;
-                if (terminal) {
-                    auto it = state->subscriptions.find(session_id);
-                    if (it != state->subscriptions.end()) {
-                        unsubscribe_id = it->second;
-                        state->subscriptions.erase(it);
+                if (!next) {
+                    // 不改状态的事件也说明会话还在动:节流后刷新最后活动时间,页面据此判断卡住。
+                    if (!loop_run_activity_due(event, event_state, now)) return;
+                    touch = true;
+                } else {
+                    // 改状态时 update_run_state 顺带写了活动时间,节流从这里重新计。
+                    event_state.last_activity_write_ms = now;
+                    status = *next;
+                    persist = true;
+                    terminal = status == RunStatus::Completed || status == RunStatus::Failed;
+                    if (terminal) {
+                        auto it = state->subscriptions.find(session_id);
+                        if (it != state->subscriptions.end()) {
+                            unsubscribe_id = it->second;
+                            state->subscriptions.erase(it);
+                        }
+                        state->events.erase(session_id);
                     }
-                    state->events.erase(session_id);
                 }
+            }
+            if (touch) {
+                StoreError ignored;
+                state->store->touch_run_activity(run_id, now, &ignored);
+                return;
             }
             if (persist) {
                 StoreError ignored;

@@ -148,6 +148,95 @@ TEST(LoopScheduler, EventProjectionTracksWaitingResumeAndCompletion) {
     EXPECT_TRUE(reason.empty());
 }
 
+// 场景:默认权限的定时任务弹出确认,用户在会话里点了允许(或提问超时自动作答),回合
+// 接着跑。这期间会话一直忙,不会再有 busy=true 的翻转。
+// 期望:确认 / 提问关闭后运行回到「执行中」;同时开着两个请求时,关掉一个仍算等待,
+// 两个都关才回到执行中;没等待时收到关闭事件不改状态。
+// 回归:以前只认 busy 翻转,答完确认后记录一直停在「等待用户」,页面会把正常在跑的
+// 任务标成红点。
+TEST(LoopScheduler, ClosedRequestsReturnWaitingRunToRunning) {
+    LoopEventState state;
+    std::string reason;
+    SessionEvent progress{SessionEventKind::AgentProgress};
+    progress.payload = {{"phase", "permission_waiting"}};
+    ASSERT_EQ(apply_loop_session_event(progress, state, reason), RunStatus::WaitingUser);
+    SessionEvent permission{SessionEventKind::PermissionRequest};
+    permission.payload = {{"request_id", "p1"}};
+    ASSERT_EQ(apply_loop_session_event(permission, state, reason), RunStatus::WaitingUser);
+    SessionEvent question{SessionEventKind::QuestionRequest};
+    question.payload = {{"request_id", "q1"}};
+    ASSERT_EQ(apply_loop_session_event(question, state, reason), RunStatus::WaitingUser);
+
+    SessionEvent permission_closed{SessionEventKind::PermissionClosed};
+    permission_closed.payload = {{"request_id", "p1"}, {"choice", "allow"}};
+    EXPECT_FALSE(apply_loop_session_event(permission_closed, state, reason).has_value());
+    EXPECT_TRUE(state.waiting_user);
+
+    SessionEvent question_closed{SessionEventKind::QuestionClosed};
+    question_closed.payload = {{"request_id", "q1"}, {"reason", "timeout"}};
+    EXPECT_EQ(apply_loop_session_event(question_closed, state, reason), RunStatus::Running);
+    EXPECT_FALSE(state.waiting_user);
+
+    // 已经在执行中:重复的关闭事件不再写库。
+    EXPECT_FALSE(apply_loop_session_event(question_closed, state, reason).has_value());
+
+    // 不带 request_id 的提问(旧事件形状)也能被关闭事件解开。
+    SessionEvent bare{SessionEventKind::QuestionRequest};
+    ASSERT_EQ(apply_loop_session_event(bare, state, reason), RunStatus::WaitingUser);
+    SessionEvent bare_closed{SessionEventKind::QuestionClosed};
+    EXPECT_EQ(apply_loop_session_event(bare_closed, state, reason), RunStatus::Running);
+}
+
+// 场景:执行中的会话不停地发 token / 工具进度事件。
+// 期望:第一条事件就写一次最后活动时间,之后 1 分钟内的事件都不写(免得每个 token
+// 写一次库),满 1 分钟再写;回放的旧事件不算活动。
+TEST(LoopScheduler, ActivityWritesAreThrottledAndIgnoreReplays) {
+    LoopEventState state;
+    SessionEvent token{SessionEventKind::Token};
+    EXPECT_TRUE(loop_run_activity_due(token, state, 100'000));
+    EXPECT_FALSE(loop_run_activity_due(token, state, 100'000 + kLoopRunActivityWriteMs - 1));
+    EXPECT_TRUE(loop_run_activity_due(token, state, 100'000 + kLoopRunActivityWriteMs));
+
+    SessionEvent replayed{SessionEventKind::Token};
+    replayed.replayed = true;
+    EXPECT_FALSE(loop_run_activity_due(replayed, state, 100'000 + 10 * kLoopRunActivityWriteMs));
+}
+
+// 场景:定时任务的会话里模型接口返回 HTTP 400,回合发一条 error 角色消息后以
+// outcome=error 结束,全程没有 Error 事件。
+// 期望:记为失败,原因是错误消息的第一行(去掉「[Error] 」前缀,响应体不要);没有错误
+// 消息时(例如到达轮数上限)原因用 turn_error;正常结束和用户中止仍算完成。
+// 回归:以前只认 Error 事件,模型请求失败的运行全被记成「已完成」,页面上看不出问题。
+TEST(LoopScheduler, TurnEndingWithErrorOutcomeIsFailure) {
+    {
+        LoopEventState state;
+        std::string reason;
+        SessionEvent message{SessionEventKind::Message};
+        message.payload = {{"role", "error"},
+                           {"content", "[Error] HTTP 400 from openai model bad-model\n{\"error\":{}}"}};
+        EXPECT_FALSE(apply_loop_session_event(message, state, reason).has_value());
+        SessionEvent done{SessionEventKind::Done};
+        done.payload = {{"outcome", "error"}, {"turn_id", "t1"}};
+        EXPECT_EQ(apply_loop_session_event(done, state, reason), RunStatus::Failed);
+        EXPECT_EQ(reason, "HTTP 400 from openai model bad-model");
+    }
+    {
+        LoopEventState state;
+        std::string reason;
+        SessionEvent done{SessionEventKind::Done};
+        done.payload = {{"outcome", "error"}};
+        EXPECT_EQ(apply_loop_session_event(done, state, reason), RunStatus::Failed);
+        EXPECT_EQ(reason, "turn_error");
+    }
+    for (const char* outcome : {"completed", "aborted"}) {
+        LoopEventState state;
+        std::string reason;
+        SessionEvent done{SessionEventKind::Done};
+        done.payload = {{"outcome", outcome}};
+        EXPECT_EQ(apply_loop_session_event(done, state, reason), RunStatus::Completed) << outcome;
+    }
+}
+
 TEST(LoopScheduler, ErrorBecomesFailureWhenTurnEnds) {
     LoopEventState state;
     std::string reason;

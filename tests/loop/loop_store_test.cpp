@@ -420,6 +420,73 @@ TEST(LoopStore, UpdatesRunLifecycleAndInterruptsOwner) {
     EXPECT_EQ(runs[0].finished_at_ms, 12'000);
 }
 
+// 场景:定时任务运行中,调度器把会话事件写成最后活动时间,页面据此判断是否卡住。
+// 期望:领取时活动时间等于开始时间;刷新只对未结束的运行生效;状态变化顺带写入当时
+// 时刻;运行结束后零星到达的事件不能把活动时间改掉。
+TEST(LoopStore, RunActivityIsRecordedOnlyWhileUnfinished) {
+    LoopStore store(temp_database("activity"));
+    ASSERT_TRUE(store.initialize());
+    auto loop = store.create_loop(once_loop("once", 10'000), 0);
+    ASSERT_TRUE(loop.has_value());
+    auto claim = store.claim_due(10'000, "owner-a");
+    ASSERT_TRUE(claim.run.has_value());
+    StoreError error;
+    auto runs = store.list_runs(loop->id, 10, &error);
+    ASSERT_EQ(runs.size(), 1u) << error.message;
+    EXPECT_EQ(runs[0].last_activity_at_ms, 10'000);
+
+    ASSERT_TRUE(store.touch_run_activity(claim.run->id, 70'000, &error)) << error.message;
+    runs = store.list_runs(loop->id, 10, &error);
+    EXPECT_EQ(runs[0].last_activity_at_ms, 70'000);
+
+    ASSERT_TRUE(store.update_run_state(claim.run->id, RunStatus::WaitingUser, 80'000, {},
+                                       "session-1", {}, {}, &error)) << error.message;
+    runs = store.list_runs(loop->id, 10, &error);
+    EXPECT_EQ(runs[0].last_activity_at_ms, 80'000);
+
+    ASSERT_TRUE(store.update_run_state(claim.run->id, RunStatus::Completed, 90'000, {},
+                                       {}, {}, {}, &error)) << error.message;
+    ASSERT_TRUE(store.touch_run_activity(claim.run->id, 99'000, &error)) << error.message;
+    runs = store.list_runs(loop->id, 10, &error);
+    EXPECT_EQ(runs[0].last_activity_at_ms, 90'000);
+}
+
+// 场景:v6 的库(loop_runs 已有 is_manual,但没有最后活动时间列)里留着一条执行中的
+// 记录 —— 上一个 daemon 被强杀,没来得及收尾。
+// 期望:initialize 补上可空列(v7),旧记录读出来没有活动时间,判断卡住时退回开始
+// 时间:不到 30 分钟正常,满 30 分钟算卡住。
+TEST(LoopStore, MigratesV6RunsWithoutActivityColumn) {
+    const auto path = temp_database("activity_v6");
+    ASSERT_TRUE(create_legacy_database(path));
+    {
+        sqlite3* db = nullptr;
+        ASSERT_EQ(sqlite3_open(path.string().c_str(), &db), SQLITE_OK);
+        const char* sql =
+            "CREATE TABLE loop_runs("
+            "id TEXT PRIMARY KEY,loop_id TEXT NOT NULL,scheduled_at_ms INTEGER NOT NULL,"
+            "started_at_ms INTEGER NULL,finished_at_ms INTEGER NULL,status TEXT NOT NULL,"
+            "reason TEXT NOT NULL DEFAULT '',missed_count INTEGER NOT NULL DEFAULT 1,"
+            "session_id TEXT NOT NULL DEFAULT '',worktree_path TEXT NOT NULL DEFAULT '',"
+            "worktree_branch TEXT NOT NULL DEFAULT '',owner_id TEXT NOT NULL DEFAULT '',"
+            "workspace_touched TEXT NOT NULL DEFAULT '',workspace_cwd TEXT,"
+            "is_manual INTEGER NOT NULL DEFAULT 0,"
+            "FOREIGN KEY(loop_id) REFERENCES loops(id) ON DELETE CASCADE);"
+            "INSERT INTO loop_runs(id,loop_id,scheduled_at_ms,started_at_ms,status,owner_id) "
+            "VALUES('orphan','legacy',2000,2000,'running','dead-owner');";
+        const int rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+        ASSERT_EQ(rc, SQLITE_OK);
+    }
+    LoopStore store(path);
+    StoreError error;
+    ASSERT_TRUE(store.initialize(&error)) << error.message;
+    auto runs = store.list_runs("legacy", 10, &error);
+    ASSERT_EQ(runs.size(), 1u) << error.message;
+    EXPECT_FALSE(runs[0].last_activity_at_ms.has_value());
+    EXPECT_EQ(run_attention(runs[0], 2'000 + kLoopRunStallMs - 1), RunAttention::None);
+    EXPECT_EQ(run_attention(runs[0], 2'000 + kLoopRunStallMs), RunAttention::Stalled);
+}
+
 TEST(LoopStore, NoWorkspaceLoopsMayShareTheSameSchedule) {
     LoopStore store(temp_database("no_workspace"));
     ASSERT_TRUE(store.initialize());

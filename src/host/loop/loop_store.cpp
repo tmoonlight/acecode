@@ -16,7 +16,7 @@ namespace acecode::loop {
 
 namespace {
 
-constexpr int kSchemaVersion = 6;
+constexpr int kSchemaVersion = 7;
 
 constexpr const char* kCreateLoopRuns =
     "CREATE TABLE IF NOT EXISTS loop_runs("
@@ -26,7 +26,7 @@ constexpr const char* kCreateLoopRuns =
     "session_id TEXT NOT NULL DEFAULT '',worktree_path TEXT NOT NULL DEFAULT '',"
     "worktree_branch TEXT NOT NULL DEFAULT '',owner_id TEXT NOT NULL DEFAULT '',"
     "workspace_touched TEXT NOT NULL DEFAULT '',workspace_cwd TEXT,"
-    "is_manual INTEGER NOT NULL DEFAULT 0,"
+    "is_manual INTEGER NOT NULL DEFAULT 0,last_activity_at_ms INTEGER NULL,"
     "FOREIGN KEY(loop_id) REFERENCES loops(id) ON DELETE CASCADE);";
 
 void set_error(StoreError* error, const std::string& code, const std::string& message) {
@@ -169,6 +169,7 @@ LoopRun run_from_row(sqlite3_stmt* stmt) {
             start = end + 1;
         }
     }
+    if (sqlite3_column_count(stmt) > 13) value.last_activity_at_ms = column_optional_i64(stmt, 13);
     return value;
 }
 
@@ -209,8 +210,9 @@ bool insert_run(sqlite3* db, const LoopRun& run, StoreError* error,
                 RunTrigger trigger = RunTrigger::Scheduled) {
     Statement stmt(db,
         "INSERT INTO loop_runs(id,loop_id,scheduled_at_ms,started_at_ms,finished_at_ms,"
-        "status,reason,missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_cwd,is_manual) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT workspace_cwd FROM loops WHERE id=?),?);", error);
+        "status,reason,missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_cwd,is_manual,"
+        "last_activity_at_ms) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT workspace_cwd FROM loops WHERE id=?),?,?);", error);
     if (!stmt) return false;
     const bool bound = bind_text(stmt.get(), 1, run.id) &&
         bind_text(stmt.get(), 2, run.loop_id) &&
@@ -224,7 +226,9 @@ bool insert_run(sqlite3* db, const LoopRun& run, StoreError* error,
         bind_text(stmt.get(), 10, run.worktree_path) &&
         bind_text(stmt.get(), 11, run.worktree_branch) &&
         bind_text(stmt.get(), 12, run.owner_id) && bind_text(stmt.get(), 13, run.loop_id) &&
-        sqlite3_bind_int(stmt.get(), 14, trigger == RunTrigger::Manual) == SQLITE_OK;
+        sqlite3_bind_int(stmt.get(), 14, trigger == RunTrigger::Manual) == SQLITE_OK &&
+        bind_optional_i64(stmt.get(), 15, run.last_activity_at_ms ? run.last_activity_at_ms
+                                                                  : run.started_at_ms);
     if (!bound || sqlite3_step(stmt.get()) != SQLITE_DONE) {
         set_error(error, "SQLITE_ERROR", sqlite_message(db, "insert run failed"));
         return false;
@@ -356,6 +360,15 @@ bool LoopStore::initialize(StoreError* error) {
         if (!exec_sql(db.get(), "ALTER TABLE loop_runs RENAME TO loop_runs_before_manual;", error) ||
             !exec_sql(db.get(), kCreateLoopRuns, error) ||
             !exec_sql(db.get(), copy_runs, error)) return false;
+    }
+    // v7:loop_runs.last_activity_at_ms(运行中最近一次会话事件的时间,用来判断卡住)。
+    // 只加可空列,旧版本 daemon 按列名读写,与新版本共用同一个库不受影响。
+    bool has_last_activity = false;
+    if (!table_has_column(db.get(), "loop_runs", "last_activity_at_ms", has_last_activity, error) ||
+        (!has_last_activity &&
+         !exec_sql(db.get(), "ALTER TABLE loop_runs ADD COLUMN last_activity_at_ms INTEGER NULL;",
+                   error))) {
+        return false;
     }
     constexpr const char* run_indexes =
         "CREATE INDEX IF NOT EXISTS loop_runs_loop_idx ON loop_runs(loop_id,scheduled_at_ms DESC);"
@@ -559,7 +572,8 @@ std::vector<LoopRun> LoopStore::list_runs(const std::string& loop_id,
     limit = std::clamp(limit, 1, 500);
     Statement stmt(db_.get(),
         "SELECT id,loop_id,scheduled_at_ms,started_at_ms,finished_at_ms,status,reason,"
-        "missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_touched "
+        "missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_touched,"
+        "last_activity_at_ms "
         "FROM loop_runs WHERE loop_id=? ORDER BY scheduled_at_ms DESC,rowid DESC LIMIT ?;", error);
     if (!stmt || !bind_text(stmt.get(), 1, loop_id) ||
         sqlite3_bind_int(stmt.get(), 2, limit) != SQLITE_OK) return result;
@@ -723,7 +737,8 @@ bool LoopStore::update_run_state(const std::string& run_id,
         "finished_at_ms=CASE WHEN ? THEN ? ELSE NULL END,"
         "session_id=CASE WHEN ?<>'' THEN ? ELSE session_id END,"
         "worktree_path=CASE WHEN ?<>'' THEN ? ELSE worktree_path END,"
-        "worktree_branch=CASE WHEN ?<>'' THEN ? ELSE worktree_branch END "
+        "worktree_branch=CASE WHEN ?<>'' THEN ? ELSE worktree_branch END,"
+        "last_activity_at_ms=? "
         "WHERE id=?;", error);
     if (!stmt) return false;
     const bool terminal = is_terminal(status);
@@ -734,7 +749,8 @@ bool LoopStore::update_run_state(const std::string& run_id,
         bind_text(stmt.get(), 5, session_id) && bind_text(stmt.get(), 6, session_id) &&
         bind_text(stmt.get(), 7, worktree_path) && bind_text(stmt.get(), 8, worktree_path) &&
         bind_text(stmt.get(), 9, worktree_branch) && bind_text(stmt.get(), 10, worktree_branch) &&
-        bind_text(stmt.get(), 11, run_id);
+        bind_i64(stmt.get(), 11, now_ms) &&
+        bind_text(stmt.get(), 12, run_id);
     if (!bound || sqlite3_step(stmt.get()) != SQLITE_DONE) {
         set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "update LOOP run failed"));
         return false;
@@ -767,6 +783,23 @@ bool LoopStore::set_run_workspace_touched(const std::string& run_id,
     }
     if (sqlite3_changes(db_.get()) == 0) {
         set_error(error, "NOT_FOUND", "LOOP run not found");
+        return false;
+    }
+    return true;
+}
+
+bool LoopStore::touch_run_activity(const std::string& run_id,
+                                   std::int64_t now_ms,
+                                   StoreError* error) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!ensure_available(error)) return false;
+    // 只刷新还没结束的运行:结束后才到的零星事件不能把记录改回「有活动」。
+    Statement stmt(db_.get(),
+        "UPDATE loop_runs SET last_activity_at_ms=? "
+        "WHERE id=? AND status IN ('running','waiting_user');", error);
+    if (!stmt || !bind_i64(stmt.get(), 1, now_ms) || !bind_text(stmt.get(), 2, run_id) ||
+        sqlite3_step(stmt.get()) != SQLITE_DONE) {
+        set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "touch LOOP run failed"));
         return false;
     }
     return true;

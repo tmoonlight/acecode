@@ -231,6 +231,26 @@ export function formatDate(value) {
   });
 }
 
+// 这次运行要不要让用户来看:'failed' / 'waiting_user' / 'stalled'(执行中但 30 分钟没动静),
+// 没有要看的返回 ''。daemon 按读取时刻算好放在 attention 里;旧 daemon 没有这个字段,
+// 只能从状态认出失败和等用户。
+export function loopRunAttention(run) {
+  if (!run || typeof run !== 'object') return '';
+  if (Object.hasOwn(run, 'attention')) return typeof run.attention === 'string' ? run.attention : '';
+  if (run.status === 'failed') return 'failed';
+  if (run.status === 'waiting_user') return 'waiting_user';
+  return '';
+}
+
+// 任务前面的圆点:最近一次运行有问题时一律是 attention(红),排在启停之前 —— 模型被删
+// 导致的失败会顺带停用任务,这时最该让用户看到红点。
+export function loopStatusDot(loop = {}) {
+  const run = loop?.latest_run || null;
+  if (loopRunAttention(run)) return 'attention';
+  if (run?.status === 'running') return 'active';
+  return loop?.enabled ? 'enabled' : 'disabled';
+}
+
 export function loopRunPresentation(run = {}) {
   const labels = {
     scheduled: '等待执行', running: '执行中', waiting_user: '等待用户',
@@ -242,16 +262,19 @@ export function loopRunPresentation(run = {}) {
     daemon_interrupted: 'daemon 退出时运行被中断',
     model_unavailable: '所选模型已不可用，定时任务已停用',
     workspace_unavailable: '工作空间不可用',
+    turn_error: '运行出错结束',
   };
   // 写边界事后检测:run 结束时主 checkout 里新出现的、落在 worktree 之外的改动。
   // 非空说明有写入绕过了边界(bash 脚本 / 动态目标),UI 要显式警告而不是当成功。
   const workspaceTouched = Array.isArray(run.workspace_touched)
     ? run.workspace_touched.filter((item) => typeof item === 'string' && item)
     : [];
+  const attention = loopRunAttention(run);
+  const stalled = attention === 'stalled';
   return {
-    label: labels[run.status] || run.status || '未知',
-    reason: reasons[run.reason] || run.reason || '',
-    tone: run.status === 'completed' ? 'ok' : run.status === 'failed' ? 'error' : run.status === 'missed' ? 'warn' : 'active',
+    label: stalled ? '卡住' : labels[run.status] || run.status || '未知',
+    reason: reasons[run.reason] || run.reason || (stalled ? '超过 30 分钟没有新进展' : ''),
+    tone: attention ? 'error' : run.status === 'completed' ? 'ok' : run.status === 'missed' ? 'warn' : 'active',
     workspaceTouched,
     workspaceTouchedSummary: workspaceTouched.length
       ? `主 checkout 在运行期间出现 ${workspaceTouched.length} 处 worktree 之外的改动`

@@ -6944,7 +6944,8 @@ The same skill exposes three more deferred tools that act on existing tasks:
 
 - `list_scheduled_tasks` (read-only): without arguments returns `tasks[]`, each
   with the task fields, `schedule_summary`, `next_run_local` (next run written in
-  the task's own UTC offset) and `latest_run`; prompts longer than 400 bytes are
+  the task's own UTC offset) and `latest_run` (with `attention` when the run
+  failed, waits for the user or is stalled); prompts longer than 400 bytes are
   shortened and flagged `prompt_truncated`. With `id` it returns one `task` with
   the full prompt and `recent_runs`.
 - `update_scheduled_task`: takes `id` plus only the fields to change. The patch is
@@ -6990,6 +6991,29 @@ When present, it is the newest run-history object for that LOOP, including its
 current `status` and timestamps. Clients may poll this route to refresh running,
 waiting, completed, missed, and failed states without keeping the details panel
 open.
+
+Run objects from `GET /api/loops`, `GET /api/loops/:id/runs` and
+`POST /api/loops/:id/run` also carry:
+
+- `last_activity_at_ms`: when the scheduler last saw an event from the run's
+  session (written at most once a minute, and on every status change). `null`
+  on rows written by older daemons.
+- `attention`: whether the run needs the user, derived when the response is
+  built: `"failed"` (status `failed`), `"waiting_user"` (a confirmation or
+  question nobody has answered), `"stalled"` (status `running` with no session
+  event for 30 minutes, measured from `last_activity_at_ms`, else
+  `started_at_ms`), or `null`. A daemon that was killed without shutting down
+  leaves its runs `running`; they turn `stalled` once the 30 minutes pass. The
+  Web scheduled-tasks page turns the task's status dot red when
+  `latest_run.attention` is set.
+
+A run that was `waiting_user` returns to `running` when the confirmation or
+question closes (answered, timed out or cancelled) and no other request of that
+run is still open. A run is `failed` when its session reports an `error` event or
+its turn ends with `done.outcome:"error"` (a model request failure, compaction
+failure or the iteration limit); `reason` is then the first line of the turn's
+`error` message without its `[Error] ` prefix, or `turn_error` when there was none.
+An aborted turn still records `completed`.
 
 Create/update body:
 

@@ -15,6 +15,7 @@
 #include <string>
 #include "utils/joining_thread.hpp"
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace acecode {
@@ -40,6 +41,13 @@ std::vector<std::string> detect_workspace_touched(const std::string& workspace_c
 struct LoopEventState {
     bool waiting_user = false;
     std::string error;
+    // 回合里最近一条 error 角色消息的第一行(模型请求失败等),回合以 error 结束时当失败原因。
+    std::string turn_error;
+    // 还没答复的确认 / 提问(按 request_id);没带 id 的等待记在 unkeyed_wait 里。
+    std::unordered_set<std::string> pending_requests;
+    bool unkeyed_wait = false;
+    // 上一次写入「最后活动时间」的时刻,按 kLoopRunActivityWriteMs 节流。
+    std::int64_t last_activity_write_ms = 0;
 };
 
 // Applies one session event to a LOOP run. The returned status is persisted by
@@ -47,6 +55,10 @@ struct LoopEventState {
 std::optional<RunStatus> apply_loop_session_event(const SessionEvent& event,
                                                   LoopEventState& state,
                                                   std::string& reason);
+
+// 这条事件要不要写一次最后活动时间:距上次写入满 kLoopRunActivityWriteMs 才写,写了就记下时刻。
+// 回放的旧事件不算活动。
+bool loop_run_activity_due(const SessionEvent& event, LoopEventState& state, std::int64_t now_ms);
 
 class LoopScheduler {
 public:

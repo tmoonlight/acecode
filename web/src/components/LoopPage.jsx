@@ -7,6 +7,7 @@ import {
   formatDate,
   loopRunPresentation,
   loopScheduleLabel,
+  loopStatusDot,
   loopSessionCleanupLabel,
   loopFormForTemplate,
   setLoopSessionCleanup,
@@ -21,6 +22,12 @@ const WEEKDAYS = [
   [1, '一'], [2, '二'], [3, '三'], [4, '四'], [5, '五'], [6, '六'], [0, '日'],
 ];
 const LOOP_POLL_INTERVAL_MS = 2000;
+const STATUS_DOT_CLASS = {
+  attention: 'bg-danger',
+  active: 'bg-accent animate-pulse',
+  enabled: 'bg-ok',
+  disabled: 'bg-fg-mute',
+};
 
 function normalizeList(value, key) {
   if (Array.isArray(value)) return value;
@@ -43,8 +50,8 @@ function inputClass(extra = '') {
 
 function runToneClass(present) {
   if (present?.tone === 'error') return 'text-danger';
-  if (present?.tone === 'warn') return 'text-warning';
-  if (present?.tone === 'ok') return 'text-success';
+  if (present?.tone === 'warn') return 'text-warn';
+  if (present?.tone === 'ok') return 'text-ok';
   return 'text-accent';
 }
 
@@ -282,7 +289,7 @@ function RunList({ runs, onOpenSession }) {
             <span className="flex-1 truncate text-[11px] text-fg-mute">{present.reason}</span>
             {present.workspaceTouchedSummary && (
               <span
-                className="shrink-0 truncate max-w-[260px] text-[11px] text-warning"
+                className="shrink-0 truncate max-w-[260px] text-[11px] text-warn"
                 title={present.workspaceTouched.join('\n')}
               >
                 {present.workspaceTouchedSummary}
@@ -449,11 +456,11 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
                 const workspace = workspaceByHash.get(loop.workspace_hash);
                 const latestRun = loop.latest_run || null;
                 const latestPresent = latestRun ? loopRunPresentation(latestRun) : null;
-                const active = latestRun?.status === 'running' || latestRun?.status === 'waiting_user';
+                const statusDot = loopStatusDot(loop);
                 return (
                   <article key={loop.id} className="rounded-lg border border-border bg-surface px-3.5 py-2.5">
                     <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
-                      <span className={`w-2 h-2 rounded-full ${active ? 'bg-accent animate-pulse' : loop.enabled ? 'bg-success' : 'bg-fg-mute'}`} />
+                      <span aria-hidden="true" data-loop-status={statusDot} className={`w-2 h-2 shrink-0 rounded-full ${STATUS_DOT_CLASS[statusDot]}`} />
                       <div className="min-w-0 flex-1">
                         <h3 className="text-[13px] font-semibold truncate">{loop.name}</h3>
                         <p className="mt-0.5 text-[11px] text-fg-mute truncate">

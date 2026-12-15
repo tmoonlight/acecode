@@ -124,6 +124,60 @@ TEST(LoopTypes, RunJsonUsesCanonicalStatus) {
     EXPECT_EQ(parse_run_status("missed"), RunStatus::Missed);
 }
 
+// 场景:定时任务页面按最近一次运行决定任务前面的圆点要不要变红。
+// 期望:失败、等用户确认直接算要注意;执行中按最后活动时间算,不到 30 分钟正常,
+// 满 30 分钟算卡住;旧记录没有活动时间时退回开始时间(daemon 被强杀前写下的记录
+// 只有开始时间,也要能变红);已完成 / 已错过不算。
+TEST(LoopTypes, RunAttentionFlagsFailedWaitingAndStalledRuns) {
+    LoopRun run;
+    run.scheduled_at_ms = 1'000;
+    run.started_at_ms = 1'000;
+    const std::int64_t start = 1'000;
+
+    run.status = RunStatus::Failed;
+    EXPECT_EQ(run_attention(run, start), RunAttention::Failed);
+    run.status = RunStatus::WaitingUser;
+    EXPECT_EQ(run_attention(run, start), RunAttention::WaitingUser);
+    run.status = RunStatus::Completed;
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs * 10), RunAttention::None);
+    run.status = RunStatus::Missed;
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs * 10), RunAttention::None);
+
+    run.status = RunStatus::Running;
+    // 没有活动时间:从开始时间算。
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs - 1), RunAttention::None);
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs), RunAttention::Stalled);
+    // 有活动时间:从最后一次活动算,开始得再早也不算卡住。
+    run.last_activity_at_ms = start + kLoopRunStallMs;
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs + 1), RunAttention::None);
+    EXPECT_EQ(run_attention(run, start + 2 * kLoopRunStallMs), RunAttention::Stalled);
+    // 连开始时间都没有的记录退回计划时间。
+    run.last_activity_at_ms.reset();
+    run.started_at_ms.reset();
+    EXPECT_EQ(run_attention(run, start + kLoopRunStallMs), RunAttention::Stalled);
+}
+
+// 场景:接口按读取时刻给运行记录带上 attention 和最后活动时间。
+// 期望:没有要注意的时 attention 是 null(字段在,前端据此区分新旧 daemon);
+// 卡住时是 "stalled";last_activity_at_ms 原样带出,缺失时为 null;不带时刻的
+// 旧重载不加 attention。
+TEST(LoopTypes, RunJsonWithClockCarriesAttention) {
+    LoopRun run;
+    run.status = RunStatus::Running;
+    run.scheduled_at_ms = 0;
+    run.started_at_ms = 0;
+    auto fresh = run_to_json(run, 1'000);
+    ASSERT_TRUE(fresh.contains("attention"));
+    EXPECT_TRUE(fresh["attention"].is_null());
+    EXPECT_TRUE(fresh["last_activity_at_ms"].is_null());
+
+    run.last_activity_at_ms = 5;
+    auto stalled = run_to_json(run, 5 + kLoopRunStallMs);
+    EXPECT_EQ(stalled["attention"], "stalled");
+    EXPECT_EQ(stalled["last_activity_at_ms"], 5);
+    EXPECT_FALSE(run_to_json(run).contains("attention"));
+}
+
 // 场景:定时任务的旧通知清理三个字段(自动归档 / 自动删除 / 保留个数)。
 // 期望:不传时默认两个开关都关、保留 3 个;传入后原样解析并在 loop_to_json 里
 // 回显(AI 创建路径会 loop_to_json → prepare 再校验一遍,丢字段就等于没设)。

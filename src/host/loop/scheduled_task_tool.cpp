@@ -101,9 +101,11 @@ json task_json(const LoopDefinition& task) {
     return item;
 }
 
-json run_json(const LoopRun& run, int offset_minutes) {
+json run_json(const LoopRun& run, int offset_minutes, std::int64_t now_ms) {
     json item{{"status", to_string(run.status)}, {"scheduled_at_ms", run.scheduled_at_ms},
               {"scheduled_local", local_time_text(run.scheduled_at_ms, offset_minutes)}};
+    // 与 /api/loops 同一口径:失败、等用户、长时间没动静的运行带上 attention。
+    if (const char* attention = to_string(run_attention(run, now_ms))) item["attention"] = attention;
     if (!run.reason.empty()) item["reason"] = run.reason;
     if (!run.session_id.empty()) item["session_id"] = run.session_id;
     if (run.status == RunStatus::Missed && run.missed_count > 1) item["missed_count"] = run.missed_count;
@@ -321,7 +323,7 @@ ToolResult ScheduledTaskService::list(const std::string& id) const {
         auto item = task_json(*task);
         json runs = json::array();
         for (const auto& run : store_.list_runs(id, kDetailRunCount, &error)) {
-            runs.push_back(run_json(run, task->schedule.timezone_offset_minutes));
+            runs.push_back(run_json(run, task->schedule.timezone_offset_minutes, now));
         }
         if (!error.code.empty()) return store_failure(error);
         item["recent_runs"] = std::move(runs);
@@ -340,7 +342,7 @@ ToolResult ScheduledTaskService::list(const std::string& id) const {
         const auto latest = store_.list_runs(task.id, 1, &error);
         if (!error.code.empty()) return store_failure(error);
         item["latest_run"] = latest.empty()
-            ? json(nullptr) : run_json(latest.front(), task.schedule.timezone_offset_minutes);
+            ? json(nullptr) : run_json(latest.front(), task.schedule.timezone_offset_minutes, now);
         items.push_back(std::move(item));
     }
     result["tasks"] = std::move(items);

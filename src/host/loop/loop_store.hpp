@@ -97,6 +97,11 @@ public:
                                    const std::vector<std::string>& paths,
                                    StoreError* error = nullptr);
 
+    // 运行中看到会话事件时刷新最后活动时间;已结束的运行不动。
+    bool touch_run_activity(const std::string& run_id,
+                            std::int64_t now_ms,
+                            StoreError* error = nullptr);
+
     bool interrupt_owner_runs(const std::string& owner_id,
                               std::int64_t now_ms,
                               StoreError* error = nullptr);
