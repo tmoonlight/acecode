@@ -4,6 +4,12 @@
 
 见 proposal.md。请求构建器已经按当前 session id 设置 `ChatRequestOptions::prompt_cache_key`，stream collector 也已传递该选项。遗漏发生在两种 OpenAI provider 的端点能力白名单。线上中转镜像对应提交 `9d8a67e1`，无显式身份的 HTTP 请求使用默认 isolated 模式，每请求产生新的上游缓存键。
 
+### 2026-12-15 桌面登录接口
+
+桌面模型使用 `DesktopCatalog::endpoint`，与原有 ACEModel 目录的地址不同。按服务端归一化规则重建 38 次成功主请求，SHA-256 与用量关联的请求摘要逐条吻合。所有请求均缺少缓存键。此时钱包 Responses 路径保留客户端传入的键，HTTP 转发时没有额外提供会话键。
+
+在 Responses 适配器内复用桌面凭据已有的精确 URL 判断，识别 `DesktopCatalog::endpoint + "/responses"`。缓存键仍取自调用选项，凭据仍需独立的账号令牌来源。保持其他路径、Chat Completions、通用模型目录和服务端行为不变。验证连续调用、主子会话交错、空键、显式拒绝回退及相似地址。
+
 ## Goals / Non-Goals
 
 目标是打通已有会话身份到已验证中转端点的传递，保持其他供应商的默认兼容行为。此次不改服务器隔离模式、不新增全局共享身份、不修改用户模型配置或其他未提交工作。

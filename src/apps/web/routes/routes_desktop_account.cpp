@@ -12,10 +12,23 @@ void WebServer::Impl::register_desktop_account() {
     const auto publish = [this, publication] {
         std::lock_guard<std::mutex> serial(*publication);
         auto catalog = desktop_account->catalog();
-        std::unique_lock<std::shared_mutex> lock(app_config_mu);
-        if (!deps.app_config || deps.app_config->desktop_catalog == catalog) return;
-        publish_desktop_catalog(*deps.app_config, std::move(catalog));
-        refresh_image_generation_tool_locked();
+        {
+            std::unique_lock<std::shared_mutex> lock(app_config_mu);
+            if (!deps.app_config || deps.app_config->desktop_catalog == catalog) return;
+            publish_desktop_catalog(*deps.app_config, std::move(catalog));
+            refresh_image_generation_tool_locked();
+        }
+        // The catalog only arrives with the page's first sync. A session resumed
+        // before that resolved its account model as missing; re-resolve it now
+        // rather than at its next message. Idle sessions only, as for any
+        // profile change. Outside the configuration lock: the reload takes it.
+        if (!deps.session_registry || !deps.session_client) return;
+        for (const auto& session : deps.session_client->list_sessions()) {
+            const auto state = deps.session_registry->current_model_state(session.id);
+            if (state && state->name.rfind("(acecode:", 0) == 0) {
+                deps.session_registry->reload_model_profile(session.id, false);
+            }
+        }
     };
     CROW_ROUTE(app, "/api/desktop/account/<string>").methods(crow::HTTPMethod::POST)
     ([this, publish](const crow::request& req, const std::string& action) {

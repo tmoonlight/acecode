@@ -151,9 +151,39 @@ std::string OpenAiResponsesProvider::request_url() const {
         ? base_url_ : base_url_ + "/responses";
 }
 
+bool OpenAiResponsesProvider::is_account_endpoint(const std::string& url) const {
+    return url == std::string(DesktopCatalog::endpoint) + "/responses";
+}
+
+bool OpenAiResponsesProvider::attempt_token(const std::string& url,
+    const std::string& rejected, std::string& token, ProviderErrorInfo& failure) const {
+    if (!account_token_) {
+        token = api_key_;
+        return true;
+    }
+    // The account token never leaves the account endpoint; any other URL gets
+    // the (empty) profile key and fails closed below.
+    DesktopAccessToken account;
+    if (is_account_endpoint(url)) account = account_token_(rejected);
+    else account.value = api_key_;
+    token = std::move(account.value);
+    if (!token.empty()) return true;
+    // A renewal that could not reach the service is a network problem, not a
+    // sign-out: keep it retryable so a brief outage does not end the turn.
+    failure = account.offline
+        ? request_error(ProviderErrorKind::Network, 0, model_,
+            "ACECode account service unreachable", {}, true)
+        : request_error(ProviderErrorKind::Unknown, 401, model_, "ACECode login required");
+    return false;
+}
+
 bool OpenAiResponsesProvider::supports_prompt_cache_key() const {
     if (is_acemodel_request_endpoint("/responses")) return true;
     const auto url = request_url();
+    // Signed-in account models use a different host than the ACEModel catalog
+    // but the same relay. It forwards the client's key unchanged and adds
+    // none of its own, so without one the upstream sees no session identity.
+    if (is_account_endpoint(url)) return true;
     if (ascii_lower(url.substr(0, 8)) != "https://") return false;
     const auto end = url.find('/', 8);
     if (end == std::string::npos) return false;
@@ -229,14 +259,17 @@ ChatResponse OpenAiResponsesProvider::chat_impl(
     if (!resolved) {
         return failed_response(request_error(ProviderErrorKind::Unknown, 0, model_, error));
     }
-    const auto token = account_token_ && url == std::string(DesktopCatalog::endpoint) + "/responses"
-        ? account_token_() : api_key_;
-    if (account_token_ && token.empty())
-        return failed_response(request_error(ProviderErrorKind::Unknown, 401, model_, "ACECode login required"));
-    const auto headers = request_headers(token, *resolved, false);
+    const bool account_request = account_token_ && is_account_endpoint(url);
+    std::string rejected_token;
     cpr::Response upstream;
-    do {
+    for (;;) {
         if (cancelled()) return cancellation();
+        std::string token;
+        ProviderErrorInfo credential_failure;
+        if (!attempt_token(url, rejected_token, token, credential_failure)) {
+            return failed_response(std::move(credential_failure));
+        }
+        const auto headers = request_headers(token, *resolved, false);
         const auto proxy = network::proxy_options_for(url);
         upstream = cpr::Post(cpr::Url{url}, headers, cpr::Body{body.dump()},
             network::build_ssl_options(proxy), proxy.proxies, proxy.auth,
@@ -245,8 +278,16 @@ ChatResponse OpenAiResponsesProvider::chat_impl(
                 cpr::cpr_off_t, cpr::cpr_off_t, intptr_t) {
                 return !abort_flag || !abort_flag->load();
             }});
-    } while (!cancelled() && remove_rejected_prompt_cache_key(body, url,
-        static_cast<int>(upstream.status_code), upstream.text));
+        if (cancelled()) break;
+        const auto attempt_status = static_cast<int>(upstream.status_code);
+        // The token can be replaced by a renewal elsewhere while this request
+        // was being prepared. Ask for a fresh one once before giving up.
+        if (account_request && attempt_status == 401 && rejected_token.empty()) {
+            rejected_token = token;
+            continue;
+        }
+        if (!remove_rejected_prompt_cache_key(body, url, attempt_status, upstream.text)) break;
+    }
     if (cancelled()) return cancellation();
     const auto status = static_cast<int>(upstream.status_code);
     if (status == 0 || (upstream.error && status >= 200 && status < 300)) {
@@ -314,19 +355,20 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
         emit_error(callback, request_error(ProviderErrorKind::Unknown, 0, model_, error));
         return;
     }
-    const auto token = account_token_ && url == std::string(DesktopCatalog::endpoint) + "/responses"
-        ? account_token_() : api_key_;
-    if (account_token_ && token.empty()) {
-        emit_error(callback, request_error(ProviderErrorKind::Unknown, 401, model_, "ACECode login required"));
-        return;
-    }
-    const auto headers = request_headers(token, *resolved, true);
+    const bool account_request = account_token_ && is_account_endpoint(url);
+    std::string rejected_token;
     std::uint64_t retry_number = 0;
     for (;;) {
         if (cancelled()) {
             emit_cancellation();
             return;
         }
+        // Per attempt, not per call: retries can wait up to 20 minutes while
+        // the account token lives 15 and is replaced on every renewal.
+        std::string token;
+        ProviderErrorInfo failure;
+        const bool has_credential = attempt_token(url, rejected_token, token, failure);
+        const auto headers = request_headers(token, *resolved, true);
         OpenAiResponsesStreamParser parser;
         StreamDiagnosticCapture capture;
         std::string buffer;
@@ -358,7 +400,7 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
             }
         };
         cpr::Response upstream;
-        {
+        if (has_credential) {
             // CPR Post invokes these callbacks synchronously. Every reference
             // below borrows this attempt's stack state; the nested Session is
             // destroyed (releasing its callback closures) before that state, on
@@ -430,8 +472,9 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
         }
         const auto status = static_cast<int>(upstream.status_code);
         const auto raw_body = upstream.text.empty() ? capture.str() : upstream.text;
-        ProviderErrorInfo failure;
-        if (status != 0 && (status < 200 || status >= 300)) {
+        if (!has_credential) {
+            // Nothing was sent; `failure` already says why.
+        } else if (status != 0 && (status < 200 || status >= 300)) {
             failure = request_error(ProviderErrorKind::Http, status, model_,
                 "Responses returned HTTP " + std::to_string(status), raw_body,
                 provider_http_error_is_retryable(status, raw_body), upstream.header);
@@ -472,11 +515,21 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
             failure.body_is_json = false;
             failure.pretty_json.clear();
         }
+        // The account token can be replaced by a renewal elsewhere (another
+        // request, another ACECode process) between fetching it and the service
+        // reading it. Ask for a fresh one once, without counting a retry.
+        if (account_request && has_credential && failure.status_code == 401 &&
+            rejected_token.empty() && !emitted_provisional_output &&
+            completion_events.empty()) {
+            rejected_token = token;
+            continue;
+        }
         if (!emitted_provisional_output && completion_events.empty() &&
             remove_rejected_prompt_cache_key(body, url,
             failure.status_code, failure.raw_body)) continue;
         failure.retry_max_attempts = -1;
         apply_acemodel_limit_policy(failure, is_acemodel_request_endpoint("/responses") ||
+            is_account_endpoint(url) ||
             !header_value(upstream.header, "x-acemodel-limit").empty(), retry_number);
         if (!failure.retryable) {
             failure.retry_attempt = saturating_retry_attempt(retry_number);
@@ -496,6 +549,9 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
             return;
         }
         emit_error(callback, failure, StreamEventType::RetryResume);
+        // The token may have been replaced again during the wait; a refusal
+        // of the next attempt's token earns its own single replacement.
+        rejected_token.clear();
     }
 }
 

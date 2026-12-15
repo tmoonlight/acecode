@@ -11,7 +11,8 @@ class OpenAiResponsesProvider : public OpenAiCompatProvider {
 public:
     using OpenAiCompatProvider::OpenAiCompatProvider;
 
-    void set_account_token_source(std::function<std::string()> source) {
+    using AccountTokenSource = std::function<DesktopAccessToken(const std::string& rejected)>;
+    void set_account_token_source(AccountTokenSource source) {
         account_token_ = std::move(source);
     }
     std::string request_url() const override;
@@ -38,9 +39,20 @@ public:
 protected:
     bool supports_prompt_cache_key() const override;
     bool supports_compaction_tool_choice_none() const override { return true; }
+    // The one URL that signed-in account requests go to. It is the only place
+    // the account token may be sent, and it gets the same request policy as
+    // the ACEModel catalog address (session cache key, rate-limit handling).
+    // Virtual so tests can point it at a local server.
+    virtual bool is_account_endpoint(const std::string& url) const;
 
 private:
-    std::function<std::string()> account_token_;
+    AccountTokenSource account_token_;
+    // Credential for one attempt. Account requests fetch it per attempt: the
+    // token lives 15 minutes and is replaced on every renewal, so a retry must
+    // not reuse the one captured before the wait. Returns false with `failure`
+    // filled when there is nothing to send.
+    bool attempt_token(const std::string& url, const std::string& rejected,
+        std::string& token, ProviderErrorInfo& failure) const;
     nlohmann::json responses_body(const std::vector<ChatMessage>& messages,
         const std::vector<ToolDef>& tools, bool stream, bool for_compaction,
         const ChatRequestOptions* options, std::string& error) const;

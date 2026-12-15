@@ -280,8 +280,12 @@ ToolResult execute_image_generate(const std::string& arguments_json,
         auto model = images.find(key);
         if (model == images.end()) return ToolResult{"Image quality unavailable", false};
         request.model = model->second;
-        request.api_key = endpoint.account->access_token();
-        if (request.api_key.empty()) return ToolResult{"ACECode login required", false};
+        auto credential = endpoint.account->access_token({});
+        request.api_key = std::move(credential.value);
+        if (request.api_key.empty()) {
+            return ToolResult{credential.offline ? "ACECode account service unreachable; try again"
+                                                 : "ACECode login required", false};
+        }
     }
     request.prompt = prompt;
     request.reference_image_paths = refs.paths;

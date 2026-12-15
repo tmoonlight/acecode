@@ -678,6 +678,15 @@ struct FeaturesConfig {
     bool completed_turn_self_heal = true;
 };
 
+// Short-lived account credential for one request attempt.
+struct DesktopAccessToken {
+    std::string value;
+    // Empty only because the account service could not be reached. The login
+    // itself is still valid, so the caller should retry instead of asking the
+    // user to sign in again.
+    bool offline = false;
+};
+
 // Runtime snapshot shared by the desktop daemon and its session/tool snapshots.
 // No account data is part of persisted settings.
 struct DesktopCatalog {
@@ -685,7 +694,10 @@ struct DesktopCatalog {
     std::vector<ModelProfile> profiles;
     std::map<std::string, double> input_multipliers;
     std::map<std::string, std::string> images;
-    std::function<std::string()> access_token;
+    // `rejected` is the token the service just answered 401 for, empty on a
+    // first attempt. A matching current token is renewed before returning, so
+    // a retry never resends a credential the service already refused.
+    std::function<DesktopAccessToken(const std::string& rejected)> access_token;
 };
 
 struct AppConfig {

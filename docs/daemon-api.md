@@ -3982,6 +3982,12 @@ using the OS vault when available. A failed probe hides new login only.
 The website wallet key stays on the server. Account credentials do not appear
 in model configuration, settings responses or session records.
 
+`error` is `expired` only after the service refuses a renewal. A refused
+access token is renewed and retried, and an unreachable service leaves the
+login in place. Every ACECode process of the same OS user shares the stored
+credential, so a login or logout in one desktop instance affects the others.
+Token and request rules are in [desktop-account.md](desktop-account.md).
+
 ### `GET /api/models`
 
 Desktop session pickers use `?session_models=1` to include temporary managed

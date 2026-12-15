@@ -5,10 +5,19 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <wincred.h>
-#elif defined(__APPLE__)
+#else
+#include "utils/paths.hpp"
+#include <cerrno>
+#include <chrono>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <thread>
+#include <unistd.h>
+#ifdef __APPLE__
 #include <Security/Security.h>
 #elif defined(ACE_HAS_SECRET_SERVICE)
 #include <libsecret/secret.h>
+#endif
 #endif
 
 namespace acecode::web {
@@ -80,6 +89,44 @@ bool save_desktop_refresh(const std::string& token) {
                                       token.c_str(), nullptr, nullptr, "account", "refresh", nullptr);
 #else
     return token.empty();
+#endif
+}
+
+std::shared_ptr<void> lock_desktop_refresh() {
+    // Longer than one token request can take, so a waiter normally sees the
+    // holder finish; a stuck holder must not block model requests forever.
+    constexpr int wait_ms = 20000;
+#ifdef _WIN32
+    const HANDLE mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\ACECode-Desktop-Refresh");
+    if (!mutex) return nullptr;
+    // An abandoned mutex means its holder died mid-exchange; ownership is ours.
+    const DWORD wait = ::WaitForSingleObject(mutex, wait_ms);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        ::CloseHandle(mutex);
+        return nullptr;
+    }
+    return std::shared_ptr<void>(mutex, [](void* handle) {
+        ::ReleaseMutex(handle);
+        ::CloseHandle(handle);
+    });
+#else
+    const std::string path = get_acecode_dir() + "/desktop-account.lock";
+    const int fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) return nullptr;
+    for (int waited = 0; waited < wait_ms; waited += 100) {
+        if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            return std::shared_ptr<void>(new int(fd), [](void* held) {
+                auto* descriptor = static_cast<int*>(held);
+                ::flock(*descriptor, LOCK_UN);
+                ::close(*descriptor);
+                delete descriptor;
+            });
+        }
+        if (errno != EWOULDBLOCK && errno != EINTR) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ::close(fd);
+    return nullptr;
 #endif
 }
 } // namespace acecode::web

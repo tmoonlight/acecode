@@ -36,7 +36,7 @@ bool equals_ascii_ci(const std::string& left, const std::string& right) {
 struct EffectiveProviderBuildPlan {
     std::string provider_kind;
     std::string account_identity;
-    std::function<std::string()> account_token;
+    OpenAiResponsesProvider::AccountTokenSource account_token;
     std::string base_url;
     std::string api_key;
     std::string model;

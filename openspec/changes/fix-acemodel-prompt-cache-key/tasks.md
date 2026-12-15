@@ -9,7 +9,24 @@
 - [x] 2.1 Windows 增量构建并运行 provider 与前缀稳定性相关测试，执行 OpenSpec 严格校验和差异检查。
 - [x] 2.2 构建可运行产物，完成真实 ACEModel 连续请求验证，记录缓存用量及运行实例加载状态。
 
-## 验证记录
+## 3. 桌面登录模型补验（2026-12-15）
+
+- [x] 3.1 用桌面目录地址复现缓存键丢失，覆盖 Responses 请求、会话隔离、拒绝回退与端点边界。
+- [x] 3.2 复用桌面 Responses 精确地址判断，传递已有会话键，保持其他端点和凭据边界不变。
+- [x] 3.3 构建 Windows Release 产物，执行相关回归、OpenSpec 严格校验与差异检查，记录验证范围。
+
+## 2026-12-15 验证记录
+
+- 精确地址判断收成 `OpenAiResponsesProvider::is_account_endpoint`，缓存键、账号凭据范围与限流上限共用。回归测试在 `tests/provider/desktop_account_requests_test.cpp`。
+- 复现：临时去掉账号地址的缓存键判断后重新构建，三条缓存键用例失败，请求体中没有 `prompt_cache_key`。恢复后通过。
+- Windows x64 Ninja Release 构建目录 `build/proxy-auth-tests` 构建 `acecode` 与 `acecode_unit_tests` 成功。`DesktopAccountRequests.*:DesktopAccount.*:AceModelPromptCache.*:OpenAiPromptCache.*:OpenAiResponsesProviderTest.*:OpenAiResponsesTest.*:AgentLoopTermination.RequestPrefix*` 及模型绑定、工厂、重试策略、生图相关共 158 项，156 项通过，2 项依赖独立密钥的联网用例跳过。
+- 分层、文件行数、所有权、映射、文档路径检查与 OpenSpec 严格校验通过。
+- 全量单测分 8 片并行运行，7799 项通过。3 项在并行负载下失败（`SessionReasoningTest.BusyTurnAndQueuedChatBeforeBusyAcceptChanges`、`SessionRegistry.BusySessionTransitionsDrivePowerGuard`、`TrayUnreadIcon.ReleasesIconsAndHandlesInvalidInputs`），均与本次改动的文件无关，单独重跑通过；其中托盘图标一项单独运行时也偶发失败。
+- 未做真实账号请求的命中率复测。使用真实凭据另起一个受管 daemon 会续期并作废运行中实例的访问令牌，因此没有执行。运行中的桌面版仍是旧构建，需要重启到包含修复的版本后，从会话用量核对缓存读取。
+- 已发布的 1.0.53 与 1.0.54 不升级就不会携带缓存键，服务端未改。
+- 对照配套后端的钱包通道代码：客户端传入的缓存键原样转发并用作上游会话头，缺失时不补任何标识。该通道选择上游账号时未见按会话固定账号的逻辑，是否影响命中率尚未确认。
+
+## 2026-10-18 验证记录
 
 - Windows Release 构建成功；`AceModelPromptCache.*:OpenAiPromptCache.*:OpenAiResponsesProviderTest.*:OpenAiResponsesTest.*:AgentLoopTermination.RequestPrefix*` 共 71 项测试通过。
 - OpenSpec 严格校验及本次代码差异的 `git diff --check` 通过。

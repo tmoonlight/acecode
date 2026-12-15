@@ -6,8 +6,20 @@
 #include "provider/provider_factory.hpp"
 #include "session_host/session_model_resolution.hpp"
 #include "session_host/session_registry.hpp"
+#include "permissions/permissions.hpp"
+#include "session/session_manager.hpp"
+#include "session/session_storage.hpp"
+#include "tool/tool_executor.hpp"
 #include "utils/token.hpp"
 #include <gtest/gtest.h>
+
+#include <filesystem>
+#include <shared_mutex>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace acecode::web {
 namespace {
@@ -48,7 +60,7 @@ TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
     };
     auto fixture = [&] {
         return std::make_shared<DesktopAccount>(15433, request, [f]{ return f->vault; },
-            [f](const std::string& s) { f->vault = s; return true; });
+            [f](const std::string& s) { f->vault = s; return true; }, nullptr);
     };
     auto account = fixture();
     f->online = false;
@@ -87,7 +99,7 @@ TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
     EXPECT_FALSE(create_provider_from_entry(*profile, &cfg));
     auto endpoint = image_generation::resolve_endpoint(cfg);
     ASSERT_TRUE(endpoint.account);
-    EXPECT_EQ(endpoint.account->access_token(), f->access);
+    EXPECT_EQ(endpoint.account->access_token({}).value, f->access);
     EXPECT_EQ(image_generation_settings(cfg)["source"], "account");
     auto manual = cfg;
     std::string error;
@@ -100,7 +112,7 @@ TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
     EXPECT_FALSE(image_generation::resolve_endpoint(cfg).account);
     auto previous = f->refresh;
     account = fixture();
-    EXPECT_TRUE(endpoint.account->access_token().empty());
+    EXPECT_TRUE(endpoint.account->access_token({}).value.empty());
     EXPECT_EQ(account->command("sync")["account"]["id"], 8);
     EXPECT_NE(previous, f->refresh);
     f->online = false;
@@ -108,11 +120,298 @@ TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
     f->online = true;
     auto old = account->catalog();
     EXPECT_TRUE(account->command("logout")["account"].is_null());
-    EXPECT_TRUE(old->access_token().empty());
+    EXPECT_TRUE(old->access_token({}).value.empty());
     EXPECT_TRUE(f->vault.empty());
     EXPECT_EQ(f->revokes, 1);
     publish_desktop_catalog(cfg, account->catalog());
     EXPECT_FALSE(session_model_detail::resolve_target_for_name(deps, target.state.name).profile);
+}
+
+// 假账号服务,规则与正式服务一致:一台设备同时只有一对有效令牌;每次续期两个都换;
+// 用过的刷新令牌再发一次(重放)就吊销整台设备。vault 是系统凭据库,同一用户的
+// 所有 ACECode 进程共用它。
+struct FakeAccountService {
+    std::string vault, refresh, access;
+    std::vector<std::string> spent;
+    std::int64_t uid = 8;
+    bool online = true, device = true;
+    bool profile_refused = false;  // 资料接口对任何令牌都回 401(钱包密钥被停用等)
+    int renewals = 0, replays = 0, profiles = 0;
+
+    void sign_in(std::int64_t user) {
+        uid = user;
+        device = true;
+        spent.clear();
+        vault = refresh = "acr_" + generate_auth_token();
+        access.clear();
+    }
+    DesktopAccount::Reply handle(const std::string& path, const Json& body, const std::string& token) {
+        if (!online) return {0, {}};
+        if (path == "probe") return {200, {{"desktop", 1}}};
+        if (path == "revoke") return {204, {}};
+        if (path == "token") {
+            const auto sent = body.value("refresh_token", "");
+            if (!device || sent != refresh) {
+                if (std::find(spent.begin(), spent.end(), sent) != spent.end()) {
+                    ++replays;
+                    device = false;
+                }
+                return {401, {{"error", "invalid_grant"}}};
+            }
+            spent.push_back(refresh);
+            ++renewals;
+            access = "acd_" + generate_auth_token();
+            refresh = "acr_" + generate_auth_token();
+            return {200, {{"access_token", access}, {"refresh_token", refresh}}};
+        }
+        ++profiles;
+        if (profile_refused || !device || token != access) {
+            return {401, {{"error", "desktop authorization expired"}}};
+        }
+        return {200, {{"account", {{"id", uid}, {"username", "demo"}, {"wallet_balance", 100}}},
+            {"models", Json::array({{{"id", "aurora"}}})}, {"images", Json::object()}}};
+    }
+};
+
+// 一个 ACECode 进程里的账号对象;多个对象共用同一个假服务和凭据库即模拟多个进程。
+std::shared_ptr<DesktopAccount> process(const std::shared_ptr<FakeAccountService>& service) {
+    return std::make_shared<DesktopAccount>(15433,
+        [service](const std::string& path, const Json& body, const std::string& token) {
+            return service->handle(path, body, token);
+        },
+        [service] { return service->vault; },
+        [service](const std::string& value) { service->vault = value; return true; },
+        nullptr);
+}
+
+// 触发场景:访问令牌在本地还没到期,服务端却已经不认(同一份登录被别的进程续期,
+//           或电脑睡眠期间本地计时没有前进)。分别从页面同步和模型请求两条路撞上。
+// 期望行为:先续期再重试;登录状态、凭据库里的令牌都还在,服务端没有看到重放。
+// 回归:资料接口回 401 就整个登出并删掉凭据库里的令牌,用户得重新登录。
+TEST(DesktopAccount, RefusedAccessTokenIsRenewedInsteadOfSigningOut) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    const auto catalog = account->catalog();
+    const auto first = catalog->access_token({}).value;
+    ASSERT_EQ(first, service->access);
+
+    service->access = "acd_" + generate_auth_token();  // 服务端作废了手里的这个
+    const auto state = account->command("sync");
+    EXPECT_EQ(state["account"]["id"], 8);
+    EXPECT_TRUE(state["error"].get<std::string>().empty());
+    EXPECT_EQ(catalog->access_token({}).value, service->access);
+    EXPECT_NE(service->access, first);
+
+    // 模型请求拿到 401 后带着被拒的令牌来换:换到新的;同一个被拒令牌再来一次
+    // (并发的另一个请求)不重复续期,直接拿到已经换好的那个。
+    const auto held = service->access;
+    const int renewals = service->renewals;
+    service->access = "acd_" + generate_auth_token();
+    const auto renewed = catalog->access_token(held);
+    EXPECT_EQ(renewed.value, service->access);
+    EXPECT_EQ(service->renewals, renewals + 1);
+    EXPECT_EQ(catalog->access_token(held).value, renewed.value);
+    EXPECT_EQ(service->renewals, renewals + 1);
+    EXPECT_EQ(service->replays, 0);
+    EXPECT_EQ(service->vault, service->refresh);
+}
+
+// 触发场景:两个 ACECode 进程共用同一份登录(多开,或开发版与安装版同时运行),轮流
+//           续期;随后其中一个退出登录。
+// 期望行为:后续期的进程先取凭据库里最新的令牌再换,服务端始终没有看到重放,两边
+//           都保持登录;退出登录吊销的是当前有效的那个令牌。
+// 回归:每个进程只用自己启动时读到的令牌。第二个进程一续期就是重放,服务端吊销整
+//       台设备,两个进程都被登出,凭据库也被清空。
+TEST(DesktopAccount, ProcessesSharingALoginRenewFromTheStoredToken) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto first = process(service);
+    auto second = process(service);
+    ASSERT_EQ(first->command("sync")["account"]["id"], 8);
+    ASSERT_EQ(second->command("sync")["account"]["id"], 8);
+    const auto first_catalog = first->catalog();
+    const auto second_catalog = second->catalog();
+    for (int round = 0; round < 3; ++round) {
+        // 另一个进程续期后,这边手里的访问令牌就作废了:请求拿到 401 再来换。
+        const auto a = first_catalog->access_token({}).value;
+        EXPECT_EQ(first_catalog->access_token(a == service->access ? "" : a).value, service->access);
+        const auto b = second_catalog->access_token({}).value;
+        EXPECT_EQ(second_catalog->access_token(b == service->access ? "" : b).value, service->access);
+    }
+    EXPECT_EQ(service->replays, 0);
+    EXPECT_TRUE(service->device);
+    EXPECT_EQ(first->command("status")["account"]["id"], 8);
+    EXPECT_EQ(second->command("status")["account"]["id"], 8);
+    EXPECT_EQ(service->vault, service->refresh);
+
+    EXPECT_TRUE(first->command("logout")["account"].is_null());
+    EXPECT_TRUE(service->vault.empty());
+    EXPECT_EQ(service->replays, 0);
+}
+
+// 触发场景:续期的那一刻账号服务连不上(断网、代理抖动),之后恢复。
+// 期望行为:取令牌的结果标成「服务不可达」而不是「未登录」,登录状态和凭据库里的
+//           令牌原样保留;恢复后同一个会话继续拿到令牌。
+// 回归:两种情况都返回空令牌,provider 一律报不可重试的 login required。
+TEST(DesktopAccount, RenewalOutageKeepsTheLoginAndIsReportedAsOffline) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    const auto catalog = account->catalog();
+    const auto held = catalog->access_token({}).value;
+    const auto stored = service->vault;
+
+    service->online = false;
+    const auto offline = catalog->access_token(held);  // 被拒 + 续期连不上
+    EXPECT_TRUE(offline.value.empty());
+    EXPECT_TRUE(offline.offline);
+    EXPECT_EQ(service->vault, stored);
+    EXPECT_EQ(account->command("status")["account"]["id"], 8);
+
+    service->online = true;
+    const auto recovered = catalog->access_token(held);
+    EXPECT_FALSE(recovered.offline);
+    EXPECT_EQ(recovered.value, service->access);
+
+    // 对照:续期本身被拒(设备已在别处注销)才是登出,此时不算「不可达」。
+    service->device = false;
+    const auto ended = catalog->access_token(recovered.value);
+    EXPECT_TRUE(ended.value.empty());
+    EXPECT_FALSE(ended.offline);
+    EXPECT_TRUE(service->vault.empty());
+    EXPECT_EQ(account->command("status")["error"], "expired");
+}
+
+// 触发场景:续期一直成功,资料接口却对刚续出来的新令牌也回 401。服务端的资料
+//           查询比续期多几个条件(钱包密钥要启用、账号功能开关要打开),所以这
+//           不是登录失效;两个实例同时同步、互相作废令牌时也会连着碰到两次。
+// 期望行为:本次同步算失败,账号仍显示已登录,凭据库里的令牌还在,不报 expired;
+//           服务端恢复后下一次同步照常成功。
+// 回归:续期重试后的第二个 401 仍然登出并清空凭据库。服务端关一次开关,所有
+//       客户端下一次同步都会被登出。
+TEST(DesktopAccount, ProfileRefusalNeverEndsTheLogin) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+
+    service->profile_refused = true;
+    const auto refused = account->command("sync");
+    EXPECT_EQ(refused["account"]["id"], 8);
+    EXPECT_NE(refused["error"], "expired");
+    EXPECT_FALSE(service->vault.empty());
+    EXPECT_EQ(service->vault, service->refresh);
+    EXPECT_EQ(service->replays, 0);
+    EXPECT_TRUE(service->device);
+
+    service->profile_refused = false;
+    const auto recovered = account->command("sync");
+    EXPECT_EQ(recovered["account"]["id"], 8);
+    EXPECT_TRUE(recovered["error"].get<std::string>().empty());
+    EXPECT_EQ(account->catalog()->access_token({}).value, service->access);
+}
+
+// 触发场景:桌面版启动时自动恢复上次的会话,它用的是账号模型;这时页面的第一次
+//           账号同步还没完成,配置里没有账号模型目录。随后同步完成,目录发布。
+// 期望行为:恢复出来的会话先是「模型不可用」;目录发布后对它做一次模型重载(账号
+//           路由在发布目录后对用账号模型的空闲会话做的就是这一步),模型恢复可用。
+// 回归防护:目录发布本身不会让它恢复 —— 不重载的话,这个会话会一直显示模型不可用,
+//           直到用户发下一条消息。
+TEST(DesktopAccount, SessionResumedBeforeTheFirstSyncRecoversOnceTheCatalogIsPublished) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    const std::string model_name = "(acecode:8) aurora";
+
+    const auto cwd = std::filesystem::temp_directory_path() /
+        ("acecode_desktop_account_" + generate_auth_token().substr(0, 12));
+    std::filesystem::create_directories(cwd);
+    const auto project_dir = SessionStorage::get_project_dir(cwd.string());
+    std::filesystem::remove_all(project_dir);
+    const std::string id = "20261215-010203-acc8";
+    {
+        SessionManager writer;
+        writer.start_session(cwd.string(), "openai", "aurora", id, model_name, "daemon");
+        ChatMessage message;
+        message.role = "user";
+        message.content = "hello";
+        writer.on_message(message);
+        writer.finalize();
+    }
+
+    AppConfig cfg;  // 页面还没同步:没有账号目录,也没有保存的模型
+    ToolExecutor tools;
+    PermissionManager permissions;
+    std::shared_mutex config_mu;
+    SessionRegistryDeps deps;
+    deps.tools = &tools;
+    deps.cwd = cwd.string();
+    deps.config = &cfg;
+    deps.config_mutex = &config_mu;
+    deps.template_permissions = &permissions;
+    SessionRegistry registry(std::move(deps));
+    ASSERT_TRUE(registry.resume(id));
+    auto state = registry.current_model_state(id);
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->name, model_name);
+    EXPECT_TRUE(state->deleted);
+
+    {
+        std::unique_lock<std::shared_mutex> lock(config_mu);
+        publish_desktop_catalog(cfg, account->catalog());
+    }
+    // 目录到了,但没人重载:会话仍停在不可用。
+    state = registry.current_model_state(id);
+    ASSERT_TRUE(state.has_value());
+    EXPECT_TRUE(state->deleted);
+    const auto reloaded = registry.reload_model_profile(id, false);
+    ASSERT_TRUE(reloaded.has_value());
+    EXPECT_TRUE(reloaded->ok) << reloaded->error;
+    state = registry.current_model_state(id);
+    ASSERT_TRUE(state.has_value());
+    EXPECT_FALSE(state->deleted);
+    EXPECT_EQ(state->model, "aurora");
+    auto entry = registry.acquire(id);
+    ASSERT_TRUE(entry && entry->model_binding);
+    EXPECT_TRUE(entry->model_binding->provider_snapshot());
+
+    registry.destroy(id);
+    std::filesystem::remove_all(project_dir);
+    std::filesystem::remove_all(cwd);
+}
+
+// 触发场景:另一个进程换了账号登录,凭据库里现在是另一个账号的令牌;本进程里还有
+//           用旧账号模型的会话在发请求。
+// 期望行为:本进程接手凭据库里的登录后先确认它是谁的。不是原账号就不给旧会话令牌
+//           (按未登录处理,不标成服务不可达),并把目录换成新账号的。
+// 回归防护:没有这一步,旧账号的会话会花掉新账号钱包里的钱。
+TEST(DesktopAccount, AdoptedLoginOfAnotherAccountIsNotHandedToOldSessions) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    const auto old_catalog = account->catalog();
+    const auto held = old_catalog->access_token({}).value;
+    ASSERT_FALSE(held.empty());
+
+    service->sign_in(9);  // 别的进程里换成了账号 9
+    const auto refused = old_catalog->access_token(held);
+    EXPECT_TRUE(refused.value.empty());
+    EXPECT_FALSE(refused.offline);
+    EXPECT_EQ(service->replays, 0);
+
+    const auto state = account->command("status");
+    EXPECT_EQ(state["account"]["id"], 9);
+    const auto new_catalog = account->catalog();
+    ASSERT_TRUE(new_catalog);
+    ASSERT_EQ(new_catalog->profiles.size(), 1u);
+    EXPECT_EQ(new_catalog->profiles[0].name, "(acecode:9) aurora");
+    EXPECT_EQ(new_catalog->access_token({}).value, service->access);
+    EXPECT_TRUE(old_catalog->access_token({}).value.empty());
 }
 } // namespace
 } // namespace acecode::web
