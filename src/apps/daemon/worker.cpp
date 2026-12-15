@@ -716,6 +716,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     }
     web_deps.remote_web_proxy = &remote_web_proxy;
     web_deps.channel_host = im_channels.get();
+    web_deps.watch_plugin_catalog = true;
     web_deps.sync_channel_platforms = [&im_platform_sync] { im_platform_sync.sync_now(); };
 
     acecode::web::WebServer server(std::move(web_deps));

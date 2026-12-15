@@ -167,6 +167,7 @@ import {
 } from '../lib/opencodeImport.js';
 import { toast } from './Toast.jsx';
 import { VsIcon } from './Icon.jsx';
+import { PluginNewsDot } from './PluginNewsDot.jsx';
 import { EditWorkspaceModal } from './EditWorkspaceModal.jsx';
 import { publishWorkspaceDirectory } from '../lib/workspaceDirectory.js';
 import { WorkspaceIcon } from './WorkspaceIcon.jsx';
@@ -628,8 +629,9 @@ function SidebarNavItem({ item, onClick }) {
       onClick={onClick}
       className="ace-sidebar-primary-text w-full flex items-center gap-[7px] pl-[9px] pr-[13px] py-[3px] rounded-md text-[14px] text-fg hover:bg-surface-hi transition text-left"
     >
-      <span className="w-6 h-6 flex items-center justify-center shrink-0">
+      <span className="relative w-6 h-6 flex items-center justify-center shrink-0">
         <VsIcon name={item.icon} size={18} />
+        {item.id === 'plugins' && <PluginNewsDot className="top-0.5 right-0.5" />}
       </span>
       <span className="flex-1 min-w-0 truncate">{item.label}</span>
     </button>

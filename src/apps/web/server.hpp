@@ -81,6 +81,8 @@ struct WebServerDeps {
     std::string                config_path;
     // Embedders/tests can disable automatic network discovery.
     bool                       sync_model_reasoning = true;
+    // daemon 打开:启动时与之后每 3~4 小时查官方插件目录,有新插件推给页面画红点。
+    bool                       watch_plugin_catalog = false;
     std::string                cwd;
     std::string                projects_dir;
     std::string                no_workspace_cache_root;

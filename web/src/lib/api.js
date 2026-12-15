@@ -917,6 +917,8 @@ export function createApi(base = null) {
       request('POST', '/api/plugins/install', { path, ...options }, base, { timeoutMs: 300000 }),
     getPluginCatalog: (refresh = false) =>
       request('GET', `/api/plugins/catalog${refresh ? '?refresh=1' : ''}`, undefined, base, { timeoutMs: 30000 }),
+    getPluginNews: ()                => request('GET', '/api/plugins/catalog/news', undefined, base),
+    markPluginNewsSeen: (names)      => request('POST', '/api/plugins/catalog/news/seen', { names }, base),
     installCatalogPlugin: (key) =>
       request('POST', `/api/plugins/catalog/${encodeURIComponent(key)}/install`, {}, base, { timeoutMs: 300000 }),
     trustPluginHooks: (name) =>

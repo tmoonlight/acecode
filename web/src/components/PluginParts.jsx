@@ -7,6 +7,7 @@ import { clsx } from '../lib/format.js';
 import { catalogSubtitle, isOfficialPlugin, pluginHooksPending, pluginNeedsAttention, pluginSubtitle } from '../lib/pluginsPage.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
+import { NewDot } from './PluginNewsDot.jsx';
 
 export const primaryButtonClass = 'h-7 px-3 text-[12px] font-medium bg-accent text-white rounded-md disabled:opacity-60 shrink-0';
 export const secondaryButtonClass = 'h-7 px-3 text-[12px] rounded-md border border-border bg-surface hover:bg-surface-hi transition disabled:opacity-50 shrink-0';
@@ -21,13 +22,15 @@ export const PLUGIN_SETTINGS_LAYERS = Object.freeze({ dialog: 'z-[310]', menu: '
 export const PluginLayerContext = createContext(PLUGIN_PAGE_LAYERS);
 export const usePluginLayers = () => useContext(PluginLayerContext);
 
-export function PluginIcon({ large = false }) {
+// isNew:官方目录里新上架、用户这次进页面才看到的插件,右上角画红点。
+export function PluginIcon({ large = false, isNew = false }) {
   return (
     <span className={clsx(
-      'flex shrink-0 items-center justify-center border border-border bg-surface text-fg-mute',
+      'relative flex shrink-0 items-center justify-center border border-border bg-surface text-fg-mute',
       large ? 'h-11 w-11 rounded-xl' : 'h-7 w-7 rounded-lg',
     )}>
       <VsIcon name="plug" size={large ? 22 : 16} />
+      {isNew && <NewDot label="新插件" className="-top-1 -right-1" />}
     </span>
   );
 }
@@ -145,14 +148,14 @@ export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, on
 }
 
 // 官方插件卡片:点名字看详情,点「+」安装;装好的显示对勾。
-export function CatalogCard({ entry, busy, onOpen, onAdd }) {
+export function CatalogCard({ entry, busy, isNew = false, onOpen, onAdd }) {
   const working = busy === entry.name;
   return (
     <div data-catalog-card={entry.name}
       className="group/catalog-card relative flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-surface-hi transition focus-within:bg-surface-hi border-b border-border">
       <button type="button" aria-label={`查看 ${entry.displayName}`} onClick={() => onOpen(entry)}
         className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent" />
-      <PluginIcon />
+      <PluginIcon isNew={isNew} />
       <div className="relative min-w-0 flex-1 pointer-events-none">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[13px] font-medium text-fg">{entry.displayName}</span>

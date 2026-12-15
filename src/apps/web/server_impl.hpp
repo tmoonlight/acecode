@@ -34,6 +34,7 @@
 #include "session_host/task_suggestion_service.hpp"
 #include "session_host/home_intent_prompts.hpp"
 #include "weather/weather_client.hpp"
+#include "plugin_install/official_plugin_news.hpp"
 #include "session/session_rewind.hpp"
 #include "session/session_serializer.hpp"
 #include "session/session_markdown_export.hpp"
@@ -343,6 +344,10 @@ struct WebServer::Impl {
     std::atomic<bool> shutdown_requested{false};
     HomeIntentPromptCache home_intent_prompts;
     weather::WeatherService weather_service;
+    // 官方插件目录:插件页的接口与「新插件」后台检测共用一份(含缓存)。
+    std::shared_ptr<plugins::OfficialPluginCatalog> official_plugins = std::make_shared<plugins::OfficialPluginCatalog>();
+    std::unique_ptr<plugins::CatalogNewsWatcher> plugin_news;
+    void start_plugin_news_watch();
     mutable std::mutex listener_state_mu;
     std::string effective_bind;
     int effective_port = 0;

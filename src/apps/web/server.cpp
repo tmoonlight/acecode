@@ -74,6 +74,7 @@ void route_exception_handler(crow::response& res) {
 
 WebServer::Impl::~Impl() {
     const bool already_stopping = shutdown_requested.exchange(true);
+    if (plugin_news) plugin_news->stop();
     home_intent_prompts.shutdown();
     if (model_reasoning_sync) model_reasoning_sync->stop();
     if (global_session_search) global_session_search->stop();
@@ -242,6 +243,7 @@ int WebServer::run() {
     LOG_INFO(
         "[web] Web UI: " + format_http_address(cfg.bind, cfg.port));
     impl_->request_model_reasoning_sync();
+    impl_->start_plugin_news_watch();
     try {
         impl_->app
             .bindaddr(cfg.bind)

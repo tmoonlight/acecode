@@ -81,6 +81,7 @@ import { clsx, formatCount, relativeTime } from '../lib/format.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { buildMcpServerList, countEnabledMcp, applyMcpToggle, mcpConfigErrorMessage } from '../lib/mcpServers.js';
 import { PluginsSettings } from './PluginsSettings.jsx';
+import { PluginNewsDot } from './PluginNewsDot.jsx';
 import { PERMISSION_MODES, normalizePermissionMode, permissionModeOption } from '../lib/permissionMode.js';
 import { sessionDisplayTitle } from '../lib/sessionTitle.js';
 import {
@@ -462,7 +463,10 @@ export function SettingsPage({
                               : 'text-fg-2',
                           )}
                         >
-                          <VsIcon name={item.icon} size={18} className="shrink-0 opacity-80" />
+                          <span className="relative inline-flex shrink-0">
+                            <VsIcon name={item.icon} size={18} className="shrink-0 opacity-80" />
+                            {item.key === 'connectors' && <PluginNewsDot className="-top-0.5 -right-0.5" />}
+                          </span>
                           <span className="truncate">{item.label}</span>
                         </button>
                       );

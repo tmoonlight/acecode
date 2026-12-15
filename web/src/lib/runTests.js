@@ -20,6 +20,7 @@ import './automaticUpdates.test.js';
 import './upgradeSettings.test.js';
 import './networkProxySettings.test.js';
 import './proxyAuth.test.js';
+import './pluginNews.test.js';
 import './officeCharacters.test.js';
 import './htmlPreview.test.js';
 import './htmlSourceMap.test.js';

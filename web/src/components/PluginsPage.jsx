@@ -1,8 +1,10 @@
 // 侧栏和设置共用插件管理界面。外壳提供配置范围、滚动容器和浮层层级。
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { pluginsAwaitingHookTrust } from '../lib/plugins.js';
+import { catalogEntryIsNew, mergePluginNews, pluginNewsNeedsCatalog, withoutPluginNews } from '../lib/pluginNews.js';
+import { acknowledgePluginNews } from '../lib/pluginNewsStore.js';
 import {
   catalogEntryFor,
   catalogEntryRunsCode,
@@ -15,6 +17,7 @@ import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
 import { CatalogInstallDialog, ClaudeImportDialog, RemovePluginDialog, TrustHooksDialog, UploadPluginDialog } from './PluginDialogs.jsx';
 import { PluginDetailView } from './PluginDetailView.jsx';
+import { usePluginNews } from './PluginNewsDot.jsx';
 import { CatalogCard, PluginRow, SectionHeader, secondaryButtonClass, usePluginLayers } from './PluginParts.jsx';
 import { PluginSearchBar } from './PluginSearchBar.jsx';
 import { usePluginsData } from './usePluginsData.js';
@@ -58,7 +61,7 @@ function AddMenu({ onUpload, onCreate, onImport }) {
   );
 }
 
-function CatalogShelf({ catalog, entries, busy, filtered, onOpen, onAdd, onRetry }) {
+function CatalogShelf({ catalog, entries, busy, filtered, visitNews, onOpen, onAdd, onRetry }) {
   if (catalog.loading && !catalog.entries.length) {
     return (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
@@ -85,7 +88,8 @@ function CatalogShelf({ catalog, entries, busy, filtered, onOpen, onAdd, onRetry
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
       {entries.map((entry) => (
-        <CatalogCard key={entry.key} entry={entry} busy={busy} onOpen={onOpen} onAdd={onAdd} />
+        <CatalogCard key={entry.key} entry={entry} busy={busy} isNew={catalogEntryIsNew(entry, visitNews)}
+          onOpen={onOpen} onAdd={onAdd} />
       ))}
     </div>
   );
@@ -110,6 +114,17 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
   const [dialog, setDialog] = useState(null);
   // 装好后还有钩子没被信任的插件:其它对话框关掉之后逐个弹信任确认。
   const [trustQueue, setTrustQueue] = useState([]);
+  // 新插件:进页面(或页面开着时检测到)就告诉 daemon 看过了,侧栏和设置的红点随即消失;
+  // 卡片上的红点在这次进页面期间保留,点开或安装那个插件时去掉。
+  const news = usePluginNews();
+  const [visitNews, setVisitNews] = useState(news);
+  useEffect(() => {
+    if (!news.length) return;
+    setVisitNews((prev) => mergePluginNews(prev, news));
+    acknowledgePluginNews(news);
+    if (!data.catalog.loading && pluginNewsNeedsCatalog(news, data.catalog.entries)) data.reloadCatalog();
+  }, [news]);
+  const seenEntry = (entry) => setVisitNews((prev) => withoutPluginNews(prev, [entry?.name]));
 
   const filtered = !!query.trim() || type !== 'all';
   const yours = filterPlugins(data.plugins, { query, type });
@@ -129,6 +144,7 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
   };
   const installNow = async (entry) => askTrust([await data.installEntry(entry)]);
   const install = (entry) => {
+    seenEntry(entry);
     if (catalogEntryRunsCode(entry)) setDialog({ kind: 'install', entry });
     else installNow(entry);
   };
@@ -248,7 +264,9 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
         <section className="mt-8">
           <SectionHeader title="官方插件" />
           <CatalogShelf catalog={data.catalog} entries={catalogEntries} busy={data.busy} filtered={filtered}
-            onOpen={(entry) => setSelected({ key: entry.key, name: entry.name })} onAdd={install} onRetry={() => data.reloadCatalog(true)} />
+            visitNews={visitNews}
+            onOpen={(entry) => { seenEntry(entry); setSelected({ key: entry.key, name: entry.name }); }}
+            onAdd={install} onRetry={() => data.reloadCatalog(true)} />
         </section>
       )}
       {!showAll && children}

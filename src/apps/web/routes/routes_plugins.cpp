@@ -106,6 +106,10 @@ void WebServer::Impl::register_plugins() {
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/catalog/news").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/catalog/news/seen").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/<string>/trust-hooks").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
 
@@ -284,20 +288,67 @@ void WebServer::Impl::register_plugins() {
 
     // 官方插件目录(主题工坊上架的插件)。拿不到目录时仍回 200,plugins 为空并带 error,
     // 页面照常显示已安装的插件。?refresh=1 跳过缓存。
-    const auto official = std::make_shared<plugins::OfficialPluginCatalog>();
+    // 目录实例与「新插件」后台检测共用(official_plugins):页面打开时看到的新插件
+    // 也并进新插件记录,不会过几个小时才冒出红点。
+    const auto official = official_plugins;
     const auto update_base = [this]() {
         std::shared_lock<std::shared_mutex> lock(app_config_mu);
         return (deps.app_config ? deps.app_config->upgrade : UpgradeConfig{}).service_base_url();
     };
+    {
+        plugins::CatalogNewsWatchHooks hooks;
+        hooks.update_base = [ref = ws_listener_lifetime.ref(*this)]() {
+            std::string base;
+            ref.with([&base](Impl& self) {
+                std::shared_lock<std::shared_mutex> lock(self.app_config_mu);
+                base = (self.deps.app_config ? self.deps.app_config->upgrade : UpgradeConfig{}).service_base_url();
+            });
+            return base;
+        };
+        hooks.publish = [ref = ws_listener_lifetime.ref(*this)](const std::vector<std::string>& unseen) {
+            const json payload = {{"unseen", unseen}};
+            ref.with([&payload](Impl& self) { self.broadcast_local_event("plugin_catalog_news", payload); });
+        };
+        plugin_news = std::make_unique<plugins::CatalogNewsWatcher>(data_dir(), official, std::move(hooks));
+    }
     CROW_ROUTE(app, "/api/plugins/catalog").methods(crow::HTTPMethod::GET)
     ([this, official, update_base](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const char* refresh = req.url_params.get("refresh");
-        const auto catalog = official->list(data_dir(), update_base(), refresh && std::string(refresh) == "1");
+        const bool refreshed = refresh && std::string(refresh) == "1";
+        const auto catalog = official->list(data_dir(), update_base(), refreshed);
         if (!catalog.ok) LOG_WARN("[plugins] official catalog unavailable: " + catalog.error);
+        if (catalog.ok && plugins::record_catalog_news(data_dir(), catalog, std::nullopt) && plugin_news) {
+            plugin_news->publish_if_changed();
+        }
         json body = {{"plugins", catalog.plugins}};
         if (!catalog.ok) body["error"] = {{"code", "PLUGIN_CATALOG_UNAVAILABLE"}, {"message", ensure_utf8(catalog.error)}};
         return with_cors(req, plugins_reply(200, body));
+    });
+
+    // 新插件(还没被用户看过的官方插件名)。只读记录、绝不联网;检测由后台线程做。
+    CROW_ROUTE(app, "/api/plugins/catalog/news").methods(crow::HTTPMethod::GET)
+    ([this](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        return with_cors(req, plugins_reply(200, {{"unseen", plugins::read_catalog_news(data_dir())}}));
+    });
+
+    // 用户看过这些新插件(打开了插件页):{ names: [...] },返回剩下的。
+    CROW_ROUTE(app, "/api/plugins/catalog/news/seen").methods(crow::HTTPMethod::POST)
+    ([this](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        auto body = parse_body(req);
+        if (!body || !body->contains("names") || !(*body)["names"].is_array()) {
+            return with_cors(req, plugins_error(400, "BAD_NAMES", "names must be an array"));
+        }
+        std::vector<std::string> names;
+        for (const auto& item : (*body)["names"]) {
+            if (item.is_string()) names.push_back(item.get<std::string>());
+        }
+        const auto remaining = plugins::acknowledge_catalog_news_file(data_dir(), names);
+        if (!remaining) return with_cors(req, plugins_error(500, "PLUGIN_NEWS_SAVE_FAILED", "cannot save plugin news"));
+        if (plugin_news) plugin_news->publish_if_changed();
+        return with_cors(req, plugins_reply(200, {{"unseen", *remaining}}));
     });
 
     // 下载不占 plugins_mu,只有落盘安装那一步加锁。
@@ -384,6 +435,10 @@ void WebServer::Impl::register_plugins() {
         refresh_runtime();
         return with_cors(req, plugins_reply(200, {{"removed", name}}));
     });
+}
+
+void WebServer::Impl::start_plugin_news_watch() {
+    if (deps.watch_plugin_catalog && plugin_news) plugin_news->start();
 }
 
 } // namespace acecode::web

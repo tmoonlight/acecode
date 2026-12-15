@@ -3288,4 +3288,6 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '同名的一个是文件、一个是文件夹': 'One is a file and the other is a folder',
   '拿不到这些文件在本机的位置': 'Couldn’t get the local location of these files',
   '这里不能拖入文件': 'Files can’t be dropped here',
+  '有新插件': 'New plugins available',
+  '新插件': 'New plugin',
 });
