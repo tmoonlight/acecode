@@ -105,7 +105,7 @@ void expect_cache_key(const std::string& url, const std::string& mode, bool supp
 //           同一个 provider;另有不带会话键的调用。
 // 期望行为:主会话两次请求带同一个 prompt_cache_key,子会话带自己的,没有会话键的
 //           调用不带该字段;流式、非流式、压缩请求一致,转成 Responses 报文后仍在。
-// 回归:1.0.53 / 1.0.54 只认 ACEModel 目录地址和 api.openai.com,账号地址一律不带
+// 回归:1.0.53 只认 ACEModel 目录地址和 api.openai.com,账号地址一律不带
 //       键。中转的账号通道只原样转发客户端的键、自己不补,上游就拿不到任何会话
 //       标识,一段会话 38 次请求累计输入 3,968,200 token 只命中 384,640。
 TEST(DesktopAccountRequests, ResponsesCarryTheSessionCacheKey) {
