@@ -4,6 +4,7 @@ import {
   collectExpertTags,
   createExpertInternalId,
   emptyExpertForm,
+  expertEditorErrorTab,
   expertStateAvatarPathError,
   expertDispatchDraftFromRef,
   expertFormFromDetail,
@@ -45,6 +46,48 @@ test('专家采样参数保存与回填保留零值，清空后明确恢复继�
   assert.deepEqual(loaded.sampling, form.sampling);
   loaded.sampling = { temperature: '', top_p: ' ', top_k: '', min_p: '' };
   assert.deepEqual(expertPayloadFromForm(loaded).sampling, {});
+});
+
+// 触发场景:专家编辑器「高级功能」页填写自定义指令后保存,再打开编辑。
+// 期望行为:单专家请求带 custom_instructions(去掉首尾空白,清空时发空串 = 清除);
+//          详情回填到表单;专家团不发这个字段;旧表单没有这个字段时也不发(daemon 保留原值)。
+test('专家自定义指令保存、回填、清除，专家团不发送', () => {
+  const form = { ...emptyExpertForm(), displayName: '写作专家', instructions: '写清楚' };
+  form.customInstructions = '  回答先给结论。\n';
+  const payload = expertPayloadFromForm(form);
+  assert.equal(payload.custom_instructions, '回答先给结论。');
+  const loaded = expertFormFromDetail({
+    ...payload, agents: [payload.lead], lead_agent_id: 'lead',
+  });
+  assert.equal(loaded.customInstructions, '回答先给结论。');
+  loaded.customInstructions = '';
+  assert.equal(expertPayloadFromForm(loaded).custom_instructions, '');
+
+  const team = { ...emptyExpertForm('team'), customInstructions: '不该发送' };
+  assert.equal(Object.hasOwn(expertPayloadFromForm(team), 'custom_instructions'), false);
+  const legacy = { ...form };
+  delete legacy.customInstructions;
+  assert.equal(Object.hasOwn(expertPayloadFromForm(legacy), 'custom_instructions'), false);
+  const teamDetail = expertFormFromDetail({
+    id: 'team-a', type: 'team', custom_instructions: '主理人的', lead_expert_id: 'a',
+  });
+  assert.equal(teamDetail.customInstructions, '');
+});
+
+// 触发场景:自定义指令超过 64 KiB(按 UTF-8 字节算,中文一个字 3 字节)后点保存。
+// 期望行为:报在 customInstructions 上,编辑器跳到「高级功能」页;
+//          和基础信息的错误同时出现时先去「基础信息」,成员问题优先去「团队成员」。
+test('专家自定义指令超长时报错并跳到高级功能页', () => {
+  const form = { ...emptyExpertForm(), displayName: '专家', instructions: '分析' };
+  form.customInstructions = '字'.repeat(21846);
+  const errors = validateExpertFormFields(form);
+  assert.ok(errors.customInstructions);
+  assert.equal(expertEditorErrorTab(errors), 'advanced');
+  form.customInstructions = '字'.repeat(21845);
+  assert.equal(validateExpertFormFields(form).customInstructions, undefined);
+  assert.equal(expertEditorErrorTab({ customInstructions: 'x', displayName: 'y' }), 'basic');
+  assert.equal(expertEditorErrorTab({ members: 'x', customInstructions: 'y' }), 'members');
+  assert.equal(expertEditorErrorTab({}), 'basic');
 });
 
 test('专家采样字段校验拒绝越界、小数 Top K 和非数字', () => {
@@ -215,6 +258,7 @@ test('expert payload keeps Tags, expertise, prompts and optional scopes separate
       skills: ['code-review'],
       mcp_servers: [],
     },
+    custom_instructions: '',
     lead: {
       id: 'lead',
       display_name: '代码审查专家',

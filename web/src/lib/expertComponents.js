@@ -279,6 +279,13 @@ export function createExpertInternalId(type = 'agent') {
   return `${prefix}-${Date.now().toString(36)}-${randomPart}`.slice(0, 64);
 }
 
+// 与 daemon 的 expert.json customInstructions 上限一致(UTF-8 字节)。
+export const EXPERT_CUSTOM_INSTRUCTIONS_MAX_BYTES = 64 * 1024;
+
+function utf8ByteLength(value) {
+  return new TextEncoder().encode(String(value || '')).length;
+}
+
 export function emptyExpertForm(type = 'agent', initialExpertId = '') {
   const normalizedType = type === 'team' ? 'team' : 'agent';
   const selectedExpertIds = initialExpertId ? [String(initialExpertId)] : [];
@@ -291,6 +298,7 @@ export function emptyExpertForm(type = 'agent', initialExpertId = '') {
     tags: [],
     expertiseText: '',
     instructions: '',
+    customInstructions: '',
     quickPromptsText: '',
     capabilities: {},
     sampling: samplingDraftFields(),
@@ -320,6 +328,7 @@ export function expertFormFromDetail(expert) {
     tags: normalized.tags || [],
     expertiseText: (normalized.expertise || []).join('\n'),
     instructions: normalized.type === 'agent' ? String(lead.instructions || '') : '',
+    customInstructions: normalized.type === 'agent' ? String(expert?.custom_instructions || '') : '',
     quickPromptsText: (normalized.quick_prompts || []).join('\n'),
     capabilities: normalizeExpertCapabilities(normalized.capabilities),
     sampling: samplingDraftFields(normalized.sampling),
@@ -361,8 +370,13 @@ export function validateExpertFormFields(form, selectableExperts) {
         .find((member) => member.id === form.leadExpertId);
       if (!lead || lead.unavailable) errors.leadExpertId = '主理人必须是当前可用的单专家';
     }
-  } else if (!String(form?.instructions || '').trim()) {
-    errors.instructions = '请填写这个专家的工作方式';
+  } else {
+    if (!String(form?.instructions || '').trim()) {
+      errors.instructions = '请填写这个专家的工作方式';
+    }
+    if (utf8ByteLength(form?.customInstructions) > EXPERT_CUSTOM_INSTRUCTIONS_MAX_BYTES) {
+      errors.customInstructions = '自定义指令不能超过 64 KiB';
+    }
   }
   const stateAvatarErrors = Object.fromEntries(EXPERT_AVATAR_STATES.flatMap(({ id }) => {
     const error = expertStateAvatarPathError(form?.stateAvatars?.[id]);
@@ -372,6 +386,14 @@ export function validateExpertFormFields(form, selectableExperts) {
     errors.stateAvatars = stateAvatarErrors;
   }
   return errors;
+}
+
+// 保存失败时跳到出错字段所在的页签:成员问题去「团队成员」,只有高级页出错去「高级功能」。
+export function expertEditorErrorTab(errors) {
+  if (errors?.members || errors?.leadExpertId) return 'members';
+  const keys = Object.keys(errors || {}).filter((key) => errors[key]);
+  if (keys.length > 0 && keys.every((key) => key === 'customInstructions')) return 'advanced';
+  return 'basic';
 }
 
 export function validateExpertForm(form) {
@@ -414,9 +436,14 @@ export function expertPayloadFromForm(form) {
     };
   }
   const capabilities = capabilitiesPayload(form);
+  // 专家自定义指令:绑定该专家的会话用它代替全局自定义指令;空串 = 清除。
+  const customInstructionsPresent = Object.prototype.hasOwnProperty.call(form, 'customInstructions');
   return {
     ...common,
     ...(capabilities ? { capabilities } : {}),
+    ...(customInstructionsPresent
+      ? { custom_instructions: String(form.customInstructions || '').trim() }
+      : {}),
     lead: {
       id: 'lead',
       display_name: common.display_name,

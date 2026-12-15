@@ -6,6 +6,7 @@ import {
   EXPERT_SAMPLING_INPUTS,
   capabilityOptionsWithSaved,
   collectExpertTags,
+  expertEditorErrorTab,
   expertPayloadFromForm,
   filterExperts,
   groupBuiltinToolOptions,
@@ -561,7 +562,9 @@ function ToolScope({
 
 function AdvancedEditor({
   form,
+  errors = {},
   updateCapabilities,
+  updateCustomInstructions,
   catalog,
   loading,
   error,
@@ -601,6 +604,20 @@ function AdvancedEditor({
 
   return (
     <div data-expert-editor-advanced="true">
+      <Field
+        label="自定义指令"
+        hint="使用该专家时代替全局自定义指令"
+        error={errors.customInstructions}
+        className="mb-4"
+      >
+        <textarea
+          data-expert-custom-instructions="true"
+          className={clsx(textareaClass, 'min-h-[120px]')}
+          value={form.customInstructions || ''}
+          onChange={(event) => updateCustomInstructions(event.target.value)}
+          placeholder="例如：先给结论再给依据；引用数据时注明来源。"
+        />
+      </Field>
       <div className="mb-4 rounded-lg border border-border bg-surface-alt px-3.5 py-3">
         <div className="text-[13px] font-semibold text-fg">该专家的能力范围</div>
         <p className="mt-1 text-[11px] leading-5 text-fg-mute">
@@ -927,7 +944,7 @@ export function ExpertEditor({
     const nextErrors = validateExpertFormFields(form, experts);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
-      setTab(nextErrors.members || nextErrors.leadExpertId ? 'members' : 'basic');
+      setTab(expertEditorErrorTab(nextErrors));
       return;
     }
     setSaving(true);
@@ -1008,7 +1025,9 @@ export function ExpertEditor({
             {tab === 'advanced' && !isTeam && (
               <AdvancedEditor
                 form={form}
+                errors={errors}
                 updateCapabilities={(value) => update('capabilities', value)}
+                updateCustomInstructions={(value) => update('customInstructions', value)}
                 catalog={capabilityState.catalog}
                 loading={capabilityState.loading}
                 error={capabilityState.error}

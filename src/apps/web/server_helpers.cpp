@@ -176,7 +176,7 @@ json update_check_to_json(const acecode::upgrade::UpdateCheckResult& result) {
 }
 
 json custom_instructions_to_json(const CustomInstructionsConfig& cfg) {
-    return json{{"text", cfg.text_snapshot()}};
+    return json{{"text", cfg.text_snapshot()}, {"enabled", cfg.enabled_snapshot()}};
 }
 
 bool has_non_whitespace(const std::string& value) {

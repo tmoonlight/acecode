@@ -138,8 +138,14 @@ std::string build_system_prompt(const ToolExecutor& tools, const std::string& cw
 PromptContextBlock build_project_instructions_context_prompt(
     const std::string& cwd,
     const ProjectInstructionsConfig* cfg);
+// 全局自定义指令;开关关闭或文本全是空白时返回空块。
 PromptContextBlock build_custom_instructions_context_prompt(
     const CustomInstructionsConfig* cfg);
+// 专家自己的自定义指令(expert.json 的 customInstructions,团队成员各用各的)。
+// 会话绑定专家时由它代替全局自定义指令;没填就返回空块。
+PromptContextBlock build_expert_custom_instructions_context_prompt(
+    const ExpertDefinition* expert,
+    const std::string& member_id = std::string());
 
 // Skill index injection (openspec/changes/adopt-codex-skill-catalog):
 // push a compact name+description+source-locator index into a dedicated,

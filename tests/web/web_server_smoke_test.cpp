@@ -10011,6 +10011,41 @@ TEST(WebServerHttp, PutCustomInstructionsPersistsText) {
               "Use project-specific terminology.");
 }
 
+// 触发场景:个性化页点自定义指令开关,请求只带 enabled。
+// 期望行为:GET 返回 enabled;只带 enabled 的 PUT 关掉开关、文本不变并落盘;
+//          两个字段都不带、或 enabled 不是布尔值时 400,原值不动。
+TEST(WebServerHttp, PutCustomInstructionsTogglesEnabledWithoutText) {
+    WebServerFixture fx;
+    fx.cfg.custom_instructions.set_text("keep me");
+
+    auto get = cpr::Get(cpr::Url{fx.url("/api/config/custom-instructions")});
+    ASSERT_EQ(get.status_code, 200) << get.text;
+    EXPECT_EQ(json::parse(get.text)["enabled"], true);
+
+    auto put = cpr::Put(cpr::Url{fx.url("/api/config/custom-instructions")},
+                        cpr::Header{{"Content-Type", "application/json"}},
+                        cpr::Body{json{{"enabled", false}}.dump()});
+    ASSERT_EQ(put.status_code, 200) << put.text;
+    auto body = json::parse(put.text);
+    EXPECT_EQ(body["enabled"], false);
+    EXPECT_EQ(body["text"], "keep me");
+    EXPECT_FALSE(fx.cfg.custom_instructions.enabled_snapshot());
+    EXPECT_EQ(fx.cfg.custom_instructions.text_snapshot(), "keep me");
+
+    std::ifstream ifs(fx.tmp_dir / "config.json");
+    ASSERT_TRUE(ifs.is_open());
+    auto saved = json::parse(ifs);
+    EXPECT_EQ(saved["custom_instructions"]["enabled"], false);
+
+    for (const json& bad : {json::object(), json{{"enabled", "no"}}}) {
+        auto r = cpr::Put(cpr::Url{fx.url("/api/config/custom-instructions")},
+                          cpr::Header{{"Content-Type", "application/json"}},
+                          cpr::Body{bad.dump()});
+        EXPECT_EQ(r.status_code, 400) << bad.dump() << " " << r.text;
+    }
+    EXPECT_FALSE(fx.cfg.custom_instructions.enabled_snapshot());
+}
+
 TEST(WebServerHttp, PutCustomInstructionsRejectsInvalidPayload) {
     WebServerFixture fx;
     fx.cfg.custom_instructions.set_text("keep me");

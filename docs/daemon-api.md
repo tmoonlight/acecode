@@ -3743,6 +3743,15 @@ Creating an ID shadowed by a workspace package returns
 returns `409 EXPERT_ALREADY_EXISTS`. Updating or deleting a workspace-sourced
 package also returns `409 WORKSPACE_EXPERT_READ_ONLY`.
 
+Single experts also support `custom_instructions` (stored as the manifest's
+top-level `customInstructions`, at most 64 KiB of UTF-8). While a session is
+bound to the expert, it replaces the global custom instructions in the
+request context; an expert without one gets no custom instructions at all.
+Referenced teams carry each member expert's own value for the lead and each
+member, and a team payload with a non-empty value is rejected. Only the
+detail response includes it. Updates that omit the field preserve the stored
+value; an empty or whitespace-only string clears it and removes the key.
+
 Expert definitions and create/update payloads also support `sampling`:
 `{"temperature":0.3,"top_p":0.95,"top_k":20,"min_p":0}`. Each key is optional.
 Updates that omit `sampling` preserve the stored preset; `null` or `{}` clears it.
@@ -5070,19 +5079,27 @@ Mutation diagnostics redact credential-bearing model fields and headers.
 Returns:
 
 ```json
-{"text":"custom prompt text"}
+{"text":"custom prompt text","enabled":true}
 ```
+
+`enabled` is the Settings > Personalization switch (config
+`custom_instructions.enabled`, default `true`, written only when `false`).
+Older daemons omit it; clients treat a missing value as `true`.
 
 ### `PUT /api/config/custom-instructions`
 
-Body:
+Body (each field optional, at least one required; an omitted field keeps its
+current value):
 
 ```json
-{"text":"custom prompt text"}
+{"text":"custom prompt text","enabled":false}
 ```
 
 The text is byte-limited by `kCustomInstructionsMaxBytes`. Existing sessions
-pick up changes on later turns through the daemon config pointer.
+pick up changes on later turns through the daemon config pointer. When the
+switch is off the text is kept but not injected. Sessions bound to an expert
+never use the global custom instructions, whatever the switch says; they use
+the expert's own `custom_instructions` instead (see Expert components).
 
 ### Summary generation settings
 

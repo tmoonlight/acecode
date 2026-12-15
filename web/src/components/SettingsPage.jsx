@@ -17,6 +17,7 @@ import { isInstalledColorTheme } from '../lib/colorTheme.js';
 import { effectiveLocale, localePreference } from '../i18n/index.js';
 import { api } from '../lib/api.js';
 import { normalizeToolPreambleState } from '../lib/toolPreamble.js';
+import { normalizeCustomInstructions } from '../lib/customInstructions.js';
 import { imageCompressionEnabled, imageCompressionUpdate } from '../lib/imageCompression.js';
 import { inlineVisualsEnabled, inlineVisualsUpdate } from '../lib/inlineVisuals.js';
 import {
@@ -1772,11 +1773,14 @@ function SectionAbout({ health }) {
 }
 
 // ─── 个性化 ────────────────────────────────────────────────────────────────
-// 自定义指令(失焦保存)+ 记忆(MemorySettings:使用记忆 / 记忆摘要 / 条目浏览)。
+// 自定义指令(开关即存,文本失焦保存)+ 记忆(MemorySettings:使用记忆 / 记忆摘要 / 条目浏览)。
+// 开关与文本各自保存:开关不复用文本的 saving,否则失焦保存在前会吞掉这次点击。
 function SectionPersonalization({ workspaceHash = '' }) {
   const [text, setText] = useState('');
+  const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [saved, setSaved] = useState(false);
   const lastSavedTextRef = useRef('');
 
@@ -1786,9 +1790,10 @@ function SectionPersonalization({ workspaceHash = '' }) {
     api.getCustomInstructions()
       .then((cfg) => {
         if (!cancelled) {
-          const loadedText = typeof cfg?.text === 'string' ? cfg.text : '';
-          lastSavedTextRef.current = loadedText;
-          setText(loadedText);
+          const loaded = normalizeCustomInstructions(cfg);
+          lastSavedTextRef.current = loaded.text;
+          setText(loaded.text);
+          setEnabled(loaded.enabled);
         }
       })
       .catch((e) => {
@@ -1823,14 +1828,38 @@ function SectionPersonalization({ workspaceHash = '' }) {
     }
   };
 
+  const toggleEnabled = async (next) => {
+    if (loading || togglingEnabled) return;
+    const previous = enabled;
+    setEnabled(next);
+    setTogglingEnabled(true);
+    try {
+      const result = await api.setCustomInstructions({ enabled: next });
+      setEnabled(normalizeCustomInstructions(result, next).enabled);
+    } catch (e) {
+      setEnabled(previous);
+      toast({ kind: 'err', text: '保存自定义指令失败:' + (e?.message || '') });
+    } finally {
+      setTogglingEnabled(false);
+    }
+  };
+
   return (
     <>
       <h2 className="text-xl font-bold mb-5">个性化</h2>
 
-      <div className="text-[14px] font-semibold mb-3">自定义指令</div>
+      <div className="flex items-center justify-between gap-4 mb-1">
+        <div className="text-[14px] font-semibold">自定义指令</div>
+        <Toggle
+          on={enabled}
+          disabled={loading || togglingEnabled}
+          ariaLabel="自定义指令"
+          onChange={(next) => { void toggleEnabled(next); }}
+        />
+      </div>
 
       <p className="text-[12px] text-fg-mute mb-3">
-        频繁修改会降低提示词缓存命中率。
+        使用专家时改用专家自己的自定义指令。频繁修改会降低提示词缓存命中率。
       </p>
 
       <textarea
@@ -1840,7 +1869,10 @@ function SectionPersonalization({ workspaceHash = '' }) {
         disabled={loading || saving}
         placeholder="例如:这个项目使用 React 18 + Vite,组件库选 Tailwind 风格,提交信息用中文..."
         rows={10}
-        className="w-full px-3 py-2.5 text-[13px] rounded-md border border-border bg-surface text-fg outline-none focus:border-accent transition leading-relaxed resize-y disabled:opacity-70"
+        className={clsx(
+          'w-full px-3 py-2.5 text-[13px] rounded-md border border-border bg-surface text-fg outline-none focus:border-accent transition leading-relaxed resize-y disabled:opacity-70',
+          !enabled && 'opacity-60',
+        )}
         style={{ minHeight: 240 }}
       />
 

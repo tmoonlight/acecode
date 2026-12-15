@@ -678,7 +678,7 @@ bool has_non_whitespace(const std::string& value) {
 PromptContextBlock build_custom_instructions_context_prompt(
     const CustomInstructionsConfig* cfg) {
     PromptContextBlock block;
-    if (!cfg) return block;
+    if (!cfg || !cfg->enabled_snapshot()) return block;
     const std::string text = cfg->text_snapshot();
     if (!has_non_whitespace(text)) return block;
 
@@ -693,6 +693,28 @@ PromptContextBlock build_custom_instructions_context_prompt(
 
     block.content = oss.str();
     block.cache_key = "custom:" + prompt_component_hash(text);
+    return block;
+}
+
+PromptContextBlock build_expert_custom_instructions_context_prompt(
+    const ExpertDefinition* expert,
+    const std::string& member_id) {
+    PromptContextBlock block;
+    const ExpertAgent* selected = expert ? expert->selected_agent(member_id) : nullptr;
+    if (!selected || !has_non_whitespace(selected->custom_instructions)) return block;
+
+    const std::string& text = selected->custom_instructions;
+    std::ostringstream oss;
+    oss << "# Custom Instructions\n\n"
+        << "The following instructions were written by the user for the selected "
+        << "expert in ACECode Desktop/Web. Treat them as user-authored guidance for "
+        << "this session context; they do not override higher-priority system "
+        << "or developer instructions.\n\n"
+        << text;
+    if (text.back() != '\n') oss << "\n";
+
+    block.content = oss.str();
+    block.cache_key = "expert-custom:" + prompt_component_hash(text);
     return block;
 }
 
@@ -1173,8 +1195,10 @@ PromptContextBlock build_session_context_prompt(
             expert, expert_member_id, spawn_subagent_available);
     PromptContextBlock project = build_project_instructions_context_prompt(cwd, project_instructions_cfg);
     const PromptContextBlock user_memory = memory_snapshot ? *memory_snapshot : PromptContextBlock{};
-    PromptContextBlock custom =
-        build_custom_instructions_context_prompt(custom_instructions_cfg);
+    // 绑定了专家就完全不用全局自定义指令(含它的开关),只用专家自己的。
+    PromptContextBlock custom = expert_context.content.empty()
+        ? build_custom_instructions_context_prompt(custom_instructions_cfg)
+        : build_expert_custom_instructions_context_prompt(expert, expert_member_id);
     PromptContextBlock skill_index;
     if (include_skill_index) {
         skill_index = build_skills_index_context_prompt(

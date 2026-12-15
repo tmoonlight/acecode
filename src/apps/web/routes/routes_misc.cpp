@@ -1733,7 +1733,8 @@ void WebServer::Impl::register_ui_preferences() {
             return with_cors(req, std::move(r));
         });
 
-        // PUT /api/config/custom-instructions body {text:string}.
+        // PUT /api/config/custom-instructions body {text?:string, enabled?:bool},
+        // 至少带一个;缺省的字段保持原值。
         CROW_ROUTE(app, "/api/config/custom-instructions").methods(crow::HTTPMethod::PUT)
         ([this](const crow::request& req) {
             if (auto rej = require_auth(req)) return std::move(*rej);
@@ -1751,18 +1752,25 @@ void WebServer::Impl::register_ui_preferences() {
             catch (const std::exception& e) {
                 return json_err(400, "BAD_JSON", std::string("invalid JSON body: ") + e.what());
             }
-            if (!body.is_object() ||
-                !body.contains("text") ||
-                !body["text"].is_string()) {
-                return json_err(400, "BAD_REQUEST", "expected {text: string}");
+            const bool has_text = body.is_object() && body.contains("text");
+            const bool has_enabled = body.is_object() && body.contains("enabled");
+            if (!body.is_object() || (!has_text && !has_enabled) ||
+                (has_text && !body["text"].is_string()) ||
+                (has_enabled && !body["enabled"].is_boolean())) {
+                return json_err(400, "BAD_REQUEST",
+                                "expected {text?: string, enabled?: boolean}");
             }
 
-            const std::string text = body["text"].get<std::string>();
+            std::optional<std::string> text;
+            if (has_text) text = body["text"].get<std::string>();
+            std::optional<bool> enabled;
+            if (has_enabled) enabled = body["enabled"].get<bool>();
             std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
             SettingsMutationOptions options;
             options.config_path = deps.config_path;
             options.live_config = deps.app_config;
-            const auto result = set_custom_instructions(text, options);
+            const auto result =
+                set_custom_instructions_settings(text, enabled, options);
             if (!result.ok) {
                 const bool validation =
                     result.error_kind == SettingsMutationErrorKind::Validation;

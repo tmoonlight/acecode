@@ -133,6 +133,99 @@ TEST(ExpertRegistry, SamplingPresetsRoundTripPreserveAndClear) {
     }
 }
 
+// 触发场景:专家编辑器「高级功能」页填写 / 清空自定义指令;旧客户端保存时不带这个字段。
+// 期望行为:写进 expert.json 顶层 customInstructions 并读回到 Agent;详情接口返回、
+//          列表接口不返回;更新时缺省保留,显式空串清除并删掉键;专家团不能写非空值,
+//          但团队主理人和成员各自带着被引用专家的自定义指令。
+TEST(ExpertRegistry, CustomInstructionsRoundTripPreserveClearAndProjectIntoTeams) {
+    TempDir temp;
+    acecode::ExpertRegistry registry(temp.path / "global");
+    std::string error;
+    auto payload = nlohmann::json{
+        {"id", "writer"},
+        {"display_name", "Writer"},
+        {"instructions", "Write clearly."},
+        {"custom_instructions", "Always end with a one-line summary."},
+    };
+    auto draft = acecode::ExpertRegistry::draft_from_json(payload, &error);
+    ASSERT_TRUE(draft) << error;
+    ASSERT_TRUE(registry.create_global(*draft, &error)) << error;
+
+    const auto manifest_path = temp.path / "global" / "writer" / "expert.json";
+    auto read_manifest = [path = manifest_path]() {
+        nlohmann::json manifest;
+        std::ifstream input(path);
+        input >> manifest;
+        return manifest;
+    };
+    EXPECT_EQ(read_manifest()["customInstructions"], "Always end with a one-line summary.");
+    auto found = registry.find(temp.path.string(), "writer");
+    ASSERT_TRUE(found);
+    ASSERT_NE(found->selected_agent(), nullptr);
+    EXPECT_EQ(found->selected_agent()->custom_instructions,
+              "Always end with a one-line summary.");
+    EXPECT_EQ(acecode::expert_definition_to_json(*found, true)["custom_instructions"],
+              "Always end with a one-line summary.");
+    EXPECT_FALSE(acecode::expert_definition_to_json(*found, false).contains("custom_instructions"));
+
+    // 旧客户端不带字段:保留原值。
+    auto old_client = payload;
+    old_client.erase("custom_instructions");
+    old_client["description"] = "Edited by old client";
+    auto omitted = acecode::ExpertRegistry::draft_from_json(old_client, &error);
+    ASSERT_TRUE(omitted) << error;
+    EXPECT_FALSE(omitted->custom_instructions_present);
+    ASSERT_TRUE(registry.update_global("writer", *omitted, &error)) << error;
+    EXPECT_EQ(read_manifest()["customInstructions"], "Always end with a one-line summary.");
+
+    // 团队投影:主理人带着被引用专家的自定义指令。
+    ASSERT_TRUE(registry.create_global(make_agent("checker"), &error)) << error;
+    acecode::ExpertDraft team;
+    team.id = "writing-team";
+    team.type = acecode::ExpertType::Team;
+    team.display_name = "Writing team";
+    team.lead_expert_id = "writer";
+    team.member_expert_ids = {"checker"};
+    ASSERT_TRUE(registry.create_global(team, &error)) << error;
+    const auto team_found = registry.find(temp.path.string(), team.id);
+    ASSERT_TRUE(team_found);
+    ASSERT_NE(team_found->selected_agent(), nullptr);
+    EXPECT_EQ(team_found->selected_agent()->custom_instructions,
+              "Always end with a one-line summary.");
+    ASSERT_NE(team_found->selected_agent("checker"), nullptr);
+    EXPECT_TRUE(team_found->selected_agent("checker")->custom_instructions.empty());
+    EXPECT_FALSE(acecode::expert_definition_to_json(*team_found, true)
+                     .contains("custom_instructions"));
+
+    // 专家团的请求不能带非空自定义指令。
+    auto team_payload = nlohmann::json{
+        {"id", "writing-team"}, {"type", "team"}, {"display_name", "Writing team"},
+        {"lead_expert_id", "writer"}, {"member_expert_ids", {"checker"}},
+        {"custom_instructions", "Team-wide rule"},
+    };
+    EXPECT_FALSE(acecode::ExpertRegistry::draft_from_json(team_payload, &error));
+    team_payload["custom_instructions"] = "";
+    EXPECT_TRUE(acecode::ExpertRegistry::draft_from_json(team_payload, &error)) << error;
+
+    // 显式空串:清除并删掉键。
+    payload["custom_instructions"] = "  ";
+    auto cleared = acecode::ExpertRegistry::draft_from_json(payload, &error);
+    ASSERT_TRUE(cleared) << error;
+    ASSERT_TRUE(registry.update_global("writer", *cleared, &error)) << error;
+    EXPECT_FALSE(read_manifest().contains("customInstructions"));
+    found = registry.find(temp.path.string(), "writer");
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(found->selected_agent()->custom_instructions.empty());
+
+    // 类型不对 / 超过 64 KiB 都拒绝。
+    for (const auto& invalid : {nlohmann::json(42),
+                                nlohmann::json(std::string(64 * 1024 + 1, 'x'))}) {
+        payload["custom_instructions"] = invalid;
+        EXPECT_FALSE(acecode::ExpertRegistry::draft_from_json(payload, &error));
+        EXPECT_FALSE(error.empty());
+    }
+}
+
 TEST(ExpertRegistry, TeamProjectsMembersSamplingAndLegacyAgentOverrides) {
     TempDir temp;
     acecode::ExpertRegistry registry(temp.path / "global");

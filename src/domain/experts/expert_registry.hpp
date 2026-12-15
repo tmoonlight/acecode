@@ -57,6 +57,9 @@ struct ExpertAgent {
     std::vector<std::filesystem::path> skill_roots;
     ExpertCapabilityScopes capabilities;
     ModelSamplingOptions sampling;
+    // expert.json 顶层 customInstructions;团队投影成员时随 Agent 一起复制。
+    // 只能加在末尾:load_package 与测试按位置聚合初始化。
+    std::string custom_instructions;
 };
 
 struct ExpertDefinition {
@@ -141,6 +144,9 @@ struct ExpertDraft {
     // Omitted preserves package-owned state data; a present object is
     // authoritative for the three known state keys, including explicit clear.
     bool state_avatars_present = false;
+    // 单专家的自定义指令:缺省保留包里原值,显式空串清除。
+    std::string custom_instructions;
+    bool custom_instructions_present = false;
     ExpertAgentDraft lead;
     std::string lead_expert_id;
     std::vector<std::string> member_expert_ids;
@@ -186,6 +192,21 @@ private:
 
 nlohmann::json expert_definition_to_json(const ExpertDefinition& expert,
                                          bool include_instructions = false);
+
+// 专家自定义指令(expert_custom_instructions.cpp):清单顶层 customInstructions。
+// load 写进包里每个 Agent;read 接受 custom_instructions / customInstructions,
+// 缺省不动、空串清除,专家团不能写非空值;write 只对单专家生效;
+// add 只在详情响应里加 custom_instructions。
+bool load_expert_custom_instructions(const nlohmann::json& manifest,
+                                     std::vector<ExpertAgent>* agents,
+                                     std::string* error);
+bool read_expert_draft_custom_instructions(const nlohmann::json& value,
+                                           ExpertDraft* draft,
+                                           std::string* error);
+void write_expert_custom_instructions(nlohmann::json* manifest,
+                                      const ExpertDraft& draft);
+void add_expert_custom_instructions_json(nlohmann::json* result,
+                                         const ExpertDefinition& expert);
 
 const char* to_string(ExpertType type);
 

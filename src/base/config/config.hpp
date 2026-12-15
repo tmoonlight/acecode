@@ -152,16 +152,21 @@ inline constexpr std::size_t kCustomInstructionsMaxBytes = 64 * 1024;
 
 struct CustomInstructionsConfig {
     std::string text;
+    // 设置 > 个性化的开关:关掉时保留文本、不注入。会话绑定专家时全局指令一律不用
+    // (由专家自己的自定义指令代替),与此开关无关。
+    bool enabled = true;
 
     CustomInstructionsConfig() = default;
     CustomInstructionsConfig(const CustomInstructionsConfig& other) {
         std::lock_guard<std::mutex> lock(other.mu_);
         text = other.text;
+        enabled = other.enabled;
     }
     CustomInstructionsConfig& operator=(const CustomInstructionsConfig& other) {
         if (this == &other) return *this;
         std::scoped_lock lock(mu_, other.mu_);
         text = other.text;
+        enabled = other.enabled;
         return *this;
     }
 
@@ -172,6 +177,14 @@ struct CustomInstructionsConfig {
     void set_text(std::string value) {
         std::lock_guard<std::mutex> lock(mu_);
         text = std::move(value);
+    }
+    bool enabled_snapshot() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return enabled;
+    }
+    void set_enabled(bool value) {
+        std::lock_guard<std::mutex> lock(mu_);
+        enabled = value;
     }
 
 private:

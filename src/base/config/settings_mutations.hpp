@@ -76,6 +76,12 @@ SettingsMutationResult set_custom_instructions(
     const std::string& text,
     const SettingsMutationOptions& options = {});
 
+// 设置 > 个性化 > 自定义指令:文本与开关各自可选,缺省的保持原值。
+SettingsMutationResult set_custom_instructions_settings(
+    const std::optional<std::string>& text,
+    std::optional<bool> enabled,
+    const SettingsMutationOptions& options = {});
+
 // 记忆设置(个性化 > 记忆):网页 /api/config/memory 与 TUI 设置中心共用。
 // summary.model_name 非空时必须是已保存的模型名;数值字段越界即校验失败。
 SettingsMutationResult set_memory_settings(

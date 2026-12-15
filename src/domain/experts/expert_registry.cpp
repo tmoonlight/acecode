@@ -594,6 +594,7 @@ std::optional<ExpertDefinition> load_package(const fs::path& package_root,
         }
     }
 
+    if (!load_expert_custom_instructions(manifest, &expert.agents, error)) return std::nullopt;
     const auto skills_it = manifest.find("skills");
     if (skills_it != manifest.end()) {
         if (!skills_it->is_array()) {
@@ -853,6 +854,7 @@ json draft_manifest(const ExpertDraft& draft) {
     if (draft.state_avatars_present || !draft.state_avatars.empty()) {
         result["stateAvatars"] = draft.state_avatars;
     }
+    write_expert_custom_instructions(&result, draft);
     if (draft.type == ExpertType::Agent) {
         result["agentName"] = draft.lead.id;
         result["agents"] = json::array({
@@ -1120,6 +1122,7 @@ bool materialize_draft(const fs::path& root,
         else manifest["stateAvatars"] = std::move(state_avatars);
     }
 
+    write_expert_custom_instructions(&manifest, materialized);
     const std::string manifest_text = manifest.dump(2) + "\n";
     if (manifest_text.size() > kMaxManifestBytes) {
         set_error(error, "expert manifest exceeds size limit");
@@ -1784,6 +1787,7 @@ std::optional<ExpertDraft> ExpertRegistry::draft_from_json(const json& value,
         }
     }
 
+    if (!read_expert_draft_custom_instructions(value, &draft, error)) return std::nullopt;
     if (draft.type == ExpertType::Agent) {
         const auto lead_it = value.find("lead");
         if (lead_it != value.end()) {
@@ -1869,6 +1873,7 @@ json expert_definition_to_json(const ExpertDefinition& expert,
     }
     if (include_instructions) {
         result["state_avatars"] = expert.state_avatar_refs;
+        add_expert_custom_instructions_json(&result, expert);
     }
     return result;
 }

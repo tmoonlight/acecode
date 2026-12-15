@@ -18,6 +18,7 @@ import './editingHistoryShortcuts.test.js';
 import './trajectoryInspection.test.js';
 import './automaticUpdates.test.js';
 import './upgradeSettings.test.js';
+import './customInstructions.test.js';
 import './networkProxySettings.test.js';
 import './proxyAuth.test.js';
 import './pluginNews.test.js';

@@ -250,15 +250,29 @@ SettingsMutationResult set_upgrade_settings(
 SettingsMutationResult set_custom_instructions(
     const std::string& text,
     const SettingsMutationOptions& options) {
+    return set_custom_instructions_settings(text, std::nullopt, options);
+}
+
+SettingsMutationResult set_custom_instructions_settings(
+    const std::optional<std::string>& text,
+    std::optional<bool> enabled,
+    const SettingsMutationOptions& options) {
     return run_mutation(
-        [text](AppConfig& cfg, std::string& error) {
-            if (text.size() > kCustomInstructionsMaxBytes) {
+        [text, enabled](AppConfig& cfg, std::string& error) {
+            if (text && text->size() > kCustomInstructionsMaxBytes) {
                 error = "custom instructions exceed the 64 KiB limit";
                 return false;
             }
-            if (cfg.custom_instructions.text_snapshot() == text) return false;
-            cfg.custom_instructions.set_text(text);
-            return true;
+            bool changed = false;
+            if (text && cfg.custom_instructions.text_snapshot() != *text) {
+                cfg.custom_instructions.set_text(*text);
+                changed = true;
+            }
+            if (enabled && cfg.custom_instructions.enabled_snapshot() != *enabled) {
+                cfg.custom_instructions.set_enabled(*enabled);
+                changed = true;
+            }
+            return changed;
         },
         options);
 }

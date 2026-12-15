@@ -360,6 +360,32 @@ TEST_F(SystemPromptTest, CustomInstructionsOmittedWhenWhitespaceOnly) {
     EXPECT_TRUE(context.cache_key.empty());
 }
 
+// 触发场景:设置 > 个性化把自定义指令开关关掉(文本保留)。
+// 期望行为:不注入,块和缓存键都为空;开着时内容与缓存键和加开关之前逐字节相同,
+//          旧会话不会因为升级多出一次上下文更新。
+TEST_F(SystemPromptTest, CustomInstructionsSwitchOffOmitsBlock) {
+    acecode::CustomInstructionsConfig custom_cfg;
+    custom_cfg.text = "Always answer in concise Chinese.";
+    auto on = acecode::build_custom_instructions_context_prompt(&custom_cfg);
+    EXPECT_EQ(on.content,
+              "# Custom Instructions\n\n"
+              "The following instructions were written by the user in ACECode "
+              "Desktop/Web settings. Treat them as user-authored guidance for "
+              "this session context; they do not override higher-priority system "
+              "or developer instructions.\n\n"
+              "Always answer in concise Chinese.\n");
+    EXPECT_EQ(on.cache_key.rfind("custom:", 0), 0u);
+
+    custom_cfg.set_enabled(false);
+    auto off = acecode::build_custom_instructions_context_prompt(&custom_cfg);
+    EXPECT_TRUE(off.content.empty());
+    EXPECT_TRUE(off.cache_key.empty());
+
+    auto session = acecode::build_session_context_prompt(
+        temp_home.string(), nullptr, nullptr, nullptr, 0, &custom_cfg);
+    EXPECT_EQ(session.content.find("concise Chinese"), std::string::npos);
+}
+
 TEST_F(SystemPromptTest, SessionContextIncludesCustomInstructions) {
     acecode::CustomInstructionsConfig custom_cfg;
     custom_cfg.text = "Use repository-specific wording.";

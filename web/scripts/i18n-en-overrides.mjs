@@ -3290,4 +3290,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '这里不能拖入文件': 'Files can’t be dropped here',
   '有新插件': 'New plugins available',
   '新插件': 'New plugin',
+  '使用专家时改用专家自己的自定义指令。频繁修改会降低提示词缓存命中率。': 'Experts use their own custom instructions instead. Frequent changes reduce prompt cache hits.',
+  '使用该专家时代替全局自定义指令': 'Replaces the global custom instructions while this expert is in use',
+  '例如：先给结论再给依据；引用数据时注明来源。': 'For example: give the conclusion first, then the reasoning; cite sources for any data.',
+  '自定义指令不能超过 64 KiB': 'Custom instructions can’t exceed 64 KiB',
 });

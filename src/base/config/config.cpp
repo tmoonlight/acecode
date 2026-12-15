@@ -976,6 +976,9 @@ static AppConfig load_config_from_path_once(
                 if (cj.contains("text") && cj["text"].is_string()) {
                     cfg.custom_instructions.set_text(cj["text"].get<std::string>());
                 }
+                if (cj.contains("enabled") && cj["enabled"].is_boolean()) {
+                    cfg.custom_instructions.set_enabled(cj["enabled"].get<bool>());
+                }
             }
             if (j.contains("connectors")) {
                 load_connectors_lenient(j["connectors"], cfg.connectors);
@@ -2370,6 +2373,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
         const std::string custom_text = cfg.custom_instructions.text_snapshot();
         if (custom_text != ci_d.text)
             cij["text"] = custom_text;
+        if (cfg.custom_instructions.enabled_snapshot() != ci_d.enabled)
+            cij["enabled"] = cfg.custom_instructions.enabled_snapshot();
         if (!cij.empty()) j["custom_instructions"] = cij;
 
         if (!cfg.connectors.empty()) {

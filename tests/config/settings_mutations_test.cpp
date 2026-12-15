@@ -173,6 +173,37 @@ TEST(SettingsMutations, UpgradeUrlIsNormalizedAndInstructionsAreBounded) {
         std::string::npos);
 }
 
+// 触发场景:个性化页只点开关、只改文本,两次请求各带一个字段。
+// 期望行为:缺省的字段保持原值,开关落盘并更新运行中的配置;两个字段都缺省视为没变化。
+TEST(SettingsMutations, CustomInstructionsTextAndSwitchUpdateIndependently) {
+    SettingsMutationTempDir temp;
+    acecode::AppConfig initial;
+    initial.custom_instructions.set_text("keep me");
+    acecode::save_config(initial, temp.config_path());
+    acecode::AppConfig live = initial;
+    auto options = options_for(temp);
+    options.live_config = &live;
+
+    auto off = acecode::set_custom_instructions_settings(std::nullopt, false, options);
+    ASSERT_TRUE(off.ok) << off.error;
+    auto disk = acecode::load_config_from_path(temp.config_path());
+    EXPECT_FALSE(disk.custom_instructions.enabled_snapshot());
+    EXPECT_EQ(disk.custom_instructions.text_snapshot(), "keep me");
+    EXPECT_FALSE(live.custom_instructions.enabled_snapshot());
+
+    auto text = acecode::set_custom_instructions_settings(
+        std::string("new text"), std::nullopt, options);
+    ASSERT_TRUE(text.ok) << text.error;
+    disk = acecode::load_config_from_path(temp.config_path());
+    EXPECT_FALSE(disk.custom_instructions.enabled_snapshot());
+    EXPECT_EQ(disk.custom_instructions.text_snapshot(), "new text");
+    EXPECT_EQ(live.custom_instructions.text_snapshot(), "new text");
+
+    auto nothing = acecode::set_custom_instructions_settings(
+        std::nullopt, std::nullopt, options);
+    EXPECT_TRUE(nothing.ok) << nothing.error;
+}
+
 // 场景:个性化 > 记忆保存(网页 /api/config/memory 与 TUI 设置中心共用)。
 // 期望:合法设置落盘并更新运行中的配置;摘要模型必须是已保存的模型名;
 // 闲置分钟数越界视为校验失败,磁盘不变。

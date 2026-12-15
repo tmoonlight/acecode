@@ -248,6 +248,45 @@ TEST(ConfigCustomInstructions, SaveOmitsEmptyAndPersistsNonEmptyText) {
     std::filesystem::remove_all(dir, ec);
 }
 
+// 触发场景:设置 > 个性化把自定义指令开关关掉。
+// 期望行为:落盘只写 enabled:false(默认开启时不写这个键),重新加载后仍是关闭,
+//          文本保留;配置被复制成会话快照(拷贝构造 / 赋值)时开关跟着走。
+// 回归:CustomInstructionsConfig 的拷贝是手写的,漏拷 enabled 会让每个会话快照
+//       悄悄变回开启,开关看起来保存了却不生效。
+TEST(ConfigCustomInstructions, EnabledSwitchPersistsAndSurvivesCopies) {
+    auto dir = std::filesystem::temp_directory_path() / "acecode-custom-instructions-enabled-test";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    auto path = dir / "config.json";
+
+    AppConfig cfg;
+    EXPECT_TRUE(cfg.custom_instructions.enabled_snapshot());
+    cfg.custom_instructions.set_text("Prefer concise Chinese replies.");
+    save_config(cfg, path.string());
+    EXPECT_FALSE(read_json_file(path)["custom_instructions"].contains("enabled"));
+
+    cfg.custom_instructions.set_enabled(false);
+    save_config(cfg, path.string());
+    auto saved_json = read_json_file(path);
+    EXPECT_EQ(saved_json["custom_instructions"]["enabled"], false);
+    EXPECT_EQ(saved_json["custom_instructions"]["text"], "Prefer concise Chinese replies.");
+
+    AppConfig loaded = load_config_from_path(path.string());
+    EXPECT_FALSE(loaded.custom_instructions.enabled_snapshot());
+    EXPECT_EQ(loaded.custom_instructions.text_snapshot(), "Prefer concise Chinese replies.");
+
+    CustomInstructionsConfig copied(cfg.custom_instructions);
+    EXPECT_FALSE(copied.enabled_snapshot());
+    CustomInstructionsConfig assigned;
+    assigned = cfg.custom_instructions;
+    EXPECT_FALSE(assigned.enabled_snapshot());
+    AppConfig whole_copy = cfg;
+    EXPECT_FALSE(whole_copy.custom_instructions.enabled_snapshot());
+
+    std::filesystem::remove_all(dir, ec);
+}
+
 TEST(ConfigValidation, CustomInstructionsTextHasByteCap) {
     AppConfig cfg;
     cfg.custom_instructions.text.assign(kCustomInstructionsMaxBytes + 1, 'x');
