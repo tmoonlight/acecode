@@ -938,6 +938,13 @@ collapsed. Headers are never busy: unread members produce `unread`, otherwise
 `read`, even if a member is running. Metadata parsing is cached by modification
 time and size; neither transcripts nor hidden members' full summaries are read.
 
+A row whose scheduled run needs the user carries `loop_run_attention`
+(`failed`, `waiting_user` or `stalled`, the same value as that run's `attention`
+on `/api/loops`). An execution row uses its own run (`loop_execution.run_id`); a
+group header uses the run of `sidebar_latest_session`, so it clears once a newer
+run is fine. Rows without a problem omit the field. The Web sidebar then draws a
+red dot in the row's status slot instead of the unread dot, spinner or arrow.
+
 ### `POST /api/workspaces/:hash/session-sidebar` and `POST /api/session-sidebar`
 
 The same query parameters apply. Body:

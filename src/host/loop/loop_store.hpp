@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -62,6 +63,9 @@ public:
                                    StoreError* error = nullptr) const;
     // 这个任务全部运行记录里的会话 id,按计划时间从新到旧去重;不受 list_runs
     // 的条数上限约束,旧会话清理靠它找到最早的那些。
+    // 按运行 id 取记录(侧栏给定时任务的会话行标红用);找不到的 id 不出现在结果里。
+    std::map<std::string, LoopRun> get_runs(const std::vector<std::string>& run_ids,
+                                            StoreError* error = nullptr) const;
     std::vector<LoopRunSession> list_run_sessions(const std::string& loop_id,
                                                   StoreError* error = nullptr) const;
     std::optional<std::int64_t> earliest_next_run_at(StoreError* error = nullptr) const;

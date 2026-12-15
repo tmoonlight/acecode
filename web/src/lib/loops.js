@@ -242,6 +242,14 @@ export function loopRunAttention(run) {
   return '';
 }
 
+// 侧栏任务行红点的无障碍名称;不是要注意的状态返回 ''。
+export function loopAttentionLabel(attention) {
+  if (attention === 'failed') return '运行失败';
+  if (attention === 'waiting_user') return '等待用户';
+  if (attention === 'stalled') return '卡住';
+  return '';
+}
+
 // 任务前面的圆点:最近一次运行有问题时一律是 attention(红),排在启停之前 —— 模型被删
 // 导致的失败会顺带停用任务,这时最该让用户看到红点。
 export function loopStatusDot(loop = {}) {

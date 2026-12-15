@@ -1456,6 +1456,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '所选模型已不可用，定时任务已停用': 'The selected model is unavailable; the scheduled task was disabled',
   '卡住': 'Stuck',
   '运行出错结束': 'The run ended with an error',
+  '运行失败': 'Run failed',
   '超过 30 分钟没有新进展': 'No progress for over 30 minutes',
   '运行记录': 'Run history',
   '默认权限': 'Default permissions',

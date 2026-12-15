@@ -3,13 +3,53 @@
 #include "session/session_load_metrics.hpp"
 #include "session/session_pin_store.hpp"
 #include "channels/core/host.hpp"
+#include "loop/loop_store.hpp"
 #include "web/handlers/channels_handler.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <set>
 
 namespace acecode::web {
 using nlohmann::json;
+
+namespace {
+
+// 行对应的定时任务运行:普通行看自己的 loop_execution,分组行看它最新的那次运行。
+std::string sidebar_row_loop_run_id(const json& row) {
+    const json* source = &row;
+    if (row.value("sidebar_group", false)) {
+        const auto latest = row.find("sidebar_latest_session");
+        if (latest == row.end() || !latest->is_object()) return {};
+        source = &*latest;
+    }
+    const auto loop = source->find("loop_execution");
+    if (loop == source->end() || !loop->is_object()) return {};
+    return loop->value("run_id", std::string{});
+}
+
+// 定时任务的运行失败、等确认或卡住时,给侧栏那一行带上 loop_run_attention,左侧状态点画成红色。
+// 和定时任务页同一个口径(loop::run_attention),按这次请求的时刻推导。
+void annotate_loop_run_attention(json& rows, const loop::LoopStore& store) {
+    std::vector<std::string> ids;
+    for (const auto& row : rows) {
+        auto id = sidebar_row_loop_run_id(row);
+        if (!id.empty()) ids.push_back(std::move(id));
+    }
+    if (ids.empty()) return;
+    const auto runs = store.get_runs(ids);
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    for (auto& row : rows) {
+        const auto found = runs.find(sidebar_row_loop_run_id(row));
+        if (found == runs.end()) continue;
+        if (const char* attention = loop::to_string(loop::run_attention(found->second, now))) {
+            row["loop_run_attention"] = attention;
+        }
+    }
+}
+
+} // namespace
 
 json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta& ws,
                                            bool no_workspace, int limit,
@@ -192,6 +232,7 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
     }
     for (const auto& id : pins) if (ids.count(id)) sessions.push_back(body_for(id));
     if (deps.channel_host) annotate_channel_bound(sessions, deps.channel_host->bound_sessions());
+    if (deps.loop_store) annotate_loop_run_attention(sessions, *deps.loop_store);
     return {{"sessions", std::move(sessions)}, {"total", tree.roots.size()}, {"total_exact", true},
             {"has_more", count < tree.roots.size()}, {"sidebar_tree", true}, {"visible_roots", count}};
 }

@@ -5,6 +5,7 @@ import {
   buildLoopPayload,
   defaultLoopForm,
   formFromLoop,
+  loopAttentionLabel,
   loopRunAttention,
   loopRunPresentation,
   loopScheduleLabel,
@@ -86,6 +87,13 @@ assert.equal(loopRunAttention({ status: 'running' }), '');
 assert.equal(loopRunAttention(null), '');
 // 新 daemon 说没问题(null)就以它为准,不再按状态猜。
 assert.equal(loopRunAttention({ status: 'failed', attention: null }), '');
+// 侧栏任务行:daemon 给的 loop_run_attention 换成红点,名称按原因区分;别的值(含旧数据里
+// 不认识的)不画红点。
+assert.equal(loopAttentionLabel('failed'), '运行失败');
+assert.equal(loopAttentionLabel('waiting_user'), '等待用户');
+assert.equal(loopAttentionLabel('stalled'), '卡住');
+assert.equal(loopAttentionLabel(undefined), '');
+assert.equal(loopAttentionLabel('unknown'), '');
 // 卡住的运行在「最近运行」和运行记录里显示「卡住」与原因,红色,和红点一致。
 const stalledRun = loopRunPresentation({ status: 'running', attention: 'stalled' });
 assert.equal(stalledRun.label, '卡住');

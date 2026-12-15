@@ -586,6 +586,31 @@ std::vector<LoopRun> LoopStore::list_runs(const std::string& loop_id,
     return result;
 }
 
+std::map<std::string, LoopRun> LoopStore::get_runs(const std::vector<std::string>& run_ids,
+                                                   StoreError* error) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, LoopRun> result;
+    if (run_ids.empty() || !ensure_available(error)) return result;
+    Statement stmt(db_.get(),
+        "SELECT id,loop_id,scheduled_at_ms,started_at_ms,finished_at_ms,status,reason,"
+        "missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_touched,"
+        "last_activity_at_ms FROM loop_runs WHERE id=?;", error);
+    if (!stmt) return result;
+    for (const auto& id : run_ids) {
+        if (id.empty() || result.count(id)) continue;
+        sqlite3_reset(stmt.get());
+        if (!bind_text(stmt.get(), 1, id)) return result;
+        const int rc = sqlite3_step(stmt.get());
+        if (rc == SQLITE_ROW) {
+            result.emplace(id, run_from_row(stmt.get()));
+        } else if (rc != SQLITE_DONE) {
+            set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "read LOOP runs failed"));
+            return result;
+        }
+    }
+    return result;
+}
+
 std::vector<LoopRunSession> LoopStore::list_run_sessions(const std::string& loop_id,
                                                         StoreError* error) const {
     std::lock_guard<std::mutex> lock(mu_);

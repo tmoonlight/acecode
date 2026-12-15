@@ -249,6 +249,80 @@ TEST(LoopScheduler, ErrorBecomesFailureWhenTurnEnds) {
     EXPECT_EQ(reason, "provider unavailable");
 }
 
+// 场景:真实调度器启动一次手动运行,会话随后陆续发 token 事件,最后模型请求失败。
+// 期望:token 经订阅回调写进库里的最后活动时间(1 分钟内的第二条不写);错误消息加
+// outcome=error 的 Done 把运行记为失败、原因是错误消息首行。只测纯函数时看不出回调
+// 有没有接上:没接上的话,跑满 30 分钟的正常任务都会被标成卡住。
+TEST(LoopScheduler, SessionEventsRefreshActivityThroughSubscription) {
+    const auto root = std::filesystem::temp_directory_path() /
+        ("acecode-loop-activity-" + generate_uuid());
+    std::filesystem::create_directories(root);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    } cleanup{root};
+    AppConfig config;
+    ModelProfile model;
+    model.name = "model-a";
+    model.provider = "openai";
+    model.model = "stub";
+    config.saved_models.push_back(model);
+    ToolExecutor tools;
+    PermissionManager permissions;
+    SessionRegistryDeps deps;
+    deps.tools = &tools;
+    deps.cwd = root.string();
+    deps.no_workspace_cache_root = (root / "no-workspace").string();
+    deps.template_permissions = &permissions;
+    SessionRegistry registry(std::move(deps));
+    FakeLoopSessionClient client;
+    client.finish_on_send = false;
+    LoopStore store(root / "loops.sqlite3");
+    StoreError error;
+    ASSERT_TRUE(store.initialize(&error)) << error.message;
+    auto loop = sample_loop();
+    loop.model_name = "model-a";
+    loop.workspace_hash = "workspace";
+    loop.workspace_cwd = root.string();
+    loop.use_worktree = false;
+    loop.schedule.kind = ScheduleKind::Once;
+    loop.schedule.once_at_ms = 10'000'000;
+    auto created = store.create_loop(loop, 1, &error);
+    ASSERT_TRUE(created.has_value()) << error.message;
+
+    auto clock = std::make_shared<std::atomic<std::int64_t>>(2'000'000);
+    LoopScheduler scheduler(store, registry, client, config, [clock] { return clock->load(); });
+    ASSERT_TRUE(scheduler.start(&error)) << error.message;
+    ASSERT_TRUE(scheduler.run_now(created->id, &error)) << error.message;
+    LoopRun run;
+    for (int i = 0; i < 200; ++i) {
+        const auto runs = store.list_runs(created->id);
+        if (!runs.empty() && !runs[0].session_id.empty() && client.sent_after_subscribe) { run = runs[0]; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_FALSE(run.session_id.empty());
+    EXPECT_EQ(run.last_activity_at_ms, 2'000'000);
+
+    clock->store(2'000'000 + 2 * kLoopRunActivityWriteMs);
+    client.listener_(SessionEvent{SessionEventKind::Token});
+    EXPECT_EQ(store.list_runs(created->id)[0].last_activity_at_ms, clock->load());
+    const auto written = clock->load();
+    clock->store(written + 1'000);
+    client.listener_(SessionEvent{SessionEventKind::ToolUpdate});
+    EXPECT_EQ(store.list_runs(created->id)[0].last_activity_at_ms, written);
+
+    SessionEvent message{SessionEventKind::Message};
+    message.payload = {{"role", "error"}, {"content", "[Error] HTTP 400 from openai model stub\nbody"}};
+    client.listener_(message);
+    SessionEvent done{SessionEventKind::Done};
+    done.payload = {{"outcome", "error"}};
+    client.listener_(done);
+    const auto finished = store.list_runs(created->id)[0];
+    EXPECT_EQ(finished.status, RunStatus::Failed);
+    EXPECT_EQ(finished.reason, "HTTP 400 from openai model stub");
+    scheduler.stop();
+}
+
 void check_scheduler_execution(bool manual, bool stop_with_pending = false) {
     const auto root = std::filesystem::temp_directory_path() /
         ("acecode-loop-scheduler-" + generate_uuid());

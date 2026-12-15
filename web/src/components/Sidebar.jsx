@@ -61,6 +61,7 @@ import { SidebarSharedTaskList } from './SidebarSharedTasks.jsx';
 import { pushTrayMenu } from '../lib/desktopTrayMenu.js';
 import { desktopTaskbarBadge } from '../lib/desktopTaskbarBadge.js';
 import { usePreference } from '../lib/usePreference.js';
+import { loopAttentionLabel } from '../lib/loops.js';
 import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarNodeKey, sidebarParentContains, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from '../lib/sidebarSessionTree.js';
 import { reorderSidebarSelection, sidebarSelectionKey } from '../lib/sidebarSessionSelection.js';
 import { sessionBatchItems, sessionBatchOutcome, sessionBatchScopes } from '../lib/sidebarSessionBatch.js';
@@ -670,7 +671,20 @@ function SidebarSectionHeader({ sectionId, count, expanded, onToggle, actions = 
   );
 }
 
-function SessionAttentionIndicator({ attention, meta }) {
+function SessionAttentionIndicator({ attention, meta, loopAttention = '' }) {
+  // 定时任务这次运行失败、等确认或卡住:原来的绿点(未读)/ 转圈 / 空位都换成红点。
+  const loopLabel = loopAttentionLabel(loopAttention);
+  if (loopLabel) {
+    return (
+      <span
+        data-sidebar-loop-attention={loopAttention}
+        className="w-2 h-2 rounded-full shrink-0 box-border bg-danger shadow-[0_0_4px_var(--ace-danger)]"
+        title={loopLabel}
+        role="img"
+        aria-label={loopLabel}
+      />
+    );
+  }
   if (attention !== 'in_progress' && attention !== 'unread') return null;
 
   return attention === 'in_progress' ? (
@@ -912,7 +926,8 @@ function SessionRow({
   const sessionMarker = sidebarSessionMarker(s);
   const archiveMarkerIcon = sessionMarker === 'loop' ? 'alarm' : sessionMarker === 'worktree' ? 'worktree' : null;
   const hasTreeChildren = !pinned && Number(s.sidebar_child_count) > 0;
-  const showTreeArrow = hasTreeChildren && attention !== 'in_progress' && attention !== 'unread';
+  const loopAttention = loopAttentionLabel(s.loop_run_attention) ? s.loop_run_attention : '';
+  const showTreeArrow = hasTreeChildren && !loopAttention && attention !== 'in_progress' && attention !== 'unread';
   // 父节点收起时点开 = 展开并打开最新的子会话,展开时只收起(规则在 sidebarTreeRowClick)。
   // 展开被拒(拖动保存中)时这一下什么都不做,不会出现「会话开了、分组没展开」。
   const selectRow = (event) => {
@@ -1111,7 +1126,7 @@ function SessionRow({
         {showTreeArrow
           ? <VsIcon name="expandRight" size={14} aria-hidden="true"
               className={clsx('ace-sidebar-session-tree-chevron', treeExpanded && 'is-expanded')} />
-          : <SessionAttentionIndicator attention={attention} meta={meta} />}
+          : <SessionAttentionIndicator attention={attention} meta={meta} loopAttention={loopAttention} />}
       </span>
       {editing ? (
         <form

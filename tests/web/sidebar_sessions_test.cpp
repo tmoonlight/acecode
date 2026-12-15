@@ -323,6 +323,71 @@ TEST_F(SidebarSessionsHttp, GroupUsesTaskNameLatestTimeAndUnreadAcrossAllMembers
     }
 }
 
+// 场景:定时任务跑了两次,第一次正常完成,第二次模型请求失败;另一个任务的唯一一次运行
+// 停在等用户确认。侧栏「任务」列表里分组行和展开后的每一行左侧都有状态点。
+// 期望:分组行按最新那次运行带 loop_run_attention=failed;展开后只有失败的那一行带,完成
+// 的那一行不带;只跑过一次的任务(也是分组行)带 waiting_user;普通会话没有这个字段。之后再跑一次
+// 并完成,分组行的红点就消失(只反映当前问题)。
+TEST_F(SidebarSessionsHttp, LoopRowsCarryAttentionOfTheirRun) {
+    const auto make_task = [this](const std::string& id) {
+        loop::LoopDefinition definition;
+        definition.id = id;
+        definition.name = id;
+        definition.prompt = "Inspect only";
+        definition.model_name = "fixture";
+        definition.workspace_cwd = cwd;
+        definition.workspace_hash = compute_cwd_hash(cwd);
+        definition.schedule.kind = loop::ScheduleKind::Once;
+        definition.schedule.once_at_ms = 10'000;
+        const auto task = loops.create_loop(definition, 1'000);
+        EXPECT_TRUE(task.has_value());
+        return task ? task->id : std::string{};
+    };
+    const auto run_session = [this](const std::string& session, const std::string& task,
+                                    std::int64_t now, loop::RunStatus status) {
+        const auto claim = loops.claim_now(task, now, "owner");
+        EXPECT_TRUE(claim.run.has_value());
+        EXPECT_TRUE(loops.update_run_state(claim.run->id, status, now + 1, {}, session));
+        SessionMeta meta;
+        meta.id = session; meta.cwd = cwd; meta.title = session;
+        meta.created_at = session; meta.updated_at = session;
+        meta.loop_id = task; meta.loop_run_id = claim.run->id;
+        const auto directory = SessionStorage::get_project_dir(cwd);
+        std::filesystem::create_directories(directory);
+        EXPECT_TRUE(SessionStorage::write_meta(SessionStorage::meta_path(directory, session), meta));
+    };
+    const auto daily = make_task("daily");
+    const auto review = make_task("review");
+    run_session("run-a1", daily, 2'000, loop::RunStatus::Completed);
+    run_session("run-a2", daily, 3'000, loop::RunStatus::Failed);
+    run_session("run-b1", review, 4'000, loop::RunStatus::WaitingUser);
+    record("normal");
+
+    const auto find = [](const json& page, const std::string& id) {
+        for (const auto& row : page["sessions"]) if (row["id"] == id) return row;
+        return json();
+    };
+    auto page = get({{"expanded", "[\"loop:daily\"]"}});
+    for (const char* id : {"sidebar-group:loop:daily", "sidebar-group:loop:review", "run-a1", "run-a2", "normal"}) {
+        ASSERT_TRUE(find(page, id).is_object()) << id << " missing: " << page.dump();
+    }
+    const auto group = find(page, "sidebar-group:loop:daily");
+    EXPECT_EQ(group["sidebar_latest_session_id"], "run-a2");
+    EXPECT_EQ(group.value("loop_run_attention", ""), "failed");
+    EXPECT_EQ(find(page, "run-a2").value("loop_run_attention", ""), "failed");
+    EXPECT_FALSE(find(page, "run-a1").contains("loop_run_attention"));
+    // 只跑过一次的任务也显示成分组行,看它唯一那次运行。
+    EXPECT_EQ(find(page, "sidebar-group:loop:review").value("loop_run_attention", ""), "waiting_user");
+    EXPECT_FALSE(find(page, "normal").contains("loop_run_attention"));
+
+    run_session("run-a3", daily, 5'000, loop::RunStatus::Completed);
+    page = get();
+    const auto refreshed = find(page, "sidebar-group:loop:daily");
+    ASSERT_TRUE(refreshed.is_object()) << page.dump();
+    EXPECT_EQ(refreshed["sidebar_latest_session_id"], "run-a3");
+    EXPECT_FALSE(refreshed.contains("loop_run_attention")) << refreshed.dump();
+}
+
 // 场景:一个项目登记时用的路径写法和它的真实路径不一样(这里是多了一段 "sub/..";
 // 用户机器上常见的是 junction、subst、映射的网络盘)。项目里有 3 个会话,之后用户
 // 把项目文件夹整个删了,侧栏里这个项目还留着。
