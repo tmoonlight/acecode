@@ -47,7 +47,11 @@ export function catalogEntryIsNew(entry, visitNews) {
   return !!entry?.name && entry.installed !== true && (visitNews || EMPTY).includes(entry.name);
 }
 
-// 页面开着时检测到了新插件,而当前目录里还没有它:要重新取一次目录(服务端缓存已是最新)。
-export function pluginNewsNeedsCatalog(news, entries) {
-  return (news || EMPTY).some((name) => !(entries || EMPTY).some((entry) => entry.name === name));
+// 新插件在页面上的目录里还没有(页面开着时才检测到,或桌面版另一个 daemon 检测到、这个
+// daemon 的目录缓存还是旧的):返回这些名字中还没为它们强制刷新过目录的,调用方据此
+// 跳过缓存重取一次。每个名字只重取一次,已下架的名字不会让页面反复刷新。
+export function pluginNewsMissingFromCatalog(news, entries, refreshed) {
+  const tried = refreshed || new Set();
+  return (news || EMPTY).filter((name) => !tried.has(name)
+    && !(entries || EMPTY).some((entry) => entry.name === name));
 }

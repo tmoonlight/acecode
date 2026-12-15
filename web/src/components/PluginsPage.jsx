@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { pluginsAwaitingHookTrust } from '../lib/plugins.js';
-import { catalogEntryIsNew, mergePluginNews, pluginNewsNeedsCatalog, withoutPluginNews } from '../lib/pluginNews.js';
+import { catalogEntryIsNew, mergePluginNews, pluginNewsMissingFromCatalog, withoutPluginNews } from '../lib/pluginNews.js';
 import { acknowledgePluginNews } from '../lib/pluginNewsStore.js';
 import {
   catalogEntryFor,
@@ -115,15 +115,29 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
   // 装好后还有钩子没被信任的插件:其它对话框关掉之后逐个弹信任确认。
   const [trustQueue, setTrustQueue] = useState([]);
   // 新插件:进页面(或页面开着时检测到)就告诉 daemon 看过了,侧栏和设置的红点随即消失;
-  // 卡片上的红点在这次进页面期间保留,点开或安装那个插件时去掉。
+  // 窗口在后台(最小化、收进托盘)时等用户真的看到页面再报。卡片上的红点在这次进页面
+  // 期间保留,点开或安装那个插件时去掉。
   const news = usePluginNews();
   const [visitNews, setVisitNews] = useState(news);
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden');
+  const newsRefreshed = useRef(new Set());
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
   useEffect(() => {
     if (!news.length) return;
     setVisitNews((prev) => mergePluginNews(prev, news));
-    acknowledgePluginNews(news);
-    if (!data.catalog.loading && pluginNewsNeedsCatalog(news, data.catalog.entries)) data.reloadCatalog();
-  }, [news]);
+    if (pageVisible) acknowledgePluginNews(news);
+  }, [news, pageVisible]);
+  useEffect(() => {
+    if (data.catalog.loading) return;
+    const missing = pluginNewsMissingFromCatalog(visitNews, data.catalog.entries, newsRefreshed.current);
+    if (!missing.length) return;
+    for (const name of missing) newsRefreshed.current.add(name);
+    data.reloadCatalog(true);
+  }, [visitNews, data.catalog.loading]);
   const seenEntry = (entry) => setVisitNews((prev) => withoutPluginNews(prev, [entry?.name]));
 
   const filtered = !!query.trim() || type !== 'all';

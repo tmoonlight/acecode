@@ -5,7 +5,7 @@ import {
   mergePluginNews,
   normalizePluginNews,
   pluginNewsFromMessage,
-  pluginNewsNeedsCatalog,
+  pluginNewsMissingFromCatalog,
   samePluginNews,
   withoutPluginNews,
 } from './pluginNews.js';
@@ -53,11 +53,13 @@ test('catalog card shows the dot only for new, uninstalled entries', () => {
   assert.equal(catalogEntryIsNew(null, visit), false);
 });
 
-// 场景:插件页开着,后台检测发现了新插件,但页面上的目录是打开时取的。
-// 期望:目录里缺这个插件才重新取目录;都在就不取。
-test('catalog reload only when a new plugin is missing from the page', () => {
+// 场景:插件页开着时检测到新插件,或桌面版另一个 daemon 检测到、这个 daemon 的目录缓存还旧。
+// 期望:目录里缺的新插件才需要跳过缓存重取;同一个名字只重取一次(已下架的名字一直缺,
+// 不能让页面反复刷新)。
+test('catalog refresh only for new plugins missing from the page, once each', () => {
   const entries = [{ name: 'fireworks' }, { name: 'weather' }];
-  assert.equal(pluginNewsNeedsCatalog(['weather'], entries), false);
-  assert.equal(pluginNewsNeedsCatalog(['weather', 'typesafe'], entries), true);
-  assert.equal(pluginNewsNeedsCatalog([], []), false);
+  assert.deepEqual(pluginNewsMissingFromCatalog(['weather'], entries), []);
+  assert.deepEqual(pluginNewsMissingFromCatalog(['weather', 'typesafe'], entries), ['typesafe']);
+  assert.deepEqual(pluginNewsMissingFromCatalog(['typesafe'], entries, new Set(['typesafe'])), []);
+  assert.deepEqual(pluginNewsMissingFromCatalog([], []), []);
 });

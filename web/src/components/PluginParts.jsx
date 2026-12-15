@@ -26,7 +26,7 @@ export const usePluginLayers = () => useContext(PluginLayerContext);
 export function PluginIcon({ large = false, isNew = false }) {
   return (
     <span className={clsx(
-      'relative flex shrink-0 items-center justify-center border border-border bg-surface text-fg-mute',
+      'pointer-events-none relative flex shrink-0 items-center justify-center border border-border bg-surface text-fg-mute',
       large ? 'h-11 w-11 rounded-xl' : 'h-7 w-7 rounded-lg',
     )}>
       <VsIcon name="plug" size={large ? 22 : 16} />
