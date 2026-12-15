@@ -22,6 +22,8 @@
 
 ## Decisions
 
+2026-12-16 补充：基础地址与请求地址均接受默认 HTTPS 端口。普通密钥网关优先读取 X-Session-Id，故显式 X-Session-Affinity 也应阻止自动添加该头。
+
 1. 在 OpenAI provider 的缓存策略实现中增加受保护的 ACEModel 请求端点判断，复用内置 catalog 地址；Chat 与 Responses 分别校验自身后缀，支持 HTTPS 默认 443、完整 URL 查询参数。
 2. 继续使用现有按调用快照传入的缓存键，不增加 provider 级可变会话状态；空键不发送，主/子会话键独立。
 3. 复用现有显式拒绝回退与端点/模型作用域。Chat 的压缩 tool_choice 能力白名单不随缓存能力扩展。

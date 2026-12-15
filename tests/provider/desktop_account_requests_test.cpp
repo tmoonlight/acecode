@@ -231,6 +231,10 @@ TEST(DesktopAccountRequests, AceModelRequestsCarryTheSessionHeader) {
     ASSERT_TRUE(configured.has_value()) << error;
     EXPECT_EQ(configured->count("X-Session-Id"), 0u);
     EXPECT_EQ(configured->at("x-session-id"), "mine");
+    const auto affinity = options.resolve_headers({{"x-Session-Affinity", "mine"}}, chat, &call, error);
+    ASSERT_TRUE(affinity.has_value()) << error;
+    EXPECT_EQ(affinity->count("X-Session-Id"), 0u);
+    EXPECT_EQ(affinity->at("x-Session-Affinity"), "mine");
 
     ChatRequestOptions odd;
     odd.prompt_cache_key = "会话 one\r\ntwo";
@@ -456,6 +460,22 @@ TEST(DesktopAccountRequests, AccountOutageIsRetriedAndSignOutIsTerminal) {
         EXPECT_EQ(response.finish_reason, "error");
         EXPECT_EQ(requests.load(), 0);
     }
+}
+
+TEST(DesktopAccountRequests, ProfileDeniedStopsBeforeSendingOrRetrying) {
+    OpenAiResponsesProvider provider(DesktopCatalog::endpoint, "", "aurora", 3000);
+    int asked = 0;
+    provider.set_account_token_source([&](const std::string&) {
+        ++asked;
+        return DesktopAccessToken{"", false, true};
+    });
+    const auto events = stream(provider);
+    ASSERT_EQ(asked, 1);
+    ASSERT_EQ(last(events, StreamEventType::Retry), nullptr);
+    const auto* error = last(events, StreamEventType::Error);
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->provider_error.status_code, 403);
+    EXPECT_FALSE(error->provider_error.retryable);
 }
 
 // 触发场景:账号地址回 429,但响应没有带 X-ACEModel-Limit 头。

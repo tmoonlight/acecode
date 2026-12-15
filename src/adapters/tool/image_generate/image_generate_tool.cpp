@@ -283,6 +283,7 @@ ToolResult execute_image_generate(const std::string& arguments_json,
         auto credential = endpoint.account->access_token({});
         request.api_key = std::move(credential.value);
         if (request.api_key.empty()) {
+            if (credential.denied) return ToolResult{"ACECode account access denied", false};
             return ToolResult{credential.offline ? "ACECode account service unreachable; try again"
                                                  : "ACECode login required", false};
         }

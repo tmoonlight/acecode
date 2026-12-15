@@ -33,30 +33,39 @@ const SecretSchema schema = {"cc.acecode.desktop", SECRET_SCHEMA_NONE,
 #endif
 } // namespace
 
-std::string load_desktop_refresh() {
+std::optional<std::string> load_desktop_refresh() {
 #ifdef _WIN32
     PCREDENTIALW raw = nullptr;
     if (::CredReadW(target, CRED_TYPE_GENERIC, 0, &raw)) {
         std::unique_ptr<CREDENTIALW, decltype(&::CredFree)> value(raw, &::CredFree);
         if (raw->CredentialBlobSize)
-            return {reinterpret_cast<const char*>(raw->CredentialBlob), raw->CredentialBlobSize};
+            return std::string(reinterpret_cast<const char*>(raw->CredentialBlob), raw->CredentialBlobSize);
+    } else if (::GetLastError() != ERROR_NOT_FOUND) {
+        return std::nullopt;
     }
 #elif defined(__APPLE__)
     UInt32 size = 0;
     void* data = nullptr;
-    if (SecKeychainFindGenericPassword(nullptr, sizeof(service)-1, service, sizeof(account)-1,
-                                       account, &size, &data, nullptr) == errSecSuccess) {
+    const auto status = SecKeychainFindGenericPassword(nullptr, sizeof(service)-1, service,
+        sizeof(account)-1, account, &size, &data, nullptr);
+    if (status == errSecSuccess) {
         const auto release = [](void* p) { SecKeychainItemFreeContent(nullptr, p); };
         std::unique_ptr<void, decltype(release)> holder(data, release);
-        return {static_cast<const char*>(data), size};
+        return std::string(static_cast<const char*>(data), size);
     }
+    if (status != errSecItemNotFound) return std::nullopt;
 #elif defined(ACE_HAS_SECRET_SERVICE)
+    GError* error = nullptr;
     std::unique_ptr<char, decltype(&secret_password_free)> value(
-        secret_password_lookup_sync(&schema, nullptr, nullptr, "account", "refresh", nullptr),
+        secret_password_lookup_sync(&schema, nullptr, &error, "account", "refresh", nullptr),
         &secret_password_free);
-    if (value) return value.get();
+    if (error) {
+        g_error_free(error);
+        return std::nullopt;
+    }
+    if (value) return std::string(value.get());
 #endif
-    return {};
+    return std::string{};
 }
 
 bool save_desktop_refresh(const std::string& token) {

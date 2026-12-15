@@ -65,6 +65,10 @@ TEST(BuiltinModelCatalog, AceModelLookupAndEndpointIdentityAreCanonical) {
 TEST(BuiltinModelCatalog, BothServiceAddressesAreAceModel) {
     EXPECT_TRUE(is_acemodel_base_url(DesktopCatalog::endpoint));
     EXPECT_TRUE(is_acemodel_base_url(" HTTPS://ACECODE.CC/aceapi/v1/ "));
+    EXPECT_TRUE(is_acemodel_base_url("https://acecode.cc:443/aceapi/v1"));
+    EXPECT_TRUE(is_acemodel_base_url("https://GE.BIGJUAN.XYZ:443/aceapi/v1/"));
+    EXPECT_FALSE(is_acemodel_base_url("https://acecode.cc:8443/aceapi/v1"));
+    EXPECT_FALSE(is_acemodel_request_url("https://acecode.cc:443:443/aceapi/v1/responses", "/responses"));
     EXPECT_FALSE(is_acemodel_base_url("https://acecode.cc/aceapi/v10"));
     EXPECT_FALSE(is_acemodel_base_url("https://customers.acecode.cc/aceapi/v1"));
 

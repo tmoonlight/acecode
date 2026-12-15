@@ -46,6 +46,10 @@
 - **WHEN** 同一会话通过 Chat Completions 连续请求 ACEModel 服务
 - **THEN** 每次请求携带相同的会话请求头，服务端据此保持上游缓存身份
 
+#### Scenario: 显式会话亲和头
+- **WHEN** 用户设置非空 X-Session-Affinity
+- **THEN** 不注入优先级更高的 X-Session-Id
+
 #### Scenario: 其他服务
 - **WHEN** 请求发往 ACEModel 服务以外的地址，或调用没有会话缓存键
 - **THEN** 不附加该请求头
