@@ -49,8 +49,10 @@ std::optional<RequestHeaders> ProviderRequestOptions::resolve_headers(
     // prompt_cache_key does that on some of its routes, but its key-based
     // Chat Completions route rebuilds the request and drops the field, so the
     // same identity also travels in a header every route reads.
+    // X-Session-Id takes precedence over an explicit affinity on the relay.
     if (call && !call->prompt_cache_key.empty() && is_acemodel_service_url(url) &&
-        !has_header(*headers, "x-session-id")) {
+        !has_header(*headers, "x-session-id") &&
+        !has_header(*headers, "x-session-affinity")) {
         (*headers)["X-Session-Id"] = session_header_value(call->prompt_cache_key);
     }
     if (!opencode_go && !is_opencode_go_endpoint(url)) return headers;

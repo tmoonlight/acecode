@@ -137,6 +137,9 @@ struct FakeAccountService {
     bool online = true, device = true;
     bool profile_refused = false;  // 资料接口对任何令牌都回 401(钱包密钥被停用等)
     int renewals = 0, replays = 0, profiles = 0;
+    int lifetime_seconds = 900, revokes = 0;
+    bool readable = true, lock_available = true;
+    DesktopAccount::Clock::time_point now{};
 
     void sign_in(std::int64_t user) {
         uid = user;
@@ -148,7 +151,11 @@ struct FakeAccountService {
     DesktopAccount::Reply handle(const std::string& path, const Json& body, const std::string& token) {
         if (!online) return {0, {}};
         if (path == "probe") return {200, {{"desktop", 1}}};
-        if (path == "revoke") return {204, {}};
+        if (path == "revoke") {
+            ++revokes;
+            if (body.value("refresh_token", "") == refresh) device = false;
+            return {204, {}};
+        }
         if (path == "token") {
             const auto sent = body.value("refresh_token", "");
             if (!device || sent != refresh) {
@@ -162,7 +169,8 @@ struct FakeAccountService {
             ++renewals;
             access = "acd_" + generate_auth_token();
             refresh = "acr_" + generate_auth_token();
-            return {200, {{"access_token", access}, {"refresh_token", refresh}}};
+            return {200, {{"access_token", access}, {"refresh_token", refresh},
+                          {"expires_in", lifetime_seconds}}};
         }
         ++profiles;
         if (profile_refused || !device || token != access) {
@@ -179,9 +187,109 @@ std::shared_ptr<DesktopAccount> process(const std::shared_ptr<FakeAccountService
         [service](const std::string& path, const Json& body, const std::string& token) {
             return service->handle(path, body, token);
         },
-        [service] { return service->vault; },
+        [service]() -> std::optional<std::string> {
+            if (!service->readable) return std::nullopt;
+            return service->vault;
+        },
         [service](const std::string& value) { service->vault = value; return true; },
-        nullptr);
+        [service]() -> std::shared_ptr<void> {
+            return service->lock_available ? service : nullptr;
+        },
+        [service] { return service->now; });
+}
+
+TEST(DesktopAccount, LifetimeRespectsServerAndCapsAtFifteenDays) {
+    constexpr int days15 = 15 * 24 * 3600;
+    for (const int ttl : {900, days15, days15 * 2}) {
+        auto service = std::make_shared<FakeAccountService>();
+        service->sign_in(8);
+        service->lifetime_seconds = ttl;
+        auto account = process(service);
+        ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+        const auto catalog = account->catalog();
+        const auto first = service->access;
+        service->now += std::chrono::seconds((std::min)(ttl, days15) - 31);
+        EXPECT_EQ(catalog->access_token({}).value, first);
+        service->now += std::chrono::seconds(1);
+        EXPECT_NE(catalog->access_token({}).value, first);
+        EXPECT_EQ(service->renewals, 2);
+    }
+}
+
+TEST(DesktopAccount, MissingLockStopsLoginRefreshAndLogout) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    account->command("sync");
+    const auto old = service->vault;
+    const auto catalog = account->catalog();
+    ASSERT_TRUE(catalog);
+    service->lock_available = false;
+    EXPECT_TRUE(catalog->access_token(service->access).offline);
+    EXPECT_EQ(account->command("logout")["account"]["id"], 8);
+    const auto url = account->command("login").at("url").get<std::string>();
+    EXPECT_FALSE(account->callback(url.substr(url.find("&state=") + 7, 43), "code"));
+    EXPECT_EQ(service->renewals, 1);
+    EXPECT_EQ(service->revokes, 0);
+    EXPECT_EQ(service->vault, old);
+    service->lock_available = true;
+    EXPECT_FALSE(catalog->access_token({}).value.empty());
+}
+
+TEST(DesktopAccount, VaultReadFailureCannotReplayOrEraseAnotherRenewal) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    account->command("sync");
+    const auto catalog = account->catalog();
+    const auto old = service->access;
+    process(service)->command("sync");
+    const auto other = service->vault;
+    service->readable = false;
+    EXPECT_TRUE(catalog->access_token(old).offline);
+    EXPECT_EQ(account->command("logout")["account"]["id"], 8);
+    EXPECT_EQ(service->vault, other);
+    EXPECT_EQ(service->replays, 0);
+    EXPECT_TRUE(service->device);
+    service->readable = true;
+    EXPECT_FALSE(catalog->access_token({}).value.empty());
+    service->vault.clear();
+    EXPECT_TRUE(catalog->access_token(service->access).value.empty());
+    EXPECT_EQ(service->renewals, 3);
+}
+
+TEST(DesktopAccount, StaleLogoutPreservesDifferentAccount) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto first = process(service);
+    ASSERT_EQ(first->command("sync")["account"]["id"], 8);
+    service->sign_in(9);
+    EXPECT_TRUE(first->command("logout")["account"].is_null());
+    EXPECT_EQ(service->revokes, 0);
+    EXPECT_TRUE(service->device);
+    EXPECT_FALSE(service->vault.empty());
+    EXPECT_EQ(process(service)->command("sync")["account"]["id"], 9);
+}
+
+TEST(DesktopAccount, AdoptedProfileRefusalStopsUntilNextSync) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    auto account = process(service);
+    account->command("sync");
+    const auto catalog = account->catalog();
+    const auto old = service->access;
+    process(service)->command("sync");
+    service->profile_refused = true;
+    const int before = service->renewals;
+    const auto denied = catalog->access_token(old);
+    EXPECT_TRUE(denied.denied);
+    EXPECT_FALSE(denied.offline);
+    EXPECT_TRUE(denied.value.empty());
+    EXPECT_TRUE(catalog->access_token({}).denied);
+    EXPECT_LE(service->renewals - before, 2);
+    service->profile_refused = false;
+    EXPECT_EQ(account->command("sync")["account"]["id"], 8);
+    EXPECT_EQ(catalog->access_token({}).value, service->access);
 }
 
 // 触发场景:访问令牌在本地还没到期,服务端却已经不认(同一份登录被别的进程续期,

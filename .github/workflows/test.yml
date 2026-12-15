@@ -70,7 +70,9 @@ jobs:
 
   macos-installer-tests:
     name: macos-installer-tests
-    runs-on: macos-15
+    # Keep this short check off the ARM queue used by release builds.
+    # The installer script compiles and verifies both x86_64 and arm64.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - name: Checkout

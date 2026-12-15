@@ -691,13 +691,15 @@ struct FeaturesConfig {
     bool completed_turn_self_heal = true;
 };
 
-// Short-lived account credential for one request attempt.
+// Account credential for one request attempt.
 struct DesktopAccessToken {
     std::string value;
     // Empty only because the account service could not be reached. The login
     // itself is still valid, so the caller should retry instead of asking the
     // user to sign in again.
     bool offline = false;
+    // Profile access was denied after renewal. Keep the login, stop this call.
+    bool denied = false;
 };
 
 // Runtime snapshot shared by the desktop daemon and its session/tool snapshots.

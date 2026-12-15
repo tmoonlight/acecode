@@ -31,7 +31,14 @@ std::string normalize_base_url(std::string value) {
     }
     value = value.substr(start, end - start);
     while (!value.empty() && value.back() == '/') value.pop_back();
-    return lower_ascii(value);
+    value = lower_ascii(value);
+    if (value.rfind("https://", 0) == 0) {
+        const auto slash = value.find('/', 8);
+        if (slash != std::string::npos && value.compare(slash - 4, 4, ":443") == 0) {
+            value.erase(slash - 4, 4);
+        }
+    }
+    return value;
 }
 
 ModelEntry builtin_model(const std::string& id, const std::string& name) {
@@ -90,17 +97,13 @@ bool is_acemodel_request_url(const std::string& url, const std::string& endpoint
     if (lower_ascii(url.substr(0, 8)) != "https://") return false;
     const auto authority_end = url.find('/', 8);
     if (authority_end == std::string::npos) return false;
-    auto authority = lower_ascii(url.substr(8, authority_end - 8));
-    if (authority.size() > 4 && authority.compare(authority.size() - 4, 4, ":443") == 0) {
-        authority.resize(authority.size() - 4);
-    }
     const auto path_end = url.find_first_of("?#", authority_end);
     auto path = url.substr(authority_end, path_end - authority_end);
     if (path.size() < endpoint_suffix.size() ||
         path.compare(path.size() - endpoint_suffix.size(), endpoint_suffix.size(),
                      endpoint_suffix) != 0) return false;
     path.resize(path.size() - endpoint_suffix.size());
-    return is_acemodel_base_url("https://" + authority + path);
+    return is_acemodel_base_url(url.substr(0, authority_end) + path);
 }
 
 } // namespace acecode

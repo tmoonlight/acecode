@@ -3991,10 +3991,13 @@ using the OS vault when available. A failed probe hides new login only.
 The website wallet key stays on the server. Account credentials do not appear
 in model configuration, settings responses or session records.
 
-`error` is `expired` only after the service refuses a renewal. A refused
+New access tokens last up to 15 days. The client respects shorter server lifetimes.
+`expired` means a refused renewal or a removed shared credential. A refused
 access token is renewed and retried, and an unreachable service leaves the
 login in place. Every ACECode process of the same OS user shares the stored
-credential, so a login or logout in one desktop instance affects the others.
+credential. Renewal stops on a lock or vault read failure. Logout checks ownership
+when another instance replaces the stored credential. A repeated profile denial
+stops the current model request and keeps the login for a later sync.
 Token and request rules are in [desktop-account.md](desktop-account.md).
 
 ### `GET /api/models`

@@ -168,6 +168,11 @@ bool OpenAiResponsesProvider::attempt_token(const std::string& url,
     else account.value = api_key_;
     token = std::move(account.value);
     if (!token.empty()) return true;
+    if (account.denied) {
+        failure = request_error(ProviderErrorKind::Http, 403, model_,
+            "ACECode account access denied. Check account permissions.");
+        return false;
+    }
     // A renewal that could not reach the service is a network problem, not a
     // sign-out: keep it retryable so a brief outage does not end the turn.
     failure = account.offline
@@ -180,9 +185,7 @@ bool OpenAiResponsesProvider::attempt_token(const std::string& url,
 bool OpenAiResponsesProvider::supports_prompt_cache_key() const {
     if (is_acemodel_request_endpoint("/responses")) return true;
     const auto url = request_url();
-    // Signed-in account models use a different host than the ACEModel catalog
-    // but the same relay. It forwards the client's key unchanged and adds
-    // none of its own, so without one the upstream sees no session identity.
+    // The account endpoint may be overridden by a local test transport.
     if (is_account_endpoint(url)) return true;
     if (ascii_lower(url.substr(0, 8)) != "https://") return false;
     const auto end = url.find('/', 8);
@@ -363,8 +366,7 @@ void OpenAiResponsesProvider::stream_impl(const std::vector<ChatMessage>& messag
             emit_cancellation();
             return;
         }
-        // Per attempt, not per call: retries can wait up to 20 minutes while
-        // the account token lives 15 and is replaced on every renewal.
+        // Another process may have rotated the token during retry backoff.
         std::string token;
         ProviderErrorInfo failure;
         const bool has_credential = attempt_token(url, rejected_token, token, failure);
