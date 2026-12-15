@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "config/builtin_model_catalog.hpp"
+#include "config/config.hpp"
 #include "utils/constants.hpp"
 
 #include <algorithm>
@@ -53,6 +54,36 @@ TEST(BuiltinModelCatalog, AceModelLookupAndEndpointIdentityAreCanonical) {
                    [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
     EXPECT_TRUE(is_acemodel_base_url(" " + uppercase_url + "/ "));
     EXPECT_FALSE(is_acemodel_base_url("https://gateway.example/v1"));
+}
+
+// 触发场景:同一个 ACEModel 服务有两个地址:内置目录用的地址,和桌面登录后账号模型
+//           用的地址(DesktopCatalog::endpoint)。用户也可能把后者手填进模型设置。
+// 期望行为:两个地址都算 ACEModel 服务,写法上的大小写、默认端口、结尾斜杠、查询
+//           参数不影响判断;只是长得像的主机、别的端口、别的路径、明文 http 不算。
+// 回归:只认目录地址时,凡是「按地址认 ACEModel」的策略(会话缓存键、限流封顶、
+//       上下文窗口兜底)对另一个地址全部失效,手填 acecode.cc 的缓存命中率掉到 11%。
+TEST(BuiltinModelCatalog, BothServiceAddressesAreAceModel) {
+    EXPECT_TRUE(is_acemodel_base_url(DesktopCatalog::endpoint));
+    EXPECT_TRUE(is_acemodel_base_url(" HTTPS://ACECODE.CC/aceapi/v1/ "));
+    EXPECT_FALSE(is_acemodel_base_url("https://acecode.cc/aceapi/v10"));
+    EXPECT_FALSE(is_acemodel_base_url("https://customers.acecode.cc/aceapi/v1"));
+
+    const std::string account = DesktopCatalog::endpoint;
+    const std::string catalog = constants::ACEMODEL_API_BASE_URL;
+    for (const auto& base : {account, catalog}) {
+        EXPECT_TRUE(is_acemodel_request_url(base + "/responses", "/responses"));
+        EXPECT_TRUE(is_acemodel_request_url(base + "/chat/completions?x=1", "/chat/completions"));
+        EXPECT_FALSE(is_acemodel_request_url(base + "/responses", "/chat/completions"));
+        EXPECT_FALSE(is_acemodel_request_url(base + "/responses/extra", "/responses"));
+        EXPECT_FALSE(is_acemodel_request_url(base + "/models", "/responses"));
+    }
+    EXPECT_TRUE(is_acemodel_request_url("https://ACECODE.CC:443/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("http://acecode.cc/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("https://acecode.cc:8443/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("https://acecode.cc.evil.test/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("https://acecode.cc@evil.test/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("https://evil.test/acecode.cc/aceapi/v1/responses", "/responses"));
+    EXPECT_FALSE(is_acemodel_request_url("", "/responses"));
 }
 
 } // namespace acecode

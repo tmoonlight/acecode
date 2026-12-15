@@ -1,5 +1,6 @@
 #include "provider_request_options.hpp"
 
+#include "config/builtin_model_catalog.hpp"
 #include "llm/llm_provider.hpp"
 #include "utils/sha256.hpp"
 #include "utils/text.hpp"
@@ -23,13 +24,36 @@ bool has_header(const RequestHeaders& headers, const char* lower_name) {
     });
 }
 
+bool is_acemodel_service_url(const std::string& url) {
+    return is_acemodel_request_url(url, "/responses") ||
+        is_acemodel_request_url(url, "/chat/completions");
+}
+
+// Session ids are plain ASCII; anything else is hashed rather than put into a
+// header verbatim.
+std::string session_header_value(const std::string& key) {
+    const bool printable = key.size() <= 128 &&
+        std::all_of(key.begin(), key.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; });
+    return printable ? key : sha256_hex(key);
+}
+
 } // namespace
 
 std::optional<RequestHeaders> ProviderRequestOptions::resolve_headers(
     const RequestHeaders& configured, const std::string& url,
     const ChatRequestOptions* call, std::string& error) const {
     auto headers = resolve_request_headers(configured, error);
-    if (!headers || (!opencode_go && !is_opencode_go_endpoint(url))) return headers;
+    if (!headers) return headers;
+    // The ACEModel relay keeps a conversation on one upstream cache identity
+    // only when a request says which conversation it belongs to. The body's
+    // prompt_cache_key does that on some of its routes, but its key-based
+    // Chat Completions route rebuilds the request and drops the field, so the
+    // same identity also travels in a header every route reads.
+    if (call && !call->prompt_cache_key.empty() && is_acemodel_service_url(url) &&
+        !has_header(*headers, "x-session-id")) {
+        (*headers)["X-Session-Id"] = session_header_value(call->prompt_cache_key);
+    }
+    if (!opencode_go && !is_opencode_go_endpoint(url)) return headers;
 
     if (!has_header(*headers, "x-opencode-session")) {
         // The engine's cache key identifies the conversation across turns and resume.

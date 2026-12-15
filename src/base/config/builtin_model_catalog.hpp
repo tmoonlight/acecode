@@ -19,8 +19,15 @@ bool is_acemodel_provider_id(const std::string& provider_id);
 // returned pointer has process lifetime.
 const ModelEntry* find_acemodel_catalog_model(const std::string& model_id);
 
-// Matches the fixed first-party endpoint while tolerating surrounding
-// whitespace, URL case, and trailing slashes.
+// Matches a first-party ACEModel service address while tolerating surrounding
+// whitespace, URL case, and trailing slashes. The service answers on the
+// catalog address and on the signed-in account address (DesktopCatalog::endpoint).
+// Both are the same relay, so a policy keyed on "is this ACEModel" covers both.
 bool is_acemodel_base_url(const std::string& base_url);
+
+// True when `url` is the given API route (for example "/responses") directly
+// under an ACEModel service address: HTTPS only, default port, query and
+// fragment ignored. Look-alike hosts, other ports and other paths do not match.
+bool is_acemodel_request_url(const std::string& url, const std::string& endpoint_suffix);
 
 } // namespace acecode

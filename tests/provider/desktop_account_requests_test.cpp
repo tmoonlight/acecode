@@ -129,13 +129,24 @@ TEST(DesktopAccountRequests, ResponsesCarryTheSessionCacheKey) {
                      .contains("prompt_cache_key"));
 }
 
-// 触发场景:手填的地址只是长得像账号地址(协议、端口、主机、路径不同,或多了查询
-//           参数),以及同一地址走 Chat Completions。
-// 期望行为:只有与账号 Responses 地址逐字符相同的才启用;其余保持原策略。
-//           账号凭据的适用范围用的是同一个判断,所以这里放宽就等于把令牌发给别处。
-TEST(DesktopAccountRequests, CacheKeyIsLimitedToTheExactResponsesAddress) {
-    expect_cache_key<ResponsesProvider>("https://acecode.cc/aceapi/v1", "base_url", true);
-    expect_cache_key<ResponsesProvider>("https://acecode.cc/aceapi/v1/responses", "full_url", true);
+// 触发场景:用户不走登录,而是在模型设置里手填 acecode.cc 这个地址加自己的密钥,
+//           协议选 Responses 或 Chat Completions(手动添加自定义模型时默认是后者);
+//           地址写法可能带大写、默认端口、结尾斜杠或完整 URL。另有只是长得像的地址。
+// 期望行为:acecode.cc 与 ACEModel 目录地址是同一个服务,两种协议都带会话缓存键;
+//           协议、端口、主机、路径不同的地址不带。
+// 回归:实测(gpt-6-luna,一个会话 10 次请求)手填 acecode.cc 走 Chat Completions
+//       时不带键,第一次之后的命中率只有 11%(钱包密钥)和 45%(普通密钥);
+//       同样的请求带键的接法是 99% 以上。
+TEST(DesktopAccountRequests, ManualAccountAddressSendsTheCacheKeyOnBothProtocols) {
+    for (const auto* base : {"https://acecode.cc/aceapi/v1",
+                             "https://ACECODE.CC:443/aceapi/v1/"}) {
+        expect_cache_key<ResponsesProvider>(base, "base_url", true);
+        expect_cache_key<ChatProvider>(base, "base_url", true);
+    }
+    expect_cache_key<ResponsesProvider>(
+        "https://acecode.cc/aceapi/v1/responses?probe=1", "full_url", true);
+    expect_cache_key<ChatProvider>(
+        "https://acecode.cc/aceapi/v1/chat/completions", "full_url", true);
     for (const auto* base : {"http://acecode.cc/aceapi/v1",
                              "https://acecode.cc:8443/aceapi/v1",
                              "https://acecode.cc.evil.test/aceapi/v1",
@@ -145,12 +156,94 @@ TEST(DesktopAccountRequests, CacheKeyIsLimitedToTheExactResponsesAddress) {
                              "https://acecode.cc/v1",
                              "https://acecode.cc/aceapi/v10"}) {
         expect_cache_key<ResponsesProvider>(base, "base_url", false);
+        expect_cache_key<ChatProvider>(base, "base_url", false);
     }
     expect_cache_key<ResponsesProvider>(
-        "https://acecode.cc/aceapi/v1/responses?probe=1", "full_url", false);
-    expect_cache_key<ResponsesProvider>(
         "https://acecode.cc/aceapi/v1/responses/extra", "full_url", false);
-    expect_cache_key<ChatProvider>("https://acecode.cc/aceapi/v1", "base_url", false);
+    expect_cache_key<ResponsesProvider>(
+        "https://acecode.cc/aceapi/v1/chat/completions", "full_url", false);
+}
+
+// 触发场景:带着账号令牌来源的 provider,地址却不是账号地址本身:只是写法不同
+//           (大写、默认端口、结尾斜杠、多了查询参数),或者是别的主机。
+// 期望行为:缓存键的判断放宽到「同一个服务」之后,账号令牌的范围仍然是逐字符相同
+//           的那一个地址。其余地址一律不向账号要令牌、不发请求,按未登录结束。
+// 回归防护:两个判断如果又合成一个,放宽缓存键就等于把登录令牌发给了别的地址。
+TEST(DesktopAccountRequests, AccountTokenStaysOnTheExactAccountAddress) {
+    for (const auto* url : {"https://ACECODE.CC:443/aceapi/v1/responses",
+                            "https://acecode.cc/aceapi/v1/responses?probe=1",
+                            "https://acecode.cc.evil.test/aceapi/v1/responses",
+                            "https://ge.bigjuan.xyz/aceapi/v1/responses"}) {
+        SCOPED_TRACE(url);
+        ProviderRequestOptions options;
+        options.endpoint_mode = "full_url";
+        OpenAiResponsesProvider provider(url, "", "aurora", 3000, {}, options);
+        int asked = 0;
+        provider.set_account_token_source([&](const std::string&) {
+            ++asked;
+            return DesktopAccessToken{"account-token", false};
+        });
+        const auto events = stream(provider);
+        EXPECT_EQ(asked, 0);
+        const auto* error = last(events, StreamEventType::Error);
+        ASSERT_NE(error, nullptr);
+        EXPECT_EQ(error->provider_error.status_code, 401);
+        EXPECT_NE(error->error.find("login required"), std::string::npos);
+    }
+}
+
+// 触发场景:向 ACEModel 服务(目录地址或 acecode.cc,两种协议)发请求,调用带着会话
+//           缓存键;另有不带键的调用、别的服务的地址、用户自己配了同名请求头、
+//           键里有不适合放进请求头的字符。
+// 期望行为:带键的调用多一个 X-Session-Id 请求头,值就是会话键(含不可见字符或
+//           过长时改用哈希);其余情况不加,用户自己配的值不被覆盖。
+// 回归:中转的普通密钥通道处理 Chat Completions 时会重新组装请求,请求体里的
+//       prompt_cache_key 被丢掉,每个请求在上游都是新的缓存身份。实测只带请求体
+//       里的键 4 次请求 0 命中,加上这个请求头后第 2 次起全中。
+TEST(DesktopAccountRequests, AceModelRequestsCarryTheSessionHeader) {
+    ProviderRequestOptions options;
+    ChatRequestOptions call;
+    call.prompt_cache_key = "20261215_101112_ab12";
+    std::string error;
+    for (const auto* url : {"https://ge.bigjuan.xyz/aceapi/v1/chat/completions",
+                            "https://ge.bigjuan.xyz/aceapi/v1/responses",
+                            "https://acecode.cc/aceapi/v1/chat/completions",
+                            "https://ACECODE.CC:443/aceapi/v1/responses?probe=1"}) {
+        const auto headers = options.resolve_headers({}, url, &call, error);
+        ASSERT_TRUE(headers.has_value()) << error;
+        ASSERT_EQ(headers->count("X-Session-Id"), 1u) << url;
+        EXPECT_EQ(headers->at("X-Session-Id"), call.prompt_cache_key) << url;
+    }
+    for (const auto* url : {"https://api.openai.com/v1/responses",
+                            "https://acecode.cc.evil.test/aceapi/v1/responses",
+                            "http://acecode.cc/aceapi/v1/chat/completions",
+                            "https://acecode.cc/aceapi/v1/models"}) {
+        const auto headers = options.resolve_headers({}, url, &call, error);
+        ASSERT_TRUE(headers.has_value()) << error;
+        EXPECT_EQ(headers->count("X-Session-Id"), 0u) << url;
+    }
+    const char* chat = "https://acecode.cc/aceapi/v1/chat/completions";
+    ChatRequestOptions no_key;
+    EXPECT_EQ(options.resolve_headers({}, chat, &no_key, error)->count("X-Session-Id"), 0u);
+    EXPECT_EQ(options.resolve_headers({}, chat, nullptr, error)->count("X-Session-Id"), 0u);
+
+    const auto configured = options.resolve_headers({{"x-session-id", "mine"}}, chat, &call, error);
+    ASSERT_TRUE(configured.has_value()) << error;
+    EXPECT_EQ(configured->count("X-Session-Id"), 0u);
+    EXPECT_EQ(configured->at("x-session-id"), "mine");
+
+    ChatRequestOptions odd;
+    odd.prompt_cache_key = "会话 one\r\ntwo";
+    const auto hashed = options.resolve_headers({}, chat, &odd, error);
+    ASSERT_TRUE(hashed.has_value()) << error;
+    const auto value = hashed->at("X-Session-Id");
+    EXPECT_EQ(value.size(), 64u);
+    EXPECT_EQ(value.find_first_not_of("0123456789abcdef"), std::string::npos);
+    // 子请求(裁决、侧边对话)的键是「会话 id/用途」这种形式,原样可放进请求头。
+    ChatRequestOptions sub;
+    sub.prompt_cache_key = "20261215_101112_ab12/advisor";
+    EXPECT_EQ(options.resolve_headers({}, chat, &sub, error)->at("X-Session-Id"),
+              sub.prompt_cache_key);
 }
 
 // 触发场景:账号地址明确回 400「不支持 prompt_cache_key」;另有一次 500 带着同样的正文。

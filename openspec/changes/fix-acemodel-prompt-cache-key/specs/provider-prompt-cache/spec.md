@@ -28,6 +28,28 @@
 - **WHEN** 配置的地址仅与桌面端点域名相似，或使用不同路径、协议、端口或附加查询参数
 - **THEN** 不启用桌面 Responses 的缓存键策略，桌面账号凭据适用范围保持不变
 
+### Requirement: 两个服务地址使用同一缓存策略
+系统 SHALL 把 ACEModel 目录地址与桌面账号地址视为同一服务，对两者的 Responses 和 Chat Completions 请求发送会话缓存键，并容忍主机大小写、默认端口、结尾斜杠与查询参数的写法差异。账号令牌的适用范围 SHALL 保持为准确的账号 Responses 地址。
+
+#### Scenario: 手动配置账号地址
+- **WHEN** 用户以自己的密钥配置账号地址并选择 Chat Completions 或 Responses
+- **THEN** 请求携带会话缓存键
+
+#### Scenario: 写法不同的账号地址
+- **WHEN** 带有账号令牌来源的请求指向写法不同的账号地址或目录地址
+- **THEN** 不发送账号令牌，请求以未登录结束
+
+### Requirement: 会话标识同时通过请求头传递
+系统 SHALL 在发往 ACEModel 服务且带有会话缓存键的请求上附加 `X-Session-Id` 请求头，值与缓存键一致；缓存键含不可见字符或过长时使用其摘要。用户已配置同名请求头时不得覆盖。系统不得为此发送 `Idempotency-Key`。
+
+#### Scenario: 普通密钥通道的 Chat Completions
+- **WHEN** 同一会话通过 Chat Completions 连续请求 ACEModel 服务
+- **THEN** 每次请求携带相同的会话请求头，服务端据此保持上游缓存身份
+
+#### Scenario: 其他服务
+- **WHEN** 请求发往 ACEModel 服务以外的地址，或调用没有会话缓存键
+- **THEN** 不附加该请求头
+
 ### Requirement: 已验证端点边界
 系统 SHALL 仅向已验证支持缓存键的端点启用该扩展；不得因模型名称、相似域名或包含 ACEModel 地址的路径而向其他地址启用扩展。
 

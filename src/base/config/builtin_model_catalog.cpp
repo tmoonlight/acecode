@@ -1,4 +1,5 @@
 #include "builtin_model_catalog.hpp"
+#include "config/config.hpp"
 #include "utils/constants.hpp"
 
 #include <algorithm>
@@ -79,9 +80,27 @@ const ModelEntry* find_acemodel_catalog_model(const std::string& model_id) {
 }
 
 bool is_acemodel_base_url(const std::string& base_url) {
+    const auto normalized = normalize_base_url(base_url);
     const auto& canonical = acemodel_catalog_provider().base_url;
-    return canonical.has_value() &&
-           normalize_base_url(base_url) == normalize_base_url(*canonical);
+    return (canonical.has_value() && normalized == normalize_base_url(*canonical)) ||
+           normalized == normalize_base_url(DesktopCatalog::endpoint);
+}
+
+bool is_acemodel_request_url(const std::string& url, const std::string& endpoint_suffix) {
+    if (lower_ascii(url.substr(0, 8)) != "https://") return false;
+    const auto authority_end = url.find('/', 8);
+    if (authority_end == std::string::npos) return false;
+    auto authority = lower_ascii(url.substr(8, authority_end - 8));
+    if (authority.size() > 4 && authority.compare(authority.size() - 4, 4, ":443") == 0) {
+        authority.resize(authority.size() - 4);
+    }
+    const auto path_end = url.find_first_of("?#", authority_end);
+    auto path = url.substr(authority_end, path_end - authority_end);
+    if (path.size() < endpoint_suffix.size() ||
+        path.compare(path.size() - endpoint_suffix.size(), endpoint_suffix.size(),
+                     endpoint_suffix) != 0) return false;
+    path.resize(path.size() - endpoint_suffix.size());
+    return is_acemodel_base_url("https://" + authority + path);
 }
 
 } // namespace acecode
