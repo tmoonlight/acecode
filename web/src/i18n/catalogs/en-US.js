@@ -118,6 +118,11 @@ export const enUS = {
     kindBuiltin: 'Built-in tool',
     kindCommand: 'Command',
     kindSkill: 'Skill',
+    groups: {
+      projectSkills: 'Project skills',
+      commands: 'Commands',
+      globalSkills: 'Global skills',
+    },
     descriptions: {
       advisor: 'Choose an advisor for this session',
       init: 'Analyze this codebase and generate (or improve) AGENTS.md',

@@ -1,4 +1,5 @@
 #include "web/server_impl.hpp"
+#include "web/desktop_account_callback.hpp"
 #include "web/handlers/desktop_account.hpp"
 #include "config/saved_models_revision.hpp"
 
@@ -59,20 +60,13 @@ void WebServer::Impl::register_desktop_account() {
             return crow::response(403);
         const char* state = req.url_params.get("state");
         const char* code = req.url_params.get("code");
-        bool ok = false;
         try {
-            if (state) ok = desktop_account->callback(state, code ? code : "");
+            const bool ok = state && desktop_account->callback(state, code ? code : "");
             publish();
+            return desktop_account_callback_response(ok);
         } catch (...) {
             return crow::response(503);
         }
-        crow::response response(ok ? 200 : 400, ok
-            ? "登录成功，可以返回 ACECode。"
-            : "登录未完成，请返回 ACECode 重试。");
-        response.add_header("Content-Type", "text/plain; charset=utf-8");
-        response.add_header("Cache-Control", "no-store");
-        response.add_header("Referrer-Policy", "no-referrer");
-        return response;
     });
 }
 } // namespace acecode::web

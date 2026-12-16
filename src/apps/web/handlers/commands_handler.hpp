@@ -26,7 +26,10 @@ struct AppConfig;
 namespace acecode::web {
 
 // 拼装 GET /api/commands 响应:
-//   {builtins: [{name,description,aliases?}], commands: [{name,description}], skills: [...]}
+//   {builtins: [{name,description,aliases?}], commands: [{name,description}],
+//    skills: [{name,description,path,mention,source}]}
+// skills[].source 是 "project" / "global"(规则见 skill_init.hpp::skill_source),
+// 前端据此把项目技能分组排在菜单最前。
 // builtin 的别名不单独成条,放在 aliases 数组里。
 // builtins 顺序固定 init→compact→goal→plan;commands/skills 按 name 字典序。
 //

@@ -1,3 +1,4 @@
+#include "web/desktop_account_callback.hpp"
 #include "web/handlers/desktop_account.hpp"
 #include "web/handlers/image_generation_handler.hpp"
 #include "web/handlers/models_handler.hpp"
@@ -24,6 +25,44 @@
 namespace acecode::web {
 namespace {
 using Json = nlohmann::json;
+
+TEST(DesktopAccount, SuccessfulCallbackOffersCloseAndManualFallback) {
+    auto page = desktop_account_callback_response(true);
+    EXPECT_EQ(page.code, 200);
+    EXPECT_EQ(page.get_header_value("Content-Type"), "text/html; charset=utf-8");
+    EXPECT_EQ(page.get_header_value("Cache-Control"), "no-store");
+    EXPECT_EQ(page.get_header_value("Referrer-Policy"), "no-referrer");
+    EXPECT_NE(page.body.find("登录成功"), std::string::npos);
+    EXPECT_NE(page.body.find("返回 ACECode"), std::string::npos);
+    EXPECT_NE(page.body.find("关闭此页面</button>"), std::string::npos);
+    EXPECT_NE(page.body.find("window.close()"), std::string::npos);
+    EXPECT_NE(page.body.find("手动关闭"), std::string::npos);
+
+    // If the CSP and markup drift apart, the browser silently disables the button.
+    const auto& policy = page.get_header_value("Content-Security-Policy");
+    EXPECT_NE(policy.find("default-src 'none'"), std::string::npos);
+    const std::string prefix = "script-src 'nonce-";
+    const auto start = policy.find(prefix);
+    ASSERT_NE(start, std::string::npos);
+    const auto value = start + prefix.size();
+    const auto end = policy.find('\'', value);
+    ASSERT_NE(end, std::string::npos);
+    ASSERT_GT(end, value);
+    const auto nonce = policy.substr(value, end - value);
+    EXPECT_NE(page.body.find("<script nonce=\"" + nonce + "\""), std::string::npos);
+    EXPECT_NE(page.body.find("<style nonce=\"" + nonce + "\""), std::string::npos);
+    EXPECT_NE(policy.find("style-src 'nonce-" + nonce + "'"), std::string::npos);
+    EXPECT_EQ(desktop_account_callback_response(true).body.find(nonce), std::string::npos);
+}
+
+TEST(DesktopAccount, UnfinishedCallbackKeepsPlainRetryMessage) {
+    auto page = desktop_account_callback_response(false);
+    EXPECT_EQ(page.code, 400);
+    EXPECT_EQ(page.get_header_value("Content-Type"), "text/plain; charset=utf-8");
+    EXPECT_EQ(page.get_header_value("Cache-Control"), "no-store");
+    EXPECT_EQ(page.get_header_value("Referrer-Policy"), "no-referrer");
+    EXPECT_EQ(page.body, "登录未完成，请返回 ACECode 重试。");
+}
 
 TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
     EXPECT_EQ(DesktopAccount::challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),

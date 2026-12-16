@@ -375,6 +375,26 @@ TEST_F(SkillInitOpencodeTest, ExpertAllowlistOverridesGlobalPolicyAndKeepsBundle
     EXPECT_TRUE(explicit_none.list().empty());
 }
 
+// 场景:设置 > 技能与输入框斜杠菜单都用 skill_source 判定「项目 / 全局」。
+// 期望:scan_root 写法不同(带 sub/..)但规范化后是项目根之一 → project;全局根 → global;
+// 插件技能即使 scan_root 恰好与项目根相同也算 global(插件装在数据目录,与设置页一致)。
+TEST(SkillSourceTest, ScanRootDecidesProjectAndPluginSkillsStayGlobal) {
+    const fs::path project_root = fs::path("work") / "app" / ".acecode" / "skills";
+    const auto keys = acecode::skill_root_keys({project_root});
+
+    acecode::SkillMetadata project_skill;
+    project_skill.scan_root = fs::path("work") / "app" / "sub" / ".." / ".acecode" / "skills";
+    EXPECT_STREQ(acecode::skill_source(project_skill, keys), "project");
+
+    acecode::SkillMetadata global_skill;
+    global_skill.scan_root = fs::path("home") / ".acecode" / "skills";
+    EXPECT_STREQ(acecode::skill_source(global_skill, keys), "global");
+
+    acecode::SkillMetadata plugin_skill = project_skill;
+    plugin_skill.plugin = "demo";
+    EXPECT_STREQ(acecode::skill_source(plugin_skill, keys), "global");
+}
+
 // 安装后的首次启动会同步默认 skills。杀毒软件、同步器或另一条初始化
 // 路径可能恰好在扫描期间替换目录项；这种瞬时文件系统变化只能让该项被
 // 跳过，不能让 std::filesystem_error 逃出并终止整个 daemon。

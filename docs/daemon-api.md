@@ -4075,7 +4075,11 @@ URL. Open it with the system browser. Never log that URL or the callback query.
 
 `GET /api/desktop/account/callback` is the system browser return path on the
 exact 127.0.0.1 listener. It consumes an outstanding state and exchanges a
-one-time code with PKCE S256. Desktop stores the rotating refresh credential
+one-time code with PKCE S256. Success returns a self-contained HTML page (200)
+with a close button and a manual close hint when the browser keeps the tab open.
+An incomplete login returns the retry message as plain text (400). Neither
+response is cached or includes the callback parameters.
+Desktop stores the rotating refresh credential
 using the OS vault when available. A failed probe hides new login only.
 The website wallet key stays on the server. Account credentials do not appear
 in model configuration, settings responses or session records.

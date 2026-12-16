@@ -118,6 +118,11 @@ export const zhCN = {
     kindBuiltin: '内置工具',
     kindCommand: '命令',
     kindSkill: '技能',
+    groups: {
+      projectSkills: '项目技能',
+      commands: '命令',
+      globalSkills: '全局技能',
+    },
     descriptions: {
       advisor: '选择本会话的顾问模型',
       init: '分析此代码库并生成（或改进）AGENTS.md',

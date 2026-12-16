@@ -255,4 +255,21 @@ void initialize_skill_registry(SkillRegistry& skill_registry,
     skill_registry.scan();
 }
 
+std::unordered_set<std::string> skill_root_keys(
+    const std::vector<std::filesystem::path>& roots) {
+    std::unordered_set<std::string> keys;
+    for (const auto& root : roots) {
+        keys.insert(path_to_utf8(root.lexically_normal()));
+    }
+    return keys;
+}
+
+const char* skill_source(const SkillMetadata& skill,
+                         const std::unordered_set<std::string>& project_root_keys) {
+    // 插件技能装在数据目录里,哪怕插件是在项目层启用的,也算全局(与设置页一致)。
+    if (!skill.plugin.empty()) return "global";
+    return project_root_keys.count(path_to_utf8(skill.scan_root.lexically_normal()))
+        ? "project" : "global";
+}
+
 } // namespace acecode
