@@ -63,6 +63,9 @@ struct HostServices {
     std::function<void(im::line::LineTransportOptions&)> tune_line;
     // 外部平台插件:测试缩短退避与超时。
     std::function<void(im::plugin::PluginTransportOptions&)> tune_plugin;
+    // 插件自带的平台交还插件选项(连接程序的 set_options 事件)。在连接程序的读线程上调用,
+    // 只能写选项、不能等别的线程(停这个连接程序要等读线程结束)。为空时不向插件宣称支持。
+    std::function<void(const std::string& platform, const nlohmann::json& options)> plugin_options;
 };
 
 } // namespace acecode::channels::core

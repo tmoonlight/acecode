@@ -63,8 +63,9 @@ target_link_libraries(acecode_base_core
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(acecode_base_core PRIVATE ${ACECODE_NATIVE_BRIDGE_MAC_SOURCES})
+    # plugins/plugin_secret_store 把敏感插件选项存进钥匙串。
     target_link_libraries(acecode_base_core PRIVATE
-        "-framework AppKit" "-framework UserNotifications")
+        "-framework AppKit" "-framework UserNotifications" "-framework Security")
 elseif(WIN32)
     target_link_libraries(acecode_base_core PRIVATE
         bcrypt advapi32 ws2_32 ole32 oleaut32 uuid shell32 user32 gdi32 msimg32 winmm)

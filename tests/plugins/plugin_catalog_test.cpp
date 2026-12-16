@@ -123,8 +123,9 @@ TEST(PluginStore, MutationsPersistAndReportMissingPlugins) {
     EXPECT_EQ(state.dismissed_bundled, (std::vector<std::string>{"alpha"}));
 }
 
-// 场景:设置页 / CLI 提交的选项值:类型不对、未声明的 key、敏感选项、合法值。
-// 期望:前三种拒绝并给出原因,合法值原样通过。
+// 场景:设置页 / CLI 提交的选项值:类型不对、未声明的 key、超出范围、敏感选项、合法值。
+// 期望:类型不对、未声明、超范围拒绝并给出原因;敏感选项收字符串与 null(规整成空串 = 清除),
+// 合法值原样通过。回归:以前敏感选项一律拒收,插件只好把密钥写成普通字符串明文保存。
 TEST(PluginStore, ValidatesOptionValuesAgainstManifest) {
     PluginManifest manifest;
     manifest.user_config.push_back({"on", "boolean", "On"});
@@ -138,7 +139,13 @@ TEST(PluginStore, ValidatesOptionValuesAgainstManifest) {
     std::string error;
     EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"on", "yes"}}, &error));
     EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"nope", 1}}, &error));
-    EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"secret", "x"}}, &error));
+    // 敏感选项接受字符串(存进凭据库)和 null(清除);别的类型、超过 2048 字节都不收。
+    EXPECT_TRUE(validate_plugin_option_values(manifest, json{{"secret", "x"}}, &error));
+    EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"secret", 12}}, &error));
+    EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"secret", std::string(2049, 'k')}}, &error));
+    const auto cleared = validate_plugin_option_values(manifest, json{{"secret", nullptr}}, &error);
+    ASSERT_TRUE(cleared.has_value());
+    EXPECT_EQ((*cleared)["secret"], "");
     EXPECT_FALSE(validate_plugin_option_values(manifest, json{{"count", 9}}, &error));
     const auto ok = validate_plugin_option_values(manifest, json{{"on", true}, {"count", 3}}, &error);
     ASSERT_TRUE(ok.has_value());

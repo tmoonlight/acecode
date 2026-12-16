@@ -6,6 +6,39 @@ function optionalBool(value) {
   return typeof value === 'boolean' ? value : null;
 }
 
+// 设置页按钮(说明文件 settingsActions)。kind:url / connector / command / page。
+export function normalizePluginAction(raw) {
+  const a = raw && typeof raw === 'object' ? raw : {};
+  return {
+    id: String(a.id || ''),
+    title: String(a.title || a.id || ''),
+    kind: String(a.kind || ''),
+    hidden: a.hidden === true,
+    url: String(a.url || ''),
+    action: String(a.action || ''),
+    command: String(a.command || ''),
+    resident: a.resident === true,
+    trusted: a.trusted === true,
+    page: String(a.page || ''),
+    externalOrigins: Array.isArray(a.externalOrigins) ? a.externalOrigins.map(String) : [],
+  };
+}
+
+function normalizePluginOption(o) {
+  return {
+    key: String(o?.key || ''),
+    type: String(o?.type || 'string'),
+    title: String(o?.title || o?.key || ''),
+    description: String(o?.description || ''),
+    sensitive: o?.sensitive === true,
+    // 敏感选项只写不读:服务端只说填没填。
+    hasValue: o?.hasValue === true,
+    value: o?.sensitive === true || o?.value === undefined ? null : o.value,
+    min: typeof o?.min === 'number' ? o.min : undefined,
+    max: typeof o?.max === 'number' ? o.max : undefined,
+  };
+}
+
 export function normalizePlugin(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const list = (value) => (Array.isArray(value) ? value : []);
@@ -49,16 +82,11 @@ export function normalizePlugin(raw) {
       url: String(m?.url || ''),
     })).filter((m) => m.id),
     effects: list(p.effects).map((e) => String(e?.name || '')).filter(Boolean),
-    options: list(p.options).map((o) => ({
-      key: String(o?.key || ''),
-      type: String(o?.type || 'string'),
-      title: String(o?.title || o?.key || ''),
-      description: String(o?.description || ''),
-      sensitive: o?.sensitive === true,
-      value: o?.value === undefined ? null : o.value,
-      min: typeof o?.min === 'number' ? o.min : undefined,
-      max: typeof o?.max === 'number' ? o.max : undefined,
-    })).filter((o) => o.key),
+    options: list(p.options).map(normalizePluginOption).filter((o) => o.key),
+    optionsRevision: Number.isFinite(Number(p.optionsRevision)) ? Number(p.optionsRevision) : 0,
+    actions: list(p.actions).map(normalizePluginAction).filter((a) => a.id && a.kind),
+    // 还在运行的 command 动作(常驻的按钮旁边有「停止」)。
+    runningActions: list(p.runningActions).map(String).filter(Boolean),
     compat: {
       converted: list(compat.converted),
       ignored: list(compat.ignored),
@@ -111,6 +139,10 @@ export function pluginRunsAndUrls(plugin) {
     if (server.command) runs.push(server.command);
     if (server.url) urls.push(server.url);
   }
+  for (const action of plugin.actions || []) {
+    if (action.kind === 'command' && action.command) runs.push(action.command);
+    if (action.kind === 'url' && action.url) urls.push(action.url);
+  }
   return { runs, urls };
 }
 
@@ -125,7 +157,7 @@ export function compatItemText(item) {
     case 'hook_event': return `ACECode 不会触发的钩子事件：${detail}`;
     case 'hook_handler_type': return `只运行命令型钩子，已跳过：${detail}`;
     case 'hook_async': return `异步钩子已跳过：${detail}`;
-    case 'sensitive_option': return `暂不支持敏感选项：${detail}`;
+    case 'settings_action': return `设置页按钮写法有误：${detail}`;
     case 'mcp_server': return detail;
     case 'channel_manifest': return `消息通道清单有问题：${detail}`;
     case 'posix_hook': return `${detail} 钩子需要 POSIX shell，在 Windows 上会失败`;
@@ -142,6 +174,8 @@ export function pluginsAwaitingHookTrust(rawPlugins) {
 }
 
 export function pluginOptionPatch(option, rawValue) {
+  // 敏感选项:字符串存进系统凭据库,null 清除。
+  if (option.sensitive) return { [option.key]: rawValue == null || rawValue === '' ? null : String(rawValue) };
   if (option.type === 'boolean') return { [option.key]: rawValue === true };
   if (option.type === 'number') {
     const value = Number(rawValue);
@@ -159,4 +193,50 @@ export function importableClaudePlugins(data) {
     exists: p?.exists === true,
     imported: p?.imported === true,
   })).filter((p) => p.id);
+}
+
+// 设置页上要画成按钮的动作:不画 hidden 的,也不画这个版本还不支持的 kind。
+export const RENDERED_ACTION_KINDS = ['url', 'connector', 'command'];
+export function visiblePluginActions(plugin, kinds = RENDERED_ACTION_KINDS) {
+  return (plugin?.actions || []).filter((action) => !action.hidden && kinds.includes(action.kind));
+}
+
+// WebSocket plugin_options_changed:就地换掉这个插件的选项。比手上的 revision 旧的事件丢掉
+// (先到的接口返回可能已经比广播新)。
+export function applyPluginOptionsEvent(list, payload) {
+  const name = String(payload?.plugin || '');
+  const revision = Number(payload?.revision);
+  if (!name || !Array.isArray(payload?.options)) return list;
+  let touched = false;
+  const next = list.map((plugin) => {
+    if (plugin.name !== name) return plugin;
+    if (Number.isFinite(revision) && revision < plugin.optionsRevision) return plugin;
+    touched = true;
+    return {
+      ...plugin,
+      options: payload.options.map(normalizePluginOption).filter((o) => o.key),
+      optionsRevision: Number.isFinite(revision) ? revision : plugin.optionsRevision,
+    };
+  });
+  return touched ? next : list;
+}
+
+// WebSocket plugin_action 的 started / exit:更新「还在运行」的动作。
+export function applyPluginActionEvent(list, payload) {
+  const name = String(payload?.plugin || '');
+  const action = String(payload?.action || '');
+  const type = String(payload?.type || '');
+  if (!name || !action || (type !== 'started' && type !== 'exit')) return list;
+  let touched = false;
+  const next = list.map((plugin) => {
+    if (plugin.name !== name) return plugin;
+    const running = plugin.runningActions.filter((id) => id !== action);
+    if (type === 'started') running.push(action);
+    if (running.length === plugin.runningActions.length && running.every((id, i) => id === plugin.runningActions[i])) {
+      return plugin;
+    }
+    touched = true;
+    return { ...plugin, runningActions: running };
+  });
+  return touched ? next : list;
 }

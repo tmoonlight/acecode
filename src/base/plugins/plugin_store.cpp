@@ -1,7 +1,9 @@
 #include "plugins/plugin_store.hpp"
 
+#include "plugins/plugin_secret_store.hpp"
 #include "utils/state_file.hpp"
 #include "utils/utf8_path.hpp"
+#include "utils/uuid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +60,7 @@ std::string plugin_data_dir(const std::string& data_dir, const std::string& name
 }
 
 json installed_plugin_to_json(const InstalledPlugin& plugin) {
-    return json{
+    json out{
         {"version", plugin.version},
         {"path", plugin.install_path},
         {"enabled", plugin.enabled},
@@ -67,6 +69,14 @@ json installed_plugin_to_json(const InstalledPlugin& plugin) {
         {"installed_at", plugin.installed_at},
         {"updated_at", plugin.updated_at},
     };
+    // 新字段只在有内容时写,旧记录的文件保持原样。
+    if (!plugin.secret_keys.empty()) out["secrets"] = plugin.secret_keys;
+    if (plugin.options_revision > 0) out["options_revision"] = plugin.options_revision;
+    if (!plugin.options_changed.empty()) out["options_changed"] = plugin.options_changed;
+    if (plugin.trusted_actions.is_object() && !plugin.trusted_actions.empty()) {
+        out["trusted_actions"] = plugin.trusted_actions;
+    }
+    return out;
 }
 
 InstalledPlugin installed_plugin_from_json(const std::string& name, const json& value) {
@@ -83,6 +93,22 @@ InstalledPlugin installed_plugin_from_json(const std::string& name, const json& 
     }
     plugin.installed_at = value.value("installed_at", std::string{});
     plugin.updated_at = value.value("updated_at", std::string{});
+    if (value.contains("secrets") && value["secrets"].is_array()) {
+        for (const auto& key : value["secrets"]) {
+            if (key.is_string()) plugin.secret_keys.push_back(key.get<std::string>());
+        }
+    }
+    if (value.contains("options_revision") && value["options_revision"].is_number_integer()) {
+        plugin.options_revision = value["options_revision"].get<std::int64_t>();
+    }
+    if (value.contains("options_changed") && value["options_changed"].is_array()) {
+        for (const auto& key : value["options_changed"]) {
+            if (key.is_string()) plugin.options_changed.push_back(key.get<std::string>());
+        }
+    }
+    if (value.contains("trusted_actions") && value["trusted_actions"].is_object()) {
+        plugin.trusted_actions = value["trusted_actions"];
+    }
     return plugin;
 }
 
@@ -102,6 +128,9 @@ PluginStoreState read_plugin_store(const std::string& data_dir) {
         for (const auto& item : raw["dismissed_bundled"]) {
             if (item.is_string()) state.dismissed_bundled.push_back(item.get<std::string>());
         }
+    }
+    if (raw.is_object() && raw.contains("secret_store_id") && raw["secret_store_id"].is_string()) {
+        state.secret_store_id = raw["secret_store_id"].get<std::string>();
     }
     return state;
 }
@@ -164,6 +193,52 @@ bool set_plugin_options(const std::string& data_dir,
     return ok && found;
 }
 
+bool update_installed_plugin(const std::string& data_dir,
+                             const std::string& name,
+                             const std::function<bool(InstalledPlugin&)>& mutate,
+                             std::string* error) {
+    bool found = false;
+    const bool ok = mutate_registry(data_dir, [&name, &mutate, &found](json& state) {
+        auto& plugins = state["plugins"];
+        if (!plugins.contains(name) || !plugins[name].is_object()) return false;
+        found = true;
+        auto record = installed_plugin_from_json(name, plugins[name]);
+        if (!mutate(record)) return false;
+        // 只改这几个由本函数管理的键,记录里别的键(旧版本或更新版本写的)原样留着。
+        auto& entry = plugins[name];
+        const json next = installed_plugin_to_json(record);
+        for (auto it = next.begin(); it != next.end(); ++it) entry[it.key()] = it.value();
+        for (const char* key : {"secrets", "options_revision", "options_changed", "trusted_actions"}) {
+            if (!next.contains(key)) entry.erase(key);
+        }
+        return true;
+    }, error);
+    if (ok && !found && error) *error = "plugin is not installed: " + name;
+    return ok && found;
+}
+
+std::string plugin_secret_store_id(const std::string& data_dir, bool create) {
+    const json raw = read_state_json_at(plugin_registry_path(data_dir));
+    if (raw.is_object() && raw.contains("secret_store_id") && raw["secret_store_id"].is_string()) {
+        const auto id = raw["secret_store_id"].get<std::string>();
+        if (!id.empty()) return id;
+    }
+    if (!create) return {};
+    std::string id;
+    const bool ok = mutate_registry(data_dir, [&id](json& state) {
+        if (state.contains("secret_store_id") && state["secret_store_id"].is_string() &&
+            !state["secret_store_id"].get<std::string>().empty()) {
+            id = state["secret_store_id"].get<std::string>();  // 别的进程刚写过
+            return false;
+        }
+        id = generate_uuid();
+        id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
+        state["secret_store_id"] = id;
+        return true;
+    }, nullptr);
+    return ok ? id : std::string{};
+}
+
 bool erase_installed_plugin(const std::string& data_dir,
                             const std::string& name,
                             bool dismiss_bundled,
@@ -222,11 +297,24 @@ std::optional<json> validate_plugin_option_values(const PluginManifest& manifest
             if (error) *error = "unknown option: " + it.key();
             return std::nullopt;
         }
-        if (found->sensitive) {
-            if (error) *error = "sensitive options are not supported yet: " + it.key();
-            return std::nullopt;
-        }
         const json& value = it.value();
+        if (found->sensitive) {
+            // null / 空串 = 清除;值本身由 write_plugin_options 存进凭据库。
+            if (value.is_null()) {
+                out[it.key()] = std::string{};
+                continue;
+            }
+            if (!value.is_string()) {
+                if (error) *error = "option " + it.key() + " must be a string";
+                return std::nullopt;
+            }
+            if (value.get<std::string>().size() > kMaxSensitiveOptionBytes) {
+                if (error) *error = "option " + it.key() + " is too long";
+                return std::nullopt;
+            }
+            out[it.key()] = value;
+            continue;
+        }
         if (found->type == "boolean") {
             if (!value.is_boolean()) {
                 if (error) *error = "option " + it.key() + " must be true or false";

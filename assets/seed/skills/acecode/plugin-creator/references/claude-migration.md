@@ -39,7 +39,6 @@ command = event.get("tool_input", {}).get("command", "")
 | ACECode 不会触发的钩子事件 | 比如 `SubagentStart`、`SubagentStop`、`Notification` | 挪到 ACECode 支持的事件上，或者删掉 |
 | 只运行命令型钩子 | `prompt`、`agent`、`http` 类型的钩子 | 改成 `command` 类型调用脚本 |
 | 不支持的字段 | `lspServers`、`outputStyles` 等 | 不影响其它组件；告诉用户这部分不生效 |
-| 敏感选项 | `sensitive: true` 的 `userConfig` | 改为让用户通过环境变量提供，或去掉 `sensitive` 并提醒用户值会明文保存 |
 
 ## 技能正文里的 Claude 专有写法
 

@@ -214,7 +214,8 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
         <PluginDetailView plugin={selectedPlugin} entry={selectedEntry} busy={data.busy} workspace={workspace}
           onBack={() => setSelected(null)} onToggle={data.togglePlugin} onLayer={data.setLayer}
           onOption={data.setOption} onRemove={rowHandlers.onRemove} onInstall={install}
-          onTrustHooks={(plugin) => setTrustQueue([plugin])} />
+          onTrustHooks={(plugin) => setTrustQueue([plugin])}
+          onAction={data.runAction} onStopAction={data.stopAction} />
         {dialogs}
       </>
     );

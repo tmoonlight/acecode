@@ -410,6 +410,10 @@ bool PipedProcess::wait_exit(int timeout_ms) {
     return process_.wait_exit(timeout_ms);
 }
 
+int PipedProcess::exit_code() const {
+    return process_.exit_code();
+}
+
 void PipedProcess::kill_child() {
     process_.kill();
 }

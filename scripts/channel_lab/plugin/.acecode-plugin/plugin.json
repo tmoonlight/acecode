@@ -24,6 +24,42 @@
       "title": "运行目录",
       "description": "演示 IM 的运行目录;留空时用系统临时目录下的 acecode-channel-lab",
       "default": ""
+    },
+    "accountName": {
+      "type": "string",
+      "title": "账号",
+      "description": "连上演示 IM 后由连接程序回填",
+      "default": ""
+    },
+    "apiToken": {
+      "type": "string",
+      "title": "演示口令",
+      "description": "演示敏感选项:存进系统凭据库,连接程序从环境变量读",
+      "sensitive": true
     }
-  }
+  },
+  "settingsActions": [
+    {
+      "id": "open-im",
+      "title": "打开演示 IM",
+      "kind": "connector",
+      "action": "open"
+    },
+    {
+      "id": "relogin",
+      "title": "重新连接",
+      "kind": "connector",
+      "action": "login"
+    },
+    {
+      "id": "check",
+      "title": "检查演示 IM",
+      "kind": "command",
+      "command": "bin/connector",
+      "commandWindows": "bin/connector.cmd",
+      "args": [
+        "--check"
+      ]
+    }
+  ]
 }

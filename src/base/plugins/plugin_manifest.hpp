@@ -50,6 +50,27 @@ struct EffectSpec {
     std::string option;               // 由哪个 boolean 选项控制,空 = 始终播放
 };
 
+// ACECode 扩展:设置页上的按钮(只在 .acecode-plugin 里生效,openspec add-plugin-settings-actions)。
+//   url        外部浏览器打开 url
+//   connector  把 action 交给这个插件正在运行的消息通道连接程序
+//   command    运行插件里的程序(一次性或常驻),第一次运行前要用户确认
+//   page       插件自带的网页配置页,放进隔离框
+struct SettingsActionSpec {
+    std::string id;
+    std::string title;
+    std::string kind;
+    bool hidden = false;                // 不画按钮,只给插件页面调用
+    std::string url;                    // url
+    std::string action;                 // connector:发给连接程序的 action 名
+    std::string command;                // command:插件内相对路径
+    std::string command_windows;        // command:Windows 上改用的程序
+    std::vector<std::string> args;      // command
+    int timeout_ms = 60000;             // command 一次性运行的超时
+    bool resident = false;              // command:常驻,同一动作只留一个实例
+    std::string page;                   // page:插件内相对路径
+    std::vector<std::string> external_origins; // page:openExternal 不用确认的来源
+};
+
 struct ManifestDiagnostic {
     std::string severity; // "error" | "warning"
     std::string code;
@@ -80,6 +101,9 @@ struct PluginManifest {
 
     std::vector<UserConfigOption> user_config;
     std::vector<EffectSpec> effects;
+    std::vector<SettingsActionSpec> settings_actions;
+    // 写错、被整条跳过的设置页动作(原因),进兼容性报告的「需要作者修改」。
+    std::vector<std::string> settings_action_problems;
 
     // ACECode 不支持、已忽略的字段(lspServers / outputStyles / channels ...)。
     std::vector<std::string> ignored_fields;
@@ -90,6 +114,12 @@ struct ManifestLoadResult {
     std::vector<ManifestDiagnostic> diagnostics;
     bool has_error() const;
 };
+
+// command 动作的定义指纹(命令、Windows 命令、参数、是否常驻的 SHA-256):用户确认过的动作
+// 记的是它,插件升级后定义变了要重新确认。
+std::string settings_action_fingerprint(const SettingsActionSpec& action);
+// 给用户看的命令行(插件内相对路径 + 参数;有 Windows 命令时两个都列)。
+std::string settings_action_command_line(const SettingsActionSpec& action);
 
 // 插件名:小写字母、数字、连字符,1 到 64 个字符,字母开头。
 bool is_valid_plugin_name(const std::string& name);

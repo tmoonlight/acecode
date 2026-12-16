@@ -1,47 +1,150 @@
 // 插件详情:已安装的插件或官方目录里的条目。结构照 Claude 桌面版:返回、图标与名字、
 // 一行作者 / 版本 / 组成、右侧操作;下面是「概览 / 内容 / 设置」页签。
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
-import { pluginRunsAndUrls } from '../lib/plugins.js';
+import { pluginRunsAndUrls, visiblePluginActions } from '../lib/plugins.js';
 import { kindPhrase, pluginComponentCounts, pluginHooksPending, pluginPublisher } from '../lib/pluginsPage.js';
 import { requestOpenSetting } from '../lib/settingsNavigation.js';
 import { Toggle } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Badge, OfficialMark, PluginIcon, PluginMoreMenu, primaryButtonClass, secondaryButtonClass } from './PluginParts.jsx';
-import { CompatList, ComponentRow, RunsList } from './PluginDialogs.jsx';
+import { ActionTrustDialog, CompatList, ComponentRow, RunsList } from './PluginDialogs.jsx';
 
 const selectClass = 'min-w-0 max-w-full h-8 px-2 rounded-md border border-border bg-surface-alt text-fg text-[12px] outline-none focus:border-accent';
 const SOURCE_TEXT = { bundled: '随 ACECode 预装', official: '官方插件', claude: '从 Claude Code 导入', local: '本地文件夹', zip: '本地 .zip' };
 
-function OptionRow({ option, disabled, onChange }) {
-  const [draft, setDraft] = useState(option.value ?? '');
-  useEffect(() => { setDraft(option.value ?? ''); }, [option.value]);
+const inputClass = 'w-48 h-7 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition';
+
+// 敏感选项只写不读:输入框永远是空的,已保存时占位文字说明,旁边可以清除。
+function SecretInput({ option, disabled, onChange }) {
+  const [draft, setDraft] = useState('');
   const commit = () => {
+    if (!draft) return;
+    onChange(option, draft);
+    setDraft('');
+  };
+  return (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <input
+        aria-label={option.title}
+        type="password"
+        autoComplete="new-password"
+        value={draft}
+        placeholder={option.hasValue ? '已保存' : ''}
+        disabled={disabled}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+        className={inputClass}
+      />
+      {option.hasValue && (
+        <button type="button" className={secondaryButtonClass} disabled={disabled} onClick={() => onChange(option, null)}>
+          清除
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OptionRow({ option, disabled, highlighted = false, onChange }) {
+  const [draft, setDraft] = useState(option.value ?? '');
+  // 正在输入时别处改了这个选项:不覆盖用户的输入,标出来;失焦提交后以用户的为准。
+  const [stale, setStale] = useState(false);
+  const focused = useRef(false);
+  const lastValue = useRef(option.value ?? '');
+  useEffect(() => {
+    const next = option.value ?? '';
+    const dirty = String(draft) !== String(lastValue.current);
+    lastValue.current = next;
+    if (focused.current && dirty) {
+      setStale(true);
+      return;
+    }
+    setDraft(next);
+    setStale(false);
+  }, [option.value]);
+  const commit = () => {
+    setStale(false);
     if (String(draft) !== String(option.value ?? '')) onChange(option, draft);
   };
   return (
-    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+    <div data-plugin-option={option.key} className={clsx(
+      'flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border mb-2 transition-colors',
+      highlighted ? 'border-accent' : 'border-border',
+    )}>
       <div className="min-w-0">
         <div className="text-[13px] font-medium">{option.title}</div>
         {option.description && <div className="text-[11px] text-fg-mute mt-0.5">{option.description}</div>}
       </div>
       {option.sensitive ? (
-        <span className="text-[11px] text-fg-mute shrink-0">暂不支持</span>
+        <SecretInput option={option} disabled={disabled} onChange={onChange} />
       ) : option.type === 'boolean' ? (
         <Toggle on={option.value === true} disabled={disabled} ariaLabel={option.title}
           onChange={(next) => onChange(option, next)} />
       ) : (
-        <input
-          aria-label={option.title}
-          type={option.type === 'number' ? 'number' : 'text'}
-          value={draft}
-          disabled={disabled}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-          className="w-48 h-7 px-2 text-[12px] rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition"
-        />
+        <div className="flex items-center gap-2 shrink-0">
+          {stale && <span className="text-[11px] text-warn">已在别处更新</span>}
+          <input
+            aria-label={option.title}
+            type={option.type === 'number' ? 'number' : 'text'}
+            value={draft}
+            disabled={disabled}
+            onFocus={() => { focused.current = true; }}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => { focused.current = false; commit(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+            className={inputClass}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 设置页按钮:一排,还在运行的常驻程序旁边多一个「停止」。
+function ActionButtons({ plugin, actions, disabled, onAction, onStopAction }) {
+  const [pending, setPending] = useState('');
+  const [trust, setTrust] = useState(null);
+  const run = async (action, options) => {
+    setPending(action.id);
+    try {
+      const result = await onAction(plugin, action, options);
+      if (result?.needsTrust) setTrust({ action, command: result.command });
+    } finally {
+      setPending('');
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 mb-6" data-plugin-actions={plugin.name}>
+      {actions.map((action) => {
+        const running = plugin.runningActions.includes(action.id);
+        return (
+          <span key={action.id} className="inline-flex items-center gap-1">
+            <button type="button" className={clsx(secondaryButtonClass, 'inline-flex items-center gap-1.5')}
+              data-plugin-action={action.id}
+              disabled={disabled || pending === action.id || (running && !action.resident)}
+              onClick={() => run(action)}>
+              {(pending === action.id || running) && <span className="ace-spinner" />}
+              {action.title}
+            </button>
+            {running && action.resident && (
+              <button type="button" className={secondaryButtonClass} onClick={() => onStopAction(plugin, action)}>
+                停止
+              </button>
+            )}
+          </span>
+        );
+      })}
+      {trust && (
+        <ActionTrustDialog plugin={plugin} action={trust.action} command={trust.command}
+          busy={pending === trust.action.id}
+          onClose={() => setTrust(null)}
+          onRun={() => {
+            const { action } = trust;
+            setTrust(null);
+            run(action, { trust: true });
+          }} />
       )}
     </div>
   );
@@ -90,6 +193,7 @@ function contentsOf(plugin, entry) {
 export function PluginDetailView({
   plugin = null, entry = null, workspace = '', busy = '',
   onBack, onToggle, onLayer, onOption, onRemove, onInstall, onTrustHooks,
+  onAction, onStopAction, highlightedOptions = [],
 }) {
   const [tab, setTab] = useState('overview');
   const name = plugin?.displayName || entry?.displayName || '';
@@ -101,7 +205,8 @@ export function PluginDetailView({
   const working = busy === (plugin?.name || entry?.name);
   const update = entry && entry.installed && entry.updateAvailable ? entry : null;
   const official = plugin ? ['bundled', 'official'].includes(plugin.source.type) : true;
-  const showSettings = !!plugin && (plugin.options.length > 0 || !!workspace);
+  const actions = plugin && onAction ? visiblePluginActions(plugin) : [];
+  const showSettings = !!plugin && (plugin.options.length > 0 || actions.length > 0 || !!workspace);
   const tabs = [
     { id: 'overview', label: '概览' },
     { id: 'contents', label: '内容', count: contentCount },
@@ -211,6 +316,10 @@ export function PluginDetailView({
         )}
         {activeTab === 'settings' && plugin && (
           <div className="max-w-3xl">
+            {actions.length > 0 && (
+              <ActionButtons plugin={plugin} actions={actions} disabled={working || !plugin.userEnabled}
+                onAction={onAction} onStopAction={onStopAction} />
+            )}
             {workspace && (
               <>
                 <div className="text-[14px] font-semibold mb-2">启用</div>
@@ -230,6 +339,7 @@ export function PluginDetailView({
                 <div className={clsx('text-[14px] font-semibold mb-2', workspace && 'mt-6')}>选项</div>
                 {plugin.options.map((option) => (
                   <OptionRow key={option.key} option={option} disabled={working || !(plugin.enabled || plugin.userEnabled)}
+                    highlighted={highlightedOptions.includes(option.key)}
                     onChange={(opt, value) => onOption(plugin, opt, value)} />
                 ))}
               </>

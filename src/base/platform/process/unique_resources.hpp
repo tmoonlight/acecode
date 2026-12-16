@@ -57,11 +57,14 @@ public:
     native_type get() const noexcept { return process_; }
     native_type release() noexcept { return std::exchange(process_, invalid()); }
     bool wait_exit(int timeout_ms) noexcept;
+    // 退出码:wait_exit 返回 true 之后才有意义;拿不到(还在运行、被信号结束)时返回 -1。
+    int exit_code() const noexcept;
     void kill() noexcept;
     void reset(native_type process = invalid()) noexcept;
 
 private:
     native_type process_ = invalid();
+    int exit_code_ = -1;  // POSIX:waitpid 回收时记下
 };
 
 } // namespace acecode::platform

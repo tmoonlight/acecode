@@ -15,6 +15,7 @@ ACECode 的插件目录约定与 Claude Code 相同：Claude Code 插件大多�
 | 一轮对话结束时在窗口上播放动画 | 特效（ACECode 独有） | `effects/*.html` |
 | 在某个聊天软件里收发消息、驱动会话 | 消息通道（ACECode 独有） | 根目录 `channel-platform.json` |
 | 让用户能开关或填写的设置 | 选项 | 说明文件的 `userConfig` |
+| 设置页上的按钮（打开网页、登录、测试连接） | 设置页按钮（ACECode 独有） | 说明文件的 `settingsActions` |
 
 一条原则：ACECode 不把第三方代码加载进自己的进程。插件里要运行的东西都作为子进程运行（钩子、stdio MCP 服务器、消息通道的连接程序），或者放进隔离的网页框里（特效）。
 
@@ -51,8 +52,9 @@ fireworks/
 | `userConfig` | 选项，写法同 Claude Code |
 | `displayName` | ACECode 扩展：设置页显示的名字 |
 | `effects` | ACECode 扩展：特效，见下 |
+| `settingsActions` | ACECode 扩展：设置页按钮，见下 |
 
-`displayName` 和 `effects` 只在 `.acecode-plugin/plugin.json` 里生效。`lspServers`、`outputStyles`、`channels`、`apps`、`dependencies` 会被忽略，并在兼容性报告里列出。
+`displayName`、`effects` 和 `settingsActions` 只在 `.acecode-plugin/plugin.json` 里生效。`lspServers`、`outputStyles`、`channels`、`apps`、`dependencies` 会被忽略，并在兼容性报告里列出。
 
 ## 组件
 
@@ -128,9 +130,49 @@ my-chat/
 
 连接程序要保存登录状态、日志等，写 `${ACECODE_PLUGIN_DATA}`，不要写安装目录（每次升级都换新目录）。
 
+清单的 `liveOptions` 列出的选项（登录后由连接程序回填的账号名之类）改了不重启连接程序，改由 `configure` 告诉它；连接程序也可以发 `set_options` 事件把选项交还给 ACECode。见 [channel-platform-plugin.md](channel-platform-plugin.md)。
+
+### 设置页按钮
+
+```json
+"settingsActions": [
+  { "id": "console", "title": "打开管理后台", "kind": "url", "url": "https://example.com/console" },
+  { "id": "relogin", "title": "重新登录", "kind": "connector", "action": "login" },
+  { "id": "probe", "title": "测试连接", "kind": "command", "command": "bin/tool", "commandWindows": "bin/tool.cmd", "args": ["probe"] },
+  { "id": "helper", "title": "打开本机配置页", "kind": "command", "command": "bin/tool", "args": ["setup"], "resident": true }
+]
+```
+
+插件详情「设置」页签最上面一排按钮（只有按钮、没有选项的插件也有这个页签）。每项有 `id`（小写字母、数字、连字符，最长 32）、`title`、`kind`，最多 8 个；`hidden: true` 的不画按钮。
+
+| kind | 点了之后 |
+|---|---|
+| `url` | 在系统浏览器打开 `url`（只收 http / https） |
+| `connector` | 把 `action` 交给这个插件正在运行的消息通道连接程序（协议里的 `action` 请求）；没连接时提示先连接 |
+| `command` | 运行插件里的程序，见下 |
+
+`command`：`command` / `commandWindows` 是插件内的相对路径（规则同通道清单），`args` 最多 32 个，里面的插件变量照常替换（不含敏感选项）。第一次点之前弹框列出实际要运行的命令，用户点「运行」才运行；记下的是定义（命令、Windows 命令、参数、是否常驻）的指纹，插件升级后定义变了会再问一次。确认在服务端核对，模型没有工具能触发或确认。按钮只在本机直连时可用（程序在这台电脑上运行）。
+
+程序的工作目录是插件目录，环境变量与钩子相同（含敏感选项的值），另加 `ACECODE_PLUGIN_ACTION`（动作 id）。标准输入一行 JSON `{"action", "args", "run_id"}` 后关闭；标准输出每行一个 JSON 事件，其它行忽略，标准错误丢弃：
+
+| 事件 | 作用 |
+|---|---|
+| `{"event":"set_options","options":{...}}` | 写插件选项（只能写本插件声明过的键，值没变什么都不做） |
+| `{"event":"open_url","url":"https://..."}` | 在点按钮的那台电脑的浏览器里打开 |
+| `{"event":"notify","text":"...","level":"ok"}` | 页面提示一句（`level` 取 `info` / `ok` / `error`，最长 500 字节） |
+| `{"event":"result","ok":true,"message":"..."}` | 结果；有它时以它的 `ok` 为准，否则看退出码 |
+
+默认一次性运行，60 秒超时（`timeoutMs` 1 秒到 10 分钟），运行中按钮转圈。`resident: true` 是常驻程序（比如插件自己的本机配置页服务）：不限时，按钮旁边多一个「停止」；再点一次先结束旧的再起新的；插件停用、卸载或 ACECode 退出时结束。外部浏览器里的页面不直接调 ACECode 的接口，把结果交给插件自己的常驻程序，由它经标准输出 `set_options` 交还。
+
+旧版 ACECode 忽略 `settingsActions`。写错的按钮整条不画，原因在兼容性报告的「需要作者修改」里。
+
 ### 选项
 
-`userConfig` 的值保存在安装记录里（不在 `config.json`），在 设置 > 集成 > 插件 的插件详情里改，或运行 `acecode plugin set <插件名> <key>=<value>`。`sensitive: true` 的选项暂不支持，不会保存。
+`userConfig` 的值保存在安装记录里（不在 `config.json`），在 设置 > 集成 > 插件 的插件详情里改，或运行 `acecode plugin set <插件名> <key>=<value>`。
+
+`sensitive: true` 的选项（只能是单个字符串，最长 2048 字节）存进系统凭据库：Windows 是凭据管理器，macOS 是钥匙串；其它系统没有统一可用的凭据库，写在 `<数据目录>/plugins/secrets.json`，文件只有本人可读写。安装记录里只记哪些键有值。设置页的输入框永远是空的，填过时显示「已保存」，可以清除；接口、`acecode plugin show`、TUI 都只说填没填。值照常进钩子、MCP 服务器、消息通道连接程序和设置页按钮程序的环境变量，执行时的钩子命令与 MCP 配置里的 `${user_config.KEY}` 也会替换；技能和命令正文里的 `${user_config.KEY}` 不替换敏感选项（正文会进模型上下文和会话记录），与 Claude Code 一致。插件新版本把一个选项改成 sensitive 时，安装记录里留着的明文在安装 / 升级时搬进凭据库。卸载时凭据库里的值一起删掉。旧版 ACECode 不保存敏感选项。
+
+选项写入只有一个入口：设置页、命令行、连接程序与设置页按钮程序交还的选项都经它，值没变就什么都不做，变了安装记录的 `options_revision` 加一。daemon 每秒核对一次安装记录，发现变化就推给本机页面，设置页就地更新；正在输入的字段不被覆盖，旁边标「已在别处更新」。
 
 ### 暂不支持
 
@@ -218,14 +260,15 @@ TUI 和 headless 只服务一个工作区，启动时就按当前目录分层。
 | 分类 | 含义 | 例子 |
 |---|---|---|
 | 已自动转换 | ACECode 处理后可用 | Claude 写法的说明文件与 `.mcp.json`、`${CLAUDE_PLUGIN_ROOT}` |
-| 已忽略 | ACECode 不支持 | `agents/`、`SubagentStop` 等不会触发的钩子事件、`prompt` 型钩子、敏感选项 |
+| 已忽略 | ACECode 不支持 | `agents/`、`SubagentStop` 等不会触发的钩子事件、`prompt` 型钩子 |
 | 需要作者修改 | 不改就不能正常工作 | Windows 上只能在 POSIX shell 里跑的钩子命令、读 `$TOOL_INPUT` 的钩子 |
 
 内置技能 `plugin-creator` 会按这份报告指导生成和迁移插件。
 
 ## 代码位置
 
-- 读取（base 层，技能 / 钩子 / MCP 都从这里取已启用插件）：`src/base/plugins/`。进程级快照默认关闭，daemon、TUI、headless 启动时各自开启（`initialize_process_plugins`）。
+- 读取（base 层，技能 / 钩子 / MCP 都从这里取已启用插件）：`src/base/plugins/`。进程级快照默认关闭，daemon、TUI、headless 启动时各自开启（`initialize_process_plugins`）。选项的唯一写入口在 `src/base/plugins/plugin_options.cpp`，敏感值的存放在 `src/base/plugins/plugin_secret_store.cpp`（测试用 `ScopedPluginSecretBackend` 换成内存实现，不碰真实凭据库）。
+- 设置页按钮：接口 `src/apps/web/routes/routes_plugin_actions.cpp`，程序运行 `src/apps/web/plugin_action_runner.cpp`，选项变更广播 `src/apps/web/plugin_options_watch.cpp`；前端 `web/src/lib/pluginActions.js`。
 - 安装、卸载、Claude 导入、预装同步：`src/adapters/plugin_install/`。
 - 会话工具：`src/adapters/plugin_install/plugin_install_tool.cpp`；装完后的运行时刷新（设置页接口与工具共用）在 `src/apps/web/plugin_runtime_refresh.cpp`。
 - 接入点：`src/domain/skills/skill_registry.cpp`、`src/domain/skills/opencode_command.cpp`、`src/domain/hooks/hook_registry.cpp`、`src/domain/hooks/hook_manager.cpp`、`src/base/config/mcp_config.cpp`；消息通道在 `src/apps/daemon/im_channels.cpp`（收集清单、运行期对账）与 `src/host/channels/core/host.cpp`（平台增删）。

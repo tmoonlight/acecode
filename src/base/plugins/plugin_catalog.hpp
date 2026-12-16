@@ -30,7 +30,10 @@ struct LoadedPlugin {
     PluginComponents components;
     std::filesystem::path root;
     std::filesystem::path data_dir;
-    nlohmann::json options = nlohmann::json::object(); // 已补齐默认值
+    nlohmann::json options = nlohmann::json::object(); // 已补齐默认值,不含敏感选项
+    // 敏感选项的值(只在插件快照里读出,load_plugin_at 不读)。只给子进程环境变量、执行时的
+    // 钩子命令替换与 MCP 配置用;报告、技能 / 命令正文、通道卡片名称都只看 options。
+    nlohmann::json secret_options = nlohmann::json::object();
     bool dev = false;          // 来自 --plugin-dir,只在本次进程里生效
     InstalledPlugin record;    // dev 插件为空
     PluginScope enabled_source = PluginScope::User; // 由哪一层决定启用
@@ -59,12 +62,16 @@ std::optional<LoadedPlugin> load_plugin_at(const std::string& data_dir,
 // ${ACECODE_PLUGIN_ROOT} / ${CLAUDE_PLUGIN_ROOT} / ${PLUGIN_ROOT} / *_DATA /
 // ${user_config.KEY} 的替换。路径一律用正斜杠(和 Claude Code 在 Windows 上一致)。
 // skill_dir 非空时同时替换 ${CLAUDE_SKILL_DIR}。
+// 敏感选项只在 include_secrets 为真时替换:只有执行时的钩子命令与 MCP 配置传真;技能 / 命令
+// 正文会进模型上下文,绝不替换(与 Claude Code 一致)。
 std::string substitute_plugin_variables(const std::string& text,
                                         const LoadedPlugin& plugin,
-                                        const std::filesystem::path& skill_dir = {});
+                                        const std::filesystem::path& skill_dir = {},
+                                        bool include_secrets = false);
 std::map<std::string, std::string> plugin_text_substitutions(
     const LoadedPlugin& plugin,
-    const std::filesystem::path& skill_dir = {});
+    const std::filesystem::path& skill_dir = {},
+    bool include_secrets = false);
 
 // 钩子进程的环境变量:ACECODE_PLUGIN_ROOT / ACECODE_PLUGIN_DATA 及 CLAUDE_* 别名,
 // 以及每个选项的 ACECODE_PLUGIN_OPTION_<KEY> / CLAUDE_PLUGIN_OPTION_<KEY>。

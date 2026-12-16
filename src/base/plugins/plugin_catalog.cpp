@@ -1,5 +1,6 @@
 #include "plugins/plugin_catalog.hpp"
 
+#include "plugins/plugin_options.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -158,7 +159,8 @@ PluginCatalog load_plugin_catalog(const std::string& data_dir,
     const auto workspace = cwd.empty() ? WorkspacePluginSettings{}
                                        : read_workspace_plugin_settings(cwd, data_dir);
     catalog.project_root = workspace.project_root;
-    for (const auto& record : read_plugin_store(data_dir).plugins) {
+    const auto store = read_plugin_store(data_dir);
+    for (const auto& record : store.plugins) {
         const auto enabled = effective_plugin_enabled(record.enabled, workspace, record.name);
         if (!enabled.enabled) continue;
         const fs::path root = path_from_utf8(record.install_path);
@@ -174,6 +176,8 @@ PluginCatalog load_plugin_catalog(const std::string& data_dir,
             continue;
         }
         plugin->enabled_source = enabled.source;
+        plugin->secret_options =
+            read_plugin_secret_options(data_dir, store.secret_store_id, record, plugin->manifest);
         catalog.plugins.push_back(std::move(*plugin));
     }
     for (const auto& dir : dev_dirs) {
@@ -204,7 +208,8 @@ PluginCatalog load_plugin_catalog(const std::string& data_dir,
 }
 
 std::map<std::string, std::string> plugin_text_substitutions(const LoadedPlugin& plugin,
-                                                             const fs::path& skill_dir) {
+                                                             const fs::path& skill_dir,
+                                                             bool include_secrets) {
     std::map<std::string, std::string> subs;
     const std::string root = generic_path(plugin.root);
     const std::string data = generic_path(plugin.data_dir);
@@ -223,15 +228,21 @@ std::map<std::string, std::string> plugin_text_substitutions(const LoadedPlugin&
             subs["${user_config." + it.key() + "}"] = option_text(it.value());
         }
     }
+    if (include_secrets && plugin.secret_options.is_object()) {
+        for (auto it = plugin.secret_options.begin(); it != plugin.secret_options.end(); ++it) {
+            subs["${user_config." + it.key() + "}"] = option_text(it.value());
+        }
+    }
     return subs;
 }
 
 std::string substitute_plugin_variables(const std::string& text,
                                         const LoadedPlugin& plugin,
-                                        const fs::path& skill_dir) {
+                                        const fs::path& skill_dir,
+                                        bool include_secrets) {
     if (text.find("${") == std::string::npos) return text;
     std::string out = text;
-    for (const auto& [from, to] : plugin_text_substitutions(plugin, skill_dir)) {
+    for (const auto& [from, to] : plugin_text_substitutions(plugin, skill_dir, include_secrets)) {
         out = replace_all(std::move(out), from, to);
     }
     return out;
@@ -248,8 +259,9 @@ std::map<std::string, std::string> plugin_hook_environment(const LoadedPlugin& p
     env["CLAUDE_PLUGIN_DATA"] = data;
     env["PLUGIN_ROOT"] = root;
     env["PLUGIN_DATA"] = data;
-    if (plugin.options.is_object()) {
-        for (auto it = plugin.options.begin(); it != plugin.options.end(); ++it) {
+    for (const json* values : {&plugin.options, &plugin.secret_options}) {
+        if (!values->is_object()) continue;
+        for (auto it = values->begin(); it != values->end(); ++it) {
             const std::string key = env_key(it.key());
             env["ACECODE_PLUGIN_OPTION_" + key] = option_text(it.value());
             env["CLAUDE_PLUGIN_OPTION_" + key] = option_text(it.value());
@@ -268,7 +280,7 @@ std::string plugin_mcp_server_id(const std::string& plugin, const std::string& s
 
 json plugin_runtime_mcp_servers(const LoadedPlugin& plugin) {
     json out = json::object();
-    const auto subs = plugin_text_substitutions(plugin);
+    const auto subs = plugin_text_substitutions(plugin, {}, true);
     const json& servers = plugin.components.mcp_servers;
     for (auto it = servers.begin(); it != servers.end(); ++it) {
         out[plugin_mcp_server_id(plugin.name, it.key())] = substitute_json_strings(it.value(), subs);

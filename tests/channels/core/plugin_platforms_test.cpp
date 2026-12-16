@@ -265,5 +265,44 @@ TEST_F(PluginManifest, SelfAccountAccessOnlyAllowsTheLoggedInAccount) {
     EXPECT_TRUE(access.pending(AccessControl::Clock::now()).empty());
 }
 
+// 场景:清单 liveOptions 列出 agentName(登录后由连接程序回填的账号名);对账时只有它的值变了,
+// 另一次变的是不在列表里的选项;还有一份 liveOptions 写成了字符串。
+// 期望:只有 live 值变时平台表沿用原对象(宿主据此不重启连接程序),原对象里的 live 值换成新的、
+// revision 前进;不在列表里的选项变了照旧换新对象(重启);写错的 liveOptions 整份清单跳过。
+// 回归:以前任何选项变化都重启连接程序,插件登录后回填账号名会让连接断开重连。
+TEST_F(PluginManifest, LiveOptionsChangeWithoutReplacingTheSpec) {
+    auto manifest = valid();
+    manifest["liveOptions"] = {"agentName"};
+    auto parsed = parse_plugin_manifest(manifest, root / "example", nullptr);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->live_options, (std::vector<std::string>{"agentName"}));
+    const auto with_live = [&parsed](const std::string& value) {
+        auto spec = *parsed;
+        spec.plugin->live = std::make_shared<PluginLiveOptions>();
+        spec.plugin->live->assign({{"ACECODE_PLUGIN_OPTION_AGENTNAME", value}}, {{"agentName", value}});
+        return spec;
+    };
+    ScopedPluginPlatforms scoped({with_live("a")});
+    const auto* first = find_platform_spec("example");
+    ASSERT_NE(first, nullptr);
+    const auto revision = first->plugin->live->revision();
+
+    register_plugin_platforms({with_live("b")});
+    EXPECT_EQ(find_platform_spec("example"), first);
+    EXPECT_EQ(first->plugin->live->options()["agentName"], "b");
+    EXPECT_GT(first->plugin->live->revision(), revision);
+
+    auto restarted = with_live("b");
+    restarted.plugin->env.emplace_back("ACECODE_PLUGIN_OPTION_TOKEN", "v2");
+    register_plugin_platforms({restarted});
+    EXPECT_NE(find_platform_spec("example"), first);
+
+    std::string error;
+    auto bad = valid();
+    bad["liveOptions"] = "agentName";
+    EXPECT_FALSE(parse_plugin_manifest(bad, root / "example", &error));
+    EXPECT_NE(error.find("liveOptions"), std::string::npos);
+}
+
 } // namespace
 } // namespace acecode::channels::core

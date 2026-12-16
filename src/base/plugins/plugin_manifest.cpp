@@ -1,5 +1,6 @@
 #include "plugins/plugin_manifest.hpp"
 
+#include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -177,10 +178,12 @@ void parse_user_config(const json& value,
         if (entry.contains("min") && entry["min"].is_number()) option.min = entry["min"].get<double>();
         if (entry.contains("max") && entry["max"].is_number()) option.max = entry["max"].get<double>();
         if (option.title.empty()) option.title = option.key;
-        if (option.sensitive) {
-            add_diag(diags, "warning", "USER_CONFIG_SENSITIVE",
-                     "option \"" + option.key +
-                         "\" is sensitive; ACECode does not store sensitive plugin options yet");
+        // 敏感选项只支持单个字符串(与 Claude Code 一致):值存进系统凭据库。
+        if (option.sensitive && (option.type != "string" || option.multiple)) {
+            add_diag(diags, "warning", "USER_CONFIG_SENSITIVE_TYPE",
+                     "sensitive option \"" + option.key + "\" is treated as a single string");
+            option.type = "string";
+            option.multiple = false;
         }
         manifest.user_config.push_back(std::move(option));
     }
@@ -263,6 +266,128 @@ void validate_effect_options(PluginManifest& manifest,
                      "effect \"" + effect.name + "\" option must name a boolean userConfig entry");
             effect.option.clear();
         }
+    }
+}
+
+bool valid_action_id(const std::string& id) {
+    if (id.empty() || id.size() > 32 || id.front() < 'a' || id.front() > 'z') return false;
+    return std::all_of(id.begin(), id.end(), [](char c) { return is_lower_alnum(c) || c == '-'; });
+}
+
+bool http_url(const std::string& url) {
+    return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
+}
+
+std::string lower_extension(const fs::path& path) {
+    std::string ext = path_to_utf8(path.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return ext;
+}
+
+// 插件内一个存在的普通文件;不合格时返回原因。
+std::string contained_file_problem(const fs::path& root, const std::string& rel) {
+    const auto path = resolve_contained_path(root, rel);
+    std::error_code ec;
+    if (!path) return "\"" + rel + "\" must stay inside the plugin";
+    if (!fs::is_regular_file(*path, ec)) return "\"" + rel + "\" does not exist";
+    return {};
+}
+
+// 一条设置页动作。返回空串 = 合格;否则是整条跳过的原因。
+std::string parse_settings_action(const json& entry, const fs::path& root, SettingsActionSpec& action) {
+    if (!entry.is_object()) return "each entry must be an object";
+    action.id = string_field(entry, "id");
+    if (!valid_action_id(action.id)) {
+        return "id must use lowercase letters, digits and hyphens (at most 32): " + action.id;
+    }
+    const std::string where = "action \"" + action.id + "\": ";
+    action.title = string_field(entry, "title");
+    action.kind = string_field(entry, "kind");
+    action.hidden = entry.value("hidden", false) == true;
+    if (!action.hidden && (action.title.empty() || action.title.size() > 64)) {
+        return where + "title must be 1 to 64 bytes";
+    }
+    if (action.kind == "url") {
+        action.url = string_field(entry, "url");
+        if (!http_url(action.url) || action.url.size() > 2048) return where + "url must be an http(s) address";
+        return {};
+    }
+    if (action.kind == "connector") {
+        action.action = string_field(entry, "action");
+        if (action.action.empty() || action.action.size() > 64) return where + "action is required";
+        return {};
+    }
+    if (action.kind == "command") {
+        action.command = string_field(entry, "command");
+        action.command_windows = string_field(entry, "commandWindows");
+        if (action.command.empty() && action.command_windows.empty()) return where + "command is required";
+        for (const auto* rel : {&action.command, &action.command_windows}) {
+            if (rel->empty()) continue;
+            if (auto problem = contained_file_problem(root, *rel); !problem.empty()) return where + problem;
+        }
+        if (entry.contains("args")) {
+            if (!entry["args"].is_array() || entry["args"].size() > 32) return where + "args must be a list of up to 32 strings";
+            for (const auto& arg : entry["args"]) {
+                if (!arg.is_string()) return where + "args must be a list of up to 32 strings";
+                action.args.push_back(arg.get<std::string>());
+            }
+        }
+        action.resident = entry.value("resident", false) == true;
+        if (entry.contains("timeoutMs")) {
+            if (!entry["timeoutMs"].is_number_integer()) return where + "timeoutMs must be an integer";
+            action.timeout_ms = std::clamp(entry["timeoutMs"].get<int>(), 1000, 600000);
+        }
+        return {};
+    }
+    if (action.kind == "page") {
+        action.page = string_field(entry, "page");
+        if (auto problem = contained_file_problem(root, action.page); !problem.empty()) return where + problem;
+        const std::string ext = lower_extension(path_from_utf8(action.page));
+        if (ext != ".html" && ext != ".htm") return where + "page must be an .html file";
+        if (entry.contains("externalOrigins")) {
+            if (!entry["externalOrigins"].is_array()) return where + "externalOrigins must be a list of origins";
+            for (const auto& origin : entry["externalOrigins"]) {
+                if (!origin.is_string() || !http_url(origin.get<std::string>())) {
+                    return where + "externalOrigins must be a list of http(s) origins";
+                }
+                action.external_origins.push_back(origin.get<std::string>());
+            }
+        }
+        return {};
+    }
+    return where + "unsupported kind \"" + action.kind + "\" (url, connector, command or page)";
+}
+
+void parse_settings_actions(const json& value,
+                            const fs::path& root,
+                            PluginManifest& manifest,
+                            std::vector<ManifestDiagnostic>& diags) {
+    constexpr std::size_t kMaxActions = 8;
+    auto reject = [&](const std::string& problem) {
+        manifest.settings_action_problems.push_back(problem);
+        add_diag(diags, "warning", "SETTINGS_ACTION_INVALID", "settingsActions: " + problem);
+    };
+    if (!value.is_array()) {
+        reject("\"settingsActions\" must be a list");
+        return;
+    }
+    for (const auto& entry : value) {
+        SettingsActionSpec action;
+        auto problem = parse_settings_action(entry, root, action);
+        if (problem.empty() && std::any_of(manifest.settings_actions.begin(), manifest.settings_actions.end(),
+                                           [&action](const SettingsActionSpec& seen) { return seen.id == action.id; })) {
+            problem = "action \"" + action.id + "\" is declared twice";
+        }
+        if (problem.empty() && manifest.settings_actions.size() >= kMaxActions) {
+            problem = "at most 8 actions; \"" + action.id + "\" is ignored";
+        }
+        if (!problem.empty()) {
+            reject(problem);
+            continue;
+        }
+        manifest.settings_actions.push_back(std::move(action));
     }
 }
 
@@ -436,11 +561,32 @@ ManifestLoadResult parse_plugin_manifest_json(const json& value,
         parse_effects(value["effects"], plugin_root, manifest, diags);
         validate_effect_options(manifest, diags);
     }
+    if (format == ManifestFormat::AceCode && value.contains("settingsActions")) {
+        parse_settings_actions(value["settingsActions"], plugin_root, manifest, diags);
+    }
     for (const char* field : {"lspServers", "outputStyles", "channels", "apps", "dependencies"}) {
         if (value.contains(field)) manifest.ignored_fields.push_back(field);
     }
     result.manifest = std::move(manifest);
     return result;
+}
+
+std::string settings_action_fingerprint(const SettingsActionSpec& action) {
+    const json definition = {
+        {"command", action.command},
+        {"commandWindows", action.command_windows},
+        {"args", action.args},
+        {"resident", action.resident},
+    };
+    return sha256_hex(definition.dump());
+}
+
+std::string settings_action_command_line(const SettingsActionSpec& action) {
+    std::string args;
+    for (const auto& arg : action.args) args += " " + arg;
+    if (action.command.empty()) return action.command_windows + args;
+    if (action.command_windows.empty()) return action.command + args;
+    return action.command + args + " (Windows: " + action.command_windows + args + ")";
 }
 
 ManifestLoadResult load_plugin_manifest(const fs::path& plugin_root) {

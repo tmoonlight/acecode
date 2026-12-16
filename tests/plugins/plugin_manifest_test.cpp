@@ -48,7 +48,8 @@ TEST(PluginManifestParse, ParsesClaudeManifestWithUserConfigAndIgnoredFields) {
     EXPECT_EQ(m.author, "Someone");
     ASSERT_EQ(m.user_config.size(), 3u);
     EXPECT_TRUE(m.user_config[2].sensitive);
-    EXPECT_TRUE(has_diag(result.diagnostics, "USER_CONFIG_SENSITIVE"));
+    // 敏感选项已支持(值存进系统凭据库),单个字符串的敏感选项不再给警告。
+    EXPECT_FALSE(has_diag(result.diagnostics, "USER_CONFIG_SENSITIVE_TYPE"));
     EXPECT_EQ(m.ignored_fields, (std::vector<std::string>{"lspServers", "outputStyles"}));
 }
 

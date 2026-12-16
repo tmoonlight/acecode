@@ -3,7 +3,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
+import { connection } from '../lib/connection.js';
+import { openExternalUrl } from '../lib/externalUrl.js';
 import {
+  actionTrustCommand,
+  newPluginRunId,
+  pluginActionErrorText,
+  pluginActionExitNotice,
+  pluginActionReplyEffects,
+  pluginNotifyKind,
+} from '../lib/pluginActions.js';
+import {
+  applyPluginActionEvent,
+  applyPluginOptionsEvent,
   normalizePluginList,
   normalizeWorkspacePluginSettings,
   pluginOptionPatch,
@@ -21,6 +33,32 @@ export function pluginErrorText(e) {
 const pluginChanges = new EventTarget();
 function notifyPluginChange(detail) {
   pluginChanges.dispatchEvent(new CustomEvent('change', { detail }));
+}
+
+// 本页面发起的 command 运行(runId)。plugin_action 事件推给所有本机页面,打开网址与提示只由
+// 发起的那个页面处理;放在模块里,详情页关掉之后运行结束的提示照样出现。
+const ownRuns = new Set();
+let ownRunListenerInstalled = false;
+function ensureOwnRunListener() {
+  if (ownRunListenerInstalled) return;
+  ownRunListenerInstalled = true;
+  connection.addEventListener('message', (event) => {
+    const message = event.detail || {};
+    if (message.type !== 'plugin_action') return;
+    const payload = message.payload || {};
+    if (!ownRuns.has(payload.runId)) return;
+    if (payload.type === 'open_url') {
+      openExternalUrl(payload.url);
+    } else if (payload.type === 'notify') {
+      toast({ kind: pluginNotifyKind(payload.level), text: String(payload.text || '') });
+    } else if (payload.type === 'options_rejected') {
+      toast({ kind: 'err', text: '保存失败：' + String(payload.error || '') });
+    } else if (payload.type === 'exit') {
+      ownRuns.delete(payload.runId);
+      const notice = pluginActionExitNotice(payload);
+      if (notice.kind) toast({ kind: notice.kind, text: notice.text });
+    }
+  });
 }
 
 export function usePluginsData({ workspace = '' } = {}) {
@@ -65,6 +103,16 @@ export function usePluginsData({ workspace = '' } = {}) {
   };
 
   useEffect(() => { reloadCatalog(); }, []);
+  // 选项在别处改了(另一个窗口、命令行、插件程序)、按钮动作开始 / 结束:就地更新。
+  useEffect(() => {
+    const onMessage = (event) => {
+      const message = event.detail || {};
+      if (message.type === 'plugin_options_changed') setPlugins((prev) => applyPluginOptionsEvent(prev, message.payload));
+      else if (message.type === 'plugin_action') setPlugins((prev) => applyPluginActionEvent(prev, message.payload));
+    };
+    connection.addEventListener('message', onMessage);
+    return () => connection.removeEventListener('message', onMessage);
+  }, []);
   useEffect(() => {
     reload();
     const onChange = ({ detail }) => {
@@ -116,6 +164,42 @@ export function usePluginsData({ workspace = '' } = {}) {
       return;
     }
     updatePlugin(plugin, { options: patch });
+  };
+
+  // 设置页按钮。command 动作还没确认过时返回 { needsTrust, command },页面确认后带 trust 再调一次。
+  const runAction = async (plugin, action, { trust = false } = {}) => {
+    if (action.kind === 'url') {
+      const opened = await openExternalUrl(action.url);
+      if (!opened.ok) toast({ kind: 'err', text: opened.error || '打不开浏览器' });
+      return { ok: opened.ok };
+    }
+    ensureOwnRunListener();
+    const runId = newPluginRunId();
+    ownRuns.add(runId);
+    try {
+      const reply = await api.runPluginAction(plugin.name, action.id, { runId, trust });
+      if (reply?.kind !== 'command') {
+        ownRuns.delete(runId);
+        const effects = pluginActionReplyEffects(reply);
+        if (effects.openUrl) openExternalUrl(effects.openUrl);
+        if (effects.notice) toast(effects.notice);
+      }
+      return { ok: true, reply };
+    } catch (e) {
+      ownRuns.delete(runId);
+      const command = actionTrustCommand(e);
+      if (command !== null) return { ok: false, needsTrust: true, command };
+      toast({ kind: 'err', text: pluginActionErrorText(e) });
+      return { ok: false };
+    }
+  };
+
+  const stopAction = async (plugin, action) => {
+    try {
+      await api.stopPluginAction(plugin.name, action.id);
+    } catch (e) {
+      toast({ kind: 'err', text: pluginActionErrorText(e) });
+    }
   };
 
   const uninstall = async (plugin, purge) => {
@@ -178,6 +262,8 @@ export function usePluginsData({ workspace = '' } = {}) {
     togglePlugin,
     setLayer,
     setOption,
+    runAction,
+    stopAction,
     uninstall,
     installEntry,
     trustHooks,

@@ -104,7 +104,7 @@ PluginRegistry& plugin_registry() {
 
 bool same_plugin_platform(const PlatformSpec& a, const PlatformSpec& b) {
     if (a.name != b.name || a.label != b.label || a.watched_groups != b.watched_groups ||
-        a.description != b.description)
+        a.description != b.description || a.live_options != b.live_options)
         return false;
     if (!a.plugin || !b.plugin) return !a.plugin && !b.plugin;
     return a.plugin->manifest_dir == b.plugin->manifest_dir && a.plugin->command == b.plugin->command &&
@@ -148,7 +148,14 @@ std::vector<std::string> register_plugin_platforms(std::vector<PlatformSpec> plu
                                        [&plugin](const std::shared_ptr<const PlatformSpec>& current) {
                                            return same_plugin_platform(*current, plugin);
                                        });
-        next.push_back(same != registry.live.end() ? *same : std::make_shared<const PlatformSpec>(std::move(plugin)));
+        if (same != registry.live.end()) {
+            // 只有 liveOptions 的值变了:沿用原对象(连接程序不重启),值换成新的。
+            const auto& kept = (*same)->plugin;
+            if (kept->live && plugin.plugin->live) kept->live->assign(plugin.plugin->live->env(), plugin.plugin->live->options());
+            next.push_back(*same);
+        } else {
+            next.push_back(std::make_shared<const PlatformSpec>(std::move(plugin)));
+        }
     }
     for (auto& previous : registry.live) {
         if (std::find(next.begin(), next.end(), previous) == next.end()) registry.retired.push_back(std::move(previous));

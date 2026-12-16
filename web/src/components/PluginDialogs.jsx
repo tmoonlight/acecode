@@ -321,6 +321,27 @@ export function TrustHooksDialog({ plugin, busy = false, onClose, onTrust }) {
   );
 }
 
+// 设置页按钮第一次运行插件里的程序前问一次(插件升级后命令变了再问):列出实际要运行的命令。
+export function ActionTrustDialog({ plugin, action, command, busy = false, onClose, onRun }) {
+  const layers = usePluginLayers();
+  const titleId = useId();
+  return (
+    <Modal onClose={onClose} width={520} labelledBy={titleId} dismissOnBackdrop={false} layerClassName={layers.dialog}>
+      <div className="p-5" data-plugin-action-trust={`${plugin.name}:${action.id}`}>
+        <div id={titleId} className="text-[15px] font-semibold mb-3">{`运行 ${plugin.displayName} 的「${action.title}」?`}</div>
+        <div className="max-h-[40vh] overflow-y-auto rounded-md bg-surface border border-border px-3.5 py-2">
+          <div className="font-mono text-[11px] break-all">{command}</div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className={secondaryButtonClass} disabled={busy} onClick={onClose}>取消</button>
+          <button type="button" data-ace-dialog-primary="true" className={primaryButtonClass}
+            disabled={busy} onClick={onRun}>运行</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // 官方插件带 MCP 服务器时,安装前说清楚它会做什么(MCP 服务器一装上就会启动)。
 export function CatalogInstallDialog({ entry, onClose, onConfirm }) {
   const layers = usePluginLayers();

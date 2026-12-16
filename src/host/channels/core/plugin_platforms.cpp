@@ -113,6 +113,14 @@ std::optional<PlatformSpec> parse_plugin_manifest(const nlohmann::json& manifest
     if (!option_field(manifest, "labelOption", spec.label_option, &option_error) ||
         !option_field(manifest, "descriptionOption", spec.description_option, &option_error))
         return reject(option_error);
+    if (const auto it = manifest.find("liveOptions"); it != manifest.end()) {
+        if (!it->is_array() || it->size() > 32) return reject("liveOptions 必须是最多 32 个插件选项名的数组");
+        for (const auto& key : *it) {
+            if (!key.is_string() || key.get<std::string>().empty() || key.get<std::string>().size() > 128)
+                return reject("liveOptions 必须是最多 32 个插件选项名的数组");
+            spec.live_options.push_back(key.get<std::string>());
+        }
+    }
     spec.name = name;
     spec.label = label_it->get<std::string>();
     spec.owner_binding = OwnerBinding::Self;

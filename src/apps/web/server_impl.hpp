@@ -35,6 +35,8 @@
 #include "session_host/home_intent_prompts.hpp"
 #include "weather/weather_client.hpp"
 #include "plugin_install/official_plugin_news.hpp"
+#include "web/plugin_action_runner.hpp"
+#include "web/plugin_options_watch.hpp"
 #include "session/session_rewind.hpp"
 #include "session/session_serializer.hpp"
 #include "session/session_markdown_export.hpp"
@@ -348,6 +350,12 @@ struct WebServer::Impl {
     std::shared_ptr<plugins::OfficialPluginCatalog> official_plugins = std::make_shared<plugins::OfficialPluginCatalog>();
     std::unique_ptr<plugins::CatalogNewsWatcher> plugin_news;
     void start_plugin_news_watch();
+    // 设置页按钮的插件程序与选项变更广播(openspec add-plugin-settings-actions)。
+    std::unique_ptr<PluginActionRunner> plugin_actions;
+    std::unique_ptr<PluginOptionsWatch> plugin_options_watch;
+    void refresh_plugin_runtime_now();
+    // 插件程序 / 连接程序交还的选项写进去之后:运行时刷新 + 立刻广播。
+    void after_plugin_options_written();
     mutable std::mutex listener_state_mu;
     std::string effective_bind;
     int effective_port = 0;
@@ -809,6 +817,7 @@ struct WebServer::Impl {
     void register_hooks();
     std::mutex plugins_mu;
     void register_plugins();
+    void register_plugin_actions();
     void register_feedback();
     void register_pty();
     void register_channels();

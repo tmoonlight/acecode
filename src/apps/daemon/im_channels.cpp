@@ -5,6 +5,7 @@
 #include "channels/core/plugin_platforms.hpp"
 #include "config/config.hpp"
 #include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_options.hpp"
 #include "platform/process/os_process.hpp"
 #include "utils/logger.hpp"
 #include "remote_control/channel_session_events.hpp"
@@ -21,6 +22,7 @@
 #include "workspace/workspace_registry.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <iterator>
 #include <mutex>
 #include <set>
@@ -233,6 +235,19 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
         };
     }
     services.broadcast = std::move(deps.broadcast);
+    // 插件自带平台的连接程序交还插件选项:按平台找到插件,走与设置页同一个写入口。在连接程序的
+    // 读线程上调用,所以只写选项;选项广播、运行时刷新与 liveOptions 的 configure 由 daemon 的
+    // 选项核对线程(每秒)跟上。
+    services.plugin_options = [](const std::string& platform, const nlohmann::json& options) {
+        const auto* spec = channels::core::find_platform_spec(platform);
+        if (!spec || !spec->plugin) return;
+        std::string plugin;
+        for (const auto& [key, value] : spec->plugin->env)
+            if (key == "ACECODE_PLUGIN_NAME") plugin = value;
+        if (plugin.empty()) return;
+        const auto written = plugins::write_plugin_options(get_acecode_dir(), plugin, options);
+        if (!written.ok) LOG_WARN("[channels/" + platform + "] plugin options rejected: " + written.error);
+    };
     services.current_pid = [] { return static_cast<std::int64_t>(current_pid()); };
     services.endpoints = std::move(deps.endpoints);
     services.bind = std::move(deps.bind);
@@ -243,6 +258,50 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
 }
 
 std::filesystem::path im_channel_plugins_root() { return path_from_utf8(get_acecode_dir()) / "connectors"; }
+
+namespace {
+
+std::string option_env_key(const std::string& key) {
+    std::string out;
+    for (const char c : key) {
+        const auto u = static_cast<unsigned char>(c);
+        out.push_back(std::isalnum(u) ? static_cast<char>(std::toupper(u)) : '_');
+    }
+    return out;
+}
+
+// 插件的目录、数据目录与选项变量(与插件钩子同一套)。清单 liveOptions 列出的选项不进参与比较的 env,
+// 放进 live:改了不重启连接程序(openspec add-plugin-settings-actions D8)。
+void attach_plugin_environment(channels::core::PlatformSpec& spec, const plugins::LoadedPlugin& plugin) {
+    std::set<std::string> live_keys;
+    for (const auto& option : spec.live_options) {
+        // 敏感选项不当 live:改了照旧重启,新值经环境变量交给连接程序。
+        const auto& declared = plugin.manifest.user_config;
+        if (std::any_of(declared.begin(), declared.end(), [&option](const plugins::UserConfigOption& item) {
+                return item.key == option && item.sensitive;
+            }))
+            continue;
+        live_keys.insert("ACECODE_PLUGIN_OPTION_" + option_env_key(option));
+        live_keys.insert("CLAUDE_PLUGIN_OPTION_" + option_env_key(option));
+    }
+    std::vector<std::pair<std::string, std::string>> live_env;
+    for (const auto& [key, value] : plugins::plugin_hook_environment(plugin)) {
+        if (live_keys.count(key)) {
+            live_env.emplace_back(key, value);
+        } else {
+            spec.plugin->env.emplace_back(key, value);
+        }
+    }
+    if (spec.live_options.empty()) return;
+    nlohmann::json values = nlohmann::json::object();
+    for (const auto& option : spec.live_options) {
+        if (plugin.options.is_object() && plugin.options.contains(option)) values[option] = plugin.options[option];
+    }
+    spec.plugin->live = std::make_shared<channels::core::PluginLiveOptions>();
+    spec.plugin->live->assign(std::move(live_env), std::move(values));
+}
+
+} // namespace
 
 channels::core::PluginScanResult collect_im_channel_platforms(const std::filesystem::path& connectors_root) {
     channels::core::PluginScanResult result;
@@ -256,8 +315,7 @@ channels::core::PluginScanResult collect_im_channel_platforms(const std::filesys
                     result.errors.push_back(path_to_utf8(channel.manifest) + ": " + error);
                     continue;
                 }
-                for (const auto& [key, value] : plugins::plugin_hook_environment(plugin))
-                    spec->plugin->env.emplace_back(key, value);
+                attach_plugin_environment(*spec, plugin);
                 // 用户在插件详情里改了显示名称 / 卡片说明:卡片跟着变(选项变化本来就会重读清单)。
                 channels::core::apply_plugin_display_options(*spec, plugin.options);
                 channels::core::PluginScanResult one;
@@ -328,6 +386,20 @@ void ImChannelPlatformSync::sync_now() {
     }
     channels::core::register_plugin_platforms(std::move(scanned.platforms));
     host_.sync_platforms();
+    // liveOptions 的值变了而连接程序没重启:经 configure 的 options 告诉正在运行的连接程序。
+    for (const auto& spec : channels::core::platform_specs()) {
+        if (!spec.plugin || !spec.plugin->live) continue;
+        const auto revision = spec.plugin->live->revision();
+        const auto found = live_revisions_.find(spec.name);
+        const bool changed = found != live_revisions_.end() && found->second != revision;
+        live_revisions_[spec.name] = revision;
+        if (!changed || !host_.has_platform(spec.name)) continue;
+        try {
+            host_.platform(spec.name).action("configure_options", spec.plugin->live->options());
+        } catch (const std::exception& e) {
+            LOG_INFO("[channels/" + spec.name + "] live options not delivered: " + std::string(e.what()));
+        }
+    }
 }
 
 void ImChannelPlatformSync::loop() {

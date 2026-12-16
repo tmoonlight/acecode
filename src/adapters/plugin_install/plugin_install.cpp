@@ -2,6 +2,7 @@
 
 #include "hooks/hook_registry.hpp"
 #include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_options.hpp"
 #include "plugins/plugin_report.hpp"
 #include "plugins/plugin_settings.hpp"
 #include "upgrade/package.hpp"
@@ -258,6 +259,12 @@ InstallOutcome install_plugin_from_directory(const std::string& data_dir,
     record.install_path = path_to_utf8(target);
     record.enabled = request.enabled.value_or(existing ? existing->enabled : true);
     record.options = existing ? existing->options : json::object();
+    if (existing) {
+        // 覆盖安装保留敏感值登记、选项 revision 与用户确认过的动作(定义变了的动作按指纹自然失效)。
+        record.secret_keys = existing->secret_keys;
+        record.options_revision = existing->options_revision;
+        record.trusted_actions = existing->trusted_actions;
+    }
     record.source_type = request.source_type;
     record.source_ref = request.source_ref.empty() ? path_to_utf8(source) : request.source_ref;
     const std::string now = iso_timestamp();
@@ -278,6 +285,14 @@ InstallOutcome install_plugin_from_directory(const std::string& data_dir,
         }
     }
     fs::create_directories(path_from_utf8(plugin_data_dir(data_dir, name)), ec);
+    // 新版本把某个选项改成 sensitive:旧记录里的明文搬进凭据库(只记键名,不写日志)。
+    std::string migrate_error;
+    const auto moved = migrate_plaintext_plugin_secrets(data_dir, name, preview->manifest, &migrate_error);
+    if (!moved.empty()) {
+        if (auto refreshed = find_installed_plugin(data_dir, name)) record = *refreshed;
+        LOG_INFO("[plugins] moved " + std::to_string(moved.size()) + " sensitive option(s) of " + name +
+                 " into the credential store");
+    }
     invalidate_process_plugin_catalog();
     LOG_INFO("[plugins] installed " + name + " " + record.version + " from " + record.source_type);
 
@@ -361,6 +376,8 @@ bool uninstall_plugin(const std::string& data_dir,
     if (!erase_installed_plugin(data_dir, name, dismiss, error)) {
         return false;
     }
+    // 选项随安装记录一起删掉,凭据库里的敏感值也不留。
+    erase_plugin_secrets(data_dir, *existing);
     remove_tree_quietly(path_from_utf8(plugin_cache_root(data_dir)) / path_from_utf8(name));
     if (purge_data) remove_tree_quietly(path_from_utf8(plugin_data_dir(data_dir, name)));
     invalidate_process_plugin_catalog();

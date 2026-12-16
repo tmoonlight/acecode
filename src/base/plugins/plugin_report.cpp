@@ -27,7 +27,8 @@ bool mentions_plugin_root(const std::string& text) {
            text.find("${PLUGIN_ROOT}") != std::string::npos;
 }
 
-json option_to_json(const UserConfigOption& option, const json& values) {
+json option_to_json(const UserConfigOption& option, const json& values,
+                    const std::vector<std::string>& secret_keys) {
     json out = {
         {"key", option.key},
         {"type", option.type},
@@ -40,7 +41,31 @@ json option_to_json(const UserConfigOption& option, const json& values) {
     };
     if (option.min) out["min"] = *option.min;
     if (option.max) out["max"] = *option.max;
+    if (option.sensitive) {
+        // 敏感值只写不读:报告(设置页、命令行、TUI、广播)只说填没填。
+        out["value"] = json();
+        out["hasValue"] = std::find(secret_keys.begin(), secret_keys.end(), option.key) != secret_keys.end();
+        return out;
+    }
     out["value"] = values.is_object() && values.contains(option.key) ? values[option.key] : json();
+    return out;
+}
+
+json settings_action_to_json(const SettingsActionSpec& action, const json& trusted) {
+    json out = {{"id", action.id}, {"title", action.title}, {"kind", action.kind}, {"hidden", action.hidden}};
+    if (action.kind == "url") out["url"] = action.url;
+    if (action.kind == "connector") out["action"] = action.action;
+    if (action.kind == "page") {
+        out["page"] = action.page;
+        out["externalOrigins"] = action.external_origins;
+    }
+    if (action.kind == "command") {
+        out["command"] = settings_action_command_line(action);
+        out["resident"] = action.resident;
+        out["timeoutMs"] = action.timeout_ms;
+        out["trusted"] = trusted.is_object() && trusted.contains(action.id) &&
+                         trusted[action.id] == settings_action_fingerprint(action);
+    }
     return out;
 }
 
@@ -220,10 +245,19 @@ json build_plugin_report(const LoadedPlugin& plugin) {
 
     json options = json::array();
     for (const auto& option : manifest.user_config) {
-        options.push_back(option_to_json(option, plugin.options));
-        if (option.sensitive) add_item(compat["ignored"], "sensitive_option", option.key);
+        options.push_back(option_to_json(option, plugin.options, plugin.record.secret_keys));
     }
     report["options"] = std::move(options);
+    report["optionsRevision"] = plugin.record.options_revision;
+
+    json actions = json::array();
+    for (const auto& action : manifest.settings_actions) {
+        actions.push_back(settings_action_to_json(action, plugin.record.trusted_actions));
+    }
+    report["actions"] = std::move(actions);
+    for (const auto& problem : manifest.settings_action_problems) {
+        add_item(compat["needs_fix"], "settings_action", problem);
+    }
 
     if (!components.skills.empty()) add_item(compat["ok"], "skills", std::to_string(components.skills.size()));
     if (!components.commands.empty()) add_item(compat["ok"], "commands", std::to_string(components.commands.size()));
@@ -268,7 +302,7 @@ std::string compat_text(const std::string& code, const std::string& detail) {
     if (code == "hook_event") return detail + " hooks never run in ACECode";
     if (code == "hook_handler_type") return detail + " hooks are skipped (only command hooks run)";
     if (code == "hook_async") return detail + " async hooks are skipped";
-    if (code == "sensitive_option") return "option \"" + detail + "\" is sensitive; sensitive options are not supported yet";
+    if (code == "settings_action") return "settingsActions: " + detail;
     if (code == "mcp_server") return detail;
     if (code == "posix_hook") return detail + " hook needs a POSIX shell; add \"commandWindows\" or use a script";
     if (code == "hook_tool_input_env") return detail + " hook reads $TOOL_INPUT; read the JSON on stdin instead";
@@ -322,9 +356,21 @@ std::string format_plugin_report_text(const json& report) {
         if (server.contains("command")) out += "    runs: " + server.value("command", std::string{}) + "\n";
         if (server.contains("url")) out += "    connects: " + server.value("url", std::string{}) + "\n";
     }
+    for (const auto& action : report.value("actions", json::array())) {
+        out += "  action " + action.value("id", std::string{}) + " (" + action.value("kind", std::string{}) + ")";
+        const std::string title = action.value("title", std::string{});
+        if (!title.empty()) out += " " + title;
+        out += "\n";
+        if (action.contains("command")) out += "    runs: " + action.value("command", std::string{}) + "\n";
+        if (action.contains("url")) out += "    opens: " + action.value("url", std::string{}) + "\n";
+    }
     for (const auto& option : report.value("options", json::array())) {
-        out += "  option " + option.value("key", std::string{}) + " (" + option.value("type", std::string{}) +
-               ") = " + (option.contains("value") ? option["value"].dump() : std::string("null")) + "\n";
+        out += "  option " + option.value("key", std::string{}) + " (" + option.value("type", std::string{});
+        if (option.value("sensitive", false)) {
+            out += ", sensitive) " + std::string(option.value("hasValue", false) ? "is set" : "is not set") + "\n";
+            continue;
+        }
+        out += ") = " + (option.contains("value") ? option["value"].dump() : std::string("null")) + "\n";
     }
     if (report.contains("compat") && report["compat"].is_object()) {
         const std::pair<const char*, const char*> groups[] = {

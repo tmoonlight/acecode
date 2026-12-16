@@ -49,6 +49,7 @@ and a connector directory declare the same `name`, the plugin's manifest is used
 | `description` | Optional, at most 300 bytes. The card's one-line description. Without it the card says "Message yourself in `<label>` to use ACECode". |
 | `labelOption` | Optional. The key of a `userConfig` option of the plugin (see below). When that option holds a non-empty value of at most 64 bytes, it replaces `label`. |
 | `descriptionOption` | Optional. Same for `description` (at most 300 bytes). |
+| `liveOptions` | Optional. Up to 32 `userConfig` option keys whose changes do not restart the connector (see below). |
 | `command` | Relative to the manifest directory, or absolute. Must be an existing regular file. |
 | `commandWindows` | Optional. Used instead of `command` on Windows, for packages that ship one manifest for every system: a script without a file extension cannot be started on Windows, so point this at an `.exe`, `.cmd` or `.bat`. A batch file must stay in the foreground until the real program exits; on Windows `os.execve` and similar calls start a second process and end the first one, which looks like a crash. |
 | `args` | Up to 32 strings. `${manifest_dir}` becomes the manifest directory's absolute path. |
@@ -63,6 +64,14 @@ options). Older ACECode versions ignore these fields and show `label`, which is
 why the option is not written into `label` as `${user_config.KEY}`. The two named
 options are the only option values that appear in channel snapshots, logs and IM
 text; every other option stays hidden. The platform `name` never changes.
+
+Any other option change restarts the connector with the new environment. Options
+listed in `liveOptions` (an account name the connector fills in after signing in,
+for example) are the exception: changing one keeps the process running and sends
+`configure` with the current values in `options`. The process still receives them as
+`ACECODE_PLUGIN_OPTION_<KEY>` when it starts. Older ACECode versions ignore the
+field and restart as before. Sensitive options listed here are ignored: changing
+one still restarts the connector, which reads the new value from the environment.
 
 An invalid manifest is skipped with one log line (`[channels] plugin manifest
 skipped: ...`); other platforms are unaffected. The child process runs in the
@@ -94,7 +103,7 @@ them.
 | Method | Params | Result | Timeout |
 | --- | --- | --- | --- |
 | `initialize` | `protocol_version` (1), `platform`, `reason`, `settings`, `host_features` | `protocol_version`, `capabilities` | 30 s |
-| `configure` | `settings` | `{}` | 10 s |
+| `configure` | `settings`, optional `options` | `{}` | 10 s |
 | `send_text` | `address`, `text` (Markdown), `reply_context`, optional `stream_id` | `outcome`: `sent` / `held` / `failed`, `error` | 60 s |
 | `send_card` | `address`, `card`, `reply_context` | as `send_text` | 60 s |
 | `update_card` | `address`, `card_id`, `type`, `state`, `text` | as `send_text` | 60 s |
@@ -115,7 +124,9 @@ client on `auto`.
 
 `settings` currently holds `watched_groups`: the group IDs the user wants
 delegated. Only emit group messages for these groups. `configure` sends the new
-list when the user changes it.
+list when the user changes it. For a manifest with `liveOptions`, `configure`
+also carries `options`: the current values of those options, sent whenever one of
+them changes.
 
 `capabilities` uses the field names of `im::Capabilities`: `max_text_units`
 (64–65536, default 4000), `count_utf16`, `batch_turn_output`, `supports_typing`,
@@ -126,13 +137,20 @@ list when the user changes it.
 `host_features` lists what this ACECode can send beyond plain text:
 `text_stream`, `cards`, `card_actions`, `commands`, `image_cards` (see
 [Figures and images](#figures-and-images)) and `split_question_cards`
-(separate single-select and multi-select question types).
+(separate single-select and multi-select question types). For a platform that
+comes from an installed ACECode plugin it also lists `plugin_options`: the
+[`set_options`](#set_options) event is accepted.
 Older versions do not send the
 field; a plugin that needs these features should fall back to plain text when
 it is missing. The protocol version stays 1: ACECode refuses any other version.
 
 `action` names in use: `login` (the card's **Sign in** button). Respond only
-after the login flow has started; report the outcome through `status`.
+after the login flow has started; report the outcome through `status`. A
+`connector` button on the plugin's settings page ([plugins.md](plugins.md))
+sends the `action` named in the plugin manifest, with empty `args`. Its result may
+carry `ok` (false shows a failure), `message` (shown to the user), `open_url` (an
+http(s) address opened in the user's browser) and `options` (written like
+[`set_options`](#set_options)).
 
 A timed-out request is reported as failed and never resent, because its delivery
 outcome is unknown.
@@ -159,6 +177,20 @@ delegation tells the model whom it represents. Set `extra.login_required: true`
 when the user must sign in again, for example after another client took over the
 account. The card then shows **Sign in required** and a **Sign in** button, and
 ACECode does not retry on its own.
+
+### `set_options`
+
+```json
+{"event": "set_options", "params": {"options": {"agentName": "Front desk"}}}
+```
+
+Writes plugin options, for example the account the user picked after signing in.
+Only keys declared in the plugin's `userConfig` are accepted, with the same
+validation as the settings page; the whole event is rejected (one log line) when
+one key is wrong. Values equal to the stored ones change nothing. A changed option
+that is not in `liveOptions` restarts the connector, so fill in only what changed.
+ACECode accepts the event only when `host_features` contains `plugin_options`;
+older versions ignore it.
 
 ### `inbound`
 

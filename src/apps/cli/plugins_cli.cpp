@@ -3,6 +3,7 @@
 #include "plugin_install/claude_import.hpp"
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_options.hpp"
 #include "plugins/plugin_report.hpp"
 #include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
@@ -307,19 +308,14 @@ int run_cli(const std::vector<std::string>& arguments,
             }
             values[key] = *value;
         }
-        std::string message;
-        auto validated = plugins::validate_plugin_option_values(plugin->manifest, values, &message);
-        if (!validated) {
-            error << "acecode plugin: " << message << "\n";
-            return kUsageError;
+        // 与设置页同一个写入口:敏感值进凭据库,值没变就不写。
+        const auto written = plugins::write_plugin_options(data_dir, record->name, values);
+        if (!written.ok) {
+            error << "acecode plugin: " << written.error << "\n";
+            return written.status == 400 ? kUsageError : 1;
         }
-        json merged = record->options.is_object() ? record->options : json::object();
-        for (auto it = validated->begin(); it != validated->end(); ++it) merged[it.key()] = it.value();
-        if (!plugins::set_plugin_options(data_dir, record->name, merged, &message)) {
-            error << "acecode plugin: " << message << "\n";
-            return 1;
-        }
-        out << "Updated options of " << record->name << ".\n";
+        out << (written.changed.empty() ? "Options of " + record->name + " are unchanged.\n"
+                                        : "Updated options of " + record->name + ".\n");
         return 0;
     }
     if (p.command == "trust") {

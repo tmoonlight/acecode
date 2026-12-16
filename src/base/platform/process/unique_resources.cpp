@@ -45,6 +45,7 @@ bool UniqueProcess::wait_exit(int timeout_ms) noexcept {
         int status = 0;
         const auto result = ::waitpid(process_, &status, WNOHANG);
         if (result == process_ || (result < 0 && errno == ECHILD)) {
+            if (result == process_ && WIFEXITED(status)) exit_code_ = WEXITSTATUS(status);
             process_ = invalid();
             return true;
         }
@@ -59,6 +60,16 @@ void UniqueProcess::kill() noexcept {
     if (HandleTraits::valid(process_)) ::TerminateProcess(process_, 0);
 #else
     if (process_ > 0) ::kill(process_, SIGKILL);
+#endif
+}
+
+int UniqueProcess::exit_code() const noexcept {
+#ifdef _WIN32
+    DWORD code = 0;
+    if (!HandleTraits::valid(process_) || !::GetExitCodeProcess(process_, &code) || code == STILL_ACTIVE) return -1;
+    return static_cast<int>(code);
+#else
+    return exit_code_;
 #endif
 }
 

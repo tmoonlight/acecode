@@ -75,6 +75,8 @@ void route_exception_handler(crow::response& res) {
 WebServer::Impl::~Impl() {
     const bool already_stopping = shutdown_requested.exchange(true);
     if (plugin_news) plugin_news->stop();
+    if (plugin_actions) plugin_actions->stop_all();
+    if (plugin_options_watch) plugin_options_watch->stop();
     home_intent_prompts.shutdown();
     if (model_reasoning_sync) model_reasoning_sync->stop();
     if (global_session_search) global_session_search->stop();
@@ -186,6 +188,7 @@ void WebServer::Impl::register_routes() {
     register_mcp();
     register_hooks();
     register_plugins();
+    register_plugin_actions();
     register_feedback();
     register_pty();
     register_channels();

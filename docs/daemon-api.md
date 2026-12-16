@@ -346,12 +346,14 @@ download when nothing changed.
 | PUT | `/api/experts/:id` | update a managed global expert component |
 | DELETE | `/api/experts/:id` | delete a managed global expert component |
 | GET | `/api/plugins?workspace=<hash>` | `{plugins, workspace}`: installed plugins with components, options and compatibility report ([plugins.md](plugins.md)). With `workspace`, `enabled` is that workspace's effective state and each plugin also carries `userEnabled` / `projectEnabled` / `localEnabled` (null when unset) and `enabledSource` (`user` / `project` / `local`); `workspace` is `{projectRoot, projectSettings, localSettings, missing}` or null. Unknown hash → 404 `UNKNOWN_WORKSPACE` |
-| GET | `/api/plugins/:name?workspace=<hash>` | read one installed plugin report |
-| PUT | `/api/plugins/:name?workspace=<hash>` | `{enabled?, options?, scope?}`; `scope` is `user` (default, install record) or `project` / `local` (`.acecode/settings.json` / `settings.local.json` of the workspace; `enabled: null` removes the override; without `workspace` → 400 `WORKSPACE_REQUIRED`; unreadable settings file → 409 `PLUGIN_SETTINGS_FAILED`). Options are validated against the plugin's `userConfig`; refreshes hooks, MCP and every session's MCP whitelist |
+| GET | `/api/plugins/:name?workspace=<hash>` | read one installed plugin report. Reports also carry `optionsRevision`, `actions` (settings page buttons: `[{id, title, kind, hidden, url?, action?, command?, resident?, timeoutMs?, trusted?}]`, `command` being the command line shown before the first run) and `runningActions` (ids of `command` actions still running). A sensitive option has `value: null` and `hasValue` instead of its value |
+| PUT | `/api/plugins/:name?workspace=<hash>` | `{enabled?, options?, scope?}`; `scope` is `user` (default, install record) or `project` / `local` (`.acecode/settings.json` / `settings.local.json` of the workspace; `enabled: null` removes the override; without `workspace` → 400 `WORKSPACE_REQUIRED`; unreadable settings file → 409 `PLUGIN_SETTINGS_FAILED`). Options are validated against the plugin's `userConfig` and go through the single option writer: a sensitive option takes a string (stored in the system credential store) or `null` (cleared), values equal to the stored ones change nothing. The reply adds `changed` (keys whose value changed); hooks, MCP and every session's MCP whitelist are refreshed only when something changed. Local pages then receive `{"type":"plugin_options_changed","payload":{plugin, revision, changed, options}}`, also for changes made by the CLI, another daemon, a messaging channel connector or a settings button program (the daemon checks `installed.json` every second) |
 | DELETE | `/api/plugins/:name?purge=1` | uninstall; `purge=1` also deletes the plugin data folder |
 | POST | `/api/plugins/inspect` | `{path}` folder or `.zip`; report without installing (422 when invalid) |
 | POST | `/api/plugins/install` | `{path, sha256?, trustHooks?}`; install or update, optionally trusting its current hook commands. The returned `plugin` report carries `hooks.pending` (hook commands not trusted yet; the Web UI then asks the user with the real commands) and `channels` (`[{name, label, command}]`, the messaging channel shipped in the plugin) |
 | POST | `/api/plugins/:name/trust-hooks` | trust the plugin's current hook commands (what the confirmation after an install and the plugin detail's **Trust hooks** call). `{plugin, trustedHooks}`; the definitions are trusted as they are now, so a later update that changes a command goes back to pending. 404 `PLUGIN_NOT_FOUND` |
+| POST | `/api/plugins/:name/actions/:id` | run a settings page button of a globally enabled plugin (local clients only, 403 `LOCAL_ONLY` otherwise). Body `{runId?, args?, trust?}`. `url` → `{kind, ok, openUrl}`; `connector` → the connector's `action` result `{kind, ok, message?, openUrl?, data?}` (its `options` are written like `set_options`; 409 `CONNECTOR_NOT_RUNNING` when the channel is not connected); `command` → 202 `{kind, runId, started}`, or 409 `ACTION_NEEDS_TRUST` with `command` until the user confirms and the page resends with `trust: true` (the confirmation is stored as a fingerprint of the definition). Progress reaches local pages as `{"type":"plugin_action","payload":{plugin, action, runId, type, ...}}` with `type` `started` / `notify` (`text`, `level`) / `open_url` (`url`) / `options_rejected` (`error`) / `exit` (`ok`, `reason` = `result` / `exited` / `exit_code` / `timeout` / `stopped` / `start_failed`, `exitCode`, `message?`, `data?`). 409 `PLUGIN_NOT_ENABLED`, 404 `ACTION_NOT_FOUND`, 409 `ACTION_START_FAILED` |
+| POST | `/api/plugins/:name/actions/:id/stop` | end a running `command` action → `{stopped}` (local clients only) |
 | GET | `/api/plugins/claude` | plugins installed in Claude Code (`~/.claude/plugins/installed_plugins.json`) |
 | POST | `/api/plugins/claude/import` | `{ids, trustHooks?}`; copy Claude Code plugins into ACECode |
 | GET | `/api/plugins/catalog?refresh=1` | official plugins listed by the theme workshop (`<workshop>/api/plugins`; official workshop at `https://acecode.cc/workshop/`, custom update source port + 10000): `{plugins:[{key, name, displayName, version, description, author, license, homepage, bytes, components, installed, installedVersion, updateAvailable}], error?}`. Cached per update source (10 min, failures 1 min); `refresh=1` bypasses the cache. An unreachable workshop still returns 200 with empty `plugins` and `error:{code:"PLUGIN_CATALOG_UNAVAILABLE", message}` |
@@ -3625,10 +3627,18 @@ empty `commands` array plus enabled global skills only:
     {"name":"plan","description":"Enter plan mode or start planning a described task"}
   ],
   "skills": [
-    {"name":"my-skill","description":"..."}
+    {"name":"my-skill","description":"...","source":"project"}
   ]
 }
 ```
+
+Each skill entry carries `source`: `"project"` when it was found under one of
+the workspace's project skill roots (the workspace and its parent directories),
+otherwise `"global"` (global roots, `skills.external_dirs`, plugin skills, and
+every skill when there is no workspace). The rule is the same one
+`/api/skills` uses. The slash picker groups its rows as project skills →
+commands (builtins and project commands) → global skills; a missing `source`
+is treated as `"global"`.
 
 A builtin's aliases are listed in its optional `aliases` array instead of as
 separate entries; the slash picker shows one row per command and appends the

@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -37,6 +38,11 @@ struct PluginTransportOptions {
     nlohmann::json settings = nlohmann::json::object();  // initialize 时交给插件
     // IM 命令表;插件声明 commands 能力时,每次初始化成功后经 set_commands 交给它。
     nlohmann::json commands = nlohmann::json::array();
+    // 清单 liveOptions 的当前值(null = 清单没写):configure 时作为 options 交给插件。
+    nlohmann::json live_options;
+    // 插件的 set_options 事件交给宿主写插件选项;为空时 host_features 不带 plugin_options。
+    // 在读线程上调用,不能等别的线程。
+    std::function<void(const nlohmann::json& options)> on_set_options;
     std::chrono::milliseconds initial_backoff{std::chrono::seconds(1)};
     std::chrono::milliseconds max_backoff{std::chrono::seconds(60)};
     std::chrono::milliseconds initialize_timeout{std::chrono::seconds(30)};
@@ -51,8 +57,9 @@ struct PluginTransportOptions {
 LinkState parse_plugin_link_state(const std::string& state);
 // initialize 应答里的 capabilities → Capabilities(缺省、越界与未知值按协议文档处理)。
 Capabilities parse_plugin_capabilities(const nlohmann::json& capabilities);
-// 宿主在 initialize 里告诉插件自己能发的富消息(host_features)。
-nlohmann::json plugin_host_features();
+// 宿主在 initialize 里告诉插件自己能发的富消息(host_features)。accepts_options 为真时
+// 再加 plugin_options:插件可以发 set_options 事件交还插件选项。
+nlohmann::json plugin_host_features(bool accepts_options = false);
 // 插件 inbound 事件 → 入站消息;address.platform / account 由调用方给出,插件给的值忽略。
 // 不合法(缺 address、id 字符集不对、私聊 chat != sender)时返回 false。
 bool parse_plugin_inbound(const nlohmann::json& params, const std::string& platform, const std::string& account,
@@ -141,6 +148,7 @@ private:
     TransportStatus status_;
     Capabilities capabilities_;
     nlohmann::json settings_;
+    nlohmann::json live_options_;  // null = 清单没写 liveOptions
     bool user_initiated_ = false;
 };
 

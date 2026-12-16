@@ -923,6 +923,12 @@ export function createApi(base = null) {
       request('POST', `/api/plugins/catalog/${encodeURIComponent(key)}/install`, {}, base, { timeoutMs: 300000 }),
     trustPluginHooks: (name) =>
       request('POST', `/api/plugins/${encodeURIComponent(name)}/trust-hooks`, {}, base),
+    // 设置页按钮:body = { runId, args, trust }。command 动作没确认过时 409 ACTION_NEEDS_TRUST。
+    runPluginAction: (name, id, body = {}) =>
+      request('POST', `/api/plugins/${encodeURIComponent(name)}/actions/${encodeURIComponent(id)}`, body, base,
+        { timeoutMs: 130000 }),
+    stopPluginAction: (name, id) =>
+      request('POST', `/api/plugins/${encodeURIComponent(name)}/actions/${encodeURIComponent(id)}/stop`, {}, base),
     listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
     importClaudePlugins: (ids, options = {}) =>
       request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),

@@ -8,6 +8,7 @@
 #include "plugin_install/official_plugins.hpp"
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_options.hpp"
 #include "plugins/plugin_report.hpp"
 #include "plugins/plugin_settings.hpp"
 #include "plugins/plugin_store.hpp"
@@ -79,20 +80,7 @@ void WebServer::Impl::register_plugins() {
         return workspace_cwd(req);
     };
 
-    // 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表、MCP 运行时与消息通道立即跟上。
-    // 技能与命令每次读取都看进程快照,不需要额外动作。
-    const auto refresh_runtime = [this]() {
-        PluginRuntimeTargets targets;
-        targets.hook_manager = deps.hook_manager;
-        targets.mcp_manager = deps.mcp_manager;
-        targets.tools = deps.tools;
-        targets.session_registry = deps.session_registry;
-        targets.app_config = deps.app_config;
-        targets.app_config_mutex = &app_config_mu;
-        targets.cwd = deps.cwd;
-        targets.sync_channels = deps.sync_channel_platforms;
-        refresh_plugin_runtime(targets);
-    };
+    const auto refresh_runtime = [this]() { refresh_plugin_runtime_now(); };
 
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
@@ -119,14 +107,23 @@ void WebServer::Impl::register_plugins() {
         return report ? *report : outcome.report;
     };
 
+    // 设置页按钮:还在运行的 command 动作(常驻的显示成「停止」)。
+    const auto add_running_actions = [this](json& report) {
+        if (!report.is_object()) return;
+        report["runningActions"] = plugin_actions ? plugin_actions->running(report.value("name", std::string{}))
+                                                  : std::vector<std::string>{};
+    };
+
     CROW_ROUTE(app, "/api/plugins").methods(crow::HTTPMethod::GET)
-    ([this, workspace_cwd](const crow::request& req) {
+    ([this, workspace_cwd, add_running_actions](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto cwd = workspace_cwd(req);
         if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
         try {
+            json reports = plugins::list_installed_plugin_reports(data_dir(), *cwd);
+            for (auto& report : reports) add_running_actions(report);
             return with_cors(req, plugins_reply(200, {
-                {"plugins", plugins::list_installed_plugin_reports(data_dir(), *cwd)},
+                {"plugins", std::move(reports)},
                 {"workspace", plugins::workspace_plugin_settings_report(data_dir(), *cwd)},
             }));
         } catch (const std::exception& e) {
@@ -364,17 +361,18 @@ void WebServer::Impl::register_plugins() {
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::GET)
-    ([this, workspace_cwd](const crow::request& req, const std::string& name) {
+    ([this, workspace_cwd, add_running_actions](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto cwd = workspace_cwd(req);
         if (!cwd) return with_cors(req, plugins_error(404, "UNKNOWN_WORKSPACE", "unknown workspace"));
         auto report = plugins::installed_plugin_report(data_dir(), name, *cwd);
         if (!report) return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not installed"));
+        add_running_actions(*report);
         return with_cors(req, plugins_reply(200, {{"plugin", *report}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::PUT)
-    ([this, refresh_runtime, workspace_cwd](const crow::request& req, const std::string& name) {
+    ([this, refresh_runtime, workspace_cwd, add_running_actions](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         auto body = parse_body(req);
         if (!body) return with_cors(req, plugins_error(400, "BAD_JSON", "invalid JSON"));
@@ -386,16 +384,12 @@ void WebServer::Impl::register_plugins() {
         const auto record = plugins::find_installed_plugin(data_dir(), name);
         if (!record) return with_cors(req, plugins_error(404, "PLUGIN_NOT_FOUND", "plugin is not installed"));
         std::string error;
+        json changed = json::array();
         if (body->contains("options")) {
-            auto plugin = plugins::load_plugin_at(data_dir(), path_from_utf8(record->install_path), &*record);
-            if (!plugin) return with_cors(req, plugins_error(409, "PLUGIN_BROKEN", "plugin files cannot be read"));
-            json merged = record->options.is_object() ? record->options : json::object();
-            auto validated = plugins::validate_plugin_option_values(plugin->manifest, (*body)["options"], &error);
-            if (!validated) return with_cors(req, plugins_error(400, "BAD_OPTIONS", error));
-            for (auto it = validated->begin(); it != validated->end(); ++it) merged[it.key()] = it.value();
-            if (!plugins::set_plugin_options(data_dir(), name, merged, &error)) {
-                return with_cors(req, plugins_error(500, "PLUGIN_SAVE_FAILED", error));
-            }
+            // 与命令行、连接程序、插件程序同一个写入口:敏感值进凭据库,值没变就不写。
+            const auto written = plugins::write_plugin_options(data_dir(), name, (*body)["options"]);
+            if (!written.ok) return with_cors(req, plugins_error(written.status, written.code, written.error));
+            changed = written.changed;
         }
         if (body->contains("enabled") && *scope == plugins::PluginScope::User) {
             if (!(*body)["enabled"].is_boolean()) {
@@ -404,6 +398,7 @@ void WebServer::Impl::register_plugins() {
             if (!plugins::set_plugin_enabled(data_dir(), name, (*body)["enabled"].get<bool>(), &error)) {
                 return with_cors(req, plugins_error(500, "PLUGIN_SAVE_FAILED", error));
             }
+            if (!(*body)["enabled"].get<bool>() && plugin_actions) plugin_actions->stop_plugin(name);
         } else if (body->contains("enabled")) {
             // 项目 / 本机层:true / false 覆盖,null 删除覆盖(跟随上一级)。
             const json& value = (*body)["enabled"];
@@ -418,9 +413,13 @@ void WebServer::Impl::register_plugins() {
                 return with_cors(req, plugins_error(409, "PLUGIN_SETTINGS_FAILED", error));
             }
         }
-        refresh_runtime();
+        // 只改了选项且值都没变:不重建运行时(否则 MCP 与消息通道会无谓地重来一遍)。
+        if (!changed.empty() || body->contains("enabled")) refresh_runtime();
+        if (!changed.empty() && plugin_options_watch) plugin_options_watch->check_now();
         auto report = plugins::installed_plugin_report(data_dir(), name, *cwd);
-        return with_cors(req, plugins_reply(200, {{"plugin", report ? *report : json::object()}}));
+        if (report) add_running_actions(*report);
+        return with_cors(req, plugins_reply(200, {{"plugin", report ? *report : json::object()},
+                                                  {"changed", changed}}));
     });
 
     CROW_ROUTE(app, "/api/plugins/<string>").methods(crow::HTTPMethod::DELETE)
@@ -429,6 +428,7 @@ void WebServer::Impl::register_plugins() {
         const char* purge = req.url_params.get("purge");
         std::lock_guard<std::mutex> lock(plugins_mu);
         std::string error;
+        if (plugin_actions) plugin_actions->stop_plugin(name);
         if (!plugins::uninstall_plugin(data_dir(), name, purge && std::string(purge) == "1", &error)) {
             return with_cors(req, plugins_error(404, "PLUGIN_UNINSTALL_FAILED", error));
         }
@@ -439,6 +439,22 @@ void WebServer::Impl::register_plugins() {
 
 void WebServer::Impl::start_plugin_news_watch() {
     if (deps.watch_plugin_catalog && plugin_news) plugin_news->start();
+    if (plugin_options_watch) plugin_options_watch->start();
+}
+
+// 安装 / 卸载 / 启停 / 改选项之后:让钩子注册表、MCP 运行时与消息通道立即跟上。
+// 技能与命令每次读取都看进程快照,不需要额外动作。
+void WebServer::Impl::refresh_plugin_runtime_now() {
+    PluginRuntimeTargets targets;
+    targets.hook_manager = deps.hook_manager;
+    targets.mcp_manager = deps.mcp_manager;
+    targets.tools = deps.tools;
+    targets.session_registry = deps.session_registry;
+    targets.app_config = deps.app_config;
+    targets.app_config_mutex = &app_config_mu;
+    targets.cwd = deps.cwd;
+    targets.sync_channels = deps.sync_channel_platforms;
+    refresh_plugin_runtime(targets);
 }
 
 } // namespace acecode::web

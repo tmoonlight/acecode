@@ -1,5 +1,5 @@
 {
-  "bundle_version": "2026-12-16.1",
+  "bundle_version": "2026-12-16.2",
   "description": "Versioned default ACECode global Skill, expert, and managed hook seed bundle reconciled at startup.",
   "skills": [
     {

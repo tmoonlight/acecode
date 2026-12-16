@@ -48,12 +48,29 @@ ACECode 不支持、会忽略的字段：`lspServers`、`outputStyles`、`channe
 
 - `type`：`string`、`number`、`boolean`、`directory`、`file`。
 - 可选：`default`、`required`、`min` / `max`（数字）、`multiple`（字符串列表）。
-- `sensitive: true` 的选项 ACECode 暂不支持，不会保存。
+- 密钥、令牌这类值写成 `sensitive: true`（单个字符串，最长 2048 字节）：存进系统凭据库，安装记录里没有明文，设置页只显示「已保存」。
 - 值的引用方式：
-  - 文本里写 `${user_config.region}`，技能、命令正文与钩子命令、MCP 配置里都会替换。
-  - 钩子进程的环境变量 `ACECODE_PLUGIN_OPTION_REGION` 与 `CLAUDE_PLUGIN_OPTION_REGION`。
+  - 文本里写 `${user_config.region}`，技能、命令正文与钩子命令、MCP 配置里都会替换；敏感选项只在钩子命令与 MCP 配置里替换，技能和命令正文里不替换（正文会进模型上下文）。
+  - 钩子、MCP、消息通道连接程序、设置页按钮程序的环境变量 `ACECODE_PLUGIN_OPTION_REGION` 与 `CLAUDE_PLUGIN_OPTION_REGION`（敏感选项也在）。
 
 用户在 设置 > 集成 > 插件 的插件详情里改，或运行 `acecode plugin set <插件名> region=us`。
+
+## settingsActions（ACECode 独有，只在 `.acecode-plugin/plugin.json` 里生效）
+
+插件详情「设置」页签最上面的一排按钮。不要拿布尔选项冒充按钮。
+
+```json
+"settingsActions": [
+  { "id": "console", "title": "打开管理后台", "kind": "url", "url": "https://example.com/console" },
+  { "id": "relogin", "title": "重新登录", "kind": "connector", "action": "login" },
+  { "id": "probe", "title": "测试连接", "kind": "command", "command": "bin/tool", "commandWindows": "bin/tool.cmd", "args": ["probe"] }
+]
+```
+
+- `url`：在系统浏览器打开（只收 http / https）。
+- `connector`：把 `action` 交给这个插件正在运行的消息通道连接程序。
+- `command`：运行插件里的程序（第一次运行前用户要确认）。程序从标准输入读一行 JSON，往标准输出逐行写事件：`{"event":"set_options","options":{...}}` 写选项，`{"event":"open_url","url":"..."}` 打开网址，`{"event":"notify","text":"..."}` 提示，`{"event":"result","ok":true,"message":"..."}` 结果。默认 60 秒超时；`"resident": true` 是常驻程序（比如插件自己的本机配置页服务），按钮旁边有「停止」。
+- `id` 用小写字母、数字、连字符；`hidden: true` 的不画按钮。完整规则见 docs/plugins.md 的「设置页按钮」。
 
 ## effects（ACECode 独有，只在 `.acecode-plugin/plugin.json` 里生效）
 

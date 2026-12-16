@@ -10,6 +10,11 @@ docs/channel-platform-plugin.md)。它把 ACECode 发来的消息、草稿、卡
 - 标准错误会被 ACECode 丢掉,日志写到 ACECODE_PLUGIN_DATA/connector.log。
 - initialize 立刻回复,连接演示 IM 这类慢事放到回复之后,进度用 status 事件报告。
 - ACECode 自己发出的消息绝不当成 inbound 报回去:只有浏览器里用户发的消息才会进 inbound。
+
+另外演示插件设置页按钮(docs/plugins.md「设置页按钮」):
+- action「open」把演示 IM 的地址交回去,ACECode 在浏览器里打开;
+- 连上演示 IM 后经 set_options 回填 accountName(清单 liveOptions 里列了它,回填不会重启本程序);
+- 用 --check 启动时是「检查演示 IM」按钮的一次性程序:读一行 JSON,逐行输出事件后退出。
 """
 from __future__ import annotations
 
@@ -192,6 +197,8 @@ class Connector:
         self.last_status = None
         self.response = None          # 正在读的事件流,退出时关掉
         self.connection = None        # 演示 IM 给这条事件流的编号,退出时凭它说再见
+        self.host_features = []       # initialize 里 ACECode 声明的能力
+        self.account_name = option('accountName').strip()  # liveOptions:configure 的 options 会更新它
 
     # ---- 状态 ----
 
@@ -229,9 +236,15 @@ class Connector:
         if method == 'initialize':
             self.settings = params.get('settings') if isinstance(params.get('settings'), dict) else {}
             self.takeover = params.get('reason') == 'user'
+            features = params.get('host_features')
+            self.host_features = features if isinstance(features, list) else []
             return {'protocol_version': PROTOCOL_VERSION, 'capabilities': self.capabilities()}
         if method == 'configure':
             self.settings = params.get('settings') if isinstance(params.get('settings'), dict) else {}
+            options = params.get('options')
+            if isinstance(options, dict) and isinstance(options.get('accountName'), str):
+                self.account_name = options['accountName']  # 用户在设置页改了,或者是自己刚回填的
+                self.log('accountName is now %s' % self.account_name)
             return {}
         if method == 'send_text':
             text = params.get('text')
@@ -264,10 +277,15 @@ class Connector:
         if method == 'action':
             name = params.get('name')
             if name == 'login':
-                # 用户在卡片上点了「登录」:允许抢回连接,马上重试;结果经 status 报告。
+                # 用户在卡片或设置页上点了「登录」:允许抢回连接,马上重试;结果经 status 报告。
                 self.takeover = True
                 self.wake.set()
-                return {'ok': True}
+                return {'ok': True, 'message': '正在重新连接%s%s%s' % spaced(self.label)}
+            if name == 'open':
+                # 设置页的「打开演示 IM」:把地址交回去,由 ACECode 在用户的浏览器里打开。
+                if not self.server.load():
+                    return {'ok': False, 'message': '%s%s没有运行,请先运行 lab.py' % spaced(self.label)[1:]}
+                return {'ok': True, 'open_url': self.server.endpoint()[0] + '/'}
             raise RequestError('不支持的操作:%s' % name)
         if method == 'shutdown':
             return {}
@@ -311,6 +329,14 @@ class Connector:
         elif method == 'set_typing':
             self.notify({'type': 'typing', 'on': bool(params.get('on'))})
         # 其它通知忽略:ACECode 可能先于连接程序扩展协议。
+
+    def backfill_account(self):
+        """连上之后把账号名交还给 ACECode(登录后回填的演示)。值没变就不发:ACECode 也会忽略。"""
+        name = '%s@%s' % (SELF_NAME, self.label)
+        if 'plugin_options' not in self.host_features or self.account_name == name:
+            return
+        self.account_name = name
+        self.out.event('set_options', {'options': {'accountName': name}})
 
     def notify(self, frame):
         try:
@@ -369,6 +395,7 @@ class Connector:
                 hello['commands'] = self.commands
             self.notify(hello)
             self.status('connected')
+            self.backfill_account()
             return self.read_stream(response)
         except (OSError, ValueError) as exc:
             self.log('stream closed: %s' % type(exc).__name__)
@@ -478,7 +505,36 @@ def read_frames(stream, log):
             yield frame
 
 
+def run_check():
+    """「检查演示 IM」按钮(settingsActions 的 command 动作):一次性运行,标准输出逐行写事件。"""
+    out = Output(sys.stdout.buffer)
+    sys.stdout = sys.stderr
+    try:
+        request = json.loads(sys.stdin.readline() or '{}')
+    except ValueError:
+        request = {}
+    label = option('displayName').strip() or DEFAULT_LABEL
+    runtime = option('runtimeDir').strip()
+    server = ImServer(Path(runtime) if runtime else default_runtime_dir())
+    out.send({'event': 'notify', 'text': '正在检查%s%s%s' % spaced(label), 'level': 'info'})
+    if not server.load():
+        out.send({'event': 'result', 'ok': False, 'message': '%s%s没有运行,请先运行 lab.py' % spaced(label)[1:]})
+        return 0
+    url = server.endpoint()[0]
+    try:
+        with HTTP.open(Request(url + '/', method='GET'), timeout=5) as response:
+            response.read(1)
+    except (OSError, URLError, ValueError, HTTPError):
+        out.send({'event': 'result', 'ok': False, 'message': '%s%s没有响应' % spaced(label)[1:]})
+        return 0
+    out.send({'event': 'result', 'ok': True, 'message': '%s%s在 %s 运行' % (spaced(label)[1:] + (url,)),
+              'data': {'url': url, 'action': request.get('action')}})
+    return 0
+
+
 def main():
+    if '--check' in sys.argv[1:]:
+        return run_check()
     output = Output(sys.stdout.buffer)
     # 标准输出只留给协议:误打的 print 改去标准错误(ACECode 会丢掉)。
     sys.stdout = sys.stderr

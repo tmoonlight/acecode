@@ -5,6 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -20,6 +23,40 @@ namespace acecode::channels::core {
 // 前三种方式之外,平台还没有机主时批准第一个私聊请求,对方也会成为机主。
 enum class OwnerBinding { Scan, Link, Code, Self };
 
+// 清单 liveOptions 列出的插件选项的当前值(openspec add-plugin-settings-actions D8)。这些选项
+// 改了不重启连接程序:它们不进参与比较的 env,而是放在这里,启动连接程序时合并,运行中经
+// configure 的 options 告诉它。对象随清单对象共享,内容可变。
+class PluginLiveOptions {
+public:
+    // 换成新值;值确实变了返回 true(revision 加一)。
+    bool assign(std::vector<std::pair<std::string, std::string>> env, nlohmann::json options) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (options == options_ && env == env_) return false;
+        env_ = std::move(env);
+        options_ = std::move(options);
+        ++revision_;
+        return true;
+    }
+    std::vector<std::pair<std::string, std::string>> env() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return env_;
+    }
+    nlohmann::json options() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return options_;
+    }
+    std::uint64_t revision() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return revision_;
+    }
+
+private:
+    mutable std::mutex mu_;
+    std::vector<std::pair<std::string, std::string>> env_;
+    nlohmann::json options_ = nlohmann::json::object();
+    std::uint64_t revision_ = 0;
+};
+
 // 外部平台插件(openspec add-channel-platform-plugins D1):清单所在目录、要启动的程序与参数。
 struct PluginLaunch {
     std::string manifest_dir;       // UTF-8 绝对路径;子进程的工作目录
@@ -28,6 +65,8 @@ struct PluginLaunch {
     // 追加给子进程的环境变量。清单来自某个已安装插件时,是该插件的目录、数据目录与选项
     // (与插件钩子同一套变量);连接器目录里的清单为空。值可能含凭据:不进快照,不写日志。
     std::vector<std::pair<std::string, std::string>> env;
+    // 清单写了 liveOptions 才有;比较清单是否变化时不看它。
+    std::shared_ptr<PluginLiveOptions> live;
 };
 
 struct CredentialField {
@@ -55,6 +94,8 @@ struct PlatformSpec {
     std::string description;
     std::string label_option;
     std::string description_option;
+    // 清单的 liveOptions:改了不重启连接程序的插件选项名。
+    std::vector<std::string> live_options;
 };
 
 // 当前平台表的副本:内置平台在前,插件平台在后。插件平台可以在运行期增删

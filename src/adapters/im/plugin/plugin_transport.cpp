@@ -108,9 +108,11 @@ Capabilities parse_plugin_capabilities(const nlohmann::json& c) {
     return caps;
 }
 
-nlohmann::json plugin_host_features() {
-    return nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards",
-                                  "split_question_cards"});
+nlohmann::json plugin_host_features(bool accepts_options) {
+    auto features = nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards",
+                                           "split_question_cards"});
+    if (accepts_options) features.push_back("plugin_options");
+    return features;
 }
 
 LinkState parse_plugin_link_state(const std::string& state) {
@@ -181,7 +183,7 @@ nlohmann::json attachment_to_plugin_json(const Attachment& attachment) {
 }
 
 PluginTransport::PluginTransport(PluginTransportOptions options)
-    : options_(std::move(options)), settings_(options_.settings) {}
+    : options_(std::move(options)), settings_(options_.settings), live_options_(options_.live_options) {}
 
 PluginTransport::~PluginTransport() { stop(); }
 
@@ -314,7 +316,7 @@ bool PluginTransport::run_process_once() {
                                      {"platform", options_.platform},
                                      {"reason", user_initiated ? "user" : "auto"},
                                      {"settings", settings},
-                                     {"host_features", plugin_host_features()}},
+                                     {"host_features", plugin_host_features(static_cast<bool>(options_.on_set_options))}},
                                     options_.initialize_timeout);
         const auto version = result.is_object() ? result.value("protocol_version", 0) : 0;
         if (version != kProtocolVersion)
@@ -537,6 +539,12 @@ void PluginTransport::handle_event(const std::string& event, const nlohmann::jso
         if (callbacks_.on_inbound) callbacks_.on_inbound(std::move(inbound));
         return;
     }
+    if (event == "set_options") {
+        // 交还插件选项(登录后回填账号名等);宿主只写本插件声明过的键,值没变什么都不做。
+        const auto values = params.find("options");
+        if (options_.on_set_options && values != params.end() && values->is_object()) options_.on_set_options(*values);
+        return;
+    }
     // 未知事件忽略,便于插件先于 ACECode 扩展协议。
 }
 
@@ -686,12 +694,19 @@ bool PluginTransport::download(const Attachment& attachment, const std::filesyst
 }
 
 nlohmann::json PluginTransport::action(const std::string& name, const nlohmann::json& args) {
-    if (name == "configure") {
+    if (name == "configure" || name == "configure_options") {
+        nlohmann::json params;
         {
             std::lock_guard<std::mutex> lock(mu_);
-            settings_ = args.is_object() ? args : nlohmann::json::object();
+            if (name == "configure") {
+                settings_ = args.is_object() ? args : nlohmann::json::object();
+            } else {
+                live_options_ = args.is_object() ? args : nlohmann::json::object();
+            }
+            params = {{"settings", settings_}};
+            if (!live_options_.is_null()) params["options"] = live_options_;
         }
-        return request("configure", {{"settings", args}}, options_.typing_timeout);
+        return request("configure", params, options_.typing_timeout);
     }
     return request("action", {{"name", name}, {"args", args.is_object() ? args : nlohmann::json::object()}},
                    options_.action_timeout);

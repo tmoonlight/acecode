@@ -14,6 +14,7 @@
 #include "im/plugin/plugin_transport.hpp"
 #include "utils/logger.hpp"
 
+#include <algorithm>
 #include <mutex>
 
 namespace acecode::channels::core {
@@ -423,6 +424,18 @@ std::shared_ptr<im::Transport> make_plugin(const PlatformSpec& spec, const Platf
     options.args = spec.plugin->args;
     options.cwd = spec.plugin->manifest_dir;
     options.env = spec.plugin->env;
+    if (spec.plugin->live) {
+        for (auto& entry : spec.plugin->live->env()) options.env.push_back(std::move(entry));
+        options.live_options = spec.plugin->live->options();
+    }
+    // 插件自带的平台(有插件名)才收 set_options:连接器目录里的清单没有插件选项可写。
+    const bool from_plugin = std::any_of(spec.plugin->env.begin(), spec.plugin->env.end(),
+                                         [](const auto& entry) { return entry.first == "ACECODE_PLUGIN_NAME"; });
+    if (from_plugin && services.plugin_options) {
+        options.on_set_options = [handler = services.plugin_options, platform = spec.name](const nlohmann::json& values) {
+            handler(platform, values);
+        };
+    }
     options.settings = plugin_settings_payload(config);
     options.commands = command_menu_json();
     if (services.tune_plugin) services.tune_plugin(options);

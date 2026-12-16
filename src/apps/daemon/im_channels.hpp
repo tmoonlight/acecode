@@ -11,8 +11,10 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -85,6 +87,7 @@ private:
     std::chrono::milliseconds interval_;
     std::mutex sync_mu_;                    // 串行化对账
     std::vector<std::string> logged_errors_;  // 上次写进日志的清单问题;没变就不重复写
+    std::map<std::string, std::uint64_t> live_revisions_;  // 各平台已交给连接程序的 liveOptions revision
     std::mutex wake_mu_;
     std::condition_variable wake_;
     bool stopping_ = false;                 // 持 wake_mu_ 访问
