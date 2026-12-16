@@ -435,16 +435,20 @@ run('composer popup menus escape the clipped chat column', () => {
   //       左半截裁掉,看起来像被左侧栏盖住。
   assert.equal((component.match(/<AnchoredMenu\s/g) || []).length, 3);
   assert.match(component, /<AnchoredMenu\s+anchorRef=\{permissionAnchorRef\}/);
-  assert.match(component, /<AnchoredMenu\s+anchorRef=\{modelAnchorRef\}[\s\S]*?width=\{grouped \? 348 : 304\}[\s\S]*?align="end"/);
+  assert.match(component, /<AnchoredMenu\s+anchorRef=\{modelAnchorRef\}[\s\S]*?width=\{grouped \? 348 : 304\}[\s\S]*?minPreferredSpace=\{160\}[\s\S]*?align="end"[\s\S]*?topBoundary=".ace-topbar"/);
   assert.doesNotMatch(component, /document\.addEventListener\('pointerdown'/);
   assert.doesNotMatch(styles, /\.ace-composer-popup\s*\{[^}]*position:/s);
   assert.match(anchored, /createPortal\(/);
 
   // 触发场景:登录账号后模型菜单带搜索框,打开菜单后直接打字过滤。
-  // 期望行为:焦点落在搜索框而不是第一个按钮;框内的方向键 / Home / End 仍归输入框。
+  // 期望行为:焦点落在标了 data-menu-initial-focus 的搜索框而不是第一个按钮;
+  //           框内的方向键 / Home / End 仍归输入框。没有标记的菜单照旧聚焦第一个按钮。
   // 回归:菜单刚挂上时是 visibility: hidden,autoFocus 无效,焦点被交给第一个按钮(刷新)。
-  assert.match(anchored, /menu\.querySelector\('input:not\(\[type="hidden"\]\):not\(\[disabled\]\), textarea:not\(\[disabled\]\)'\)/);
-  assert.match(anchored, /if \(document\.activeElement\.matches\('input, textarea, \[contenteditable="true"\]'\)\) return;/);
+  assert.match(component, /<input data-menu-initial-focus type="search" aria-label="搜索模型"/);
+  assert.match(anchored, /\(menu\.querySelector\('\[data-menu-initial-focus\]'\) \|\| buttons\(\)\[0\]\)\?\.focus/);
+  assert.match(anchored, /if \(document\.activeElement\.matches\(TEXT_ENTRY\)\) return;/);
+  // 复选框、滑块等不是文字输入,方向键仍用来在菜单项之间移动。
+  assert.doesNotMatch(anchored, /const TEXT_ENTRY = [^;]*input[,'\s]/);
 
   // 触发场景:窗口矮,模型列表放不下。
   // 期望行为:只压缩列表,标题行和「配置自定义模型」不随列表滚走(要压过 .ace-anchored-menu 的 overflow-y)。

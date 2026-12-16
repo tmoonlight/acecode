@@ -30,6 +30,30 @@ const narrow = place({ viewportWidth: 240, anchorRect: { left: 210, top: 445, bo
 assert.equal(narrow.left, 8);
 assert.equal(narrow.width, 224);
 
+// 触发场景:输入框的模型菜单往上弹,列表比按钮上方的空间还长。
+// 期望行为:菜单顶边停在 minTop(顶栏下沿 + 10px),高度相应收短,不盖住顶栏。
+// 回归:菜单改成挂在 body 上之后,曾一直顶到视口边距 8px,把顶栏按钮盖住。
+const belowTopBar = place({ menuHeight: 2000, minTop: 51 });
+assert.equal(belowTopBar.placement, 'above');
+assert.equal(belowTopBar.top, 51);
+assert.equal(belowTopBar.maxHeight, 445 - 4 - 51);
+// 没传 minTop 时与原来一样,只受 8px 视口边距约束。
+assert.equal(place({ menuHeight: 2000 }).top, 8);
+
+// 触发场景:首页输入框在屏幕中间,模型菜单比按钮上方的空间(顶栏以下)略高,下方空间更大。
+// 期望行为:传了 minPreferredSpace 时仍往上弹、压缩列表;上方连 160px 都没有才翻到下方。
+// 回归:加了顶栏上边界后,上拉菜单在首页差几像素就翻成往下弹。
+const hero = {
+  anchorRect: { left: 400, top: 346, bottom: 374 }, viewportHeight: 700, menuHeight: 295, minTop: 51,
+  preferredPlacement: 'above',
+};
+assert.equal(place(hero).placement, 'below');
+const kept = place({ ...hero, minPreferredSpace: 160 });
+assert.equal(kept.placement, 'above');
+assert.equal(kept.top, 51);
+assert.equal(kept.maxHeight, 346 - 4 - 51);
+assert.equal(place({ ...hero, minPreferredSpace: 160, anchorRect: { left: 400, top: 200, bottom: 228 } }).placement, 'below');
+
 // Sweep bottom/top/right edge combinations, including scroll-sized menus.
 for (const viewportHeight of [240, 300, 400, 600, 900]) {
   for (const viewportWidth of [320, 390, 1280]) {

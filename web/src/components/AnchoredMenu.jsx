@@ -5,9 +5,17 @@ import { anchoredMenuPosition } from '../lib/anchoredMenuPosition.js';
 import { useOverlayLayer } from './OverlayLayerContext.jsx';
 import { notifyNativeSurfaceOverlayChange } from '../lib/agentBrowserSurfaceCoordinator.js';
 
+// Text-entry fields keep their own arrow / Home / End keys (a menu's search box).
+const TEXT_ENTRY = 'textarea, [contenteditable="true"], input:not([type]), input[type="text"], '
+  + 'input[type="search"], input[type="email"], input[type="url"], input[type="tel"], '
+  + 'input[type="password"], input[type="number"]';
+
 // Own placement and dismissal together so menus escape clipped ancestors while
 // still following their trigger as the window, content, or dock changes size.
-export function AnchoredMenu({ anchorRef, onClose, children, className = '', width, maxHeightRatio = 1, preferredPlacement = 'below', align = 'start', ...props }) {
+// topBoundary: selector of an element whose bottom edge (+10px) the menu must not cross.
+// minPreferredSpace: stay on the preferred side (shrinking) while it has this much room.
+// A child marked data-menu-initial-focus gets focus on open instead of the first button.
+export function AnchoredMenu({ anchorRef, onClose, children, className = '', width, maxHeightRatio = 1, preferredPlacement = 'below', align = 'start', topBoundary, minPreferredSpace, ...props }) {
   const zIndex = useOverlayLayer();
   const menuRef = useRef(null);
   const updatePositionRef = useRef(null);
@@ -48,6 +56,8 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
         maxHeight: viewportHeight * maxHeightRatio,
         preferredPlacement,
         align,
+        minTop: topBoundary ? (document.querySelector(topBoundary)?.getBoundingClientRect().bottom ?? -10) + 10 : 0,
+        minPreferredSpace,
       });
       const key = JSON.stringify(position);
       if (lastPosition === key) return;
@@ -73,8 +83,7 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
         return;
       }
       if (!menu.contains(document.activeElement)) return;
-      // Text fields (a menu's search box) keep their own arrow / Home / End keys.
-      if (document.activeElement.matches('input, textarea, [contenteditable="true"]')) return;
+      if (document.activeElement.matches(TEXT_ENTRY)) return;
       const items = buttons();
       const index = items.indexOf(document.activeElement);
       let next;
@@ -94,12 +103,8 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
       if (!menu.contains(event.target)) update();
     };
     update();
-    // A search box takes focus before the items. autoFocus cannot do it: the
-    // menu is still visibility: hidden when React applies it.
-    if (!menu.contains(document.activeElement)) {
-      const field = menu.querySelector('input:not([type="hidden"]):not([disabled]), textarea:not([disabled])');
-      (field || buttons()[0])?.focus({ preventScroll: true });
-    }
+    // autoFocus cannot do this: the menu is still visibility: hidden when React applies it.
+    (menu.querySelector('[data-menu-initial-focus]') || buttons()[0])?.focus({ preventScroll: true });
     const observer = new ResizeObserver(update);
     [anchor, menu, ...ancestors].forEach((node) => observer.observe(node));
     window.addEventListener('resize', update);
@@ -116,7 +121,7 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
       if (menu.contains(document.activeElement)) previousFocus?.focus?.({ preventScroll: true });
       notifyNativeSurfaceOverlayChange();
     };
-  }, [anchorRef, width, maxHeightRatio, preferredPlacement, align]);
+  }, [anchorRef, width, maxHeightRatio, preferredPlacement, align, topBoundary, minPreferredSpace]);
 
   // A sibling insertion can move the anchor without resizing any observed box.
   // Recheck after parent renders as well as on resize/scroll notifications.

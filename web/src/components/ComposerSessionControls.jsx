@@ -470,6 +470,7 @@ export function ComposerSessionControls({
               onClose={() => setOpenMenu('')}
               width={232}
               preferredPlacement="above"
+              minPreferredSpace={160}
               role="menu"
               aria-label="选择权限模式"
               className="ace-composer-popup ace-composer-permission-menu"
@@ -567,12 +568,14 @@ export function ComposerSessionControls({
               onClose={() => setOpenMenu('')}
               width={grouped ? 348 : 304}
               preferredPlacement="above"
+              minPreferredSpace={160}
               align="end"
+              topBoundary=".ace-topbar"
               data-grouped={grouped || undefined}
               className="ace-composer-popup ace-composer-model-menu"
             >
               <div className="ace-composer-model-menu-header">
-                {grouped ? <input type="search" aria-label="搜索模型" placeholder="搜索模型"
+                {grouped ? <input data-menu-initial-focus type="search" aria-label="搜索模型" placeholder="搜索模型"
                   value={modelQuery} onChange={event => setModelQuery(event.target.value)}
                   className="min-w-0 flex-1 bg-transparent mx-2 px-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/40 font-normal text-fg text-[13px]" /> : <button
                   type="button"
