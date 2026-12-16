@@ -929,6 +929,10 @@ export function createApi(base = null) {
         { timeoutMs: 130000 }),
     stopPluginAction: (name, id) =>
       request('POST', `/api/plugins/${encodeURIComponent(name)}/actions/${encodeURIComponent(id)}/stop`, {}, base),
+    // page 动作的页面源码(纯文本),前端放进隔离框。
+    getPluginPage: (name, id) =>
+      request('GET', `/api/plugins/${encodeURIComponent(name)}/pages/${encodeURIComponent(id)}`, undefined, base,
+        { responseType: 'text' }),
     listClaudePlugins: ()            => request('GET', '/api/plugins/claude', undefined, base),
     importClaudePlugins: (ids, options = {}) =>
       request('POST', '/api/plugins/claude/import', { ids, ...options }, base, { timeoutMs: 300000 }),

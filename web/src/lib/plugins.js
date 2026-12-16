@@ -18,6 +18,7 @@ export function normalizePluginAction(raw) {
     action: String(a.action || ''),
     command: String(a.command || ''),
     resident: a.resident === true,
+    timeoutMs: Number.isFinite(Number(a.timeoutMs)) && Number(a.timeoutMs) > 0 ? Number(a.timeoutMs) : 60000,
     trusted: a.trusted === true,
     page: String(a.page || ''),
     externalOrigins: Array.isArray(a.externalOrigins) ? a.externalOrigins.map(String) : [],
@@ -84,6 +85,8 @@ export function normalizePlugin(raw) {
     effects: list(p.effects).map((e) => String(e?.name || '')).filter(Boolean),
     options: list(p.options).map(normalizePluginOption).filter((o) => o.key),
     optionsRevision: Number.isFinite(Number(p.optionsRevision)) ? Number(p.optionsRevision) : 0,
+    // 最近一次 plugin_options_changed 里变了的键(插件网页配置页的 onOptionsChanged 用)。
+    optionsChanged: [],
     actions: list(p.actions).map(normalizePluginAction).filter((a) => a.id && a.kind),
     // 还在运行的 command 动作(常驻的按钮旁边有「停止」)。
     runningActions: list(p.runningActions).map(String).filter(Boolean),
@@ -196,7 +199,7 @@ export function importableClaudePlugins(data) {
 }
 
 // 设置页上要画成按钮的动作:不画 hidden 的,也不画这个版本还不支持的 kind。
-export const RENDERED_ACTION_KINDS = ['url', 'connector', 'command'];
+export const RENDERED_ACTION_KINDS = ['url', 'connector', 'command', 'page'];
 export function visiblePluginActions(plugin, kinds = RENDERED_ACTION_KINDS) {
   return (plugin?.actions || []).filter((action) => !action.hidden && kinds.includes(action.kind));
 }
@@ -216,6 +219,7 @@ export function applyPluginOptionsEvent(list, payload) {
       ...plugin,
       options: payload.options.map(normalizePluginOption).filter((o) => o.key),
       optionsRevision: Number.isFinite(revision) ? revision : plugin.optionsRevision,
+      optionsChanged: Array.isArray(payload.changed) ? payload.changed.map(String) : [],
     };
   });
   return touched ? next : list;

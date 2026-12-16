@@ -2,6 +2,7 @@
 //
 // POST /api/plugins/<名字>/actions/<动作 id>        运行一个动作
 // POST /api/plugins/<名字>/actions/<动作 id>/stop   结束 command 动作的运行
+// GET  /api/plugins/<名字>/pages/<动作 id>          page 动作的页面源码(纯文本,前端放进隔离框)
 //
 // 只给本机直连(动作会在这台机器上运行插件程序、打开浏览器),照常鉴权。插件必须在全局层启用。
 // command 动作第一次运行前要用户确认:没确认过或定义变了回 409 ACTION_NEEDS_TRUST 和实际命令行,
@@ -19,6 +20,8 @@
 #include "utils/uuid.hpp"
 
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 
 namespace acecode::web {
 using nlohmann::json;
@@ -52,6 +55,8 @@ const plugins::SettingsActionSpec* find_action(const plugins::LoadedPlugin& plug
 bool http_url(const std::string& url) {
     return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
 }
+
+constexpr std::uintmax_t kMaxPluginPageBytes = 1024 * 1024;
 
 } // namespace
 
@@ -91,6 +96,34 @@ void WebServer::Impl::register_plugin_actions() {
     ([this](const crow::request& req, const std::string&, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/<string>/actions/<string>/stop").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&, const std::string&) { return cors_preflight(req); });
+
+    // page 动作的页面:按「插件名 + 动作 id」取,不接受路径。和特效页一样以纯文本返回(nosniff),
+    // 浏览器直接打开这个地址也不会在 daemon 源下执行脚本;前端放进只允许脚本、禁一切网络的隔离框。
+    CROW_ROUTE(app, "/api/plugins/<string>/pages/<string>").methods(crow::HTTPMethod::GET)
+    ([this, gate](const crow::request& req, const std::string& name, const std::string& id) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        const auto catalog = plugins::process_plugin_catalog();
+        const auto* plugin = catalog ? catalog->find(name) : nullptr;
+        if (!plugin) return with_cors(req, actions_error(409, "PLUGIN_NOT_ENABLED", "plugin is not enabled"));
+        const auto* action = find_action(*plugin, id);
+        if (!action || action->kind != "page") {
+            return with_cors(req, actions_error(404, "PAGE_NOT_FOUND", "page not found"));
+        }
+        const auto path = plugins::resolve_contained_path(plugin->root, action->page);
+        std::error_code ec;
+        const auto size = path ? std::filesystem::file_size(*path, ec) : 0;
+        if (!path || ec || size > kMaxPluginPageBytes) {
+            return with_cors(req, actions_error(413, "PAGE_TOO_LARGE", "page is missing or larger than 1 MiB"));
+        }
+        std::ifstream in(*path, std::ios::binary);
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        crow::response response(200, buffer.str());
+        response.add_header("Content-Type", "text/plain; charset=utf-8");
+        response.add_header("X-Content-Type-Options", "nosniff");
+        response.add_header("Cache-Control", "no-store");
+        return with_cors(req, std::move(response));
+    });
 
     CROW_ROUTE(app, "/api/plugins/<string>/actions/<string>").methods(crow::HTTPMethod::POST)
     ([this, gate, data_dir](const crow::request& req, const std::string& name, const std::string& id) {

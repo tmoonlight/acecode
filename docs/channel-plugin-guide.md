@@ -2,6 +2,8 @@
 
 给要把自己的 IM 接进 ACECode 的开发者:怎么把演示程序跑起来,以及按最新协议写(或改进)一个消息通道插件。协议的权威说明是 [channel-platform-plugin.md](channel-platform-plugin.md)(英文),本文是按动手顺序写的中文版,字段以那份文档和 ACECode 实际发出的数据为准;文中的 JSON 示例都取自 ACECode 真实发出的消息,只截短了长文本。
 
+插件设置页上的按钮、密钥(敏感选项)、网页配置页,以及登录后把账号回填给 ACECode,见 [plugin-settings-guide.md](plugin-settings-guide.md)。
+
 适用版本:ACECode 1.0.48 及以后(流式回复、卡片、图片消息、回合中插话都在这一版)。更早的版本只有纯文本,见 [第 11 节](#11-兼容旧版-acecode)。
 
 ## 1. 整体是怎么连起来的

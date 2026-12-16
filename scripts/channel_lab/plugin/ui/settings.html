@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>演示 IM 配置</title>
+<style>
+  :root { color-scheme: light dark; font: 13px/1.5 system-ui, sans-serif; }
+  body { margin: 0; padding: 20px 24px; }
+  h1 { font-size: 15px; margin: 0 0 16px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #8884; border-radius: 6px; font: inherit; }
+  .row { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid #8886; background: transparent; font: inherit; cursor: pointer; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #log { margin-top: 16px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, monospace; opacity: .8; }
+  .hint { opacity: .7; font-weight: 400; }
+</style>
+</head>
+<body>
+<h1>演示 IM 配置</h1>
+<!-- 演示插件网页配置页(docs/plugins.md「插件网页配置页」):页面不能联网,读写选项、
+     检查连接、打开网址都经 window.acecode.plugin 交给 ACECode。 -->
+<form id="form">
+  <label for="displayName">显示名称</label>
+  <input id="displayName" autocomplete="off">
+  <label for="apiToken">演示口令 <span class="hint" id="tokenState"></span></label>
+  <input id="apiToken" type="password" autocomplete="new-password" placeholder="留空表示不修改">
+  <div class="row">
+    <button type="submit" class="primary">保存</button>
+    <button type="button" id="check">检查演示 IM</button>
+    <button type="button" id="open">打开演示 IM</button>
+    <button type="button" id="docs">协议文档</button>
+    <button type="button" id="done">完成</button>
+  </div>
+</form>
+<div id="log"></div>
+<script>
+  const plugin = window.acecode.plugin;
+  const $ = (id) => document.getElementById(id);
+  const log = (text) => { $('log').textContent = text + '\n' + $('log').textContent; };
+
+  function render(options) {
+    if (document.activeElement !== $('displayName')) $('displayName').value = options.values.displayName || '';
+    $('tokenState').textContent = options.hasValue.apiToken ? '(已保存)' : '(未设置)';
+  }
+
+  plugin.getOptions().then(render);
+  plugin.onOptionsChanged((options) => {
+    render(options);
+    log('别处改了选项:' + options.changed.join(', '));
+  });
+
+  $('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const patch = { displayName: $('displayName').value };
+    if ($('apiToken').value) patch.apiToken = $('apiToken').value;
+    try {
+      const result = await plugin.setOptions(patch);
+      $('apiToken').value = '';
+      plugin.notify(result.changed.length ? '已保存:' + result.changed.join(', ') : '没有变化', 'ok');
+    } catch (error) {
+      plugin.notify('保存失败:' + error.message, 'error');
+    }
+  });
+
+  $('check').addEventListener('click', async () => {
+    try {
+      const result = await plugin.invoke('check');
+      log('检查结果:' + result.message);
+    } catch (error) {
+      log('检查失败:' + error.message);
+    }
+  });
+
+  $('open').addEventListener('click', async () => {
+    const result = await plugin.invoke('open-im');
+    log(result.message || '已交给连接程序');
+  });
+
+  // 清单没把这个来源写进 externalOrigins:ACECode 会先问用户要不要打开。
+  $('docs').addEventListener('click', async () => {
+    const opened = await plugin.openExternal('https://github.com/tmoonlight/acecode/blob/master/docs/plugins.md');
+    log(opened ? '已在浏览器打开文档' : '没有打开');
+  });
+
+  $('done').addEventListener('click', () => plugin.close());
+</script>
+</body>
+</html>

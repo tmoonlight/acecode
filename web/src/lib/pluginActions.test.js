@@ -39,7 +39,7 @@ const raw = {
 };
 
 // 场景:报告里的敏感选项万一带了 value、按钮列表里有隐藏的、还没支持的 kind、缺 id 的。
-// 期望:敏感值一律丢成 null、只留 hasValue;缺 id 的按钮丢掉;画在设置页上的只有可见且支持的三类;
+// 期望:敏感值一律丢成 null、只留 hasValue;缺 id 的按钮丢掉;画在设置页上的只有可见且支持的种类;
 // 会运行的程序与会访问的地址里带上 command 与 url 按钮(安装确认、概览里让用户看到)。
 {
   const [plugin] = normalizePluginList(raw);
@@ -48,9 +48,9 @@ const raw = {
   assert.equal(token.hasValue, true);
   assert.equal(plugin.optionsRevision, 4);
   assert.deepEqual(plugin.actions.map((a) => a.id), ['console', 'login', 'setup', 'probe', 'page']);
-  assert.deepEqual(visiblePluginActions(plugin).map((a) => a.id), ['console', 'login', 'setup']);
-  assert.deepEqual(visiblePluginActions(plugin, ['url', 'connector', 'command', 'page']).map((a) => a.id),
-    ['console', 'login', 'setup', 'page']);
+  assert.deepEqual(visiblePluginActions(plugin).map((a) => a.id), ['console', 'login', 'setup', 'page']);
+  assert.deepEqual(visiblePluginActions(plugin, ['url', 'connector', 'command']).map((a) => a.id),
+    ['console', 'login', 'setup']);
   const { runs, urls } = pluginRunsAndUrls(plugin);
   assert.ok(runs.includes('bin/tool setup'));
   assert.ok(runs.includes('bin/tool probe'));
@@ -84,6 +84,7 @@ const raw = {
   assert.equal(next[0].options[0].value, 'eu');
   assert.equal(next[0].options[1].hasValue, false);
   assert.equal(next[0].optionsRevision, 5);
+  assert.deepEqual(next[0].optionsChanged, ['region', 'token']);
   const stale = applyPluginOptionsEvent(next, { plugin: 'chat', revision: 3, options: [] });
   assert.equal(stale, next);
   assert.equal(applyPluginOptionsEvent(next, { plugin: 'other', revision: 9, options: [] }), next);

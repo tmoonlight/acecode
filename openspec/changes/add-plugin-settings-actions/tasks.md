@@ -14,14 +14,14 @@
 
 ## 2. 第二期:插件网页配置页
 
-- [ ] 2.1 `page` 动作解析与页面接口(纯文本、1 MiB 上限)
-- [ ] 2.2 隔离框与宿主转交接口(getOptions / setOptions / onOptionsChanged / notify / openExternal / close / invoke)
-- [ ] 2.3 关闭后高亮改过的选项
-- [ ] 2.4 前端测试与真浏览器验证
+- [x] 2.1 `page` 动作解析与页面接口(纯文本、1 MiB 上限)
+- [x] 2.2 隔离框与宿主转交接口(getOptions / setOptions / onOptionsChanged / notify / openExternal / close / invoke)
+- [x] 2.3 关闭后高亮改过的选项
+- [x] 2.4 前端测试与真浏览器验证
 
 ## 3. 文档与示例
 
-- [ ] 3.1 `docs/plugins.md`、`docs/channel-platform-plugin.md`、`docs/daemon-api.md`
-- [ ] 3.2 接入方指南(中文,不出现客户名)
-- [ ] 3.3 `scripts/channel_lab` 示例插件加上按钮、页面与交还选项
+- [x] 3.1 `docs/plugins.md`、`docs/channel-platform-plugin.md`、`docs/daemon-api.md`
+- [x] 3.2 接入方指南(中文,不出现客户名)
+- [x] 3.3 `scripts/channel_lab` 示例插件加上按钮、页面与交还选项
 - [x] 3.4 内置技能 plugin-creator 的说明文件参考

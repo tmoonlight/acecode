@@ -10,6 +10,7 @@ import { Toggle } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Badge, OfficialMark, PluginIcon, PluginMoreMenu, primaryButtonClass, secondaryButtonClass } from './PluginParts.jsx';
 import { ActionTrustDialog, CompatList, ComponentRow, RunsList } from './PluginDialogs.jsx';
+import { PluginPageDialog } from './PluginPageDialog.jsx';
 
 const selectClass = 'min-w-0 max-w-full h-8 px-2 rounded-md border border-border bg-surface-alt text-fg text-[12px] outline-none focus:border-accent';
 const SOURCE_TEXT = { bundled: '随 ACECode 预装', official: '官方插件', claude: '从 Claude Code 导入', local: '本地文件夹', zip: '本地 .zip' };
@@ -102,11 +103,17 @@ function OptionRow({ option, disabled, highlighted = false, onChange }) {
   );
 }
 
-// 设置页按钮:一排,还在运行的常驻程序旁边多一个「停止」。
-function ActionButtons({ plugin, actions, disabled, onAction, onStopAction }) {
+// 设置页按钮:一排,还在运行的常驻程序旁边多一个「停止」。page 动作打开插件自己的网页配置页,
+// 关掉之后高亮页面里改过的选项。
+function ActionButtons({ plugin, actions, disabled, onAction, onStopAction, onPageClosed }) {
   const [pending, setPending] = useState('');
   const [trust, setTrust] = useState(null);
+  const [page, setPage] = useState(null);
   const run = async (action, options) => {
+    if (action.kind === 'page') {
+      setPage(action);
+      return;
+    }
     setPending(action.id);
     try {
       const result = await onAction(plugin, action, options);
@@ -136,6 +143,13 @@ function ActionButtons({ plugin, actions, disabled, onAction, onStopAction }) {
           </span>
         );
       })}
+      {page && (
+        <PluginPageDialog plugin={plugin} action={page} onRunAction={onAction}
+          onClose={(changed) => {
+            setPage(null);
+            onPageClosed(changed);
+          }} />
+      )}
       {trust && (
         <ActionTrustDialog plugin={plugin} action={trust.action} command={trust.command}
           busy={pending === trust.action.id}
@@ -193,9 +207,16 @@ function contentsOf(plugin, entry) {
 export function PluginDetailView({
   plugin = null, entry = null, workspace = '', busy = '',
   onBack, onToggle, onLayer, onOption, onRemove, onInstall, onTrustHooks,
-  onAction, onStopAction, highlightedOptions = [],
+  onAction, onStopAction,
 }) {
   const [tab, setTab] = useState('overview');
+  // 插件网页配置页关掉之后,高亮页面里改过的选项一会儿。
+  const [highlighted, setHighlighted] = useState([]);
+  useEffect(() => {
+    if (highlighted.length === 0) return undefined;
+    const timer = setTimeout(() => setHighlighted([]), 4000);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
   const name = plugin?.displayName || entry?.displayName || '';
   const contents = contentsOf(plugin, entry);
   const counts = plugin ? pluginComponentCounts(plugin) : entry.counts;
@@ -318,7 +339,7 @@ export function PluginDetailView({
           <div className="max-w-3xl">
             {actions.length > 0 && (
               <ActionButtons plugin={plugin} actions={actions} disabled={working || !plugin.userEnabled}
-                onAction={onAction} onStopAction={onStopAction} />
+                onAction={onAction} onStopAction={onStopAction} onPageClosed={setHighlighted} />
             )}
             {workspace && (
               <>
@@ -339,7 +360,7 @@ export function PluginDetailView({
                 <div className={clsx('text-[14px] font-semibold mb-2', workspace && 'mt-6')}>选项</div>
                 {plugin.options.map((option) => (
                   <OptionRow key={option.key} option={option} disabled={working || !(plugin.enabled || plugin.userEnabled)}
-                    highlighted={highlightedOptions.includes(option.key)}
+                    highlighted={highlighted.includes(option.key)}
                     onChange={(opt, value) => onOption(plugin, opt, value)} />
                 ))}
               </>

@@ -134,6 +134,8 @@ my-chat/
 
 ### 设置页按钮
 
+写给插件作者的分步说明（从「开关冒充按钮」迁移、外部浏览器登录怎么交还结果等）见 [plugin-settings-guide.md](plugin-settings-guide.md)。
+
 ```json
 "settingsActions": [
   { "id": "console", "title": "打开管理后台", "kind": "url", "url": "https://example.com/console" },
@@ -150,6 +152,7 @@ my-chat/
 | `url` | 在系统浏览器打开 `url`（只收 http / https） |
 | `connector` | 把 `action` 交给这个插件正在运行的消息通道连接程序（协议里的 `action` 请求）；没连接时提示先连接 |
 | `command` | 运行插件里的程序，见下 |
+| `page` | 在对话框里打开插件自带的网页配置页，见下 |
 
 `command`：`command` / `commandWindows` 是插件内的相对路径（规则同通道清单），`args` 最多 32 个，里面的插件变量照常替换（不含敏感选项）。第一次点之前弹框列出实际要运行的命令，用户点「运行」才运行；记下的是定义（命令、Windows 命令、参数、是否常驻）的指纹，插件升级后定义变了会再问一次。确认在服务端核对，模型没有工具能触发或确认。按钮只在本机直连时可用（程序在这台电脑上运行）。
 

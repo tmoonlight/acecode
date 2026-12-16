@@ -35,9 +35,12 @@ function notifyPluginChange(detail) {
   pluginChanges.dispatchEvent(new CustomEvent('change', { detail }));
 }
 
-// 本页面发起的 command 运行(runId)。plugin_action 事件推给所有本机页面,打开网址与提示只由
-// 发起的那个页面处理;放在模块里,详情页关掉之后运行结束的提示照样出现。
-const ownRuns = new Set();
+// 本页面发起的 command 运行(runId -> { quiet })。plugin_action 事件推给所有本机页面,打开网址与提示
+// 只由发起的那个页面处理;放在模块里,详情页关掉之后运行结束的提示照样出现。quiet 是插件页面经
+// invoke 发起的:结果交还给页面,不再弹「运行结束」的提示。
+const ownRuns = new Map();
+// 等运行结束(常驻的等到启动)的调用:runId -> resolve。
+const runWaiters = new Map();
 let ownRunListenerInstalled = false;
 function ensureOwnRunListener() {
   if (ownRunListenerInstalled) return;
@@ -46,8 +49,12 @@ function ensureOwnRunListener() {
     const message = event.detail || {};
     if (message.type !== 'plugin_action') return;
     const payload = message.payload || {};
-    if (!ownRuns.has(payload.runId)) return;
-    if (payload.type === 'open_url') {
+    const own = ownRuns.get(payload.runId);
+    if (!own) return;
+    if (payload.type === 'started' && payload.resident) {
+      runWaiters.get(payload.runId)?.({ ok: true, started: true });
+      runWaiters.delete(payload.runId);
+    } else if (payload.type === 'open_url') {
       openExternalUrl(payload.url);
     } else if (payload.type === 'notify') {
       toast({ kind: pluginNotifyKind(payload.level), text: String(payload.text || '') });
@@ -55,8 +62,10 @@ function ensureOwnRunListener() {
       toast({ kind: 'err', text: '保存失败：' + String(payload.error || '') });
     } else if (payload.type === 'exit') {
       ownRuns.delete(payload.runId);
+      runWaiters.get(payload.runId)?.(payload);
+      runWaiters.delete(payload.runId);
       const notice = pluginActionExitNotice(payload);
-      if (notice.kind) toast({ kind: notice.kind, text: notice.text });
+      if (notice.kind && !own.quiet) toast({ kind: notice.kind, text: notice.text });
     }
   });
 }
@@ -167,7 +176,8 @@ export function usePluginsData({ workspace = '' } = {}) {
   };
 
   // 设置页按钮。command 动作还没确认过时返回 { needsTrust, command },页面确认后带 trust 再调一次。
-  const runAction = async (plugin, action, { trust = false } = {}) => {
+  // wait:command 动作等到结束(常驻的等到启动)再返回,结果在 exit 里(插件页面的 invoke 用)。
+  const runAction = async (plugin, action, { trust = false, args = {}, wait = false, quiet = false } = {}) => {
     if (action.kind === 'url') {
       const opened = await openExternalUrl(action.url);
       if (!opened.ok) toast({ kind: 'err', text: opened.error || '打不开浏览器' });
@@ -175,18 +185,32 @@ export function usePluginsData({ workspace = '' } = {}) {
     }
     ensureOwnRunListener();
     const runId = newPluginRunId();
-    ownRuns.add(runId);
+    ownRuns.set(runId, { quiet });
+    const waiter = wait && action.kind === 'command'
+      ? new Promise((resolve) => {
+        runWaiters.set(runId, resolve);
+        if (!action.resident) {
+          setTimeout(() => {
+            if (!runWaiters.has(runId)) return;
+            runWaiters.delete(runId);
+            resolve({ ok: false, reason: 'timeout' });
+          }, (action.timeoutMs || 60000) + 15000);
+        }
+      })
+      : null;
     try {
-      const reply = await api.runPluginAction(plugin.name, action.id, { runId, trust });
+      const reply = await api.runPluginAction(plugin.name, action.id, { runId, trust, args });
       if (reply?.kind !== 'command') {
         ownRuns.delete(runId);
         const effects = pluginActionReplyEffects(reply);
         if (effects.openUrl) openExternalUrl(effects.openUrl);
-        if (effects.notice) toast(effects.notice);
+        if (effects.notice && !quiet) toast(effects.notice);
       }
+      if (waiter) return { ok: true, reply, exit: await waiter };
       return { ok: true, reply };
     } catch (e) {
       ownRuns.delete(runId);
+      runWaiters.delete(runId);
       const command = actionTrustCommand(e);
       if (command !== null) return { ok: false, needsTrust: true, command };
       toast({ kind: 'err', text: pluginActionErrorText(e) });

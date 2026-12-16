@@ -40,6 +40,12 @@
   },
   "settingsActions": [
     {
+      "id": "settings",
+      "title": "配置页",
+      "kind": "page",
+      "page": "ui/settings.html"
+    },
+    {
       "id": "open-im",
       "title": "打开演示 IM",
       "kind": "connector",

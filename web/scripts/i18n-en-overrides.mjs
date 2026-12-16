@@ -3306,4 +3306,5 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '运行 {{p0}} 的「{{p1}}」?': 'Run “{{p1}}” from {{p0}}?',
   '运行超时': 'Timed out',
   '只能在这台电脑上操作': 'Only available on this computer',
+  '在浏览器中打开?': 'Open in browser?',
 });
