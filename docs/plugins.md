@@ -167,6 +167,28 @@ my-chat/
 
 默认一次性运行，60 秒超时（`timeoutMs` 1 秒到 10 分钟），运行中按钮转圈。`resident: true` 是常驻程序（比如插件自己的本机配置页服务）：不限时，按钮旁边多一个「停止」；再点一次先结束旧的再起新的；插件停用、卸载或 ACECode 退出时结束。外部浏览器里的页面不直接调 ACECode 的接口，把结果交给插件自己的常驻程序，由它经标准输出 `set_options` 交还。
 
+#### 插件网页配置页
+
+```json
+{ "id": "settings", "title": "配置页", "kind": "page", "page": "ui/settings.html", "externalOrigins": ["https://sso.example.com"] }
+```
+
+`page` 是插件内的一个 `.html` 文件（最大 1 MiB，单文件：样式、脚本、图片都内联）。点按钮后在对话框里打开，页面放在只允许脚本、表单和弹框的隔离框里：源是不透明的，拿不到 ACECode 页面的 cookie 与存储；宿主把禁止一切网络请求的 CSP 作为文档第一个元素注入，页面不能直接联网，也不能直接调 ACECode 的接口。页面能做的事全部经 `window.acecode.plugin`（宿主在页面脚本之前注入），每个方法返回 Promise：
+
+| 方法 | 作用 |
+|---|---|
+| `getOptions()` | `{values, hasValue, changed, revision}`：普通选项的值；敏感选项只在 `hasValue` 里说填没填，永远拿不到值 |
+| `setOptions(patch)` | 写本插件的选项，与设置页同一个写入口；敏感选项传字符串保存、传 `null` 清除。返回 `{changed, revision}` |
+| `onOptionsChanged(callback)` | 选项变了（含自己写的、别处改的）时回调，参数同 `getOptions()`，`changed` 是变了的键；返回取消订阅的函数 |
+| `notify(text, level)` | ACECode 弹一句提示，`level` 取 `info` / `ok` / `error` |
+| `openExternal(url)` | 在系统浏览器打开 http(s) 地址：来源在 `externalOrigins` 里的直接打开，其它先问用户；返回是否打开了 |
+| `invoke(actionId, args)` | 运行本插件的 `command` / `connector` 动作（含 `hidden` 的），`args` 作为程序标准输入里的 `args` 或连接程序 `action` 的参数。`command` 第一次运行同样先由 ACECode 请用户确认；等程序结束（常驻的等到启动）后返回 `{ok, message, data}`，失败时 Promise 拒绝 |
+| `close()` | 关闭对话框。页面里按 Esc（页面自己没拦下时）同样关闭 |
+
+关闭后，页面这次改过的选项在设置页高亮一会儿。按钮只在本机直连时可用。
+
+`scripts/channel_lab/plugin/ui/settings.html` 是一个完整的例子。
+
 旧版 ACECode 忽略 `settingsActions`。写错的按钮整条不画，原因在兼容性报告的「需要作者修改」里。
 
 ### 选项
