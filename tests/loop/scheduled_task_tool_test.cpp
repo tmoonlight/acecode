@@ -8,6 +8,7 @@
 
 #include <filesystem>
 #include <map>
+#include <set>
 
 namespace {
 using namespace acecode;
@@ -170,6 +171,38 @@ TEST_F(ScheduledTaskToolTest, ValidatesBeforeAskingAndRechecksAfterUserAnswers) 
     EXPECT_FALSE(tool.execute(arguments().dump(), ctx).success);
     EXPECT_EQ(questions, 1);
     EXPECT_TRUE(store->list_loops().empty());
+}
+
+// 触发场景:用户只用桌面版账号登录,本地没有保存任何模型,也没有默认模型;账号模型随页面
+// 同步发布进 desktop_catalog。
+// 期望:AI 建任务时指定账号模型能建成;不指定模型时取账号模型里的第一个。
+// 回归:以前只认本地保存的模型,账号模型一律 INVALID_MODEL,只用账号登录的用户建不了任务。
+TEST_F(ScheduledTaskToolTest, AccountModelsCanBeChosenAndDefaultWhenNothingIsSaved) {
+    ModelProfile aurora;
+    aurora.name = "(acecode:42) aurora";
+    aurora.model = "aurora";
+    ModelProfile luna;
+    luna.name = "(acecode:42) gpt-6-luna";
+    luna.model = "gpt-6-luna";
+    auto catalog = std::make_shared<DesktopCatalog>();
+    catalog->profiles = {aurora, luna};
+    {
+        std::unique_lock<std::shared_mutex> lock(config_mutex);
+        config.saved_models.clear();
+        config.default_model_name.clear();
+        config.desktop_catalog = catalog;
+    }
+    auto tool = create_scheduled_task_tool(service);
+    auto chosen = arguments();
+    chosen["model_name"] = luna.name;
+    auto result = tool.execute(chosen.dump(), answering({{"scheduled-task-permission", "yolo"}}));
+    EXPECT_TRUE(result.success) << result.output;
+    result = tool.execute(arguments().dump(), answering({{"scheduled-task-permission", "yolo"}}));
+    EXPECT_TRUE(result.success) << result.output;
+
+    std::set<std::string> models;
+    for (const auto& loop : store->list_loops()) models.insert(loop.model_name);
+    EXPECT_EQ(models, (std::set<std::string>{aurora.name, luna.name}));
 }
 
 // 场景:同一工作区已经有一个同样时间的任务(页面手动建的),再让 AI 用工具建一个。

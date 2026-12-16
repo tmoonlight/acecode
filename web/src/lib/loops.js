@@ -1,5 +1,6 @@
 import { effectiveLocale } from '../i18n/index.js';
 import { formatDateTime, formatNumber } from './format.js';
+import { accountModelLabel } from './sessionModel.js';
 
 export const DEFAULT_KEEP_RECENT_SESSIONS = 3;
 export const MAX_KEEP_RECENT_SESSIONS = 100;
@@ -102,6 +103,27 @@ export function formFromLoop(loop) {
       : DEFAULT_KEEP_RECENT_SESSIONS,
     enabled: loop?.enabled !== false,
   };
+}
+
+// 登录账号的模型名形如「(acecode:123) aurora」,显示成与输入框模型菜单一样的 Aurora。
+export function loopModelLabel(name) {
+  return accountModelLabel(String(name || ''));
+}
+
+// 定时任务表单的模型选项。任务现在用的模型不在列表里时(账号模型列表还没同步过来、
+// 换了账号、模型被删)也留着它,否则下拉框会显示成另一个模型,一保存就悄悄换掉。
+export function loopModelOptions(models = [], selectedName = '') {
+  const options = [];
+  const seen = new Set();
+  for (const model of Array.isArray(models) ? models : []) {
+    const name = String(model?.name || '');
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    options.push({ value: name, label: loopModelLabel(name) });
+  }
+  const selected = String(selectedName || '');
+  if (selected && !seen.has(selected)) options.unshift({ value: selected, label: loopModelLabel(selected) });
+  return options;
 }
 
 export function toLocalInput(timestamp) {
@@ -269,6 +291,7 @@ export function loopRunPresentation(run = {}) {
     daemon_offline: 'daemon 未运行，已错过且不会补跑',
     daemon_interrupted: 'daemon 退出时运行被中断',
     model_unavailable: '所选模型已不可用，定时任务已停用',
+    account_model_unavailable: '登录账号的模型暂不可用，本次未运行',
     workspace_unavailable: '工作空间不可用',
     turn_error: '运行出错结束',
   };

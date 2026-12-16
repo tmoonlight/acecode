@@ -36,6 +36,9 @@ constexpr std::int64_t kLoopSchedulerPollMs = 15'000;
 constexpr std::int64_t kLoopLiveWakeGraceMs = 45'000;
 static_assert(kLoopLiveWakeGraceMs > kLoopSchedulerPollMs &&
               kLoopLiveWakeGraceMs < kLoopMinuteMs);
+// 登录账号带来的模型随桌面页面第一次同步才发布进配置(见 register_desktop_account),
+// daemon 刚起来时还没有。调度器启动后这么久之内,账号模型任务先等它出现再判断。
+constexpr std::int64_t kAccountModelStartupWaitMs = 90'000;
 
 std::string build_loop_system_context(const LoopDefinition& loop,
                                       const LoopRun& run,
@@ -101,6 +104,8 @@ private:
     // 新一轮的会话出现后,按任务开关把更早的执行会话归档或删除到只剩最近几个。
     void cleanup_old_sessions(const LoopDefinition& loop);
     bool model_exists(const std::string& name);
+    // 账号模型在启动等待期内反复核对,出现就返回 true;等不到或调度器停止返回 false。
+    bool wait_for_account_model(const std::string& name);
     void fail_run(const LoopDefinition& loop,
                   const LoopRun& run,
                   const std::string& reason,
@@ -113,6 +118,7 @@ private:
     const AppConfig& config_;
     Clock clock_;
     std::int64_t poll_ms_;
+    std::atomic<std::int64_t> started_at_ms_{0};
     std::string owner_id_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stop_requested_{false};

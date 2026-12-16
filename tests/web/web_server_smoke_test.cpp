@@ -1984,6 +1984,25 @@ TEST(WebServerHttp, LoopValidationRejectsMissingModelAndUnregisteredWorkspace) {
                                        cpr::Header{{"Content-Type", "application/json"}});
     ASSERT_EQ(missing_workspace.status_code, 400);
     EXPECT_EQ(json::parse(missing_workspace.text)["error"], "INVALID_WORKSPACE");
+
+    // 桌面版登录账号的模型随页面同步发布进 desktop_catalog,页面上也能选作定时任务的模型。
+    // 回归:以前只认本地保存的模型,只用账号登录的用户建任务一律 INVALID_MODEL。
+    auto catalog = std::make_shared<acecode::DesktopCatalog>();
+    acecode::ModelProfile aurora;
+    aurora.name = "(acecode:42) aurora";
+    aurora.model = "aurora";
+    catalog->profiles.push_back(aurora);
+    {
+        std::unique_lock<std::shared_mutex> lock(fx.app_config_mu);
+        fx.cfg.desktop_catalog = catalog;
+    }
+    body["model_name"] = aurora.name;
+    body.erase("workspace_hash");
+    body.erase("workspace_cwd");
+    auto account_model = cpr::Post(cpr::Url{fx.url("/api/loops")},
+                                   cpr::Body{body.dump()},
+                                   cpr::Header{{"Content-Type", "application/json"}});
+    EXPECT_EQ(account_model.status_code, 201) << account_model.text;
 }
 
 TEST(WebServerHttp, LoopBadJsonReturns400WithoutThrowing) {

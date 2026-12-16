@@ -7170,6 +7170,11 @@ Create/update body:
 }
 ```
 
+`model_name` must be a saved model or, in a desktop-managed daemon, a model of
+the signed-in account (`(acecode:<account id>) <model id>`, published to the
+daemon by the page's first account sync); the Scheduled tasks page lists both
+through `GET /api/models?session_models=1`.
+
 `workspace_hash` and `workspace_cwd` must either both be present and resolve to
 the same registered workspace, or both be empty for a no-workspace LOOP.
 `use_worktree` is a boolean and defaults to `false` for new definitions. LOOP
@@ -7215,8 +7220,12 @@ new workspace daemon starting); older ones are recorded as missed with reason
 `daemon_offline`. Before launching, the daemon re-reads `config.json` so a
 model added by another daemon is found; `model_unavailable` (which also
 disables a scheduled LOOP) means the model is missing from the saved config.
-Common reasons include `daemon_offline`, `daemon_interrupted`,
-`model_unavailable`, and `workspace_unavailable`. Runs may overlap: a due
+An account model that is not available (signed out, another account, or the
+account catalog not synced yet) fails only that run with
+`account_model_unavailable` and leaves the LOOP enabled; during the first 90
+seconds after the scheduler starts, the run first waits for the catalog to
+arrive. Common reasons include `daemon_offline`, `daemon_interrupted`,
+`model_unavailable`, `account_model_unavailable`, and `workspace_unavailable`. Runs may overlap: a due
 occurrence starts even when this LOOP's previous run or another LOOP in the same
 workspace is still `running` or `waiting_user`, and several LOOPs may share the
 same minute in one workspace. `workspace_busy` appears only in history written

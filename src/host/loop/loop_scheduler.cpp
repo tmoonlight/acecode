@@ -2,6 +2,7 @@
 #include "loop_scheduler.hpp"
 
 #include "config/config.hpp"
+#include "loop_request.hpp"
 #include "loop_session_cleanup.hpp"
 #include "session_host/session_registry.hpp"
 #include "utils/encoding.hpp"
@@ -206,6 +207,7 @@ bool LoopScheduler::start(StoreError* error) {
     // 刚过点不久的(升级重启、开另一个工作区新起 daemon、刚开机)照常运行,与调度
     // 循环同一个宽限;以前这里零宽限,别的 daemon 正要领的任务会被新起的 daemon 记成错过。
     // 记录失败不致命:调度循环每一圈都会重试,以前失败一次整个进程都不再调度。
+    started_at_ms_.store(clock_());
     StoreError missed_error;
     if (!store_.record_offline_missed(clock_() - kLoopLiveWakeGraceMs, owner_id_, &missed_error)) {
         LOG_WARN("[loop] startup missed-run check failed: " + missed_error.message);
@@ -278,6 +280,21 @@ bool LoopScheduler::model_exists(const std::string& name) {
     return false;
 }
 
+bool LoopScheduler::wait_for_account_model(const std::string& name) {
+    const auto give_up_at = started_at_ms_.load() + kAccountModelStartupWaitMs;
+    const auto step = std::chrono::milliseconds(std::min<std::int64_t>(poll_ms_, 1'000));
+    while (clock_() < give_up_at) {
+        {
+            std::unique_lock<std::mutex> lock(wait_mu_);
+            if (stop_requested_.load()) return false;
+            wait_cv_.wait_for(lock, step);
+            if (stop_requested_.load()) return false;
+        }
+        if (model_exists(name)) return true;
+    }
+    return false;
+}
+
 void LoopScheduler::fail_run(const LoopDefinition& loop,
                              const LoopRun& run,
                              const std::string& reason,
@@ -292,9 +309,20 @@ void LoopScheduler::fail_run(const LoopDefinition& loop,
 
 void LoopScheduler::launch(const LoopDefinition& loop, const LoopRun& run, bool manual) {
     if (!model_exists(loop.model_name)) {
-        LOG_WARN("[loop] model '" + loop.model_name + "' of loop " + loop.id + " is not configured");
-        fail_run(loop, run, "model_unavailable", !manual);
-        return;
+        // 账号模型找不到多半是暂时的(页面还没同步过来、退出了登录、换了账号),本次记失败、
+        // 不停用任务;本地保存的模型找不到才是被删了,照旧停用。
+        if (is_account_model_name(loop.model_name)) {
+            if (!wait_for_account_model(loop.model_name)) {
+                LOG_WARN("[loop] account model '" + loop.model_name + "' of loop " + loop.id +
+                         " is not available");
+                fail_run(loop, run, "account_model_unavailable");
+                return;
+            }
+        } else {
+            LOG_WARN("[loop] model '" + loop.model_name + "' of loop " + loop.id + " is not configured");
+            fail_run(loop, run, "model_unavailable", !manual);
+            return;
+        }
     }
     const bool no_workspace = loop.workspace_cwd.empty();
     if (!no_workspace) {

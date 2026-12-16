@@ -1,9 +1,24 @@
 #include "loop_request.hpp"
 #include "loop_schedule.hpp"
 
+#include "config/config.hpp"
+
 #include <algorithm>
 
 namespace acecode::loop {
+
+std::vector<std::string> loop_model_names(const AppConfig& config) {
+    std::vector<std::string> names;
+    for (const auto& model : config.saved_models) names.push_back(model.name);
+    if (config.desktop_catalog) {
+        for (const auto& model : config.desktop_catalog->profiles) names.push_back(model.name);
+    }
+    return names;
+}
+
+bool is_account_model_name(const std::string& name) {
+    return name.rfind("(acecode:", 0) == 0;
+}
 
 bool parse_loop_request(const nlohmann::json& body,
                         std::int64_t now_ms,

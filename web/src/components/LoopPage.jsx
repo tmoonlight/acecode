@@ -10,6 +10,8 @@ import {
   loopStatusDot,
   loopSessionCleanupLabel,
   loopFormForTemplate,
+  loopModelLabel,
+  loopModelOptions,
   setLoopSessionCleanup,
   validateLoopForm,
   MAX_KEEP_RECENT_SESSIONS,
@@ -65,6 +67,7 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const updateCleanup = (key, checked) => setForm((prev) => setLoopSessionCleanup(prev, key, checked));
   const cleanupOn = form.autoArchiveOldSessions === true || form.autoDeleteOldSessions === true;
+  const modelOptions = useMemo(() => loopModelOptions(models, form.modelName), [models, form.modelName]);
 
   useEffect(() => {
     if (!form.modelName && models[0]?.name) update('modelName', models[0].name);
@@ -169,8 +172,8 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
                   value={form.modelName}
                   onChange={(e) => update('modelName', e.target.value)}
                 >
-                  {!models.length && <option value="">暂无可用模型</option>}
-                  {models.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}
+                  {!modelOptions.length && <option value="">暂无可用模型</option>}
+                  {modelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </div>
             </div>
@@ -317,14 +320,14 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
   const activityRefresh = useRef(Promise.resolve());
 
   const refreshModels = useCallback(async () => {
-    try { setModels(normalizeList(await api.listModels(), 'models')); }
+    try { setModels(normalizeList(await api.listModels(true), 'models')); }
     catch (e) { toast({ kind: 'err', text: '刷新模型失败：' + (e?.message || '') }); }
   }, []);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [loopData, workspaceData, modelData, defaultModel] = await Promise.all([
-        api.listLoops(), api.listWorkspaces(), api.listModels(), api.getDefaultModel().catch(() => ({ name: '' })),
+        api.listLoops(), api.listWorkspaces(), api.listModels(true), api.getDefaultModel().catch(() => ({ name: '' })),
       ]);
       setLoops(normalizeList(loopData, 'loops'));
       setWorkspaces(normalizeList(workspaceData, 'workspaces'));
@@ -469,7 +472,7 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
                             workspace?.name || '无工作空间',
                             loop.workspace_hash ? (loop.use_worktree ? 'worktree' : '当前工作区') : '',
                             loop.permission_mode === 'default' ? '默认权限' : '完全访问权限',
-                            loop.model_name,
+                            loopModelLabel(loop.model_name),
                             loopSessionCleanupLabel(loop),
                           ].filter(Boolean).join(' · ')}
                         </p>

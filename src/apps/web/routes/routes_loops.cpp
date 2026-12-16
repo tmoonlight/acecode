@@ -62,9 +62,7 @@ void WebServer::Impl::register_loops() {
         std::vector<std::string> model_names;
         {
             std::shared_lock<std::shared_mutex> lock(app_config_mu);
-            if (deps.app_config) {
-                for (const auto& model : deps.app_config->saved_models) model_names.push_back(model.name);
-            }
+            if (deps.app_config) model_names = acecode::loop::loop_model_names(*deps.app_config);
         }
         acecode::loop::ValidationError validation;
         std::optional<std::string> workspace_cwd;

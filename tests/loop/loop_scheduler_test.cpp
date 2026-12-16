@@ -763,6 +763,86 @@ TEST(LoopScheduler, ModelAddedByAnotherProcessIsReadBeforeLaunch) {
     EXPECT_FALSE(missing_loop->enabled);
 }
 
+// 账号模型测试共用:注册表接一份「活」配置,刷新回调被调到第 publish_on_call 次时才把
+// 账号模型目录发布进去(0 = 永远不发布),模拟桌面页面第一次同步之前的那段时间。
+struct AccountCatalogFeed {
+    AppConfig live_config;
+    std::atomic<int> syncs{0};
+    int publish_on_call = 0;
+
+    std::function<void(SessionRegistryDeps&)> wire() {
+        return [this](SessionRegistryDeps& deps) {
+            deps.config = &live_config;
+            deps.sync_model_config = [this] {
+                const int call = ++syncs;
+                if (publish_on_call == 0 || call < publish_on_call || live_config.desktop_catalog) return;
+                auto catalog = std::make_shared<DesktopCatalog>();
+                ModelProfile aurora = stub_model("(acecode:42) aurora");
+                catalog->profiles.push_back(aurora);
+                live_config.desktop_catalog = catalog;
+            };
+        };
+    }
+};
+
+// 触发场景:开机后桌面版刚把 daemon 拉起来,一个用账号模型的任务就到点了;账号模型要等
+// 页面第一次同步才发布进配置,调度器领到任务时还没有。
+// 期望:启动后的等待期内反复核对,目录一到就照常运行,任务保持启用。
+// 回归:没有等待时,这类任务开机后第一次到点必然失败。
+TEST(LoopScheduler, AccountModelPublishedShortlyAfterStartupStillRuns) {
+    AccountCatalogFeed feed;
+    feed.publish_on_call = 3;
+    SchedulerTimingHarness h(feed.wire());
+    ASSERT_TRUE(h.ready);
+    const auto id = h.add_once_task(kTimingNow, "(acecode:42) aurora");
+    ASSERT_FALSE(id.empty());
+    auto scheduler = h.make_scheduler();
+    ASSERT_TRUE(scheduler->start());
+    const auto run = h.wait_terminal_run(id);
+    scheduler->stop();
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->status, RunStatus::Completed) << run->reason;
+    EXPECT_GE(feed.syncs.load(), 3);
+    EXPECT_EQ(h.client.create_count, 1);
+}
+
+// 触发场景:用账号模型的每小时任务到点,但账号模型一直没有(退出了登录、换了账号、
+// 页面始终没打开),等待期也过了。
+// 期望:本次记失败,原因 account_model_unavailable,任务保持启用,下次到点再试。
+// 回归:以前与本地模型一样记 model_unavailable 并停用任务,重新登录后任务也不会再触发。
+TEST(LoopScheduler, MissingAccountModelFailsTheRunButKeepsTheTaskEnabled) {
+    AccountCatalogFeed feed;
+    SchedulerTimingHarness h(feed.wire());
+    ASSERT_TRUE(h.ready);
+    auto hourly = sample_loop();
+    hourly.id.clear();
+    hourly.model_name = "(acecode:42) aurora";
+    hourly.schedule.kind = ScheduleKind::Interval;
+    hourly.schedule.interval_value = 1;
+    hourly.schedule.interval_unit = IntervalUnit::Hours;
+    hourly.schedule.anchor_ms = kTimingNow;
+    const auto created = h.store.create_loop(hourly, kTimingNow - 1);
+    ASSERT_TRUE(created.has_value());
+    auto scheduler = h.make_scheduler();
+    ASSERT_TRUE(scheduler->start());
+    // 先等任务被领走(运行记录出现、停在等账号模型),再把时钟拨过等待期;
+    // 先拨时钟的话,这次到点会因超出宽限被记成错过,测的就不是这条路了。
+    for (int i = 0; i < 200 && h.store.list_runs(created->id).empty(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_FALSE(h.store.list_runs(created->id).empty());
+    h.clock = kTimingNow + kAccountModelStartupWaitMs + 1;
+    const auto run = h.wait_terminal_run(created->id);
+    scheduler->stop();
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->status, RunStatus::Failed);
+    EXPECT_EQ(run->reason, "account_model_unavailable");
+    EXPECT_EQ(h.client.create_count, 0);
+    const auto loop = h.store.get_loop(created->id);
+    ASSERT_TRUE(loop.has_value());
+    EXPECT_TRUE(loop->enabled);
+}
+
 TEST(LoopScheduler, OverlappingManualRunsCreateSeparateSessionsAndPreserveDisabledTask) {
     check_scheduler_execution(true);
 }

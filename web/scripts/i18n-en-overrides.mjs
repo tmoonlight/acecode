@@ -1454,6 +1454,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '请输入定时任务名称': 'Enter a scheduled task name',
   '工作空间在该时间已有定时任务运行，已错过且不会补跑': 'Another scheduled task was running in this workspace; this run was missed and will not be retried',
   '所选模型已不可用，定时任务已停用': 'The selected model is unavailable; the scheduled task was disabled',
+  '登录账号的模型暂不可用，本次未运行': 'The signed-in account model is not available right now; this run did not start',
   '卡住': 'Stuck',
   '运行出错结束': 'The run ended with an error',
   '运行失败': 'Run failed',

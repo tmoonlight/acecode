@@ -232,10 +232,8 @@ ScheduledTaskService::ScheduledTaskService(
 }
 
 std::vector<std::string> ScheduledTaskService::model_names() const {
-    std::vector<std::string> models;
     std::shared_lock<std::shared_mutex> lock(config_mutex_);
-    for (const auto& model : config_.saved_models) models.push_back(model.name);
-    return models;
+    return loop_model_names(config_);
 }
 
 // 返回的函数只持有拷贝,不借用 service。
@@ -553,7 +551,7 @@ ToolImpl create_scheduled_task_tool(std::weak_ptr<ScheduledTaskService> service)
             "the scheduler handles timing. E.g. user '建立定时任务，每天帮我生成代码' -> "
             "prompt '生成代码：<what to generate>'.")},
         {"schedule", schedule},
-        {"model_name", property("string", "Saved model name; omitted uses the manual form default.")},
+        {"model_name", property("string", "Saved model name or desktop account model name; omitted uses the manual form default.")},
         {"workspace_hash", property("string", "Optional registered workspace hash, paired with workspace_cwd.")},
         {"workspace_cwd", property("string", "Optional registered workspace path; omit both for reminders without a project.")},
         {"use_worktree", property("boolean", "Use an isolated worktree; default false, like manual creation.")},
@@ -654,7 +652,7 @@ ToolImpl update_scheduled_task_tool(std::weak_ptr<ScheduledTaskService> service)
         {"schedule", schedule_schema(
             "Replaces the whole schedule. Start from the task's current schedule in list_scheduled_tasks "
             "and pass the complete object with your changes. Epoch values are milliseconds.")},
-        {"model_name", property("string", "Saved model name.")},
+        {"model_name", property("string", "Saved model name or desktop account model name.")},
         {"workspace_hash", property("string", "Registered workspace hash, paired with workspace_cwd.")},
         {"workspace_cwd", property("string",
             "Registered workspace path. Pass both workspace fields as empty strings to detach the task "
