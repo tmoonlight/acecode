@@ -183,9 +183,11 @@ LoopScheduler::LoopScheduler(LoopStore& store,
                              SessionRegistry& registry,
                              SessionClient& client,
                              const AppConfig& config,
-                             Clock clock)
+                             Clock clock,
+                             std::int64_t poll_ms)
     : store_(store), registry_(registry), client_(client), config_(config),
       clock_(clock ? std::move(clock) : Clock(system_now_ms)),
+      poll_ms_(std::clamp<std::int64_t>(poll_ms, 1, kLoopSchedulerPollMs)),
       owner_id_(generate_uuid()), callbacks_(std::make_shared<CallbackState>()) {
     callbacks_->store = &store_;
     callbacks_->client = &client_;
@@ -201,9 +203,13 @@ bool LoopScheduler::start(StoreError* error) {
         std::lock_guard<std::mutex> lock(callbacks_->mu);
         callbacks_->active = true;
     }
-    if (!store_.record_offline_missed(clock_(), owner_id_, error)) {
-        running_.store(false);
-        return false;
+    // 刚过点不久的(升级重启、开另一个工作区新起 daemon、刚开机)照常运行,与调度
+    // 循环同一个宽限;以前这里零宽限,别的 daemon 正要领的任务会被新起的 daemon 记成错过。
+    // 记录失败不致命:调度循环每一圈都会重试,以前失败一次整个进程都不再调度。
+    StoreError missed_error;
+    if (!store_.record_offline_missed(clock_() - kLoopLiveWakeGraceMs, owner_id_, &missed_error)) {
+        LOG_WARN("[loop] startup missed-run check failed: " + missed_error.message);
+        if (error) *error = missed_error;
     }
     worker_ = acecode::JoiningThread([this] { run(); });
     return true;
@@ -261,7 +267,11 @@ std::optional<LoopRun> LoopScheduler::run_now(const std::string& id, StoreError*
     return run;
 }
 
-bool LoopScheduler::model_exists(const std::string& name) const {
+bool LoopScheduler::model_exists(const std::string& name) {
+    // 每个工作区一个 daemon,都在抢同一个任务库。先读入 config.json 的改动,再按新建会话
+    // 同一份模型表判断;以前只看本进程内存里的旧列表,另一个工作区刚加的模型会被领到任务
+    // 的 daemon 判成「模型不可用」并把任务停用。没接配置时(测试)退回本地列表。
+    if (const auto available = registry_.has_model_profile(name)) return *available;
     for (const auto& model : config_.saved_models) {
         if (model.name == name) return true;
     }
@@ -282,6 +292,7 @@ void LoopScheduler::fail_run(const LoopDefinition& loop,
 
 void LoopScheduler::launch(const LoopDefinition& loop, const LoopRun& run, bool manual) {
     if (!model_exists(loop.model_name)) {
+        LOG_WARN("[loop] model '" + loop.model_name + "' of loop " + loop.id + " is not configured");
         fail_run(loop, run, "model_unavailable", !manual);
         return;
     }
@@ -463,12 +474,15 @@ void LoopScheduler::cleanup_old_sessions(const LoopDefinition& loop) {
 }
 
 void LoopScheduler::run() {
-    constexpr std::int64_t kLiveWakeGraceMs = 5000;
     // 启动是在这条线程上同步做的(建会话、建 worktree、清理旧会话),一次可能几十秒,
     // 同一批到点的任务排在后面等。从这批开始领(backlog_since)起到点的都照常运行,不算
     // 离线错过;积压超过这个上限的才算,避免进程在启动途中被挂起很久后把每一次都补跑出来。
     constexpr std::int64_t kLaunchBacklogLimitMs = 10 * 60 * 1000;
+    // 任务库出错(被别的进程长时间占着写锁、读不出来)时,同一条错误最多每 10 分钟记一次。
+    constexpr std::int64_t kStoreErrorLogMs = 10 * 60 * 1000;
     std::optional<std::int64_t> backlog_since;
+    std::string logged_error;
+    std::int64_t logged_error_at = 0;
     while (!stop_requested_.load()) {
         ClaimResult pending;
         std::uint64_t generation;
@@ -486,23 +500,38 @@ void LoopScheduler::run() {
             launch(*pending.loop, *pending.run, true);
             continue;
         }
-        StoreError error;
         const auto now = clock_();
-        // If the process stayed alive through sleep, aggregate occurrences that
-        // are clearly stale. A short grace avoids classifying normal wake
-        // jitter as missed.
+        // 进程活着但线程晚醒(电脑休眠、启动积压)时,把明显过期的到点记为错过,
+        // 宽限之内的照常运行。
         const auto live_from = backlog_since
             ? std::max(*backlog_since, now - kLaunchBacklogLimitMs) : now;
-        store_.record_offline_missed(live_from - kLiveWakeGraceMs, owner_id_, &error);
-        auto claim = store_.claim_due(now, owner_id_, &error);
+        StoreError missed_error;
+        StoreError claim_error;
+        StoreError next_error;
+        store_.record_offline_missed(live_from - kLoopLiveWakeGraceMs, owner_id_, &missed_error);
+        auto claim = store_.claim_due(now, owner_id_, &claim_error);
         if (claim.disposition == ClaimDisposition::Claimed && claim.loop && claim.run) {
             if (!backlog_since) backlog_since = now;
+            LOG_INFO("[loop] starting run " + claim.run->id + " of loop " + claim.loop->id + ", " +
+                     std::to_string(now - claim.run->scheduled_at_ms) + " ms after its scheduled time");
             launch(*claim.loop, *claim.run);
             continue;
         }
         backlog_since.reset();
 
-        auto next = store_.earliest_next_run_at(&error);
+        auto next = store_.earliest_next_run_at(&next_error);
+        const StoreError* failed = !claim_error.code.empty() ? &claim_error
+            : !missed_error.code.empty() ? &missed_error
+            : !next_error.code.empty() ? &next_error : nullptr;
+        const std::string failure = failed ? failed->code + ": " + failed->message : std::string{};
+        if (!failure.empty() && (failure != logged_error || now - logged_error_at >= kStoreErrorLogMs)) {
+            LOG_WARN("[loop] scheduler store error: " + failure);
+            logged_error = failure;
+            logged_error_at = now;
+        }
+        // 单次最多等一个轮询周期(见 kLoopSchedulerPollMs);库出错时按轮询周期退避,不空转。
+        std::int64_t delay = poll_ms_;
+        if (next && !failed) delay = std::clamp<std::int64_t>(*next - clock_(), 0, poll_ms_);
         std::unique_lock<std::mutex> lock(wait_mu_);
         if (stop_requested_.load()) break;
         // The synchronous wait owns no callback beyond this worker's stack.
@@ -510,12 +539,7 @@ void LoopScheduler::run() {
                               &change_generation = change_generation_, generation] {
             return stop_requested.load() || !pending_runs.empty() || change_generation != generation;
         };
-        if (!next) {
-            wait_cv_.wait(lock, changed);
-        } else {
-            const auto delay = std::max<std::int64_t>(0, *next - clock_());
-            wait_cv_.wait_for(lock, std::chrono::milliseconds(delay), changed);
-        }
+        wait_cv_.wait_for(lock, std::chrono::milliseconds(delay), changed);
     }
 }
 

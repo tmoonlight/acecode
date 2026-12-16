@@ -1,5 +1,6 @@
 #include "loop_store.hpp"
 
+#include "utils/logger.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
 #include "utils/generated_file_names.hpp"
@@ -670,6 +671,10 @@ bool LoopStore::record_offline_missed(std::int64_t now_ms,
             rollback_locked();
             return false;
         }
+        // 排查「到点没跑」时要能看出是哪次、晚了多少被记成错过(now_ms 已扣掉宽限)。
+        LOG_WARN("[loop] loop " + loop.id + " missed " + std::to_string(advanced.missed_count) +
+                 " occurrence(s); latest due at " + std::to_string(run.scheduled_at_ms) +
+                 ", counted as missed at cutoff " + std::to_string(now_ms));
     }
     return commit_locked(error);
 }

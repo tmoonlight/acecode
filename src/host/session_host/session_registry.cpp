@@ -1345,6 +1345,13 @@ SessionRegistry::current_model_state(const std::string& id) const {
     return state;
 }
 
+std::optional<bool> SessionRegistry::has_model_profile(const std::string& model_name) {
+    if (deps_.sync_model_config) deps_.sync_model_config();
+    const auto snapshot = snapshot_model_config(deps_);
+    if (!snapshot.config) return std::nullopt;
+    return find_profile_by_name(*snapshot.config, model_name) != nullptr;
+}
+
 bool SessionRegistry::model_profile_used_by_busy_session(const std::string& model_name) const {
     if (model_name.empty()) return false;
     std::lock_guard<std::mutex> lk(mu_);

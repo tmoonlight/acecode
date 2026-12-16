@@ -25,6 +25,18 @@ struct AppConfig;
 
 namespace acecode::loop {
 
+// 调度线程单次最多等这么久,醒来按墙上时钟重新核对。不能一次等到下次到点:
+// 电脑休眠的时间不计入等待(Windows 8 起的等待超时、Linux 的单调时钟都是这样),
+// 夜里合盖的笔记本会晚醒几个小时,第二天到点的任务就被记成错过;别的 daemon
+// 直接写库的新任务也要靠这次核对才看得到。
+constexpr std::int64_t kLoopSchedulerPollMs = 15'000;
+// 到点后这么久之内被调度线程看到的仍照常运行,更早的记为错过(离线期间到点)。
+// 要大于轮询上限(休眠醒来最多晚一个轮询周期才看到),也要小于最短间隔 1 分钟
+// (否则晚醒的每分钟任务会一口气补跑两次)。
+constexpr std::int64_t kLoopLiveWakeGraceMs = 45'000;
+static_assert(kLoopLiveWakeGraceMs > kLoopSchedulerPollMs &&
+              kLoopLiveWakeGraceMs < kLoopMinuteMs);
+
 std::string build_loop_system_context(const LoopDefinition& loop,
                                       const LoopRun& run,
                                       const std::string& execution_root,
@@ -68,7 +80,8 @@ public:
                   SessionRegistry& registry,
                   SessionClient& client,
                   const AppConfig& config,
-                  Clock clock = {});
+                  Clock clock = {},
+                  std::int64_t poll_ms = kLoopSchedulerPollMs);
     ~LoopScheduler();
 
     LoopScheduler(const LoopScheduler&) = delete;
@@ -87,7 +100,7 @@ private:
     void launch(const LoopDefinition& loop, const LoopRun& run, bool manual = false);
     // 新一轮的会话出现后,按任务开关把更早的执行会话归档或删除到只剩最近几个。
     void cleanup_old_sessions(const LoopDefinition& loop);
-    bool model_exists(const std::string& name) const;
+    bool model_exists(const std::string& name);
     void fail_run(const LoopDefinition& loop,
                   const LoopRun& run,
                   const std::string& reason,
@@ -99,6 +112,7 @@ private:
     SessionClient& client_;
     const AppConfig& config_;
     Clock clock_;
+    std::int64_t poll_ms_;
     std::string owner_id_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stop_requested_{false};

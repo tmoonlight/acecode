@@ -7206,6 +7206,15 @@ Raw Cron/dialect values are deliberately absent from public responses.
 
 Run statuses are `scheduled`, `running`, `waiting_user`, `completed`, `failed`,
 and `missed`. Missed occurrences are recorded and never queued or caught up.
+The scheduler re-reads the wall clock and the LOOP database at least every 15
+seconds instead of sleeping until the next occurrence, because time the computer
+spends asleep does not count toward a thread wait; it also picks up LOOPs that
+another daemon wrote to the shared database. An occurrence the scheduler sees
+within 45 seconds of its time still runs (after a wake, a daemon restart, or a
+new workspace daemon starting); older ones are recorded as missed with reason
+`daemon_offline`. Before launching, the daemon re-reads `config.json` so a
+model added by another daemon is found; `model_unavailable` (which also
+disables a scheduled LOOP) means the model is missing from the saved config.
 Common reasons include `daemon_offline`, `daemon_interrupted`,
 `model_unavailable`, and `workspace_unavailable`. Runs may overlap: a due
 occurrence starts even when this LOOP's previous run or another LOOP in the same

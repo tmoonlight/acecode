@@ -277,6 +277,9 @@ public:
     SessionReasoningResult set_reasoning_effort(
         const std::string& id, const std::optional<std::string>& effort);
     bool model_profile_used_by_busy_session(const std::string& model_name) const;
+    // 先读入 config.json 的改动,再看新建会话能不能按这个名字找到模型(含账号模型)。
+    // 定时任务启动前用;没接配置时返回 nullopt。
+    std::optional<bool> has_model_profile(const std::string& model_name);
     // Recompute and publish only the context budget for active sessions that
     // still reference model_name. Stable-name edits only: a renamed profile is
     // intentionally not treated as the same reference.
