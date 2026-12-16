@@ -304,20 +304,23 @@ bool PluginTransport::run_process_once() {
     writer_ = acecode::JoiningThread(&PluginTransport::write_loop, this);
 
     nlohmann::json settings;
+    nlohmann::json live_options;
     bool user_initiated = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         settings = settings_;
+        live_options = live_options_;
         user_initiated = std::exchange(user_initiated_, false);
     }
     try {
-        const auto result = request("initialize",
-                                    {{"protocol_version", kProtocolVersion},
-                                     {"platform", options_.platform},
-                                     {"reason", user_initiated ? "user" : "auto"},
-                                     {"settings", settings},
-                                     {"host_features", plugin_host_features(static_cast<bool>(options_.on_set_options))}},
-                                    options_.initialize_timeout);
+        nlohmann::json params = {{"protocol_version", kProtocolVersion},
+                                 {"platform", options_.platform},
+                                 {"reason", user_initiated ? "user" : "auto"},
+                                 {"settings", settings},
+                                 {"host_features", plugin_host_features(static_cast<bool>(options_.on_set_options))}};
+        // liveOptions 的当前值:崩溃后自动重启时环境变量还是启动那一刻的,以这里为准。
+        if (!live_options.is_null()) params["options"] = live_options;
+        const auto result = request("initialize", params, options_.initialize_timeout);
         const auto version = result.is_object() ? result.value("protocol_version", 0) : 0;
         if (version != kProtocolVersion)
             throw std::runtime_error("插件协议版本不兼容:" + std::to_string(version));

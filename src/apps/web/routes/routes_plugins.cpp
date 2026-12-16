@@ -413,8 +413,8 @@ void WebServer::Impl::register_plugins() {
                 return with_cors(req, plugins_error(409, "PLUGIN_SETTINGS_FAILED", error));
             }
         }
-        // 只改了选项且值都没变:不重建运行时(否则 MCP 与消息通道会无谓地重来一遍)。
-        if (!changed.empty() || body->contains("enabled")) refresh_runtime();
+        // 启停照旧当场刷新;选项变了由核对线程刷新并广播(check_now 不等下一秒),值没变什么都不做。
+        if (body->contains("enabled")) refresh_runtime();
         if (!changed.empty() && plugin_options_watch) plugin_options_watch->check_now();
         auto report = plugins::installed_plugin_report(data_dir(), name, *cwd);
         if (report) add_running_actions(*report);

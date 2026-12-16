@@ -4,7 +4,8 @@
 //
 // 改选项的路有设置页、命令行、另一个 daemon、消息通道连接程序与插件程序,只有第一条经过本 daemon
 // 的接口,所以由这里每秒核对一次安装记录(修改时间与大小没变时不读文件),发现某个插件的选项
-// revision / 值变了,就推 plugin_options_changed:{plugin, revision, changed, options}。
+// revision / 值变了,先让运行时跟上(MCP 配置、消息通道),再推 plugin_options_changed:
+// {plugin, revision, changed, options}。
 // options 是报告里的选项列表,敏感项只有 hasValue。第一次核对只建基线。
 
 #include "plugins/plugin_store.hpp"
@@ -40,7 +41,8 @@ std::map<std::string, std::vector<std::string>> changed_plugin_options(
 class PluginOptionsWatch {
 public:
     using Publish = std::function<void(const nlohmann::json& payload)>;
-    PluginOptionsWatch(std::string data_dir, Publish publish);
+    // refresh:发现有插件的选项变了时先调一次(钩子注册表、MCP 运行时、消息通道跟上),再逐个推送。
+    PluginOptionsWatch(std::string data_dir, Publish publish, std::function<void()> refresh = {});
     ~PluginOptionsWatch();
     PluginOptionsWatch(const PluginOptionsWatch&) = delete;
     PluginOptionsWatch& operator=(const PluginOptionsWatch&) = delete;

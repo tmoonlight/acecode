@@ -280,10 +280,16 @@ std::string plugin_mcp_server_id(const std::string& plugin, const std::string& s
 
 json plugin_runtime_mcp_servers(const LoadedPlugin& plugin) {
     json out = json::object();
-    const auto subs = plugin_text_substitutions(plugin, {}, true);
+    const auto subs = plugin_text_substitutions(plugin);
+    // 敏感选项只替换进 env 与 headers:命令、参数、地址会出现在进程列表和 MCP 连接日志里。
+    const auto secret_subs = plugin_text_substitutions(plugin, {}, true);
     const json& servers = plugin.components.mcp_servers;
     for (auto it = servers.begin(); it != servers.end(); ++it) {
-        out[plugin_mcp_server_id(plugin.name, it.key())] = substitute_json_strings(it.value(), subs);
+        json server = substitute_json_strings(it.value(), subs);
+        for (const char* key : {"env", "headers"}) {
+            if (it.value().contains(key)) server[key] = substitute_json_strings(it.value()[key], secret_subs);
+        }
+        out[plugin_mcp_server_id(plugin.name, it.key())] = std::move(server);
     }
     return out;
 }

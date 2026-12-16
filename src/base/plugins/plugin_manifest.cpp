@@ -317,6 +317,10 @@ std::string parse_settings_action(const json& entry, const fs::path& root, Setti
     if (action.kind == "connector") {
         action.action = string_field(entry, "action");
         if (action.action.empty() || action.action.size() > 64) return where + "action is required";
+        // 传输层自己用的名字:交给连接程序之前会被当成内部操作截走。
+        if (action.action == "configure" || action.action == "configure_options") {
+            return where + "action \"" + action.action + "\" is reserved";
+        }
         return {};
     }
     if (action.kind == "command") {

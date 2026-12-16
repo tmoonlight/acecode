@@ -20,6 +20,7 @@ namespace fs = std::filesystem;
 struct PluginOptionsWatch::Shared {
     std::string data_dir;
     Publish publish;
+    std::function<void()> refresh;
     std::mutex mu;  // 串行化后台线程与 check_now
     bool has_baseline = false;
     fs::file_time_type mtime{};
@@ -98,6 +99,13 @@ void check(PluginOptionsWatch::Shared& shared) {
     }
     const auto changes = changed_plugin_options(shared.states, states);
     shared.states = std::move(states);
+    if (!changes.empty() && shared.refresh) {
+        try {
+            shared.refresh();
+        } catch (const std::exception& e) {
+            LOG_WARN(std::string("[plugins] runtime refresh after option change failed: ") + e.what());
+        }
+    }
     if (!shared.publish) return;
     for (const auto& [name, keys] : changes) {
         const auto report = plugins::installed_plugin_report(shared.data_dir, name);
@@ -117,10 +125,11 @@ void check(PluginOptionsWatch::Shared& shared) {
 
 } // namespace
 
-PluginOptionsWatch::PluginOptionsWatch(std::string data_dir, Publish publish)
+PluginOptionsWatch::PluginOptionsWatch(std::string data_dir, Publish publish, std::function<void()> refresh)
     : shared_(std::make_shared<Shared>()) {
     shared_->data_dir = std::move(data_dir);
     shared_->publish = std::move(publish);
+    shared_->refresh = std::move(refresh);
 }
 
 PluginOptionsWatch::~PluginOptionsWatch() {

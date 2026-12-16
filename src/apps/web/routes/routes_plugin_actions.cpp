@@ -60,8 +60,8 @@ constexpr std::uintmax_t kMaxPluginPageBytes = 1024 * 1024;
 
 } // namespace
 
+// 选项写进去之后:核对线程发现变化时会刷新运行时并广播,这里只是不等下一秒。
 void WebServer::Impl::after_plugin_options_written() {
-    refresh_plugin_runtime_now();
     if (plugin_options_watch) plugin_options_watch->check_now();
 }
 
@@ -77,8 +77,12 @@ void WebServer::Impl::register_plugin_actions() {
         };
         plugin_actions = std::make_unique<PluginActionRunner>(data_dir, std::move(hooks));
         plugin_options_watch = std::make_unique<PluginOptionsWatch>(
-            data_dir, [ref = ws_listener_lifetime.ref(*this)](const json& payload) {
+            data_dir,
+            [ref = ws_listener_lifetime.ref(*this)](const json& payload) {
                 ref.with([&payload](Impl& self) { self.broadcast_local_event("plugin_options_changed", payload); });
+            },
+            [ref = ws_listener_lifetime.ref(*this)]() {
+                ref.with([](Impl& self) { self.refresh_plugin_runtime_now(); });
             });
     }
 

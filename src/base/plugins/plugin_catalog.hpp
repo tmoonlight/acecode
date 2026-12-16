@@ -62,8 +62,8 @@ std::optional<LoadedPlugin> load_plugin_at(const std::string& data_dir,
 // ${ACECODE_PLUGIN_ROOT} / ${CLAUDE_PLUGIN_ROOT} / ${PLUGIN_ROOT} / *_DATA /
 // ${user_config.KEY} 的替换。路径一律用正斜杠(和 Claude Code 在 Windows 上一致)。
 // skill_dir 非空时同时替换 ${CLAUDE_SKILL_DIR}。
-// 敏感选项只在 include_secrets 为真时替换:只有执行时的钩子命令与 MCP 配置传真;技能 / 命令
-// 正文会进模型上下文,绝不替换(与 Claude Code 一致)。
+// 敏感选项只在 include_secrets 为真时替换:只有 MCP 配置的 env / headers 传真。技能 / 命令正文
+// 会进模型上下文,命令行与参数会出现在进程列表和日志里,都不替换;子进程从环境变量读敏感值。
 std::string substitute_plugin_variables(const std::string& text,
                                         const LoadedPlugin& plugin,
                                         const std::filesystem::path& skill_dir = {},

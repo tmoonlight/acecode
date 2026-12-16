@@ -23,6 +23,9 @@ struct SpawnOptions {
     std::vector<std::string> argv;
     std::string cwd; // UTF-8;空 = 继承父进程 cwd
     std::vector<std::pair<std::string, std::string>> extra_env;
+    // 结束时连同它拉起的子孙进程一起结束(Windows 挂一个关闭即杀的 Job,POSIX 自成进程组)。
+    // 经 .cmd / .bat 启动的程序、起了本机服务的常驻程序要这样,否则只杀得到外壳。
+    bool kill_process_tree = false;
 };
 
 // Windows 命令行参数引用规则(CommandLineToArgvW 逆操作)。
@@ -57,12 +60,20 @@ public:
     int exit_code() const;
     // Kill the child without closing pipe handles. Owners with concurrent I/O
     // join their pipe threads before terminate() closes the handles.
+    // kill_process_tree 时连同子孙进程一起结束。
     void kill_child();
+    // kill_process_tree 时:程序自己正常结束了,它留下的进程(比如它打开的浏览器)不跟着结束。
+    void detach_process_tree();
     // 强杀 + 关闭全部句柄。可重复调用。
     void terminate();
 
 private:
     UniqueProcess process_;
+#ifdef _WIN32
+    UniqueHandle job_;  // kill_process_tree 时的 Job;关闭即结束整棵进程树
+#else
+    bool process_group_ = false;
+#endif
 #ifdef _WIN32
     UniqueHandle stdin_write_;
     UniqueHandle stdout_read_;

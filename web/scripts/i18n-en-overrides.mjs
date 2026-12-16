@@ -3307,4 +3307,5 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '运行超时': 'Timed out',
   '只能在这台电脑上操作': 'Only available on this computer',
   '在浏览器中打开?': 'Open in browser?',
+  '配置页离开了插件自己的内容，已停止': 'The settings page navigated away from the plugin’s content and was stopped',
 });

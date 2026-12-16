@@ -236,8 +236,8 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
     }
     services.broadcast = std::move(deps.broadcast);
     // 插件自带平台的连接程序交还插件选项:按平台找到插件,走与设置页同一个写入口。在连接程序的
-    // 读线程上调用,所以只写选项;选项广播、运行时刷新与 liveOptions 的 configure 由 daemon 的
-    // 选项核对线程(每秒)跟上。
+    // 读线程上调用,所以只写选项;web 层的选项核对线程每秒看一次安装记录,发现变化就刷新运行时
+    // (含消息通道对账:liveOptions 发 configure,其它选项重启连接程序)并广播。
     services.plugin_options = [](const std::string& platform, const nlohmann::json& options) {
         const auto* spec = channels::core::find_platform_spec(platform);
         if (!spec || !spec->plugin) return;

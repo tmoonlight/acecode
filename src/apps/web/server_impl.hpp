@@ -354,7 +354,7 @@ struct WebServer::Impl {
     std::unique_ptr<PluginActionRunner> plugin_actions;
     std::unique_ptr<PluginOptionsWatch> plugin_options_watch;
     void refresh_plugin_runtime_now();
-    // 插件程序 / 连接程序交还的选项写进去之后:运行时刷新 + 立刻广播。
+    // 插件程序交还的选项写进去之后:立刻核对(刷新运行时 + 广播)。
     void after_plugin_options_written();
     mutable std::mutex listener_state_mu;
     std::string effective_bind;

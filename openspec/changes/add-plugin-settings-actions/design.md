@@ -16,8 +16,9 @@
    有 `result` 事件时以它的 `ok` 为准,否则看退出码。运行不持有 `plugins_mu`。
    事件经本机 WebSocket 推 `plugin_action`(带页面生成的 `runId`),只有发起的页面处理打开网址与提示。
 4. **敏感值单独存放,不进 `LoadedPlugin::options`。** `options` 流向报告、技能 / 命令正文替换、
-   通道卡片名称等多处;敏感值放在单独的 `secret_options`,只有子进程环境变量、执行时的钩子命令替换
-   和 MCP 配置显式取它。漏改一处的后果是拿不到值,而不是泄漏。
+   通道卡片名称等多处;敏感值放在单独的 `secret_options`,只有子进程环境变量和 MCP 配置的
+   `env` / `headers` 显式取它;钩子命令、MCP 命令与参数会出现在进程列表和连接日志里,不替换。
+   漏改一处的后果是拿不到值,而不是泄漏。
 5. **凭据库在 base 层,条目名用安装记录里的随机标识。** TUI 与 headless 的钩子也要拿到值,
    不能放在 apps 层。条目名 `ACECode/plugin-option/<store_id>/<插件>/<键>`,`store_id` 第一次写敏感值时
    随机生成、存在 `installed.json` 顶层:数据目录迁移后照样找得到,两个数据目录互不覆盖。
@@ -39,7 +40,11 @@
     第一个元素注入禁一切网络的 CSP;daemon 本来就拒绝来源不是本机的写请求。宿主转交接口按 iframe
     实例绑定插件名并核对 `event.source`;敏感值只写不读;`openExternal` 只收 http/https,清单
     `externalOrigins` 之外的地址先请用户确认;`invoke` 只收本插件声明的动作,未信任的由父页面确认;
-    Esc 由注入脚本转给父页面。注入脚本不写中文字面量。
+    Esc 由注入脚本转给父页面。注入脚本不写中文字面量。meta CSP 只管 srcdoc 这份文档,页面自己跳到
+    别的网址后就能联网而 `contentWindow` 不变,所以 iframe 第二次 `load` 即作废桥接、停止页面。
+11. **停止 / 超时结束整棵进程树,正常结束不株连。** 经 `.cmd` 启动的程序、常驻服务拉起的子进程要一起结束,
+    否则孤儿进程占着端口;`PipedProcess` 的 `kill_process_tree`(Windows 关闭即杀的 Job、POSIX 进程组)。
+    程序自己正常结束时先解除株连,它打开的浏览器等不受影响。
 
 ## Not Done
 

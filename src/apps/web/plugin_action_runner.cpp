@@ -176,6 +176,7 @@ void run_action(StopToken token,
     spawn.argv = spec.argv;
     spawn.cwd = spec.cwd;
     spawn.extra_env = spec.env;
+    spawn.kill_process_tree = true;  // .cmd 外壳与常驻服务拉起的子进程一起结束
     std::string error;
     if (!process.start(spawn, &error)) {
         LOG_WARN("[plugins] action " + spec.plugin + "/" + spec.action + " cannot start: " + error);
@@ -241,6 +242,8 @@ void run_action(StopToken token,
     }
     process.wait_exit(2000);
     const int exit_code = process.exit_code();
+    // 程序自己结束的:它打开的浏览器等留着;停止 / 超时才连同子孙进程一起结束(上面已 kill_child)。
+    if (!stopped && !timed_out) process.detach_process_tree();
     process.terminate();
 
     json payload = {{"type", "exit"}, {"exitCode", exit_code}};

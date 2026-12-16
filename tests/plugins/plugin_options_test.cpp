@@ -47,6 +47,7 @@ std::filesystem::path write_plugin(const PluginTempDir& dir, const std::string& 
     dir.write(base + "bin/tool.cmd", "@echo off\n");
     dir.write(base + "ui/setup.html", "<p>setup</p>");
     dir.write(base + "skills/use/SKILL.md", "---\nname: use\ndescription: d\n---\nRegion ${user_config.region} key ${user_config.token}\n");
+    dir.write(base + ".mcp.json", R"({"db":{"command":"node","args":["--key=${user_config.token}"],"env":{"TOKEN":"${user_config.token}","REGION":"${user_config.region}"}}})");
     const auto root = dir.root() / "src" / name;
     InstalledPlugin record;
     record.name = name;
@@ -151,9 +152,11 @@ TEST(PluginOptions, ClearingSecretAndRejectingUnknownKeys) {
     EXPECT_EQ(missing.status, 404);
 }
 
-// 场景:插件快照(钩子、MCP、消息通道都从这里取)里的敏感值去向。
-// 期望:子进程环境变量带真实值;技能正文里的 ${user_config.token} 不替换(会进模型上下文),
-// 只有显式 include_secrets(执行时的钩子命令、MCP 配置)才替换;普通选项照常替换。
+// 场景:插件快照(钩子、MCP、消息通道都从这里取)里的敏感值去向;插件的 MCP 服务器在参数和 env
+// 里都引用了敏感选项。
+// 期望:子进程环境变量带真实值;技能正文、钩子命令里的 ${user_config.token} 不替换(正文会进模型
+// 上下文,命令行会出现在进程列表里);MCP 只有 env / headers 替换成真实值,命令参数保持占位符
+// (MCP 连接日志会写出完整命令行);普通选项各处照常替换。
 TEST(PluginOptions, SecretsReachProcessesButNeverSkillText) {
     ScopedPluginSecretBackend secrets;
     PluginTempDir dir("options-flow");
@@ -172,6 +175,14 @@ TEST(PluginOptions, SecretsReachProcessesButNeverSkillText) {
     const std::string text = "${user_config.region}/${user_config.token}";
     EXPECT_EQ(substitute_plugin_variables(text, *plugin), "cn/${user_config.token}");
     EXPECT_EQ(substitute_plugin_variables(text, *plugin, {}, true), std::string("cn/") + kSecret);
+
+    const auto mcp = plugin_runtime_mcp_servers(*plugin);
+    ASSERT_TRUE(mcp.contains("demo:db"));
+    const auto& server = mcp["demo:db"];
+    EXPECT_EQ(server["env"]["TOKEN"], kSecret);
+    EXPECT_EQ(server["env"]["REGION"], "cn");
+    EXPECT_EQ(server["args"][0], "--key=${user_config.token}");
+    EXPECT_EQ(build_plugin_report(*plugin).dump().find(kSecret), std::string::npos);
 }
 
 // 场景:旧版本的插件把密钥声明成普通字符串,用户填过(明文在安装记录里);新版本改成 sensitive。
@@ -234,8 +245,8 @@ TEST(PluginSettingsActions, ParsesAllKindsAndReportsTrust) {
     EXPECT_NE(report["actions"][2]["command"].get<std::string>().find("bin/tool.cmd"), std::string::npos);
 }
 
-// 场景:按钮写错:未知 kind、command 指到插件外、url 不是网址、id 重复;另一个插件把按钮写在
-// .claude-plugin/plugin.json 里。
+// 场景:按钮写错:未知 kind、command 指到插件外、url 不是网址、id 重复、connector 的 action 用了
+// 传输层保留的 configure;另一个插件把按钮写在 .claude-plugin/plugin.json 里。
 // 期望:写错的整条跳过,原因进兼容性报告的「需要作者修改」(不静默降级成别的控件);
 // 写在 Claude 说明文件里的 settingsActions 不生效(ACECode 专有字段)。
 TEST(PluginSettingsActions, InvalidActionsAreReportedNotDegraded) {
@@ -248,13 +259,14 @@ TEST(PluginSettingsActions, InvalidActionsAreReportedNotDegraded) {
             {{"id", "c"}, {"title", "C"}, {"kind", "url"}, {"url", "file:///etc/passwd"}},
             {{"id", "d"}, {"title", "D"}, {"kind", "url"}, {"url", "https://ok.example"}},
             {{"id", "d"}, {"title", "D2"}, {"kind", "url"}, {"url", "https://ok.example"}},
+            {{"id", "e"}, {"title", "E"}, {"kind", "connector"}, {"action", "configure"}},
         })},
     }.dump());
     const auto loaded = load_plugin_manifest(dir.root() / "bad");
     ASSERT_TRUE(loaded.manifest);
     ASSERT_EQ(loaded.manifest->settings_actions.size(), 1u);
     EXPECT_EQ(loaded.manifest->settings_actions[0].id, "d");
-    EXPECT_EQ(loaded.manifest->settings_action_problems.size(), 4u);
+    EXPECT_EQ(loaded.manifest->settings_action_problems.size(), 5u);
     EXPECT_FALSE(loaded.has_error());
 
     const auto plugin = load_plugin_at(dir.data_dir(), dir.root() / "bad", nullptr);
@@ -262,7 +274,7 @@ TEST(PluginSettingsActions, InvalidActionsAreReportedNotDegraded) {
     const auto report = build_plugin_report(*plugin);
     int needs_fix = 0;
     for (const auto& item : report["compat"]["needs_fix"]) needs_fix += item.value("code", std::string{}) == "settings_action";
-    EXPECT_EQ(needs_fix, 4);
+    EXPECT_EQ(needs_fix, 5);
 
     dir.write("claude/.claude-plugin/plugin.json", json{
         {"name", "claude"},

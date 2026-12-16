@@ -34,7 +34,7 @@
 | `page` | 在对话框里打开插件自带的网页配置页 | 填账号、选择、多步设置 |
 
 - `id` 用小写字母、数字、连字符(最长 32),同一插件里不能重复,最多 8 个按钮。`hidden: true` 的不画按钮,只给网页配置页调用。
-- `connector` 要求用户已经在 设置 > 集成 > 消息通道 里连上了;没连时 ACECode 提示「消息通道没有连接」。连接程序的回复可以带 `ok`、`message`(提示给用户)、`open_url`(ACECode 在浏览器打开)、`options`(写选项,同第 4 节)。
+- `connector` 要求用户已经在 设置 > 集成 > 消息通道 里连上了;`action` 不能叫 `configure` / `configure_options`(传输层保留);没连时 ACECode 提示「消息通道没有连接」。连接程序的回复可以带 `ok`、`message`(提示给用户)、`open_url`(ACECode 在浏览器打开)、`options`(写选项,同第 4 节)。
 - 写错的按钮(kind 不认识、程序不在插件里、网址不是 http(s))整条不画,原因出现在插件详情「概览」的兼容性报告「需要作者修改」里,不会悄悄变成别的控件。
 
 **原来的「打开配置页」开关怎么改**:最省事的是改成 `page`(见第 3 节),不用再起本机服务;如果配置页离不开插件自己的本机服务(要联网、要跑插件的库),改成 `command` + `resident: true` 起那个服务,见第 5 节。两种都把布尔选项删掉。
@@ -84,7 +84,7 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 - 值存进系统凭据库:Windows 是凭据管理器,macOS 是钥匙串。其它系统(Linux、安卓)没有统一可用的凭据库,写在 ACECode 数据目录的 `plugins/secrets.json`,文件只有本人可读写。安装记录 `installed.json` 里只记「这个键有值」。
 - 设置页的输入框永远是空的,填过时显示「已保存」,可以清除。接口、`acecode plugin show`、日志、设置页的实时推送都只说填没填。
 - **连接程序、钩子、MCP 服务器、按钮程序照常从环境变量 `ACECODE_PLUGIN_OPTION_<KEY>` 读到真实值**,读法不用改。
-- 技能和命令正文里的 `${user_config.appSecret}` **不会**被替换(正文会进模型上下文和会话记录);钩子命令和 MCP 配置里的会替换。
+- `${user_config.appSecret}` 只在 MCP 配置的 `env` / `headers` 里换成真实值。技能和命令正文(会进模型上下文和会话记录)、钩子命令、MCP 的命令与参数(会出现在进程列表和日志里)都不替换,请从环境变量读。
 - 敏感选项只能是单个字符串,最长 2048 字节。
 - 旧版本的插件把密钥声明成普通字符串、用户已经填过:新版本把它改成 `sensitive: true` 就行,用户升级插件时 ACECode 自动把安装记录里的明文搬进凭据库。
 - 卸载插件时凭据库里的值一起删掉。
@@ -100,7 +100,7 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 
 - **单个文件,最大 1 MiB**:样式、脚本、图片都内联(图片用 `data:` 地址)。
 - **不能联网**:页面放在隔离框里,ACECode 禁止它发出任何网络请求(`fetch`、`<img src="https://...">`、把表单提交到某个网址都不行;表单的 submit 事件照常触发,在脚本里处理即可),也拿不到 ACECode 页面的登录状态。要联网的事(测试连接、调登录接口、拉列表)交给插件程序,用 `invoke` 调用(见下)。
-- **不能把公司的登录页嵌进来**:登录要在外部浏览器里做,见第 5 节。
+- **不能把公司的登录页嵌进来**:登录要在外部浏览器里做,见第 5 节。页面自己跳转到别的网址时,ACECode 会立即停用它。
 
 页面经 ACECode 注入的 `window.acecode.plugin` 做事,每个方法返回 Promise:
 
@@ -119,25 +119,25 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 一个「填账号 → 测试 → 保存」的骨架(完整版见 `scripts/channel_lab/plugin/ui/settings.html`):
 
 ```html
-<input id="jid"><input id="secret" type="password" placeholder="留空表示不修改">
+<input id="account"><input id="secret" type="password" placeholder="留空表示不修改">
 <button id="test">测试连接</button><button id="save">保存</button>
 <script>
   const plugin = window.acecode.plugin;
   plugin.getOptions().then(({ values, hasValue }) => {
-    document.getElementById('jid').value = values.jid || '';
+    document.getElementById('account').value = values.account || '';
     document.getElementById('secret').placeholder = hasValue.appSecret ? '已保存' : '';
   });
   document.getElementById('test').onclick = async () => {
     try {
       // probe 是一个 hidden 的 command 按钮,真正去连服务器的是插件程序
-      const result = await plugin.invoke('probe', { jid: document.getElementById('jid').value });
+      const result = await plugin.invoke('probe', { account: document.getElementById('account').value });
       plugin.notify(result.message, 'ok');
     } catch (error) {
       plugin.notify(error.message, 'error');
     }
   };
   document.getElementById('save').onclick = async () => {
-    const patch = { jid: document.getElementById('jid').value };
+    const patch = { account: document.getElementById('account').value };
     const secret = document.getElementById('secret').value;
     if (secret) patch.appSecret = secret;
     await plugin.setOptions(patch);
@@ -153,7 +153,7 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 **第一步:连接程序发 `set_options` 事件**(在标准输出上,和 `status` 事件一样):
 
 ```json
-{"event": "set_options", "params": {"options": {"agentName": "前台接待", "agentId": "A-1024"}}}
+{"event": "set_options", "params": {"options": {"accountName": "张三", "accountId": "u-1024"}}}
 ```
 
 - 只能写本插件 `userConfig` 里声明过的键,校验同设置页;有一个键不对整条忽略(ACECode 日志里有一行原因)。
@@ -163,12 +163,14 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 **第二步:在通道清单 `channel-platform.json` 里把这些键列进 `liveOptions`**:
 
 ```json
-"liveOptions": ["agentName", "agentId"]
+"liveOptions": ["accountName", "accountId"]
 ```
 
 不写的话,任何选项变化都会让 ACECode 停掉连接程序、用新值重启,回填一次就断开重连一次。列进 `liveOptions` 的选项改了不重启,ACECode 改发 `configure` 请求,参数里多一个 `options`(这些键的当前值);连接程序启动时照常从环境变量读到它们。用户在设置页手改这些值时也走 `configure`。敏感选项写进 `liveOptions` 不生效(改了照样重启,新值从环境变量读)。
 
-`connector` 按钮的回复里带 `options` 也会被写入,规则相同。
+`connector` 按钮的回复里带 `options` 也会被写入,规则相同。`initialize` 参数里同样带 `options`:连接程序崩溃后被自动重启时,环境变量还是第一次启动时的,以 `options` 为准。
+
+**别把每次都会变的东西放进选项。** 连接程序回填一个不在 `liveOptions` 里的选项(包括敏感选项)会让自己被重启;如果它是每次登录都换的会话令牌、心跳时间之类,就会重启 → 再回填 → 再重启。这类运行状态写在 `${ACECODE_PLUGIN_DATA}` 下的文件里,选项只放用户需要看到、改动的东西。
 
 ## 5. 外部浏览器里登录,结果怎么交回 ACECode
 
@@ -187,7 +189,7 @@ emit({"event": "result", "ok": ok, "message": "连接正常" if ok else "缺少�
 2. 输出 `{"event":"open_url","url":"http://127.0.0.1:<端口>/"}`,ACECode 在用户的浏览器里打开这个页面;需要跳到公司登录页时,回调地址指向这个本机服务。
 3. 浏览器里完成登录,本机服务拿到账号与令牌,程序输出:
    ```json
-   {"event":"set_options","options":{"agentName":"前台接待","appSecret":"<令牌>"}}
+   {"event":"set_options","options":{"accountName":"张三","appSecret":"<令牌>"}}
    {"event":"result","ok":true,"message":"已登录"}
    ```
    然后退出(或继续常驻,等下一次)。令牌放在 `sensitive` 选项里,直接存进凭据库。

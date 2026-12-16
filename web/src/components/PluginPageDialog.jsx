@@ -49,6 +49,10 @@ export function PluginPageDialog({ plugin, action, onClose, onRunAction }) {
   pluginRef.current = plugin;
   const changedRef = useRef(new Set());
   const closedRef = useRef(false);
+  // 隔离框里的 CSP 只管 srcdoc 这份文档;页面自己跳到别的网址(location.href = ...)后就能联网,
+  // contentWindow 却还是同一个。所以第二次 load 即作废桥接,不再处理它发来的任何消息。
+  const loadsRef = useRef(0);
+  const revokedRef = useRef(false);
   const [srcdoc, setSrcdoc] = useState('');
   const [error, setError] = useState('');
   const [confirmUrl, setConfirmUrl] = useState(null);
@@ -99,7 +103,7 @@ export function PluginPageDialog({ plugin, action, onClose, onRunAction }) {
   useEffect(() => {
     const onMessage = async (event) => {
       const frame = frameRef.current;
-      if (!frame || event.source !== frame.contentWindow) return;
+      if (revokedRef.current || !frame || event.source !== frame.contentWindow) return;
       const message = parsePluginPageMessage(event.data, channel);
       if (!message) return;
       const reply = (ok, value) => postToPage(ok ? { id: message.id, ok: true, result: value ?? null }
@@ -183,6 +187,12 @@ export function PluginPageDialog({ plugin, action, onClose, onRunAction }) {
             sandbox="allow-scripts allow-forms allow-modals"
             referrerPolicy="no-referrer"
             srcDoc={srcdoc}
+            onLoad={() => {
+              loadsRef.current += 1;
+              if (loadsRef.current < 2) return;
+              revokedRef.current = true;
+              setError('配置页离开了插件自己的内容，已停止');
+            }}
             style={FRAME_STYLE}
           />
         ) : (

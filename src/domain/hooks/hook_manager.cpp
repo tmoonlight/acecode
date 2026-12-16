@@ -187,7 +187,7 @@ HookAggregateOutcome HookManager::dispatch_codex(const HookDispatchRequest& requ
                 ++aggregate.skipped_count;
                 continue;
             }
-            command = plugins::substitute_plugin_variables(command, *plugin, {}, true);
+            command = plugins::substitute_plugin_variables(command, *plugin);
             for (const auto& [key, value] : plugins::plugin_hook_environment(*plugin)) {
                 plugin_environment[key] = value;
             }

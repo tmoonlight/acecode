@@ -220,6 +220,16 @@ bool PipedProcess::start(const SpawnOptions& opts, std::string* error) {
     std::wstring env_block;
     LPVOID env_ptr = nullptr;
     DWORD creation_flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
+    UniqueHandle job;
+    if (opts.kill_process_tree) {
+        job.reset(CreateJobObjectW(nullptr, nullptr));
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (job && !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+            job.reset();
+        }
+        if (job) creation_flags |= CREATE_SUSPENDED;  // 先进 Job 再跑,子孙进程一个不漏
+    }
     if (!opts.extra_env.empty()) {
         env_block = build_environment_block(opts.extra_env);
         env_ptr = env_block.data();
@@ -243,6 +253,11 @@ bool PipedProcess::start(const SpawnOptions& opts, std::string* error) {
     }
 
     UniqueHandle initial_thread(pi.hThread);
+    if (job) {
+        if (!AssignProcessToJobObject(job.get(), pi.hProcess)) job.reset();
+        ResumeThread(pi.hThread);
+    }
+    job_ = std::move(job);
     process_.reset(pi.hProcess);
     stdin_write_ = std::move(child_stdin_write);
     stdout_read_ = std::move(child_stdout_read);
@@ -270,6 +285,7 @@ bool PipedProcess::start(const SpawnOptions& opts, std::string* error) {
     }
 
     if (pid == 0) {
+        if (opts.kill_process_tree) setpgid(0, 0);
         dup2(stdin_pipe[0], STDIN_FILENO);
         dup2(stdout_pipe[1], STDOUT_FILENO);
         int dev_null = open("/dev/null", O_WRONLY);
@@ -297,6 +313,10 @@ bool PipedProcess::start(const SpawnOptions& opts, std::string* error) {
 
     stdin_read.reset();
     stdout_write.reset();
+    if (opts.kill_process_tree) {
+        setpgid(pid, pid);  // 与子进程里的 setpgid 竞争无害:谁先都一样
+        process_group_ = true;
+    }
     process_.reset(pid);
     stdin_write_ = std::move(stdin_write);
     stdout_read_ = std::move(stdout_read);
@@ -415,10 +435,34 @@ int PipedProcess::exit_code() const {
 }
 
 void PipedProcess::kill_child() {
+#ifdef _WIN32
+    if (job_) TerminateJobObject(job_.get(), 1);
+#else
+    if (process_group_ && process_.get() > 0) ::kill(-process_.get(), SIGKILL);
+#endif
     process_.kill();
 }
 
+void PipedProcess::detach_process_tree() {
+#ifdef _WIN32
+    if (job_) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+        job_.reset();
+    }
+#else
+    process_group_ = false;
+#endif
+}
+
 void PipedProcess::terminate() {
+    // 没有 detach_process_tree 时关掉 Job / 结束进程组 = 连同子孙进程一起结束。
+#ifdef _WIN32
+    job_.reset();
+#else
+    if (process_group_ && process_.get() > 0) ::kill(-process_.get(), SIGKILL);
+    process_group_ = false;
+#endif
     process_.kill();
     stdin_write_.reset();
     stdout_read_.reset();

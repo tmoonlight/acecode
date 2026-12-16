@@ -126,7 +126,9 @@ client on `auto`.
 delegated. Only emit group messages for these groups. `configure` sends the new
 list when the user changes it. For a manifest with `liveOptions`, `configure`
 also carries `options`: the current values of those options, sent whenever one of
-them changes.
+them changes. `initialize` carries the same `options`, so a connector restarted after
+a crash gets the current values even though its environment is the one from the first
+start.
 
 `capabilities` uses the field names of `im::Capabilities`: `max_text_units`
 (64–65536, default 4000), `count_utf16`, `batch_turn_output`, `supports_typing`,
@@ -144,7 +146,8 @@ Older versions do not send the
 field; a plugin that needs these features should fall back to plain text when
 it is missing. The protocol version stays 1: ACECode refuses any other version.
 
-`action` names in use: `login` (the card's **Sign in** button). Respond only
+`action` names in use: `login` (the card's **Sign in** button). `configure` and
+`configure_options` are reserved by the transport and are never sent as actions. Respond only
 after the login flow has started; report the outcome through `status`. A
 `connector` button on the plugin's settings page ([plugins.md](plugins.md))
 sends the `action` named in the plugin manifest, with empty `args`. Its result may
