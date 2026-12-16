@@ -15,12 +15,14 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace acecode {
 
 class SkillRegistry;
 struct AppConfig;
+struct SkillMetadata;
 
 // Editable default templates (legacy compatibility flags/external dirs apply).
 std::vector<std::string> default_skill_scan_paths(const AppConfig& config);
@@ -47,5 +49,14 @@ std::vector<std::filesystem::path> project_skill_scan_roots(
 // 全局扫描根(默认上表 4-7 段,自定义时为绝对路径条目)。
 // 纯枚举,不创建目录(~/.acecode/skills 的自动创建留在 initialize_skill_registry)。
 std::vector<std::filesystem::path> global_skill_scan_roots(const AppConfig& config);
+
+// 技能的「项目 / 全局」归属:技能的 scan_root 是该工作区项目扫描根之一 → "project";
+// 其余(全局根、外部目录、插件技能)→ "global"。设置 > 技能(/api/skills)与输入框
+// 斜杠菜单(/api/commands)共用这一条规则,两处显示的归属必须一致。
+// project_root_keys 由 skill_root_keys(project_skill_scan_roots(...)) 得到。
+std::unordered_set<std::string> skill_root_keys(
+    const std::vector<std::filesystem::path>& roots);
+const char* skill_source(const SkillMetadata& skill,
+                         const std::unordered_set<std::string>& project_root_keys);
 
 } // namespace acecode

@@ -2,21 +2,26 @@ import { isDismissShortcut } from '../lib/shortcutBindings.js';
 // SlashDropdown:输入框敲 / 时弹出的命令补全浮层。
 //
 // 以 InputBar 为锚点智能选择上/下方,8 行理想可视区,空间不足时限高滚动。
+// 按「项目技能 → 命令 → 全局技能」分组(规则在 groupSlashCommands),组标题滚动时
+// 吸顶;组标题不占选中下标,键盘只在命令行之间移动。
 // 键盘:↑/↓/PgUp/PgDn/Home/End/Enter/Tab/Esc;鼠标:hover 高亮 + click 等价 Enter。
 // 选中后调 onSelect(item) — InputBar 决定是插入文本还是别的。
 
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import {
-  rankCommands,
+  groupSlashCommands,
+  slashCommandGroupLabel,
   slashCommandKindPresentation,
   slashCommandMatchedAlias,
+  slashCommandsBelowViewport,
 } from '../lib/slashCommands.js';
 import {
   computeAnchoredDropdownLayout,
@@ -28,7 +33,10 @@ import { VsIcon } from './Icon.jsx';
 
 const VISIBLE_ROWS = 8;
 const ROW_HEIGHT = 36; // px
-const MAX_LIST_HEIGHT = VISIBLE_ROWS * ROW_HEIGHT;
+const GROUP_HEADER_HEIGHT = 28; // px
+// 8 行命令 + 1 个吸顶组标题。
+const MAX_LIST_HEIGHT = VISIBLE_ROWS * ROW_HEIGHT + GROUP_HEADER_HEIGHT;
+const ROW_SIZES = { rowHeight: ROW_HEIGHT, headerHeight: GROUP_HEADER_HEIGHT };
 
 function sameLayout(left, right) {
   return left.placement === right.placement
@@ -37,7 +45,9 @@ function sameLayout(left, right) {
 }
 
 export function SlashDropdown({ items, query, onSelect, onClose }) {
-  const ranked = useMemo(() => rankCommands(query, items), [query, items]);
+  const grouped = useMemo(() => groupSlashCommands(query, items), [query, items]);
+  const ranked = grouped.items;
+  const groupIdPrefix = useId();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [layout, setLayout] = useState({ placement: 'above', maxHeight: null });
   const [scrollMetrics, setScrollMetrics] = useState({
@@ -51,12 +61,11 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
   const measuredPlacementRef = useRef(null);
   const measureFrameRef = useRef(null);
 
-  const aboveCount = Math.max(0, Math.floor(scrollMetrics.scrollTop / ROW_HEIGHT));
-  const visibleEnd = scrollMetrics.clientHeight > 0
-    ? Math.ceil((scrollMetrics.scrollTop + scrollMetrics.clientHeight) / ROW_HEIGHT)
-    : aboveCount;
-  const belowCount = Math.max(0, ranked.length - visibleEnd);
-  const showsAboveIndicator = aboveCount > 0;
+  // 顶部不再单独提示「上面还有几条」:吸顶的组标题已经说明当前位置,两条叠在顶上只占行。
+  const visibleBottom = scrollMetrics.clientHeight > 0
+    ? scrollMetrics.scrollTop + scrollMetrics.clientHeight
+    : 0;
+  const belowCount = slashCommandsBelowViewport(grouped.groups, visibleBottom, ROW_SIZES);
   const showsBelowIndicator = belowCount > 0;
 
   const updateScrollMetrics = useCallback(() => {
@@ -98,7 +107,7 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
 
     const borderHeight = Math.max(0, popup.offsetHeight - popup.clientHeight);
     const idealListHeight = Math.min(list.scrollHeight, MAX_LIST_HEIGHT);
-    const idealIndicatorHeight = ranked.length > VISIBLE_ROWS
+    const idealIndicatorHeight = list.scrollHeight > MAX_LIST_HEIGHT
       ? indicatorHeightRef.current
       : 0;
     const preferredHeight = borderHeight + idealListHeight + idealIndicatorHeight;
@@ -113,7 +122,7 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
 
     measuredPlacementRef.current = next.placement;
     setLayout((previous) => (sameLayout(previous, next) ? previous : next));
-  }, [ranked.length]);
+  }, [ranked.length, grouped.groups.length]);
 
   const scheduleMeasureLayout = useCallback(() => {
     if (measureFrameRef.current != null) return;
@@ -208,7 +217,7 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
     layout.maxHeight,
     layout.placement,
     ranked.length,
-    showsAboveIndicator,
+    grouped.groups.length,
     showsBelowIndicator,
     updateScrollMetrics,
   ]);
@@ -219,6 +228,8 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
   }
 
   const opensBelow = layout.placement === 'below';
+  // 组标题不占下标:按显示顺序给每条命令一个全局下标,与 ranked 一一对应。
+  let rowIndex = 0;
 
   return (
     <div
@@ -237,14 +248,6 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
       }}
       onMouseDown={(e) => e.preventDefault()} // 阻止失焦,让 textarea 仍持焦点
     >
-      {aboveCount > 0 && (
-        <div
-          data-scroll-indicator="above"
-          className="shrink-0 px-3 py-1 text-[11px] text-fg-mute bg-surface-alt border-b border-border"
-        >
-          <VsIcon name="ArrowUp" size={12} /> {aboveCount} more above
-        </div>
-      )}
       <div
         ref={listRef}
         className="min-h-0 flex-1 overflow-y-auto"
@@ -253,42 +256,62 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
       >
         {ranked.length === 0 ? (
           <div className="px-3 py-3 text-center text-fg-mute text-[12px]">无匹配命令</div>
-        ) : ranked.map((it, idx) => {
-          const selected = idx === selectedIndex;
-          const presentation = slashCommandKindPresentation(it);
-          // 敲的是别名时显示 "原名 (别名)";选中仍插入原名。
-          const matchedAlias = slashCommandMatchedAlias(it, query);
+        ) : grouped.groups.map((group) => {
+          const headerId = `${groupIdPrefix}-group-${group.key}`;
           return (
-            <div
-              key={it.kind + ':' + it.name}
-              ref={(el) => { if (el) rowRefs.current.set(idx, el); else rowRefs.current.delete(idx); }}
-              role="option"
-              aria-selected={selected}
-              aria-label={`${presentation.label} ${it.name}${matchedAlias ? ` (${matchedAlias})` : ''}${it.description ? ' ' + it.description : ''}`}
-              data-command-kind={it.kind}
-              onMouseEnter={() => setSelectedIndex(idx)}
-              onClick={() => onSelect?.(it)}
-              className={clsx(
-                'flex items-center gap-2 px-3 cursor-pointer text-[13px] tracking-normal',
-                selected ? 'bg-surface-hi text-fg' : 'text-fg hover:bg-surface-hi/60',
-              )}
-              style={{ height: ROW_HEIGHT }}
-            >
-              <span
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-accent"
-                title={presentation.label}
-                aria-hidden="true"
-                style={{ transform: 'translateY(2px)' }}
+            <div key={group.key} role="group" aria-labelledby={headerId} data-command-group={group.key}>
+              {/* 组标题吸顶在列表顶部;放在自己的组里,下一组的标题上来时把它推走。 */}
+              <div
+                id={headerId}
+                role="presentation"
+                data-command-group-header={group.key}
+                className="sticky top-0 z-[1] flex items-center px-3 bg-surface text-fg-mute text-[11px] font-medium tracking-normal"
+                style={{ height: GROUP_HEADER_HEIGHT }}
               >
-                <VsIcon name={presentation.icon} size={14} />
-              </span>
-              <span className="min-w-0 max-w-[220px] shrink-0 truncate text-accent font-medium text-[13px]">
-                {it.name}
-                {matchedAlias && (
-                  <span data-command-alias="true" className="font-normal text-fg-mute"> ({matchedAlias})</span>
-                )}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-fg-mute text-[13px]">{it.description}</span>
+                {slashCommandGroupLabel(group.key)}
+              </div>
+              {group.items.map((it) => {
+                const idx = rowIndex;
+                rowIndex += 1;
+                const selected = idx === selectedIndex;
+                const presentation = slashCommandKindPresentation(it);
+                // 敲的是别名时显示 "原名 (别名)";选中仍插入原名。
+                const matchedAlias = slashCommandMatchedAlias(it, query);
+                return (
+                  <div
+                    key={it.kind + ':' + it.name}
+                    ref={(el) => { if (el) rowRefs.current.set(idx, el); else rowRefs.current.delete(idx); }}
+                    role="option"
+                    aria-selected={selected}
+                    aria-label={`${presentation.label} ${it.name}${matchedAlias ? ` (${matchedAlias})` : ''}${it.description ? ' ' + it.description : ''}`}
+                    data-command-kind={it.kind}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => onSelect?.(it)}
+                    className={clsx(
+                      'flex items-center gap-2 px-3 cursor-pointer text-[13px] tracking-normal',
+                      selected ? 'bg-surface-hi text-fg' : 'text-fg hover:bg-surface-hi/60',
+                    )}
+                    // 选中行滚入可视区时让出吸顶组标题的高度,往上翻时不会被标题盖住。
+                    style={{ height: ROW_HEIGHT, scrollMarginTop: GROUP_HEADER_HEIGHT }}
+                  >
+                    <span
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-accent"
+                      title={presentation.label}
+                      aria-hidden="true"
+                      style={{ transform: 'translateY(2px)' }}
+                    >
+                      <VsIcon name={presentation.icon} size={14} />
+                    </span>
+                    <span className="min-w-0 max-w-[220px] shrink-0 truncate text-accent font-medium text-[13px]">
+                      {it.name}
+                      {matchedAlias && (
+                        <span data-command-alias="true" className="font-normal text-fg-mute"> ({matchedAlias})</span>
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-fg-mute text-[13px]">{it.description}</span>
+                  </div>
+                );
+              })}
             </div>
           );
         })}

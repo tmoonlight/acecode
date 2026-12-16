@@ -257,6 +257,58 @@ TEST_F(CommandsHandlerTest, WorkspaceCwdScansLocalSkills) {
     EXPECT_EQ(find_skill_desc(payload, "expander-ws-only").value_or(""), "ws desc");
 }
 
+// 测试 helper:在 payload.skills 中按 name 找,返回 source(找不到 → nullopt)
+static std::optional<std::string> find_skill_source(const nlohmann::json& payload,
+                                                     const std::string& name) {
+    if (!payload.contains("skills")) return std::nullopt;
+    for (const auto& s : payload["skills"]) {
+        if (s["name"].get<std::string>() == name) return s.value("source", "");
+    }
+    return std::nullopt;
+}
+
+// 场景:用户反馈斜杠菜单「希望优先看到项目技能」,前端按 skills[].source 把项目技能
+// 分组排在最前。期望:工作区自己的技能、工作区上层目录里的技能都是 project(与设置 >
+// 技能的归属一致);skills.external_dirs 里的技能是 global。
+// 回归:缺 source 字段时前端会把项目技能全当成全局,排到内置命令后面,第一屏看不到。
+TEST_F(CommandsHandlerTest, SkillsCarryProjectOrGlobalSource) {
+    const fs::path workspace = tmp_root / "app";
+    write_skill_md(workspace / ".agent" / "skills", "source-project", "project");
+    write_skill_md(tmp_root / ".acecode" / "skills", "source-parent-project", "parent");
+    const fs::path global_root = tmp_root / "global-skills";
+    write_skill_md(global_root, "source-global", "global");
+
+    acecode::SkillRegistry global;
+    acecode::AppConfig cfg;
+    cfg.skills.external_dirs = {global_root.string()};
+    auto payload = acecode::web::build_commands_payload(
+        global, std::optional<std::string>{workspace.string()}, &cfg);
+
+    EXPECT_EQ(find_skill_source(payload, "source-project").value_or(""), "project");
+    EXPECT_EQ(find_skill_source(payload, "source-parent-project").value_or(""), "project")
+        << "工作区上层目录的技能也属于项目链";
+    EXPECT_EQ(find_skill_source(payload, "source-global").value_or(""), "global");
+}
+
+// 场景:显式无工作区(workspace_cwd 为空串)时没有项目链。期望:列出的技能全部是
+// global,即使某个全局根的目录名长得像项目技能目录。
+TEST_F(CommandsHandlerTest, NoWorkspaceSkillsAreAllGlobal) {
+    const fs::path global_root = tmp_root / "looks-like-project" / ".acecode" / "skills";
+    write_skill_md(global_root, "source-no-workspace", "global");
+
+    acecode::SkillRegistry global;
+    acecode::AppConfig cfg;
+    cfg.skills.external_dirs = {global_root.string()};
+    auto payload = acecode::web::build_commands_payload(
+        global, std::optional<std::string>{std::string{}}, &cfg);
+
+    ASSERT_TRUE(payload.contains("skills"));
+    EXPECT_EQ(find_skill_source(payload, "source-no-workspace").value_or(""), "global");
+    for (const auto& s : payload["skills"]) {
+        EXPECT_EQ(s.value("source", ""), "global") << s.value("name", "");
+    }
+}
+
 // 场景:workspace local 与 global 同名 skill,workspace 版本胜出(first-wins)。
 // 这是 design.md D2 与 spec 中显式要求的合并语义。
 TEST_F(CommandsHandlerTest, WorkspaceLocalSkillWinsOverGlobalSameName) {

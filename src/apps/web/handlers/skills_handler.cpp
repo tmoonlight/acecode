@@ -201,10 +201,7 @@ nlohmann::json build_skills_payload_with_roots(
     const std::vector<fs::path>* ordered_roots) {
     // 扫描时 disabled 置空 —— 禁用中的 skill 也保留完整元数据(描述/来源),
     // 而不是像旧实现那样只剩一个名字。
-    std::unordered_set<std::string> project_root_keys;
-    for (const auto& root : project_roots) {
-        project_root_keys.insert(path_to_utf8(root.lexically_normal()));
-    }
+    const auto project_root_keys = skill_root_keys(project_roots);
 
     std::vector<fs::path> roots = project_roots;
     roots.insert(roots.end(), global_roots.begin(), global_roots.end());
@@ -240,9 +237,7 @@ nlohmann::json build_skills_payload_with_roots(
         o["description"] = s.description;
         o["category"]    = s.category;
         o["enabled"]     = disabled.count(s.name) == 0;
-        o["source"]      = project_root_keys.count(
-                               path_to_utf8(s.scan_root.lexically_normal()))
-                               ? "project" : "global";
+        o["source"]      = skill_source(s, project_root_keys);
         const auto usage_it = usage_by_name.find(s.name);
         if (usage_it != usage_by_name.end()) {
             o["useCount"]  = usage_it->second.use_count;

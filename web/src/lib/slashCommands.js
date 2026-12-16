@@ -99,6 +99,8 @@ export function flattenCommands(payload) {
         kind: 'skill', name: c.name, description: c.description || '',
         ...(c.path ? { path: c.path } : {}),
         ...(c.mention ? { mention: c.mention } : {}),
+        // 只标项目技能;缺省(含不带 source 的旧 daemon)一律按全局技能分组。
+        ...(c.source === 'project' ? { source: 'project' } : {}),
       });
     }
   }
@@ -122,6 +124,9 @@ export function commandsWithFallback(payload) {
 
 function nameScore(name, query) {
   const value = lower(name);
+  // 完整敲出名字单独一档:分组后同档项目技能排前,没有这一档时 /plan 回车会选中
+  // 项目里的 plan-review 而不是内置 plan。
+  if (value === query) return 2000;
   if (value.startsWith(query)) return 1000;
   if (value.includes(query)) return 500;
   return 0;
@@ -177,6 +182,62 @@ export function rankCommands(query, items) {
     return a.it.name.localeCompare(b.it.name);
   });
   return scored.map((x) => x.it);
+}
+
+// 斜杠菜单分组(用户反馈「希望优先看到项目技能」):
+//   - 三组固定先后:项目技能 → 命令(内置 + 自定义命令)→ 全局技能;空组不出现。
+//     不按组排时第一屏 8 行全是内置命令,项目技能要往下翻才看得到。
+//   - 有查询词时每组只留匹配项,组内按分数降序、同分按 name;组的先后按「组内最好的
+//     匹配档位」(名字完全相同 > 名字开头 > 名字包含 > 只有描述匹配)排,同档才按上面
+//     的固定先后。这样敲 /comp 回车仍是 compact,不会被描述里碰巧带 comp 的项目技能
+//     抢走;敲完整的 /plan 回车仍是 plan,不会被项目里的 plan-review 抢走。
+//   - 返回 { groups: [{ key, items }], items }:items 是按显示顺序拍平的列表,键盘
+//     上下移动与回车都以它为准,组标题不占下标。
+export const SLASH_COMMAND_GROUPS = Object.freeze(['projectSkills', 'commands', 'globalSkills']);
+
+export function slashCommandGroupKey(item) {
+  if (item?.kind !== 'skill') return 'commands';
+  return item.source === 'project' ? 'projectSkills' : 'globalSkills';
+}
+
+export function slashCommandGroupLabel(key) {
+  return tr(`commands.groups.${key}`);
+}
+
+export function groupSlashCommands(query, items) {
+  const q = lower(query || '').trim();
+  const buckets = new Map(SLASH_COMMAND_GROUPS.map((key) => [key, []]));
+  for (const it of items || []) {
+    const s = matchCommand(it, q).score;
+    if (s > 0) buckets.get(slashCommandGroupKey(it)).push({ it, s });
+  }
+  const groups = [];
+  SLASH_COMMAND_GROUPS.forEach((key, order) => {
+    const scored = buckets.get(key);
+    if (scored.length === 0) return;
+    if (q) scored.sort((a, b) => (b.s - a.s) || a.it.name.localeCompare(b.it.name));
+    groups.push({ key, order, best: scored[0].s, items: scored.map((x) => x.it) });
+  });
+  if (q) groups.sort((a, b) => (b.best - a.best) || (a.order - b.order));
+  return {
+    groups: groups.map((g) => ({ key: g.key, items: g.items })),
+    items: groups.flatMap((g) => g.items),
+  };
+}
+
+// 分组列表里完全落在可视区下沿之下的命令条数(底部「还有 N 条」提示用)。
+// 布局与 SlashDropdown 一致:每组先一个组标题,再是等高的命令行。
+export function slashCommandsBelowViewport(groups, viewportBottom, { rowHeight, headerHeight }) {
+  let y = 0;
+  let below = 0;
+  for (const group of groups || []) {
+    y += headerHeight;
+    for (let i = 0; i < group.items.length; i += 1) {
+      if (y >= viewportBottom - 0.5) below += 1;
+      y += rowHeight;
+    }
+  }
+  return below;
 }
 
 export function slashCommandKindPresentation(item) {

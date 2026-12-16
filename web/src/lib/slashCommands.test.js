@@ -15,6 +15,9 @@ import {
   flattenCommands,
   commandsWithFallback,
   fallbackCommands,
+  groupSlashCommands,
+  slashCommandGroupLabel,
+  slashCommandsBelowViewport,
   parseLeadingCommand,
   deleteLeadingCommandBlock,
   moveAcrossLeadingCommandBlock,
@@ -615,4 +618,109 @@ run('advisor keeps multiword saved names together and supports off', () => {
   assert.equal(parseExecutableBuiltinCommand('/advisor --full My model').args, '--full My model');
   assert.equal(parseExecutableBuiltinCommand('/advisor off').name, 'advisor');
   assert.equal(parseExecutableBuiltinCommand('/advisor-test'), null);
+});
+// ---- 斜杠菜单分组(用户反馈:希望优先看到项目技能)----
+
+const GROUPED_ITEMS = commandsWithFallback({
+  builtins: [{ name: 'compact', description: 'Compress conversation history' }],
+  commands: [{ name: 'opsx-apply', description: 'Apply OpenSpec change' }],
+  skills: [
+    { name: 'alpha-global', description: 'global skill' },
+    { name: 'deploy-app', description: 'Deploy this project', source: 'project' },
+    { name: 'release-notes', description: 'Write notes before compacting', source: 'project' },
+    { name: 'zeta-global', description: 'another global skill', source: 'global' },
+  ],
+});
+
+function groupShape(result) {
+  return result.groups.map((g) => `${g.key}:${g.items.map((it) => it.name).join(',')}`);
+}
+
+// 场景:空查询打开菜单。期望:项目技能整组排在内置命令之前,全局技能在最后;
+// 拍平后的 items 与分组顺序一致(键盘上下、回车按它走)。
+// 回归:改动前第一屏 8 行全是内置命令,项目技能要往下翻才看得到。
+run('空查询:项目技能 → 命令 → 全局技能', () => {
+  const r = groupSlashCommands('', GROUPED_ITEMS);
+  assert.deepEqual(r.groups.map((g) => g.key), ['projectSkills', 'commands', 'globalSkills']);
+  assert.deepEqual(r.groups[0].items.map((it) => it.name), ['deploy-app', 'release-notes']);
+  assert.equal(r.groups[1].items[0].name, 'init');
+  assert.equal(r.groups[1].items.at(-1).name, 'opsx-apply');
+  assert.deepEqual(r.groups[2].items.map((it) => it.name), ['alpha-global', 'zeta-global']);
+  assert.deepEqual(r.items, r.groups.flatMap((g) => g.items));
+  assert.equal(r.items.length, GROUPED_ITEMS.length);
+});
+
+// 场景:敲 /comp。compact 是名字开头匹配,release-notes 只是描述里带 compacting。
+// 期望:命令组排在项目技能组前面,回车(items[0])仍选中 compact。
+// 回归:如果组顺序固定不变,回车会选中项目技能,只用键盘的用户会被抢走命令。
+run('有查询词:组的先后按组内最好的匹配档位,回车仍是最佳匹配', () => {
+  const r = groupSlashCommands('comp', GROUPED_ITEMS);
+  assert.deepEqual(groupShape(r), ['commands:compact', 'projectSkills:release-notes']);
+  assert.equal(r.items[0].name, 'compact');
+});
+
+// 场景:项目技能与全局技能同为名字开头匹配(同一档)。期望:项目技能组在前。
+run('有查询词且同档:项目技能组在前', () => {
+  const items = flattenCommands({
+    skills: [
+      { name: 'deploy-global', description: '' },
+      { name: 'deploy-app', description: '', source: 'project' },
+    ],
+  });
+  const r = groupSlashCommands('deploy', items);
+  assert.deepEqual(groupShape(r), ['projectSkills:deploy-app', 'globalSkills:deploy-global']);
+});
+
+// 场景:句中敲 / 或 $ 时 InputBar 只给技能。期望:只剩两组,不出现空的命令组;
+// 不带 source 的技能(旧 daemon)按全局技能处理。
+run('只有技能时只出现技能组,缺 source 按全局', () => {
+  const skills = GROUPED_ITEMS.filter((it) => it.kind === 'skill');
+  const r = groupSlashCommands('', skills);
+  assert.deepEqual(r.groups.map((g) => g.key), ['projectSkills', 'globalSkills']);
+  const legacy = flattenCommands({ skills: [{ name: 'old-daemon-skill' }] });
+  assert.equal(Object.hasOwn(legacy[0], 'source'), false);
+  assert.deepEqual(groupSlashCommands('', legacy).groups.map((g) => g.key), ['globalSkills']);
+});
+
+// 场景:项目里有 plan-review 技能,用户完整敲出 /plan 后回车。两者名字都以 plan 开头,
+// 分组规则同档时项目技能排前。期望:名字完全相同单独一档,命令组排前,回车仍是内置 plan;
+// 只敲一半(/pl)时仍按同档规则项目技能在前。
+// 回归:没有「完全相同」这一档时,/plan 回车会选中 plan-review。
+run('完整敲出命令名时回车仍是该命令,不被同前缀的项目技能抢走', () => {
+  const items = commandsWithFallback({
+    skills: [{ name: 'plan-review', description: 'Review a plan', source: 'project' }],
+  });
+  const exact = groupSlashCommands('plan', items);
+  assert.equal(exact.items[0].kind, 'builtin');
+  assert.equal(exact.items[0].name, 'plan');
+  assert.deepEqual(exact.groups.map((g) => g.key), ['commands', 'projectSkills']);
+  const partial = groupSlashCommands('pl', items);
+  assert.equal(partial.items[0].name, 'plan-review');
+  // 别名完整敲出同样算完全相同:/side 回车仍是 btw。
+  assert.equal(groupSlashCommands('side', items).items[0].name, 'btw');
+});
+
+run('完全不匹配时没有任何组', () => {
+  const r = groupSlashCommands('xyz123', GROUPED_ITEMS);
+  assert.deepEqual(r.groups, []);
+  assert.deepEqual(r.items, []);
+});
+
+run('组标题文案', () => {
+  assert.equal(slashCommandGroupLabel('projectSkills'), '项目技能');
+  assert.equal(slashCommandGroupLabel('commands'), '命令');
+  assert.equal(slashCommandGroupLabel('globalSkills'), '全局技能');
+});
+
+// 场景:底部「还有 N 条」提示。组标题高 28、命令行高 36;两组各 3 条时总高
+// 28+108+28+108=272。期望:可视区下沿 200 时,第二组第 2 条(顶 200)起算在下面 → 2 条;
+// 下沿正好落在某行顶部时那一行算在下面,半露的行算看得见。
+run('slashCommandsBelowViewport 把组标题高度算进去', () => {
+  const groups = [{ items: [1, 2, 3] }, { items: [4, 5, 6] }];
+  const sizes = { rowHeight: 36, headerHeight: 28 };
+  assert.equal(slashCommandsBelowViewport(groups, 200, sizes), 2);
+  assert.equal(slashCommandsBelowViewport(groups, 201, sizes), 1);
+  assert.equal(slashCommandsBelowViewport(groups, 272, sizes), 0);
+  assert.equal(slashCommandsBelowViewport(groups, 0, sizes), 6);
+  assert.equal(slashCommandsBelowViewport([], 100, sizes), 0);
 });

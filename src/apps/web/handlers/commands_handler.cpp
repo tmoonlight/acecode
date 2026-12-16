@@ -115,12 +115,16 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
 
         std::vector<SkillMetadata> entries;
         std::unordered_set<std::string> seen;
+        // 斜杠菜单按来源分组(项目技能排最前),归属规则与设置 > 技能同一份。
+        // 无工作区时没有项目根,全部归全局。
+        std::unordered_set<std::string> project_root_keys;
 
         SkillRegistry ws_reg;
         if (workspace_cwd->empty()) {
             initialize_global_skill_registry(ws_reg, *cfg);
         } else {
             initialize_skill_registry(ws_reg, *cfg, *workspace_cwd);
+            project_root_keys = skill_root_keys(project_skill_scan_roots(*cfg, *workspace_cwd));
         }
         merge_skills(entries, seen, ws_reg.list());
         if (!workspace_cwd->empty()) {
@@ -138,6 +142,7 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
                 {"description", ensure_utf8(s.description)},
                 {"path", path_to_utf8_generic(s.skill_md_path)},
                 {"mention", build_skill_invocation_hint(s, {})},
+                {"source", skill_source(s, project_root_keys)},
             });
         }
         out["skills"] = std::move(arr);
