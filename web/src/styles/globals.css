@@ -1669,9 +1669,8 @@ body {
   height: var(--ace-token-budget-size);
   border-radius: 999px;
 }
+/* 权限 / 模型菜单由 AnchoredMenu 挂到 body、按按钮定位,这里只管外观。 */
 .ace-composer-popup {
-  position: absolute;
-  bottom: calc(100% + 7px);
   z-index: 80;
   border: 1px solid var(--ace-border);
   border-radius: 10px;
@@ -1679,8 +1678,6 @@ body {
   box-shadow: var(--ace-shadow-lg);
 }
 .ace-composer-permission-menu {
-  left: 0;
-  width: 232px;
   padding: 5px;
 }
 .ace-composer-permission-option {
@@ -1693,33 +1690,22 @@ body {
   text-align: left;
   transition: background-color 0.14s ease;
 }
-.ace-composer-model-menu {
-  right: 0;
-  width: 304px;
-  max-width: 360px;
-  overflow: hidden;
-}
-/* Anchor compact menus to the footer so the full menu fits in the chat pane. */
-.ace-composer-model-control[data-compact="true"],
-.ace-composer-permission-control[data-compact="true"] {
-  position: static;
-}
-.ace-composer-model-control[data-compact="true"] .ace-composer-model-menu,
-.ace-composer-permission-control[data-compact="true"] .ace-composer-permission-menu {
-  max-width: 100%;
-}
-.ace-composer-model-menu[data-grouped] {
+/* 窗口矮时只压缩模型列表,标题行(搜索框)和底部按钮不跟着滚走;
+   要压过 .ace-anchored-menu 的 overflow-y: auto。 */
+.ace-composer-popup.ace-composer-model-menu {
   display: flex;
   flex-direction: column;
-  width: min(348px, calc(100vw - 24px));
+  overflow: hidden;
 }
-.ace-composer-model-menu[data-grouped] > :not(.ace-composer-model-options) {
+.ace-composer-model-menu > :not(.ace-composer-model-options) {
   flex-shrink: 0;
+}
+.ace-composer-model-menu .ace-composer-model-options {
+  min-height: 0;
+  overscroll-behavior: contain;
 }
 .ace-composer-model-menu[data-grouped] .ace-composer-model-options {
   max-height: min(50vh, 420px);
-  min-height: 0;
-  overscroll-behavior: contain;
 }
 .ace-composer-model-menu-header {
   height: 34px;

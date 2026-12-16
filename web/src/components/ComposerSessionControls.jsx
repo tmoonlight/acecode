@@ -1,4 +1,3 @@
-import { isDismissShortcut } from '../lib/shortcutBindings.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import { loadTier, loadTierTextClass } from '../lib/modelLoad.js';
@@ -261,7 +260,8 @@ export function ComposerSessionControls({
   const [localMode, setLocalMode] = useState(normalizePermissionMode(permissionMode));
   const [openMenu, setOpenMenu] = useState('');
   const rootRef = useRef(null);
-  const modelPopup = useRef(null);
+  const permissionAnchorRef = useRef(null);
+  const modelAnchorRef = useRef(null);
   const reasoningAnchorRef = useRef(null);
   const reasoningCaretRestoreRef = useRef(null);
   const closeReasoningMenu = () => {
@@ -290,22 +290,6 @@ export function ComposerSessionControls({
   }, [permissionMode]);
 
   useEffect(() => {
-    if (!openMenu || openMenu === 'reasoning') return undefined;
-    const onPointerDown = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpenMenu('');
-    };
-    const onKeyDown = (event) => {
-      if (isDismissShortcut(event)) setOpenMenu('');
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenu]);
-
-  useEffect(() => {
     if (openMenu === 'reasoning' && (!reasoningOptions || reasoningDisabled)) closeReasoningMenu();
   }, [reasoningOptions, reasoningDisabled, openMenu]);
 
@@ -321,25 +305,6 @@ export function ComposerSessionControls({
   const grouped = !!desktop?.account;
   const [modelQuery, setModelQuery] = useState('');
   const [customOpen, setCustomOpen] = useState(true);
-  useLayoutEffect(() => {
-    const panel = modelPopup.current;
-    if (!panel || !grouped || openMenu !== 'model') return;
-    const resize = () => {
-      const bottom = panel.getBoundingClientRect().bottom;
-      const topBar = panel.ownerDocument.querySelector('.ace-topbar');
-      const top = topBar?.getBoundingClientRect().bottom || 0;
-      panel.style.maxHeight = Math.max(0, bottom - top - 10) + 'px';
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(rootRef.current);
-    window.addEventListener('resize', resize);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
-      panel.style.maxHeight = '';
-    };
-  }, [openMenu, grouped]);
   const modelLabel = accountModelLabel(selectedModelName || modelMenu.selectedOption?.name || modelMenu.displayLabel);
   const search = grouped ? modelQuery.trim().toLowerCase() : '';
   const matchingModels = modelMenu.items.filter(item => !search || item.label.toLowerCase().includes(search));
@@ -478,6 +443,7 @@ export function ComposerSessionControls({
           className="ace-composer-permission-control relative min-w-0"
         >
           <button
+            ref={permissionAnchorRef}
             type="button"
             disabled={permissionSwitching}
             onClick={() => setOpenMenu((current) => (current === 'permission' ? '' : 'permission'))}
@@ -496,10 +462,15 @@ export function ComposerSessionControls({
             <VsIcon name="glyphDown" size={10} className="ace-composer-adaptive-content shrink-0 opacity-75" />
           </button>
 
+          {/* 三个上拉菜单都挂到 body(AnchoredMenu):对话区外层是 overflow: hidden,
+              菜单宽过对话栏时,伸出去的部分会被裁掉,看起来像被侧栏盖住。 */}
           {openMenu === 'permission' && (
-            <div
+            <AnchoredMenu
+              anchorRef={permissionAnchorRef}
+              onClose={() => setOpenMenu('')}
+              width={232}
+              preferredPlacement="above"
               role="menu"
-              data-ace-native-overlay="overlap"
               aria-label="选择权限模式"
               className="ace-composer-popup ace-composer-permission-menu"
             >
@@ -534,7 +505,7 @@ export function ComposerSessionControls({
                   </button>
                 );
               })}
-            </div>
+            </AnchoredMenu>
           )}
         </div>}
 
@@ -563,6 +534,7 @@ export function ComposerSessionControls({
           className="ace-composer-model-control relative min-w-0"
         >
           <button
+            ref={modelAnchorRef}
             type="button"
             disabled={modelSwitching || !canOpenModelMenu}
             onClick={() => {
@@ -590,14 +562,17 @@ export function ComposerSessionControls({
           </button>
 
           {openMenu === 'model' && (
-            <div
-              ref={modelPopup}
+            <AnchoredMenu
+              anchorRef={modelAnchorRef}
+              onClose={() => setOpenMenu('')}
+              width={grouped ? 348 : 304}
+              preferredPlacement="above"
+              align="end"
               data-grouped={grouped || undefined}
               className="ace-composer-popup ace-composer-model-menu"
-              data-ace-native-overlay="overlap"
             >
               <div className="ace-composer-model-menu-header">
-                {grouped ? <input autoFocus type="search" aria-label="搜索模型" placeholder="搜索模型"
+                {grouped ? <input type="search" aria-label="搜索模型" placeholder="搜索模型"
                   value={modelQuery} onChange={event => setModelQuery(event.target.value)}
                   className="min-w-0 flex-1 bg-transparent mx-2 px-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/40 font-normal text-fg text-[13px]" /> : <button
                   type="button"
@@ -653,7 +628,7 @@ export function ComposerSessionControls({
                 className="w-full flex items-center gap-2 border-t border-border px-3 py-2 hover:bg-surface-hi text-[12px]">
                 <VsIcon name="settings" size={14} />配置自定义模型
               </button>}
-            </div>
+            </AnchoredMenu>
           )}
         </div>
 

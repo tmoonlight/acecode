@@ -422,3 +422,32 @@ run('removable composer chips share the same icon and label scale', () => {
   assert.doesNotMatch(component, /\{expertType === 'team' \? '专家团' : '专家'\}\s*<\/span>/);
   assert.equal((component.match(/<VsIcon name="close" size=\{16\} className="ace-composer-chip-remove"/g) || []).length, 1);
 });
+
+run('composer popup menus escape the clipped chat column', () => {
+  const component = source('components/ComposerSessionControls.jsx');
+  const anchored = source('components/AnchoredMenu.jsx');
+  const styles = source('styles/globals.css');
+
+  // 触发场景:左侧栏和右侧面板都开着,对话栏比模型菜单(304 / 348px)还窄时打开模型菜单。
+  // 期望行为:权限、模型、思考深度三个上拉菜单都经 AnchoredMenu 挂到 body,按按钮位置 fixed 定位,
+  //           整个菜单浮在侧栏之上。
+  // 回归:2026-12-16 菜单是底栏里的 absolute 元素,对话区外层 overflow: hidden 把伸出对话栏的
+  //       左半截裁掉,看起来像被左侧栏盖住。
+  assert.equal((component.match(/<AnchoredMenu\s/g) || []).length, 3);
+  assert.match(component, /<AnchoredMenu\s+anchorRef=\{permissionAnchorRef\}/);
+  assert.match(component, /<AnchoredMenu\s+anchorRef=\{modelAnchorRef\}[\s\S]*?width=\{grouped \? 348 : 304\}[\s\S]*?align="end"/);
+  assert.doesNotMatch(component, /document\.addEventListener\('pointerdown'/);
+  assert.doesNotMatch(styles, /\.ace-composer-popup\s*\{[^}]*position:/s);
+  assert.match(anchored, /createPortal\(/);
+
+  // 触发场景:登录账号后模型菜单带搜索框,打开菜单后直接打字过滤。
+  // 期望行为:焦点落在搜索框而不是第一个按钮;框内的方向键 / Home / End 仍归输入框。
+  // 回归:菜单刚挂上时是 visibility: hidden,autoFocus 无效,焦点被交给第一个按钮(刷新)。
+  assert.match(anchored, /menu\.querySelector\('input:not\(\[type="hidden"\]\):not\(\[disabled\]\), textarea:not\(\[disabled\]\)'\)/);
+  assert.match(anchored, /if \(document\.activeElement\.matches\('input, textarea, \[contenteditable="true"\]'\)\) return;/);
+
+  // 触发场景:窗口矮,模型列表放不下。
+  // 期望行为:只压缩列表,标题行和「配置自定义模型」不随列表滚走(要压过 .ace-anchored-menu 的 overflow-y)。
+  assert.match(styles, /\.ace-composer-popup\.ace-composer-model-menu\s*\{[^}]*display: flex;[^}]*flex-direction: column;[^}]*overflow: hidden;/s);
+  assert.match(styles, /\.ace-composer-model-menu \.ace-composer-model-options\s*\{[^}]*min-height: 0;/s);
+});

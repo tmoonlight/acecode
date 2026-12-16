@@ -73,6 +73,8 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
         return;
       }
       if (!menu.contains(document.activeElement)) return;
+      // Text fields (a menu's search box) keep their own arrow / Home / End keys.
+      if (document.activeElement.matches('input, textarea, [contenteditable="true"]')) return;
       const items = buttons();
       const index = items.indexOf(document.activeElement);
       let next;
@@ -92,7 +94,12 @@ export function AnchoredMenu({ anchorRef, onClose, children, className = '', wid
       if (!menu.contains(event.target)) update();
     };
     update();
-    buttons()[0]?.focus({ preventScroll: true });
+    // A search box takes focus before the items. autoFocus cannot do it: the
+    // menu is still visibility: hidden when React applies it.
+    if (!menu.contains(document.activeElement)) {
+      const field = menu.querySelector('input:not([type="hidden"]):not([disabled]), textarea:not([disabled])');
+      (field || buttons()[0])?.focus({ preventScroll: true });
+    }
     const observer = new ResizeObserver(update);
     [anchor, menu, ...ancestors].forEach((node) => observer.observe(node));
     window.addEventListener('resize', update);

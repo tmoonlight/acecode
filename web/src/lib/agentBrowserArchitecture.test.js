@@ -698,7 +698,6 @@ run('every current floating-surface owner participates in the native overlay con
   const floatingSurfaceOwners = [
     'AnchoredMenu.jsx',
     'ChangeReview.jsx',
-    'ComposerSessionControls.jsx',
     'ConversationTurnScrubber.jsx',
     'DesktopContextMenu.jsx',
     'GitSessionPill.jsx',
@@ -729,7 +728,7 @@ run('every current floating-surface owner participates in the native overlay con
   }
   assert.match(source('web/src/components/SessionContentLoading.jsx'),
     /data-ace-native-overlay=\{onCancel \? 'overlap' : 'blocking'\}/);
-  for (const file of ['ChatView.jsx', 'ConsoleDock.jsx', 'GitChangesPanel.jsx', 'SidebarQuickMenu.jsx']) {
+  for (const file of ['ChatView.jsx', 'ComposerSessionControls.jsx', 'ConsoleDock.jsx', 'GitChangesPanel.jsx', 'SidebarQuickMenu.jsx']) {
     assert.match(source(`web/src/components/${file}`), /<AnchoredMenu/, file);
   }
 });
