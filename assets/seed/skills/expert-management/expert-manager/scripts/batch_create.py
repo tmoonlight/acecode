@@ -44,7 +44,7 @@ COMMON_INPUT_KEYS = {
     "stateAvatars",
     "sampling",
 }
-AGENT_INPUT_KEYS = COMMON_INPUT_KEYS | {"instructions", "capabilities"}
+AGENT_INPUT_KEYS = COMMON_INPUT_KEYS | {"instructions", "capabilities", "customInstructions"}
 TEAM_INPUT_KEYS = COMMON_INPUT_KEYS | {"leadExpert", "memberExperts"}
 
 
@@ -82,6 +82,18 @@ def copy_optional_capabilities(
     if not isinstance(capabilities, dict):
         raise ValueError("'capabilities' must be an object")
     manifest["capabilities"] = capabilities
+
+
+def copy_optional_custom_instructions(
+    item: dict[str, Any], manifest: dict[str, Any]
+) -> None:
+    if "customInstructions" not in item:
+        return
+    value = item["customInstructions"]
+    if not isinstance(value, str):
+        raise ValueError("'customInstructions' must be a string")
+    if value.strip():
+        manifest["customInstructions"] = value.strip()
 
 
 def checked_asset_path(asset_base: Path, raw: Any, label: str) -> tuple[Path, Path]:
@@ -141,6 +153,10 @@ def copy_optional_avatar_assets(
 
 
 def reject_unknown_input_keys(item: dict[str, Any], expert_type: str) -> None:
+    if expert_type == "team" and "customInstructions" in item:
+        raise ValueError(
+            "Team must not declare customInstructions; referenced experts keep their own"
+        )
     allowed = AGENT_INPUT_KEYS if expert_type == "agent" else TEAM_INPUT_KEYS
     unknown = sorted(set(item) - allowed)
     if unknown:
@@ -177,6 +193,7 @@ def build_agent(package: Path, item: dict[str, Any], asset_base: Path) -> None:
     }
     copy_optional_metadata(item, manifest)
     copy_optional_capabilities(item, manifest)
+    copy_optional_custom_instructions(item, manifest)
     copy_optional_avatar_assets(item, manifest, package, asset_base)
 
     agents = package / "agents"

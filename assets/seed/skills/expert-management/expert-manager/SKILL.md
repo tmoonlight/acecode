@@ -34,6 +34,10 @@ description: 创建、导入、修改、校验和打包 ACECode 专家组件；�
 - 如果已有资料足够，直接转化，不重复询问资料里已经明确的信息。
 - 高级能力默认保持“继承全局”。只有用户明确要求限制或启用特定 Skill、MCP
   服务器、本地工具时，才写入 `expert.json.capabilities`。
+- 自定义指令默认留空。用户说明了希望这个专家始终遵守的个人偏好（回答语言、
+  语气、格式、称呼等）时，写入 `expert.json.customInstructions`，不要混进 Agent
+  正文。使用专家的会话不再带「设置 > 个性化」里的全局自定义指令；用户希望沿用
+  全局偏好时，把需要的内容写进这里。
 - 采样参数默认继承模型。用户指定时写入 `expert.json.sampling`，支持
   `temperature`、`top_p`、`top_k`、`min_p`；批量定义也接受同名对象。
   不把采样值写成 Agent 指令或未经解析的 frontmatter。具体范围见包格式文档。
@@ -151,7 +155,8 @@ skills/<skill-name>/SKILL.md
 
 专家显式选择的、ACECode 已知的能力优先于全局启用/禁用状态；这不会安装缺失
 Skill、补全 MCP 凭据、注册不存在的工具，也不会绕过权限确认、Plan、沙箱或
-路径安全。Team 不写 `capabilities`，主理人与成员分别使用各自专家的配置。
+路径安全。Team 不写 `capabilities` 和 `customInstructions`，主理人与成员分别
+使用各自专家的配置。
 
 ### 3. 填写 Team 组件
 
@@ -217,6 +222,7 @@ python scripts/package_expert.py ~/.acecode/experts/<expert-id> <output-dir>
       "profession": "研究分析师",
       "displayDescription": "把零散资料整理成有来源、有判断边界的研究结论。",
       "instructions": "你是一名研究分析师……",
+      "customInstructions": "回答先给结论，再列依据。",
       "quickPrompts": ["帮我研究这个方向", "比较这两个方案", "检查这份结论"],
       "capabilities": {
         "skills": ["web-research"],

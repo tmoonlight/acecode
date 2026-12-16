@@ -76,6 +76,7 @@ top_k 为 1 到 2147483647 的整数，min_p 为 0 到 1。数值 0 必须保留
     "mcp_servers": [],
     "tools": ["file_read", "grep"]
   },
+  "customInstructions": "回答先给结论，再列依据；引用数据时注明来源。",
   "avatar": "avatars/researcher.png",
   "stateAvatars": {
     "working": "avatars/researcher-working.gif",
@@ -94,6 +95,18 @@ top_k 为 1 到 2147483647 的整数，min_p 为 0 到 1。数值 0 必须保留
 - `agentName` 必须等于 `agents[].id` 中的一项。
 - 每个 Agent 文档正文不能为空，单文件不得超过 256 KiB。
 - `skills` 中每一项必须指向包内已存在目录。
+
+### 自定义指令
+
+Agent 型可在顶层写 `customInstructions`（字符串，UTF-8 不超过 64 KiB），
+专家编辑器「高级功能」页的「自定义指令」读写的就是它。
+
+- 会话使用这个专家时，ACECode 用它代替「设置 > 个性化」里的全局自定义指令；
+  全局自定义指令及其开关对这个专家的会话不生效。没写或为空时，会话里没有
+  自定义指令。
+- 与 Agent 文档正文分工：正文写角色、工作方法和交付格式；`customInstructions`
+  写用户本人希望这个专家始终遵守的偏好，例如回答语言、语气、格式、称呼。
+- Team 不写；专家团的主理人和成员各用被引用专家自己的值。
 
 ### 高级能力作用域
 
@@ -176,12 +189,13 @@ ACECode 的标准专家团引用已经存在的 Agent 型专家：
 - 引用的专家必须在 ACECode 当前扫描范围内可用。全局 Team 应引用全局 Agent，
   避免只在某个工作区可用。
 - 引用式 Team 不包含 `agents`、`agentName` 或复制来的 `skills`。
-- Team 不声明 `capabilities`；主理人与成员各自使用被引用专家的高级能力作用域。
+- Team 不声明 `capabilities` 和 `customInstructions`；主理人与成员各自使用被引用专家的
+  高级能力作用域和自定义指令。
 - 主理人和成员的指令、头像及 Skill 始终来自各自专家包。
 
 ## 路径与体积
 
 - `expert.json` 不得超过 128 KiB。
 - `displayName`、`profession` 不得超过 512 字节。
-- `displayDescription`、`defaultInitPrompt` 不得超过 64 KiB。
+- `displayDescription`、`defaultInitPrompt`、`customInstructions` 不得超过 64 KiB。
 - 相对路径不能是绝对路径，解析后不能逃出专家包。

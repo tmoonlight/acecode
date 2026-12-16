@@ -324,6 +324,27 @@ def validate_capabilities(
             seen.add(normalized)
 
 
+def validate_custom_instructions(
+    manifest: dict[str, Any], expert_type: str, result: ValidationResult
+) -> None:
+    # Replaces the global custom instructions in sessions bound to this expert.
+    value = manifest.get("customInstructions")
+    if value is None:
+        return
+    if not isinstance(value, str):
+        result.error("expert.json: customInstructions must be a string")
+        return
+    if len(value.encode("utf-8")) > MAX_TEXT_BYTES:
+        result.error(
+            f"expert.json: customInstructions exceeds {MAX_TEXT_BYTES} UTF-8 bytes"
+        )
+    if expert_type == "team" and value.strip():
+        result.error(
+            "expert.json: Team must not declare customInstructions; "
+            "referenced experts keep their own"
+        )
+
+
 def validate_sampling(value: Any, result: ValidationResult, label: str = "sampling") -> None:
     if value is None:
         return
@@ -513,6 +534,7 @@ def validate_expert(
     validate_display_fields(manifest, result)
     validate_avatar_and_skills(package_root, manifest, result)
     validate_capabilities(manifest, expert_type, result)
+    validate_custom_instructions(manifest, expert_type, result)
     validate_sampling(manifest.get("sampling"), result)
 
     if expert_type == "agent":
