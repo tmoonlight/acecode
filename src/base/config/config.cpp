@@ -1123,6 +1123,8 @@ static AppConfig load_config_from_path_once(
                         cfg.web_ui.confirm_message_edit = uij["confirm_message_edit"].get<bool>();
                     if (uij.contains("next_step_box") && uij["next_step_box"].is_boolean())
                         cfg.web_ui.next_step_box = uij["next_step_box"].get<bool>();
+                    if (uij.contains("show_thinking") && uij["show_thinking"].is_boolean())
+                        cfg.web_ui.show_thinking = uij["show_thinking"].get<bool>();
                     if (uij.contains("side_chat_retention") && uij["side_chat_retention"].is_string() &&
                         is_valid_web_ui_side_chat_retention(uij["side_chat_retention"].get<std::string>()))
                         cfg.web_ui.side_chat_retention = uij["side_chat_retention"].get<std::string>();
@@ -2340,6 +2342,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["confirm_message_edit"] = cfg.web_ui.confirm_message_edit;
         if (cfg.web_ui.next_step_box != web_ui_d.next_step_box)
             web_uij["next_step_box"] = cfg.web_ui.next_step_box;
+        if (cfg.web_ui.show_thinking != web_ui_d.show_thinking)
+            web_uij["show_thinking"] = cfg.web_ui.show_thinking;
         if (cfg.web_ui.side_chat_retention != web_ui_d.side_chat_retention)
             web_uij["side_chat_retention"] = cfg.web_ui.side_chat_retention;
         if (cfg.web_ui.weather_placement != web_ui_d.weather_placement)

@@ -215,6 +215,8 @@ export function SettingsPage({
   onBusySendModeChange = () => {},
   nextStepBox = true,
   onNextStepBoxChange = () => {},
+  showThinking = false,
+  onShowThinkingChange = () => {},
   confirmMessageEdit = true,
   onConfirmMessageEditChange = () => {},
   sideChatRetention = '30m',
@@ -533,6 +535,8 @@ export function SettingsPage({
               onBusySendModeChange={onBusySendModeChange}
               nextStepBox={nextStepBox}
               onNextStepBoxChange={onNextStepBoxChange}
+              showThinking={showThinking}
+              onShowThinkingChange={onShowThinkingChange}
               confirmMessageEdit={confirmMessageEdit}
               onConfirmMessageEditChange={onConfirmMessageEditChange}
               sideChatRetention={sideChatRetention}
@@ -616,6 +620,8 @@ function SectionGeneral({
   onBusySendModeChange,
   nextStepBox,
   onNextStepBoxChange,
+  showThinking,
+  onShowThinkingChange,
   confirmMessageEdit,
   onConfirmMessageEditChange,
   sideChatRetention,
@@ -1245,6 +1251,12 @@ function SectionGeneral({
           <div className="text-[13px] font-normal">任务结束时询问下一步</div>
         </div>
         <Toggle on={nextStepBox} onChange={onNextStepBoxChange} ariaLabel="任务结束时询问下一步" />
+      </div>
+      <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
+        <div className="min-w-0">
+          <div className="text-[13px] font-normal">展示思考过程</div>
+        </div>
+        <Toggle on={showThinking} onChange={onShowThinkingChange} ariaLabel="展示思考过程" />
       </div>
       <div
         role="switch"

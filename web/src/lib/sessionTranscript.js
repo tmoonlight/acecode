@@ -360,6 +360,39 @@ function appendTrajectoryPartialText(next, kind, text) {
   next.trajectoryPartial = { ...current, blocks };
 }
 
+// 「展示思考过程」(web_ui.show_thinking):实时的思考片段先暂存在 pendingReasoning,
+// 这一步出现第一个条目(回复草稿 / 工具行 / 新的 assistant 消息)时挂到它的 reasoning 上,
+// 同一步之后的片段续在那个条目上。思考跟着条目走:回放时条目按原有规则去重丢掉,
+// 思考也一起丢,同一段思考不会显示两份。新的一步、回合收尾、整份重载时清空。
+function clearStepReasoning(next) {
+  next.pendingReasoning = '';
+  next.reasoningItemId = null;
+}
+
+function appendItemReasoning(next, itemId, text) {
+  let found = false;
+  next.items = next.items.map((item) => {
+    if (item.id !== itemId) return item;
+    found = true;
+    return { ...item, reasoning: `${item.reasoning || ''}${text}` };
+  });
+  return found;
+}
+
+function appendStepReasoning(next, text) {
+  if (!text) return;
+  if (next.reasoningItemId != null && appendItemReasoning(next, next.reasoningItemId, text)) return;
+  next.reasoningItemId = null;
+  next.pendingReasoning = `${next.pendingReasoning || ''}${text}`;
+}
+
+function attachPendingReasoning(next, itemId) {
+  const text = next.pendingReasoning || '';
+  if (!text) return;
+  next.pendingReasoning = '';
+  if (appendItemReasoning(next, itemId, text)) next.reasoningItemId = itemId;
+}
+
 function readUsageInt(payload, snakeKey, camelKey) {
   const raw = payload?.[snakeKey] ?? payload?.[camelKey];
   const value = Number(raw);
@@ -987,8 +1020,16 @@ function historyItemsFromMessages(next, messages) {
     }
     const message = withVisibleAssistantContent(
       withPersistedToolName(rawMessage, toolNamesByCallId));
-    items.push(...historyItemsFromMessage(next, message, i).map((item) => message.message_position == null
-      ? item : { ...item, messagePosition: String(message.message_position) }));
+    const messageItems = historyItemsFromMessage(next, message, i).map((item) => message.message_position == null
+      ? item : { ...item, messagePosition: String(message.message_position) });
+    // 落盘的思考只挂在这条消息的第一个条目上(正文为空的工具步骤就是第一个工具伪行),
+    // 不能每个伪行各带一份。
+    const reasoning = message?.role === 'assistant' && typeof message.reasoning_content === 'string'
+      ? message.reasoning_content : '';
+    if (reasoning.trim() && messageItems.length > 0) {
+      messageItems[0] = { ...messageItems[0], reasoning };
+    }
+    items.push(...messageItems);
     if (message?.role === 'tool') {
       const toolCallId = String((message.tool_call_id ?? message.toolCallId ?? '') || '').trim();
       if (toolCallId) toolNamesByCallId.delete(toolCallId);
@@ -1249,6 +1290,9 @@ export function preserveLiveRuntimeOnLoad(loadedState, liveState) {
     status: liveState.abortPending ? 'stopping' : 'running',
     abortPending: !!liveState.abortPending,
     abortTurnId: liveState.abortTurnId || '',
+    // 这一步还没挂到条目上的思考也留着;挂靠的条目编号对不上快照,不带过去。
+    pendingReasoning: String(liveState.pendingReasoning || ''),
+    reasoningItemId: null,
     activity: liveState.activity && typeof liveState.activity === 'object'
       ? { ...liveState.activity }
       : (loadedState.activity && typeof loadedState.activity === 'object'
@@ -1372,6 +1416,8 @@ export function createTranscriptState(overrides = {}) {
     historyTurnTruncated: false,
     streamingId: null,
     trajectoryPartial: null,
+    pendingReasoning: '',
+    reasoningItemId: null,
     toolMap: new Map(),
     turnTimings: new Map(),
     turnNetDiffs: new Map(),
@@ -1436,6 +1482,7 @@ export function reduceTranscriptEvent(state, msg) {
     case 'transcript_replace': {
       finalizeStreaming(next);
       next.trajectoryPartial = null;
+      clearStepReasoning(next);
       next.toolMap = new Map();
       const { messages, turnTimings, turnNetDiffs } = splitTranscriptMessages(p.messages);
       next.turnTimings = turnTimings;
@@ -1462,6 +1509,7 @@ export function reduceTranscriptEvent(state, msg) {
       next.items = next.items.slice(0, from);
       next.streamingId = null;
       next.trajectoryPartial = null;
+      clearStepReasoning(next);
       next.toolMap = new Map();
       next.tokenUsage = null;
       next.error = '';
@@ -1469,6 +1517,7 @@ export function reduceTranscriptEvent(state, msg) {
       break;
     }
     case 'model_step_start': {
+      clearStepReasoning(next);
       const step = Number(p.step_index);
       next.trajectoryPartial = {
         turnId: next.activeTurnId || '',
@@ -1663,6 +1712,7 @@ export function reduceTranscriptEvent(state, msg) {
         next.items = next.items.map((item, index) => (index === existingIndex
           ? mergeMessageEventIntoItem(item, p, msg)
           : item));
+        if (role === 'assistant') clearStepReasoning(next);
         break;
       }
       const incomingClientMessageId = role === 'user'
@@ -1706,6 +1756,7 @@ export function reduceTranscriptEvent(state, msg) {
           ts: eventTs(msg),
         },
       ];
+      if (role === 'assistant') attachPendingReasoning(next, next.items[next.items.length - 1].id);
       break;
     }
     case 'token': {
@@ -1731,6 +1782,7 @@ export function reduceTranscriptEvent(state, msg) {
             streamDraft: true,
           },
         ];
+        attachPendingReasoning(next, id);
         next.lastAssistantText = text;
       } else {
         const currentStreamingId = next.streamingId;
@@ -1746,6 +1798,7 @@ export function reduceTranscriptEvent(state, msg) {
     case 'reasoning': {
       const text = p.text || '';
       appendTrajectoryPartialText(next, 'reasoning', text);
+      appendStepReasoning(next, text);
       if (text) markTranscriptRunning(next);
       break;
     }
@@ -1756,6 +1809,8 @@ export function reduceTranscriptEvent(state, msg) {
         next, p.tool_call_id || p.call_id || p.id || '', msg);
       if (persistedIndex >= 0) {
         next.toolMap.set(toolKey(p), next.items[persistedIndex].id);
+        // 回放到已落盘的工具:这一步的思考在历史里已挂好,暂存的那份是副本。
+        clearStepReasoning(next);
         break;
       }
       const id = allocateItemId(next);
@@ -1788,6 +1843,7 @@ export function reduceTranscriptEvent(state, msg) {
       const startPreamble = preambleFromToolStart(p);
       if (startPreamble) tool.preamble = startPreamble;
       next.items = [...next.items, { kind: 'tool', id, tool, ts: eventTs(msg) }];
+      attachPendingReasoning(next, id);
       break;
     }
     case 'tool_update': {
@@ -1914,12 +1970,14 @@ export function reduceTranscriptEvent(state, msg) {
         next.turnHadAssistantText = false;
         next.lastAssistantText = '';
         next.trajectoryPartial = null;
+        clearStepReasoning(next);
         next.lastTurnOutcome = '';
       }
       if (!next.busy) {
         next.lastTerminalTurnId = closingTurnId || next.lastTerminalTurnId;
         next.activity = null;
         next.trajectoryPartial = null;
+        clearStepReasoning(next);
         finalizeStreaming(next);
         if (wasBusy) next.turns = (next.turns || 0) + 1;
         // 只在真正的 busy→false 转换上记收尾方式;本端点停止后服务端补发的
@@ -1953,6 +2011,7 @@ export function reduceTranscriptEvent(state, msg) {
       next.status = 'idle';
       next.activity = null;
       next.trajectoryPartial = null;
+      clearStepReasoning(next);
       finalizeStreaming(next);
       if (wasBusy) next.lastTurnOutcome = outcome || 'completed';
       if (wasBusy && completedOutcome && next.turnHadAssistantText) {
@@ -1974,6 +2033,7 @@ export function reduceTranscriptEvent(state, msg) {
       next.error = p.reason || '';
       next.activity = null;
       next.trajectoryPartial = null;
+      clearStepReasoning(next);
       finalizeStreaming(next);
       next.lastTurnOutcome = 'error';
       next.turnHadAssistantText = false;
@@ -2002,6 +2062,7 @@ export function reduceTranscriptEvent(state, msg) {
       next.status = 'idle';
       next.activity = null;
       next.trajectoryPartial = null;
+      clearStepReasoning(next);
       finalizeStreaming(next);
       next.lastTurnOutcome = 'aborted';
       next.turnHadAssistantText = false;
@@ -2280,6 +2341,7 @@ export function loadTranscriptHistory(state, data = {}, requestState = state) {
     next.status = 'idle';
     next.activity = null;
     next.trajectoryPartial = null;
+    clearStepReasoning(next);
     finalizeStreaming(next);
   }
 
@@ -2342,6 +2404,8 @@ export function reconcileTranscriptWithServer(
         status: next.status === 'error' ? 'error' : 'idle',
         activity: null,
         trajectoryPartial: null,
+        pendingReasoning: '',
+        reasoningItemId: null,
       };
       finalizeStreaming(next);
     }

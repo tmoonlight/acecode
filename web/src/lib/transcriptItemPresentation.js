@@ -75,6 +75,7 @@ export function transcriptRenderKind(item) {
     case 'activity_summary':
     case 'completion_summary':
     case 'media_group':
+    case 'reasoning_block':
     case 'subagent_group':
     case 'termination_notice':
     case 'tool':

@@ -275,6 +275,10 @@ struct WebUiPreferencesConfig {
     // (task_complete). Off: the WebUI draws no box and the model is told to pass
     // only the summary.
     bool next_step_box = true;
+    // Settings > General > Conversation "Show thinking": draw the model's reasoning
+    // (reasoning_content) in one collapsible block per turn. Display only: requests,
+    // history and what the model is sent do not change. Default off.
+    bool show_thinking = false;
     // How long a finished side chat is kept before returning to its session clears
     // it: half an hour, one day, or never. The WebUI applies it; the transcript
     // itself lives in the page.

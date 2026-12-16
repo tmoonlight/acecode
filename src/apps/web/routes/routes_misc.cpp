@@ -2428,6 +2428,13 @@ void WebServer::Impl::register_ui_preferences() {
                                     "next_step_box must be a boolean");
                 }
             }
+            if (body.contains("show_thinking")) {
+                has_supported_field = true;
+                if (!body["show_thinking"].is_boolean()) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "show_thinking must be a boolean");
+                }
+            }
             if (body.contains("side_chat_retention")) {
                 has_supported_field = true;
                 if (!body["side_chat_retention"].is_string() ||
@@ -2528,6 +2535,10 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("next_step_box")) {
                 deps.app_config->web_ui.next_step_box =
                     body["next_step_box"].get<bool>();
+            }
+            if (body.contains("show_thinking")) {
+                deps.app_config->web_ui.show_thinking =
+                    body["show_thinking"].get<bool>();
             }
             if (body.contains("side_chat_retention")) {
                 deps.app_config->web_ui.side_chat_retention =

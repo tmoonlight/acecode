@@ -716,7 +716,7 @@ const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, showThinking = false, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
@@ -783,6 +783,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     lastTurnOutcome,
     lastTerminalTurnId,
     trajectoryPartial,
+    pendingReasoning,
     tokenUsage,
     goal,
     todos,
@@ -1247,14 +1248,19 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     [history, rawItems],
   );
   const composerHistory = useMemo(() => composerHistoryEntries.map((entry) => entry.text), [composerHistoryEntries]);
+  // 关掉「展示思考过程」时恒为空串,思考片段不会让对话投影跟着重算。
+  const livePendingReasoning = showThinking && busy ? String(pendingReasoning || '') : '';
   const renderedItems = useMemo(
     () => projectCollapsedTranscriptItems(rawItems, {
       messageAutoCollapse,
       deferTrailingToolSummary: busy,
       ensureLiveActivity: busy,
       liveTurnId: currentTurnActivityId(rawItems, activeTurnId, sid),
+      // 设置 > 常规 > 对话「展示思考过程」:每个回合的思考汇成一个区域;只是显示,不影响请求。
+      showThinking,
+      pendingReasoning: livePendingReasoning,
     }),
-    [rawItems, busy, activeTurnId, sid, messageAutoCollapse],
+    [rawItems, busy, activeTurnId, sid, messageAutoCollapse, showThinking, livePendingReasoning],
   );
   // 尾部窗口(渐进虚拟化,见 lib/transcriptWindow.js):大会话初始只渲染
   // 最近的一段投影行,DOM 行数从数百降到 ≤ INITIAL_TAIL_ITEMS。窗口状态

@@ -37,6 +37,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   confirmMessageEdit: true,
   // 设置 > 常规 > 对话「任务结束时询问下一步」:回合末尾带问题和按钮的框(lib/nextStepBox.js)。
   nextStepBox: true,
+  // 同组「展示思考过程」:每个回合的思考汇成一个可折叠区域(lib/transcriptProjection.js)。默认关。
+  showThinking: false,
   // 设置 > 常规 > 侧边聊天保留时间:30m / 1d / forever,同样启动后由 GET 补上。
   sideChatRetention: DEFAULT_SIDE_CHAT_RETENTION,
   // 代码块 / 文件预览的明暗:auto 跟随界面,light / dark 是手动切换的结果(lib/codeTheme.js)。
@@ -130,6 +132,11 @@ function inputNextStepBox(value) {
   return (value?.next_step_box ?? value?.nextStepBox) !== false;
 }
 
+// 默认关:只有显式 true 才开。旧 daemon 不返回这个键时保持关,不能照上面的 !== false 写。
+function inputShowThinking(value) {
+  return (value?.show_thinking ?? value?.showThinking) === true;
+}
+
 function inputSideChatRetention(value) {
   return normalizeSideChatRetention(value?.side_chat_retention ?? value?.sideChatRetention);
 }
@@ -183,6 +190,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     busySendMode: inputBusySendMode(value),
     confirmMessageEdit: inputConfirmMessageEdit(value),
     nextStepBox: inputNextStepBox(value),
+    showThinking: inputShowThinking(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
@@ -213,6 +221,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     busySendMode: inputBusySendMode(value),
     confirmMessageEdit: inputConfirmMessageEdit(value),
     nextStepBox: inputNextStepBox(value),
+    showThinking: inputShowThinking(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
   };
@@ -268,6 +277,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     nextStepBox: patch?.nextStepBox
       ?? patch?.next_step_box
       ?? current?.nextStepBox,
+    showThinking: patch?.showThinking
+      ?? patch?.show_thinking
+      ?? current?.showThinking,
     sideChatRetention: patch?.sideChatRetention
       ?? patch?.side_chat_retention
       ?? current?.sideChatRetention,
@@ -294,6 +306,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     busy_send_mode: normalized.busySendMode,
     confirm_message_edit: normalized.confirmMessageEdit,
     next_step_box: normalized.nextStepBox,
+    show_thinking: normalized.showThinking,
     side_chat_retention: normalized.sideChatRetention,
     code_theme: normalized.codeTheme,
   };

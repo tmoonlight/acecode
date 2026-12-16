@@ -1421,6 +1421,37 @@ function turnHasEnded(turn) {
   return false;
 }
 
+// 「展示思考过程」(web_ui.show_thinking):一个回合的思考汇成一个区域,放在用户消息后面。
+// 思考挂在条目的 reasoning 上(lib/sessionTranscript.js),这里按回合原始条目的顺序收集,
+// 所以折叠、分组、去掉工具伪行都不影响它;正在进行的这一步还没挂上的部分由调用方经
+// pendingReasoning 传进来,只接到最后一个回合。没有思考文本的回合不画。
+function turnReasoningSegments(turn, pendingReasoning = '') {
+  const segments = [];
+  for (const item of turn) {
+    const text = typeof item?.reasoning === 'string' ? item.reasoning.trim() : '';
+    if (text) segments.push(text);
+  }
+  const pending = String(pendingReasoning || '').trim();
+  if (pending) segments.push(pending);
+  return segments;
+}
+
+function withReasoningBlock(projected, turn, { live = false, pendingReasoning = '' } = {}) {
+  const segments = turnReasoningSegments(turn, live ? pendingReasoning : '');
+  if (segments.length === 0) return projected;
+  const anchor = turn.find(isUserMessage) || turn[0];
+  const block = {
+    kind: 'reasoning_block',
+    id: `reasoning:${anchor?.id ?? ''}`,
+    segments,
+    live,
+    thinking: live && String(pendingReasoning || '').trim().length > 0,
+  };
+  let at = 0;
+  while (at < projected.length && isUserMessage(projected[at])) at += 1;
+  return [...projected.slice(0, at), block, ...projected.slice(at)];
+}
+
 export function projectCollapsedTranscriptItems(items, options = {}) {
   const raw = Array.isArray(items) ? items : [];
   const source = collapseCompletedCompactNoticeGroups(mergeLegacyGoalNotices(raw));
@@ -1442,11 +1473,17 @@ export function projectCollapsedTranscriptItems(items, options = {}) {
       // 结果在摘要面板和详情栏的后台任务里看。刚被唤醒、还没有别的内容的回合只留实时活动行。
       const visible = turn.filter((item) => !isBackgroundNoticeRow(item));
       if (visible.length > 0) {
-        out.push(...projectTurn(visible, {
+        const projected = projectTurn(visible, {
           ...turnOptions,
           filterNormalizedItem: options.filterNormalizedItem,
           messageAutoCollapse: options.messageAutoCollapse,
-        }));
+        });
+        out.push(...(options.showThinking === true
+          ? withReasoningBlock(projected, visible, {
+              live: !!turnOptions.deferTrailingToolSummary,
+              pendingReasoning: turnOptions.pendingReasoning,
+            })
+          : projected));
       } else if (turnOptions.ensureLiveActivity && turnOptions.deferTrailingToolSummary) {
         out.push(makeToolSummaryItem([], { live: true, id: activitySegmentId([], options, out.length) }));
       }
@@ -1466,6 +1503,7 @@ export function projectCollapsedTranscriptItems(items, options = {}) {
     deferTrailingToolSummary: !!options.deferTrailingToolSummary,
     ensureLiveActivity: !!options.ensureLiveActivity,
     liveTurnId: options.liveTurnId,
+    pendingReasoning: options.pendingReasoning,
   });
 
   return out;

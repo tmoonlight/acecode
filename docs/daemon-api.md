@@ -4692,6 +4692,7 @@ Returns:
   "busy_send_mode": "steer",
   "confirm_message_edit": true,
   "next_step_box": true,
+  "show_thinking": false,
   "side_chat_retention": "30m",
   "code_theme": "auto"
 }
@@ -4751,6 +4752,14 @@ alone. A question that is still present (an earlier turn, or a model that
 ignored the section) stays as plain text in the completion summary. The TUI and
 headless runs have no box and ignore it. Persisted, rejected with `400` when not
 a boolean, not part of the Desktop appearance bootstrap.
+
+`show_thinking` (boolean, default `false`) is the row "展示思考过程" under
+Settings > General > 对话. On, the client draws the model's reasoning
+(`reasoning_content` on assistant messages, live `reasoning` events) as one
+collapsible block per turn, right after the user message; a turn without
+reasoning text draws nothing. Display only: requests, the stored transcript and
+what the model is sent do not change. Persisted, rejected with `400` when not a
+boolean, not part of the Desktop appearance bootstrap.
 
 `home_intent_prompts` (boolean, default `true`) is the composer row "生成首页任务建议"
 under Settings > General. Off, the client stops requesting home task cards and

@@ -9908,6 +9908,27 @@ TEST(WebServerHttp, UiPreferencesNextStepBoxRoundTrip) {
     EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
 }
 
+// 场景:设置 > 常规 > 对话 打开「展示思考过程」。
+// 期望:GET 默认返回关;单字段 PUT 只改这一项并落盘,之后改别的设置不会把它冲回默认;
+// 不是布尔值整笔 400,内存配置保持原值。
+TEST(WebServerHttp, UiPreferencesShowThinkingRoundTrip) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    EXPECT_EQ(json::parse(cpr::Get(url).text)["show_thinking"], false);
+    auto on = cpr::Put(url, headers, cpr::Body{R"({"show_thinking":true})"});
+    ASSERT_EQ(on.status_code, 200) << on.text;
+    EXPECT_EQ(json::parse(on.text)["show_thinking"], true);
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["show_thinking"], true);
+    EXPECT_TRUE(acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string()).web_ui.show_thinking);
+    auto rejected = cpr::Put(url, headers, cpr::Body{R"({"show_thinking":"off","font_size":"small"})"});
+    EXPECT_EQ(rejected.status_code, 400) << rejected.text;
+    EXPECT_TRUE(fx.cfg.web_ui.show_thinking);
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+}
+
 // 场景:设置 > 常规 > 侧边聊天保留时间 选「永久」。
 // 期望:GET 默认返回 30m;单字段 PUT 只改这一项并落盘,之后改别的设置不会把它冲回默认;
 // 不认识的值或类型不对整笔 400,内存配置保持原值。

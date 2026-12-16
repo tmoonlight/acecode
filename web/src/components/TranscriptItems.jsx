@@ -33,6 +33,7 @@ import { ActivityLine } from './ActivityLine.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Message, MessageActions } from './Message.jsx';
+import { ReasoningBlock } from './ReasoningBlock.jsx';
 import { SubagentAvatars } from './PixelAvatar.jsx';
 import { SubagentAgentRows, SubagentGroupBlock } from './SubagentGroupBlock.jsx';
 import { ToolBlock } from './ToolBlock.jsx';
@@ -373,6 +374,17 @@ function TranscriptItem({
           messageAutoCollapse={messageAutoCollapse}
           onToggle={(event) => onToggleMedia?.(item.id, event?.currentTarget)}
         />
+      </div>
+    );
+  }
+
+  if (renderKind === 'reasoning_block') {
+    return (
+      <div
+        className={transcriptRowClassName(item, { nested })}
+        {...transcriptRowAttrs(item, { nested, canFork: capabilities.forkMessages })}
+      >
+        <ReasoningBlock item={item} />
       </div>
     );
   }

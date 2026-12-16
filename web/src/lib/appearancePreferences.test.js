@@ -15,7 +15,7 @@ import {
 // 代码明暗默认跟随主题;天气效果默认只在新建任务首页。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
-  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, sideChatRetention: '30m', codeTheme: 'auto',
+  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
 });
 
 async function run(name, fn) {
@@ -126,6 +126,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     busy_send_mode: 'steer',
     confirm_message_edit: true,
     next_step_box: true,
+    show_thinking: false,
     side_chat_retention: '30m',
     code_theme: 'auto',
   });
@@ -476,6 +477,24 @@ await run('the next step box switch persists with the other preferences', async 
   await controller.change({ nextStepBox: false });
   await controller.change({ fontSize: 'large' });
   assert.deepEqual(saves.map((value) => value.next_step_box), [false, false]);
+});
+
+// 场景:设置 > 常规 > 对话 打开「展示思考过程」(daemon 的 web_ui.show_thinking)。
+// 期望:默认关;旧 daemon 不返回这个键、或值不是布尔时也按关(不能照「下一步」开关的
+// !== false 写法,那样旧 daemon 会让它变成开);打开后读回为开,随后改别的设置不会被冲回默认。
+await run('the show thinking switch defaults off and persists with the other preferences', async () => {
+  const base = { theme: 'system', color_theme: 'blue', font_size: 'medium' };
+  assert.equal(parseAppearancePreferences(base).showThinking, false);
+  assert.equal(normalizeAppearancePreferences({ show_thinking: 'on' }).showThinking, false);
+  assert.equal(parseAppearancePreferences({ ...base, show_thinking: true }).showThinking, true);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {}, save: async (value) => { saves.push(value); return value; },
+  });
+  controller.restore(base);
+  await controller.change({ showThinking: true });
+  await controller.change({ fontSize: 'large' });
+  assert.deepEqual(saves.map((value) => value.show_thinking), [true, true]);
 });
 
 // 场景:设置 > 常规 > 输入框 关掉「生成首页任务建议」(daemon 的 web_ui.home_intent_prompts)。

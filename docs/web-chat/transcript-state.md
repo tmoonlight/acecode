@@ -188,6 +188,28 @@ const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSna
 `chatInputQueue.js` 的状态机与 `QueueCardList` 的渲染行为不变，只是状态所有权
 换成了 store。
 
+## 思考过程(展示思考过程)
+
+设置 > 常规 > 对话「展示思考过程」(`web_ui.show_thinking`,默认关)打开时,每个回合的
+模型思考汇成一个可折叠区域,放在用户消息后面。只是显示:请求、落盘记录、发给模型的内容都不变。
+
+- **思考挂在条目上**,不另建条目种类。历史里 assistant 消息的 `reasoning_content` 挂在这条
+  消息产出的第一个条目上(正文为空的工具步骤就是第一个工具伪行,不能每个伪行各带一份)。
+  实时的 `reasoning` 片段先暂存在 `pendingReasoning`,这一步出现第一个条目(回复草稿、工具行、
+  新的 assistant 消息)时挂上去,之后同一步的片段续在那个条目上;`model_step_start`、回合收尾、
+  整份重载时清空。
+- **去重随条目走**:回放时草稿被已落盘的消息顶掉、`tool_start` 命中已落盘的工具,思考跟着
+  丢弃(命中已落盘工具时暂存的那份直接清掉),所以 WS 重连、回合中途打开会话都不会显示两份。
+  `reasoning` 增量本身没有 id,**不要**改成直接按增量累加出新条目。
+- **投影层汇总**:`projectCollapsedTranscriptItems` 在 `showThinking` 为真时,按回合原始条目的
+  顺序收集 `reasoning`,产出一个 `reasoning_block`;最后一个回合再接上调用方传入的
+  `pendingReasoning`。自愈对比、子代理、共享会话的投影不传这个选项,不受影响。
+- **纯文本显示**(`ReasoningBlock.jsx`,`whitespace-pre-wrap`),不走 Markdown:思考里出现的
+  visual / mermaid 代码块不能被执行。回合进行中默认展开并跟到最新一行,结束后默认收起。
+
+单测:`web/src/lib/sessionTranscriptReasoning.test.js`(实时、重载、回合中途打开、同一步
+并行工具中途打开、WS 重连五种路径,每段思考只出现一次)。
+
 ## 验证契约
 
 | 门槛 | 内容 |

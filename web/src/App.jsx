@@ -456,6 +456,8 @@ export function App() {
   const [confirmMessageEdit, setConfirmMessageEdit] = useState(initialAppearance.confirmMessageEdit);
   // 设置 > 常规 > 对话「任务结束时询问下一步」,同样只存在 daemon 配置里。
   const [nextStepBox, setNextStepBox] = useState(initialAppearance.nextStepBox);
+  // 同组「展示思考过程」,默认关。
+  const [showThinking, setShowThinking] = useState(initialAppearance.showThinking);
   // 设置 > 常规 > 侧边聊天保留时间(30m / 1d / forever),同样只存在 daemon 配置里。
   const [sideChatRetention, setSideChatRetention] = useState(initialAppearance.sideChatRetention);
   // 右侧详情面板拉出成独立窗口(lib/panelWindow.js)。面板窗口的外观跟着这里走。
@@ -493,6 +495,7 @@ export function App() {
     setBusySendMode(next.busySendMode);
     setConfirmMessageEdit(next.confirmMessageEdit);
     setNextStepBox(next.nextStepBox);
+    setShowThinking(next.showThinking);
     setSideChatRetention(next.sideChatRetention);
     setCodeTheme(next.codeTheme);
   }, [setCodeTheme, setColorTheme, setTheme, setThemeEffects, setThemeSounds, setThemeVariant, setUiPrefs]);
@@ -520,6 +523,7 @@ export function App() {
         busySendMode,
         confirmMessageEdit,
         nextStepBox,
+        showThinking,
         sideChatRetention,
         codeTheme: bootstrapAppearance?.codeTheme ?? codeThemePreference,
       },
@@ -2512,6 +2516,7 @@ export function App() {
                 followUpPrompts={followUpPrompts}
                 busySendMode={busySendMode}
                 nextStepBox={nextStepBox}
+                showThinking={showThinking}
                 confirmMessageEdit={confirmMessageEdit}
                 onConfirmMessageEditChange={changeConfirmMessageEdit}
                 sideChatRetention={sideChatRetention}
@@ -2610,6 +2615,8 @@ export function App() {
             onBusySendModeChange={(next) => changeAppearance({ busySendMode: next })}
             nextStepBox={nextStepBox}
             onNextStepBoxChange={(next) => changeAppearance({ nextStepBox: next })}
+            showThinking={showThinking}
+            onShowThinkingChange={(next) => changeAppearance({ showThinking: next })}
             confirmMessageEdit={confirmMessageEdit}
             onConfirmMessageEditChange={changeConfirmMessageEdit}
             sideChatRetention={sideChatRetention}

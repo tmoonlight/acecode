@@ -626,6 +626,28 @@ TEST(ConfigWebUiPreferencesComposer, NextStepBoxRoundTrips) {
     std::filesystem::remove(path, ec);
 }
 
+// 场景:设置 > 常规 > 对话「展示思考过程」存在 config.json 的 web_ui.show_thinking。
+// 期望:默认关(加开关之前对话区从不显示思考);类型不对按关加载,不能因为写坏的值意外打开;
+// 打开后写盘并能读回,改回关后这个键不落盘(省略默认值)。
+TEST(ConfigWebUiPreferencesComposer, ShowThinkingRoundTrips) {
+    EXPECT_FALSE(WebUiPreferencesConfig{}.show_thinking);
+    const auto path = temp_config_path("show-thinking");
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"show_thinking", "yes"}}}});
+    EXPECT_FALSE(load_config_from_path(path.string()).web_ui.show_thinking);
+    AppConfig cfg;
+    cfg.web_ui.show_thinking = true;
+    save_config(cfg, path.string());
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.show_thinking);
+    cfg.web_ui.show_thinking = false;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // 场景:设置 > 常规 > 输入框「生成首页任务建议」存在 config.json 的 web_ui.home_intent_prompts。
 // 期望:默认开(与加开关之前一致);旧配置没有这个键或类型不对按开加载;关掉后写盘并能读回,
 // 改回开后这个键不落盘。
