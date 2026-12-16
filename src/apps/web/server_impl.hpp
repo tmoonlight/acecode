@@ -28,6 +28,7 @@
 #include "session/global_session_search.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session/opencode_import.hpp"
+#include "migration/migration_types.hpp"
 #include "session/session_attention.hpp"
 #include "session/session_client.hpp"
 #include "session_host/session_registry.hpp"
@@ -445,6 +446,19 @@ struct WebServer::Impl {
     mutable std::mutex tracked_subagents_mu;
     std::unordered_map<std::string, SessionClient::SubscriptionId> tracked_subagent_subscriptions;
 
+    // 设置 > 迁移:扫描结果按来源缓存几分钟,执行任务在后台跑会话导入。
+    struct MigrationRuntime {
+        std::mutex mu;
+        struct CachedScan {
+            acecode::migration::MigrationScan scan;
+            std::chrono::steady_clock::time_point at;
+        };
+        std::unordered_map<std::string, CachedScan> scans;
+        std::unordered_map<std::string, acecode::migration::MigrationJob> jobs;
+        std::unordered_map<std::string, std::string> latest_job_by_source;
+    };
+    std::shared_ptr<MigrationRuntime> migration_runtime = std::make_shared<MigrationRuntime>();
+
     struct OpencodeImportRuntime {
         std::mutex mu;
         std::unordered_map<std::string, OpencodeImportJobStatus> jobs;
@@ -814,6 +828,7 @@ struct WebServer::Impl {
     void register_commands();
     std::mutex mcp_config_mu;
     void register_mcp();
+    void register_migration();
     void register_hooks();
     std::mutex plugins_mu;
     void register_plugins();

@@ -30,7 +30,7 @@ test('settings navigation uses the confirmed Codex-style groups', () => {
       {
         key: 'personal',
         label: '个人',
-        items: ['常规', '外观', '快捷键', '配置', '个性化', '桌面宠物', '使用情况'],
+        items: ['常规', '外观', '快捷键', '配置', '迁移', '个性化', '桌面宠物', '使用情况'],
       },
       {
         key: 'integrations',
@@ -63,6 +63,7 @@ test('flattened settings routes remain unique and complete', () => {
     'appearance',
     'shortcuts',
     'config',
+    'migration',
     'personalization',
     'virtual-office',
     'usage',

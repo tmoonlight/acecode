@@ -7,6 +7,7 @@ export const SETTINGS_NAV_GROUPS = [
       { key: 'appearance', label: '外观', icon: 'palette' },
       { key: 'shortcuts', label: '快捷键', icon: 'keyboard' },
       { key: 'config', label: '配置', icon: 'terminal' },
+      { key: 'migration', label: '迁移', icon: 'download' },
       { key: 'personalization', label: '个性化', icon: 'eye' },
       { key: 'virtual-office', label: '桌面宠物', icon: 'office' },
       { key: 'usage', label: '使用情况', icon: 'list' },

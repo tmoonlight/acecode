@@ -31,6 +31,7 @@ const ICONS = {
   darkTheme: 'DarkTheme',
   delete: 'Delete',
   diff: 'Diff',
+  download: 'Download',
   document: 'Document',
   edit: 'Edit',
   editWindow: 'EditWindow',

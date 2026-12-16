@@ -43,6 +43,10 @@ std::vector<std::filesystem::path> opencode_command_config_roots(
 std::vector<OpencodeCommandInfo> load_opencode_commands_from_config_roots(
     const std::vector<std::filesystem::path>& config_roots);
 
+// ACECode 自己的命令目录 <数据目录>/commands(设置 > 迁移把 Claude Code 命令与 Codex 提示词写在这里):
+// 只读 markdown 命令文件,不受 OpenCode 兼容开关影响;data_dir 为空时取当前数据目录。
+std::vector<OpencodeCommandInfo> load_acecode_commands(const std::string& data_dir = {});
+
 std::vector<OpencodeCommandInfo> load_opencode_commands(
     const AppConfig& config,
     const std::string& working_dir);

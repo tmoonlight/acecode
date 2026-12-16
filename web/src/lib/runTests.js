@@ -341,6 +341,7 @@ import './builtinCommandRouting.test.js';
 import './slashCommandWorkspace.test.js';
 import './desktopNotify.test.js';
 import './channelsSettings.test.js';
+import './settingsMigration.test.js';
 import './channelBindings.test.js';
 import './subagentCompletionNotificationArchitecture.test.js';
 import './desktopNotificationMonitor.test.js';

@@ -186,6 +186,7 @@ void WebServer::Impl::register_routes() {
     register_skills();
     register_commands();
     register_mcp();
+    register_migration();
     register_hooks();
     register_plugins();
     register_plugin_actions();

@@ -181,11 +181,15 @@
   },
   {
     "method": "POST",
-    "path": "/api/sessions/invite-test/messages/retry"
+    "path": "/api/sessions/invite-test/messages/edit"
   },
   {
     "method": "POST",
     "path": "/api/sessions/invite-test/messages"
+  },
+  {
+    "method": "POST",
+    "path": "/api/sessions/invite-test/messages/retry"
   },
   {
     "method": "POST",
@@ -285,6 +289,22 @@
   },
   {
     "method": "GET",
+    "path": "/api/migration/sources"
+  },
+  {
+    "method": "GET",
+    "path": "/api/migration/sources/invite-test"
+  },
+  {
+    "method": "POST",
+    "path": "/api/migration/sources/invite-test/run"
+  },
+  {
+    "method": "GET",
+    "path": "/api/migration/jobs/invite-test"
+  },
+  {
+    "method": "GET",
     "path": "/api/workspaces/invite-test/pinned-sessions"
   },
   {
@@ -337,11 +357,67 @@
   },
   {
     "method": "POST",
+    "path": "/api/files/import"
+  },
+  {
+    "method": "POST",
     "path": "/api/files/html-site"
   },
   {
     "method": "GET",
     "path": "/api/html-site/<id>/<relative-path>"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/document"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/slides/document"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/revision"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/new"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/edit"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/paste"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/merge"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/layouts"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/chart"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/playback"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/fonts"
+  },
+  {
+    "method": "GET",
+    "path": "/api/slides/font-file"
+  },
+  {
+    "method": "POST",
+    "path": "/api/slides/edit-suggestion"
   },
   {
     "method": "GET",
@@ -426,6 +502,14 @@
   {
     "method": "GET",
     "path": "/api/skills/invite-test/body"
+  },
+  {
+    "method": "POST",
+    "path": "/api/desktop/account/<action>"
+  },
+  {
+    "method": "GET",
+    "path": "/api/desktop/account/callback"
   },
   {
     "method": "POST",
@@ -526,6 +610,10 @@
   {
     "method": "GET",
     "path": "/api/config/ui-preferences"
+  },
+  {
+    "method": "POST",
+    "path": "/api/home/intent-prompts"
   },
   {
     "method": "PUT",
@@ -924,12 +1012,20 @@
     "path": "/api/pty/invite-test/title"
   },
   {
+    "method": "PUT",
+    "path": "/api/loops/invite-test/enabled"
+  },
+  {
     "method": "POST",
     "path": "/api/loops/invite-test/run"
   },
   {
     "method": "GET",
     "path": "/api/loops"
+  },
+  {
+    "method": "GET",
+    "path": "/api/loops/invite-test/runs"
   },
   {
     "method": "GET",
@@ -1029,10 +1125,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/home/intent-prompts"
-  },
-  {
-    "method": "POST",
     "path": "/api/home/intent-prompts"
   },
   {

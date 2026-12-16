@@ -63,6 +63,9 @@ struct OpencodeImportOptions {
     std::string source_database_override;
     bool selected_session_ids_provided = false;
     std::vector<std::string> selected_session_ids;
+    // 设置 > 迁移批量导入时沿用原会话的创建 / 更新时间,免得几十条旧会话全排到侧栏最上面;
+    // 侧栏「从 OpenCode 导入」保持用导入时间。
+    bool keep_source_times = false;
 };
 
 using OpencodeImportProgress = std::function<void(const OpencodeImportJobStatus&)>;
@@ -85,6 +88,15 @@ OpencodeImportJobStatus import_opencode_sessions_from_database(
     const std::string& database_path,
     const OpencodeImportOptions& options,
     const OpencodeImportProgress& progress = {});
+
+// 设置 > 迁移用:不按目录列出一个数据库里的全部主会话(子代理会话不列),
+// 新旧两种表结构都认;打不开时返回空并写 error。
+std::vector<OpencodeSourceSession> list_all_opencode_sessions(const std::string& database_path,
+                                                              std::string* error = nullptr);
+
+// 这个会话是否已经导入到 project_dir(与侧栏导入共用同一份记录)。
+bool opencode_session_already_imported(const std::string& project_dir,
+                                       const OpencodeSourceSession& session);
 
 std::vector<ChatMessage> convert_opencode_session_messages_for_test(
     const std::string& database_path,

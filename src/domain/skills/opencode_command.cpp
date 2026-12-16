@@ -165,6 +165,9 @@ std::optional<OpencodeCommandInfo> decode_command_file(
         return it == data.end() ? std::string{} : it->second;
     };
     info.description = get("description");
+    // 从 Claude Code 迁过来的命令带 arguments: claude,按 Claude 的参数规则展开。
+    info.claude_arguments = lower_ascii(get("arguments")) == "claude";
+    info.argument_hint = get("argument-hint");
     info.agent = get("agent");
     info.model = get("model");
     info.variant = get("variant");
@@ -455,11 +458,27 @@ std::vector<OpencodeCommandInfo> load_plugin_commands(const std::string& working
     return out;
 }
 
+std::vector<OpencodeCommandInfo> load_acecode_commands(const std::string& data_dir) {
+    std::vector<OpencodeCommandInfo> out;
+    const fs::path root = path_from_utf8(data_dir.empty() ? get_acecode_dir() : data_dir);
+    for (const auto& file : sorted_markdown_files_under(root)) {
+        if (auto info = decode_command_file(root, file)) out.push_back(std::move(*info));
+    }
+    return out;
+}
+
 std::vector<OpencodeCommandInfo> load_opencode_commands(
     const AppConfig& config,
     const std::string& working_dir) {
     auto commands = load_opencode_commands_from_config_roots(
         opencode_command_config_roots(config, working_dir));
+    // ACECode 自己的命令目录排在 OpenCode 之后补位:同名时 OpenCode 与项目里的命令优先。
+    for (auto& command : load_acecode_commands()) {
+        const bool exists = std::any_of(
+            commands.begin(), commands.end(),
+            [&command](const OpencodeCommandInfo& c) { return c.name == command.name; });
+        if (!exists) commands.push_back(std::move(command));
+    }
     for (auto& command : load_plugin_commands(working_dir)) {
         const bool exists = std::any_of(
             commands.begin(), commands.end(),

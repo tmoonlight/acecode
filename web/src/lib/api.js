@@ -946,6 +946,15 @@ export function createApi(base = null) {
       base,
       { responseType: 'text' },
     ),
+    // 设置 > 迁移:从 Claude Code / Codex / OpenCode 搬过来。只接受本机直连。
+    getMigrationSources: ()          => request('GET', '/api/migration/sources', undefined, base),
+    scanMigrationSource: (source, { refresh = false } = {}) =>
+      request('GET', `/api/migration/sources/${encodeURIComponent(source)}${refresh ? '?refresh=1' : ''}`,
+        undefined, base, { timeoutMs: 120000 }),
+    runMigration: (source, itemIds) =>
+      request('POST', `/api/migration/sources/${encodeURIComponent(source)}/run`, { item_ids: itemIds }, base,
+        { timeoutMs: 120000 }),
+    getMigrationJob: (jobId)         => request('GET', `/api/migration/jobs/${encodeURIComponent(jobId)}`, undefined, base),
     // 消息通道(Settings > 集成 > 消息通道,openspec add-desktop-im-channels)。只接受本机直连。
     getChannels: ()                  => request('GET', '/api/channels', undefined, base),
     setChannelEnabled: (platform, enabled) =>

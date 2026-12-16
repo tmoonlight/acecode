@@ -1,4 +1,5 @@
 #include "opencode_import.hpp"
+#include "opencode_import_v2.hpp"
 #include "platform/unique_sqlite.hpp"
 
 #include "session_serializer.hpp"
@@ -351,14 +352,18 @@ std::string iso8601_from_unix_ms(std::int64_t ms) {
     return oss.str();
 }
 
-std::vector<OpencodeSourceSession> query_source_sessions(sqlite3* db,
-                                                         const std::string& database_path,
-                                                         const std::string& cwd,
-                                                         const std::string& project_dir) {
-    validate_opencode_schema(db);
-    const bool has_time_archived = table_columns(db, "session").count("time_archived") > 0;
+// 列出数据库里的全部会话,不按目录、不按导入记录筛;2.x 的新表另有一份读法。
+std::vector<OpencodeSourceSession> read_all_sessions(sqlite3* db,
+                                                     const std::string& database_path,
+                                                     bool skip_children) {
     const std::string source_identity = source_identity_for_path(database_path);
-    const json manifest = read_manifest(project_dir);
+    if (opencode_v2::is_v2_schema(db)) {
+        return opencode_v2::query_sessions(db, database_path, source_identity, skip_children);
+    }
+    validate_opencode_schema(db);
+    const auto session_columns = table_columns(db, "session");
+    const bool has_time_archived = session_columns.count("time_archived") > 0;
+    const bool filter_children = skip_children && session_columns.count("parent_id") > 0;
 
     const std::string query =
         "SELECT s.id, COALESCE(NULLIF(s.directory, ''), p.worktree, ''), "
@@ -368,7 +373,8 @@ std::vector<OpencodeSourceSession> query_source_sessions(sqlite3* db,
         "(SELECT COUNT(*) FROM message m WHERE m.session_id = s.id), "
         "(SELECT COUNT(*) FROM part pr WHERE pr.session_id = s.id) "
         "FROM session s "
-        "LEFT JOIN project p ON p.id = s.project_id "
+        "LEFT JOIN project p ON p.id = s.project_id " +
+        std::string(filter_children ? "WHERE s.parent_id IS NULL " : "") +
         "ORDER BY s.time_updated DESC, s.id DESC;";
     Statement stmt(db, query.c_str());
 
@@ -389,8 +395,20 @@ std::vector<OpencodeSourceSession> query_source_sessions(sqlite3* db,
         session.part_count = stmt.integer(8);
         if (session.opencode_session_id.empty()) continue;
         if (session.message_count <= 0 && session.part_count <= 0) continue;
+        sessions.push_back(std::move(session));
+    }
+    return sessions;
+}
+
+std::vector<OpencodeSourceSession> query_source_sessions(sqlite3* db,
+                                                         const std::string& database_path,
+                                                         const std::string& cwd,
+                                                         const std::string& project_dir) {
+    const json manifest = read_manifest(project_dir);
+    std::vector<OpencodeSourceSession> sessions;
+    for (auto& session : read_all_sessions(db, database_path, false)) {
         if (!path_matches_workspace(session.directory, cwd)) continue;
-        if (imported_target_still_exists(manifest, project_dir, source_identity,
+        if (imported_target_still_exists(manifest, project_dir, session.source_identity,
                                          session.opencode_session_id)) {
             continue;
         }
@@ -492,6 +510,7 @@ std::string fallback_part_text(const OpencodePartRow& part) {
 }
 
 std::vector<ChatMessage> convert_messages(sqlite3* db, const OpencodeSourceSession& source) {
+    if (opencode_v2::is_v2_schema(db)) return opencode_v2::convert_messages(db, source);
     validate_opencode_schema(db);
     Statement stmt(db,
         "SELECT id, time_created, data "
@@ -659,6 +678,11 @@ OpencodeImportSessionResult import_one_session(const OpencodeImportOptions& opti
         meta.cwd = options.cwd;
         meta.created_at = import_time;
         meta.updated_at = import_time;
+        if (options.keep_source_times && source.time_created_ms > 0) {
+            meta.created_at = iso8601_from_unix_ms(source.time_created_ms);
+            meta.updated_at = iso8601_from_unix_ms(
+                source.time_updated_ms > 0 ? source.time_updated_ms : source.time_created_ms);
+        }
         meta.message_count = static_cast<int>(messages.size());
         meta.summary = first_user_summary(messages);
         meta.provider = source.provider;
@@ -875,6 +899,24 @@ OpencodeImportJobStatus import_opencode_sessions_from_database(
     status.state = status.failed > 0 && status.imported == 0 ? "failed" : "complete";
     if (progress) progress(status);
     return status;
+}
+
+std::vector<OpencodeSourceSession> list_all_opencode_sessions(const std::string& database_path,
+                                                              std::string* error) {
+    try {
+        SqliteDb db(database_path);
+        return read_all_sessions(db.get(), database_path, true);
+    } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return {};
+    }
+}
+
+bool opencode_session_already_imported(const std::string& project_dir,
+                                       const OpencodeSourceSession& session) {
+    if (project_dir.empty()) return false;
+    return imported_target_still_exists(read_manifest(project_dir), project_dir,
+                                        session.source_identity, session.opencode_session_id);
 }
 
 std::vector<ChatMessage> convert_opencode_session_messages_for_test(

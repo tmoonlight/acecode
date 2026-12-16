@@ -298,6 +298,10 @@ download when nothing changed.
 | GET | `/api/workspaces/:hash/opencode-import` | preview opencode import |
 | POST | `/api/workspaces/:hash/opencode-import` | start opencode import job |
 | GET | `/api/workspaces/:hash/opencode-import/:job_id` | poll opencode import job |
+| GET | `/api/migration/sources` | detect Claude Code / Codex / OpenCode and their latest migration job (local only) |
+| GET | `/api/migration/sources/:source` | scan one source into migration items (local only) |
+| POST | `/api/migration/sources/:source/run` | migrate the chosen items (local only) |
+| GET | `/api/migration/jobs/:job_id` | poll a migration job (local only) |
 | GET | `/api/workspaces/:hash/pinned-sessions` | list pinned session ids |
 | PUT | `/api/workspaces/:hash/pinned-sessions` | set pinned session ids |
 | GET | `/api/no-workspace/pinned-sessions` | list pinned no-workspace task ids |
@@ -2962,6 +2966,80 @@ Returns `202` job status:
 ### `GET /api/workspaces/:hash/opencode-import/:job_id`
 
 Polls the same status object. Returns `404` for unknown workspace or job.
+
+### Settings migration (`/api/migration/*`)
+
+Settings > Migration copies models, MCP servers, global instructions, skills,
+commands and sessions from Claude Code, Codex and OpenCode. The routes check the
+token first and then the caller address: guests get the usual `401`, a non-local
+caller gets `403 {"error":"LOCAL_ONLY"}` (scans read the home folder and model
+items carry API keys). The full rules are in `docs/settings-migration.md`.
+
+`GET /api/migration/sources` only checks whether each source folder exists:
+
+```json
+{"sources":[{"id":"claude","detected":true,"root":"~/.claude","job":{...}}]}
+```
+
+`job` is the latest migration job of that source (same shape as below) and is
+omitted when there is none.
+
+`GET /api/migration/sources/:source` (`claude` | `codex` | `opencode`, else `404`)
+scans the source and caches the result for five minutes; `?refresh=1` rescans.
+
+```json
+{
+  "source": "codex",
+  "detected": true,
+  "root": "~/.codex",
+  "items": [
+    {"id":"model:openai:relay.example.com:gpt-6","kind":"model","name":"gpt-6",
+     "detail":"Relay","status":"ready","selected":false,"secret":true},
+    {"id":"session:019f...","kind":"session","name":"Fix login","detail":"~/repo",
+     "status":"ready","selected":true,"cwd":"C:/Users/me/repo","updated_at":1797000000000,
+     "archived":false,"recent":true}
+  ]
+}
+```
+
+- `kind`: `model` | `mcp` | `instructions` | `skill` | `command` | `hook` | `session`.
+- `status`: `ready` (can migrate), `exists` (same name / same model already in
+  ACECode), `active` (ACECode already reads it in place; shown, not migrated),
+  `imported` (migrated before), `unavailable` (with `reason`: `folder_missing`,
+  `no_folder`, `no_key`, `unsupported`, `source_missing`, `empty`).
+- `selected` is the default choice: model items are never preselected (they carry
+  keys); sessions are preselected only when updated in the last 30 days and among the
+  50 newest of their project (`recent`).
+- Secret values never appear in the response; `secret: true` only marks that the
+  item carries one.
+
+`POST /api/migration/sources/:source/run` with `{"item_ids":[...]}` migrates the
+listed `ready` items of the cached scan (unknown or non-ready ids are ignored).
+Models, MCP servers, instructions, skills and commands are written before the
+response; sessions are imported in the background, and a session whose folder is
+not yet a registered workspace registers that folder first. Returns `202` with the
+job; `409 {"error":"MIGRATION_RUNNING"}` while another migration job is running;
+`400` without an `item_ids` array.
+
+```json
+{
+  "job_id": "j1",
+  "source": "claude",
+  "state": "running",
+  "total": 12,
+  "done": 3,
+  "current": "Fix login",
+  "results": [
+    {"id":"mcp:docs","name":"docs","kind":"mcp","outcome":"migrated"},
+    {"id":"skill:calc","name":"calc","kind":"skill","outcome":"skipped","reason":"exists"},
+    {"id":"session:a","name":"Fix login","kind":"session","outcome":"migrated","session_id":"..."}
+  ]
+}
+```
+
+`outcome` is `migrated`, `skipped` or `failed`; `state` becomes `complete` when every
+item has a result. `GET /api/migration/jobs/:job_id` returns the same object, `404`
+for an unknown job (jobs live in memory until the daemon restarts).
 
 ### `GET /api/workspaces/:hash/pinned-sessions`
 

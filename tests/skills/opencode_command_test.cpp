@@ -167,6 +167,37 @@ TEST_F(OpencodeCommandTest, RespectsReuseOpencodeSwitchForProductionRoots) {
     EXPECT_TRUE(roots.empty());
 }
 
+TEST_F(OpencodeCommandTest, AcecodeCommandDirReadsOnlyMarkdownCommands) {
+    // 场景:ACECode 自己的数据目录里有 commands/deploy.md,还有一份 ACECode 的 config.json
+    // (里面恰好有 commands 键)。
+    // 期望:只认 commands 目录下的 markdown 命令;数据目录里的 config.json 不当成 OpenCode 配置读。
+    // 回归:曾把数据目录直接当 OpenCode 配置根,每次列命令都会顺带解析 ACECode 的 config.json。
+    const fs::path data = tmp_root / "data";
+    write_file(data / "commands" / "deploy.md", "---\ndescription: deploy\n---\nDeploy $1\n");
+    write_file(data / "config.json", "{\"commands\": {\"bogus\": {\"template\": \"x\"}}}");
+
+    auto commands = acecode::load_acecode_commands(data.string());
+    ASSERT_EQ(commands.size(), 1u);
+    EXPECT_EQ(commands[0].name, "deploy");
+    EXPECT_EQ(find_command(commands, "bogus"), nullptr);
+}
+
+TEST_F(OpencodeCommandTest, ClaudeArgumentsFrontmatterSwitchesExpansionRules) {
+    // 场景:从 Claude Code 迁过来的命令文件带 arguments: claude 和 argument-hint。
+    // 期望:按 Claude Code 的参数规则展开($0 是第一个参数),并带出参数提示。
+    // 回归:没有这个标记时 $0 不会被替换,迁过来的 Claude 命令参数全部丢失。
+    const fs::path root = tmp_root / "data";
+    write_file(root / "commands" / "fix.md",
+               "---\narguments: claude\nargument-hint: <issue>\ndescription: fix\n---\nFix issue $0 now\n");
+
+    auto commands = acecode::load_opencode_commands_from_config_roots({root});
+    const auto* fix = find_command(commands, "fix");
+    ASSERT_NE(fix, nullptr);
+    EXPECT_TRUE(fix->claude_arguments);
+    EXPECT_EQ(fix->argument_hint, "<issue>");
+    EXPECT_EQ(acecode::expand_opencode_command(*fix, "42"), "Fix issue 42 now");
+}
+
 TEST_F(OpencodeCommandTest, ExpandsArgumentsAndPositionalPlaceholders) {
     acecode::OpencodeCommandInfo command;
     command.name = "create-file";

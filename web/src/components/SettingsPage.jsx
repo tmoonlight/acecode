@@ -72,6 +72,7 @@ import { AutoReviewSettings } from './AutoReviewSettings.jsx';
 import { ToolRewriteSettings } from './ToolRewriteSettings.jsx';
 import { SecurityCenterSettings } from './SecurityCenterSettings.jsx';
 import { ChannelsSettings } from './ChannelsSettings.jsx';
+import { MigrationSettings } from './MigrationSettings.jsx';
 import { ShortcutsSettings } from './ShortcutsSettings.jsx';
 import { SideChatRetentionSettings } from './SideChatRetentionSettings.jsx';
 import { ComposerSettings } from './ComposerSettings.jsx';
@@ -576,6 +577,7 @@ export function SettingsPage({
           {activeNavKey === 'mcp' && <SectionMCP />}
           {activeNavKey === 'connectors' && <SectionConnectors onCreateWithChat={onCreatePluginWithChat} />}
           {activeNavKey === 'channels' && <ChannelsSettings />}
+          {activeNavKey === 'migration' && <MigrationSettings />}
           {activeNavKey === 'models' && (
             <SectionModel onModelProfileUpdated={onModelProfileUpdated} />
           )}
