@@ -199,7 +199,9 @@ const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSna
   新的 assistant 消息)时挂上去,之后同一步的片段续在那个条目上;`model_step_start`、回合收尾、
   整份重载时清空。
 - **去重随条目走**:回放时草稿被已落盘的消息顶掉、`tool_start` 命中已落盘的工具,思考跟着
-  丢弃(命中已落盘工具时暂存的那份直接清掉),所以 WS 重连、回合中途打开会话都不会显示两份。
+  丢弃;回放的工具调用伪行(daemon 的顺序是思考 → 伪行 → `tool_start`)命中历史、或命中已落盘
+  工具时,暂存的那份直接清掉,否则工具还在跑时重连,新建的工具行会再挂一份。所以 WS 重连、
+  回合中途打开会话都不会显示两份。
   `reasoning` 增量本身没有 id,**不要**改成直接按增量累加出新条目。
 - **投影层汇总**:`projectCollapsedTranscriptItems` 在 `showThinking` 为真时,按回合原始条目的
   顺序收集 `reasoning`,产出一个 `reasoning_block`;最后一个回合再接上调用方传入的
@@ -208,7 +210,7 @@ const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSna
   visual / mermaid 代码块不能被执行。回合进行中默认展开并跟到最新一行,结束后默认收起。
 
 单测:`web/src/lib/sessionTranscriptReasoning.test.js`(实时、重载、回合中途打开、同一步
-并行工具中途打开、WS 重连五种路径,每段思考只出现一次)。
+并行工具中途打开、工具运行中 WS 重连、WS 重连六种路径,每段思考只出现一次)。
 
 ## 验证契约
 

@@ -1348,6 +1348,7 @@ export function applyTranscriptReplayEvents(state, events = []) {
       const p = ev.payload;
       if (transcriptHasToolRow(next.items, p.role, pseudoToolRowCallId(p))) {
         pendingStreamEvents = [];
+        clearStepReasoning(next);
         markEventSeqApplied(next, ev);
         continue;
       }
@@ -1704,7 +1705,12 @@ export function reduceTranscriptEvent(state, msg) {
       const livePseudoToolRow = PSEUDO_TOOL_ROLES.has(role) && msg?.replayed !== true;
       // WS 带游标重连的回放帧不经 applyTranscriptReplayEvents,同样按 call id 判重。
       if (!livePseudoToolRow && pseudoToolRowCallId(p)
-          && transcriptHasToolRow(next.items, role, pseudoToolRowCallId(p))) break;
+          && transcriptHasToolRow(next.items, role, pseudoToolRowCallId(p))) {
+        // 这一步已在历史里(思考挂在它的 tool_call 伪行上),暂存的思考是回放出来的副本;
+        // 不清掉的话,随后为还在跑的工具新建的行会再挂一份。
+        clearStepReasoning(next);
+        break;
+      }
       const existingIndex = incomingMessageId && !messageEventUsesOccurrenceIdentity(p) && !livePseudoToolRow
         ? next.items.findIndex((item) => item.kind === 'msg' && item.messageId === incomingMessageId)
         : -1;
@@ -2290,6 +2296,7 @@ export function loadTranscriptHistory(state, data = {}, requestState = state) {
       const p = ev.payload;
       if (transcriptHasToolRow(next.items, p.role, pseudoToolRowCallId(p))) {
         pendingStreamEvents = [];
+        clearStepReasoning(next);
         markEventSeqApplied(next, ev);
         continue;
       }

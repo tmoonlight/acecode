@@ -180,6 +180,36 @@ const toolMetadata = { tool_summary: { icon: '*', verb: 'Ran', object: 'ls', met
   assert.deepEqual(blocks[0].segments, ['两个目录都要看。']);
 }
 
+// 场景:工具还在跑时 WS 带旧游标重连(逐帧处理,不走整批补拉)。真实 daemon 的顺序是
+// 思考片段 → 工具调用伪行(message, role tool_call)→ tool_start;历史里已有这一步的
+// assistant 消息(思考挂在 tool_call 伪行上),但工具结果还没落盘。
+// 期望:伪行命中历史时暂存的思考副本就丢掉,随后新建的运行中工具行不再挂一份。
+// 回归防护:只在「命中已落盘的工具结果」时清暂存的写法,这里会把同一段思考显示两次。
+{
+  seq = 0;
+  const loaded = loadTranscriptHistory(createTranscriptState({ isLive: true }), {
+    busy: true,
+    messages: [
+      { role: 'user', content: '跑个慢命令', uuid: 'u1', id: 'u1' },
+      {
+        role: 'assistant', content: '', id: 'a-step1', reasoning_content: '用循环等它结束。',
+        tool_calls: [{ id: 'c9', type: 'function', function: { name: 'bash', arguments: '{"command":"wait"}' } }],
+      },
+    ],
+  }).state;
+  const state = reduceAll(loaded, [
+    ev('busy_changed', { busy: true, turn_id: 't1' }, { replayed: true }),
+    ev('model_step_start', { step_index: 1 }, { replayed: true }),
+    ev('reasoning', { text: '用循环等它结束。' }, { replayed: true }),
+    ev('message', { role: 'tool_call', content: '[Tool: bash] wait', metadata: { tool_call_id: 'c9' } }, { replayed: true }),
+    ev('tool_start', { tool: 'bash', tool_call_id: 'c9', args: { command: 'wait' } }, { replayed: true }),
+  ]);
+  assert.equal(state.pendingReasoning, '');
+  const blocks = reasoningBlocks(state.items, { deferTrailingToolSummary: true, ensureLiveActivity: true });
+  assert.equal(blocks.length, 1);
+  assert.deepEqual(blocks[0].segments, ['用循环等它结束。']);
+}
+
 // 场景:WS 带旧游标重连,已在 REST 历史里的回答被回放的 token 重新流成草稿,再由回放的
 // message 定稿(草稿按原有规则丢弃)。
 // 期望:草稿上挂的思考跟着草稿一起丢,历史那份保留,区域里这段思考只有一份,回答也只有一条。
