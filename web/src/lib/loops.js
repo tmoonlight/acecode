@@ -61,6 +61,7 @@ export function defaultLoopForm(modelName = '', now = Date.now()) {
     autoArchiveOldSessions: false,
     autoDeleteOldSessions: false,
     keepRecentSessions: DEFAULT_KEEP_RECENT_SESSIONS,
+    catchUpMissed: true,
     enabled: true,
   };
 }
@@ -101,6 +102,7 @@ export function formFromLoop(loop) {
     keepRecentSessions: Number.isInteger(loop?.keep_recent_sessions)
       ? loop.keep_recent_sessions
       : DEFAULT_KEEP_RECENT_SESSIONS,
+    catchUpMissed: loop?.catch_up_missed !== false,
     enabled: loop?.enabled !== false,
   };
 }
@@ -193,6 +195,7 @@ export function buildLoopPayload(form, workspaces = []) {
     auto_archive_old_sessions: form.autoArchiveOldSessions === true && form.autoDeleteOldSessions !== true,
     auto_delete_old_sessions: form.autoDeleteOldSessions === true,
     keep_recent_sessions: Number(form.keepRecentSessions ?? DEFAULT_KEEP_RECENT_SESSIONS),
+    catch_up_missed: form.catchUpMissed !== false,
     schedule,
     enabled: form.enabled !== false,
   };

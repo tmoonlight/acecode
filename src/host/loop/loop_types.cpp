@@ -392,6 +392,7 @@ nlohmann::json loop_to_json(const LoopDefinition& value, bool include_internal) 
         {"auto_archive_old_sessions", value.auto_archive_old_sessions},
         {"auto_delete_old_sessions", value.auto_delete_old_sessions},
         {"keep_recent_sessions", value.keep_recent_sessions},
+        {"catch_up_missed", value.catch_up_missed},
         {"schedule", schedule_to_json(value.schedule)},
         {"next_run_at_ms", value.next_run_at_ms ? nlohmann::json(*value.next_run_at_ms) : nlohmann::json(nullptr)},
         {"enabled", value.enabled},
@@ -452,6 +453,14 @@ bool loop_from_json(const nlohmann::json& json,
             return false;
         }
         *target = json[key].get<bool>();
+    }
+    if (json.contains("catch_up_missed")) {
+        if (!json["catch_up_missed"].is_boolean()) {
+            set_error(error, "INVALID_CATCH_UP_MISSED", "catch_up_missed",
+                      "catch_up_missed must be boolean");
+            return false;
+        }
+        parsed.catch_up_missed = json["catch_up_missed"].get<bool>();
     }
     if (json.contains("keep_recent_sessions") &&
         !read_integer(json, "keep_recent_sessions", parsed.keep_recent_sessions)) {

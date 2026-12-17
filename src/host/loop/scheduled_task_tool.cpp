@@ -32,7 +32,7 @@ constexpr int kDetailRunCount = 5;
 constexpr const char* kPatchKeys[] = {
     "name", "prompt", "schedule", "model_name", "workspace_hash", "workspace_cwd",
     "use_worktree", "auto_archive_old_sessions", "auto_delete_old_sessions",
-    "keep_recent_sessions", "enabled"};
+    "keep_recent_sessions", "catch_up_missed", "enabled"};
 
 ToolResult failure(const std::string& code, const std::string& message) {
     return ToolResult{json{{"error", code}, {"message", message}}.dump(), false};
@@ -410,6 +410,7 @@ std::optional<ScheduledTaskUpdate> ScheduledTaskService::plan_update(
         before.keep_recent_sessions != after.keep_recent_sessions) {
         plan.changed.push_back("旧通知清理");
     }
+    if (before.catch_up_missed != after.catch_up_missed) plan.changed.push_back("错过后补跑");
     if (before.enabled != after.enabled) plan.changed.push_back(after.enabled ? "启用" : "停用");
     plan.changes_execution = prompt_changed || workspace_changed ||
                              before.use_worktree != after.use_worktree;
@@ -563,7 +564,11 @@ ToolImpl create_scheduled_task_tool(std::weak_ptr<ScheduledTaskService> service)
             "Like auto_archive_old_sessions but permanently deletes the older run sessions. Default false; "
             "only when the user asks to delete old ones. Mutually exclusive with auto_archive_old_sessions.")},
         {"keep_recent_sessions", {{"type", "integer"}, {"minimum", 1}, {"maximum", kMaxKeepRecentSessions},
-            {"description", "How many recent run sessions to keep when auto archive/delete is on; default 3."}}}}},
+            {"description", "How many recent run sessions to keep when auto archive/delete is on; default 3."}}},
+        {"catch_up_missed", property("boolean",
+            "When runs are missed because the computer was asleep or ACECode was not running, run once "
+            "as soon as it is back (several missed runs still run once). Default true; set false only "
+            "when the user does not want missed runs made up.")}}},
         {"required", json::array({"name", "prompt", "schedule"})}, {"additionalProperties", false}};
     tool.activation_skill = kSkill;
     tool.activation_hint =
@@ -664,6 +669,9 @@ ToolImpl update_scheduled_task_tool(std::weak_ptr<ScheduledTaskService> service)
             "Permanently delete the older run sessions instead; only when the user asks to delete them.")},
         {"keep_recent_sessions", {{"type", "integer"}, {"minimum", 1}, {"maximum", kMaxKeepRecentSessions},
             {"description", "How many recent run sessions to keep when auto archive/delete is on."}}},
+        {"catch_up_missed", property("boolean",
+            "Run once after missed runs (computer asleep or ACECode not running); false only records them "
+            "as missed.")},
         {"enabled", property("boolean", "false pauses the task; true resumes it.")},
         {"change_permission", property("boolean",
             "Set true only when the user asks to change the execution permission. The tool then asks "

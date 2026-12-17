@@ -7206,6 +7206,13 @@ workspace, each run's session is looked up in its original project, using that
 project's pins. Sessions of other LOOPs and ordinary chats are never considered.
 Databases from before these options read all three as their defaults.
 
+`catch_up_missed` (boolean, default `true`; LOOPs saved before the option read
+`true`) makes up occurrences missed while the computer slept or no daemon ran:
+when the scheduler next claims the LOOP it merges every past occurrence into one
+run, scheduled at the most recent missed time, with `missed_count` set to how
+many were merged, and moves `next_run_at_ms` to the future. With `false`, those
+occurrences are recorded as one `missed` run with reason `daemon_offline`.
+
 Supported schedules are:
 
 - `period`: `period` is `daily`, `workdays`, or `weekly`; weekly additionally
@@ -7219,14 +7226,15 @@ local offset. `valid_from_ms` / `valid_until_ms` are optional for every kind.
 Raw Cron/dialect values are deliberately absent from public responses.
 
 Run statuses are `scheduled`, `running`, `waiting_user`, `completed`, `failed`,
-and `missed`. Missed occurrences are recorded and never queued or caught up.
+and `missed`. Missed occurrences are never queued one by one: a LOOP with
+`catch_up_missed` runs once for all of them, others record them as missed.
 The scheduler re-reads the wall clock and the LOOP database at least every 15
 seconds instead of sleeping until the next occurrence, because time the computer
 spends asleep does not count toward a thread wait; it also picks up LOOPs that
 another daemon wrote to the shared database. An occurrence the scheduler sees
 within 45 seconds of its time still runs (after a wake, a daemon restart, or a
-new workspace daemon starting); older ones are recorded as missed with reason
-`daemon_offline`. Before launching, the daemon re-reads `config.json` so a
+new workspace daemon starting); older ones are caught up once or, with
+`catch_up_missed` off, recorded as missed with reason `daemon_offline`. Before launching, the daemon re-reads `config.json` so a
 model added by another daemon is found; `model_unavailable` (which also
 disables a scheduled LOOP) means the model is missing from the saved config.
 An account model that is not available (signed out, another account, or the

@@ -518,6 +518,8 @@ TEST(LoopScheduler, SlowLaunchDoesNotMissOtherTasksDueAtTheSameTime) {
         loop.workspace_cwd = root.string();
         loop.schedule.kind = ScheduleKind::Once;
         loop.schedule.once_at_ms = now;
+        // 关掉错过后补跑:打开时第二个任务不靠积压规则也会补跑,这条测试就守不住积压规则了。
+        loop.catch_up_missed = false;
         auto created = store.create_loop(loop, now - 1, &error);
         ASSERT_TRUE(created.has_value()) << error.message;
         ids.push_back(created->id);
@@ -587,10 +589,12 @@ struct SchedulerTimingHarness {
     }
 
     // 直接写库建一个单次任务(不经过调度器的 notify),返回任务 id。
-    std::string add_once_task(std::int64_t once_at, const std::string& model = "model-a") {
+    std::string add_once_task(std::int64_t once_at, const std::string& model = "model-a",
+                              bool catch_up_missed = true) {
         auto loop = sample_loop();
         loop.id.clear();
         loop.model_name = model;
+        loop.catch_up_missed = catch_up_missed;
         loop.workspace_hash = "workspace";
         loop.workspace_cwd = dir.path.string();
         loop.schedule.kind = ScheduleKind::Once;
@@ -644,9 +648,29 @@ TEST(LoopScheduler, LateWakeWithinGraceStillRunsWithoutNotify) {
     EXPECT_EQ(h.client.create_count, 1);
 }
 
-// 触发场景:电脑在到点时正睡着,醒来时已经过点超过宽限。
-// 期望:按设计记为错过(daemon_offline),不补跑,也不建会话。
+// 触发场景:关掉「错过后补跑」的任务,电脑在到点时正睡着,醒来时已经过点超过宽限。
+// 期望:记为错过(daemon_offline),不补跑,也不建会话。
 TEST(LoopScheduler, LateWakeBeyondGraceIsRecordedAsMissed) {
+    SchedulerTimingHarness h;
+    ASSERT_TRUE(h.ready);
+    const auto due = kTimingNow + 60'000;
+    const auto id = h.add_once_task(due, "model-a", false);
+    ASSERT_FALSE(id.empty());
+    auto scheduler = h.make_scheduler();
+    ASSERT_TRUE(scheduler->start());
+
+    h.clock = due + kLoopLiveWakeGraceMs + 60'000;
+    const auto run = h.wait_terminal_run(id);
+    scheduler->stop();
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->status, RunStatus::Missed);
+    EXPECT_EQ(run->reason, "daemon_offline");
+    EXPECT_EQ(h.client.create_count, 0);
+}
+
+// 触发场景:默认打开「错过后补跑」的任务,电脑在到点时正睡着,醒来时已经过点超过宽限。
+// 期望:醒来后补跑一次,不记错过。
+TEST(LoopScheduler, LateWakeBeyondGraceCatchesUpOnce) {
     SchedulerTimingHarness h;
     ASSERT_TRUE(h.ready);
     const auto due = kTimingNow + 60'000;
@@ -659,9 +683,42 @@ TEST(LoopScheduler, LateWakeBeyondGraceIsRecordedAsMissed) {
     const auto run = h.wait_terminal_run(id);
     scheduler->stop();
     ASSERT_TRUE(run.has_value());
-    EXPECT_EQ(run->status, RunStatus::Missed);
-    EXPECT_EQ(run->reason, "daemon_offline");
-    EXPECT_EQ(h.client.create_count, 0);
+    EXPECT_EQ(run->status, RunStatus::Completed) << run->reason;
+    EXPECT_EQ(run->scheduled_at_ms, due);
+    EXPECT_EQ(h.client.create_count, 1);
+}
+
+// 触发场景:每分钟一次的任务,电脑关了 8 小时,开机后 daemon 才起来(走 start() 那条路)。
+// 期望:480 次错过只补跑一次,之后下次时间在将来,不再连续领取。
+// 回归:合并若不在领取时做,会被逐次领取、连跑几百次。
+TEST(LoopScheduler, StartupHoursLaterRunsAnEveryMinuteTaskOnlyOnce) {
+    SchedulerTimingHarness h;
+    ASSERT_TRUE(h.ready);
+    auto every_minute = sample_loop();
+    every_minute.id.clear();
+    every_minute.model_name = "model-a";
+    every_minute.schedule.kind = ScheduleKind::Interval;
+    every_minute.schedule.interval_value = 1;
+    every_minute.schedule.interval_unit = IntervalUnit::Minutes;
+    every_minute.schedule.anchor_ms = kTimingNow;
+    const auto created = h.store.create_loop(every_minute, kTimingNow - 1);
+    ASSERT_TRUE(created.has_value());
+
+    h.clock = kTimingNow + 8 * kLoopHourMs + 30'000;
+    auto scheduler = h.make_scheduler();
+    ASSERT_TRUE(scheduler->start());
+    const auto run = h.wait_terminal_run(created->id);
+    // 多给几个轮询周期,确认没有接着领第二次。
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    scheduler->stop();
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->status, RunStatus::Completed) << run->reason;
+    EXPECT_EQ(run->missed_count, 8 * 60 + 1);
+    EXPECT_EQ(h.store.list_runs(created->id).size(), 1u);
+    EXPECT_EQ(h.client.create_count, 1);
+    const auto loop = h.store.get_loop(created->id);
+    ASSERT_TRUE(loop.has_value());
+    EXPECT_GT(loop->next_run_at_ms.value_or(0), h.clock.load());
 }
 
 // 触发场景:到点后 20 秒 daemon 才起来(升级重启、开另一个工作区新起 daemon、刚开机)。

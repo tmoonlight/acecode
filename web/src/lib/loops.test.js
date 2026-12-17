@@ -196,3 +196,12 @@ assert.doesNotMatch(loopPageSource, /api\.listModels\(\)/);
 // 账号模型暂时不可用:本次失败、任务不停用,文案不能说「已停用」。
 assert.equal(loopRunPresentation({ status: 'failed', reason: 'account_model_unavailable' }).reason,
   '登录账号的模型暂不可用，本次未运行');
+
+// 错过后补跑:新建表单默认勾选并随载荷提交;编辑老任务(没有这个字段)回填为勾选,
+// 服务端明确关掉的回填为不勾。表单里要有这个勾选。
+assert.equal(defaults.catchUpMissed, true);
+assert.equal(buildLoopPayload(form, []).catch_up_missed, true);
+assert.equal(buildLoopPayload({ ...form, catchUpMissed: false }, []).catch_up_missed, false);
+assert.equal(formFromLoop({ name: 'Old', prompt: 'p', model_name: 'model-a', schedule: { kind: 'once', once_at_ms: 1 } }).catchUpMissed, true);
+assert.equal(formFromLoop({ name: 'Off', prompt: 'p', model_name: 'model-a', catch_up_missed: false, schedule: { kind: 'once', once_at_ms: 1 } }).catchUpMissed, false);
+assert.match(loopPageSource, /错过后补跑/);

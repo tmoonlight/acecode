@@ -17,7 +17,7 @@ namespace acecode::loop {
 
 namespace {
 
-constexpr int kSchemaVersion = 7;
+constexpr int kSchemaVersion = 8;
 
 constexpr const char* kCreateLoopRuns =
     "CREATE TABLE IF NOT EXISTS loop_runs("
@@ -132,6 +132,7 @@ LoopDefinition loop_from_row(sqlite3_stmt* stmt, StoreError* error) {
     value.auto_archive_old_sessions = sqlite3_column_int(stmt, 14) != 0;
     value.auto_delete_old_sessions = sqlite3_column_int(stmt, 15) != 0;
     value.keep_recent_sessions = sqlite3_column_int(stmt, 16);
+    value.catch_up_missed = sqlite3_column_int(stmt, 17) != 0;
     try {
         ValidationError validation;
         if (!schedule_from_json(nlohmann::json::parse(schedule_json), value.schedule, &validation)) {
@@ -177,7 +178,7 @@ LoopRun run_from_row(sqlite3_stmt* stmt) {
 constexpr const char* kLoopSelectColumns =
     "id,name,prompt,workspace_hash,workspace_cwd,model_name,permission_mode,"
     "use_worktree,schedule_json,schedule_expr,next_run_at_ms,enabled,created_at_ms,updated_at_ms,"
-    "auto_archive_old_sessions,auto_delete_old_sessions,keep_recent_sessions";
+    "auto_archive_old_sessions,auto_delete_old_sessions,keep_recent_sessions,catch_up_missed";
 
 bool bind_loop_write(sqlite3_stmt* stmt, const LoopDefinition& value, bool include_id) {
     int i = 1;
@@ -197,8 +198,13 @@ bool bind_loop_write(sqlite3_stmt* stmt, const LoopDefinition& value, bool inclu
            bind_i64(stmt, i++, value.updated_at_ms) &&
            sqlite3_bind_int(stmt, i++, value.auto_archive_old_sessions ? 1 : 0) == SQLITE_OK &&
            sqlite3_bind_int(stmt, i++, value.auto_delete_old_sessions ? 1 : 0) == SQLITE_OK &&
-           sqlite3_bind_int(stmt, i++, value.keep_recent_sessions) == SQLITE_OK;
+           sqlite3_bind_int(stmt, i++, value.keep_recent_sessions) == SQLITE_OK &&
+           sqlite3_bind_int(stmt, i++, value.catch_up_missed ? 1 : 0) == SQLITE_OK;
 }
+
+// UPDATE loops 语句里 WHERE id=? 的参数位置:bind_loop_write(不含 id)写完 17 个字段之后的下一个。
+// 加字段时改这里,不要在调用处写死数字(写错时 WHERE 绑成 NULL,更新 0 行却当成成功)。
+constexpr int kLoopUpdateIdParam = 18;
 
 bool is_terminal(RunStatus status) {
     return status == RunStatus::Completed || status == RunStatus::Failed ||
@@ -299,7 +305,8 @@ bool LoopStore::initialize(StoreError* error) {
         "created_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL,"
         "auto_archive_old_sessions INTEGER NOT NULL DEFAULT 0,"
         "auto_delete_old_sessions INTEGER NOT NULL DEFAULT 0,"
-        "keep_recent_sessions INTEGER NOT NULL DEFAULT 3);"
+        "keep_recent_sessions INTEGER NOT NULL DEFAULT 3,"
+        "catch_up_missed INTEGER NOT NULL DEFAULT 1);"
         "CREATE INDEX IF NOT EXISTS loops_next_idx ON loops(enabled,next_run_at_ms);";
     if (!exec_sql(db.get(), schema, error) ||
         !exec_sql(db.get(), kCreateLoopRuns, error)) return false;
@@ -368,6 +375,15 @@ bool LoopStore::initialize(StoreError* error) {
     if (!table_has_column(db.get(), "loop_runs", "last_activity_at_ms", has_last_activity, error) ||
         (!has_last_activity &&
          !exec_sql(db.get(), "ALTER TABLE loop_runs ADD COLUMN last_activity_at_ms INTEGER NULL;",
+                   error))) {
+        return false;
+    }
+    // v8:loops.catch_up_missed(错过后补跑一次),老任务默认打开。旧版本 daemon 按列名读写,
+    // 不认识这一列,照旧只记错过。
+    bool has_catch_up = false;
+    if (!table_has_column(db.get(), "loops", "catch_up_missed", has_catch_up, error) ||
+        (!has_catch_up &&
+         !exec_sql(db.get(), "ALTER TABLE loops ADD COLUMN catch_up_missed INTEGER NOT NULL DEFAULT 1;",
                    error))) {
         return false;
     }
@@ -485,8 +501,8 @@ std::optional<LoopDefinition> LoopStore::create_loop(LoopDefinition value,
         "INSERT INTO loops(id,name,prompt,workspace_hash,workspace_cwd,model_name,"
         "permission_mode,use_worktree,schedule_json,schedule_expr,next_run_at_ms,enabled,"
         "created_at_ms,updated_at_ms,auto_archive_old_sessions,auto_delete_old_sessions,"
-        "keep_recent_sessions) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);", error);
+        "keep_recent_sessions,catch_up_missed) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);", error);
     if (!stmt || !bind_loop_write(stmt.get(), value, true) ||
         sqlite3_step(stmt.get()) != SQLITE_DONE || !commit_locked(error)) {
         if (sqlite3_get_autocommit(db_.get()) == 0) rollback_locked();
@@ -525,9 +541,9 @@ std::optional<LoopDefinition> LoopStore::update_loop(const std::string& id,
         "UPDATE loops SET name=?,prompt=?,workspace_hash=?,workspace_cwd=?,model_name=?,"
         "permission_mode=?,use_worktree=?,schedule_json=?,schedule_expr=?,next_run_at_ms=?,"
         "enabled=?,created_at_ms=?,updated_at_ms=?,auto_archive_old_sessions=?,"
-        "auto_delete_old_sessions=?,keep_recent_sessions=? WHERE id=?;", error);
+        "auto_delete_old_sessions=?,keep_recent_sessions=?,catch_up_missed=? WHERE id=?;", error);
     if (!stmt || !bind_loop_write(stmt.get(), value, false) ||
-        !bind_text(stmt.get(), 17, id) || sqlite3_step(stmt.get()) != SQLITE_DONE ||
+        !bind_text(stmt.get(), kLoopUpdateIdParam, id) || sqlite3_step(stmt.get()) != SQLITE_DONE ||
         !commit_locked(error)) {
         if (sqlite3_get_autocommit(db_.get()) == 0) rollback_locked();
         if (error && error->code.empty()) set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "update LOOP failed"));
@@ -654,7 +670,9 @@ bool LoopStore::record_offline_missed(std::int64_t now_ms,
     auto loops = list_loops_locked(error);
     if (error && !error->code.empty()) { rollback_locked(); return false; }
     for (auto& loop : loops) {
-        if (!loop.enabled || !loop.next_run_at_ms || *loop.next_run_at_ms >= now_ms) continue;
+        // 打开「错过后补跑」的任务不在这里记错过,由 claim_due 把已过的到点合并成一次运行。
+        if (!loop.enabled || loop.catch_up_missed || !loop.next_run_at_ms ||
+            *loop.next_run_at_ms >= now_ms) continue;
         auto advanced = advance_missed_occurrences(loop.schedule, *loop.next_run_at_ms, now_ms);
         if (advanced.missed_count <= 0 || !advanced.last_missed_at_ms) continue;
         LoopRun run;
@@ -702,8 +720,20 @@ ClaimResult LoopStore::claim_due(std::int64_t now_ms,
     }
     LoopDefinition loop = loop_from_row(stmt.get(), error);
     if (loop.id.empty() || !loop.next_run_at_ms) { rollback_locked(); return result; }
-    const std::int64_t scheduled_at = *loop.next_run_at_ms;
-    const auto next = next_occurrence_ms(loop.schedule, scheduled_at);
+    std::int64_t scheduled_at = *loop.next_run_at_ms;
+    std::int64_t merged_count = 1;
+    auto next = next_occurrence_ms(loop.schedule, scheduled_at);
+    // 错过后补跑:到现在为止已过的到点(休眠、离线、daemon 没开)合并成这一次,按最近
+    // 错过的那次时间运行,下次时间直接跳到将来。必须在领取的同一个事务里合并:只推进
+    // 一次的话,每分钟的任务睡一夜醒来会被逐次领取、连跑几百次。准点领取时只有一次。
+    if (loop.catch_up_missed) {
+        const auto merged = advance_missed_occurrences(loop.schedule, scheduled_at, now_ms);
+        if (merged.missed_count > 0 && merged.last_missed_at_ms) {
+            scheduled_at = *merged.last_missed_at_ms;
+            merged_count = merged.missed_count;
+            next = merged.next_run_at_ms;
+        }
+    }
 
     // 到点就运行:同一任务上一次还没结束、或同工作区别的任务正在运行,都不再
     // 记为错过(workspace_busy 只会出现在旧版本写下的历史记录里)。
@@ -711,6 +741,7 @@ ClaimResult LoopStore::claim_due(std::int64_t now_ms,
     run.id = generate_uuid();
     run.loop_id = loop.id;
     run.scheduled_at_ms = scheduled_at;
+    run.missed_count = merged_count;
     run.owner_id = owner_id;
     run.started_at_ms = now_ms;
     run.status = RunStatus::Running;
@@ -721,6 +752,10 @@ ClaimResult LoopStore::claim_due(std::int64_t now_ms,
         if (sqlite3_get_autocommit(db_.get()) == 0) rollback_locked();
         result = {};
         return result;
+    }
+    if (merged_count > 1) {
+        LOG_INFO("[loop] loop " + loop.id + " catches up " + std::to_string(merged_count) +
+                 " missed occurrence(s) with one run scheduled at " + std::to_string(scheduled_at));
     }
     loop.next_run_at_ms = next;
     result.loop = std::move(loop);

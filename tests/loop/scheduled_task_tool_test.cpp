@@ -649,4 +649,18 @@ TEST(ScheduledTaskPromptCheck, ManagementToolsShareTheSkillGateAndStayOutOfTaskR
     EXPECT_FALSE(update.execute(R"({"id":"x","enabled":false})", {}).success);
     EXPECT_FALSE(remove.execute(R"({"id":"x"})", {}).success);
 }
+
+// 触发场景:用户在对话里说「这个任务错过了就算了,别补跑」。
+// 期望:不用确认就改成功,变更列表里有「错过后补跑」,存盘的任务关掉补跑。
+TEST_F(ScheduledTaskToolTest, CatchUpMissedCanBeTurnedOffWithoutConfirmation) {
+    const auto task = seed();
+    EXPECT_TRUE(task.catch_up_missed);
+    const json args = {{"id", task.id}, {"catch_up_missed", false}};
+    const auto result = update_scheduled_task_tool(service).execute(args.dump(), never_asks());
+    ASSERT_TRUE(result.success) << result.output;
+    EXPECT_EQ(json::parse(result.output)["changed"], json::array({"错过后补跑"}));
+    const auto saved = store->get_loop(task.id);
+    ASSERT_TRUE(saved);
+    EXPECT_FALSE(saved->catch_up_missed);
+}
 } // namespace

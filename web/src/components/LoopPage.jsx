@@ -211,6 +211,15 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
               </div>
             )}
             {form.scheduleKind === 'once' && <input type="datetime-local" aria-label="单次执行时间" className={inputClass('!w-[184px] shrink-0')} value={form.onceAt} onChange={(e) => update('onceAt', e.target.value)} />}
+            <label className="sm:ml-auto h-8 px-2.5 rounded-md border border-border bg-bg flex shrink-0 items-center gap-1.5 text-[11px] text-fg cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.catchUpMissed !== false}
+                onChange={(e) => update('catchUpMissed', e.target.checked)}
+                className="h-3.5 w-3.5 accent-accent"
+              />
+              <span>错过后补跑</span>
+            </label>
           </div>
 
           {form.scheduleKind === 'period' && form.period === 'weekly' && (

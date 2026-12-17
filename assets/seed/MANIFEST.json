@@ -1,5 +1,5 @@
 {
-  "bundle_version": "2026-12-16.2",
+  "bundle_version": "2026-12-17.1",
   "description": "Versioned default ACECode global Skill, expert, and managed hook seed bundle reconciled at startup.",
   "skills": [
     {
@@ -48,7 +48,7 @@
       "name": "acecode-desktop-usage",
       "source_id": "acecode:acecode-desktop-usage@2026-10-04",
       "relative_path": "acecode/acecode-desktop-usage",
-      "skill_md_sha256": "27ac516a565ce06d32f7f395c7ba503cc5f5500bb8fc2f091f4a3a9747040c4a"
+      "skill_md_sha256": "50b4b1b82e8ff5534554ac508da30619a2301ea3491475776a237c79fc8966f8"
     },
     {
       "name": "vision-image-reader",
@@ -66,7 +66,7 @@
       "name": "scheduled-task",
       "source_id": "acecode:scheduled-task@2026-10-04",
       "relative_path": "acecode/scheduled-task",
-      "skill_md_sha256": "cf78c6c1789ee748ef0b796cdfdcabd9a963b5910272044294fd4ebedc3571f0"
+      "skill_md_sha256": "e91d60210e1a5872811ef01ce896cc77ae89c360caa00f4fd0ad73e40fca680e"
     },
     {
       "name": "inline-visuals",

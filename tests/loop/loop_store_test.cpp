@@ -370,10 +370,12 @@ TEST(LoopStore, SameLoopOverlapsItsPreviousRun) {
     EXPECT_EQ(runs[1].status, RunStatus::Running);
 }
 
+// 关掉「错过后补跑」的任务:离线期间的 4 次到点记成一条错过,下次时间跳到将来。
 TEST(LoopStore, AggregatesOfflineMissedAndAdvances) {
     LoopStore store(temp_database("offline"));
     ASSERT_TRUE(store.initialize());
     LoopDefinition value = once_loop("interval", 1);
+    value.catch_up_missed = false;
     value.schedule.kind = ScheduleKind::Interval;
     value.schedule.interval_value = 30;
     value.schedule.interval_unit = IntervalUnit::Minutes;
@@ -544,6 +546,8 @@ TEST(LoopStore, SessionCleanupColumnsMigrateAndRoundTrip) {
 
     auto legacy = store.get_loop("legacy", &error);
     ASSERT_TRUE(legacy.has_value()) << error.message;
+    // v8 之前建的任务没有 catch_up_missed 列,升级后读作打开。
+    EXPECT_TRUE(legacy->catch_up_missed);
     EXPECT_FALSE(legacy->auto_archive_old_sessions);
     EXPECT_FALSE(legacy->auto_delete_old_sessions);
     EXPECT_EQ(legacy->keep_recent_sessions, 3);
@@ -562,6 +566,7 @@ TEST(LoopStore, SessionCleanupColumnsMigrateAndRoundTrip) {
     reloaded->auto_archive_old_sessions = false;
     reloaded->auto_delete_old_sessions = true;
     reloaded->keep_recent_sessions = 1;
+    reloaded->catch_up_missed = false;
     ASSERT_TRUE(store.update_loop(created->id, *reloaded, 2'000, &error)) << error.message;
     ASSERT_TRUE(store.set_loop_enabled(created->id, false, 3'000, &error)) << error.message;
     const auto updated = store.get_loop(created->id, &error);
@@ -569,6 +574,8 @@ TEST(LoopStore, SessionCleanupColumnsMigrateAndRoundTrip) {
     EXPECT_FALSE(updated->auto_archive_old_sessions);
     EXPECT_TRUE(updated->auto_delete_old_sessions);
     EXPECT_EQ(updated->keep_recent_sessions, 1);
+    // 更新语句多了一列,WHERE id 的参数位置跟着后移;位置错了这里读回的仍是旧值。
+    EXPECT_FALSE(updated->catch_up_missed);
     EXPECT_FALSE(updated->enabled);
 
     auto conflicting = *updated;
@@ -617,4 +624,84 @@ TEST(LoopStore, ListRunSessionIdsIsNewestFirstAndDeduplicated) {
     const auto others = store.list_run_sessions(other->id, &error);
     ASSERT_EQ(others.size(), 1u);
     EXPECT_EQ(others[0].id, "session-other");
+}
+
+// 触发场景:每 30 分钟一次的任务(默认打开「错过后补跑」),电脑休眠 95 分钟,期间 4 次到点。
+// 期望:不记错过;领取时 4 次合并成一次运行,按最近错过的那次(第 90 分钟)运行,
+// missed_count 记 4,下次时间直接是第 120 分钟;紧接着再领取什么也领不到。
+// 回归:只推进一次的话会被逐次领取,4 次各跑一遍(每分钟的任务睡一夜会跑几百次)。
+TEST(LoopStore, CatchUpMergesMissedOccurrencesIntoOneRun) {
+    LoopStore store(temp_database("catch_up"));
+    ASSERT_TRUE(store.initialize());
+    LoopDefinition value = once_loop("interval", 1);
+    value.schedule.kind = ScheduleKind::Interval;
+    value.schedule.interval_value = 30;
+    value.schedule.interval_unit = IntervalUnit::Minutes;
+    value.schedule.anchor_ms = 1'000;
+    auto created = store.create_loop(value, 0);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_TRUE(created->catch_up_missed);
+
+    const auto now = 1'000 + 95 * kLoopMinuteMs;
+    StoreError error;
+    ASSERT_TRUE(store.record_offline_missed(now, "owner", &error)) << error.message;
+    EXPECT_TRUE(store.list_runs(created->id).empty());
+
+    auto claim = store.claim_due(now, "owner", &error);
+    ASSERT_EQ(claim.disposition, ClaimDisposition::Claimed) << error.message;
+    EXPECT_EQ(claim.run->scheduled_at_ms, 1'000 + 90 * kLoopMinuteMs);
+    EXPECT_EQ(claim.run->missed_count, 4);
+    EXPECT_EQ(claim.loop->next_run_at_ms, 1'000 + 120 * kLoopMinuteMs);
+    EXPECT_EQ(store.claim_due(now, "owner").disposition, ClaimDisposition::None);
+
+    const auto runs = store.list_runs(created->id);
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(runs[0].status, RunStatus::Running);
+    EXPECT_EQ(runs[0].missed_count, 4);
+    EXPECT_EQ(store.get_loop(created->id)->next_run_at_ms, 1'000 + 120 * kLoopMinuteMs);
+}
+
+// 触发场景:单次提醒到点时电脑关着,一天后才打开。
+// 期望:补跑这一次,之后没有下次;准点领取的普通运行 missed_count 仍是 1。
+TEST(LoopStore, CatchUpRunsAMissedOnceTaskOnce) {
+    LoopStore store(temp_database("catch_up_once"));
+    ASSERT_TRUE(store.initialize());
+    auto late = store.create_loop(once_loop("late", 10'000), 0);
+    auto on_time = store.create_loop(once_loop("on-time", 10'000 + kLoopDayMs), 0);
+    ASSERT_TRUE(late.has_value());
+    ASSERT_TRUE(on_time.has_value());
+
+    const auto now = 10'000 + kLoopDayMs;
+    auto first = store.claim_due(now, "owner");
+    auto second = store.claim_due(now, "owner");
+    ASSERT_EQ(first.disposition, ClaimDisposition::Claimed);
+    ASSERT_EQ(second.disposition, ClaimDisposition::Claimed);
+    EXPECT_EQ(store.claim_due(now, "owner").disposition, ClaimDisposition::None);
+    for (const auto& claim : {first, second}) {
+        EXPECT_EQ(claim.run->missed_count, 1);
+        EXPECT_FALSE(claim.loop->next_run_at_ms.has_value());
+    }
+    EXPECT_EQ(store.list_runs(late->id).front().scheduled_at_ms, 10'000);
+}
+
+// 触发场景:每 30 分钟一次、有效期到第 50 分钟的任务,电脑从第 0 分钟一直关到第 300 分钟。
+// 期望:补跑按有效期内最后一次(第 30 分钟)的时间,合并 2 次,之后没有下次。
+// 回归:间隔任务的错过计算不看有效期,会按第 300 分钟这个本不该有的时间运行。
+TEST(LoopStore, CatchUpStaysInsideTheValidityWindow) {
+    LoopStore store(temp_database("catch_up_valid"));
+    ASSERT_TRUE(store.initialize());
+    LoopDefinition value = once_loop("interval", 1);
+    value.schedule.kind = ScheduleKind::Interval;
+    value.schedule.interval_value = 30;
+    value.schedule.interval_unit = IntervalUnit::Minutes;
+    value.schedule.anchor_ms = 1'000;
+    value.schedule.valid_until_ms = 1'000 + 50 * kLoopMinuteMs;
+    auto created = store.create_loop(value, 0);
+    ASSERT_TRUE(created.has_value());
+
+    auto claim = store.claim_due(1'000 + 300 * kLoopMinuteMs, "owner");
+    ASSERT_EQ(claim.disposition, ClaimDisposition::Claimed);
+    EXPECT_EQ(claim.run->scheduled_at_ms, 1'000 + 30 * kLoopMinuteMs);
+    EXPECT_EQ(claim.run->missed_count, 2);
+    EXPECT_FALSE(claim.loop->next_run_at_ms.has_value());
 }

@@ -205,6 +205,12 @@ MissedAdvance advance_missed_occurrences(const LoopSchedule& schedule,
     if (schedule.kind == ScheduleKind::Interval) {
         const std::int64_t duration = interval_duration_ms(schedule);
         if (duration <= 0) return out;
+        // 有效期在离线期间结束时,只算到有效期截止;否则「最近错过的那次」会落在有效期之后,
+        // 错过后补跑会按一个本不该有的时间运行。
+        if (schedule.valid_until_ms && *schedule.valid_until_ms < now_ms) {
+            now_ms = *schedule.valid_until_ms;
+            if (first_due_ms > now_ms) return out;
+        }
         out.missed_count = (now_ms - first_due_ms) / duration + 1;
         out.last_missed_at_ms = first_due_ms + (out.missed_count - 1) * duration;
         const std::int64_t next = *out.last_missed_at_ms + duration;

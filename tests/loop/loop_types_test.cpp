@@ -246,3 +246,25 @@ TEST(LoopTypes, SessionCleanupRejectsConflictsAndOutOfRangeCounts) {
     max_keep["keep_recent_sessions"] = 100;
     EXPECT_TRUE(loop_from_json(max_keep, parsed, &error)) << error.message;
 }
+
+// 触发场景:老页面、老 AI 工具提交任务时不带 catch_up_missed;新页面带布尔值;有人传了字符串。
+// 期望:缺省为打开(错过后补跑一次是默认行为),布尔值原样读回,非布尔报 INVALID_CATCH_UP_MISSED。
+TEST(LoopTypes, CatchUpMissedDefaultsOnAndRequiresBoolean) {
+    auto body = loop_to_json(valid_loop());
+    EXPECT_TRUE(body["catch_up_missed"].get<bool>());
+    body.erase("catch_up_missed");
+    LoopDefinition parsed;
+    ValidationError error;
+    ASSERT_TRUE(loop_from_json(body, parsed, &error)) << error.message;
+    EXPECT_TRUE(parsed.catch_up_missed);
+
+    body["catch_up_missed"] = false;
+    ASSERT_TRUE(loop_from_json(body, parsed, &error)) << error.message;
+    EXPECT_FALSE(parsed.catch_up_missed);
+    EXPECT_FALSE(loop_to_json(parsed)["catch_up_missed"].get<bool>());
+
+    body["catch_up_missed"] = "no";
+    EXPECT_FALSE(loop_from_json(body, parsed, &error));
+    EXPECT_EQ(error.code, "INVALID_CATCH_UP_MISSED");
+    EXPECT_EQ(error.field, "catch_up_missed");
+}

@@ -63,6 +63,9 @@ struct LoopDefinition {
     bool auto_archive_old_sessions = false;
     bool auto_delete_old_sessions = false;
     int keep_recent_sessions = kDefaultKeepRecentSessions;
+    // 离线 / 休眠期间错过的到点,下次调度器看到时合并成一次运行(错过 N 次也只跑一次,
+    // 按最近错过的那次时间);关掉时照旧记为错过、不补跑。
+    bool catch_up_missed = true;
     LoopSchedule schedule;
     std::string schedule_expr;
     std::optional<std::int64_t> next_run_at_ms;
