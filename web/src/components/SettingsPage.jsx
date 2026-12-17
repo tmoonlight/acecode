@@ -79,6 +79,7 @@ import { ComposerSettings } from './ComposerSettings.jsx';
 import { MemorySettings } from './MemorySettings.jsx';
 import { SubagentAvatarStyleCards } from './SubagentAvatarStyleCards.jsx';
 import { WeatherPlacementSetting } from './WeatherPlacementSetting.jsx';
+import { HomeAppearanceSettings } from './HomeAppearanceSettings.jsx';
 import { clsx, formatCount, relativeTime } from '../lib/format.js';
 import { lookupErrorMessage } from '../lib/errors.js';
 import { buildMcpServerList, countEnabledMcp, applyMcpToggle, mcpConfigErrorMessage } from '../lib/mcpServers.js';
@@ -225,6 +226,10 @@ export function SettingsPage({
   onThemeEffectsChange,
   weatherPlacement = 'home',
   onWeatherPlacementChange = () => {},
+  homeTitleNoWorkspace = '',
+  homeTitleWorkspace = '',
+  onHomeTitlesChange = () => {},
+  homeAppearanceImages = null,
 }) {
   const {
     theme,
@@ -567,6 +572,10 @@ export function SettingsPage({
               onThemeEffectsChange={setThemeEffects}
               weatherPlacement={weatherPlacement}
               onWeatherPlacementChange={onWeatherPlacementChange}
+              homeTitleNoWorkspace={homeTitleNoWorkspace}
+              homeTitleWorkspace={homeTitleWorkspace}
+              onHomeTitlesChange={onHomeTitlesChange}
+              homeAppearanceImages={homeAppearanceImages}
             />
           )}
           {activeNavKey === 'config' && <SettingsConfigSection skillPathsFocusRequest={skillPathsFocusRequest} />}
@@ -1610,6 +1619,10 @@ function SectionAppearance({
   onThemeEffectsChange = () => {},
   weatherPlacement,
   onWeatherPlacementChange,
+  homeTitleNoWorkspace,
+  homeTitleWorkspace,
+  onHomeTitlesChange,
+  homeAppearanceImages,
 }) {
   return (
     <>
@@ -1673,6 +1686,17 @@ function SectionAppearance({
           onChange={(enabled) => setTheme(enabled ? 'dark' : 'light')}
         />
       </div>
+      </>}
+
+      {homeAppearanceImages && <>
+      <div className="h-px bg-border my-5" />
+      <h3 className="text-[14px] font-semibold mb-3">首页</h3>
+      <HomeAppearanceSettings
+        titleNoWorkspace={homeTitleNoWorkspace}
+        titleWorkspace={homeTitleWorkspace}
+        onTitlesChange={onHomeTitlesChange}
+        images={homeAppearanceImages}
+      />
       </>}
 
       <div className="h-px bg-border my-5" />

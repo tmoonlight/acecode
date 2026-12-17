@@ -12,10 +12,11 @@ import {
 
 // 主题风格与动效开关的默认值:空风格 = 主题的第一个风格,动效默认开;子代理头像默认是花瓣;
 // 输入框默认显示预测消息、回复中 Enter 插话(与加这两项设置之前的行为一致);侧边聊天保留半小时;
-// 代码明暗默认跟随主题;天气效果默认只在新建任务首页。
+// 代码明暗默认跟随主题;天气效果默认只在新建任务首页;首页标题两段默认空(= 内置文案)。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
   followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
+  homeTitleNoWorkspace: '', homeTitleWorkspace: '',
 });
 
 async function run(name, fn) {
@@ -129,6 +130,8 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     show_thinking: false,
     side_chat_retention: '30m',
     code_theme: 'auto',
+    home_title_no_workspace: '',
+    home_title_workspace: '',
   });
 });
 
@@ -319,6 +322,36 @@ await run('天气显示位置缺省只在首页，选择经启动注入、API、
   await switching;
   assert.equal(saves.at(-1).weather_placement, 'session');
   assert.equal(controller.confirmed().weatherPlacement, 'session');
+});
+
+// 场景:设置 > 外观 > 首页「标题」填了自己的两段文字;桌面版启动注入、daemon 返回都带着它们。
+// 期望:缺省两段都是空串(首页显示内置文案);启动注入的文字直接生效(首页第一帧不闪默认标题);
+// 之后改字号这类别的设置,保存的整份快照里仍带着原文字;带换行的值按与 daemon 相同的规则清理;
+// 旧 daemon 不返回这两个键时不影响解析,按空串处理。
+await run('首页标题缺省为空，经启动注入、API、其它偏好修改后保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).homeTitleNoWorkspace, '');
+  assert.equal(normalizeAppearancePreferences({}).homeTitleWorkspace, '');
+  assert.equal(normalizeAppearancePreferences({ home_title_workspace: '在\n{workspace}' }).homeTitleWorkspace, '在 {workspace}');
+  assert.equal(parseAppearancePreferences({ theme: 'dark', color_theme: 'orange', font_size: 'small' }).homeTitleWorkspace, '');
+  const canonical = {
+    theme: 'system', color_theme: 'blue', font_size: 'medium',
+    home_title_no_workspace: '今天做点什么', home_title_workspace: '{workspace} 里做什么',
+  };
+  assert.equal(initialAppearancePreferences({ __ACECODE_APPEARANCE__: canonical }).homeTitleNoWorkspace, '今天做点什么');
+
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {},
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore(canonical), true);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves[0].home_title_no_workspace, '今天做点什么');
+  assert.equal(saves[0].home_title_workspace, '{workspace} 里做什么');
+  await controller.change({ homeTitleWorkspace: '' });
+  assert.equal(saves.at(-1).home_title_workspace, '');
+  assert.equal(saves.at(-1).home_title_no_workspace, '今天做点什么');
+  assert.equal(controller.confirmed().homeTitleWorkspace, '');
 });
 
 await run('消息折叠切换立即更新，保存失败恢复确认值，连续切换按最后选择落盘', async () => {

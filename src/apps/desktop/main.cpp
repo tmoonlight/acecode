@@ -2247,7 +2247,9 @@ int main(int argc, char** argv) {
         {"theme_sounds", desktop_cfg.web_ui.theme_sounds},
         {"subagent_avatar_style", desktop_cfg.web_ui.subagent_avatar_style},
         {"code_theme", desktop_cfg.web_ui.code_theme},
-    }.dump();
+        {"home_title_no_workspace", desktop_cfg.web_ui.home_title_no_workspace},
+        {"home_title_workspace", desktop_cfg.web_ui.home_title_workspace},
+    }.dump(-1, ' ', true);
     const std::string startup_bootstrap = startup_timeline.snapshot_json();
     host.init_script(acecode::desktop::locale_bootstrap_script(
                          desktop_cfg.ui.locale, desktop_effective_locale) +

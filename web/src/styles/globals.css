@@ -3181,6 +3181,27 @@ body {
 }
 [data-theme-extend-to-titlebar="false"] .ace-app-shell[data-home-wallpaper="true"]::before { top: var(--ace-topbar-height); }
 [data-theme-extend-to-titlebar="false"] .ace-app-shell[data-home-wallpaper="true"] .ace-topbar { background-color: rgba(var(--ace-surface-rgb), .95); }
+/* 设置 > 外观 > 首页「背景」选了自己的图(lib/homeAppearance.js):整张图取代主题壁纸,
+   只铺在顶栏以下;顶栏与窗口按钮保持没有壁纸时的样子(用户图的深浅未知,白色按钮可能看不见)。
+   外壳此时不带 data-home-wallpaper,主题壁纸那组规则整组不生效。 */
+.ace-app-shell[data-home-background="custom"]::before {
+  content: "";
+  position: absolute;
+  inset: var(--ace-topbar-height) 0 0 var(--ace-home-sidebar-width, 0px);
+  background-color: var(--ace-bg);
+  background-image: var(--ace-home-custom-background-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  transition: left 250ms;
+}
+.ace-app-shell[data-home-background="custom"] :is(.ace-main-content, .ace-home-drop-scope, .ace-home-panel) {
+  background-color: transparent;
+}
+.ace-app-shell[data-home-background="custom"] :is(.ace-home-hint-card, .ace-inputbar-hero-card, .ace-home-project-row) {
+  background-color: rgba(var(--ace-surface-rgb), .95);
+}
 [data-installed-theme] .ace-sidebar .bg-accent-bg {
   background-color: var(--ace-selection);
   color: var(--ace-on-selection);
@@ -3321,6 +3342,18 @@ body {
 .ace-home-content > .ace-home-logo .ace-home-logo-canvas {
   width: 156%;
   height: 156%;
+}
+/* 设置 > 外观 > 首页「图标」的自定义图片(CustomHomeIcon.jsx),按比例放进 Logo 的位置。 */
+.ace-home-logo-image {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
 }
 .ace-home-title {
   margin: 0 0 16px;

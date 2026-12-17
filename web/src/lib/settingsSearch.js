@@ -22,6 +22,7 @@ export function settingsSearchEntries(developerModeUnlocked = false) {
     ['appearance', '主题', 'theme accent blue orange color'],
     ['appearance', '天气效果', 'weather effects rain snow sun cloud home session composer placement 天气 下雨 下雪 首页 会话页 显示位置'],
     ['appearance', '暗黑模式', 'dark light mode'],
+    ['appearance', '首页', 'home page new task background wallpaper image icon logo title heading text custom follow theme workspace 首页 新建任务 背景 壁纸 图片 图标 标题 文字 文本 自定义 跟随主题 工作区'],
     ['appearance', '字体大小', 'font size'],
     ['appearance', '显示任务时间', 'sidebar task time timestamp'],
     ['appearance', '消息自动折叠', '会话 conversation messages auto collapse fold expand tools'],

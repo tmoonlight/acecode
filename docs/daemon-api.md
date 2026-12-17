@@ -445,6 +445,10 @@ download when nothing changed.
 | GET | `/api/config/desktop-multi-instance` | read global desktop multi-instance preference |
 | PUT | `/api/config/desktop-multi-instance` | save global desktop multi-instance preference |
 | PUT | `/api/config/ui-preferences` | write UI preferences |
+| GET | `/api/config/home-appearance` | versions of the custom home background and icon pictures |
+| GET | `/api/config/home-appearance/<kind>` | the custom home `background` or `icon` picture |
+| PUT | `/api/config/home-appearance/<kind>` | replace that picture with the raw image body |
+| DELETE | `/api/config/home-appearance/<kind>` | remove that picture (back to following the theme) |
 | GET | `/api/themes` | built-in and dynamic workshop catalogues plus installed local AI themes |
 | GET | `/api/themes/workshop/<key>/thumbnail` | authenticated proxy for a public workshop PNG thumbnail |
 | POST | `/api/themes/first-run` | legacy compatibility: durably claim the one-time National Day startup attempt |
@@ -4694,7 +4698,9 @@ Returns:
   "next_step_box": true,
   "show_thinking": false,
   "side_chat_retention": "30m",
-  "code_theme": "auto"
+  "code_theme": "auto",
+  "home_title_no_workspace": "",
+  "home_title_workspace": ""
 }
 ```
 
@@ -4784,6 +4790,18 @@ own code colors and ignore it. It is persisted, included in the Desktop
 appearance bootstrap, and any other value is rejected with `400`; a config
 file without the key or holding an unknown value loads as `auto`.
 
+`home_title_no_workspace` and `home_title_workspace` are the two sentences of the
+row "标题" under Settings > Appearance > 首页: the new-task page's heading without
+and with a selected workspace. Empty (the default, not written to config.json)
+keeps the built-in, translated sentence; the client shows a custom one verbatim
+and replaces every `{workspace}` in the second with the project name. Each is at
+most 100 code points of UTF-8 without control characters; anything else is
+rejected with `400`, and a config file holding such a value loads it as empty.
+Both are persisted and included in the Desktop appearance bootstrap, so the first
+frame of the home page already has the custom heading. The background and icon
+of the same group are pictures, not preferences: see
+[`/api/config/home-appearance`](#apiconfighome-appearance).
+
 ### `PUT /api/config/ui-preferences`
 
 Body:
@@ -4804,6 +4822,39 @@ returns `409` with `error:"THEME_NOT_INSTALLED"` without changing any preference
 EVA uses its package's fixed light palette. The stored `theme` preference is
 preserved for switching back to an ordinary theme; OS color-scheme changes
 cannot override EVA. Its background image is used only on the new-task home.
+
+### `/api/config/home-appearance`
+
+The rows "背景" and "图标" under Settings > Appearance > 首页: a picture of the
+user's own that replaces the theme's home wallpaper, or the logo above the home
+heading. Having a picture means custom; deleting it means following the theme
+again. The pictures are files in `home-appearance/` next to `config.json`
+(shared by every workspace daemon), named `<kind>-<first 16 hex of SHA-256>.<ext>`;
+they are never part of the UI preferences, so a full preferences snapshot can
+neither carry nor overwrite them. `<kind>` is `background` or `icon`; any other
+returns `404`.
+
+- `GET /api/config/home-appearance` returns
+  `{"background": {"version": "<16 hex>", "type": "image/png"} | null, "icon": … | null}`.
+  The version changes whenever the picture does.
+- `GET /api/config/home-appearance/<kind>` returns the picture with its image
+  `Content-Type`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`,
+  or `404` when there is none. The client reads it as a blob and uses an object
+  URL, like theme wallpapers, so remote clients send their token.
+- `PUT /api/config/home-appearance/<kind>` takes the raw image as the body. Only
+  PNG, JPEG, GIF and WebP are accepted, recognised by their leading bytes (the
+  declared `Content-Type` is ignored; SVG is refused) → otherwise `415
+  UNSUPPORTED_IMAGE`. The limit is 16 MiB for `background` and 4 MiB for `icon` →
+  `413 IMAGE_TOO_LARGE` with `max_bytes`. The new file is written before the old
+  one is removed; the response is the same object as the GET above. Refused
+  during a data directory migration like other writes.
+- `DELETE /api/config/home-appearance/<kind>` removes the picture (succeeds when
+  there was none) and returns the same object.
+
+On the home page a custom background is laid only below the title bar; the
+shell then carries `data-home-background="custom"` instead of
+`data-home-wallpaper`, so the theme's wallpaper, title-bar extension and white
+window buttons all stay off.
 
 ### Downloadable themes
 

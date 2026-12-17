@@ -2460,6 +2460,14 @@ void WebServer::Impl::register_ui_preferences() {
                                     "code_theme must be auto, light, or dark");
                 }
             }
+            for (const char* key : {"home_title_no_workspace", "home_title_workspace"}) {
+                if (!body.contains(key)) continue;
+                has_supported_field = true;
+                if (!body[key].is_string() || !is_valid_web_ui_home_title(body[key].get<std::string>())) {
+                    return json_err(400, "BAD_REQUEST",
+                                    std::string(key) + " must be at most 100 characters without control characters");
+                }
+            }
             if (!has_supported_field) {
                 return json_err(400, "BAD_REQUEST",
                                 "no supported UI preference field was provided");
@@ -2551,6 +2559,14 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("code_theme")) {
                 deps.app_config->web_ui.code_theme =
                     body["code_theme"].get<std::string>();
+            }
+            if (body.contains("home_title_no_workspace")) {
+                deps.app_config->web_ui.home_title_no_workspace =
+                    body["home_title_no_workspace"].get<std::string>();
+            }
+            if (body.contains("home_title_workspace")) {
+                deps.app_config->web_ui.home_title_workspace =
+                    body["home_title_workspace"].get<std::string>();
             }
             try {
                 if (!deps.config_path.empty()) {

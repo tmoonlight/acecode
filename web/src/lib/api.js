@@ -820,6 +820,11 @@ export function createApi(base = null) {
     readThemeExport: (jobId, options = {}) => request('GET', `/api/themes/exports/${encodeURIComponent(jobId)}/download`, undefined, base, { responseType: 'blob', signal: options.signal }),
     deleteTheme: (id) => request('DELETE', `/api/themes/${encodeURIComponent(id)}`, undefined, base),
     setUiPreferences: (prefs)        => request('PUT',    '/api/config/ui-preferences', prefs, base),
+    // 设置 > 外观 > 首页的背景 / 图标图片(lib/homeAppearance.js);kind = background | icon。
+    getHomeAppearance: () => request('GET', '/api/config/home-appearance', undefined, base),
+    readHomeAppearanceImage: (kind, version = '') => request('GET', `/api/config/home-appearance/${encodeURIComponent(kind)}${version ? `?version=${encodeURIComponent(version)}` : ''}`, undefined, base, { responseType: 'blob' }),
+    uploadHomeAppearanceImage: (kind, file) => request('PUT', `/api/config/home-appearance/${encodeURIComponent(kind)}`, file, base, { rawBody: true, contentType: file?.type || 'application/octet-stream' }),
+    deleteHomeAppearanceImage: (kind) => request('DELETE', `/api/config/home-appearance/${encodeURIComponent(kind)}`, undefined, base),
     getUiLocale: ()                  => request('GET',    '/api/config/ui-locale', undefined, base),
     setUiLocale: (locale)            => request('PUT',    '/api/config/ui-locale', { locale }, base),
     getDesktopOnboarding: ()         => request('GET',    '/api/ui/onboarding/desktop', undefined, base),

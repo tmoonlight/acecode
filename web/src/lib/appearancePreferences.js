@@ -11,6 +11,7 @@ import { DEFAULT_BUSY_SEND_MODE, normalizeBusySendMode } from './inputBarState.j
 import { DEFAULT_CODE_THEME, normalizeCodeTheme } from './codeTheme.js';
 import { DEFAULT_SIDE_CHAT_RETENTION, normalizeSideChatRetention } from './sideChatRetention.js';
 import { DEFAULT_WEATHER_PLACEMENT, normalizeWeatherPlacement } from './weatherPlacement.js';
+import { normalizeHomeTitleText } from './homeAppearance.js';
 
 export const APPEARANCE_THEME_VALUES = Object.freeze(['system', 'light', 'dark']);
 // 设置 > 外观 > 子代理头像:花瓣(geometric,默认)/ 像素小人(pixel)。
@@ -43,6 +44,9 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   sideChatRetention: DEFAULT_SIDE_CHAT_RETENTION,
   // 代码块 / 文件预览的明暗:auto 跟随界面,light / dark 是手动切换的结果(lib/codeTheme.js)。
   codeTheme: DEFAULT_CODE_THEME,
+  // 设置 > 外观 > 首页「标题」:空串 = 内置文案(lib/homeAppearance.js)。
+  homeTitleNoWorkspace: '',
+  homeTitleWorkspace: '',
 });
 
 const FONT_SIZE_SET = new Set(FONT_SIZE_VALUES);
@@ -148,6 +152,15 @@ function inputCodeTheme(value) {
 
 // 换了主题(明暗设置、配色主题、主题变体任一项)而这次没有指定代码明暗时,
 // 之前手动切换的代码明暗作废,回到跟随主题。
+// 旧 daemon 不返回这两个键时按空串(默认文案);不合规的文字按规则清理,不拖垮整份外观偏好。
+function inputHomeTitleNoWorkspace(value) {
+  return normalizeHomeTitleText(value?.home_title_no_workspace ?? value?.homeTitleNoWorkspace);
+}
+
+function inputHomeTitleWorkspace(value) {
+  return normalizeHomeTitleText(value?.home_title_workspace ?? value?.homeTitleWorkspace);
+}
+
 function codeThemeAfterPatch(current, patch) {
   const explicit = patch?.codeTheme ?? patch?.code_theme;
   if (explicit !== undefined) return explicit;
@@ -193,6 +206,8 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     showThinking: inputShowThinking(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
+    homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
+    homeTitleWorkspace: inputHomeTitleWorkspace(value),
   };
 }
 
@@ -224,6 +239,8 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     showThinking: inputShowThinking(value),
     sideChatRetention: inputSideChatRetention(value),
     codeTheme: inputCodeTheme(value),
+    homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
+    homeTitleWorkspace: inputHomeTitleWorkspace(value),
   };
 }
 
@@ -284,6 +301,12 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
       ?? patch?.side_chat_retention
       ?? current?.sideChatRetention,
     codeTheme: codeThemeAfterPatch(current, patch),
+    homeTitleNoWorkspace: patch?.homeTitleNoWorkspace
+      ?? patch?.home_title_no_workspace
+      ?? current?.homeTitleNoWorkspace,
+    homeTitleWorkspace: patch?.homeTitleWorkspace
+      ?? patch?.home_title_workspace
+      ?? current?.homeTitleWorkspace,
   }, scope);
 }
 
@@ -309,6 +332,8 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     show_thinking: normalized.showThinking,
     side_chat_retention: normalized.sideChatRetention,
     code_theme: normalized.codeTheme,
+    home_title_no_workspace: normalized.homeTitleNoWorkspace,
+    home_title_workspace: normalized.homeTitleWorkspace,
   };
 }
 

@@ -11,6 +11,7 @@
 #include "network_config.hpp"
 #include "config/vocab/theme_id.hpp"
 #include "utils/constants.hpp"
+#include "utils/encoding.hpp"
 #include "utils/atomic_file.hpp"
 #include "utils/logger.hpp"
 #include "utils/http_url_validation.hpp"
@@ -243,6 +244,17 @@ bool is_valid_web_ui_theme_variant(const std::string& variant) {
         const bool word = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
         if (!word && (c != '-' || previous == '-')) return false;
         previous = c;
+    }
+    return true;
+}
+
+bool is_valid_web_ui_home_title(const std::string& title) {
+    if (!is_valid_utf8(title)) return false;
+    std::size_t code_points = 0;
+    for (const char byte : title) {
+        const auto c = static_cast<unsigned char>(byte);
+        if (c < 0x20 || c == 0x7f) return false;
+        if ((c & 0xC0) != 0x80 && ++code_points > 100) return false;
     }
     return true;
 }
@@ -527,6 +539,9 @@ std::vector<std::string> validate_config(const AppConfig& cfg) {
         errors.push_back("web_ui.code_theme must be one of: auto, light, dark");
     if (!is_valid_web_ui_theme_variant(cfg.web_ui.theme_variant))
         errors.push_back("web_ui.theme_variant must be empty or a lowercase variant ID");
+    if (!is_valid_web_ui_home_title(cfg.web_ui.home_title_no_workspace) ||
+        !is_valid_web_ui_home_title(cfg.web_ui.home_title_workspace))
+        errors.push_back("web_ui.home_title_* must be at most 100 characters without control characters");
     if (cfg.web.remote_port < 0 || cfg.web.remote_port > 65535) {
         errors.push_back(
             "web.remote_port out of range (0-65535): " +
@@ -1134,6 +1149,12 @@ static AppConfig load_config_from_path_once(
                     if (uij.contains("code_theme") && uij["code_theme"].is_string() &&
                         is_valid_web_ui_code_theme(uij["code_theme"].get<std::string>()))
                         cfg.web_ui.code_theme = uij["code_theme"].get<std::string>();
+                    for (auto [key, target] : {std::pair{"home_title_no_workspace", &cfg.web_ui.home_title_no_workspace},
+                                               std::pair{"home_title_workspace", &cfg.web_ui.home_title_workspace}}) {
+                        if (uij.contains(key) && uij[key].is_string() &&
+                            is_valid_web_ui_home_title(uij[key].get<std::string>()))
+                            *target = uij[key].get<std::string>();
+                    }
                 }
             }
             if (j.contains("models_dev") && j["models_dev"].is_object()) {
@@ -2349,6 +2370,9 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
         if (cfg.web_ui.weather_placement != web_ui_d.weather_placement)
             web_uij["weather_placement"] = cfg.web_ui.weather_placement;
         if (cfg.web_ui.code_theme != web_ui_d.code_theme) web_uij["code_theme"] = cfg.web_ui.code_theme;
+        if (!cfg.web_ui.home_title_no_workspace.empty())
+            web_uij["home_title_no_workspace"] = cfg.web_ui.home_title_no_workspace;
+        if (!cfg.web_ui.home_title_workspace.empty()) web_uij["home_title_workspace"] = cfg.web_ui.home_title_workspace;
         if (!web_uij.empty()) j["web_ui"] = std::move(web_uij);
 
         if (auto memj = memory_config_to_json(cfg.memory); !memj.empty()) j["memory"] = std::move(memj);

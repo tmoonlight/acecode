@@ -286,6 +286,12 @@ struct WebUiPreferencesConfig {
     // Code blocks and source previews: `auto` follows the light/dark theme; `light` /
     // `dark` is the user's manual switch, cleared by the WebUI when the theme changes.
     std::string code_theme = "auto";   // auto | light | dark
+    // Settings > Appearance > Home: the new-task page's title. Empty keeps the
+    // built-in (translated) sentence; `{workspace}` in the second is replaced by
+    // the project name. The background and icon pictures are files, not config
+    // (routes_home_appearance.cpp).
+    std::string home_title_no_workspace;
+    std::string home_title_workspace;
 };
 
 struct ModelsDevConfig {
@@ -816,6 +822,9 @@ inline bool is_valid_web_ui_weather_placement(const std::string& value) {
 }
 // Empty, or 1-24 chars of lowercase ASCII words joined by single hyphens.
 bool is_valid_web_ui_theme_variant(const std::string& variant);
+// Home page title text: UTF-8, no control characters, at most 100 code points.
+// Empty is valid and means the built-in sentence.
+bool is_valid_web_ui_home_title(const std::string& title);
 
 nlohmann::json connectors_to_json(const std::vector<ConnectorConfig>& connectors);
 bool parse_connectors_json(const nlohmann::json& value,

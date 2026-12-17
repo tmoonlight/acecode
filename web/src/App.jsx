@@ -205,6 +205,8 @@ import {
   subscribeDesktopCloseRequest,
 } from './lib/desktopCloseBehavior.js';
 import { useAppUpdates } from './lib/useAppUpdates.js';
+import { useHomeAppearanceImages } from './lib/useHomeAppearanceImages.js';
+import { homeBackgroundCssValue } from './lib/homeAppearance.js';
 import {
   desktopUpdateRestartAvailable,
   requestDesktopUpdateRestart,
@@ -449,6 +451,9 @@ export function App() {
   const [subagentAvatarStyle, setSubagentAvatarStyle] = useState(initialAppearance.subagentAvatarStyle);
   // 设置 > 外观 > 天气效果的显示位置(home / session / both),同样只存在 daemon 配置里。
   const [weatherPlacement, setWeatherPlacement] = useState(initialAppearance.weatherPlacement);
+  // 设置 > 外观 > 首页「标题」两段文字(空串 = 内置文案),同样只存在 daemon 配置里。
+  const [homeTitleNoWorkspace, setHomeTitleNoWorkspace] = useState(initialAppearance.homeTitleNoWorkspace);
+  const [homeTitleWorkspace, setHomeTitleWorkspace] = useState(initialAppearance.homeTitleWorkspace);
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
@@ -490,6 +495,8 @@ export function App() {
     });
     setSubagentAvatarStyle(next.subagentAvatarStyle);
     setWeatherPlacement(next.weatherPlacement);
+    setHomeTitleNoWorkspace(next.homeTitleNoWorkspace);
+    setHomeTitleWorkspace(next.homeTitleWorkspace);
     setFollowUpPrompts(next.followUpPrompts);
     setHomeIntentPrompts(next.homeIntentPrompts);
     setBusySendMode(next.busySendMode);
@@ -526,6 +533,8 @@ export function App() {
         showThinking,
         sideChatRetention,
         codeTheme: bootstrapAppearance?.codeTheme ?? codeThemePreference,
+        homeTitleNoWorkspace,
+        homeTitleWorkspace,
       },
       apply: (next) => applyAppearanceRef.current(next),
       save: (payload) => api.setUiPreferences(payload),
@@ -545,6 +554,9 @@ export function App() {
   useCodeThemeToggle(() => changeAppearance({
     codeTheme: toggledCodeTheme({ effective: codeTheme, natural: naturalCodeTheme }),
   }));
+  // 设置 > 外观 > 首页的背景 / 图标图片(有图 = 自定义,没有 = 跟随主题)。
+  const homeAppearanceImages = useHomeAppearanceImages(authState);
+  const homeBackgroundImage = homeBackgroundCssValue(homeAppearanceImages.urls.background);
   const themeDownloads = useThemeDownloads({
     enabled: authState === 'ok' && showSettings,
     prepare: prepareTheme,
@@ -2340,6 +2352,10 @@ export function App() {
     guidedTourRun,
   });
 
+  // 新建任务首页正在显示:主题壁纸或自定义背景只铺在这一页。
+  const homePageVisible = view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents
+    && !activeRef?.plugins && !activeRef?.peer && !showSettings && !showFeedback;
+
   return (
     <DesktopAccountContext.Provider value={desktopAccount}>
     <SlashCommandsProvider workspaceHash={commandWorkspaceHash}>
@@ -2349,8 +2365,12 @@ export function App() {
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',
       ].join(' ')}
-      data-home-wallpaper={view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !activeRef?.peer && !showSettings && !showFeedback ? 'true' : undefined}
-      style={{ '--ace-home-sidebar-width': sidebarCollapsed ? '0px' : `${singleLayout.sidebar || 0}px` }}
+      data-home-wallpaper={homePageVisible && !homeBackgroundImage ? 'true' : undefined}
+      data-home-background={homePageVisible && homeBackgroundImage ? 'custom' : undefined}
+      style={{
+        '--ace-home-sidebar-width': sidebarCollapsed ? '0px' : `${singleLayout.sidebar || 0}px`,
+        ...(homeBackgroundImage ? { '--ace-home-custom-background-image': homeBackgroundImage } : {}),
+      }}
     >
       <SharingHost />
       <TopBar
@@ -2462,6 +2482,9 @@ export function App() {
                 auxiliaryTitle={activeSharedTaskTitle}
                 sessionRef={activeRef}
                 homeLogoEffectEnabled={homeLogoEffectEnabled}
+                homeTitleNoWorkspace={homeTitleNoWorkspace}
+                homeTitleWorkspace={homeTitleWorkspace}
+                homeIconUrl={homeAppearanceImages.urls.icon}
                 homeIntentSuggestions={homeIntentState.suggestions}
                 onHomeIntentPrompt={selectHomeIntentPrompt}
                 homeComposerDrafts={homeComposerDrafts}
@@ -2625,6 +2648,10 @@ export function App() {
             onThemeEffectsChange={(next) => changeAppearance({ themeEffects: next })}
             weatherPlacement={weatherPlacement}
             onWeatherPlacementChange={(next) => changeAppearance({ weatherPlacement: next })}
+            homeTitleNoWorkspace={homeTitleNoWorkspace}
+            homeTitleWorkspace={homeTitleWorkspace}
+            onHomeTitlesChange={changeAppearance}
+            homeAppearanceImages={homeAppearanceImages}
           />
         )}
         <ThemeDownloadFailureDialog failure={themeDownloads.failure} onClose={() => themeDownloads.controller.dismissFailure()} />

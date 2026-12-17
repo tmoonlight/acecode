@@ -177,6 +177,7 @@ void WebServer::Impl::register_routes() {
     register_loops();
     register_ui_preferences();
     register_themes();
+    register_home_appearance();
     register_history();
     register_files();
     register_file_import();

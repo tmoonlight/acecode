@@ -9854,6 +9854,96 @@ TEST(WebServerHttp, UiPreferencesCodeThemeRoundTrips) {
     EXPECT_EQ(fx.cfg.web_ui.code_theme, "auto");
 }
 
+// 场景:设置 > 外观 > 首页「标题」填了自己的两段文字,之后又改了别的外观设置,最后清空回到默认。
+// 期望:GET 默认两段都是空串(前端显示内置文案);单字段 PUT 只改那一段并落盘,改字号不会把它冲掉;
+// 带换行、超过 100 个字符、非字符串整笔 400,内存配置保持原值;PUT 空串回到默认且不再写进 config.json。
+TEST(WebServerHttp, UiPreferencesHomeTitleRoundTrips) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const auto initial = json::parse(cpr::Get(url).text);
+    EXPECT_EQ(initial["home_title_no_workspace"], "");
+    EXPECT_EQ(initial["home_title_workspace"], "");
+    const std::string custom = "\xe5\x9c\xa8 {workspace} \xe9\x87\x8c\xe5\xbf\x99\xe4\xbb\x80\xe4\xb9\x88";
+    auto saved = cpr::Put(url, headers, cpr::Body{json{{"home_title_workspace", custom}}.dump()});
+    ASSERT_EQ(saved.status_code, 200) << saved.text;
+    EXPECT_EQ(json::parse(saved.text)["home_title_workspace"], custom);
+    EXPECT_EQ(json::parse(saved.text)["home_title_no_workspace"], "");
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["home_title_workspace"], custom);
+    EXPECT_EQ(acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string()).web_ui.home_title_workspace, custom);
+    for (const auto& body : {json{{"home_title_no_workspace", "a\nb"}},
+                             json{{"home_title_no_workspace", std::string(101, 'x')}},
+                             json{{"home_title_workspace", 3}, {"font_size", "small"}}}) {
+        auto rejected = cpr::Put(url, headers, cpr::Body{body.dump()});
+        EXPECT_EQ(rejected.status_code, 400) << body.dump() << " " << rejected.text;
+    }
+    EXPECT_EQ(fx.cfg.web_ui.home_title_workspace, custom);
+    EXPECT_EQ(fx.cfg.web_ui.home_title_no_workspace, "");
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+    auto cleared = cpr::Put(url, headers, cpr::Body{R"({"home_title_workspace":""})"});
+    ASSERT_EQ(cleared.status_code, 200) << cleared.text;
+    EXPECT_EQ(fx.cfg.web_ui.home_title_workspace, "");
+    std::ifstream input(fx.tmp_dir / "config.json");
+    EXPECT_FALSE(json::parse(input)["web_ui"].contains("home_title_workspace"));
+}
+
+// 场景:设置 > 外观 > 首页「背景」「图标」上传自己的图片、换一张、再点「跟随主题」删掉。
+// 期望:一开始两张都是 null;PUT 一张 PNG 后状态里有版本号和类型,GET 取回的字节与上传的一致;
+// 换成 JPEG 后版本号变了、旧文件被清掉(目录里只剩一份背景);SVG / 文本这类认不出文件头的 415,
+// 超过 4 MiB 的图标 413,不认识的种类 404,失败都不动已有的图;DELETE 后回到 null,再取图 404。
+TEST(WebServerHttp, HomeAppearanceImagesUploadReplaceAndRemove) {
+    WebServerFixture fx;
+    const auto state_url = cpr::Url{fx.url("/api/config/home-appearance")};
+    const auto background_url = cpr::Url{fx.url("/api/config/home-appearance/background")};
+    const auto icon_url = cpr::Url{fx.url("/api/config/home-appearance/icon")};
+    const cpr::Header image_headers{{"Content-Type", "application/octet-stream"}};
+    const auto initial = json::parse(cpr::Get(state_url).text);
+    EXPECT_TRUE(initial["background"].is_null());
+    EXPECT_TRUE(initial["icon"].is_null());
+
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + "first-image-body";
+    auto put_png = cpr::Put(background_url, image_headers, cpr::Body{png});
+    ASSERT_EQ(put_png.status_code, 200) << put_png.text;
+    const auto after_png = json::parse(put_png.text);
+    ASSERT_TRUE(after_png["background"].is_object());
+    EXPECT_EQ(after_png["background"]["type"], "image/png");
+    const auto png_version = after_png["background"]["version"].get<std::string>();
+    EXPECT_EQ(png_version.size(), 16u);
+    EXPECT_TRUE(after_png["icon"].is_null());
+    auto fetched = cpr::Get(background_url);
+    ASSERT_EQ(fetched.status_code, 200);
+    EXPECT_EQ(fetched.text, png);
+    EXPECT_EQ(fetched.header["Content-Type"], "image/png");
+    EXPECT_EQ(fetched.header["X-Content-Type-Options"], "nosniff");
+
+    const std::string jpeg = std::string("\xFF\xD8\xFF\xE0", 4) + "second-image-body";
+    auto put_jpeg = cpr::Put(background_url, image_headers, cpr::Body{jpeg});
+    ASSERT_EQ(put_jpeg.status_code, 200) << put_jpeg.text;
+    const auto after_jpeg = json::parse(put_jpeg.text);
+    EXPECT_EQ(after_jpeg["background"]["type"], "image/jpeg");
+    EXPECT_NE(after_jpeg["background"]["version"], png_version);
+    EXPECT_EQ(cpr::Get(background_url).text, jpeg);
+    int background_files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(fx.tmp_dir / "home-appearance")) {
+        if (entry.path().filename().u8string().rfind("background-", 0) == 0) ++background_files;
+    }
+    EXPECT_EQ(background_files, 1);
+
+    EXPECT_EQ(cpr::Put(icon_url, image_headers, cpr::Body{std::string("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")}).status_code, 415);
+    EXPECT_EQ(cpr::Put(icon_url, image_headers, cpr::Body{std::string("\x89PNG\r\n\x1a\n", 8) + std::string(4 * 1024 * 1024, 'x')}).status_code, 413);
+    EXPECT_EQ(cpr::Put(cpr::Url{fx.url("/api/config/home-appearance/wallpaper")}, image_headers, cpr::Body{png}).status_code, 404);
+    const auto after_rejects = json::parse(cpr::Get(state_url).text);
+    EXPECT_TRUE(after_rejects["icon"].is_null());
+    EXPECT_EQ(after_rejects["background"]["type"], "image/jpeg");
+
+    auto removed = cpr::Delete(background_url);
+    ASSERT_EQ(removed.status_code, 200) << removed.text;
+    EXPECT_TRUE(json::parse(removed.text)["background"].is_null());
+    EXPECT_EQ(cpr::Get(background_url).status_code, 404);
+}
+
 // 场景:设置 > 常规 > 输入框 里关掉「显示预测消息」、把「后续消息处理方式」改成排队。
 // 期望:GET 默认返回预测开 + steer;单字段 PUT 只改那一项并落盘,之后改别的设置不会把它冲回默认;
 // 类型不对或不认识的值整笔 400,内存配置保持原值。
