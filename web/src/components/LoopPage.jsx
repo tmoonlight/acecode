@@ -179,7 +179,7 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
             </div>
           </Field>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5" role="group" aria-label="执行频率">
+          <div className="flex flex-wrap items-center gap-2.5" role="group" aria-label="执行频率">
             <span className="shrink-0 text-[12px] font-medium text-fg-2">执行频率</span>
             <div className="inline-flex shrink-0 rounded-md border border-border overflow-hidden">
               {[['period', '周期'], ['interval', '按间隔'], ['once', '单次']].map(([value, label]) => (
@@ -211,7 +211,7 @@ function AddLoopDialog({ loop = null, template = null, models, defaultModelName,
               </div>
             )}
             {form.scheduleKind === 'once' && <input type="datetime-local" aria-label="单次执行时间" className={inputClass('!w-[184px] shrink-0')} value={form.onceAt} onChange={(e) => update('onceAt', e.target.value)} />}
-            <label className="sm:ml-auto h-8 px-2.5 rounded-md border border-border bg-bg flex shrink-0 items-center gap-1.5 text-[11px] text-fg cursor-pointer">
+            <label className="ml-auto h-8 px-2.5 rounded-md border border-border bg-bg flex shrink-0 items-center gap-1.5 text-[11px] text-fg cursor-pointer">
               <input
                 type="checkbox"
                 checked={form.catchUpMissed !== false}
