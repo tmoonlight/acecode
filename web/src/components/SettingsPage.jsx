@@ -1688,17 +1688,6 @@ function SectionAppearance({
       </div>
       </>}
 
-      {homeAppearanceImages && <>
-      <div className="h-px bg-border my-5" />
-      <h3 className="text-[14px] font-semibold mb-3">首页</h3>
-      <HomeAppearanceSettings
-        titleNoWorkspace={homeTitleNoWorkspace}
-        titleWorkspace={homeTitleWorkspace}
-        onTitlesChange={onHomeTitlesChange}
-        images={homeAppearanceImages}
-      />
-      </>}
-
       <div className="h-px bg-border my-5" />
       <div className="text-[14px] font-semibold mb-1">字体大小</div>
       <div className="grid grid-cols-3 gap-1 p-1 rounded-lg border border-border bg-surface max-w-[240px]">
@@ -1748,6 +1737,16 @@ function SectionAppearance({
       </div>
       <div className="h-px bg-border my-5" />
       <SubagentAvatarStyleCards avatarStyle={subagentAvatarStyle} onAvatarStyleChange={onSubagentAvatarStyleChange} />
+      {homeAppearanceImages && <>
+      <div className="h-px bg-border my-5" />
+      <h3 className="text-[14px] font-semibold mb-3">首页</h3>
+      <HomeAppearanceSettings
+        titleNoWorkspace={homeTitleNoWorkspace}
+        titleWorkspace={homeTitleWorkspace}
+        onTitlesChange={onHomeTitlesChange}
+        images={homeAppearanceImages}
+      />
+      </>}
     </>
   );
 }
