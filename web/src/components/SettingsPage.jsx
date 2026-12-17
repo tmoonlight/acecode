@@ -231,6 +231,9 @@ export function SettingsPage({
   onHomeTitlesChange = () => {},
   homeIconHidden = false,
   onHomeIconHiddenChange = () => {},
+  homeIconSize,
+  homeIconShape,
+  onHomeIconStyleChange = () => {},
   homeAppearanceImages = null,
 }) {
   const {
@@ -579,6 +582,9 @@ export function SettingsPage({
               onHomeTitlesChange={onHomeTitlesChange}
               homeIconHidden={homeIconHidden}
               onHomeIconHiddenChange={onHomeIconHiddenChange}
+              homeIconSize={homeIconSize}
+              homeIconShape={homeIconShape}
+              onHomeIconStyleChange={onHomeIconStyleChange}
               homeAppearanceImages={homeAppearanceImages}
             />
           )}
@@ -1628,6 +1634,9 @@ function SectionAppearance({
   onHomeTitlesChange,
   homeIconHidden,
   onHomeIconHiddenChange,
+  homeIconSize,
+  homeIconShape,
+  onHomeIconStyleChange,
   homeAppearanceImages,
 }) {
   return (
@@ -1752,6 +1761,9 @@ function SectionAppearance({
         onTitlesChange={onHomeTitlesChange}
         iconHidden={homeIconHidden}
         onIconHiddenChange={onHomeIconHiddenChange}
+        iconSize={homeIconSize}
+        iconShape={homeIconShape}
+        onIconStyleChange={onHomeIconStyleChange}
         images={homeAppearanceImages}
       />
       </>}

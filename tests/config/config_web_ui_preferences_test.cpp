@@ -4,6 +4,7 @@
 
 #include "config/config.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -789,6 +790,53 @@ TEST(ConfigWebUiPreferencesHomeIcon, HiddenFlagDefaultsOffAndRoundTrips) {
     const auto loaded = load_config_from_path(path.string());
     EXPECT_FALSE(loaded.web_ui.home_icon_hidden);
     EXPECT_EQ(loaded.web_ui.font_size, "large");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// 场景:设置 > 外观 > 首页「图标」选了自己的图,把尺寸改成 96px、裁切改成圆形(web_ui.home_icon_size /
+// home_icon_shape)。
+// 期望:默认 48 / fit 且不落盘;改过的值写进去能读回;尺寸越界(23、161)、是小数或字符串、形状不认识时
+// 按默认加载,不影响同段的其它外观设置;validate_config 对越界值报错。
+TEST(ConfigWebUiPreferencesHomeIcon, SizeAndShapeDefaultAndRoundTrip) {
+    EXPECT_EQ(WebUiPreferencesConfig{}.home_icon_size, 48);
+    EXPECT_EQ(WebUiPreferencesConfig{}.home_icon_shape, "fit");
+    const auto path = temp_config_path("home-icon-style");
+    AppConfig cfg;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    cfg.web_ui.home_icon_size = 96;
+    cfg.web_ui.home_icon_shape = "circle";
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        const auto saved = nlohmann::json::parse(input)["web_ui"];
+        EXPECT_EQ(saved["home_icon_size"], 96);
+        EXPECT_EQ(saved["home_icon_shape"], "circle");
+    }
+    auto loaded = load_config_from_path(path.string());
+    EXPECT_EQ(loaded.web_ui.home_icon_size, 96);
+    EXPECT_EQ(loaded.web_ui.home_icon_shape, "circle");
+    for (const auto& bad_size : {nlohmann::json(23), nlohmann::json(161), nlohmann::json(64.5), nlohmann::json("64")}) {
+        write_json(path, {{"web_ui", {{"font_size", "large"}, {"home_icon_size", bad_size}, {"home_icon_shape", "star"}}}});
+        loaded = load_config_from_path(path.string());
+        EXPECT_EQ(loaded.web_ui.home_icon_size, 48) << bad_size.dump();
+        EXPECT_EQ(loaded.web_ui.home_icon_shape, "fit");
+        EXPECT_EQ(loaded.web_ui.font_size, "large");
+    }
+    AppConfig invalid;
+    invalid.web_ui.home_icon_size = 200;
+    invalid.web_ui.home_icon_shape = "star";
+    const auto errors = validate_config(invalid);
+    EXPECT_NE(std::find_if(errors.begin(), errors.end(), [](const std::string& e) {
+        return e.find("home_icon_size") != std::string::npos;
+    }), errors.end());
+    EXPECT_NE(std::find_if(errors.begin(), errors.end(), [](const std::string& e) {
+        return e.find("home_icon_shape") != std::string::npos;
+    }), errors.end());
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }

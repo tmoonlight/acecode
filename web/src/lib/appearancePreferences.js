@@ -11,7 +11,13 @@ import { DEFAULT_BUSY_SEND_MODE, normalizeBusySendMode } from './inputBarState.j
 import { DEFAULT_CODE_THEME, normalizeCodeTheme } from './codeTheme.js';
 import { DEFAULT_SIDE_CHAT_RETENTION, normalizeSideChatRetention } from './sideChatRetention.js';
 import { DEFAULT_WEATHER_PLACEMENT, normalizeWeatherPlacement } from './weatherPlacement.js';
-import { normalizeHomeTitleText } from './homeAppearance.js';
+import {
+  HOME_ICON_SHAPE_DEFAULT,
+  HOME_ICON_SIZE_DEFAULT,
+  normalizeHomeIconShape,
+  normalizeHomeIconSize,
+  normalizeHomeTitleText,
+} from './homeAppearance.js';
 
 export const APPEARANCE_THEME_VALUES = Object.freeze(['system', 'light', 'dark']);
 // 设置 > 外观 > 子代理头像:花瓣(geometric,默认)/ 像素小人(pixel)。
@@ -49,6 +55,9 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   homeTitleWorkspace: '',
   // 同组「图标」选了「无」:首页标题上方不画图标。默认关。
   homeIconHidden: false,
+  // 同组:自定义图标的尺寸(px)和裁切形状(fit / rect / rounded / circle)。
+  homeIconSize: HOME_ICON_SIZE_DEFAULT,
+  homeIconShape: HOME_ICON_SHAPE_DEFAULT,
 });
 
 const FONT_SIZE_SET = new Set(FONT_SIZE_VALUES);
@@ -168,6 +177,15 @@ function inputHomeIconHidden(value) {
   return (value?.home_icon_hidden ?? value?.homeIconHidden) === true;
 }
 
+// 旧 daemon 不返回这两个键、或值不合规时按默认(48px、不裁切)。
+function inputHomeIconSize(value) {
+  return normalizeHomeIconSize(value?.home_icon_size ?? value?.homeIconSize);
+}
+
+function inputHomeIconShape(value) {
+  return normalizeHomeIconShape(value?.home_icon_shape ?? value?.homeIconShape);
+}
+
 function codeThemeAfterPatch(current, patch) {
   const explicit = patch?.codeTheme ?? patch?.code_theme;
   if (explicit !== undefined) return explicit;
@@ -216,6 +234,8 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
     homeTitleWorkspace: inputHomeTitleWorkspace(value),
     homeIconHidden: inputHomeIconHidden(value),
+    homeIconSize: inputHomeIconSize(value),
+    homeIconShape: inputHomeIconShape(value),
   };
 }
 
@@ -250,6 +270,8 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
     homeTitleWorkspace: inputHomeTitleWorkspace(value),
     homeIconHidden: inputHomeIconHidden(value),
+    homeIconSize: inputHomeIconSize(value),
+    homeIconShape: inputHomeIconShape(value),
   };
 }
 
@@ -319,6 +341,12 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     homeIconHidden: patch?.homeIconHidden
       ?? patch?.home_icon_hidden
       ?? current?.homeIconHidden,
+    homeIconSize: patch?.homeIconSize
+      ?? patch?.home_icon_size
+      ?? current?.homeIconSize,
+    homeIconShape: patch?.homeIconShape
+      ?? patch?.home_icon_shape
+      ?? current?.homeIconShape,
   }, scope);
 }
 
@@ -347,6 +375,8 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     home_title_no_workspace: normalized.homeTitleNoWorkspace,
     home_title_workspace: normalized.homeTitleWorkspace,
     home_icon_hidden: normalized.homeIconHidden,
+    home_icon_size: normalized.homeIconSize,
+    home_icon_shape: normalized.homeIconShape,
   };
 }
 

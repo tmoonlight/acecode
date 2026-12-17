@@ -576,9 +576,10 @@ html[data-theme-chrome="hud"] .ace-chat-transcript-scroll::-webkit-scrollbar-tra
 /* The dark-mode logo glow also lives on ::before (translate, mask, gradient);
    reset all of it so the ring is centred and the glow does not double up. */
 :root[data-theme-chrome="hud"] .ace-home-content > .ace-home-logo::before {
-  width: 78px;
-  height: 78px;
-  margin: -39px 0 0 -39px;
+  /* The rings follow the home icon size (Settings > Appearance > Home): 78px at the default 48px. */
+  width: calc(var(--ace-home-logo-size, 48px) * 1.625);
+  height: calc(var(--ace-home-logo-size, 48px) * 1.625);
+  margin: calc(var(--ace-home-logo-size, 48px) * -0.8125) 0 0 calc(var(--ace-home-logo-size, 48px) * -0.8125);
   transform: none;
   background: none;
   -webkit-mask: none;
@@ -586,9 +587,9 @@ html[data-theme-chrome="hud"] .ace-chat-transcript-scroll::-webkit-scrollbar-tra
   border: 1px dashed rgba(var(--ace-accent-rgb), .55);
 }
 :root[data-theme-chrome="hud"] .ace-home-content > .ace-home-logo::after {
-  width: 96px;
-  height: 96px;
-  margin: -48px 0 0 -48px;
+  width: calc(var(--ace-home-logo-size, 48px) * 2);
+  height: calc(var(--ace-home-logo-size, 48px) * 2);
+  margin: calc(var(--ace-home-logo-size, 48px) * -1) 0 0 calc(var(--ace-home-logo-size, 48px) * -1);
   background: conic-gradient(var(--ace-accent) 0 38deg, transparent 0 120deg, var(--ace-accent) 0 142deg, transparent 0 240deg, var(--ace-accent) 0 252deg, transparent 0);
   -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px) calc(100% - .5px), transparent 100%);
   mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px) calc(100% - .5px), transparent 100%);

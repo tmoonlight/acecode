@@ -5,7 +5,10 @@ import {
   homeAppearanceImageProblem,
   homeBackgroundCssValue,
   normalizeHomeAppearanceImages,
+  normalizeHomeIconShape,
+  normalizeHomeIconSize,
   normalizeHomeTitleText,
+  parseHomeIconSizeInput,
 } from './homeAppearance.js';
 
 async function run(name, fn) {
@@ -196,4 +199,23 @@ await run('停用时释放地址并作废进行中的请求', async () => {
   assert.match(store.getSnapshot().urls.background, /^blob:test\/background-1111/);
   store.deactivate();
   assert.equal(urls.revoked.length, 1);
+});
+
+// 场景:设置 > 外观 > 首页「图标」选了自己的图后可以调尺寸(24~160px)和裁切形状。
+// 期望:读配置时不是范围内整数的尺寸(旧 daemon 不返回、手改成小数 / 字符串 / 越界)一律回到 48;
+// 输入框里的数字四舍五入并夹到上下限,不是数字返回 null(界面恢复原值、不保存);
+// 不认识的形状回到 fit(整图不裁切,即加这项设置之前的样子)。
+await run('首页图标尺寸与裁切形状的取值规则', () => {
+  assert.equal(normalizeHomeIconSize(undefined), 48);
+  assert.equal(normalizeHomeIconSize(96), 96);
+  assert.equal(normalizeHomeIconSize(24), 24);
+  assert.equal(normalizeHomeIconSize(160), 160);
+  for (const bad of [23, 161, 48.5, '96', null, true]) assert.equal(normalizeHomeIconSize(bad), 48);
+  assert.equal(parseHomeIconSizeInput('64'), 64);
+  assert.equal(parseHomeIconSizeInput(' 63.6 '), 64);
+  assert.equal(parseHomeIconSizeInput('5'), 24);
+  assert.equal(parseHomeIconSizeInput('999'), 160);
+  for (const bad of ['', 'abc', '-10', '1e3']) assert.equal(parseHomeIconSizeInput(bad), null);
+  for (const shape of ['fit', 'rect', 'rounded', 'circle']) assert.equal(normalizeHomeIconShape(shape), shape);
+  for (const bad of [undefined, '', 'square', 'CIRCLE']) assert.equal(normalizeHomeIconShape(bad), 'fit');
 });

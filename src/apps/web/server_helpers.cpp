@@ -142,6 +142,8 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"home_title_no_workspace", cfg.home_title_no_workspace},
         {"home_title_workspace", cfg.home_title_workspace},
         {"home_icon_hidden", cfg.home_icon_hidden},
+        {"home_icon_size", cfg.home_icon_size},
+        {"home_icon_shape", cfg.home_icon_shape},
     };
 }
 

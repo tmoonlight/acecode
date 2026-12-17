@@ -16,7 +16,7 @@ import {
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
   followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
-  homeTitleNoWorkspace: '', homeTitleWorkspace: '', homeIconHidden: false,
+  homeTitleNoWorkspace: '', homeTitleWorkspace: '', homeIconHidden: false, homeIconSize: 48, homeIconShape: 'fit',
 });
 
 async function run(name, fn) {
@@ -133,6 +133,8 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     home_title_no_workspace: '',
     home_title_workspace: '',
     home_icon_hidden: false,
+    home_icon_size: 48,
+    home_icon_shape: 'fit',
   });
 });
 
@@ -373,6 +375,35 @@ await run('首页图标「无」缺省关闭，经启动注入、API、其它偏
   assert.equal(saves[0].home_icon_hidden, true);
   await controller.change({ homeIconHidden: false });
   assert.equal(saves.at(-1).home_icon_hidden, false);
+});
+
+// 场景:设置 > 外观 > 首页「图标」选了自己的图,把尺寸改成 96、裁切改成圆形。
+// 期望:缺省 48px / 不裁切,旧 daemon 不返回、值不合规都按缺省;启动注入带着的值第一帧就生效;
+// 之后改别的外观设置,整份快照里仍带着这两项;改其中一项不动另一项。
+await run('首页图标尺寸与裁切经启动注入、API、其它偏好修改后保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).homeIconSize, 48);
+  assert.equal(normalizeAppearancePreferences({}).homeIconShape, 'fit');
+  assert.equal(normalizeAppearancePreferences({ home_icon_size: 500, home_icon_shape: 'star' }).homeIconSize, 48);
+  assert.equal(normalizeAppearancePreferences({ home_icon_size: 500, home_icon_shape: 'star' }).homeIconShape, 'fit');
+  const canonical = { theme: 'system', color_theme: 'blue', font_size: 'medium', home_icon_size: 96, home_icon_shape: 'circle' };
+  const initial = initialAppearancePreferences({ __ACECODE_APPEARANCE__: canonical });
+  assert.equal(initial.homeIconSize, 96);
+  assert.equal(initial.homeIconShape, 'circle');
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {},
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore(canonical), true);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves[0].home_icon_size, 96);
+  assert.equal(saves[0].home_icon_shape, 'circle');
+  await controller.change({ homeIconShape: 'rounded' });
+  assert.equal(saves.at(-1).home_icon_shape, 'rounded');
+  assert.equal(saves.at(-1).home_icon_size, 96);
+  await controller.change({ homeIconSize: 64 });
+  assert.equal(saves.at(-1).home_icon_size, 64);
+  assert.equal(saves.at(-1).home_icon_shape, 'rounded');
 });
 
 await run('消息折叠切换立即更新，保存失败恢复确认值，连续切换按最后选择落盘', async () => {

@@ -4701,7 +4701,9 @@ Returns:
   "code_theme": "auto",
   "home_title_no_workspace": "",
   "home_title_workspace": "",
-  "home_icon_hidden": false
+  "home_icon_hidden": false,
+  "home_icon_size": 48,
+  "home_icon_shape": "fit"
 }
 ```
 
@@ -4808,6 +4810,17 @@ of the same group are pictures, not preferences: see
 nor a custom picture (choosing it also deletes a custom one). Persisted
 (omitted from config.json while `false`), included in the Desktop appearance
 bootstrap, rejected with `400` when not a boolean.
+
+`home_icon_size` (integer CSS pixels, `24`-`160`, default `48`) and
+`home_icon_shape` (`fit` | `rect` | `rounded` | `circle`, default `fit`) style a
+custom icon picture only; the theme's own logo ignores them. `fit` shows the
+whole picture inside the square (the behaviour before these settings existed);
+the other three fill the square and cut what sticks out into a square, a
+rounded square or a circle. Both are persisted (omitted from config.json while
+at their defaults) and included in the Desktop appearance bootstrap. A size that
+is not an integer in range, or an unknown shape, is rejected with `400` and the
+whole request changes nothing; a config file holding such a value loads the
+default.
 
 ### `PUT /api/config/ui-preferences`
 

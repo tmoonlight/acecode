@@ -542,6 +542,10 @@ std::vector<std::string> validate_config(const AppConfig& cfg) {
     if (!is_valid_web_ui_home_title(cfg.web_ui.home_title_no_workspace) ||
         !is_valid_web_ui_home_title(cfg.web_ui.home_title_workspace))
         errors.push_back("web_ui.home_title_* must be at most 100 characters without control characters");
+    if (!is_valid_web_ui_home_icon_size(cfg.web_ui.home_icon_size))
+        errors.push_back("web_ui.home_icon_size must be between 24 and 160");
+    if (!is_valid_web_ui_home_icon_shape(cfg.web_ui.home_icon_shape))
+        errors.push_back("web_ui.home_icon_shape must be one of: fit, rect, rounded, circle");
     if (cfg.web.remote_port < 0 || cfg.web.remote_port > 65535) {
         errors.push_back(
             "web.remote_port out of range (0-65535): " +
@@ -1151,6 +1155,12 @@ static AppConfig load_config_from_path_once(
                         cfg.web_ui.code_theme = uij["code_theme"].get<std::string>();
                     if (uij.contains("home_icon_hidden") && uij["home_icon_hidden"].is_boolean())
                         cfg.web_ui.home_icon_hidden = uij["home_icon_hidden"].get<bool>();
+                    if (uij.contains("home_icon_size") && uij["home_icon_size"].is_number_integer() &&
+                        is_valid_web_ui_home_icon_size(uij["home_icon_size"].get<long long>()))
+                        cfg.web_ui.home_icon_size = uij["home_icon_size"].get<int>();
+                    if (uij.contains("home_icon_shape") && uij["home_icon_shape"].is_string() &&
+                        is_valid_web_ui_home_icon_shape(uij["home_icon_shape"].get<std::string>()))
+                        cfg.web_ui.home_icon_shape = uij["home_icon_shape"].get<std::string>();
                     for (auto [key, target] : {std::pair{"home_title_no_workspace", &cfg.web_ui.home_title_no_workspace},
                                                std::pair{"home_title_workspace", &cfg.web_ui.home_title_workspace}}) {
                         if (uij.contains(key) && uij[key].is_string() &&
@@ -2376,6 +2386,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["home_title_no_workspace"] = cfg.web_ui.home_title_no_workspace;
         if (!cfg.web_ui.home_title_workspace.empty()) web_uij["home_title_workspace"] = cfg.web_ui.home_title_workspace;
         if (cfg.web_ui.home_icon_hidden) web_uij["home_icon_hidden"] = true;
+        if (cfg.web_ui.home_icon_size != web_ui_d.home_icon_size) web_uij["home_icon_size"] = cfg.web_ui.home_icon_size;
+        if (cfg.web_ui.home_icon_shape != web_ui_d.home_icon_shape) web_uij["home_icon_shape"] = cfg.web_ui.home_icon_shape;
         if (!web_uij.empty()) j["web_ui"] = std::move(web_uij);
 
         if (auto memj = memory_config_to_json(cfg.memory); !memj.empty()) j["memory"] = std::move(memj);

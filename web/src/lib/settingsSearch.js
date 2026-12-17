@@ -26,7 +26,7 @@ export function settingsSearchEntries(developerModeUnlocked = false) {
     ['appearance', '显示任务时间', 'sidebar task time timestamp'],
     ['appearance', '消息自动折叠', '会话 conversation messages auto collapse fold expand tools'],
     ['appearance', '子代理头像', 'subagent sub-agent agent avatar portrait icon style petal flower geometric pixel 子代理 智能体 头像 图标 花瓣 几何图形 像素小人'],
-    ['appearance', '首页', 'home page new task background wallpaper image icon logo title heading text custom follow theme workspace 首页 新建任务 背景 壁纸 图片 图标 标题 文字 文本 自定义 跟随主题 工作区'],
+    ['appearance', '首页', 'home page new task background wallpaper image icon logo size crop shape circle rounded title heading text custom follow theme workspace 首页 新建任务 背景 壁纸 图片 图标 尺寸 大小 裁切 圆形 圆角 标题 文字 文本 自定义 跟随主题 工作区'],
     ['shortcuts', '搜索快捷键', 'keyboard shortcuts hotkeys 快捷键 键盘 搜索 前进 后退 思维深度 Ctrl Alt Cmd Command Option ⌘'],
     ['config', '升级服务 URL', 'upgrade update service url'],
     ['config', '自动更新', 'automatic update upgrade'],

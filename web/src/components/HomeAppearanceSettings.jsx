@@ -2,10 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { clsx } from '../lib/format.js';
 import {
   HOME_APPEARANCE_IMAGE_TYPES,
+  HOME_ICON_SIZE_MAX,
+  HOME_ICON_SIZE_MIN,
   HOME_TITLE_MAX_LENGTH,
   homeAppearanceImageProblem,
   homeAppearanceUploadErrorText,
+  normalizeHomeIconShape,
+  normalizeHomeIconSize,
   normalizeHomeTitleText,
+  parseHomeIconSizeInput,
 } from '../lib/homeAppearance.js';
 import { toast } from './Toast.jsx';
 
@@ -15,6 +20,21 @@ const MODE_OPTIONS = [
 ];
 // 图标可以为空:多一个「无」,首页标题上方什么都不画。
 const ICON_MODE_OPTIONS = [...MODE_OPTIONS, { key: 'none', label: '无' }];
+// 自定义图标的裁切形状,与 lib/homeAppearance.js 的 HOME_ICON_SHAPES 一一对应。
+const ICON_SHAPE_OPTIONS = [
+  { key: 'fit', label: '不裁切' },
+  { key: 'rect', label: '矩形' },
+  { key: 'rounded', label: '圆角矩形' },
+  { key: 'circle', label: '圆形' },
+];
+const MODE_GRID_COLUMNS = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' };
+// 设置页缩略图跟着裁切形状变,看一眼就知道首页上会是什么样。
+const ICON_THUMB_SHAPE_CLASS = {
+  fit: 'object-contain rounded',
+  rect: 'object-cover',
+  rounded: 'object-cover rounded-[22%]',
+  circle: 'object-cover rounded-full',
+};
 
 function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, options = MODE_OPTIONS }) {
   return (
@@ -23,7 +43,7 @@ function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, option
       aria-labelledby={labelledBy}
       className={clsx(
         'grid gap-1 p-0.5 rounded-lg border border-border bg-surface-alt shrink-0',
-        options.length === 3 ? 'grid-cols-3' : 'grid-cols-2',
+        MODE_GRID_COLUMNS[options.length] || 'grid-cols-2',
       )}
     >
       {options.map((option) => {
@@ -50,7 +70,7 @@ function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, option
 }
 
 // allowNone:多一个「无」(只有图标有)。hidden 为真时就是「无」,哪怕还存着图。
-function ImageRow({ kind, label, image, url, busy, onChosen, onRemove, allowNone = false, hidden = false, onHiddenChange }) {
+function ImageRow({ kind, label, image, url, busy, onChosen, onRemove, allowNone = false, hidden = false, onHiddenChange, thumbClassName = '', children = null }) {
   const labelId = `settings-home-${kind}-label`;
   const fileInput = useRef(null);
   const pick = () => fileInput.current?.click();
@@ -92,8 +112,8 @@ function ImageRow({ kind, label, image, url, busy, onChosen, onRemove, allowNone
             alt=""
             draggable={false}
             className={clsx(
-              'h-12 rounded border border-border bg-surface-alt',
-              kind === 'icon' ? 'w-12 object-contain' : 'w-20 object-cover',
+              'h-12 border border-border bg-surface-alt',
+              kind === 'icon' ? clsx('w-12', thumbClassName) : 'w-20 rounded object-cover',
             )}
           />
           <button
@@ -106,6 +126,66 @@ function ImageRow({ kind, label, image, url, busy, onChosen, onRemove, allowNone
           </button>
         </div>
       )}
+      {mode === 'custom' && children}
+    </div>
+  );
+}
+
+// 尺寸输入框:打字时只改草稿,失焦或回车才保存(每次保存都是整份外观偏好)。
+// 不是数字就退回原值,超出范围夹到上下限。
+function IconSizeField({ value, disabled, onCommit }) {
+  const [draft, setDraft] = useState(String(value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setDraft(String(value));
+  }, [value]);
+  const commit = () => {
+    const next = parseHomeIconSizeInput(draft);
+    setDraft(String(next ?? value));
+    if (next !== null && next !== value) onCommit(next);
+  };
+  return (
+    <div className="flex items-center gap-1.5">
+      <input
+        type="number"
+        min={HOME_ICON_SIZE_MIN}
+        max={HOME_ICON_SIZE_MAX}
+        step={1}
+        value={draft}
+        disabled={disabled}
+        aria-labelledby="settings-home-icon-size-label"
+        data-home-icon-size-field="true"
+        onFocus={() => { focused.current = true; }}
+        onBlur={() => { focused.current = false; commit(); }}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+        }}
+        className="w-16 h-7 px-2 text-[12px] text-center rounded-md border border-border bg-surface-alt text-fg outline-none focus:border-accent transition disabled:opacity-60"
+      />
+      <span className="text-[12px] text-fg-mute">px</span>
+    </div>
+  );
+}
+
+function IconStyleFields({ size, shape, disabled, onChange }) {
+  return (
+    <div className="flex flex-col gap-2 mt-2.5" data-home-icon-style="true">
+      <div className="flex items-center justify-between gap-3">
+        <span id="settings-home-icon-size-label" className="text-[12px] text-fg-mute whitespace-nowrap">尺寸</span>
+        <IconSizeField value={size} disabled={disabled} onCommit={(next) => onChange({ homeIconSize: next })} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <span id="settings-home-icon-shape-label" className="text-[12px] text-fg-mute whitespace-nowrap">裁切</span>
+        <ModeSwitch
+          name="icon-shape"
+          labelledBy="settings-home-icon-shape-label"
+          mode={shape}
+          disabled={disabled}
+          options={ICON_SHAPE_OPTIONS}
+          onChange={(next) => onChange({ homeIconShape: next })}
+        />
+      </div>
     </div>
   );
 }
@@ -152,8 +232,13 @@ export function HomeAppearanceSettings({
   onTitlesChange = () => {},
   iconHidden = false,
   onIconHiddenChange = () => {},
+  iconSize,
+  iconShape,
+  onIconStyleChange = () => {},
   images,
 }) {
+  const homeIconSize = normalizeHomeIconSize(iconSize);
+  const homeIconShape = normalizeHomeIconShape(iconShape);
   const [busyKind, setBusyKind] = useState('');
   const [titleEditing, setTitleEditing] = useState(false);
   const titleCustom = titleEditing || !!titleNoWorkspace || !!titleWorkspace;
@@ -204,7 +289,15 @@ export function HomeAppearanceSettings({
         allowNone
         hidden={iconHidden}
         onHiddenChange={onIconHiddenChange}
-      />
+        thumbClassName={ICON_THUMB_SHAPE_CLASS[homeIconShape]}
+      >
+        <IconStyleFields
+          size={homeIconSize}
+          shape={homeIconShape}
+          disabled={busyKind === 'icon'}
+          onChange={onIconStyleChange}
+        />
+      </ImageRow>
       <div className="flex flex-col px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2 max-w-md" data-home-appearance-row="title">
         <div className="flex items-center justify-between gap-3">
           <div id="settings-home-title-label" className="text-[13px] font-normal">标题</div>

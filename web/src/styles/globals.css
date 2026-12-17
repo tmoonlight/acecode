@@ -3355,6 +3355,16 @@ body {
   pointer-events: none;
   user-select: none;
 }
+/* 「裁切」:矩形 / 圆角矩形 / 圆形把方框铺满再裁;不裁切(fit)保持上面的整图。 */
+.ace-home-logo:is([data-home-icon-shape="rect"], [data-home-icon-shape="rounded"], [data-home-icon-shape="circle"]) .ace-home-logo-image {
+  object-fit: cover;
+}
+.ace-home-logo[data-home-icon-shape="rounded"] .ace-home-logo-image {
+  border-radius: 22%;
+}
+.ace-home-logo[data-home-icon-shape="circle"] .ace-home-logo-image {
+  border-radius: 50%;
+}
 .ace-home-title {
   margin: 0 0 16px;
   text-align: center;

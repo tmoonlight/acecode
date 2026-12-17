@@ -455,6 +455,8 @@ export function App() {
   const [homeTitleNoWorkspace, setHomeTitleNoWorkspace] = useState(initialAppearance.homeTitleNoWorkspace);
   const [homeTitleWorkspace, setHomeTitleWorkspace] = useState(initialAppearance.homeTitleWorkspace);
   const [homeIconHidden, setHomeIconHidden] = useState(initialAppearance.homeIconHidden);
+  const [homeIconSize, setHomeIconSize] = useState(initialAppearance.homeIconSize);
+  const [homeIconShape, setHomeIconShape] = useState(initialAppearance.homeIconShape);
   // 设置 > 常规 > 输入框:显示预测消息、后续消息处理方式。同样只存在 daemon 配置里。
   const [followUpPrompts, setFollowUpPrompts] = useState(initialAppearance.followUpPrompts);
   const [busySendMode, setBusySendMode] = useState(initialAppearance.busySendMode);
@@ -499,6 +501,8 @@ export function App() {
     setHomeTitleNoWorkspace(next.homeTitleNoWorkspace);
     setHomeTitleWorkspace(next.homeTitleWorkspace);
     setHomeIconHidden(next.homeIconHidden);
+    setHomeIconSize(next.homeIconSize);
+    setHomeIconShape(next.homeIconShape);
     setFollowUpPrompts(next.followUpPrompts);
     setHomeIntentPrompts(next.homeIntentPrompts);
     setBusySendMode(next.busySendMode);
@@ -538,6 +542,8 @@ export function App() {
         homeTitleNoWorkspace,
         homeTitleWorkspace,
         homeIconHidden,
+        homeIconSize,
+        homeIconShape,
       },
       apply: (next) => applyAppearanceRef.current(next),
       save: (payload) => api.setUiPreferences(payload),
@@ -2489,6 +2495,8 @@ export function App() {
                 homeTitleWorkspace={homeTitleWorkspace}
                 homeIconUrl={homeAppearanceImages.urls.icon}
                 homeIconHidden={homeIconHidden}
+                homeIconSize={homeIconSize}
+                homeIconShape={homeIconShape}
                 homeIntentSuggestions={homeIntentState.suggestions}
                 onHomeIntentPrompt={selectHomeIntentPrompt}
                 homeComposerDrafts={homeComposerDrafts}
@@ -2657,6 +2665,9 @@ export function App() {
             onHomeTitlesChange={changeAppearance}
             homeIconHidden={homeIconHidden}
             onHomeIconHiddenChange={(next) => changeAppearance({ homeIconHidden: next })}
+            homeIconSize={homeIconSize}
+            homeIconShape={homeIconShape}
+            onHomeIconStyleChange={changeAppearance}
             homeAppearanceImages={homeAppearanceImages}
           />
         )}

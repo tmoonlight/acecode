@@ -34,6 +34,34 @@ export function customHomeTitle({ noWorkspace, workspaceName = '', noWorkspaceTi
   return template.split(HOME_TITLE_WORKSPACE_TOKEN).join(String(workspaceName || ''));
 }
 
+// 同组「图标」选了自己的图时的尺寸(CSS 像素)和裁切形状,与 daemon 的
+// is_valid_web_ui_home_icon_size / is_valid_web_ui_home_icon_shape 同口径。
+// fit = 整张图按比例放进方框、不裁切(以前的样子);rect / rounded / circle 把方框
+// 铺满,多出来的部分按形状裁掉。主题自带的动态 Logo 不受这两项影响。
+export const HOME_ICON_SIZE_DEFAULT = 48;
+export const HOME_ICON_SIZE_MIN = 24;
+export const HOME_ICON_SIZE_MAX = 160;
+export const HOME_ICON_SHAPES = Object.freeze(['fit', 'rect', 'rounded', 'circle']);
+export const HOME_ICON_SHAPE_DEFAULT = 'fit';
+
+// 读配置用:不是范围内的整数(旧 daemon 没有这个键、手改坏了)一律按默认。
+export function normalizeHomeIconSize(value) {
+  return Number.isInteger(value) && value >= HOME_ICON_SIZE_MIN && value <= HOME_ICON_SIZE_MAX
+    ? value
+    : HOME_ICON_SIZE_DEFAULT;
+}
+
+// 设置页输入框里的文字:是数字就四舍五入并夹到范围内;不是数字返回 null(恢复原值)。
+export function parseHomeIconSizeInput(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  return Math.min(HOME_ICON_SIZE_MAX, Math.max(HOME_ICON_SIZE_MIN, Math.round(Number(trimmed))));
+}
+
+export function normalizeHomeIconShape(value) {
+  return HOME_ICON_SHAPES.includes(value) ? value : HOME_ICON_SHAPE_DEFAULT;
+}
+
 function normalizeImageEntry(value) {
   if (!value || typeof value !== 'object') return null;
   const version = typeof value.version === 'string' && /^[0-9a-f]{16}$/.test(value.version) ? value.version : '';

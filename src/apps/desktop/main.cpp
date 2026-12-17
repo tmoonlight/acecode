@@ -2250,6 +2250,8 @@ int main(int argc, char** argv) {
         {"home_title_no_workspace", desktop_cfg.web_ui.home_title_no_workspace},
         {"home_title_workspace", desktop_cfg.web_ui.home_title_workspace},
         {"home_icon_hidden", desktop_cfg.web_ui.home_icon_hidden},
+        {"home_icon_size", desktop_cfg.web_ui.home_icon_size},
+        {"home_icon_shape", desktop_cfg.web_ui.home_icon_shape},
     }.dump(-1, ' ', true);
     const std::string startup_bootstrap = startup_timeline.snapshot_json();
     host.init_script(acecode::desktop::locale_bootstrap_script(

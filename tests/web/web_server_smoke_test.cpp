@@ -9912,6 +9912,40 @@ TEST(WebServerHttp, UiPreferencesHomeIconHiddenRoundTrips) {
     EXPECT_FALSE(fx.cfg.web_ui.home_icon_hidden);
 }
 
+// 场景:设置 > 外观 > 首页「图标」选了自己的图后改尺寸和裁切,之后再改别的外观设置。
+// 期望:GET 默认 48 / fit;PUT 96 + circle 落盘,改字号不会把它们冲掉;尺寸越界、是小数或布尔,
+// 形状不认识时整笔 400 且不改内存里的任何值(包括同一笔里的字号)。
+TEST(WebServerHttp, UiPreferencesHomeIconSizeAndShapeRoundTrip) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const auto initial = json::parse(cpr::Get(url).text);
+    EXPECT_EQ(initial["home_icon_size"], 48);
+    EXPECT_EQ(initial["home_icon_shape"], "fit");
+    auto styled = cpr::Put(url, headers, cpr::Body{R"({"home_icon_size":96,"home_icon_shape":"circle"})"});
+    ASSERT_EQ(styled.status_code, 200) << styled.text;
+    EXPECT_EQ(json::parse(styled.text)["home_icon_size"], 96);
+    EXPECT_EQ(json::parse(styled.text)["home_icon_shape"], "circle");
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["home_icon_size"], 96);
+    const auto saved = acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string());
+    EXPECT_EQ(saved.web_ui.home_icon_size, 96);
+    EXPECT_EQ(saved.web_ui.home_icon_shape, "circle");
+    for (const char* body : {R"({"home_icon_size":161,"font_size":"small"})",
+                             R"({"home_icon_size":23,"font_size":"small"})",
+                             R"({"home_icon_size":64.5,"font_size":"small"})",
+                             R"({"home_icon_size":true,"font_size":"small"})",
+                             R"({"home_icon_size":4294967344,"font_size":"small"})",
+                             R"({"home_icon_shape":"star","font_size":"small"})"}) {
+        auto rejected = cpr::Put(url, headers, cpr::Body{body});
+        EXPECT_EQ(rejected.status_code, 400) << body << " " << rejected.text;
+    }
+    EXPECT_EQ(fx.cfg.web_ui.home_icon_size, 96);
+    EXPECT_EQ(fx.cfg.web_ui.home_icon_shape, "circle");
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+}
+
 // 场景:设置 > 外观 > 首页「背景」「图标」上传自己的图片、换一张、再点「跟随主题」删掉。
 // 期望:一开始两张都是 null;PUT 一张 PNG 后状态里有版本号和类型,GET 取回的字节与上传的一致;
 // 换成 JPEG 后版本号变了、旧文件被清掉(目录里只剩一份背景);SVG / 文本这类认不出文件头的 415,

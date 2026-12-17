@@ -294,6 +294,10 @@ struct WebUiPreferencesConfig {
     std::string home_title_workspace;
     // Settings > Appearance > Home "Icon: none": draw no icon above the heading.
     bool home_icon_hidden = false;
+    // Same row, custom picture only: its size in CSS px and how it is cropped
+    // (`fit` shows the whole picture; the others fill a square and cut it).
+    int home_icon_size = 48;                // 24..160
+    std::string home_icon_shape = "fit";    // fit | rect | rounded | circle
 };
 
 struct ModelsDevConfig {
@@ -821,6 +825,14 @@ inline bool is_valid_web_ui_code_theme(const std::string& value) {
 }
 inline bool is_valid_web_ui_weather_placement(const std::string& value) {
     return value == "home" || value == "session" || value == "both";
+}
+inline constexpr int kWebUiHomeIconSizeMin = 24;
+inline constexpr int kWebUiHomeIconSizeMax = 160;
+inline bool is_valid_web_ui_home_icon_size(long long size) {
+    return size >= kWebUiHomeIconSizeMin && size <= kWebUiHomeIconSizeMax;
+}
+inline bool is_valid_web_ui_home_icon_shape(const std::string& value) {
+    return value == "fit" || value == "rect" || value == "rounded" || value == "circle";
 }
 // Empty, or 1-24 chars of lowercase ASCII words joined by single hyphens.
 bool is_valid_web_ui_theme_variant(const std::string& variant);
