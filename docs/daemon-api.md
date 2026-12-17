@@ -4700,7 +4700,8 @@ Returns:
   "side_chat_retention": "30m",
   "code_theme": "auto",
   "home_title_no_workspace": "",
-  "home_title_workspace": ""
+  "home_title_workspace": "",
+  "home_icon_hidden": false
 }
 ```
 
@@ -4801,6 +4802,12 @@ Both are persisted and included in the Desktop appearance bootstrap, so the firs
 frame of the home page already has the custom heading. The background and icon
 of the same group are pictures, not preferences: see
 [`/api/config/home-appearance`](#apiconfighome-appearance).
+
+`home_icon_hidden` (boolean, default `false`) is the icon row's third choice
+"无": the home page draws no icon above the heading, neither the theme's logo
+nor a custom picture (choosing it also deletes a custom one). Persisted
+(omitted from config.json while `false`), included in the Desktop appearance
+bootstrap, rejected with `400` when not a boolean.
 
 ### `PUT /api/config/ui-preferences`
 

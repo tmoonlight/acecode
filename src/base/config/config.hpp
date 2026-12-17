@@ -292,6 +292,8 @@ struct WebUiPreferencesConfig {
     // (routes_home_appearance.cpp).
     std::string home_title_no_workspace;
     std::string home_title_workspace;
+    // Settings > Appearance > Home "Icon: none": draw no icon above the heading.
+    bool home_icon_hidden = false;
 };
 
 struct ModelsDevConfig {

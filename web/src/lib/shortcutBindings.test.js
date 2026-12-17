@@ -98,4 +98,27 @@ assert.equal(matchesShortcutBinding({ key: 't', code: 'KeyT', ctrlKey: true }, A
 const reopenChord = chord('KeyT', { altKey: false, shiftKey: true });
 assert.equal(validateShortcut('reopenPreviewTab', reopenChord), null);
 assert.equal(validateShortcut('newSession', reopenChord).reason, 'reserved');
+// 触发场景:用户在设置 > 快捷键里点「清除」,让某个动作不再有快捷键(例如不想要 Ctrl+K 搜索)。
+// 期望行为:清空后这个动作对原来的按键不再响应,也不占用按键(别的动作可以录成它原来的组合);
+// 清空状态写进存储、重新读取后仍在;之后改别的快捷键不会把它冲回默认;「恢复默认」能找回默认键;
+// 旧版本为让新默认键让位而临时置空的项(上面 legacy 的 forkSend)仍然不写回存储。
+const clearing = memory();
+const clearStore = createShortcutStore(clearing);
+assert.deepEqual(clearStore.clear('search'), { ok: true });
+assert.equal(effectiveShortcut('search', clearStore.getSnapshot()), null);
+assert.equal(matchesShortcutBinding({ key: 'k', code: 'KeyK', ctrlKey: true }, effectiveShortcut('search', clearStore.getSnapshot())), false);
+assert.equal(JSON.parse(clearing.data.get(SHORTCUT_STORAGE_KEY)).search, null);
+assert.equal(createShortcutStore(clearing).getSnapshot().search, null, 'a cleared shortcut stays cleared after reload');
+const searchChord = chord('KeyK', { altKey: false });
+assert.deepEqual(clearStore.save('newSession', searchChord), { ok: true }, 'the cleared chord is free for another action');
+assert.equal(clearStore.getSnapshot().search, null, 'saving another shortcut keeps the cleared one');
+assert.equal(clearStore.save('newSession', null).ok, true);
+assert.equal(clearStore.save('search', null).ok, true);
+assert.equal(bindingLabel(effectiveShortcut('search', clearStore.getSnapshot())), 'Ctrl+K');
+assert.equal(clearStore.clear('missing').reason, 'invalid');
+assert.deepEqual(createShortcutStore(null).clear('search'), { ok: false, reason: 'storage' });
+const legacyClear = memory();
+legacyClear.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newline: chord('Enter') }));
+assert.equal(createShortcutStore(legacyClear).clear('search').ok, true);
+assert.equal(Object.hasOwn(JSON.parse(legacyClear.data.get(SHORTCUT_STORAGE_KEY)), 'forkSend'), false);
 console.log('[pass] editable shortcuts: persistence, conflicts, reset, storage failure, window sync, corruption, capture and contexts');

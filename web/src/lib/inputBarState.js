@@ -58,9 +58,10 @@ export function getInputBarActionState({
     submitting: isSubmitting,
     canAbort: isBusy,
     submitLabel: isResume ? '继续' : isStop ? '停止' : mode === 'queue' ? '排队' : '发送',
+    // 用户清空了发送快捷键时不留空括号。
     submitTitle: isResume
-      ? `继续发送排队的消息 (${send})`
-      : isStop ? '停止当前任务' : mode === 'queue' ? `排队下一条 (${send})` : `发送 (${send})`,
+      ? (send ? `继续发送排队的消息 (${send})` : '继续发送排队的消息')
+      : isStop ? '停止当前任务' : mode === 'queue' ? (send ? `排队下一条 (${send})` : '排队下一条') : (send ? `发送 (${send})` : '发送'),
     helperText: isResume
       ? `${send} 继续发送排队的消息 · ${newline} 换行 · 上下键切换历史消息`
       : isStop

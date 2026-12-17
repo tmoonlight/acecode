@@ -2460,6 +2460,13 @@ void WebServer::Impl::register_ui_preferences() {
                                     "code_theme must be auto, light, or dark");
                 }
             }
+            if (body.contains("home_icon_hidden")) {
+                has_supported_field = true;
+                if (!body["home_icon_hidden"].is_boolean()) {
+                    return json_err(400, "BAD_REQUEST",
+                                    "home_icon_hidden must be a boolean");
+                }
+            }
             for (const char* key : {"home_title_no_workspace", "home_title_workspace"}) {
                 if (!body.contains(key)) continue;
                 has_supported_field = true;
@@ -2567,6 +2574,10 @@ void WebServer::Impl::register_ui_preferences() {
             if (body.contains("home_title_workspace")) {
                 deps.app_config->web_ui.home_title_workspace =
                     body["home_title_workspace"].get<std::string>();
+            }
+            if (body.contains("home_icon_hidden")) {
+                deps.app_config->web_ui.home_icon_hidden =
+                    body["home_icon_hidden"].get<bool>();
             }
             try {
                 if (!deps.config_path.empty()) {

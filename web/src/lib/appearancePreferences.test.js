@@ -16,7 +16,7 @@ import {
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
   followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
-  homeTitleNoWorkspace: '', homeTitleWorkspace: '',
+  homeTitleNoWorkspace: '', homeTitleWorkspace: '', homeIconHidden: false,
 });
 
 async function run(name, fn) {
@@ -132,6 +132,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     code_theme: 'auto',
     home_title_no_workspace: '',
     home_title_workspace: '',
+    home_icon_hidden: false,
   });
 });
 
@@ -352,6 +353,26 @@ await run('首页标题缺省为空，经启动注入、API、其它偏好修改
   assert.equal(saves.at(-1).home_title_workspace, '');
   assert.equal(saves.at(-1).home_title_no_workspace, '今天做点什么');
   assert.equal(controller.confirmed().homeTitleWorkspace, '');
+});
+
+// 场景:设置 > 外观 > 首页「图标」选了「无」,首页标题上方不画图标。
+// 期望:缺省为 false(照常显示主题图标);只有显式 true 才隐藏,旧 daemon 不返回这个键、值不是布尔都按 false;
+// 启动注入带着 true 时第一帧就不画图标;之后改字号这类别的设置,整份快照里仍是 true。
+await run('首页图标「无」缺省关闭，经启动注入、API、其它偏好修改后保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).homeIconHidden, false);
+  assert.equal(normalizeAppearancePreferences({ home_icon_hidden: 'yes' }).homeIconHidden, false);
+  const canonical = { theme: 'system', color_theme: 'blue', font_size: 'medium', home_icon_hidden: true };
+  assert.equal(initialAppearancePreferences({ __ACECODE_APPEARANCE__: canonical }).homeIconHidden, true);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {},
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore(canonical), true);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves[0].home_icon_hidden, true);
+  await controller.change({ homeIconHidden: false });
+  assert.equal(saves.at(-1).home_icon_hidden, false);
 });
 
 await run('消息折叠切换立即更新，保存失败恢复确认值，连续切换按最后选择落盘', async () => {

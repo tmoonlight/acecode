@@ -1149,6 +1149,8 @@ static AppConfig load_config_from_path_once(
                     if (uij.contains("code_theme") && uij["code_theme"].is_string() &&
                         is_valid_web_ui_code_theme(uij["code_theme"].get<std::string>()))
                         cfg.web_ui.code_theme = uij["code_theme"].get<std::string>();
+                    if (uij.contains("home_icon_hidden") && uij["home_icon_hidden"].is_boolean())
+                        cfg.web_ui.home_icon_hidden = uij["home_icon_hidden"].get<bool>();
                     for (auto [key, target] : {std::pair{"home_title_no_workspace", &cfg.web_ui.home_title_no_workspace},
                                                std::pair{"home_title_workspace", &cfg.web_ui.home_title_workspace}}) {
                         if (uij.contains(key) && uij[key].is_string() &&
@@ -2373,6 +2375,7 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
         if (!cfg.web_ui.home_title_no_workspace.empty())
             web_uij["home_title_no_workspace"] = cfg.web_ui.home_title_no_workspace;
         if (!cfg.web_ui.home_title_workspace.empty()) web_uij["home_title_workspace"] = cfg.web_ui.home_title_workspace;
+        if (cfg.web_ui.home_icon_hidden) web_uij["home_icon_hidden"] = true;
         if (!web_uij.empty()) j["web_ui"] = std::move(web_uij);
 
         if (auto memj = memory_config_to_json(cfg.memory); !memj.empty()) j["memory"] = std::move(memj);

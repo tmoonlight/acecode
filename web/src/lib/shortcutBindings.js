@@ -202,7 +202,10 @@ function normalizeOverrides(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return EMPTY;
   const result = {};
   for (const [id, spec] of Object.entries(value)) {
-    if (!Object.hasOwn(DEFAULT_SHORTCUTS, id) || !validOverride(spec) || keyReservation(id, spec)) continue;
+    if (!Object.hasOwn(DEFAULT_SHORTCUTS, id)) continue;
+    // 存成 null = 用户在设置里清空了这个快捷键:不响应任何按键,也不占用按键。
+    if (spec === null) { result[id] = null; continue; }
+    if (!validOverride(spec) || keyReservation(id, spec)) continue;
     result[id] = Object.freeze({ code: spec.code, key: spec.key,
       modifiers: Object.freeze({ ctrl: spec.modifiers.ctrl, meta: spec.modifiers.meta }), alt: spec.alt, shift: spec.shift });
   }
@@ -230,8 +233,18 @@ function normalizeOverrides(value) {
   return Object.freeze(result);
 }
 
+// 写回存储的内容:有按键的自定义项,加上用户明确清空的项(存储里本来就是 null)。
+// normalizeOverrides 为了让旧的自定义按键让出新默认键而临时置空的项不写回,
+// 否则那个新默认键会被永久当成「已清空」。
+function persistableOverrides(normalized, raw) {
+  const explicit = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : EMPTY;
+  return Object.fromEntries(Object.entries(normalized).filter(([id, spec]) => spec
+    || (Object.hasOwn(explicit, id) && explicit[id] === null)));
+}
+
 export function createShortcutStore(storage, events) {
-  const read = () => normalizeOverrides(readWithFallback(SHORTCUT_STORAGE_KEY, EMPTY, null, storage));
+  const readRaw = () => readWithFallback(SHORTCUT_STORAGE_KEY, EMPTY, null, storage);
+  const read = () => normalizeOverrides(readRaw());
   let current = read();
   const drafts = new Map();
   const listeners = new Set();
@@ -250,16 +263,28 @@ export function createShortcutStore(storage, events) {
     },
     save(id, value) {
       // Read again before write so other windows' changes are not overwritten.
-      const latest = read();
+      const raw = readRaw();
+      const latest = normalizeOverrides(raw);
       const original = shortcutDefaults()[id];
       const issue = validateShortcut(id, value || original, latest);
       if (issue) return { ok: false, ...issue };
-      const next = Object.fromEntries(Object.entries(latest).filter(([, spec]) => spec));
+      const next = persistableOverrides(latest, raw);
       if (value && value !== original) next[id] = value; else delete next[id];
       if (!writeSafely(SHORTCUT_STORAGE_KEY, next, storage)) {
         drafts.set(id, value || original);
         return { ok: false, reason: 'storage' };
       }
+      drafts.delete(id);
+      current = normalizeOverrides(next); notify();
+      return { ok: true };
+    },
+    // 清空:这个动作不再有快捷键,直到用户重新录入或恢复默认。
+    clear(id) {
+      if (!Object.hasOwn(shortcutDefaults(), id)) return { ok: false, reason: 'invalid' };
+      const raw = readRaw();
+      const next = persistableOverrides(normalizeOverrides(raw), raw);
+      next[id] = null;
+      if (!writeSafely(SHORTCUT_STORAGE_KEY, next, storage)) return { ok: false, reason: 'storage' };
       drafts.delete(id);
       current = normalizeOverrides(next); notify();
       return { ok: true };

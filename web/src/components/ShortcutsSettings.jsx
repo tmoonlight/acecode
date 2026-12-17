@@ -31,16 +31,25 @@ function shortcutError(issue) {
 
 function ShortcutEditor({ editing, onClose }) {
   const original = shortcutDefaults()[editing.id];
-  const [candidate, setCandidate] = useState(() => shortcutStore().getDraft(editing.id) || effectiveShortcut(editing.id) || original);
+  // 已清空的快捷键录入框留空(显示「未设置」),不再回填默认按键。
+  const [candidate, setCandidate] = useState(() => shortcutStore().getDraft(editing.id) || effectiveShortcut(editing.id) || null);
   const [error, setError] = useState(() => shortcutStore().getDraft(editing.id) ? shortcutError({ reason: 'storage' }) : '');
   const recordRef = useRef(null);
-  const issue = validateShortcut(editing.id, candidate, getShortcutOverrides());
+  const issue = candidate ? validateShortcut(editing.id, candidate, getShortcutOverrides()) : null;
+  const active = effectiveShortcut(editing.id);
   const save = (value) => {
     setCandidate(value || original);
     const result = shortcutStore().save(editing.id, value);
     if (!result.ok) { setError(shortcutError(result)); return; }
     setCandidate(effectiveShortcut(editing.id));
     setError('');
+  };
+  const clear = () => {
+    const result = shortcutStore().clear(editing.id);
+    if (!result.ok) { setError(shortcutError(result)); return; }
+    setCandidate(null);
+    setError('');
+    recordRef.current?.focus();
   };
   return (
     <Modal onClose={onClose} width={440} layerClassName="z-[400]" labelledBy="shortcut-editor-title" dismissOnBackdrop={false}>
@@ -55,7 +64,7 @@ function ShortcutEditor({ editing, onClose }) {
         <p className="mb-3 text-[13px] text-fg">{editing.title}</p>
         <label className="block text-[12px] text-fg-mute">
           <span>点击下方输入框，然后按下新的组合键</span>
-          <input ref={recordRef} data-shortcut-recorder autoFocus readOnly value={bindingLabel(candidate)}
+          <input ref={recordRef} data-shortcut-recorder autoFocus readOnly value={bindingLabel(candidate)} placeholder="未设置"
             aria-label="录入快捷键" aria-describedby="shortcut-record-error" aria-invalid={!!(error || issue)}
             className="mt-2 h-11 w-full rounded-md border border-border bg-surface-alt px-3 text-center text-[14px] text-fg outline-none focus:border-accent"
             onKeyDown={(event) => {
@@ -72,8 +81,12 @@ function ShortcutEditor({ editing, onClose }) {
         </label>
         <div id="shortcut-record-error" role="status" className="mt-2 min-h-5 text-[12px] text-danger">{error || shortcutError(issue)}</div>
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <button type="button" onClick={() => save(null)} title={bindingLabel(original)}
-            className="mr-auto rounded px-2 py-1 text-[12px] text-fg-mute hover:bg-surface-hi hover:text-fg">恢复默认</button>
+          <div className="mr-auto flex items-center gap-1">
+            <button type="button" onClick={() => save(null)} title={bindingLabel(original)}
+              className="rounded px-2 py-1 text-[12px] text-fg-mute hover:bg-surface-hi hover:text-fg">恢复默认</button>
+            {active && <button type="button" data-clear-shortcut onClick={clear}
+              className="rounded px-2 py-1 text-[12px] text-fg-mute hover:bg-surface-hi hover:text-fg">清除</button>}
+          </div>
           {error && !issue && <button type="button" onClick={() => save(candidate)}
             className="rounded border border-border px-3 py-1 text-[12px] hover:bg-surface-hi">重试</button>}
         </div>

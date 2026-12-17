@@ -9889,6 +9889,29 @@ TEST(WebServerHttp, UiPreferencesHomeTitleRoundTrips) {
     EXPECT_FALSE(json::parse(input)["web_ui"].contains("home_title_workspace"));
 }
 
+// 场景:设置 > 外观 > 首页「图标」选「无」,之后改别的外观设置,再选回「跟随主题」。
+// 期望:GET 默认 false;PUT true 落盘,改字号不会把它冲掉;不是布尔整笔 400 且不改内存值;PUT false 恢复。
+TEST(WebServerHttp, UiPreferencesHomeIconHiddenRoundTrips) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/config/ui-preferences")};
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    EXPECT_EQ(json::parse(cpr::Get(url).text)["home_icon_hidden"], false);
+    auto hidden = cpr::Put(url, headers, cpr::Body{R"({"home_icon_hidden":true})"});
+    ASSERT_EQ(hidden.status_code, 200) << hidden.text;
+    EXPECT_EQ(json::parse(hidden.text)["home_icon_hidden"], true);
+    auto other = cpr::Put(url, headers, cpr::Body{R"({"font_size":"large"})"});
+    ASSERT_EQ(other.status_code, 200) << other.text;
+    EXPECT_EQ(json::parse(other.text)["home_icon_hidden"], true);
+    EXPECT_TRUE(acecode::load_config_from_path((fx.tmp_dir / "config.json").u8string()).web_ui.home_icon_hidden);
+    auto rejected = cpr::Put(url, headers, cpr::Body{R"({"home_icon_hidden":"no","font_size":"small"})"});
+    EXPECT_EQ(rejected.status_code, 400) << rejected.text;
+    EXPECT_TRUE(fx.cfg.web_ui.home_icon_hidden);
+    EXPECT_EQ(fx.cfg.web_ui.font_size, "large");
+    auto shown = cpr::Put(url, headers, cpr::Body{R"({"home_icon_hidden":false})"});
+    ASSERT_EQ(shown.status_code, 200) << shown.text;
+    EXPECT_FALSE(fx.cfg.web_ui.home_icon_hidden);
+}
+
 // 场景:设置 > 外观 > 首页「背景」「图标」上传自己的图片、换一张、再点「跟随主题」删掉。
 // 期望:一开始两张都是 null;PUT 一张 PNG 后状态里有版本号和类型,GET 取回的字节与上传的一致;
 // 换成 JPEG 后版本号变了、旧文件被清掉(目录里只剩一份背景);SVG / 文本这类认不出文件头的 415,

@@ -17,8 +17,13 @@ export function shortcutLabel(id, mac = isMacShortcutHost()) {
 }
 
 export function withAppShortcutHint(label, id) {
-  const keys = shortcutLabel(id);
-  return keys ? `${label} (${keys})` : label;
+  return withShortcutKeysHint(label, [shortcutLabel(id)]);
+}
+
+// 「文案 (按键 / 按键)」;用户清空了的快捷键不出现,全空时只剩文案,不留空括号。
+export function withShortcutKeysHint(label, keys) {
+  const shown = (keys || []).filter(Boolean).join(' / ');
+  return shown ? `${label} (${shown})` : label;
 }
 
 const visible = (element) => !element.hidden && element.getAttribute?.('aria-hidden') !== 'true'

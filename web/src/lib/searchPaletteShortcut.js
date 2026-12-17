@@ -26,5 +26,6 @@ export function searchPaletteShortcutLabel(win = typeof window !== 'undefined' ?
 export function withSearchPaletteShortcutHint(label, win) {
   const text = String(label || '').trim();
   const shortcut = searchPaletteShortcutLabel(win);
+  if (!shortcut) return text;
   return text ? `${text} (${shortcut})` : shortcut;
 }

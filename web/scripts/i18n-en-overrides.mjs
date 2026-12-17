@@ -3369,4 +3369,5 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "只支持 PNG、JPEG、GIF、WebP 图片": "Only PNG, JPEG, GIF, and WebP images are supported",
   "没有选择图片": "No image selected",
   "图片不能超过 {{p0}} MB": "Image must be {{p0}} MB or smaller",
+  "排队下一条": "Queue the next message",
 });

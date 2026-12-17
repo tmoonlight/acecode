@@ -141,6 +141,7 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"code_theme", cfg.code_theme},
         {"home_title_no_workspace", cfg.home_title_no_workspace},
         {"home_title_workspace", cfg.home_title_workspace},
+        {"home_icon_hidden", cfg.home_icon_hidden},
     };
 }
 

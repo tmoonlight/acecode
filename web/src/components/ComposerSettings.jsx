@@ -43,7 +43,7 @@ export function ComposerSettings({
       <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2">
         <div className="min-w-0">
           <div id="settings-busy-send-mode-label" className="text-[13px] font-normal text-fg">后续消息处理方式</div>
-          {alternate && <div className="text-[11px] text-fg-mute mt-0.5">{`回复中按 ${shortcutLabel('send')} 生效，${alternate} 执行另一种`}</div>}
+          {alternate && shortcutLabel('send') && <div className="text-[11px] text-fg-mute mt-0.5">{`回复中按 ${shortcutLabel('send')} 生效，${alternate} 执行另一种`}</div>}
         </div>
         <div
           role="group"

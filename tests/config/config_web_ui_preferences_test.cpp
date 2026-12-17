@@ -765,3 +765,30 @@ TEST(ConfigWebUiPreferencesHomeTitle, EmptyByDefaultAndRoundTripsCustomText) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
+
+// 场景:设置 > 外观 > 首页「图标」选了「无」(web_ui.home_icon_hidden),首页标题上方不画图标。
+// 期望:默认 false 且不落盘;true 写进去能读回;值不是布尔时按 false 加载,不影响同段的其它外观设置。
+TEST(ConfigWebUiPreferencesHomeIcon, HiddenFlagDefaultsOffAndRoundTrips) {
+    EXPECT_FALSE(WebUiPreferencesConfig{}.home_icon_hidden);
+    const auto path = temp_config_path("home-icon");
+    AppConfig cfg;
+    cfg.web_ui.home_icon_hidden = true;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_EQ(nlohmann::json::parse(input)["web_ui"]["home_icon_hidden"], true);
+    }
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.home_icon_hidden);
+    cfg.web_ui.home_icon_hidden = false;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"home_icon_hidden", "yes"}}}});
+    const auto loaded = load_config_from_path(path.string());
+    EXPECT_FALSE(loaded.web_ui.home_icon_hidden);
+    EXPECT_EQ(loaded.web_ui.font_size, "large");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}

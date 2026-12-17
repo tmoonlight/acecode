@@ -229,6 +229,8 @@ export function SettingsPage({
   homeTitleNoWorkspace = '',
   homeTitleWorkspace = '',
   onHomeTitlesChange = () => {},
+  homeIconHidden = false,
+  onHomeIconHiddenChange = () => {},
   homeAppearanceImages = null,
 }) {
   const {
@@ -575,6 +577,8 @@ export function SettingsPage({
               homeTitleNoWorkspace={homeTitleNoWorkspace}
               homeTitleWorkspace={homeTitleWorkspace}
               onHomeTitlesChange={onHomeTitlesChange}
+              homeIconHidden={homeIconHidden}
+              onHomeIconHiddenChange={onHomeIconHiddenChange}
               homeAppearanceImages={homeAppearanceImages}
             />
           )}
@@ -1622,6 +1626,8 @@ function SectionAppearance({
   homeTitleNoWorkspace,
   homeTitleWorkspace,
   onHomeTitlesChange,
+  homeIconHidden,
+  onHomeIconHiddenChange,
   homeAppearanceImages,
 }) {
   return (
@@ -1744,6 +1750,8 @@ function SectionAppearance({
         titleNoWorkspace={homeTitleNoWorkspace}
         titleWorkspace={homeTitleWorkspace}
         onTitlesChange={onHomeTitlesChange}
+        iconHidden={homeIconHidden}
+        onIconHiddenChange={onHomeIconHiddenChange}
         images={homeAppearanceImages}
       />
       </>}

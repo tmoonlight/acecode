@@ -47,6 +47,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   // 设置 > 外观 > 首页「标题」:空串 = 内置文案(lib/homeAppearance.js)。
   homeTitleNoWorkspace: '',
   homeTitleWorkspace: '',
+  // 同组「图标」选了「无」:首页标题上方不画图标。默认关。
+  homeIconHidden: false,
 });
 
 const FONT_SIZE_SET = new Set(FONT_SIZE_VALUES);
@@ -161,6 +163,11 @@ function inputHomeTitleWorkspace(value) {
   return normalizeHomeTitleText(value?.home_title_workspace ?? value?.homeTitleWorkspace);
 }
 
+// 默认关:只有显式 true 才隐藏,旧 daemon 不返回这个键时照常显示图标。
+function inputHomeIconHidden(value) {
+  return (value?.home_icon_hidden ?? value?.homeIconHidden) === true;
+}
+
 function codeThemeAfterPatch(current, patch) {
   const explicit = patch?.codeTheme ?? patch?.code_theme;
   if (explicit !== undefined) return explicit;
@@ -208,6 +215,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     codeTheme: inputCodeTheme(value),
     homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
     homeTitleWorkspace: inputHomeTitleWorkspace(value),
+    homeIconHidden: inputHomeIconHidden(value),
   };
 }
 
@@ -241,6 +249,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     codeTheme: inputCodeTheme(value),
     homeTitleNoWorkspace: inputHomeTitleNoWorkspace(value),
     homeTitleWorkspace: inputHomeTitleWorkspace(value),
+    homeIconHidden: inputHomeIconHidden(value),
   };
 }
 
@@ -307,6 +316,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     homeTitleWorkspace: patch?.homeTitleWorkspace
       ?? patch?.home_title_workspace
       ?? current?.homeTitleWorkspace,
+    homeIconHidden: patch?.homeIconHidden
+      ?? patch?.home_icon_hidden
+      ?? current?.homeIconHidden,
   }, scope);
 }
 
@@ -334,6 +346,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     code_theme: normalized.codeTheme,
     home_title_no_workspace: normalized.homeTitleNoWorkspace,
     home_title_workspace: normalized.homeTitleWorkspace,
+    home_icon_hidden: normalized.homeIconHidden,
   };
 }
 
