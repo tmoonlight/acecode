@@ -36,14 +36,16 @@ const ICON_THUMB_SHAPE_CLASS = {
   circle: 'object-cover rounded-full',
 };
 
-function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, options = MODE_OPTIONS }) {
+// equalWidth:按钮等宽(选项文字长短差不多时);为假时各按文字宽度排,
+// 「裁切」四个选项在英文下最长的有 "Rounded rectangle",等宽会撑出卡片。
+function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, options = MODE_OPTIONS, equalWidth = true }) {
   return (
     <div
       role="group"
       aria-labelledby={labelledBy}
       className={clsx(
-        'grid gap-1 p-0.5 rounded-lg border border-border bg-surface-alt shrink-0',
-        MODE_GRID_COLUMNS[options.length] || 'grid-cols-2',
+        'gap-1 p-0.5 rounded-lg border border-border bg-surface-alt shrink-0',
+        equalWidth ? clsx('grid', MODE_GRID_COLUMNS[options.length] || 'grid-cols-2') : 'flex',
       )}
     >
       {options.map((option) => {
@@ -57,7 +59,7 @@ function ModeSwitch({ labelledBy, mode, disabled = false, onChange, name, option
             data-home-appearance-mode={`${name}:${option.key}`}
             onClick={() => { if (!active) onChange(option.key); }}
             className={clsx(
-              'h-7 min-w-16 px-3 rounded-md text-[12px] font-normal transition disabled:opacity-60',
+              'h-7 min-w-16 px-3 rounded-md text-[12px] font-normal whitespace-nowrap transition disabled:opacity-60',
               active ? 'bg-accent text-white shadow-sm' : 'text-fg-2 hover:bg-surface-hi hover:text-fg',
             )}
           >
@@ -175,7 +177,8 @@ function IconStyleFields({ size, shape, disabled, onChange }) {
         <span id="settings-home-icon-size-label" className="text-[12px] text-fg-mute whitespace-nowrap">尺寸</span>
         <IconSizeField value={size} disabled={disabled} onCommit={(next) => onChange({ homeIconSize: next })} />
       </div>
-      <div className="flex items-center justify-between gap-3">
+      {/* 放不下(英文、大字号)时整组按钮换到下一行,不撑出卡片。 */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <span id="settings-home-icon-shape-label" className="text-[12px] text-fg-mute whitespace-nowrap">裁切</span>
         <ModeSwitch
           name="icon-shape"
@@ -183,6 +186,7 @@ function IconStyleFields({ size, shape, disabled, onChange }) {
           mode={shape}
           disabled={disabled}
           options={ICON_SHAPE_OPTIONS}
+          equalWidth={false}
           onChange={(next) => onChange({ homeIconShape: next })}
         />
       </div>
