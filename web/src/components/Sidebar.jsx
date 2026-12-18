@@ -646,29 +646,32 @@ function SidebarSectionHeader({ sectionId, count, expanded, onToggle, actions = 
       data-sidebar-section={sectionId}
       className="ace-sidebar-section-header ace-sidebar-section-text flex items-center px-0 pt-[6px] pb-1 text-[13px] font-medium text-fg-mute"
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center mx-1.5 pl-[7px] pr-[6px] py-[3px] rounded-md text-left hover:text-fg hover:bg-surface-hi transition"
-        title={expanded ? `折叠${title}` : `展开${title}`}
-        aria-expanded={expanded}
-      >
-        <span className="inline-flex min-w-0 items-center gap-0.5">
-          <span className="min-w-0 truncate">{title}</span>
-          <span
-            data-sidebar-section-disclosure={sectionId}
-            className="inline-flex w-5 h-6 items-center justify-center shrink-0"
-            aria-hidden="true"
-          >
-            <SidebarDisclosure expanded={expanded} />
+      {/* 悬停背景画在整行上,折叠按钮的点击范围仍只到右侧操作按钮之前。 */}
+      <div data-sidebar-section-surface className="flex min-w-0 flex-1 items-center ml-1.5 mr-0 rounded-md hover:bg-surface-hi transition">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center mr-1.5 pl-[7px] pr-[6px] py-[3px] rounded-md text-left hover:text-fg transition"
+          title={expanded ? `折叠${title}` : `展开${title}`}
+          aria-expanded={expanded}
+        >
+          <span className="inline-flex min-w-0 items-center gap-0.5">
+            <span className="min-w-0 truncate">{title}</span>
+            <span
+              data-sidebar-section-disclosure={sectionId}
+              className="inline-flex w-5 h-6 items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <SidebarDisclosure expanded={expanded} />
+            </span>
           </span>
-        </span>
-      </button>
-      {actions && (
-        <span data-sidebar-section-actions={sectionId} className="ace-sidebar-section-actions ml-auto flex items-center shrink-0">
-          {actions}
-        </span>
-      )}
+        </button>
+        {actions && (
+          <span data-sidebar-section-actions={sectionId} className="ace-sidebar-section-actions ml-auto flex items-center shrink-0">
+            {actions}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -1598,7 +1601,7 @@ function WorkspaceGroup({
         data-desktop-workspace-edit={onEdit ? 'true' : undefined}
         data-desktop-workspace-opencode-import-count={opencodeImportCount > 0 ? String(opencodeImportCount) : undefined}
         data-folder-reorderable={folderReorderable && !editing ? 'true' : undefined}
-        className="ace-sidebar-workspace-row ace-sidebar-tree-row-grid ace-sidebar-primary-text group grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[3px] rounded-md text-[14px] cursor-pointer transition text-fg hover:bg-surface-hi"
+        className="ace-sidebar-workspace-row ace-sidebar-tree-row-grid ace-sidebar-primary-text group grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] ml-1.5 mr-0 pl-[3px] pr-[20px] py-[3px] rounded-md text-[14px] cursor-pointer transition text-fg hover:bg-surface-hi"
         role="button"
         tabIndex={0}
         aria-expanded={expanded}
@@ -4314,7 +4317,7 @@ export function Sidebar({
                     data-tour-target="sidebar-add-project"
                     type="button"
                     onClick={onAddWorkspace}
-                    className="w-6 h-6 rounded text-fg-mute hover:text-fg hover:bg-surface-hi flex items-center justify-center shrink-0 transition"
+                    className="w-6 h-6 rounded text-fg-mute hover:text-fg hover:bg-surface-alt flex items-center justify-center shrink-0 transition"
                     title="添加工作区"
                     aria-label="添加工作区"
                   >

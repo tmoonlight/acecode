@@ -27,8 +27,10 @@ assert.match(sidebar, /ace-sidebar-tree-content min-w-0 truncate/);
 assert.match(sidebar, /ace-sidebar-tree-content ace-sidebar-meta-text px-0 py-\[5px\]/);
 assert.doesNotMatch(topbar, /className="ml-\[8px\]"/);
 assert.match(sidebar, /SidebarSectionHeader[\s\S]*?px-0 pt-\[6px\] pb-1/);
-// 分节标题的 hover 色块必须与工作区行同宽同高:同样的 mx-1.5 内缩、py-[3px] 行高、rounded-md 圆角。
-assert.match(sidebar, /SidebarSectionHeader[\s\S]*?flex min-w-0 flex-1 items-center mx-1\.5 pl-\[7px\] pr-\[6px\] py-\[3px\] rounded-md/);
+// 分节标题、工作区行、会话行的 hover 色块左右边缘必须一致:都是 ml-1.5 mr-0 加 rounded-md。
+// 标题的色块画在包住折叠按钮和右侧操作按钮的整行上,折叠按钮自己不画背景,否则有操作按钮的分区色块会短一截。
+assert.match(sidebar, /SidebarSectionHeader[\s\S]*?data-sidebar-section-surface className="flex min-w-0 flex-1 items-center ml-1\.5 mr-0 rounded-md hover:bg-surface-hi/);
+assert.match(sidebar, /SidebarSectionHeader[\s\S]*?flex min-w-0 flex-1 items-center mr-1\.5 pl-\[7px\] pr-\[6px\] py-\[3px\] rounded-md text-left hover:text-fg transition"/);
 assert.match(sidebar, /SidebarSectionHeader[\s\S]*?inline-flex min-w-0 items-center gap-0\.5/);
 assert.match(sidebar, /data-sidebar-section-disclosure=\{sectionId\}[\s\S]*?inline-flex w-5 h-6/);
 const sectionHeader = sidebar.match(/function SidebarSectionHeader[\s\S]*?\r?\n}\r?\n/)[0];
@@ -40,7 +42,7 @@ assert.match(sidebar, /<SidebarExtensions/);
 assert.match(sidebar, /mt-px mb-\[10px\]/);
 assert.match(sidebar, /my-1/);
 assert.doesNotMatch(sidebar, /-mt-1/);
-assert.match(sidebar, /ace-sidebar-workspace-row[\s\S]*?grid-cols-\[24px_minmax\(0,1fr\)_auto\][\s\S]*?gap-x-\[7px\] mx-1\.5 pl-\[3px\] pr-\[14px\] py-\[3px\]/);
+assert.match(sidebar, /ace-sidebar-workspace-row[\s\S]*?grid-cols-\[24px_minmax\(0,1fr\)_auto\][\s\S]*?gap-x-\[7px\] ml-1\.5 mr-0 pl-\[3px\] pr-\[20px\] py-\[3px\]/);
 // 侧栏顶部不再放 logo + 名称 + 版本号;版本号改显示在底部菜单「关于 ACECode」右侧。
 assert.doesNotMatch(sidebar, /data-sidebar-brand/);
 assert.doesNotMatch(sidebar, /<BrandLogo/);
