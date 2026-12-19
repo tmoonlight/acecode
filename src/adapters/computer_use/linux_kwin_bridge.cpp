@@ -4,6 +4,7 @@
 
 #include "linux_kwin_protocol.hpp"
 #include "kwin_fake_input_protocol.h"
+#include "utils/joining_thread.hpp"
 
 #include <dbus/dbus.h>
 #include <fcntl.h>
@@ -19,8 +20,8 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace acecode::computer_use::linux_x11 {
@@ -35,6 +36,23 @@ struct CaptureMeta {
     std::uint32_t stride = 0;
     double scale = 1.0;
     std::string type;
+};
+
+struct PipeCaptureReader {
+    int fd = -1;
+    std::vector<unsigned char> raw;
+    int error = 0;
+
+    void run() {
+        unsigned char buffer[65536];
+        while (true) {
+            const ssize_t count = ::read(fd, buffer, sizeof(buffer));
+            if (count > 0) raw.insert(raw.end(), buffer, buffer + count);
+            else if (count == 0) break;
+            else if (errno != EINTR) { error = errno; break; }
+        }
+        ::close(fd);
+    }
 };
 
 std::string variant_string(DBusMessageIter* variant) {
@@ -459,18 +477,9 @@ struct KWinBridge::Impl {
         int fds[2] = {-1, -1};
         if (pipe2(fds, O_CLOEXEC) != 0)
             throw Error("capture_unavailable", "Could not create a screenshot pipe.");
-        std::vector<unsigned char> raw;
-        int read_error = 0;
-        std::thread reader([&] {
-            unsigned char buffer[65536];
-            while (true) {
-                const ssize_t count = ::read(fds[0], buffer, sizeof(buffer));
-                if (count > 0) raw.insert(raw.end(), buffer, buffer + count);
-                else if (count == 0) break;
-                else if (errno != EINTR) { read_error = errno; break; }
-            }
-            ::close(fds[0]);
-        });
+        auto reader_state = std::make_shared<PipeCaptureReader>();
+        reader_state->fd = fds[0];
+        acecode::JoiningThread reader([state = reader_state] { state->run(); });
         DBusMessage* message = dbus_message_new_method_call("org.kde.KWin.ScreenShot2",
             "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureWindow");
         if (!message) {
@@ -521,10 +530,10 @@ struct KWinBridge::Impl {
             }
         }
         dbus_message_unref(reply);
-        if (read_error)
+        if (reader_state->error)
             throw Error("capture_unavailable", "Could not read the KWin screenshot data.");
         std::string decode_error;
-        auto rgba = decode_capture_rgba(raw, meta, decode_error);
+        auto rgba = decode_capture_rgba(reader_state->raw, meta, decode_error);
         if (rgba.empty())
             throw Error("capture_unavailable", decode_error.empty() ? "KWin screenshot decode failed." : decode_error);
         return {static_cast<int>(meta.width), static_cast<int>(meta.height), std::move(rgba)};

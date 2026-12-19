@@ -2275,7 +2275,10 @@ int main(int argc, char** argv) {
         try {
           if (window.__aceDesktopReadySent) return;
           window.__aceDesktopReadySent = true;
+          var readySent = false;
           var send = function () {
+            if (readySent) return;
+            readySent = true;
             try {
               if (window.aceDesktop_pageReady) {
                 Promise.resolve(window.aceDesktop_pageReady()).catch(function () {});
@@ -2285,6 +2288,8 @@ int main(int argc, char** argv) {
           requestAnimationFrame(function () {
             requestAnimationFrame(function () { setTimeout(send, 40); });
           });
+          // Hidden startup windows (GTK/Linux) do not produce animation frames.
+          setTimeout(send, 120);
         } catch (e) {}
       };
       if (document.readyState === 'complete' || document.readyState === 'interactive') {

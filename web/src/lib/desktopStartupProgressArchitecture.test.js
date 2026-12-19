@@ -79,6 +79,17 @@ run('native bridge injects snapshots and keeps pageReady as the visibility gate'
   );
 });
 
+run('hidden Linux startup windows still report readiness without animation frames', () => {
+  const nativeMain = readCppSource('desktop/main.cpp');
+  assert.match(
+    nativeMain,
+    /var readySent = false;[\s\S]*?requestAnimationFrame\(function \(\) \{[\s\S]*?setTimeout\(send, 40\);[\s\S]*?setTimeout\(send, 120\);/,
+  );
+  const host = readCppSource('desktop/web_host.cpp');
+  assert.match(host, /startup_mode == StartupWindowMode::OffscreenUntilReady[\s\S]*?gtk_widget_hide\(widget\);/);
+  assert.doesNotMatch(host, /gtk_widget_set_opacity/);
+});
+
 run('legacy run diagnostics start off the UI thread after the one-shot splash handoff', () => {
   const main = readCppSource('desktop/main.cpp');
   const startup = main.slice(main.indexOf('mark_startup("workspace_scan_begin")'));

@@ -2047,9 +2047,9 @@ struct WebHost::Impl {
         if (native_window.ok() && native_window.value() &&
             startup_mode == StartupWindowMode::OffscreenUntilReady) {
             auto* widget = GTK_WIDGET(native_window.value());
-            // Keep WebKit mapped so startup animation frames can complete.
-            // Hide it visually before DTK synchronizes the GTK event queue.
-            gtk_widget_set_opacity(widget, 0.0);
+            // GDK Wayland ignores toplevel opacity, so an opacity-0 window is
+            // still visible. Unmap the main window until the first set_visible.
+            gtk_widget_hide(widget);
             gtk_window_set_accept_focus(GTK_WINDOW(widget), FALSE);
             gtk_window_set_focus_on_map(GTK_WINDOW(widget), FALSE);
         }
@@ -2302,7 +2302,6 @@ void WebHost::set_visible(bool visible) {
             place_linux_window_on_first_show(window.value(), impl_->saved_bounds);
             impl_->linux_center_on_first_show = false;
         }
-        gtk_widget_set_opacity(GTK_WIDGET(window.value()), 1.0);
         gtk_window_set_accept_focus(GTK_WINDOW(window.value()), TRUE);
         gtk_window_set_focus_on_map(GTK_WINDOW(window.value()), TRUE);
         api.widget_show(window.value());

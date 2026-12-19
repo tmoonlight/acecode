@@ -78,6 +78,7 @@ thirdparty					R7	^(mcp/|mcp_|cpp-mcp/)			tool
 thirdparty					R7	^(winpty\.h|winpty/)			pty
 thirdparty					R7	^(AgentLocation\.h|LibWinptyException\.h)$			pty
 thirdparty					R7	^(stb/|stb_|external/stb/)			image
+thirdparty					R7	^(wayland-client\.h|wayland-util\.h)$			computer_use
 symbol	src/*				R11:provider_messages	\bmodel_facing_provider_messages\b			-
 symbol	src/engine/agent/*				R11:approval	\b(?:evaluate_tool_approval|resolve_tool_approval|approve_tool_call|permission_gate)\b|\bToolPermissionGate::decide\b|\bexec_permission\s*=			-
 symbol	src/*				R11:audit	\b(?:audit_gate|record_audit)\b			-
@@ -123,6 +124,7 @@ allow	src/adapters/computer_use/keyboard_input.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/macos_geometry.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/macos_keyboard.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/linux_keyboard.hpp				R6:computer-contract				-
+allow	src/adapters/computer_use/linux_kwin.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/linux_native.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/macos_native.hpp				R6:computer-contract				-
 allow	src/adapters/computer_use/native_backend.hpp				R6:computer-contract				-
