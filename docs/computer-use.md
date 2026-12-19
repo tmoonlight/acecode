@@ -1,6 +1,6 @@
 # 电脑操控（Computer Use）
 
-设置 → 工具 → 内置工具中的“电脑操控（实验性）”默认关闭。Windows 和 macOS 14 及以上版本的用户开启后，Agent 可以观察并操作本机交互桌面的应用窗口。macOS 还需授予辅助功能和屏幕录制权限。关闭后，新请求不再暴露这组工具，正在运行的执行器终止，历史工具调用也会被拒绝。配置保存在 `computer_use.enabled`，不需要重启 daemon。
+设置 → 工具 → 内置工具中的“电脑操控（实验性）”默认关闭。Windows、macOS 14 及以上版本以及 Linux（X11/XWayland 或 KDE Plasma KWin Wayland）构建的用户开启后，Agent 可以观察并操作本机交互桌面的应用窗口。macOS 还需授予辅助功能和屏幕录制权限；Linux 其他原生 Wayland 合成器暂不支持全局操控。关闭后，新请求不再暴露这组工具，正在运行的执行器终止，历史工具调用也会被拒绝。配置保存在 `computer_use.enabled`，不需要重启 daemon。
 
 点击右侧“配置”可展开鼠标指针样式：默认是右下角带 ACE 标识的主题色指针，也可以选择纯主题色指针。两种样式均跟随当前主题的强调色，默认蓝色主题显示蓝色。选择自动保存，关闭工具时也可配置，修改样式不会开启操控。预览跟随主题即时变色，样式选择以保存成功为准；后续实际操作和截图采用已保存的样式与主题色。
 
@@ -54,7 +54,7 @@ Windows 组合键支持 Codex 文档中的 keysym 名称和常用别名，例如
 - 每个交互桌面同一时间只允许一个 ACECode 会话控制。执行器在回合结束、取消或关闭开关时退出；主动启动的应用保留运行。
 - 原生调用有 20 秒硬截止时间，输入序列包含按键或鼠标释放，超时后必须重新观察。
 - 电脑操作使用现有工具审批模式，Plan 模式拒绝写操作。开关开启表示工具可用，具体动作仍遵守当前会话权限。
-- Linux 暂不实现原生控制。
+- Linux X11/XWayland 与 KDE KWin Wayland 后端见下方“Linux 实现与边界”；其他原生 Wayland 合成器不提供全局控制。
 
 ## macOS 实现与边界
 
@@ -69,6 +69,20 @@ Windows 组合键支持 Codex 文档中的 keysym 名称和常用别名，例如
 - 受保护字段的 AX 值和选区不会返回，也不能通过 AX 赋值。自绘控件可能缺少 AX 信息，需使用截图。系统登录/锁屏、安全输入和应用自身权限仍受 macOS 约束。
 - 同一用户桌面只有一个 helper 能获得控制租约。取消、超时、关闭开关或父进程退出会回收 helper、释放已按下的键和鼠标按钮，并清除指针。私有 socket 不对网络开放；单次调用仍有 20 秒硬截止时间。
 
+## Linux 实现与边界
+
+- Linux 优先使用 **KDE KWin Wayland 原生后端**：当 `WAYLAND_DISPLAY` 可用且 KWin 提供 `org_kde_plasma_window_management`（绑定 v13+）、`org_kde_kwin_fake_input`（v6+）及 D-Bus `org.kde.KWin.ScreenShot2` 时，helper 通过 KWin 窗口协议枚举/激活原生 Wayland 与 XWayland 窗口，通过 `ScreenShot2.CaptureWindow`（关闭阴影、包含装饰）按窗口截图并解码 `QImage` 原始像素，通过 `fake_input` 的绝对指针、按钮、滚轮和 `keyboard_keysym` 注入输入。`computer_launch_app` 在该后端保持普通环境，可直接启动原生 Wayland 应用；其他原生 Wayland 合成器没有等价通用接口，仍不支持全局操控。最小化窗口仍出现在列表并带 `minimized: true`，观察返回 `window_minimized`，可先用 `computer_activate_window` 恢复。KWin 的 `xdg_popup`（如右键上下文菜单、下拉弹出菜单）不属于 plasma-window-management 窗口，当前不会作为独立 surface 进入观察或 `CaptureWindow` 截图，也不会出现在列表；这类菜单需改用 X11/XWayland，或使用应用的可访问性控件与快捷键。
+- 没有可用 KWin 协议时回退到 X11/XWayland 后端：通过 `$DISPLAY` 控制 X11 客户端窗口；只有 Wayland 且没有可达 X11 显示时返回 `COMPUTER_USE_WAYLAND_UNSUPPORTED` / `desktop_unavailable`。X11 回退下启动应用会为常见工具包设置 X11 环境变量（`QT_QPA_PLATFORM=xcb`、`GDK_BACKEND=x11`、`MOZ_ENABLE_WAYLAND=0` 等），避免启动出的窗口不可见。启动应用时同时设置 `GNOME_ACCESSIBILITY=1` 并移除 `NO_AT_BRIDGE`，以便 GTK/Firefox 暴露 AT-SPI 控件树。
+- X11 回退使用 EWMH/ICCCM 枚举窗口（`_NET_CLIENT_LIST_STACKING`、`_NET_WM_PID`、`_NET_WM_NAME`、`_NET_WM_WINDOW_TYPE` 等），窗口身份同时绑定 XID、pid、`/proc/<pid>/stat` 启动时间和可执行路径；相关弹层仅凭 `WM_TRANSIENT_FOR` 链或明确的菜单/下拉窗口类型归属，最多返回主窗口和三个顶层相关窗口。KWin 后端使用窗口 UUID 建立跨 helper 重启保持稳定的整数窗口 ID，并核对 pid、启动时间、可执行路径和几何。
+- X11 截图优先使用 XComposite named pixmap 捕获目标窗口，可覆盖被遮挡窗口；在 XWayland/KWin 下若 named pixmap 报告空的颜色掩码（像素仍为打包 ARGB/xRGB）或返回全黑图而窗口未被遮挡，则按打包格式解码或回退到直接 `XGetImage(window)`（`x11_window`），否则在确认窗口位于屏幕内且无遮挡时回退根窗口（`x11_root`），并标记 `capture_method` 和 `fallback_reason`。KWin 截图标记为 `kwin_screenshot2`；超出边缘或不可读时显式报错，不返回其他窗口的像素。
+- 鼠标、键盘和滚动在 X11 下通过 XTest 发送，在 KWin 下通过 `fake_input` 发送。`computer_press_key` 使用 XKB keysym 解析显式修饰键和单个主键，未知或当前布局不可用的键返回 `invalid_key`。`computer_type_text` 优先使用当前键盘映射中的键码与 Shift 组合并逐字符节流；仅对当前布局缺失的 Unicode 字符临时映射空闲 keycode，等待映射生效和客户端处理后再恢复。输入文本/按键期间若检测到 fcitx5 处于激活状态，会通过 D-Bus 临时切换到非激活并在结束后恢复，避免拼音输入法把合成 ASCII 变成中文。滚动量使用像素单位，按 50 像素/格换算；X11 使用 wheel button 4/5/6/7，KWin 使用 Wayland axis。
+- 激活窗口在 X11 下会发送 EWMH 激活请求并重试，同时补设 X11 输入焦点；KWin 下通过窗口协议设置 active 状态并等待 `_NET` 对应状态确认。输入前验证观察有效期、激活窗口/焦点、窗口几何与遮挡（X11 还核对顶层堆叠与已按下输入释放）；拖动过程中逐步移动鼠标。
+- 指针反馈在 X11 下为 override-redirect 的 ARGB 顶层窗口，通过 XShape 将输入区域置空实现点击穿透，不抢焦点，点击反馈保持约 250 ms；截图时 helper 暂时隐藏窗口并把同一指针精灵合成进截图，`cursor` 仍给出图像素坐标的可见性、来源、热点和尺寸。KWin 后端不创建额外的 Wayland 叠加层，截图 `cursor.visible` 为 `false`。
+- 无障碍通过 AT-SPI2 D-Bus 读取应用控件树、值、广告动作并按需执行 `set_value` / secondary action；AT-SPI 未启用、应用未暴露或构建未带 `atspi-2` 开发库时，观察仍可返回截图，控件树为空或缺失，不阻塞坐标操作。密码文本角色不返回值也不能通过 accessibility 赋值。KWin 与 X11 后端共用同一 AT-SPI 实现。
+- Linux 没有 macOS 式的按应用授权弹窗：能连接 Wayland 会话/KWin 控制接口或 `$DISPLAY` 的进程即可截图和注入输入。availability 不伪造系统授权状态，Linux 的 `accessibility` / `screen_recording` 为 `not_required`，另以 `atspi`（`available`/`unavailable`）、`display_server`（`wayland`/`x11`/`none`）、`session_type`（`wayland`/`xwayland`/`x11`）、`backend`（`kwin_wayland` 或 X11 字段）、扩展能力和 `ready` 描述运行时状态。
+- helper 启动时检查父进程并设置 `PR_SET_PDEATHSIG`，以 `$XDG_RUNTIME_DIR/acecode-computer-use-x11-<display>.lock` 的 `flock` 租约保证同一用户同一显示同时只有一个控制 helper；收到父进程退出、SIGTERM/SIGINT、关闭开关或取消时释放合成输入并退出。`--availability` 探测不获取桌面租约。
+- Linux 构建找到 X11 开发库（x11、xtst、xfixes、xcomposite、xext、xrandr）时启用 native X11 后端并交付 `acecode-computer-use`；缺少开发库或交叉编译时后端被禁用，availability 显示 `supported: false`。`dbus-1` 存在时启用 fcitx5 输入法保护，`wayland-client` 与 `dbus-1` 都存在时启用 KWin Wayland 原生后端；`atspi-2`/`gobject-2.0` 开发库存在时启用 AT-SPI 控件树，否则仍构建截图/输入基础能力。Linux 包（x64/arm64）的 `computer_use_runtime` 安装组件、npm 平台包和自更新 ZIP 均验证并交付可执行 helper。
+
 ## 安装与开发
 
 Windows 构建生成 `acecode-computer-use.exe`，必须与 `acecode.exe` 放在同一目录。CMake `computer_use_runtime` 安装组件负责交付该文件；单独复制 daemon 时也需要复制 helper。执行器只使用父进程创建的私有管道通信，不开放额外网络端口。
@@ -76,6 +90,8 @@ Windows 构建生成 `acecode-computer-use.exe`，必须与 `acecode.exe` 放在
 当前 MSVC + Windows SDK 构建可使用 WGC；缺少 C++/WinRT 头的工具链使用明确标记的可见屏幕回退。构建与测试方式见根目录开发指南。
 
 macOS 构建生成 `acecode-computer-use`，独立 CLI 包中与 `acecode` 相邻，桌面包中位于 `ACECode.app/Contents/MacOS/`、与 `acecode-daemon` 相邻。CMake 的 `computer_use_runtime` 安装组件、便携包、npm 包和发布签名流程均交付该文件。移动或重新签名应用后，应重新检查系统权限；开发用临时构建路径的授权不等于安装版已授权。
+
+Linux 构建（不交叉编译且安装 X11 开发库时）生成与 `acecode` 相邻的 `acecode-computer-use`，CMake `computer_use_runtime` 安装组件、Linux tar 包、npm x64/arm64 平台包和 Linux 自更新 ZIP 均交付并验证该可执行文件。Linux 原生验证目标为 `computer_use_native_linux_smoke`，传入 `--observe-owned-window` 只验证真实 broker/helper 观察专用测试窗口，传入 `--run-owned-window` 继续验证激活和点击；`tests/computer_use/linux_helper_test.py <helper>` 验证协议上限、互斥租约、父进程退出和无副作用 availability 探测；`tests/computer_use/linux_keyboard_test.cpp` 覆盖 XKB 键名解析。Linux ARMv7 交叉构建跳过该 helper。
 
 macOS 原生验证目标为 `computer_use_native_mac_smoke`，运行其 `.app/Contents/MacOS/computer_use_native_mac_smoke --run-owned-window`，经真实 broker/helper 操作专用测试窗口；`--observe-owned-window` 只验证观察。缺少权限返回退出码 77，表示未验证。几何和键名解析有独立单测；`tests/computer_use/macos_helper_test.py <helper>` 验证协议上限、互斥租约和父进程退出，不需要输入权限。
 
@@ -93,7 +109,7 @@ macOS 指针检查还独立枚举实际 helper 的 WindowServer 悬浮窗，用 
 {"enabled":false,"supported":true,"platform":"windows","pointer_style":"ace","pointer_color":"#2563eb"}
 ```
 
-返回值还包含 `availability`；macOS 的字段为 `supported`、`minimum_macos`、`helper_available`、`helper_path`、`accessibility`、`screen_recording` 和 `ready`，探测失败时包含 `error`。权限状态为 `granted`、`required` 或 `unknown`。非 macOS 权限状态为 `not_required`。
+返回值还包含 `availability`；macOS 的字段为 `supported`、`minimum_macos`、`helper_available`、`helper_path`、`accessibility`、`screen_recording` 和 `ready`，探测失败时包含 `error`。权限状态为 `granted`、`required` 或 `unknown`。非 macOS 权限状态为 `not_required`。Linux 的字段为 `supported`、`helper_available`、`helper_path`、`display_server`（`wayland`/`x11`/`none`）、`session_type`（`wayland`/`xwayland`/`x11`）、`backend`（KWin Wayland 时为 `kwin_wayland`）、`extensions`、`atspi`、`accessibility`（`not_required`）、`screen_recording`（`not_required`）和 `ready`，探测失败或当前会话不支持时包含 `error`（如 `COMPUTER_USE_HELPER_MISSING`、`COMPUTER_USE_DESKTOP_UNAVAILABLE`、`COMPUTER_USE_WAYLAND_UNSUPPORTED`、`COMPUTER_USE_CAPABILITY_MISSING`）。Linux `platform` 为 `linux`。
 
 `PUT /api/config/computer-use` 接收 `enabled`、`pointer_style`、`pointer_color` 的任意子集，返回保存后的同结构对象；未传入的字段保持原值。例如 `{"pointer_style":"plain"}` 只修改样式。`enabled` 必须是布尔值，样式只能为 `ace` 或 `plain`，颜色必须为六位 `#RRGGBB` 并以小写保存。需要现有 daemon 身份认证；非法字段返回 `400 BAD_REQUEST`。不支持的平台开启返回 `400 COMPUTER_USE_PLATFORM_UNSUPPORTED`，但可保存外观；保存失败不改变已确认的运行时配置。UI 以服务端确认值显示状态，网络结果不确定时重新读取，避免把失败的关闭或样式保存显示为成功。
 

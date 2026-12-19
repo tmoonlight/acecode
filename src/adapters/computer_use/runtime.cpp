@@ -17,6 +17,9 @@
 #ifdef __APPLE__
 #include <cerrno>
 #include <unistd.h>
+#elif defined(__linux__) && defined(ACECODE_HAS_COMPUTER_USE_LINUX)
+#include <cerrno>
+#include <unistd.h>
 #endif
 
 #ifdef _WIN32
@@ -24,6 +27,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
+
+#if defined(__APPLE__) || (defined(__linux__) && defined(ACECODE_HAS_COMPUTER_USE_LINUX))
+#define ACECODE_COMPUTER_USE_POSIX_BROKER 1
+#else
+#define ACECODE_COMPUTER_USE_POSIX_BROKER 0
 #endif
 
 namespace acecode::computer_use {
@@ -62,7 +71,7 @@ struct Broker {
         job.reset();
         owner.clear();
     }
-#elif defined(__APPLE__)
+#elif ACECODE_COMPUTER_USE_POSIX_BROKER
     PosixHelperProcess worker;
     void terminate() { worker.terminate(); }
     void close() { worker.close(); owner.clear(); }
@@ -163,6 +172,8 @@ bool supported() {
 #elif defined(__APPLE__)
     if (__builtin_available(macOS 14.0, *)) return true;
     return false;
+#elif defined(__linux__) && defined(ACECODE_HAS_COMPUTER_USE_LINUX)
+    return true;
 #else
     return false;
 #endif
@@ -354,7 +365,7 @@ json execute(const std::string& session_id, const json& request,
         }
         if (!drained) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-#elif defined(__APPLE__)
+#elif ACECODE_COMPUTER_USE_POSIX_BROKER
     const auto interrupted = [&] {
         return !enabled() || state.epoch.load() != epoch || (abort_flag && abort_flag->load());
     };
@@ -369,7 +380,7 @@ json execute(const std::string& session_id, const json& request,
             if (path.empty() || access(path.c_str(), X_OK) != 0)
                 return failure("COMPUTER_USE_HELPER_MISSING", "Install acecode-computer-use beside the ACECode executable.");
             if (!state.worker.start(path))
-                return failure("COMPUTER_USE_START_ERROR", "Could not start the macOS Computer Use helper.");
+                return failure("COMPUTER_USE_START_ERROR", "Could not start the Computer Use helper.");
             state.owner = session_id;
         }
     }
@@ -416,7 +427,7 @@ json execute(const std::string& session_id, const json& request,
         if (!progressed) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 #else
-    return failure("COMPUTER_USE_UNSUPPORTED", "Computer Use requires Windows or macOS 14 or later.");
+    return failure("COMPUTER_USE_UNSUPPORTED", "Computer Use is not supported on this platform.");
 #endif
 }
 } // namespace acecode::computer_use

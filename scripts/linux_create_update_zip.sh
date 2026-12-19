@@ -60,7 +60,7 @@ case "$package_name" in
         exit 1
         ;;
 esac
-for executable_name in acecode acecode-desktop; do
+for executable_name in acecode acecode-desktop acecode-computer-use; do
     if [[ ! -f "$package_dir/$executable_name" ]]; then
         echo "Linux self-update package is missing $executable_name: $package_dir" >&2
         exit 1
@@ -155,7 +155,7 @@ if [[ "$top_level_count" != "1" || ! -d "$verify_root/$package_name" ]]; then
     exit 1
 fi
 extracted_package="$verify_root/$package_name"
-for executable_name in acecode acecode-desktop; do
+for executable_name in acecode acecode-desktop acecode-computer-use; do
     if [[ ! -x "$extracted_package/$executable_name" ]]; then
         echo "Linux self-update ZIP lost executable permissions: $executable_name" >&2
         exit 1

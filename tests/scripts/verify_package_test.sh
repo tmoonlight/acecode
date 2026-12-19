@@ -132,6 +132,12 @@ if [ "$mode" = "install" ]; then
             rm -rf "$prefix/share/acecode/seed"
             cp -R "$repo/assets/seed" "$prefix/share/acecode/seed"
             ;;
+        computer_use_runtime)
+            if [ -f "$installdir/acecode-computer-use" ]; then
+                cp "$installdir/acecode-computer-use" "$prefix/acecode-computer-use"
+                chmod 0755 "$prefix/acecode-computer-use"
+            fi
+            ;;
     esac
 fi
 exit 0
@@ -157,6 +163,11 @@ esac
 exit 0
 EOF
         chmod +x "$fixture/build/acecode"
+        cat >"$fixture/build/acecode-computer-use" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+        chmod +x "$fixture/build/acecode-computer-use"
     }
 
     write_desktop_stub() {

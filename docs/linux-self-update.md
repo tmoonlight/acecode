@@ -5,7 +5,7 @@ ACECode 的 Linux 下载包同时保留 `.tar.gz` 和自升级专用 ZIP：
 - `acecode-linux-x64.tar.gz` / `acecode-linux-arm64.tar.gz` 用于手动下载、兼容安装和 npm 组包。
 - `acecode-<version>-linux-x64-update.zip` / `acecode-<version>-linux-arm64-update.zip` 仅用于 `acecode update`。
 
-Linux updater ZIP 必须由 Linux runner 生成。ZIP 内保留唯一的 `acecode-linux-<arch>` 顶层目录以及 Unix external attributes；最终产物必须重新解包并验证 `acecode`、`acecode-desktop` 执行位、精确版本、models.dev 三个资源文件和不存在 `ace-browser-*` 退役产物。
+Linux updater ZIP 必须由 Linux runner 生成。ZIP 内保留唯一的 `acecode-linux-<arch>` 顶层目录以及 Unix external attributes；最终产物必须重新解包并验证 `acecode`、`acecode-desktop`、`acecode-computer-use` 执行位、精确版本、models.dev 三个资源文件和不存在 `ace-browser-*` 退役产物。
 
 ## Manifest 目标与兼容边界
 
@@ -59,7 +59,7 @@ tar -xzf "${work_dir}/${asset}" -C "${work_dir}"
 echo "Verified package: ${work_dir}/${asset%.tar.gz}"
 ```
 
-停止正在运行的 ACECode 进程后，先备份原安装目录，再把已验证目录中的内容按原安装权限复制回去；`acecode` 和 `acecode-desktop` 必须保持 `0755`。如果原目录需要管理员权限，只对明确的安装目标使用 `sudo`，不要对 `~/.acecode` 用户数据目录做覆盖。完成后验证：
+停止正在运行的 ACECode 进程后，先备份原安装目录，再把已验证目录中的内容按原安装权限复制回去；`acecode`、`acecode-desktop` 和 `acecode-computer-use` 必须保持 `0755`。如果原目录需要管理员权限，只对明确的安装目标使用 `sudo`，不要对 `~/.acecode` 用户数据目录做覆盖。完成后验证：
 
 ```bash
 acecode --version
@@ -73,7 +73,7 @@ acecode update
 Tag 工作流完成后，对两个 Linux updater ZIP 逐一执行：
 
 1. 从 GitHub Release 下载最终 ZIP，并与 `SHA256SUMS.txt` 核对。
-2. 解包验证唯一顶层目录、`test -x acecode`、`test -x acecode-desktop`、`acecode --version` 与 Tag 一致。
+2. 解包验证唯一顶层目录、`test -x acecode`、`test -x acecode-desktop`、`test -x acecode-computer-use`、`acecode --version` 与 Tag 一致。
 3. 复制到 `J:\jenkins_green\aupdate` 时先使用临时文件名，完成大小和 SHA-256 核对后再原子改名。
 4. 把准确的文件名、SHA-256 和大小写入同一稳定版的 `aceupdate.json`，目标只能是 `linux-*-updater-v1`。
 5. 通过公网 URL 重新下载 ZIP 和 manifest，核对 HTTP 200、`application/zip`、Content-Length、SHA-256 以及 manifest 字段。

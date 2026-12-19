@@ -11,6 +11,11 @@ constexpr auto desktop_name = "macOS desktop";
 constexpr auto key_hint = "Key or chord, for example Cmd+A, Cmd+C, Option+Left, Control+K, Enter, Tab or Escape. Modifiers are explicit; use type_text for Unicode text.";
 constexpr auto scroll_description = "Scroll at screenshot x/y in the observed window. Set the unused axis to zero. Deltas use pixel scrolling units; positive X scrolls right and positive Y scrolls down. Reobserve afterward.";
 constexpr auto application_hint = "Application identity from computer_list_apps, a bundle id, or an absolute .app bundle path.";
+#elif defined(__linux__)
+constexpr auto desktop_name = "Linux desktop";
+constexpr auto key_hint = "Key or chord, for example Ctrl+A, Ctrl+C, Alt+Tab, Super+Left, Enter, Tab or Escape. Modifiers are explicit; use type_text for Unicode text.";
+constexpr auto scroll_description = "Scroll at screenshot x/y in the observed window. Set the unused axis to zero. Deltas use pixel scrolling units; positive X scrolls right and positive Y scrolls down. Reobserve afterward.";
+constexpr auto application_hint = "Application identity from computer_list_apps or an absolute executable path.";
 #else
 constexpr auto desktop_name = "Windows desktop";
 constexpr auto key_hint = "Key or chord, for example Ctrl+A, Ctrl+C, Enter, Tab, Escape, Alt+F4 or Win+R.";

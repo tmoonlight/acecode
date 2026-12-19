@@ -39,12 +39,19 @@ export function ComputerUseSettings({ onCheckUpdates }) {
   const supported = snapshot?.supported === true;
   const availability = snapshot?.availability;
   const macos = snapshot?.platform === 'macos';
+  const linux = snapshot?.platform === 'linux';
   useEffect(() => {
-    if (!macos) return undefined;
+    if (!macos && !linux) return undefined;
     const refresh = () => { if (document.visibilityState === 'visible') void store.load(); };
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
-  }, [macos, store]);
+  }, [macos, linux, store]);
+  const linuxError = availability?.error;
+  const linuxStatus = linuxError === 'COMPUTER_USE_HELPER_MISSING' ? '电脑操控组件缺失，请重新安装完整的 ACECode 安装包' :
+    linuxError === 'COMPUTER_USE_WAYLAND_UNSUPPORTED' ? '当前为原生 Wayland 会话，电脑操控仅支持 X11/XWayland 窗口' :
+    linuxError === 'COMPUTER_USE_DESKTOP_UNAVAILABLE' ? '无法连接 X11 桌面，请确认当前处于图形会话' :
+    linuxError === 'COMPUTER_USE_CAPABILITY_MISSING' ? '当前 X11 桌面缺少 XTest 扩展，无法发送输入' :
+    linuxError ? '桌面会话尚未就绪，请确认 X11/XWayland 环境' : '桌面会话尚未就绪';
   const errorMessage = error ? lookupErrorMessage(error.code,
     error.action === 'load' ? '加载电脑操控配置失败' : error.action === 'permission' ?
       '暂时无法确认系统授权，请完成授权后刷新状态；必要时重新启动 ACECode' : '保存电脑操控配置失败，请重试确认状态') : '';
@@ -58,7 +65,9 @@ export function ComputerUseSettings({ onCheckUpdates }) {
         <div className="flex-1 min-w-0">
           <div className="text-[13px] font-normal">电脑操控（实验性）</div>
 
-          {snapshot && !supported && <div className="text-[11px] text-fg-mute mt-0.5">电脑操控支持 Windows 和 macOS 14 及以上版本</div>}
+          {snapshot && !supported && <div className="text-[11px] text-fg-mute mt-0.5">
+            {snapshot.platform === 'linux' ? '当前 Linux 构建未包含电脑操控组件' : '电脑操控支持 Windows 和 macOS 14 及以上版本'}
+          </div>}
         </div>
         <button type="button" className="px-1.5 py-0.5 text-[11px] hover:underline disabled:opacity-50"
           disabled={!snapshot || loading} aria-expanded={expanded} aria-controls={configId}
@@ -66,6 +75,13 @@ export function ComputerUseSettings({ onCheckUpdates }) {
         <Toggle on={supported && snapshot?.enabled === true} disabled={!snapshot || !supported || loading || saving}
           ariaLabel="启用电脑操控" onChange={(enabled) => { void store.setEnabled(enabled); }} />
       </div>
+      {linux && supported && (linuxError || availability?.ready === false) && <div className="border-t border-border px-3.5 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <p role="status" className="text-[11px] text-warn">{linuxStatus}</p>
+          <button type="button" disabled={loading || saving} className="px-1.5 py-0.5 text-[11px] hover:underline disabled:opacity-50"
+            onClick={() => { void store.load(); }}>刷新状态</button>
+        </div>
+      </div>}
       {macos && supported && <div className="border-t border-border px-3.5 py-3">
         <div className="flex items-center justify-between gap-3 mb-2">
           <div className="text-[13px] font-normal text-fg">系统授权</div>
