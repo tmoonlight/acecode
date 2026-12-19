@@ -109,7 +109,11 @@ ActionInfo read_actions(AtspiAccessible* accessible) {
 bool role_is_toggle(AtspiRole role) {
     return role == ATSPI_ROLE_CHECK_BOX || role == ATSPI_ROLE_RADIO_BUTTON ||
         role == ATSPI_ROLE_TOGGLE_BUTTON || role == ATSPI_ROLE_CHECK_MENU_ITEM ||
-        role == ATSPI_ROLE_RADIO_MENU_ITEM || role == ATSPI_ROLE_SWITCH;
+        role == ATSPI_ROLE_RADIO_MENU_ITEM
+#if ATSPI_MAJOR_VERSION > 2 || (ATSPI_MAJOR_VERSION == 2 && ATSPI_MINOR_VERSION >= 55)
+        || role == ATSPI_ROLE_SWITCH
+#endif
+        ;
 }
 
 bool role_is_selectable(AtspiRole role) {
