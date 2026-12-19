@@ -50,6 +50,9 @@ struct ChannelImage {
 ChannelImage fit_image_for_channel(std::string_view bytes, std::string_view mime_type,
                                    const ChannelImageOptions& options = {});
 
+// 原样把 RGBA 像素编码成 PNG(不缩放、不调色)。
+std::string encode_png_rgba(const RgbaImage& image);
+
 // 以下是上面用到的几步,单独露出来便于测试。
 // 裁掉四周与左上角像素同色(每个通道差不超过 tolerance)的行列,四周再留 margin 像素(不超出原图)。
 RgbaImage trim_uniform_border(const RgbaImage& image, int margin, int tolerance = 6);

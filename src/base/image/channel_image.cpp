@@ -45,12 +45,6 @@ RgbaImage flatten_on_white(const RgbaImage& image) {
     return out;
 }
 
-std::string encode_png_rgba(const RgbaImage& image) {
-    std::string out;
-    stbi_write_png_to_func(append_bytes, &out, image.width, image.height, 4, image.pixels.data(), image.width * 4);
-    return out;
-}
-
 std::string encode_jpeg(const RgbaImage& image, int quality) {
     const auto flat = flatten_on_white(image);
     std::string out;
@@ -139,6 +133,12 @@ int channel_of(std::size_t key, int channel) {
 } // namespace
 
 std::size_t base64_encoded_size(std::size_t raw_bytes) { return ((raw_bytes + 2) / 3) * 4; }
+
+std::string encode_png_rgba(const RgbaImage& image) {
+    std::string out;
+    stbi_write_png_to_func(append_bytes, &out, image.width, image.height, 4, image.pixels.data(), image.width * 4);
+    return out;
+}
 
 RgbaImage trim_uniform_border(const RgbaImage& image, int margin, int tolerance) {
     if (image.width <= 0 || image.height <= 0 || image.pixels.empty()) return image;

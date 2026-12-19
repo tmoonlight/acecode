@@ -30,6 +30,9 @@
 #  include "application_icon.hpp"
 #  include "linux_desktop.hpp"
 #  include <gtk/gtk.h>
+#  ifdef GDK_WINDOWING_WAYLAND
+#    include <gdk/gdkwayland.h>
+#  endif
 #  include <algorithm>
 #endif
 
@@ -609,6 +612,18 @@ struct SplashScreen::Impl {
         window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         gtk_window_set_title(GTK_WINDOW(window), "ACECode");
         gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
+#ifdef GDK_WINDOWING_WAYLAND
+        // Wayland 下没有取消装饰的请求:GTK3 对 decorated=false 仍向 KWin 声明
+        // 服务端装饰(gdk_window_set_decorations 在 Wayland 为空实现),KWin 会
+        // 给浮窗加上标题栏和边框。挂一个隐藏的空标题栏让 GTK 声明客户端装饰,
+        // Wayland 合成器才不绘制窗口装饰;X11 继续走 decorated=false。
+        if (auto* display = gdk_display_get_default();
+            display && GDK_IS_WAYLAND_DISPLAY(display)) {
+            auto* titlebar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+            gtk_widget_set_no_show_all(titlebar, TRUE);
+            gtk_window_set_titlebar(GTK_WINDOW(window), titlebar);
+        }
+#endif
         gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
         gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window), TRUE);
         gtk_window_set_skip_pager_hint(GTK_WINDOW(window), TRUE);

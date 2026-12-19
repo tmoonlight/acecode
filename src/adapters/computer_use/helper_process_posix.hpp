@@ -1,6 +1,7 @@
 #pragma once
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
+#include <cstddef>
 #include <string>
 #include <vector>
 #include <sys/types.h>

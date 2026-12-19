@@ -13,6 +13,7 @@ public:
     NativeBackend(const NativeBackend&) = delete;
     NativeBackend& operator=(const NativeBackend&) = delete;
     nlohmann::json dispatch(const nlohmann::json& request);
+    void tick();
 
 private:
     struct Impl;

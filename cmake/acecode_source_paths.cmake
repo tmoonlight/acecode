@@ -37,6 +37,7 @@ set(ACECODE_COMPUTER_USE_AVAILABILITY_SOURCE "${CMAKE_SOURCE_DIR}/src/adapters/c
 set(ACECODE_COMPUTER_USE_PROCESS_SOURCE "${CMAKE_SOURCE_DIR}/src/adapters/computer_use/helper_process_posix.cpp")
 set(ACECODE_COMPUTER_USE_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/adapters/computer_use/helper_main.cpp")
 set(ACECODE_COMPUTER_USE_MAC_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/adapters/computer_use/helper_main_macos.mm")
+set(ACECODE_COMPUTER_USE_LINUX_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/adapters/computer_use/helper_main_linux.cpp")
 set(ACECODE_COMPUTER_USE_WINDOWS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/native_windows.cpp
     ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/pointer_capture.cpp
@@ -48,6 +49,22 @@ set(ACECODE_COMPUTER_USE_MAC_SOURCES
     ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/macos_capture.mm
     ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/macos_input.mm
     ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/macos_pointer.mm)
+set(ACECODE_COMPUTER_USE_LINUX_SOURCES
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/native_linux.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_x11.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_apps.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_capture.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_input.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_ime.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_pointer.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_accessibility.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_kwin.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/linux_kwin_bridge.cpp
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/kwin_fake_input_protocol.c
+    ${CMAKE_SOURCE_DIR}/src/adapters/computer_use/kwin_plasma_window_protocol.c)
+set(ACECODE_COMPUTER_USE_LINUX_ALL_SOURCES
+    ${ACECODE_COMPUTER_USE_LINUX_SOURCES}
+    ${ACECODE_COMPUTER_USE_LINUX_MAIN_SOURCE})
 # iOS Simulator (macOS only): Objective-C++ over Xcode's private
 # CoreSimulator / SimulatorKit, loaded at runtime. The native library is the
 # simulator access shared by the acecode-ios-sim helper and the Desktop
@@ -80,7 +97,7 @@ set(ACECODE_COMPUTER_USE_BROKER_SMOKE_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/computer_use/helpers/broker_smoke.cpp
     ${ACECODE_COMPUTER_USE_RUNTIME_SOURCE}
     ${ACECODE_PROCESS_RESOURCES_SOURCE})
-if(APPLE)
+if(UNIX)
     list(APPEND ACECODE_COMPUTER_USE_BROKER_SMOKE_SOURCES
         ${ACECODE_COMPUTER_USE_PROCESS_SOURCE})
 endif()
@@ -164,6 +181,7 @@ acecode_require_sources("shared target source paths"
     ${ACECODE_COMPUTER_USE_MAC_MAIN_SOURCE}
     ${ACECODE_COMPUTER_USE_WINDOWS_SOURCES}
     ${ACECODE_COMPUTER_USE_MAC_SOURCES}
+    ${ACECODE_COMPUTER_USE_LINUX_ALL_SOURCES}
     ${ACECODE_IOS_SIM_NATIVE_SOURCES}
     ${ACECODE_IOS_SIM_HELPER_SOURCES}
     ${ACECODE_NATIVE_BRIDGE_MAC_SOURCES}
