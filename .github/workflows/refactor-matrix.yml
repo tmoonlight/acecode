@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libwebkit2gtk-4.1-dev
+          sudo apt-get install -y ninja-build libwebkit2gtk-4.1-dev libx11-dev libxtst-dev libxfixes-dev libxcomposite-dev libxext-dev libxrandr-dev libxkbcommon-dev libatspi2.0-dev libwayland-dev libdbus-1-dev
 
       - name: Run vcpkg
         uses: lukka/run-vcpkg@v11
