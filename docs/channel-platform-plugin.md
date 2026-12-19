@@ -286,8 +286,14 @@ without figures, this covers the whole reply.
    `stream_id` (see [Figures and images](#figures-and-images)).
 3. `stream_discard` removes a draft that will never get a final text: `reason` is
    `corrupted` (the reply was rejected and is being regenerated), `replaced`
-   (the transcript was rewritten or the reply starts with an image) or
+   (the transcript was rewritten, the reply starts with an image, or the text
+   belonged to an earlier step and only the last reply is sent) or
    `ended` (the turn stopped or failed).
+
+While only the last reply is sent (`/verbose off`, the default; see
+[channels.md](channels.md#output-and-media)), a draft starts once a step has
+written 200 characters. The first delta then carries all of them at `offset` 0,
+and a shorter reply arrives as a plain `send_text` without a `stream_id`.
 
 Deltas are merged while the plugin is busy, travel in the same ordered queue as
 every other message, and never push other messages out of it. Thinking and tool

@@ -39,8 +39,10 @@ public:
     // 有变化时广播 channels_platforms,设置页据此重新取整份快照。
     void sync_platforms();
 
-    // {"platforms":[平台快照...], "binds":{"qq":{扫码状态}, "weixin":{...}}}
+    // {"platforms":[平台快照...], "binds":{"qq":{扫码状态}, "weixin":{...}}, "settings":{"verbose":false}}
     nlohmann::json snapshot() const;
+    // 回复发送方式(全局);与机主在 IM 里发 /verbose 是同一条写入路径。保存失败抛 std::runtime_error。
+    void set_verbose(bool verbose);
     bool has_platform(const std::string& name) const;
     // 未知平台(含已被移除的插件平台)抛 std::invalid_argument。
     // 运行时对象在宿主存活期内不销毁:平台被移除后,还握着引用的调用方只会得到「尚未启动」。

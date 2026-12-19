@@ -209,13 +209,14 @@ TEST(ChannelCards, HelpTextIncludesAllCommands) {
         "/sandbox(/sb) [on|off] 查看或开关命令沙盒\n"
         "/memory(/me) [list|view|forget|flush|on|off] 管理记忆\n"
         "/lsp(/l) 语言服务器状态\n"
+        "/verbose(/v) [on|off] 每一步的回复都发,或只发最后一条\n"
         "【确认】\n"
         "/approve(/a) <编号>、/deny(/d) <编号> 处理权限请求\n"
         "/aq(/q) <序号|答案> 回答提问\n"
         "其它文字会直接发给当前会话。";
     EXPECT_EQ(texts::help(true), expected);
     EXPECT_EQ(texts::help(false),
-              expected + "\n(你只能在自己创建的会话之间切换和引用。只有机主可以查询或指定工作区、管理记忆。)");
+              expected + "\n(你只能在自己创建的会话之间切换和引用。只有机主可以查询或指定工作区、管理记忆、使用 /verbose。)");
 }
 
 // 场景:交给插件的命令表(set_commands)。

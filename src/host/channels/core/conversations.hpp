@@ -70,6 +70,14 @@ std::string effort_status_text(const std::optional<SessionModelState>& state, bo
 // 当前模型可选的思考深度档位;不可用或不支持时为空。
 std::vector<std::string> available_efforts(const std::optional<SessionModelState>& state);
 
+// 回复发送方式(全局一份,config.json channels.verbose):true = 每一步都发,false = 只发最后一条。
+// 三个函数都为空时 /verbose 不可用,每一步都发。
+struct VerboseSetting {
+    std::function<bool()> get;     // 会话事件回调里调用,不能等锁
+    std::function<bool()> reload;  // 先读入手改过的 config.json;给查看设置用
+    std::function<bool(bool verbose, std::string* error)> set;
+};
+
 struct ConversationDeps {
     SessionClient* sessions = nullptr;
     std::function<std::vector<nlohmann::json>(const std::string&)> pending_permissions;
@@ -109,6 +117,7 @@ struct ConversationDeps {
     std::filesystem::path media_dir;  // 入站附件的临时下载目录
     // 图片消息:画图与大小上限(daemon 填;为空时图退回占位文字、上限用默认值)。
     ImageServices images;
+    VerboseSetting verbose;
     // 群聊代答(D5):写入 / 清除会话的 channel_delegate meta(不活动的值 = 清除)。
     std::function<void(const std::string& session_id, const ChannelDelegate& delegate)> set_delegate;
     // 测试注入:轮询用的单调时钟与本地时区偏移(分钟);为空时取系统值。
@@ -195,6 +204,8 @@ private:
     void show_mode(const im::Inbound& inbound, const std::string& session_id);
     // /effort 不带参数;list = false 时只显示当前值(切换后的回复)。
     void show_effort(const im::Inbound& inbound, const std::string& session_id);
+    // /verbose:全局设置,不需要已有会话;只有机主能用。
+    void verbose(const im::Inbound& inbound, bool owner, const std::string& argument);
 
     // ---- conversation_commands.cpp ----
     // 记下这次分页输出(/more 翻页用)并回复第 page 页;list 非空时画成列表卡片。

@@ -37,7 +37,7 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
     auto& conversation = services.conversation;
     auto* registry = deps.registry;
     auto* client = deps.client;
-    const auto* config = deps.config;
+    auto* config = deps.config;
     auto* config_mu = deps.config_mu;
 
     conversation.sessions = client;
@@ -235,6 +235,24 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
         };
     }
     services.broadcast = std::move(deps.broadcast);
+    // /verbose 与设置页共用一条写入路径;写完推给开着的设置页。路径为空 = <data_dir>/config.json。
+    if (config && config_mu) {
+        conversation.verbose.get = [config] { return config->channels.verbose.load(); };
+        conversation.verbose.reload = [config, config_mu] {
+            std::lock_guard<std::shared_mutex> lock(*config_mu);
+            reload_channels_config(*config);
+            return config->channels.verbose.load();
+        };
+        conversation.verbose.set = [config, config_mu, broadcast = services.broadcast](bool verbose,
+                                                                                     std::string* error) {
+            {
+                std::lock_guard<std::shared_mutex> lock(*config_mu);
+                if (!save_channels_verbose(*config, verbose, {}, error)) return false;
+            }
+            if (broadcast) broadcast("channels_settings", {{"verbose", verbose}});
+            return true;
+        };
+    }
     // 插件自带平台的连接程序交还插件选项:按平台找到插件,走与设置页同一个写入口。在连接程序的
     // 读线程上调用,所以只写选项;web 层的选项核对线程每秒看一次安装记录,发现变化就刷新运行时
     // (含消息通道对账:liveOptions 发 configure,其它选项重启连接程序)并广播。

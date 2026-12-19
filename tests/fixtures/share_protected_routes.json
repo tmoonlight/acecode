@@ -1073,6 +1073,10 @@
   },
   {
     "method": "PUT",
+    "path": "/api/channels/settings"
+  },
+  {
+    "method": "PUT",
     "path": "/api/channels/invite-test/settings"
   },
   {

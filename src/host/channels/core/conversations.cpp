@@ -205,6 +205,7 @@ void Conversations::dispatch(const im::Inbound& inbound, bool owner) {
         case CommandKind::More: more(inbound, command.argument, owner); return;
         case CommandKind::Resume: resume(inbound, owner, command.argument); return;
         case CommandKind::New: new_session(inbound, command.argument); return;
+        case CommandKind::Verbose: verbose(inbound, owner, command.argument); return;
         case CommandKind::None: submit(inbound); return;
         default: handle_bound_command(inbound, command, owner); return;
     }
@@ -432,7 +433,8 @@ std::shared_ptr<Projection> Conversations::ensure_projection(const BindingRecord
     target.no_workspace = record.no_workspace;
     if (!deps_.resume_target || !deps_.resume_target(target)) throw SessionMissing();
     auto projection = std::make_shared<Projection>(
-        record, ProjectionDeps{deps_.sessions, transport_, deps_.pending_permissions, deps_.images});
+        record, ProjectionDeps{deps_.sessions, transport_, deps_.pending_permissions, deps_.images,
+                               deps_.verbose.get});
     projection->start();
     std::shared_ptr<Projection> previous;
     {

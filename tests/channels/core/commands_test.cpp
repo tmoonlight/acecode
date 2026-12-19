@@ -85,6 +85,18 @@ TEST(ChannelCommands, ReportsUsageErrors) {
     EXPECT_TRUE(parse_command("/effort xhigh").error.empty());
 }
 
+// 场景:/verbose 不带参数、带 on / off(大小写不限)、简写,以及写错的参数。
+// 期望:前几种合法且参数归一成小写;其它参数报用法错误。
+TEST(ChannelCommands, VerboseAcceptsOnAndOff) {
+    EXPECT_EQ(parse_command("/verbose").kind, CommandKind::Verbose);
+    EXPECT_TRUE(parse_command("/verbose").error.empty());
+    EXPECT_EQ(parse_command("/v ON").argument, "on");
+    EXPECT_TRUE(parse_command("/v ON").error.empty());
+    EXPECT_EQ(parse_command("/VERBOSE off").argument, "off");
+    for (const auto* bad : {"/v full", "/verbose on off", "/v 1"})
+        EXPECT_FALSE(parse_command(bad).error.empty()) << bad;
+}
+
 // 场景:/history 不带参数、带轮数、轮数越界或不是数字。
 // 期望:不带参数与 1–20 的轮数都合法(参数原样保留);0、21、负数、文字都报用法错误。
 TEST(ChannelCommands, HistoryAcceptsTurnCount) {

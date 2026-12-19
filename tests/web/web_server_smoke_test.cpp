@@ -522,6 +522,8 @@ struct WebServerFixture {
     std::unique_ptr<acecode::channels::core::ChannelHost> channel_host;
     std::mutex channel_mu;
     std::vector<std::shared_ptr<acecode::channels::core::test::FakeTransport>> channel_transports;
+    std::atomic<bool> channel_verbose{false};
+    std::atomic<bool> channel_verbose_fails{false};
 
     std::thread server_thread;
     int port = 0;
@@ -737,6 +739,12 @@ struct WebServerFixture {
             channel_services.broadcast = [broadcast = channel_broadcast](const std::string& type,
                                                                          const json& payload) {
                 if (*broadcast) (*broadcast)(type, payload);
+            };
+            channel_services.conversation.verbose.reload = [this] { return channel_verbose.load(); };
+            channel_services.conversation.verbose.set = [this](bool verbose, std::string*) {
+                if (channel_verbose_fails) return false;
+                channel_verbose = verbose;
+                return true;
             };
             channel_services.make_transport = [this](const std::string& platform,
                                                      const acecode::channels::core::PlatformConfig&,
@@ -2635,6 +2643,28 @@ TEST(WebServerHttp, ChannelCredentialsAreMaskedAndToggleRoundTrips) {
     EXPECT_EQ(cpr::Post(cpr::Url{fx.url("/api/channels/wechat/enabled")}, headers,
                         cpr::Body{R"({"enabled":true})"}).status_code, 404);
     EXPECT_EQ(cpr::Delete(cpr::Url{fx.url("/api/channels/telegram/access/admin")}).status_code, 400);
+}
+
+// 场景:设置页打开「发送每一步的回复」;请求体不合法;配置写盘失败。
+// 期望:成功时返回的快照就是新值,再次读取一致;不合法 400 BAD_REQUEST;写盘失败 400 并说明,值不变。
+TEST(WebServerHttp, ChannelsSettingsRoundTripVerbose) {
+    WebServerFixture fx;
+    fx.channel_host->start();
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const cpr::Url url{fx.url("/api/channels/settings")};
+    EXPECT_EQ(json::parse(cpr::Get(cpr::Url{fx.url("/api/channels")}).text)["settings"], (json{{"verbose", false}}));
+    const auto saved = cpr::Put(url, headers, cpr::Body{R"({"verbose":true})"});
+    ASSERT_EQ(saved.status_code, 200) << saved.text;
+    EXPECT_EQ(json::parse(saved.text)["settings"], (json{{"verbose", true}}));
+    EXPECT_TRUE(fx.channel_verbose);
+    const auto bad = cpr::Put(url, headers, cpr::Body{R"({"verbose":"off"})"});
+    EXPECT_EQ(bad.status_code, 400);
+    EXPECT_EQ(json::parse(bad.text).value("error", ""), "BAD_REQUEST");
+    fx.channel_verbose_fails = true;
+    const auto failed = cpr::Put(url, headers, cpr::Body{R"({"verbose":false})"});
+    EXPECT_EQ(failed.status_code, 400);
+    EXPECT_EQ(json::parse(failed.text).value("message", ""), "保存设置失败");
+    EXPECT_EQ(json::parse(cpr::Get(cpr::Url{fx.url("/api/channels")}).text)["settings"], (json{{"verbose", true}}));
 }
 
 // 场景:机主在 Telegram 里发出第一条消息,通道为其新建并绑定一个无项目会话。

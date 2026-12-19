@@ -295,6 +295,51 @@ TEST_F(ImChannelsEndToEnd, TelegramValidatesTokenBindsOwnerAndChats) {
         if (info.id == session) EXPECT_TRUE(info.no_workspace);
 }
 
+// 场景:默认设置下一轮有两步(先说一句并调用工具,再答复);机主发 /verbose on 后同样再来一轮;
+// 最后在设置页关掉(ChannelHost::set_verbose,与 PUT /api/channels/settings 同一入口)。
+// 期望:默认只收到答复;打开后两条都收到,config.json 写入 channels.verbose,设置页收到推送、快照
+// 变成 true;设置页关掉后 IM 里查看是「只发最后一条」,下一轮又只收到答复。
+TEST_F(ImChannelsEndToEnd, TelegramVerboseIsSharedWithTheSettingsPage) {
+    ToolDef def;
+    def.name = "look_around";
+    def.description = "look around";
+    def.parameters = json({{"type", "object"}, {"properties", json::object()}});
+    ASSERT_TRUE(tools.register_tool(
+        ToolImpl{def, [](const std::string&, const ToolContext&) { return ToolResult{"ok", true}; }, true}));
+    start_host();
+    connect_telegram_as_owner();
+    const auto config_path = path_to_utf8(path_from_utf8(get_acecode_dir()) / "config.json");
+    std::int64_t sequence = 2;
+    // 一轮:第一步带说明文字调用工具,第二步答复。
+    const auto turn = [&](const std::string& tag) {
+        provider->push_response({"过程" + tag, {{"call-" + tag, "look_around", "{}"}}});
+        provider->push_text("答复" + tag);
+        telegram.push_update(telegram_message(42, "private", 42, sequence++, "问题" + tag));
+        return wait_until([&] { return telegram_sent(42, "答复" + tag); });
+    };
+
+    ASSERT_TRUE(turn("一"));
+    EXPECT_FALSE(telegram_sent(42, "过程一"));
+    EXPECT_FALSE(host->snapshot()["settings"].value("verbose", true));
+
+    telegram.push_update(telegram_message(42, "private", 42, sequence++, "/verbose on"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "已改为每一步的回复都发"); }));
+    EXPECT_TRUE(load_config_from_path(config_path).channels.verbose);
+    EXPECT_TRUE(host->snapshot()["settings"].value("verbose", false));
+    ASSERT_EQ(events_of("channels_settings").size(), 1u);
+    EXPECT_EQ(events_of("channels_settings")[0], (json{{"verbose", true}}));
+    ASSERT_TRUE(turn("二"));
+    EXPECT_TRUE(telegram_sent(42, "过程二"));
+    EXPECT_FALSE(model_saw("/verbose"));
+
+    host->set_verbose(false);
+    EXPECT_FALSE(load_config_from_path(config_path).channels.verbose);
+    telegram.push_update(telegram_message(42, "private", 42, sequence++, "/v"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "回复发送方式:只发最后一条"); }));
+    ASSERT_TRUE(turn("三"));
+    EXPECT_FALSE(telegram_sent(42, "过程三"));
+}
+
 TEST_F(ImChannelsEndToEnd, TelegramModeCommandsChangeAndPersistBoundSession) {
     start_host();
     connect_telegram_as_owner();

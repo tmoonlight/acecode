@@ -47,6 +47,7 @@ export function settingsSearchEntries(developerModeUnlocked = false) {
     ['virtual-office', '开启桌面宠物', 'virtual office desktop pet 虚拟办公室 大眼回形针 Clippy rover 鲸鱼娘 whale 水晶球 crystal ball 显示 隐藏'],
     ['skills', '工作区 Skill 目录', 'workspace skill directory'],
     ['mcp', '服务器配置', 'mcp server config json'],
+    ['channels', '发送每一步的回复', 'verbose 每一步 最后一条 回复 im channel 消息通道'],
     ['channels', 'QQ 机器人', 'qq bot 机器人 扫码 appid appsecret im channel 消息通道 连接 取消连接 owner approve revoke 机主 授权 审批 撤销'],
     ['channels', '微信', 'weixin wechat 微信 扫码 ilink 机器人 im channel 消息通道 连接 取消连接'],
     ['channels', '飞书', 'feishu lark 飞书 app id app secret 长连接 机器人 im channel 消息通道 连接 取消连接'],

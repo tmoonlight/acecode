@@ -203,10 +203,17 @@ export function normalizeChannelsSnapshot(raw) {
   const rawBinds = object(source.binds);
   const binds = {};
   for (const platform of SCAN_PLATFORMS) binds[platform] = normalizeBind({ platform, ...object(rawBinds[platform]) });
-  return { platforms, binds, plugins };
+  return { platforms, binds, plugins, verbose: channelsVerbose(source.settings) };
 }
 
-// WS 事件合并:channels_state 替换单个平台快照,channels_bind 更新该平台的扫码状态;
+// 「发送每一步的回复」(IM 里的 /verbose);daemon 没给时为 null,页面不画这一行。
+function channelsVerbose(settings) {
+  const value = object(settings).verbose;
+  return typeof value === 'boolean' ? value : null;
+}
+
+// WS 事件合并:channels_state 替换单个平台快照,channels_bind 更新该平台的扫码状态,
+// channels_settings 是共用设置变了(机主在 IM 里发了 /verbose);
 // 无关事件原样返回同一个对象(调用方可据此跳过重渲染)。插件平台只更新快照里已有的那几个。
 export function applyChannelsEvent(state, envelope) {
   const message = object(envelope);
@@ -219,6 +226,10 @@ export function applyChannelsEvent(state, envelope) {
   }
   if (message.type === 'channels_bind' && SCAN_PLATFORMS.includes(payload.platform)) {
     return { ...state, binds: { ...object(state.binds), [payload.platform]: normalizeBind(payload) } };
+  }
+  if (message.type === 'channels_settings') {
+    const verbose = channelsVerbose(payload);
+    if (verbose !== null && verbose !== state?.verbose) return { ...state, verbose };
   }
   return state;
 }

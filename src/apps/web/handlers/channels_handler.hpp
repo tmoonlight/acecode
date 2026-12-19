@@ -16,6 +16,9 @@ bool is_channel_platform(const std::string& platform);
 // POST /api/channels/:platform/enabled  {"enabled": true|false}
 bool parse_channel_enabled_request(const nlohmann::json& body, bool& enabled, std::string& error);
 
+// PUT /api/channels/settings  {"verbose": true|false}
+bool parse_channels_settings_request(const nlohmann::json& body, bool& verbose, std::string& error);
+
 // PUT /api/channels/:platform/credentials
 // 只接受该平台已知的字段(QQ:app_id / app_secret;Telegram:token),值必须是字符串,
 // 去两端空白后不超过 512 字节。空字符串表示沿用已保存的值(设置页只拿得到尾号)。

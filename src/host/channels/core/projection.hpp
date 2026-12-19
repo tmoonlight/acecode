@@ -9,6 +9,9 @@
 // - 回复引用:用户消息若来自 IM(metadata.channel.reply_context),本回合输出就引用它;
 //   Desktop 里输入的消息没有引用(QQ 上表现为主动消息)。
 // - 平台支持“正在输入”时,会话忙碌期间保持该状态。
+// - 全局设置 channels.verbose(IM 里的 /verbose)关着时每轮只发最后一条回复:每一步的正文先留着
+//   (held_),这一步没有调用工具才是答复。停下来等人(权限请求、提问)时先把这一步的正文发出去,
+//   否则对方看不到前因后果;附件、权限请求、提问、提示和出错说明不受它影响。
 // - 富消息(插件平台声明了才有):助手回复边写边推草稿(stream_delta),写完以带 stream_id 的
 //   定稿收尾;权限请求、提问、「下一步」与各种提示做成卡片,没有卡片能力的平台收到卡片的
 //   兜底文字,与以前逐字相同。本投影发出的卡片记在卡片簿里,按钮按下时据此判断是否已失效。
@@ -58,6 +61,8 @@ struct ProjectionDeps {
     std::shared_ptr<TransportSlot> transport;
     std::function<std::vector<nlohmann::json>(const std::string&)> pending_permissions;
     ImageServices images;
+    // true = 每一步的回复都发。在会话事件回调里调用,不能等锁;为空时每一步都发。
+    std::function<bool()> verbose;
 };
 
 class Projection : public std::enable_shared_from_this<Projection> {
@@ -126,7 +131,20 @@ private:
     // 有草稿时把 text 作为它的定稿入队并返回 true。
     bool finish_stream_locked(const std::string& text);
     void discard_stream_locked(const std::string& reason);
-    bool assistant_event_locked(const SessionEvent& event, bool batch);
+    bool assistant_event_locked(const SessionEvent& event);
+    // 助手消息的正文:定稿草稿、图文拆分或按回合合并都在这里。
+    void send_reply_locked(const std::string& content, const std::string& text);
+    void send_plain_locked(const std::string& text);
+    // 只发最后一条(channels.verbose 关着)。
+    bool final_only() const;
+    // 发出留着的正文;没有就什么都不做。
+    void release_held_locked();
+    // 仅当它是正在进行的这一步写的才发(这一步停下来等人,或者以 task_complete 结束)。
+    void release_current_step_locked();
+    // 转后台、停止时:已经是答复的发出去,只是过程的丢掉。
+    void settle_held_locked();
+    // 步骤边界与工具调用决定留着的正文是过程还是答复。
+    void track_step_locked(const SessionEvent& event);
     // 按正文顺序将文字与图片入队。没有图时返回 false，沿用普通回复路径。
     bool enqueue_figure_reply_locked(const std::string& content);
     void flush_locked();
@@ -163,6 +181,13 @@ private:
         bool diverged = false;  // 可见文本不再以已发出的部分开头:不再推片段,等定稿
     };
     std::optional<Stream> stream_;
+    struct Held {
+        std::string content;        // 消息原文(图要按原文拆)
+        std::string text;           // 没有图片能力的平台收到的文字
+        bool current_step = true;   // 写出它的那一步还在进行
+        bool used_tools = false;    // 那一步调用了工具(或要重来):它只是过程
+    };
+    std::optional<Held> held_;
     std::string background_title_;
     std::optional<std::chrono::steady_clock::time_point> background_finished_at_;
 };

@@ -33,7 +33,7 @@ namespace acecode::daemon {
 struct ImChannelDeps {
     SessionRegistry* registry = nullptr;
     SessionClient* client = nullptr;
-    const AppConfig* config = nullptr;  // 读 saved_models;持 config_mu 共享锁访问
+    AppConfig* config = nullptr;  // 读 saved_models 等(持 config_mu 共享锁);/verbose 改它(独占锁)
     std::shared_mutex* config_mu = nullptr;
     std::function<std::vector<rc::RcSessionTarget>(const std::optional<std::string>&)> catalog;
     channels::core::Broadcast broadcast;

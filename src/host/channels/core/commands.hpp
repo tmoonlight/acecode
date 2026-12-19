@@ -16,8 +16,8 @@ enum class CommandKind {
     None, Help, Status, Stop, New, Workspaces, Sessions, Resume, Model, Mode, Yolo, Effort, Approve, Deny, Question,
     // 与 Desktop 输入框相同的命令
     Compact, Init, Goal, Plan, Turn, Side, Lsp, Sandbox, Memory, Swarm,
-    // IM 专有:技能列表、翻页、可引用会话列表(@ref)、回看最近几轮
-    Skills, More, RefList, History
+    // IM 专有:技能列表、翻页、可引用会话列表(@ref)、回看最近几轮、回复发送方式
+    Skills, More, RefList, History, Verbose
 };
 
 struct Command {

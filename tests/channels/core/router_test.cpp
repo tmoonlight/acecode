@@ -130,6 +130,16 @@ protected:
             }
             return history;
         };
+        deps.verbose.get = [this] { return verbose; };
+        deps.verbose.reload = [this] { return verbose; };
+        deps.verbose.set = [this](bool on, std::string* error) {
+            if (fail_controls) {
+                *error = "disk full";
+                return false;
+            }
+            verbose = on;
+            return true;
+        };
         deps.media_dir = home_dir / "media";
         conversations = std::make_unique<Conversations>("telegram", *store, access, slot, deps);
     }
@@ -175,6 +185,7 @@ protected:
     std::vector<std::pair<std::string, std::optional<std::string>>> effort_changes;
     std::map<std::string, SessionModelState> model_states;
     bool fail_controls = false;
+    bool verbose = true;
     std::vector<SkillListing> skills;
     std::vector<WorkspaceListing> workspaces;
     int workspace_queries = 0;
@@ -1043,6 +1054,52 @@ TEST_F(ChannelRouter, MemoryIsOwnerOnly) {
     send("2", "/me", "m2");
     EXPECT_TRUE(transport->wait_said("只有机主可以管理记忆"));
     EXPECT_TRUE(sessions.builtins.empty());
+}
+
+// 场景:机主还没有会话时就发 /v 查看、/v off 切换,之后再查看。
+// 期望:不要求先有会话;回复当前方式与两条命令,切换后提示对所有通道生效,再查看已是新值。
+TEST_F(ChannelRouter, VerboseWorksWithoutASession) {
+    send("1", "/v", "m1");
+    EXPECT_TRUE(transport->wait_said("回复发送方式:每一步都发\n/v on  每一步都发\n/v off  只发最后一条"));
+    send("1", "/v off", "m2");
+    EXPECT_TRUE(transport->wait_said("已改为只发最后一条回复,对所有消息通道生效。"));
+    EXPECT_FALSE(verbose);
+    send("1", "/verbose", "m3");
+    EXPECT_TRUE(transport->wait_said("回复发送方式:只发最后一条"));
+    send("1", "/verbose on", "m4");
+    EXPECT_TRUE(transport->wait_said("已改为每一步的回复都发,对所有消息通道生效。"));
+    EXPECT_TRUE(verbose);
+    EXPECT_TRUE(sessions.created_log().empty());
+    EXPECT_TRUE(sessions.input_log().empty());
+}
+
+// 场景:普通联系人发 /v off;机主发 /v off 但配置写盘失败。
+// 期望:前者被拒绝;后者提示保存失败,不说已切换。两种情况设置都不变。
+TEST_F(ChannelRouter, VerboseIsOwnerOnlyAndReportsFailure) {
+    send("2", "/v off", "m1");
+    EXPECT_TRUE(transport->wait_said("只有机主可以使用 /verbose"));
+    fail_controls = true;
+    send("1", "/v off", "m2");
+    EXPECT_TRUE(transport->wait_said("保存设置失败"));
+    EXPECT_FALSE(transport->said("已改为"));
+    EXPECT_TRUE(verbose);
+}
+
+// 场景:会话执行到一半,机主发 /v off;随后这一轮继续写过程和答复。
+// 期望:对正在进行的回合立即生效,过程不再发,只收到答复。
+TEST_F(ChannelRouter, VerboseOffAppliesToTheRunningTurn) {
+    send("1", "改一下", "m1");
+    const auto id = bound("1");
+    send("1", "/v off", "m2");
+    sessions.emit(id, SessionEventKind::ModelStepStart, {{"step_index", 1}});
+    sessions.assistant(id, "先看看代码");
+    sessions.emit(id, SessionEventKind::ToolStart, {{"tool", "bash"}});
+    sessions.emit(id, SessionEventKind::ModelStepFinish, {{"step_index", 1}, {"reason", "tool_calls"}});
+    sessions.emit(id, SessionEventKind::ModelStepStart, {{"step_index", 2}});
+    sessions.assistant(id, "改好了");
+    sessions.emit(id, SessionEventKind::ModelStepFinish, {{"step_index", 2}, {"reason", "stop"}});
+    EXPECT_TRUE(transport->wait_said("改好了"));
+    EXPECT_FALSE(transport->said("先看看代码"));
 }
 
 // 场景:会话空闲时发 /t 补充说明,随后会话开始执行一个回合时再发。

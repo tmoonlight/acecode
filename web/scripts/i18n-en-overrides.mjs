@@ -2806,6 +2806,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "正在停止本轮任务…": "Stopping this turn…",
   // 消息通道(openspec add-desktop-im-channels):设置 > 集成 > 消息通道、侧栏与配对请求通知
   "请先填写凭据": "Fill in the credentials first",
+  "发送每一步的回复": "Send every step's reply",
+  "verbose 每一步 最后一条 回复 im channel 消息通道": "verbose every step last reply im channel messaging",
   "扫码连接二维码": "QR code for connecting",
   "还差几步": "A few more steps",
   "把机器人拉进你的服务器": "Add the bot to your server",

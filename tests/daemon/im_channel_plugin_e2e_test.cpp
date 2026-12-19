@@ -426,7 +426,8 @@ TEST_F(ImChannelPluginEndToEnd, PluginOptionsRenameTheChannelCard) {
 }
 
 // 场景:插件声明全部富消息能力;用户发来一句话,模型要调用一个需要确认的工具,插件把权限卡片上的
-// 「允许」按下(入站带 card_action),工具执行后模型回复「部署完成」。
+// 「允许」按下(入站带 card_action),工具执行后模型写出 200 字以上的答复(默认只发最后一条时,
+// 写够 200 字才推草稿)。
 // 期望:initialize 带 host_features、初始化后收到 set_commands;权限请求是 permission 卡片,按下后
 // 工具真的执行,卡片收到 closed 更新;回复先以 stream_delta 推草稿,再以带同一 stream_id 的 send_text 定稿。
 TEST_F(ImChannelPluginEndToEnd, RichPluginStreamsAndApprovesThroughCards) {
@@ -440,13 +441,15 @@ TEST_F(ImChannelPluginEndToEnd, RichPluginStreamsAndApprovesThroughCards) {
         return ToolResult{"deployed", true};
     }, false}));
     install_plugin({"--rich", "--press-cards"});
+    std::string reply = "部署完成";
+    for (int i = 0; i < 100; ++i) reply += "正常";
     provider->push_tool_call("deploy_preview", "{}", "call-1");
-    provider->push_text("部署完成");
+    provider->push_text(reply);
     start_host();
     host->platform("example").set_enabled(true);
 
     ASSERT_TRUE(wait_until([&] { return calls.load() == 1; })) << frames();
-    ASSERT_TRUE(wait_until([&] { return sent("private", "me", "部署完成"); })) << frames();
+    ASSERT_TRUE(wait_until([&] { return sent("private", "me", reply); })) << frames();
     EXPECT_TRUE(logged(R"("host_features":["text_stream","cards","card_actions","commands","image_cards","split_question_cards"])")) << frames();
     EXPECT_TRUE(logged(R"("method":"set_commands")"));
 
@@ -464,7 +467,7 @@ TEST_F(ImChannelPluginEndToEnd, RichPluginStreamsAndApprovesThroughCards) {
         if (method == "update_card" && params.value("card_id", "") == permission_card &&
             params.value("state", "") == "closed")
             closed = true;
-        if (method == "send_text" && params.value("text", "") == "部署完成") stream_id = params.value("stream_id", "");
+        if (method == "send_text" && params.value("text", "") == reply) stream_id = params.value("stream_id", "");
         if (method == "stream_delta" && params.value("text", "").find("部署") != std::string::npos) delta = true;
     }
     EXPECT_FALSE(permission_card.empty()) << frames();
@@ -511,7 +514,11 @@ TEST_F(ImChannelPluginEndToEnd, BackgroundSyncNoticesConnectorDirectoryChanges) 
     ASSERT_TRUE(wait_until([&] { return host->has_platform("example"); }));
     EXPECT_EQ(platform().value("label", ""), "Example IM");
 
-    fs::remove(manifest);
+    // 后台每 30 毫秒读一次清单;Windows 上正好读着时删不掉,重试即可。
+    ASSERT_TRUE(wait_until([&] {
+        std::error_code ec;
+        return fs::remove(manifest, ec);
+    }));
     ASSERT_TRUE(wait_until([&] { return !host->has_platform("example"); }));
     sync.stop();
 }

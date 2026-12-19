@@ -1,6 +1,7 @@
 #pragma once
 
 #include "auto_review_config.hpp"
+#include "channels_config.hpp"
 #include "desktop_close_behavior.hpp"
 #include "saved_models.hpp"
 #include "config/vocab/pointer_appearance.hpp"
@@ -752,6 +753,7 @@ struct AppConfig {
     MemoryConfig memory;                         // persistent user memory settings
     SwarmConfig swarm;                           // 蜂群模式（网状）调优
     ChannelImagesConfig channel_images;          // 消息通道的图片消息
+    ChannelsConfig channels;                     // 消息通道的全局设置(/verbose)
     ProjectInstructionsConfig project_instructions; // AGENTS.md / AGENTS.md / CLAUDE.md loader
     CustomInstructionsConfig custom_instructions; // Desktop/Web user-authored prompt context
     std::vector<ConnectorConfig> connectors;      // user-configured desktop connectors

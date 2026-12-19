@@ -310,8 +310,13 @@ void Projection::stop(StopMode mode) {
     {
         std::lock_guard<std::recursive_mutex> lock(mu_);
         if (!started_ || closed_) return;
-        if (mode == StopMode::Drain) flush_locked();
-        else batch_.clear();
+        if (mode == StopMode::Drain) {
+            settle_held_locked();
+            flush_locked();
+        } else {
+            held_.reset();
+            batch_.clear();
+        }
         discard_stream_locked("ended");
         closed_ = true;
         background = background_;
@@ -328,6 +333,7 @@ void Projection::stop(StopMode mode) {
 void Projection::move_to_background(std::string title) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     if (!started_ || closed_ || background_) return;
+    settle_held_locked();
     flush_locked();
     discard_stream_locked("ended");
     background_ = true;
@@ -577,12 +583,12 @@ void Projection::on_event(const SessionEvent& event) {
     }
     try {
         const auto& p = event.payload;
-        const auto transport = deps_.transport->get();
-        const bool batch = transport && transport->capabilities().batch_turn_output;
         switch (event.kind) {
             case SessionEventKind::Message: {
                 const auto role = p.value("role", std::string{});
                 if (role == "user") {
+                    // 写完的答复先发出去;插话时这一轮还没结束,过程继续留着。
+                    if (held_ && !held_->used_tools) release_held_locked();
                     flush_locked();
                     // 用户已经往下说了:上一回合的「下一步」按钮失效。
                     update_cards_locked(cards_.close_tag("next"), "expired", {});
@@ -607,15 +613,21 @@ void Projection::on_event(const SessionEvent& event) {
                 if (p.value("busy", false)) {
                     set_typing(true);
                 } else {
+                    release_held_locked();  // 没等到答复就结束了:发最后一条
                     flush_locked();
                     discard_stream_locked("ended");
                     set_typing(false);
                 }
                 return;
             case SessionEventKind::Done:
+                release_held_locked();
                 flush_locked();
                 discard_stream_locked("ended");
                 set_typing(false);
+                return;
+            case SessionEventKind::ModelStepStart:
+            case SessionEventKind::ModelStepFinish:
+                track_step_locked(event);
                 return;
             case SessionEventKind::Token:
                 stream_token_locked(p.value("text", std::string{}));
@@ -624,6 +636,7 @@ void Projection::on_event(const SessionEvent& event) {
                 discard_stream_locked("replaced");
                 return;
             case SessionEventKind::QuestionRequest: {
+                release_current_step_locked();
                 auto request = rc::ChannelQuestionBridge::request_from_event(
                     p, event.seq, rc::ChannelQuestionBridge::Clock::now());
                 if (request) emit_question_action(questions_.add_request(std::move(*request)));
@@ -638,6 +651,7 @@ void Projection::on_event(const SessionEvent& event) {
                 return;
             }
             case SessionEventKind::PermissionRequest:
+                release_current_step_locked();
                 permission_locked(p);
                 return;
             case SessionEventKind::PermissionClosed: {
@@ -664,7 +678,7 @@ void Projection::on_event(const SessionEvent& event) {
             default:
                 break;
         }
-        if (assistant_event_locked(event, batch)) return;
+        if (assistant_event_locked(event)) return;
         nlohmann::json files = nlohmann::json::array();
         if (event.kind == SessionEventKind::Message && p.value("role", std::string{}) == "assistant")
             files = output_attachments_from_content_parts(p.value("content_parts", nlohmann::json::array()));
@@ -677,6 +691,8 @@ void Projection::on_event(const SessionEvent& event) {
                       {"tool_call_id", p.value("tool_call_id", std::string{})}};
         }
         if (files.is_array() && !files.empty()) {
+            // 回复自带的图片跟着这条回复走;工具产出的文件不带出过程说明。
+            if (event.kind == SessionEventKind::Message) release_current_step_locked();
             flush_locked();
             for (const auto& file : files) {
                 if (!file.is_object()) continue;

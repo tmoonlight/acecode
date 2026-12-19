@@ -962,6 +962,8 @@ export function createApi(base = null) {
     getMigrationJob: (jobId)         => request('GET', `/api/migration/jobs/${encodeURIComponent(jobId)}`, undefined, base),
     // 消息通道(Settings > 集成 > 消息通道,openspec add-desktop-im-channels)。只接受本机直连。
     getChannels: ()                  => request('GET', '/api/channels', undefined, base),
+    // 所有通道共用的设置({ verbose }),与 IM 里的 /verbose 是同一份。
+    setChannelsSettings: (settings)  => request('PUT', '/api/channels/settings', settings, base),
     setChannelEnabled: (platform, enabled) =>
       request('POST', `/api/channels/${encodeURIComponent(platform)}/enabled`, { enabled }, base),
     // 保存前联网校验(QQ 换取令牌 / Telegram getMe),给足时间。

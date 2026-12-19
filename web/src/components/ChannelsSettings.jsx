@@ -35,7 +35,7 @@ import {
 import { copyTextToSystemClipboard } from '../lib/systemClipboard.js';
 import { clipboardPasteButtonAvailable } from '../lib/systemClipboard.js';
 import { ClipboardPasteButton } from './ClipboardPasteButton.jsx';
-import { Modal } from './Modal.jsx';
+import { Modal, Toggle } from './Modal.jsx';
 import { VsIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
 import { ChannelPlatformIcon } from './ChannelPlatformIcon.jsx';
@@ -841,15 +841,24 @@ export function ChannelsSettings() {
           <span className="ace-spinner mr-2" /> 加载中
         </div>
       ) : (
-        <div data-channel-cards="true" className="grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2">
-          {[...channelCards(), ...pluginChannelCards(state)].map((card) => (
-            <ChannelCard key={card.platform} card={card} platform={state.platforms[card.platform]} busy={busy}
-              onConnect={() => connect(card.platform)}
-              onDisconnect={() => run(`${card.platform}-toggle`, () => api.setChannelEnabled(card.platform, false))}
-              onLogin={() => run(`${card.platform}-login`, () => api.loginChannel(card.platform))}
-              onManage={() => setManaging(card.platform)} />
-          ))}
-        </div>
+        <>
+          {state.verbose !== null && (
+            <div data-channels-verbose="true" className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-md bg-surface border border-border mb-3">
+              <div className="text-[13px] font-normal">发送每一步的回复</div>
+              <Toggle on={state.verbose} disabled={!!busy} ariaLabel="发送每一步的回复"
+                onChange={(verbose) => run('settings', () => api.setChannelsSettings({ verbose }))} />
+            </div>
+          )}
+          <div data-channel-cards="true" className="grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2">
+            {[...channelCards(), ...pluginChannelCards(state)].map((card) => (
+              <ChannelCard key={card.platform} card={card} platform={state.platforms[card.platform]} busy={busy}
+                onConnect={() => connect(card.platform)}
+                onDisconnect={() => run(`${card.platform}-toggle`, () => api.setChannelEnabled(card.platform, false))}
+                onLogin={() => run(`${card.platform}-login`, () => api.loginChannel(card.platform))}
+                onManage={() => setManaging(card.platform)} />
+            ))}
+          </div>
+        </>
       )}
       {wizard && (
         <ConnectWizard platformKey={wizard.platform} platform={state.platforms[wizard.platform]}

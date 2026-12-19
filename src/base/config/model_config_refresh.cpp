@@ -105,6 +105,11 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
     }
     cfg.inline_visuals = inline_visuals;
 
+    // 消息通道的 /verbose 同理:托管通道的 daemon 不一定是设置页连着的那个。
+    ChannelsConfig channels;
+    if (j.contains("channels")) load_channels_config_json(j["channels"], channels);
+    cfg.channels = channels;
+
     // 网络代理同理:设置页只改了当前 daemon。调用方在 apps 层对比前后，变了再让
     // 代理解析器重新配置(config 层不依赖 network 层)。写坏的 network 段保持当前值。
     NetworkConfig network;

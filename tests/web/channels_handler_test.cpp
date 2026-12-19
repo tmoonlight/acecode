@@ -22,6 +22,20 @@ TEST(ChannelsHandler, EnabledRequestNeedsBoolean) {
     EXPECT_FALSE(parse_channel_enabled_request(json::array(), enabled, error));
 }
 
+// 场景:PUT /api/channels/settings 的请求体分别是布尔值、字符串、缺字段、不是对象。
+// 期望:只有 {"verbose": bool} 被接受,其余返回中文错误。
+TEST(ChannelsHandler, SettingsRequestNeedsBooleanVerbose) {
+    bool verbose = false;
+    std::string error;
+    EXPECT_TRUE(parse_channels_settings_request(json{{"verbose", true}}, verbose, error));
+    EXPECT_TRUE(verbose);
+    for (const auto& bad : {json{{"verbose", "on"}}, json::object(), json::array()}) {
+        error.clear();
+        EXPECT_FALSE(parse_channels_settings_request(bad, verbose, error)) << bad.dump();
+        EXPECT_FALSE(error.empty());
+    }
+}
+
 // 场景:QQ 手动填写凭据:两端带空白、只改其中一个字段、混入未知字段、全部为空。
 // 期望:去空白后返回;空字符串字段省略(沿用已保存的值);未知字段与全空都被拒绝。
 TEST(ChannelsHandler, QqCredentialsAreTrimmedAndRestricted) {

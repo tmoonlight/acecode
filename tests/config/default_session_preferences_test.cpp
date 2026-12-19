@@ -178,3 +178,18 @@ TEST(DefaultSessionPreferencesConfig, RefreshFollowsInlineVisualsSwitch) {
     ASSERT_TRUE(acecode::refresh_model_config_if_changed(runtime, path.string()));
     EXPECT_TRUE(runtime.inline_visuals.enabled);
 }
+
+// 触发场景:设置页连着工作区 A 的 daemon,消息通道由工作区 B 的 daemon 托管;用户在设置页打开
+// 「发送每一步的回复」,B 随后收到消息,先跑 refresh_model_config_if_changed。
+// 期望:B 读到 channels.verbose=true;删掉这个键(恢复默认)也跟着回到 false。
+TEST(DefaultSessionPreferencesConfig, RefreshFollowsChannelVerboseSwitch) {
+    const auto path = temp_config_path();
+    RemoveFileOnExit cleanup{path};
+    acecode::AppConfig runtime;
+    write_text(path, R"({"channels":{"verbose":true}})");
+    ASSERT_TRUE(acecode::refresh_model_config_if_changed(runtime, path.string()));
+    EXPECT_TRUE(runtime.channels.verbose);
+    write_text(path, R"({})");
+    ASSERT_TRUE(acecode::refresh_model_config_if_changed(runtime, path.string()));
+    EXPECT_FALSE(runtime.channels.verbose);
+}

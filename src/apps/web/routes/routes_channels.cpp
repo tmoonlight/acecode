@@ -86,6 +86,20 @@ void WebServer::Impl::register_channels() {
         return run(req, [this] { return deps.channel_host->snapshot(); });
     });
 
+    // 所有通道共用的设置(config.json channels);机主在 IM 里发 /verbose 改的是同一份。
+    CROW_ROUTE(app, "/api/channels/settings").methods(crow::HTTPMethod::PUT)
+    ([this, gate, run, respond, parse_body](const crow::request& req) {
+        if (auto rejected = gate(req)) return std::move(*rejected);
+        bool verbose = false;
+        std::string error;
+        if (!parse_channels_settings_request(parse_body(req), verbose, error))
+            return respond(req, 400, channel_error_body("BAD_REQUEST", error));
+        return run(req, [this, verbose] {
+            deps.channel_host->set_verbose(verbose);
+            return deps.channel_host->snapshot();
+        });
+    });
+
     CROW_ROUTE(app, "/api/channels/<string>/enabled").methods(crow::HTTPMethod::POST)
     ([this, gate, run, respond, parse_body](const crow::request& req, const std::string& platform) {
         if (auto rejected = gate(req)) return std::move(*rejected);

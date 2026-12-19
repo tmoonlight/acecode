@@ -57,6 +57,12 @@ protected:
             sessions.sessions.at(id).permission_mode = mode;
             return true;
         };
+        deps.verbose.get = [this] { return verbose; };
+        deps.verbose.reload = [this] { return verbose; };
+        deps.verbose.set = [this](bool on, std::string*) {
+            verbose = on;
+            return true;
+        };
         deps.utc_offset_minutes = [] { return 480; };
         deps.media_dir = home_dir / "media";
         conversations = std::make_unique<Conversations>("telegram", *store, access, slot, deps);
@@ -109,7 +115,25 @@ protected:
     std::unique_ptr<ChannelStore> store;
     AccessControl access;
     std::unique_ptr<Conversations> conversations;
+    bool verbose = false;
 };
+
+// 场景:插件能画卡片,机主发 /verbose,再点卡片里的「每一步都发」。
+// 期望:回复是选择卡片,当前项是「只发最后一条」;点按钮等于发 /v on,设置随之改变。
+TEST_F(RichRouter, VerboseIsAChoiceCard) {
+    send("/verbose", "m1");
+    const auto card = wait_card("choice");
+    ASSERT_TRUE(card.is_object());
+    EXPECT_EQ(card.value("title", ""), "回复发送方式");
+    ASSERT_EQ(card.at("options").size(), 2u);
+    const auto& on = card.at("options")[0];
+    EXPECT_EQ(on.value("label", ""), "每一步都发");
+    EXPECT_FALSE(on.value("current", false));
+    EXPECT_TRUE(card.at("options")[1].value("current", false));
+    send(on.value("command", ""), "m2", {{"card_id", card.at("id")}, {"action_id", "select"}});
+    EXPECT_TRUE(notice_said("已改为每一步的回复都发"));
+    EXPECT_TRUE(verbose);
+}
 
 // 场景:插件能画卡片,机主在还没有会话时发 /help。
 // 期望:回复是 menu 卡片,分组与 /help 文字一致,要参数的命令用 fill;兜底文字就是 /help 原文。

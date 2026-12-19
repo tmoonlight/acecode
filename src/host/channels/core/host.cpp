@@ -160,7 +160,17 @@ nlohmann::json ChannelHost::snapshot() const {
         const auto* spec = find_platform_spec(runtime->platform());
         if (spec && spec->scan_bind) binds[spec->name] = bind_state(spec->name);
     }
-    return {{"platforms", platforms}, {"binds", binds}};
+    nlohmann::json settings = nlohmann::json::object();
+    if (const auto& reload = services_.conversation.verbose.reload) settings["verbose"] = reload();
+    return {{"platforms", platforms}, {"binds", binds}, {"settings", settings}};
+}
+
+void ChannelHost::set_verbose(bool verbose) {
+    const auto& set = services_.conversation.verbose.set;
+    std::string error;
+    if (set && set(verbose, &error)) return;
+    LOG_WARN("[channels] cannot save verbose: " + error);
+    throw std::runtime_error("保存设置失败");
 }
 
 void ChannelHost::publish_all() {

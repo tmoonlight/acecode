@@ -180,4 +180,34 @@ void Conversations::show_effort(const im::Inbound& inbound, const std::string& s
     reply_card(inbound, choice_card("思考深度", options, {}, text), "choice");
 }
 
+void Conversations::verbose(const im::Inbound& inbound, bool owner, const std::string& argument) {
+    if (!owner) {
+        reply(inbound, "只有机主可以使用 /verbose。");
+        return;
+    }
+    if (!deps_.verbose.reload || !deps_.verbose.set) {
+        reply(inbound, "当前 ACECode 不支持 /verbose。");
+        return;
+    }
+    if (!argument.empty()) {
+        const bool on = argument == "on";
+        std::string error;
+        if (!deps_.verbose.set(on, &error)) {
+            LOG_WARN("[channels/" + platform_ + "] cannot save /verbose: " + error);
+            reply(inbound, texts::turn_failed("保存设置失败"));
+            return;
+        }
+        reply(inbound, std::string(on ? "已改为每一步的回复都发" : "已改为只发最后一条回复") +
+                           ",对所有消息通道生效。");
+        return;
+    }
+    const bool current = deps_.verbose.reload();
+    std::string text = std::string("回复发送方式:") + (current ? "每一步都发" : "只发最后一条");
+    text += "\n/v on  每一步都发\n/v off  只发最后一条";
+    reply_card(inbound,
+               choice_card("回复发送方式", {{"每一步都发", {}, current, "/v on"}, {"只发最后一条", {}, !current, "/v off"}},
+                           {}, text),
+               "choice");
+}
+
 } // namespace acecode::channels::core

@@ -179,6 +179,7 @@ spellings behave the same.
 | `/sandbox` (`/sb`) `[on\|off]` | Same as Desktop `/sandbox` |
 | `/memory` (`/me`) `[...]` | Same as Desktop `/memory`; owner only, because memory is global |
 | `/lsp` (`/l`) | Language server status |
+| `/verbose` (`/v`) `[on\|off]` | Show or change how replies are sent on all built-in and plugin channels: every step of a turn, or only the last reply (default). Owner only; works before there is a session |
 | `/approve` (`/a`) `<id>`, `/deny` (`/d`) `<id>` | Decide a permission request once |
 | `/aq` (`/q`) `<number\|option label\|custom answer>` | Answer an AskUserQuestion (`/q 1,3` for multiple choice). Use `/q --repeat`, `--back`, `--status` and `--cancel` to manage the open question |
 
@@ -244,7 +245,21 @@ and do not change global defaults.
 
 ### Output And Media
 
-The assistant text of each turn and turn errors are sent; tool progress is not.
+By default each turn sends only its last reply. Text the model writes before
+calling tools ("let me look at the code first") is not sent, with one exception:
+when a step stops for an approval or a question, its text goes out first so the
+request makes sense. If a turn is stopped or fails before it reaches an answer,
+its last text is sent when it ends. A reply that was already complete when a new
+message joined the turn is sent as well. `/verbose on` sends the text of every
+step as it is written.
+
+The choice is one setting for all built-in and plugin channels, saved as
+`channels.verbose` in `<data dir>/config.json`. WhatsApp keeps sending every step. **Send every step's reply** on the Messaging channels page
+shows and changes the same value, an open page follows `/verbose` immediately,
+and a running turn follows the change from its next step. A value edited by hand
+is read before the next message, by `/verbose` and when the page opens.
+
+Turn errors, files, approvals and questions are always sent; tool progress never is.
 Long text is split below each platform's limit. QQ merges one turn's text into as
 few messages as possible and uses Markdown with a plain-text fallback. Telegram
 converts Markdown to Telegram HTML and shows "typing" while the session is busy.

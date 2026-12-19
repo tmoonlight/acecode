@@ -91,6 +91,20 @@ run('normalizeChannelsSnapshot 补齐缺失平台并规整字段', () => {
   assert.equal(state.platforms.discord.state, 'unconfigured');
 });
 
+// 场景:快照带共用设置;机主在 IM 里发 /verbose on 后 WS 推来 channels_settings;旧版 daemon 没有这个字段。
+// 期望:读到当前值并跟着推送变化;值没变或格式不对时返回同一个对象;没有字段时为 null(页面不画这一行)。
+run('「发送每一步的回复」跟随快照与推送', () => {
+  const state = normalizeChannelsSnapshot({ platforms: [TELEGRAM], settings: { verbose: false } });
+  assert.equal(state.verbose, false);
+  const next = applyChannelsEvent(state, { type: 'channels_settings', payload: { verbose: true } });
+  assert.equal(next.verbose, true);
+  assert.equal(next.platforms, state.platforms);
+  assert.equal(applyChannelsEvent(next, { type: 'channels_settings', payload: { verbose: true } }), next);
+  assert.equal(applyChannelsEvent(next, { type: 'channels_settings', payload: { verbose: 'on' } }), next);
+  assert.equal(normalizeChannelsSnapshot({ platforms: [] }).verbose, null);
+  assert.equal(applyChannelsEvent(next, { type: 'channels_state', payload: TELEGRAM }).verbose, true);
+});
+
 // 场景:WS 推来 channels_state(替换单个平台)、channels_bind(扫码进度)与无关事件。
 // 期望:只改对应部分;无关事件返回同一个对象,组件可跳过重渲染。
 run('applyChannelsEvent 只合并消息通道事件', () => {
@@ -297,12 +311,14 @@ run('telegramWebhookBlocked', () => {
 });
 
 // 场景:有人把细节加回设置页(2026-10-05 用户验收反馈:设置界面太复杂,细节打印到日志)。
-// 期望:页面组件不渲染原因 / 隐私模式 / 暂存数 / 绑定计数这些细节;卡片两列;不用开关,用连接按钮。
+// 期望:页面组件不渲染原因 / 隐私模式 / 暂存数 / 绑定计数这些细节;卡片两列;平台卡片不用开关,用连接
+// 按钮(整页只有「发送每一步的回复」这一个开关)。
 run('消息通道设置页保持简洁,细节只进日志', () => {
   const page = readFileSync(new URL('../components/ChannelsSettings.jsx', import.meta.url), 'utf8');
   assert.match(page, /grid grid-cols-1.*grid-cols-2/);
   assert.doesNotMatch(page, /platform\.detail|privacy_mode|\.held\b|bindingRows|binding\.stats/);
-  assert.doesNotMatch(page, /<Toggle\b/);
+  assert.equal(page.split('<Toggle').length - 1, 1);
+  assert.ok(page.includes('ariaLabel="发送每一步的回复"'));
 });
 
 // 场景:手动填写凭据:两端带空白、只改一个字段、全空。

@@ -555,6 +555,7 @@ download when nothing changed.
 | POST | `/api/pty/:id/title` | set PTY title |
 | PUT | `/api/console/config` | write console shell config |
 | GET | `/api/channels` | IM channel snapshots (QQ, WeChat, Feishu, DingTalk, Telegram, Discord, LINE); local clients only |
+| PUT | `/api/channels/settings` | settings shared by all channels (`verbose`) |
 | POST | `/api/channels/:platform/enabled` | connect or disconnect a channel immediately |
 | PUT | `/api/channels/:platform/credentials` | validate, then save channel credentials |
 | POST / DELETE | `/api/channels/:platform/bind` | start or cancel scan-to-configure (QQ, WeChat) |
@@ -7581,9 +7582,14 @@ Mutating routes return the full `GET /api/channels` snapshot unless noted.
       "owner_chat": {"session_id": "sid"}
     }
   ],
-  "binds": {"qq": {"platform": "qq", "phase": "idle"}, "weixin": {"platform": "weixin", "phase": "idle"}}
+  "binds": {"qq": {"platform": "qq", "phase": "idle"}, "weixin": {"platform": "weixin", "phase": "idle"}},
+  "settings": {"verbose": false}
 }
 ```
+
+- `settings.verbose`: `true` sends the text of every step to the chat, `false`
+  (default) only the last reply of each turn. Read from `channels.verbose` in
+  config.json on every request; the owner's `/verbose` command changes the same value.
 
 - `state`: `unconfigured`, `disabled`, `connecting`, `connected`, `retrying`,
   `failed` (`retry_stopped=true` after authentication failure, ban or another
@@ -7609,6 +7615,12 @@ Mutating routes return the full `GET /api/channels` snapshot unless noted.
 - The page shows only a one-line status. Failure reasons, privacy mode, held
   outputs, bindings and send counts are written to the daemon log under
   `[channels/<platform>]`.
+
+### `PUT /api/channels/settings`
+
+Body `{"verbose": true}`. Saves `channels.verbose` and applies it to running turns.
+400 `BAD_REQUEST` when `verbose` is missing or not a boolean, 400 `CHANNEL_ERROR`
+when config.json cannot be saved (the old value stays).
 
 ### `POST /api/channels/:platform/enabled`
 
@@ -7713,6 +7725,7 @@ session id:
 | `channels_state` | one platform snapshot, same shape as an item of `platforms` |
 | `channels_bind` | `{"platform":"qq"/"weixin", "phase", "qr_url"?, "refreshes"?, "error"?, "account"?, "owner_bound"?}`; phase is `starting`, `waiting`, `completed`, `failed`, `cancelled` or `timed_out` |
 | `channels_request` | `{"platform","id","kind","name","label"}` for a new pairing request; Desktop shows a system notification |
+| `channels_settings` | `{"verbose": bool}` after the shared settings were saved, from the page or by `/verbose` |
 | `channels_platforms` | `{}`: the set of platforms changed while the daemon runs (a plugin that ships a channel was installed, enabled, disabled or removed, or a manifest appeared in / left the connectors folder). Refetch `GET /api/channels`; single-platform `channels_state` events cannot add a card |
 
 `qr_url` is the QR code content for the phone; it is never logged.

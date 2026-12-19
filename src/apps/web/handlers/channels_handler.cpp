@@ -39,6 +39,15 @@ bool parse_channel_enabled_request(const nlohmann::json& body, bool& enabled, st
     return true;
 }
 
+bool parse_channels_settings_request(const nlohmann::json& body, bool& verbose, std::string& error) {
+    if (!body.is_object() || !body.contains("verbose") || !body["verbose"].is_boolean()) {
+        error = "请求体需要 {\"verbose\": true 或 false}";
+        return false;
+    }
+    verbose = body["verbose"].get<bool>();
+    return true;
+}
+
 std::optional<nlohmann::json> parse_channel_credentials_request(const std::string& platform,
                                                                  const nlohmann::json& body,
                                                                  std::string& error) {
