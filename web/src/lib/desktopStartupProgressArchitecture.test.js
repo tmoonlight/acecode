@@ -90,6 +90,14 @@ run('hidden Linux startup windows still report readiness without animation frame
   assert.doesNotMatch(host, /gtk_widget_set_opacity/);
 });
 
+run('Linux splash hides Wayland server-side decorations', () => {
+  const splash = readCppSource('desktop/splash_screen.cpp');
+  assert.match(
+    splash,
+    /gtk_window_set_decorated\(GTK_WINDOW\(window\), FALSE\);[\s\S]*?GDK_IS_WAYLAND_DISPLAY\(display\)[\s\S]*?gtk_widget_set_no_show_all\(titlebar, TRUE\)[\s\S]*?gtk_window_set_titlebar\(GTK_WINDOW\(window\), titlebar\);/,
+  );
+});
+
 run('legacy run diagnostics start off the UI thread after the one-shot splash handoff', () => {
   const main = readCppSource('desktop/main.cpp');
   const startup = main.slice(main.indexOf('mark_startup("workspace_scan_begin")'));
