@@ -1,4 +1,4 @@
-// 自动模式（试验）的配置段 auto_review(openspec add-auto-review-mode,规格
+// 自动模式的配置段 auto_review(openspec add-auto-review-mode,规格
 // 「裁决模型的配置与接口」)。只有一个字段 model_name:saved_models 里的名字,
 // 留空 = 跟随会话当前模型。
 

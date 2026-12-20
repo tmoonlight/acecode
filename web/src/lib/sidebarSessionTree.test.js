@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { sidebarSessionProjection, sidebarSessionRevealLimit } from './sidebarSessions.js';
 import { normalizeWorkspaceSessionListResponse } from './sidebarWorkspaceSessions.js';
-import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarParentContains, sidebarParentOpenTarget, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from './sidebarSessionTree.js';
+import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, nextUnreadTask, sidebarParentContains, sidebarParentOpenTarget, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from './sidebarSessionTree.js';
 import { applyStatusUpdate } from './sessionStatus.js';
 
 const group = { id: 'new', workspace_hash: 'w', sidebar_key: 'loop:daily', sidebar_rank: 0, sidebar_child_count: 12 };
@@ -110,4 +110,40 @@ assert.equal(sidebarParentContains(collapsedGroup, 'older'), true);
 assert.equal(sidebarParentContains(collapsedGroup, 'latest'), true);
 assert.equal(sidebarParentContains(collapsedGroup, 'n-1'), false);
 assert.equal(sidebarParentContains(collapsedGroup, ''), false);
+
+// 唯一未读任务在第 98 行，数组顺序和侧栏实际排序不同。
+{
+  const tasks = Array.from({ length: 106 }, (_, i) => ({
+    id: `task-${i}`, no_workspace: true, sidebar_rank: i,
+    attention_state: i === 97 ? 'unread' : 'read',
+  })).reverse();
+  const roots = sidebarSessionRoots(tasks);
+  const target = nextUnreadTask(roots);
+  assert.equal(target.sessionId, 'task-97');
+  assert.equal(sidebarSessionRevealLimit(tasks, { sessionId: target.root.id, noWorkspace: true }), 100);
+  assert.equal(nextUnreadTask(roots, null, target.sessionId).sessionId, 'task-97');
+  assert.equal(nextUnreadTask(roots, null, '', ['task-97']), null);
+}
+
+{
+  const roots = sidebarSessionRoots([
+    { id: 'archive', archived: true, state: 'unread' },
+    { id: 'child', parent_session_id: 's', state: 'unread' },
+    { id: 'busy', busy: true, state: 'unread' },
+    collapsedGroup,
+    { id: 'older', sidebar_parent_key: collapsedGroup.sidebar_key, state: 'unread' },
+    { id: 'manual', manual_unread: true, state: 'unread' },
+  ]);
+  assert.equal(nextUnreadTask(roots).sessionId, 'older');
+  assert.equal(nextUnreadTask(roots, null, 'older').sessionId, 'manual');
+  assert.equal(nextUnreadTask(roots, null, 'manual').sessionId, 'older');
+  // 即时状态覆盖组摘要。置顶生效后、下次列表刷新前，也应跳过已经置顶的组员。
+  const live = applyStatusUpdate(new Map(), { id: 'older', state: 'read' });
+  assert.equal(nextUnreadTask(roots, live, 'older').sessionId, 'manual');
+  const updated = applyStatusUpdate(live, { id: 'latest', state: 'unread' });
+  assert.equal(nextUnreadTask(roots, updated).sessionId, 'latest');
+  assert.equal(nextUnreadTask(roots, updated).root.id, collapsedGroup.id);
+  assert.equal(nextUnreadTask(roots, updated, '', ['latest', 'manual']), null);
+}
+console.log('[pass] task locator follows sidebar order and live member attention across pages');
 console.log('[pass] sidebar tree counts roots, reveals history and only accepts children under scheduled roots');

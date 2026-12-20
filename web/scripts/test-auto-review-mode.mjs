@@ -1,10 +1,10 @@
-// 自动模式（试验）的界面核对:真实 daemon + 假模型服务 + 无头浏览器打开 web/dist。
+// 自动模式的界面核对:真实 daemon + 假模型服务 + 无头浏览器打开 web/dist。
 // Run from web (after `pnpm build`):
 //   ACE_DAEMON_BINARY=<acecode 可执行文件> node scripts/test-auto-review-mode.mjs
 // ACE_PLAYWRIGHT_MODULE / ACE_CHROMIUM_EXECUTABLE select optional browser tools.
 // ACE_AUTO_REVIEW_TEST_OUTPUT optionally saves screenshots.
 // 核对的内容:
-//   1. 输入框的权限模式显示「自动模式（试验）」;
+//   1. 输入框的权限模式显示「自动模式」;
 //   2. 连续三次被拦后第四次弹确认,确认框里能看到裁决的理由;
 //   3. 裁决进行中显示「正在进行安全检查」,结束后工具行正常;
 //   4. 设置 > 工具 的卡片能选裁决模型,改回「跟随当前模型」后 config.json 不再有该段;
@@ -68,9 +68,9 @@ const base = `http://127.0.0.1:${modelPort}`;
 const saved = ['main', 'reviewer'].map((name) => ({ name, provider: 'openai', base_url: base + '/v1',
   api_key: 'fixture', model: name + '-model' }));
 const configPath = path.join(profile, '.acecode', 'config.json');
-// 沙盒关掉:需要确认的命令才会落进「要确认」那一档,交给裁决。
+// 使用真实沙盒，显式越权请求和危险命令触发 AI 审批。
 fs.writeFileSync(configPath, JSON.stringify({ saved_models: saved, default_model_name: 'main',
-  sandbox: { enabled: false }, migrations: { disable_sandbox_once: true }, network: { proxy_mode: 'off' },
+  sandbox: { enabled: true }, migrations: { disable_sandbox_once: true }, network: { proxy_mode: 'off' },
   auto_review: { model_name: 'reviewer' } }, null, 2));
 const env = { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
   LOCALAPPDATA: path.join(profile, 'AppData'), NO_PROXY: '127.0.0.1,localhost', HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '' };
@@ -93,7 +93,7 @@ try {
     if (i > 120 || daemon.exitCode !== null) throw new Error('daemon did not start');
     await sleep(300);
   }
-  const [, created] = await http('POST', url + '/api/sessions', { permission_mode: 'auto-review', model: 'main' });
+  const [, created] = await http('POST', url + '/api/sessions', { permission_mode: 'auto', model: 'main' });
   const sid = created.session_id;
   const idle = async () => {
     for (let i = 0; i < 200; i += 1) {
@@ -125,9 +125,18 @@ try {
   });
   await page.goto(`${url}/?open=${sid}&workspace=${created.workspace_hash}`, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-slate-editor="true"]').first().waitFor();
-  await sleep(1500);
-
-  check('composer shows the mode name', await page.getByText('自动模式（试验）').count() > 0);
+  const picker = page.locator('.ace-composer-permission-button').first();
+  await picker.getByText('自动模式', { exact: true }).waitFor();
+  check('composer shows the mode name', (await picker.innerText()).trim() === '自动模式');
+  await picker.click();
+  const menu = page.locator('.ace-composer-permission-menu');
+  const choices = await menu.getByRole('menuitemradio').allInnerTexts();
+  check('composer offers a single Auto option with sandbox review',
+    choices.length === 3 && choices.filter((text) => text.includes('自动模式')).length === 1
+    && choices[1].includes('沙盒可用时由 AI 审批')
+    && await menu.getByRole('menuitemradio').nth(1).getAttribute('aria-checked') === 'true', choices);
+  await shot(page, 'permission_menu.png');
+  await picker.click();
 
   for (const branch of ['dev', 'release']) {
     await send(`RUN: git push --force origin ${branch}`);
@@ -158,17 +167,25 @@ try {
   check('the safety-check text is gone once the tool has run', await reviewing.count() === 0);
 
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('acecode:open-setting', { detail: { section: 'tools' } })));
-  const card = page.locator('[data-auto-review-settings="true"]');
+  const card = page.locator('.ace-settings-content [data-auto-review-settings="true"]');
   await card.waitFor();
   await card.scrollIntoViewIfNeeded();
   const select = page.locator('#auto-review-model');
   await page.waitForFunction(() => !document.querySelector('#auto-review-model')?.disabled);
   const options = await select.locator('option').allInnerTexts();
-  check('settings card: label and options', (await card.innerText()).includes('自动模式（试验）')
+  check('settings card: label and options', (await card.innerText()).includes('自动模式审批模型')
     && options[0] === '跟随当前模型' && options.some((text) => text.includes('reviewer')), options);
   check('settings card: shows the configured reviewer', await select.inputValue() === 'reviewer', await select.inputValue());
   await shot(page, 'settings_page.png');
+  await page.route('**/api/config/auto-review', async (route) => {
+    await route.fulfill({ status: 500, json: { error: 'PERSIST_FAILED' } });
+  }, { times: 1 });
   await select.selectOption('');
+  const retry = card.getByRole('button', { name: '重试' });
+  await retry.waitFor();
+  check('failed save keeps the selection for retry', await select.inputValue() === ''
+    && JSON.parse(fs.readFileSync(configPath, 'utf8')).auto_review?.model_name === 'reviewer');
+  await retry.click();
   await sleep(1200);
   let [, settings] = await http('GET', url + '/api/config/auto-review');
   check('choosing the first option clears the setting', settings.model_name === '' && settings.configured === false, settings);
@@ -180,6 +197,17 @@ try {
   check('choosing a saved model stores it', settings.model_name === 'reviewer'
     && JSON.parse(fs.readFileSync(configPath, 'utf8')).auto_review?.model_name === 'reviewer', settings);
   check('no error is shown in the card', await card.locator('[role="alert"]').count() === 0);
+
+  await page.getByText('常规', { exact: true }).first().click();
+  const defaultMode = page.locator('.ace-settings-content [data-settings-permission-mode]');
+  await defaultMode.waitFor();
+  const modes = await defaultMode.locator('option').evaluateAll((options) => options.map((option) => option.value));
+  check('default permissions offer one Auto option', modes.join(',') === 'default,auto,yolo', modes);
+  const savedDefault = page.waitForResponse((response) =>
+    response.url().endsWith('/api/config/default-permission-mode') && response.request().method() === 'PUT');
+  await defaultMode.selectOption('auto');
+  check('default selection saves as auto', (await (await savedDefault).json()).mode === 'auto');
+  await shot(page, 'default_permissions.png');
 
   check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
   check('no script or asset failed to load', failedResponses.every((line) => line.includes('/api/')), failedResponses.join(' | '));

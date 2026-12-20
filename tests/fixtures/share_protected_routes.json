@@ -593,6 +593,14 @@
   },
   {
     "method": "GET",
+    "path": "/api/ui/desktop/sidebar-sort"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ui/desktop/sidebar-sort"
+  },
+  {
+    "method": "GET",
     "path": "/api/ui/onboarding/desktop"
   },
   {

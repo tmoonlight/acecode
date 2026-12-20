@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）的配置段 auto_review(openspec add-auto-review-mode)。
+// 自动模式的配置段 auto_review(openspec add-auto-review-mode)。
 // 解析与序列化单独放在这里:config.cpp 已到行数上限,新配置段不再往里加。
 
 #include <nlohmann/json.hpp>

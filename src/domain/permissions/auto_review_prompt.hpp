@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）的提示词(openspec add-auto-review-mode,design D9 / D10)。
+// 自动模式的提示词(openspec add-auto-review-mode,design D9 / D10)。
 //
 // 两类文字都在这里,都是常量或只由参数决定,同一版本逐字节稳定:
 //   1. 给裁决模型的系统提示(默认放行 + 两张拦截表 + 例外 + 用户意图规则)与两个

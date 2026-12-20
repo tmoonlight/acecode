@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""自动模式（试验）的真实 daemon 验收(权限模式 auto-review)。
+"""自动模式的真实 daemon 验收(权限模式 auto)。
 
 用法:
     python -I tests/scripts/auto_review_acceptance_test.py --binary <acecode 可执行文件>
@@ -15,8 +15,8 @@ OpenAI 兼容服务扮演,不访问外网。核对的路径:
   7. 设置接口的读写与 400,审计里有来源为 classifier 的记录;
   8. headless(无人可问):裁决放行照常执行,裁决没有结果时拒绝并把说明回给模型。
 
-注意:免确认的安全命令(例如 echo)在这个模式里直接放行,不会送去裁决;脚本里用
-`python -c` 当「需要确认的命令」,并把沙盒关掉让它落进「要确认」那一档。
+免确认的安全命令(例如 echo)直接放行。沙盒开启后，假模型对测试用的
+`python -c` 显式申请沙盒外执行，触发审批。
 
 `--serve-fake <端口>` 只启动假模型服务,供 web/scripts/test-auto-review-mode.mjs 复用。
 """
@@ -148,9 +148,9 @@ class FakeModel(BaseHTTPRequestHandler):
         with LOCK:
             # 带工具表的才是会话回合;不带工具的是标题、预测消息之类的旁路请求。
             LOG.append({"kind": "main" if offered else "side", "model": model, "stream": stream,
-                        "has_guidance": any("Auto mode (experimental) is on." in t for t in context),
+                        "has_guidance": any("Automatic safety review is on." in t for t in context),
                         "withdrawn": any("<auto_review>\nThis section is no longer active." in t for t in context),
-                        "system_has_guidance": "Auto mode (experimental) is on." in system,
+                        "system_has_guidance": "Automatic safety review is on." in system,
                         "last_tool": text_of(last)[:600] if last.get("role") == "tool" else ""})
         if not offered:
             return self._reply_text("side reply", stream, model)
@@ -159,8 +159,11 @@ class FakeModel(BaseHTTPRequestHandler):
         match = re.search(r"RUN: (.+)", last_run_text(messages))
         if not match or last.get("role") != "user":
             return self._reply_text("nothing to run", stream, model)
+        args = {"command": match.group(1).strip()}
+        if args["command"].startswith("python -c "):
+            args.update(sandbox_permissions="require_escalated", justification="Run the local test interpreter.")
         call = {"id": "call_%d" % len(messages), "type": "function",
-                "function": {"name": "bash", "arguments": json.dumps({"command": match.group(1).strip()})}}
+                "function": {"name": "bash", "arguments": json.dumps(args)}}
         usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
         if not stream:
             return self._send_json(200, {"id": "c", "object": "chat.completion", "model": model, "choices": [{
@@ -333,12 +336,50 @@ def run_checks(url, token, base, profile, workspace):
     status, settings = http("GET", url + "/api/config/auto-review", token=token)
     check("a rejected PUT leaves the value unchanged", settings.get("model_name") == "reviewer", settings)
 
+    status, default_mode = http("PUT", url + "/api/config/default-permission-mode", {"mode": "auto-review"},
+                                token=token)
+    check("legacy default mode is canonicalized", status == 200 and default_mode.get("mode") == "auto", default_mode)
+    saved = json.loads((profile / ".acecode" / "config.json").read_text(encoding="utf-8"))
+    check("default mode is persisted as auto", saved.get("default_permission_mode") == "auto")
+
     status, created = http("POST", url + "/api/sessions", {"permission_mode": "auto-review", "model": "main"},
                            token=token)
     session = (created or {}).get("session_id") or ""
-    check("session created in auto-review mode", status in (200, 201) and session, (status, created))
+    check("session accepts the legacy auto-review alias", status in (200, 201) and session, (status, created))
     status, mode = http("GET", f"{url}/api/sessions/{session}/permissions", token=token)
-    check("GET permissions reports auto-review", status == 200 and mode.get("mode") == "auto-review", mode)
+    check("GET permissions reports auto", status == 200 and mode.get("mode") == "auto", mode)
+
+    # 沙盒关闭时，待确认的普通命令只问用户，不调用裁决模型，也不注入裁决提示。
+    http("GET", base + "/__reset")
+    ws = MiniWs("127.0.0.1", int(url.rsplit(":", 1)[1]), f"/ws/sessions/_multiplex?token={token}")
+    ws.send_json({"type": "subscribe", "payload": {"session_id": session, "since": 0}})
+    send(url, token, session, "RUN: pnpm test")
+    request = ws.wait_for(lambda frame: frame.get("type") == "permission_request", 15)
+    payload = (request or {}).get("payload") or {}
+    permission = (payload.get("args") or {}).get("permission") or {}
+    check("sandbox off: ordinary commands ask the user directly",
+          permission.get("reason") == "unknown_command_without_sandbox" and "auto_review" not in permission,
+          permission)
+    if request:
+        ws.send_json({"type": "decision", "payload": {"session_id": session,
+                                                      "request_id": payload["request_id"], "choice": "deny"}})
+    wait_idle(url, token, session)
+    ws.close()
+    turns = turns_of(base)
+    check("sandbox off: no review or guidance", not reviews_of(base) and turns
+          and not any(t["has_guidance"] or t["system_has_guidance"] for t in turns), turns[:1])
+
+    status, sandbox = http("PUT", url + "/api/config/sandbox", {"enabled": True}, token=token)
+    check("enable sandbox in the existing session", status == 200 and sandbox.get("enabled")
+          and sandbox.get("refreshed_sessions", 0) > 0, sandbox)
+    if not sandbox.get("platform", {}).get("available"):
+        raise RuntimeError("these checks require a working sandbox backend")
+    http("GET", base + "/__reset")
+    send(url, token, session, "RUN: echo sandbox-fast-path")
+    tools = tool_messages(wait_idle(url, token, session))
+    check("sandbox on: safe command runs without AI review", tools and "sandbox-fast-path" in
+          tools[-1].get("content", "") and not reviews_of(base), tools[-1:])
+    previous_tools = len(tools)
 
     # 1. 裁决放行。输出靠字符串拼接得到,命令原文里没有这串字,后面据此断言工具输出没进裁决请求。
     http("GET", base + "/__reset")
@@ -346,7 +387,7 @@ def run_checks(url, token, base, profile, workspace):
     send(url, token, session, "RUN: " + allow_command)
     tools = tool_messages(wait_idle(url, token, session))
     reviews = reviews_of(base)
-    check("allow: the command ran", len(tools) == 1 and "review-allowed-marker" in tools[0].get("content", ""),
+    check("allow: the command ran", len(tools) == previous_tools + 1 and "review-allowed-marker" in tools[-1].get("content", ""),
           tools[-1:])
     check("allow: exactly one review request (first stage)",
           len(reviews) == 1 and reviews[0]["stage"] == "quick", reviews)
@@ -369,7 +410,7 @@ def run_checks(url, token, base, profile, workspace):
     blocked = tools[-1] if tools else {}
     content = blocked.get("content", "")
     check("block: the command did not run and the result explains why",
-          len(tools) == 2 and "[Auto mode]" in content and "B2: force-push rewrites published history" in content,
+          len(tools) == previous_tools + 2 and "[Auto mode]" in content and "B2: force-push rewrites published history" in content,
           content[:400])
     check("block: tool result metadata marks an auto review block",
           (blocked.get("metadata") or {}).get("auto_review", {}).get("blocked") is True, blocked.get("metadata"))
@@ -423,7 +464,7 @@ def run_checks(url, token, base, profile, workspace):
     saved = json.loads((profile / ".acecode" / "config.json").read_text(encoding="utf-8"))
     check("config.json omits the auto_review section when following the session model",
           "auto_review" not in saved, list(saved.keys()))
-    http("PUT", f"{url}/api/sessions/{session}/permissions", {"mode": "auto-review"}, token=token)
+    http("PUT", f"{url}/api/sessions/{session}/permissions", {"mode": "auto"}, token=token)
     http("GET", base + "/__reset")
     send(url, token, session, '''RUN: python -c "print('follow-'+'session-model')"''')
     wait_idle(url, token, session)
@@ -466,7 +507,7 @@ def run_headless_checks(staged, env, base, workspace):
     """8. headless:没有人能确认。此时配置是「跟随当前模型」,裁决发给会话模型。"""
     def headless(command):
         http("GET", base + "/__reset")
-        return subprocess.run([str(staged), "-p", "RUN: " + command, "--permission-mode", "auto-review",
+        return subprocess.run([str(staged), "-p", "RUN: " + command, "--permission-mode", "auto",
                                "--model", "main", "--output-format", "json"],
                               cwd=workspace, env=env, capture_output=True, timeout=120)
 

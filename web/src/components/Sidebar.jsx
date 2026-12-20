@@ -58,11 +58,12 @@ import { useSessionTitleAnimation } from '../lib/useSessionTitleAnimation.js';
 import { SessionTitleText } from './SessionTitleText.jsx';
 import { SharedSessionBadge } from './SharedSessionBadge.jsx';
 import { SidebarSharedTaskList } from './SidebarSharedTasks.jsx';
+import { SidebarSectionMenu } from './SidebarSectionMenu.jsx';
 import { pushTrayMenu } from '../lib/desktopTrayMenu.js';
 import { desktopTaskbarBadge } from '../lib/desktopTaskbarBadge.js';
-import { usePreference } from '../lib/usePreference.js';
+import { readWithFallback, usePreference, writeSafely } from '../lib/usePreference.js';
 import { loopAttentionLabel } from '../lib/loops.js';
-import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, sidebarNodeKey, sidebarParentContains, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from '../lib/sidebarSessionTree.js';
+import { applySidebarSessionStatuses, mergeSidebarSessionStatuses, nextUnreadTask, sidebarNodeKey, sidebarParentContains, sidebarSessionRoots, sidebarSessionStatusRows, sidebarTreeDropTarget, sidebarTreeRowClick, validSidebarTreeDrop } from '../lib/sidebarSessionTree.js';
 import { reorderSidebarSelection, sidebarSelectionKey } from '../lib/sidebarSessionSelection.js';
 import { sessionBatchItems, sessionBatchOutcome, sessionBatchScopes } from '../lib/sidebarSessionBatch.js';
 import {
@@ -73,6 +74,15 @@ import {
 } from '../lib/sessionReferenceDrop.js';
 import { SidebarSessionSelectionContext, useSidebarSessionSelection } from '../lib/useSidebarSessionSelection.js';
 import { createWorkspaceFolderOrderController } from '../lib/workspaceFolderOrder.js';
+import {
+  applyWorkspaceSnapshot,
+  createWorkspaceActivity,
+  noteActiveWorkspaces,
+  sidebarTaskDropIsReorder,
+  sortSidebarTasks,
+  sortSidebarWorkspaces,
+} from '../lib/sidebarSort.js';
+import { useSidebarSort } from '../lib/useSidebarSort.js';
 import { useWorkspaceFolderReorder } from '../lib/useWorkspaceFolderReorder.js';
 import '../styles/workspaceFolderReorder.css';
 import {
@@ -180,6 +190,8 @@ import { notifySharedTasksChanged, sharedTaskIdOfRef } from '../lib/sharedTasks.
 import { useSharedTasks } from '../lib/useSharedTasks.js';
 
 const SIDEBAR_SECTIONS_STORAGE_KEY = 'acecode.sidebarSectionsExpanded.v1';
+// 各工作区上次的更新时间。启动时状态快照陆续到达,先用它排,列表不会跳动。
+const WORKSPACE_ACTIVITY_STORAGE_KEY = 'acecode.sidebarWorkspaceActivity.v1';
 const SESSION_DRAG_START_PX = 5;
 const SESSION_DRAG_EDGE_SCROLL_PX = 34;
 const SESSION_DRAG_EDGE_SCROLL_STEP = 16;
@@ -638,7 +650,44 @@ function SidebarNavItem({ item, onClick }) {
   );
 }
 
-function SidebarSectionHeader({ sectionId, count, expanded, onToggle, actions = null }) {
+function TaskUnreadButton({ roots, statusMap, pinnedIds, scrollRef, onReveal }) {
+  const [last, setLast] = useState(null);
+  const pendingId = useRef('');
+  const target = useMemo(() => nextUnreadTask(roots, statusMap, last?.id, pinnedIds),
+    [roots, statusMap, last, pinnedIds]);
+
+  // 分组可能要等子行加载。只在此次请求仍有效时定位一次，后续刷新不能抢焦点。
+  useLayoutEffect(() => {
+    if (!pendingId.current || !target) return;
+    const row = scrollRef.current?.querySelector(
+      `[data-desktop-session-no-workspace="true"][data-desktop-session-pinned="false"][data-desktop-session-id="${CSS.escape(pendingId.current)}"][data-desktop-session-unread="true"]`,
+    );
+    if (!row) return;
+    pendingId.current = '';
+    row.scrollIntoView({ block: 'center' });
+    row.querySelector('.ace-sidebar-session-title-button')?.focus({ preventScroll: true });
+  }, [last, target, scrollRef]);
+
+  if (!target) return null;
+  return (
+    <button
+      type="button"
+      aria-label="定位未读任务"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded cursor-pointer focus-visible:outline-accent"
+      onBlur={() => { pendingId.current = ''; }}
+      onClick={(event) => {
+        if (onReveal(target) === false) return;
+        event.currentTarget.focus({ preventScroll: true });
+        pendingId.current = target.sessionId;
+        setLast({ id: target.sessionId });
+      }}
+    >
+      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-ok shadow-[0_0_4px_var(--ace-ok)]" />
+    </button>
+  );
+}
+
+function SidebarSectionHeader({ sectionId, count, expanded, onToggle, indicator = null, actions = null }) {
   if (!sidebarSectionIsVisible(count)) return null;
   const title = sidebarSectionTitle(sectionId, count);
   return (
@@ -666,6 +715,7 @@ function SidebarSectionHeader({ sectionId, count, expanded, onToggle, actions = 
             </span>
           </span>
         </button>
+        {indicator}
         {actions && (
           <span data-sidebar-section-actions={sectionId} className="ace-sidebar-section-actions ml-auto flex items-center shrink-0">
             {actions}
@@ -1871,6 +1921,13 @@ export function Sidebar({
   const [statusBySession, setStatusBySession] = useStructuralState(() => new Map());
   // 每个工作区有哪些主任务(来自状态快照),折叠的工作区没加载会话行也能汇总状态。
   const [workspaceStatusMembers, setWorkspaceStatusMembers] = useStructuralState(() => new Map());
+  const [sidebarSort, changeSidebarSort] = useSidebarSort();
+  const [workspaceActivity, setWorkspaceActivity] = useStructuralState(
+    () => createWorkspaceActivity(readWithFallback(WORKSPACE_ACTIVITY_STORAGE_KEY, {})),
+  );
+  useEffect(() => {
+    writeSafely(WORKSPACE_ACTIVITY_STORAGE_KEY, Object.fromEntries(workspaceActivity));
+  }, [workspaceActivity]);
   const [pinnedByWorkspace, setPinnedByWorkspace] = useState(() => new Map());
   const [pinnedOrderItems, setPinnedOrderItems] = useState([]);
   const [sessionLoadingWorkspaces, setSessionLoadingWorkspaces] = useStructuralState(() => new Set());
@@ -1936,7 +1993,7 @@ export function Sidebar({
   const folderReorder = useWorkspaceFolderReorder({
     workspaces,
     scrollRef: sidebarScrollRef,
-    disabled: collapsed || !sectionExpansion.workspaces || workspaceOrderSaving,
+    disabled: collapsed || !sectionExpansion.workspaces || workspaceOrderSaving || sidebarSort.workspaces !== 'manual',
     onReorder: (next) => workspaceOrderControllerRef.current.reorder(next),
     conflictingDragRefs: [pinnedDragRef, workspaceDragRef],
   });
@@ -2367,14 +2424,15 @@ export function Sidebar({
     });
   });
 
-  const updateWorkspaceDragTarget = useCallback((clientY, clientX) => {
+  const updateWorkspaceDragTarget = useStableCallback((clientY, clientX) => {
     const drag = workspaceDragRef.current;
     if (!drag) return;
     drag.lastX = clientX ?? drag.lastX ?? drag.startX;
     const compatible = drag.entries.every(entry => !entry.pinned && sessionPinScope(entry.session) === drag.workspaceHash);
     const target = compatible
       ? workspaceDropTargetForPointer(clientY, drag.workspaceHash, drag.sourceId, drag.lastX, drag.entries.map(entry => entry.session)) : null;
-    if (!target) {
+    if (!target || (drag.workspaceHash === NO_WORKSPACE_PIN_SCOPE && sidebarSort.tasks !== 'manual'
+      && sidebarTaskDropIsReorder(target, drag.entries.map(entry => entry.session)))) {
       drag.targetId = '';
       drag.targetKey = '';
       drag.targetTreeKey = '';
@@ -2392,7 +2450,7 @@ export function Sidebar({
       targetKey: target.targetKey,
       placement: target.placement,
     });
-  }, []);
+  });
 
   const finishWorkspaceDrag = useCallback((commit) => {
     const drag = workspaceDragRef.current;
@@ -2706,9 +2764,11 @@ export function Sidebar({
       let workspaceArr = [];
       try {
         const list = await api.listWorkspaces();
+        // 更新时间单独存:留在 workspaces 里,每轮回复都会换掉整份列表。
         workspaceArr = Array.isArray(list)
-          ? list.map((w) => ({ ...w, daemon_state: w.daemon_state || 'running' }))
+          ? list.map(({ active_updated_at: _, ...w }) => ({ ...w, daemon_state: w.daemon_state || 'running' }))
           : [];
+        if (Array.isArray(list)) setWorkspaceActivity((prev) => noteActiveWorkspaces(prev, list));
       } catch {
         workspaceArr = [];
       }
@@ -3189,12 +3249,24 @@ export function Sidebar({
     [sessions, statusBySession],
   );
   const noWorkspaceSessions = useMemo(
-    () => renderedSessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession),
-    [renderedSessions],
+    () => sortSidebarTasks(
+      renderedSessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession),
+      sidebarSort.tasks,
+    ),
+    [renderedSessions, sidebarSort.tasks],
   );
   const workspaceSessions = useMemo(
     () => renderedSessions.filter((session) => !isNoWorkspaceSession(session)),
     [renderedSessions],
+  );
+  // 只用于显示;workspaces 始终是手动顺序,拖动与保存都以它为准。
+  const sortedWorkspaces = useMemo(
+    () => sortSidebarWorkspaces(workspaces, {
+      mode: sidebarSort.workspaces,
+      updatedAt: workspaceActivity,
+      sessions: workspaceSessions,
+    }),
+    [workspaces, sidebarSort.workspaces, workspaceActivity, workspaceSessions],
   );
   const pinnedSessions = useMemo(
     () => pinnedSessionsForList(renderedSessions, pinnedByWorkspace, pinnedOrderItems),
@@ -3225,14 +3297,28 @@ export function Sidebar({
     () => filterPinnedSessions(noWorkspaceSessions, pinnedByWorkspace),
     [noWorkspaceSessions, pinnedByWorkspace],
   );
+  const taskRoots = useMemo(() => sidebarSessionRoots(unpinnedNoWorkspaceSessions), [unpinnedNoWorkspaceSessions]);
+  const revealUnreadTask = useStableCallback(({ root }) => {
+    const key = NO_WORKSPACE_SESSION_LIST_KEY;
+    if (root.sidebar_group) {
+      const open = expandedSessionGroupsRef.current.get(`${key}\u0000${sidebarNodeKey(root)}`) ?? root.sidebar_expanded;
+      if (!open && toggleSessionGroup(root) === false) return false;
+    }
+    if (!sectionExpansion.tasks) setSectionExpansion(prev => ({ ...prev, tasks: true }));
+    const limit = sidebarSessionRevealLimit(unpinnedNoWorkspaceSessions, { sessionId: root.id, noWorkspace: true });
+    if ((expandedSessionListsRef.current.get(key) ?? SIDEBAR_SESSION_COLLAPSE_LIMIT) < limit) {
+      expandedSessionListsRef.current = new Map(expandedSessionListsRef.current).set(key, limit);
+      setExpandedSessionLists(expandedSessionListsRef.current);
+    }
+  });
   const sectionCounts = useMemo(
     () => sidebarSectionCounts({
       pinnedSessions,
-      noWorkspaceSessions: sidebarSessionRoots(unpinnedNoWorkspaceSessions),
+      noWorkspaceSessions: taskRoots,
       workspaces,
       sharedTasks,
     }),
-    [pinnedSessions, unpinnedNoWorkspaceSessions, workspaces, sharedTasks],
+    [pinnedSessions, taskRoots, workspaces, sharedTasks],
   );
 
   useEffect(() => {
@@ -3371,6 +3457,7 @@ export function Sidebar({
         }));
       }
       setWorkspaceStatusMembers((prev) => applyWorkspaceStatusMembership(prev, msg));
+      setWorkspaceActivity((prev) => applyWorkspaceSnapshot(prev, msg));
       desktopTaskbarBadge.handleMessage(msg);
     };
     connection.addEventListener('message', handler);
@@ -4275,6 +4362,23 @@ export function Sidebar({
               count={sectionCounts.tasks}
               expanded={sectionExpansion.tasks}
               onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.TASKS)}
+              indicator={(
+                <TaskUnreadButton
+                  roots={taskRoots}
+                  statusMap={statusBySession}
+                  pinnedIds={pinnedByWorkspace.get(NO_WORKSPACE_PIN_SCOPE)}
+                  scrollRef={sidebarScrollRef}
+                  onReveal={revealUnreadTask}
+                />
+              )}
+              actions={(
+                <SidebarSectionMenu
+                  sectionId={SIDEBAR_SECTION_IDS.TASKS}
+                  label="任务选项"
+                  sort={sidebarSort.tasks}
+                  onSortChange={(mode) => changeSidebarSort(SIDEBAR_SECTION_IDS.TASKS, mode)}
+                />
+              )}
             />
             {sidebarSectionIsVisible(sectionCounts.tasks) && sectionExpansion.tasks && (
               <NoWorkspaceSessionGroup
@@ -4303,21 +4407,18 @@ export function Sidebar({
               onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.WORKSPACES)}
               actions={(
                 <>
-                  <button
-                    data-sidebar-collapse-all-workspaces="true"
-                    type="button"
-                    onClick={collapseAllWorkspaces}
-                    className="ace-sidebar-heading-collapse-btn"
-                    title="全部收缩工作区"
-                    aria-label="全部收缩工作区"
-                  >
-                    <VsIcon name="collapseAll" size={18} />
-                  </button>
+                  <SidebarSectionMenu
+                    sectionId={SIDEBAR_SECTION_IDS.WORKSPACES}
+                    label="工作区选项"
+                    sort={sidebarSort.workspaces}
+                    onSortChange={(mode) => changeSidebarSort(SIDEBAR_SECTION_IDS.WORKSPACES, mode)}
+                    onCollapseAll={collapseAllWorkspaces}
+                  />
                   <button
                     data-tour-target="sidebar-add-project"
                     type="button"
                     onClick={onAddWorkspace}
-                    className="w-6 h-6 rounded text-fg-mute hover:text-fg hover:bg-surface-alt flex items-center justify-center shrink-0 transition"
+                    className="w-6 h-6 rounded text-fg-mute hover:text-fg flex items-center justify-center shrink-0 transition"
                     title="添加工作区"
                     aria-label="添加工作区"
                   >
@@ -4334,7 +4435,7 @@ export function Sidebar({
                 aria-busy={workspaceOrderSaving}
                 onClickCapture={folderReorder.onClickCapture}
               >
-                {workspaces.map((ws) => {
+                {sortedWorkspaces.map((ws) => {
                   const items = filterPinnedSessions(
                     workspaceSessions.filter((s) => s.workspace_hash ? s.workspace_hash === ws.hash : !!ws.active),
                     pinnedByWorkspace,
@@ -4374,7 +4475,7 @@ export function Sidebar({
                       onRenameSession={renameSession}
                       onWorkspacePointerDown={handleWorkspacePointerDown}
                       workspaceDragState={workspaceDragState}
-                      folderReorderable={workspaces.length > 1 && !workspaceOrderSaving && ws.hash !== '__local__'}
+                      folderReorderable={sidebarSort.workspaces === 'manual' && workspaces.length > 1 && !workspaceOrderSaving && ws.hash !== '__local__'}
                       folderDragState={folderReorder.drag}
                       onFolderPointerDown={folderReorder.onPointerDown}
                       onFolderKeyDown={folderReorder.onKeyDown}

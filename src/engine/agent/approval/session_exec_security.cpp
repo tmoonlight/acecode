@@ -41,13 +41,18 @@ void SessionExecSecurity::reset_prompt_snapshot() {
     prompt_snapshot_.reset();
 }
 
+bool SessionExecSecurity::auto_review_enabled() const {
+    return permissions_.mode() == PermissionMode::Auto && !permissions_.is_dangerous() &&
+           sandbox_available();
+}
+
 sandbox::ExecPermission SessionExecSecurity::evaluate_exec(
     const std::string& args, sandbox::CommandPlatform platform,
     const sandbox::ExecPermissionOptions& options) {
     sandbox::ExecRules rules;
     { std::lock_guard<std::mutex> lock(state_mu_); rules = rules_; }
     return sandbox::evaluate_exec_permission(args, permissions_, rules,
-        !session_disabled_ && runtime_.available(), platform, options);
+        sandbox_available(), platform, options);
 }
 
 std::string SessionExecSecurity::global_exec_rules_dir() const {
@@ -124,6 +129,7 @@ void SessionExecSecurity::set_sandbox_config(const SandboxConfig& config) {
     runtime_config.windows_backend = config.windows_backend == "mxc"
         ? sandbox::WindowsBackendChoice::Mxc : sandbox::WindowsBackendChoice::RestrictedToken;
     runtime_config.acecode_home = environment_.acecode_dir();
+    if (runtime_.config().enabled != config.enabled) review_denials_.reset();
     runtime_.configure(std::move(runtime_config));
     permissions_.clear_session_allows();
     set_feedback(std::nullopt);
@@ -174,7 +180,8 @@ void SessionExecSecurity::set_review_timeouts_for_tests(ReviewTimeouts timeouts)
 
 std::string SessionExecSecurity::sandbox_command(SessionManager* session, const std::string& args) {
     if (args == "off" || args == "on") {
-        session_disabled_.store(args == "off");
+        const bool disabled = args == "off";
+        if (session_disabled_.exchange(disabled) != disabled) review_denials_.reset();
         permissions_.clear_session_allows();
         runtime_.clear_session_grants();
         set_feedback(std::nullopt);

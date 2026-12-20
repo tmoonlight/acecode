@@ -6,7 +6,8 @@
 #include <gdiplus.h>
 
 #include <algorithm>
-#include <cstring>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace acecode::desktop {
@@ -34,78 +35,57 @@ HICON create_taskbar_badged_icon(HICON original, int size, const TaskbarBadge& b
     static BadgeGraphicsRuntime runtime;
     if (!runtime.token) return nullptr;
 
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = size;
-    info.bmiHeader.biHeight = -size;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    void* pixels = nullptr;
-    HBITMAP color_bitmap = ::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS,
-                                             &pixels, nullptr, 0);
-    if (!color_bitmap) return nullptr;
-    std::memset(pixels, 0, static_cast<std::size_t>(size) * size * 4);
-    HDC dc = ::CreateCompatibleDC(nullptr);
-    if (!dc) {
-        ::DeleteObject(color_bitmap);
-        return nullptr;
-    }
-    HGDIOBJ previous = ::SelectObject(dc, color_bitmap);
-    // Leave space above the logo so the badge does not hide its main lettering.
-    const int logo_size = size * 7 / 8;
-    const bool logo_drawn = ::DrawIconEx(dc, 0, size - logo_size, original,
-                                       logo_size, logo_size, 0, nullptr, DI_NORMAL) != 0;
-    ::SelectObject(dc, previous);
-    ::DeleteDC(dc);
-    if (!logo_drawn) {
-        ::DeleteObject(color_bitmap);
-        return nullptr;
-    }
+    // Copy the full frame in straight alpha. DrawIconEx would premultiply its
+    // translucent edges before Windows blends the new HICON a second time.
+    ICONINFO source{};
+    if (!::GetIconInfo(original, &source)) return nullptr;
+    using OwnedBitmap = std::unique_ptr<std::remove_pointer_t<HBITMAP>, decltype(&::DeleteObject)>;
+    OwnedBitmap color(source.hbmColor, ::DeleteObject), mask(source.hbmMask, ::DeleteObject);
+    if (!color) return nullptr;
+    OwnedBitmap frame(static_cast<HBITMAP>(::CopyImage(
+        color.get(), IMAGE_BITMAP, size, size, LR_CREATEDIBSECTION)), ::DeleteObject);
+    BITMAP bits{};
+    if (!frame || !::GetObjectW(frame.get(), sizeof(bits), &bits) ||
+        !bits.bmBits || bits.bmBitsPixel != 32 ||
+        bits.bmWidth != size || bits.bmHeight != size) return nullptr;
 
-    bool drawn = false;
+    // The DIB is bottom-up. Give GDI+ its top row and a negative stride.
+    auto* top = static_cast<BYTE*>(bits.bmBits) + (size - 1) * bits.bmWidthBytes;
     {
-        Gdiplus::Bitmap bitmap(size, size, size * 4, PixelFormat32bppPARGB,
-                              static_cast<BYTE*>(pixels));
+        Gdiplus::Bitmap bitmap(size, size, -bits.bmWidthBytes, PixelFormat32bppARGB, top);
         Gdiplus::Graphics graphics(&bitmap);
         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
         graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        const float diameter = size * 0.64f;
-        const float border = std::max(1.0f, size * 0.035f);
+        const float diameter = size * 0.5f;
+        const float border = std::max(1.0f, diameter * 0.06f);
         Gdiplus::RectF circle(size - diameter, 0.0f, diameter, diameter);
         Gdiplus::SolidBrush outline(badge_color(badge.outline));
         Gdiplus::SolidBrush background(badge_color(badge.background));
         Gdiplus::SolidBrush foreground(badge_color(badge.foreground));
-        graphics.FillEllipse(&outline, circle);
+        if (graphics.FillEllipse(&outline, circle) != Gdiplus::Ok) return nullptr;
         circle.Inflate(-border, -border);
-        graphics.FillEllipse(&background, circle);
+        if (graphics.FillEllipse(&background, circle) != Gdiplus::Ok) return nullptr;
         const auto label = taskbar_badge_label(badge.count);
         const std::wstring text(label.begin(), label.end());
-        const float font_size = size * (label.size() == 1 ? 0.43f : label.size() == 2 ? 0.35f : 0.24f);
+        const float font_size = diameter * (label.size() == 1 ? 0.72f : label.size() == 2 ? 0.58f : 0.40f);
         Gdiplus::Font font(L"Segoe UI", font_size, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         Gdiplus::StringFormat format(Gdiplus::StringFormat::GenericTypographic());
         format.SetAlignment(Gdiplus::StringAlignmentCenter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
         format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
-        drawn = graphics.DrawString(text.c_str(), -1, &font, circle, &format,
-                                    &foreground) == Gdiplus::Ok;
+        if (graphics.DrawString(text.c_str(), -1, &font, circle, &format,
+                                &foreground) != Gdiplus::Ok) return nullptr;
         graphics.Flush(Gdiplus::FlushIntentionSync);
     }
-    HICON icon = nullptr;
-    if (drawn) {
-        std::vector<BYTE> mask_bits(static_cast<std::size_t>((size + 15) / 16) * 2 * size, 0);
-        HBITMAP mask = ::CreateBitmap(size, size, 1, 1, mask_bits.data());
-        if (mask) {
-            ICONINFO icon_info{};
-            icon_info.fIcon = TRUE;
-            icon_info.hbmColor = color_bitmap;
-            icon_info.hbmMask = mask;
-            icon = ::CreateIconIndirect(&icon_info);
-            ::DeleteObject(mask);
-        }
-    }
-    ::DeleteObject(color_bitmap);
-    return icon;
+    std::vector<BYTE> mask_bits(static_cast<std::size_t>((size + 15) / 16) * 2 * size, 0);
+    mask.reset(::CreateBitmap(size, size, 1, 1, mask_bits.data()));
+    if (!mask) return nullptr;
+    ICONINFO info{};
+    info.fIcon = TRUE;
+    info.hbmColor = frame.get();
+    info.hbmMask = mask.get();
+    return ::CreateIconIndirect(&info);
 }
 
 WindowsTaskbarBadge::WindowsTaskbarBadge(HWND window) : window_(window) {

@@ -154,8 +154,7 @@ void Conversations::show_mode(const im::Inbound& inbound, const std::string& ses
     const auto current = info ? canonical_permission_mode_name(info->permission_mode) : std::string{};
     auto text = "权限模式:" + (info ? permission_mode_label(current) : std::string("不可用"));
     std::vector<ChoiceOption> options;
-    for (const auto mode : {PermissionMode::Default, PermissionMode::Auto, PermissionMode::AutoReview,
-                            PermissionMode::Yolo}) {
+    for (const auto mode : {PermissionMode::Default, PermissionMode::Auto, PermissionMode::Yolo}) {
         const auto name = permission_mode_name(mode);
         const auto label = permission_mode_label(name);
         const auto command = std::string("/pm ") + name;

@@ -74,7 +74,7 @@ public:
     }
     PermissionMode mode() const { return mode_.load(std::memory_order_relaxed); }
     // 模式每真正变化一次加一(同模式重设不算)。按「连续处于某个模式」累积的会话
-    // 状态(自动模式（试验）的拦截计数)据此判断是否该清零,切出再切回也能发现。
+    // 状态(自动模式的拦截计数)据此判断是否该清零,切出再切回也能发现。
     std::uint64_t mode_generation() const {
         return mode_generation_.load(std::memory_order_relaxed);
     }
@@ -234,8 +234,7 @@ public:
         // Auto mode: auto-allow file tools (apply_patch is the GPT-family
         // spelling of file_edit). bash is decided by the exec policy in
         // AgentLoop (src/sandbox/exec_decision), never here.
-        // AutoReview(自动模式（试验）)沿用同一张放行表。
-        if (permission_mode_uses_auto_policy(mode_.load(std::memory_order_relaxed))) {
+        if (mode_.load(std::memory_order_relaxed) == PermissionMode::Auto) {
             if (tool_name == "file_write" || tool_name == "file_edit" ||
                 tool_name == "apply_patch" || tool_name == "pptx_edit") {
                 return true;
@@ -302,8 +301,7 @@ public:
         PermissionMode next = PermissionMode::Default;
         switch (mode_.load(std::memory_order_relaxed)) {
             case PermissionMode::Default:    next = PermissionMode::Auto; break;
-            case PermissionMode::Auto:       next = PermissionMode::AutoReview; break;
-            case PermissionMode::AutoReview: next = PermissionMode::Yolo; break;
+            case PermissionMode::Auto:       next = PermissionMode::Yolo; break;
             case PermissionMode::Yolo:       next = PermissionMode::Plan; break;
             case PermissionMode::Plan:       next = PermissionMode::Default; break;
         }
@@ -325,11 +323,9 @@ public:
     static const char* mode_description(PermissionMode m) {
         switch (m) {
             case PermissionMode::Default: return "Prompt for write/exec tools";
-            case PermissionMode::Auto:    return "Auto-run edits and sandboxed commands; ask when leaving the workspace";
+            case PermissionMode::Auto:    return "Auto-run edits and sandboxed commands. AI reviews pending actions when the sandbox is active.";
             case PermissionMode::Yolo:    return "Auto-allow every tool without prompting (no sandbox)";
             case PermissionMode::Plan:    return "Plan first, approve before coding";
-            case PermissionMode::AutoReview:
-                return "Experimental: a reviewer model decides actions that would otherwise ask you";
         }
         return "";
     }

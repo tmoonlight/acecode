@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）的拦截计数(openspec add-auto-review-mode,design D4)。
+// 自动模式的拦截计数(openspec add-auto-review-mode,design D4)。
 //
 // 会话级状态,由审批门在每次裁决后更新:
 //   - 连续拦截:一次裁决放行就清零。

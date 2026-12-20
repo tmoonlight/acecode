@@ -4,6 +4,7 @@
 #include "web/handlers/models_handler.hpp"
 #include "config/saved_models_revision.hpp"
 #include "tool/image_generate/image_generation_policy.hpp"
+#include "provider/openai_responses_provider.hpp"
 #include "provider/provider_factory.hpp"
 #include "session_host/session_model_resolution.hpp"
 #include "session_host/session_registry.hpp"
@@ -171,6 +172,7 @@ TEST(DesktopAccount, PKCEAndProtectedAccountLifecycle) {
 // 所有 ACECode 进程共用它。
 struct FakeAccountService {
     std::string vault, refresh, access;
+    Json models = Json::array({{{"id", "aurora"}}});
     std::vector<std::string> spent;
     std::int64_t uid = 8;
     bool online = true, device = true;
@@ -216,7 +218,7 @@ struct FakeAccountService {
             return {401, {{"error", "desktop authorization expired"}}};
         }
         return {200, {{"account", {{"id", uid}, {"username", "demo"}, {"wallet_balance", 100}}},
-            {"models", Json::array({{{"id", "aurora"}}})}, {"images", Json::object()}}};
+            {"models", models}, {"images", Json::object()}}};
     }
 };
 
@@ -235,6 +237,89 @@ std::shared_ptr<DesktopAccount> process(const std::shared_ptr<FakeAccountService
             return service->lock_available ? service : nullptr;
         },
         [service] { return service->now; });
+}
+
+TEST(DesktopAccount, ManagedGptChatDefaultsAreScopedToTheAccountCatalog) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    service->models = Json::array({
+        {{"id", "gpt-6-luna"}, {"vision", false}},
+        {{"id", "GPT-5.6-sol"}, {"reasoning", {{"supported_efforts", {"invalid"}}}}},
+        {{"id", "gpt-5.5"}},
+        {{"id", "gpt-daybreak-blue-latest"}},
+        {{"id", "gpt-reserve"}},
+        {{"id", "gpt-image-2"}},
+        {{"id", "other-gpt-6"}},
+    });
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    AppConfig cfg;
+    ModelProfile manual;
+    manual.name = "custom";
+    manual.provider = "openai";
+    manual.model = "gpt-6-luna";
+    manual.base_url = DesktopCatalog::endpoint;
+    cfg.saved_models.push_back(manual);
+    publish_desktop_catalog(cfg, account->catalog());
+    const auto list = list_desktop_models(cfg);
+    ASSERT_EQ(list.size(), service->models.size());
+    for (const auto& row : list) {
+        const auto id = row.at("model").get<std::string>();
+        SCOPED_TRACE(id);
+        if (id == "gpt-image-2" || id == "other-gpt-6") {
+            EXPECT_EQ(row.at("capabilities"), Json::array({"tool_use"}));
+            EXPECT_FALSE(row.contains("reasoning"));
+            continue;
+        }
+        EXPECT_EQ(row.at("capabilities"), Json::array({"tool_use", "vision", "reasoning"}));
+        ASSERT_TRUE(row.contains("reasoning"));
+        const auto& reasoning = row.at("reasoning");
+        EXPECT_EQ(reasoning.at("supported"), true);
+        EXPECT_EQ(reasoning.at("default_enabled"), true);
+        auto levels = Json::array({"low", "medium", "high", "xhigh"});
+        if (id != "gpt-5.5" && id != "gpt-reserve") levels.push_back("max");
+        EXPECT_EQ(reasoning.at("supported_efforts"), levels);
+        EXPECT_FALSE(reasoning.contains("default_effort"));
+    }
+    ASSERT_EQ(cfg.saved_models.size(), 1u);
+    EXPECT_TRUE(model_profiles_equal(cfg.saved_models.front(), manual));
+}
+
+TEST(DesktopAccount, ManagedGptUsesServerEffortsAndValidatesSessionChoices) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    service->models = Json::array({{{"id", "gpt-6-sol"}, {"reasoning", {
+        {"supported_efforts", {"low", "high"}}, {"default_effort", "low"}}}}});
+    auto account = process(service);
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    AppConfig cfg;
+    publish_desktop_catalog(cfg, account->catalog());
+    SessionRegistryDeps deps;
+    deps.config = &cfg;
+    const std::string name = "(acecode:8) gpt-6-sol";
+    using session_model_detail::resolve_target_for_name;
+    EXPECT_THROW(resolve_target_for_name(deps, name, "max", true), SessionReasoningValidationError);
+    const auto chosen = resolve_target_for_name(deps, name, "high", true);
+    ASSERT_TRUE(chosen.profile);
+    auto provider = std::dynamic_pointer_cast<OpenAiResponsesProvider>(
+        create_provider_from_entry(*chosen.profile, chosen.config.get()));
+    ASSERT_TRUE(provider);
+    EXPECT_TRUE(provider->supports_vision());
+    ASSERT_TRUE(provider->request_options().reasoning);
+    EXPECT_EQ(provider->request_options().reasoning->effort, "high");
+    const auto original = resolve_target_for_name(deps, name);
+    ASSERT_TRUE(original.state.reasoning);
+    EXPECT_EQ(original.state.reasoning->default_effort, "low");
+    EXPECT_FALSE(original.state.reasoning->effort);
+
+    // A refresh without a declaration should restore the GPT menu for this account.
+    service->models[0].erase("reasoning");
+    ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+    publish_desktop_catalog(cfg, account->catalog());
+    const auto refreshed = resolve_target_for_name(deps, name, "max", true);
+    EXPECT_EQ(model_state_to_json(refreshed.state).at("reasoning_effort"), "max");
+    ASSERT_TRUE(refreshed.state.reasoning);
+    EXPECT_FALSE(refreshed.state.reasoning->default_effort);
 }
 
 TEST(DesktopAccount, LifetimeRespectsServerAndCapsAtFifteenDays) {

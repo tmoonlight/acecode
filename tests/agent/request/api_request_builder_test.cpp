@@ -229,7 +229,7 @@ TEST(ApiRequestBuilder, UpdatesAndHooksAppendOnceAndNeverDisappear) {
     EXPECT_TRUE(repeated.context_records.empty());
 }
 
-// 场景:会话先在别的模式下发过请求,用户随后切到自动模式（试验）,再切回去
+// 场景:会话先在别的模式下发过请求,用户随后切到自动模式,再切回去
 // (openspec add-auto-review-mode,规格「模式提示只在打开时注入」)。
 // 期望:
 //   - 没进过该模式时,请求里没有任何与它有关的内容,状态里也没有这个键;
@@ -278,7 +278,7 @@ TEST(ApiRequestBuilder, AutoReviewGuidanceAppearsOnlyWhileTheModeIsOn) {
     EXPECT_TRUE(after.context_records.empty());
 }
 
-// 场景:会话一开始就处于自动模式（试验）(新建会话时默认模式就是它)。
+// 场景:会话一开始就处于自动模式(新建会话时默认模式就是它)。
 // 期望:模式说明直接出现在首条上下文快照里,不需要额外的更新记录。
 TEST(ApiRequestBuilder, AutoReviewGuidanceIsPartOfTheInitialSnapshot) {
     acecode::ToolExecutor tools;

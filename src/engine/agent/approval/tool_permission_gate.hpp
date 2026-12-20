@@ -41,7 +41,7 @@ public:
     void observe_result(const PermissionVerdict& verdict, const ToolCall& call,
         const std::string& path, const std::string& command, ToolResult& result);
 private:
-    // 自动模式（试验）:对一次「要确认」的调用作裁决。返回值非空 = 直接以该结果结束。
+    // 自动模式:对一次「要确认」的调用作裁决。返回值非空 = 直接以该结果结束。
     // 返回空时看 auto_allow:true = 已放行;false = 退回弹窗,review_note 是给确认框的
     // 说明,limit_fallback 表示这次弹窗是因为拦截次数达到上限。
     std::optional<ToolResult> review_pending_call(

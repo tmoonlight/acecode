@@ -250,6 +250,7 @@ void SessionManager::start_session(const std::string& cwd,
     last_user_message_at_.clear();
     detail_panel_.reset();
     last_turn_outcome_.clear();
+    updated_at_.clear();
     created_at_.clear();
     pending_title_.clear();
     title_source_.clear();
@@ -1184,15 +1185,16 @@ bool SessionManager::update_meta(
 
     const auto persisted = SessionStorage::read_meta(meta_path_str_);
     adopt_foreign_user_title_locked(persisted);
+    updated_at_ = updated_at_override.has_value()
+        ? *updated_at_override
+        : (persisted.id.empty() ? created_at_ : persisted.updated_at);
     publish_display_snapshot_locked();
 
     SessionMeta meta;
     meta.id = session_id_;
     meta.cwd = cwd_;
     meta.created_at = created_at_;
-    meta.updated_at = updated_at_override.has_value()
-        ? *updated_at_override
-        : (persisted.id.empty() ? created_at_ : persisted.updated_at);
+    meta.updated_at = updated_at_;
     meta.message_count = message_count_;
     meta.turn_count = turn_count_;
     meta.last_user_message_at = last_user_message_at_;

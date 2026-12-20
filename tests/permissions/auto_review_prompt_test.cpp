@@ -1,4 +1,4 @@
-// 自动模式（试验）的提示词(openspec add-auto-review-mode,规格「判断规则的组成」
+// 自动模式的提示词(openspec add-auto-review-mode,规格「判断规则的组成」
 // 与「裁决拦下后的反馈」)。
 // 提示词是常量,这里不测措辞好坏,只锁住三件事:结构齐全、逐字节稳定、体积受控。
 
@@ -141,7 +141,7 @@ TEST(AutoReviewPrompt, ModelFacingTextsExplainWhatToDoNext) {
     EXPECT_TRUE(contains(needs_user_result_text("shell"), "needs the user's own confirmation"));
 
     const std::string& guidance = main_model_guidance();
-    EXPECT_TRUE(contains(guidance, "Auto mode (experimental) is on."));
+    EXPECT_TRUE(contains(guidance, "Automatic safety review is on."));
     EXPECT_TRUE(contains(guidance, "do not rephrase or split the action"));
     EXPECT_EQ(&main_model_guidance(), &guidance);
     for (const std::string& text : {blocked, unavailable, locked_result_text("shell"),

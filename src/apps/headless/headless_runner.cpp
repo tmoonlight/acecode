@@ -464,7 +464,7 @@ int run_print_mode(const HeadlessCliOptions& opts) {
     cfg.agent_loop.max_iterations = opts.max_turns;
     const std::string effective_permission_mode =
         opts.permission_mode.empty() ? std::string{"default"}
-                                     : opts.permission_mode;
+                                     : PermissionManager::canonical_mode_name(opts.permission_mode);
 
     // ---- 网络 / 惰性子系统(与 daemon worker.cpp 同序) ----
     image::set_model_image_compression_enabled(cfg.image_compression.enabled);
@@ -724,9 +724,7 @@ int run_print_mode(const HeadlessCliOptions& opts) {
                 std::cerr << "acecode -p: session initialization failed\n";
                 return 1;
             }
-            // 自动模式（试验）沿用 auto 的放行表,这份白名单同样生效。
-            if (registration_allowlist &&
-                (effective_permission_mode == "auto" || effective_permission_mode == "auto-review")) {
+            if (registration_allowlist && effective_permission_mode == "auto") {
                 // The operator explicitly approved these exact MCP tools for unattended calls.
                 // Normal rule denials and checks for builtin tools still apply.
                 for (const auto& tool : tools.get_registered_tools()) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { autoReviewModelOptions, autoReviewSettingsStore } from './autoReviewSettings.js';
 
-// 自动模式（试验）的裁决模型设置:选项列表与「选了就存」的状态机。
+// 自动模式的裁决模型设置:选项列表与「选了就存」的状态机。
 
 const snapshot = { model_name: '', configured: false,
   models: [{ name: 'main', provider: 'openai', model: 'large' },
@@ -63,8 +63,7 @@ assert.equal(saved.model_name, '');
 // 场景:同一个 daemon 连接再次打开设置页。期望:拿到同一份状态,不重复创建。
 assert.equal(autoReviewSettingsStore(client), store);
 
-// 场景:保存失败(例如模型刚被删掉,服务端返回 400)。期望:选择退回服务端已保存的
-// 值并带上错误;之后再选一次可以成功。
+// 场景:保存失败(例如模型刚被删掉,服务端返回 400)。重新打开仍保留草稿，重试后成功。
 let fail = true;
 const flaky = autoReviewSettingsStore({
   getAutoReview: async () => copy(snapshot),
@@ -75,12 +74,33 @@ const flaky = autoReviewSettingsStore({
 });
 await flaky.load();
 assert.equal(await flaky.choose('reviewer'), false);
-assert.equal(flaky.getSnapshot().modelName, '');
+await flaky.load();
+assert.equal(flaky.getSnapshot().modelName, 'reviewer');
+assert.equal(flaky.getSnapshot().snapshot.model_name, '');
 assert.deepEqual(flaky.getSnapshot().error, { code: 'BAD_REQUEST', status: 400, action: 'save' });
 fail = false;
-assert.equal(await flaky.choose('reviewer'), true);
+assert.equal(await flaky.choose(flaky.getSnapshot().modelName), true);
 assert.equal(flaky.getSnapshot().modelName, 'reviewer');
 assert.equal(flaky.getSnapshot().error, null);
+
+// 早先请求失败时，仍需串行提交用户在等待期间做出的新选择。
+const attempts = [];
+const changing = autoReviewSettingsStore({
+  getAutoReview: async () => copy(snapshot),
+  setAutoReview: async ({ model_name }) => {
+    attempts.push(model_name);
+    if (model_name === 'main') {
+      changing.choose('reviewer');
+      throw new Error('first choice failed');
+    }
+    return { ...copy(snapshot), model_name, configured: true };
+  },
+});
+await changing.load();
+assert.equal(await changing.choose('main'), true);
+assert.deepEqual(attempts, ['main', 'reviewer']);
+assert.equal(changing.getSnapshot().snapshot.model_name, 'reviewer');
+assert.equal(changing.getSnapshot().error, null);
 
 // 场景:后台是旧版本,没有这个接口。期望:错误码归成「不支持」,界面据此提示更新。
 const old = autoReviewSettingsStore({

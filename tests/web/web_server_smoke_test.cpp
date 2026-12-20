@@ -9478,6 +9478,31 @@ TEST(WebServerHttp, DesktopSidebarExtensionsPersistPinsOrderAndImportOnlyOnce) {
     EXPECT_TRUE(acecode::read_state_flag("another_flag"));
 }
 
+// 场景:桌面版保存侧栏两个分区的排序方式,之后 daemon 换端口重新读取。
+// 期望:未保存时返回 null;保存后原样读回;旧缓存导入(if_absent)不覆盖已有值;
+// 不认识的方式返回 400 且不改动已保存的值;不影响 state.json 里的其它字段。
+TEST(WebServerHttp, DesktopSidebarSortPersistsAndRejectsUnknownModes) {
+    WebServerFixture fx;
+    const std::string url = fx.url("/api/ui/desktop/sidebar-sort");
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const json saved = {{"workspaces", "recent"}, {"tasks", "name"}};
+    acecode::write_state_flag("another_flag", true);
+    EXPECT_EQ(cpr::Get(cpr::Url{url}).text, "null");
+    auto put = cpr::Put(cpr::Url{url}, headers, cpr::Body{saved.dump()});
+    ASSERT_EQ(put.status_code, 200) << put.text;
+    EXPECT_EQ(json::parse(put.text), saved);
+    auto import = cpr::Put(cpr::Url{url + "?if_absent=1"}, headers,
+                           cpr::Body{R"({"workspaces":"manual","tasks":"manual"})"});
+    ASSERT_EQ(import.status_code, 200);
+    EXPECT_EQ(json::parse(import.text), saved);
+    for (const char* bad : {R"({"workspaces":"size","tasks":"name"})", R"({"workspaces":"name"})",
+                            R"({"workspaces":1,"tasks":"name"})", "[]", "not json"}) {
+        EXPECT_EQ(cpr::Put(cpr::Url{url}, headers, cpr::Body{bad}).status_code, 400) << bad;
+    }
+    EXPECT_EQ(json::parse(cpr::Get(cpr::Url{url}).text), saved);
+    EXPECT_TRUE(acecode::read_state_flag("another_flag"));
+}
+
 // 场景:首次进入 Desktop 时,当前 guide version 尚未 dismiss。
 TEST(WebServerHttp, GetDesktopOnboardingReturnsUnseenVersion) {
     WebServerFixture fx;
@@ -16375,8 +16400,52 @@ TEST(SessionLoadingSmoke, ParentQueryReadsTheParentsWorkspaceAndHonorsBound) {
     for (const auto& row : rows) EXPECT_EQ(row["parent_session_id"], parent);
 }
 
+// 场景:工作区里有一条没有任何页面订阅的会话(定时任务、消息通道就是这样跑的)。
+// 期望:工作区列表带上它的更新时间,与会话列表一致;没有已加载会话的工作区不带这个字段。
+TEST(WebServerHttp, WorkspaceListCarriesTheNewestLoadedSessionTime) {
+    WebServerFixture fx;
+    const auto idle = fx.tmp_dir / "idle-workspace";
+    std::filesystem::create_directories(idle);
+    const auto busy_ws = fx.workspace_registry->register_new(fx.projects_dir.string(), fx.cwd);
+    const auto idle_ws = fx.workspace_registry->register_new(fx.projects_dir.string(), idle.string());
+    acecode::SessionOptions options;
+    options.cwd = fx.cwd;
+    options.workspace_hash = busy_ws.hash;
+    const auto sid = fx.registry->create(options);
+    acecode::ChatMessage user;
+    user.role = "user";
+    user.content = "hello";
+    fx.registry->acquire(sid)->sm->on_message(user);
+    const auto rows = json::parse(cpr::Get(cpr::Url{fx.url("/api/sessions")}).text);
+    ASSERT_EQ(rows.size(), 1u);
+    const auto updated_at = rows[0].value("updated_at", std::string{});
+    ASSERT_FALSE(updated_at.empty());
+    for (const auto& item : json::parse(cpr::Get(cpr::Url{fx.url("/api/workspaces")}).text)) {
+        if (item["hash"] == busy_ws.hash) {
+            EXPECT_EQ(item.value("active_updated_at", std::string{}), updated_at);
+        }
+        if (item["hash"] == idle_ws.hash) {
+            EXPECT_FALSE(item.contains("active_updated_at"));
+        }
+    }
+}
+
+// 场景:页面对同一个工作区重复订阅状态。
+// 期望:只推一次快照;快照里的会话带上与会话列表相同的 updated_at,折叠的工作区
+// (没有加载会话行)靠它按「最近更新」排序。
 TEST(SessionLoadingSmoke, DuplicateStatusSubscriptionsEmitOneSnapshot) {
     WebServerFixture fx;
+    acecode::SessionOptions options;
+    options.cwd = fx.cwd;
+    const auto sid = fx.registry->create(options);
+    acecode::ChatMessage user;
+    user.role = "user";
+    user.content = "hello";
+    fx.registry->acquire(sid)->sm->on_message(user);
+    const auto rows = json::parse(cpr::Get(cpr::Url{fx.url("/api/sessions")}).text);
+    ASSERT_EQ(rows.size(), 1u);
+    const auto updated_at = rows[0].value("updated_at", std::string{});
+    ASSERT_FALSE(updated_at.empty());
     asio::io_context io;
     asio::ip::tcp::socket socket(io);
     asio::error_code error;
@@ -16413,6 +16482,8 @@ TEST(SessionLoadingSmoke, DuplicateStatusSubscriptionsEmitOneSnapshot) {
     const auto first = received.find(marker);
     ASSERT_NE(first, std::string::npos);
     EXPECT_EQ(received.find(marker, first + marker.size()), std::string::npos);
+    EXPECT_NE(received.find("\"session_id\":\"" + sid + "\""), std::string::npos) << received;
+    EXPECT_NE(received.find("\"updated_at\":\"" + updated_at + "\""), std::string::npos) << received;
     socket.close(error);
 }
 

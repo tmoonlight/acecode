@@ -743,7 +743,7 @@ struct AppConfig {
     // Zero disables automatic continuation suggestions.
     int task_suggestion_compact_threshold = 3;
     // Default permission mode for newly-created daemon/Web/Desktop sessions.
-    // Canonical values: default | auto | auto-review | plan | yolo (accept-edits is read as auto).
+    // Canonical values: default | auto | plan | yolo (auto-review and accept-edits alias auto).
     std::string default_permission_mode = "default";
     SandboxConfig sandbox;                       // bash 沙盒(openspec add-auto-mode-sandbox)
     // Fixed one-time startup migration; keep separate from editable sandbox settings.
@@ -784,7 +784,7 @@ struct AppConfig {
     ToolchainsConfig toolchains;                 // Agent 工具链目录(进程 PATH 前缀)
     SessionTitleConfig session_title;            // hidden auto session title generation
     SummaryGenerationConfig summary_generation; // optional background title model
-    AutoReviewConfig auto_review;                // 自动模式（试验）的裁决模型
+    AutoReviewConfig auto_review;                // 自动模式的裁决模型
 
     // --- model profiles (openspec/changes/model-profiles) ---
     // 用户维护的命名模型列表。

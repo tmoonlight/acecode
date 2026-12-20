@@ -34,6 +34,7 @@ const initial = [
  ...Array.from({length:3},(_,i)=>({key:'session:n'+(i+3),id:'n'+(i+3),title:'普通会话 '+(i+3),children:[]}))
 ];
 let roots=JSON.parse(localStorage.getItem('tree-fixture')||'null')||initial;
+const taskList=localStorage.getItem('tree-tasks')==='true';
 let pins=JSON.parse(localStorage.getItem('tree-pins')||'[]'),pinOrder=[];
 const persist=()=>localStorage.setItem('tree-fixture',JSON.stringify(roots));
 const locate=key=>{
@@ -166,7 +167,12 @@ window.fetch=async(input,options={})=>{
     expanded:JSON.parse(url.searchParams.get('expanded')||'[]'),reveal:url.searchParams.get('reveal')||undefined};
   window.calls.push({hash,opts,url:url.pathname+url.search});
   if(window.treeDelay)await new Promise(resolve=>setTimeout(resolve,window.treeDelay));
-  body=hash?payload(opts):{sidebar_tree:true,sessions:[],total:0,has_more:false,visible_roots:0};
+  body=(taskList?!hash:!!hash)?payload(opts):{sidebar_tree:true,sessions:[],total:0,has_more:false,visible_roots:0};
+  if(taskList&&!hash){
+   for(const row of body.sessions)for(const item of [row,...(row.sidebar_members||[])]){
+    Object.assign(item,{no_workspace:true,workspace_hash:'',cwd:''});
+   }
+  }
  }
  return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}});
 };
@@ -560,6 +566,58 @@ try {
   await page.getByText('批量操作：成功 0 项，失败 2 项',{exact:true}).waitFor();
   await page.evaluate(()=>window.fixture.attention('n1','unread'));
   await page.waitForFunction(()=>window.reads.length===2);
+  // Only the 98th task is unread. Keep the first conversation open while locating it.
+  await page.setViewportSize({width:1000,height:760});
+  await page.evaluate(()=>{
+    localStorage.clear();
+    const tasks=Array.from({length:105},(_,i)=>({
+      id:'task-'+(i+1),key:'session:task-'+(i+1),title:'任务 '+(i+1),
+      state:i===97?'unread':'read',children:[],
+    }));
+    tasks.push({key:'loop:reports',id:'sidebar-group:loop:reports',group:true,title:'每周报告',children:[
+      {id:'new-report',key:'session:new-report',title:'本周报告',children:[]},
+      {id:'old-report',key:'session:old-report',title:'上周报告',children:[]},
+    ]});
+    localStorage.setItem('tree-tasks','true');
+    localStorage.setItem('tree-fixture',JSON.stringify(tasks));
+    localStorage.setItem('restore-active',JSON.stringify({sessionId:'task-1',noWorkspace:true,active:true}));
+  });
+  await page.reload();
+  const dot=page.getByRole('button',{name:'定位未读任务'});
+  const heading=page.locator('[data-sidebar-section="tasks"]');
+  const focusedTask=()=>page.evaluate(()=>document.activeElement.closest('[data-desktop-session-id]')?.dataset.desktopSessionId);
+  await row('task-1').waitFor();
+  await dot.waitFor();
+  await page.mouse.move(700,500);
+  assert.equal(await dot.evaluate(el=>el.checkVisibility({checkOpacity:true})),true);
+  assert.equal(await row('task-98').count(),0);
+  await heading.locator('[data-sidebar-section-disclosure]').click();
+  await row('task-1').waitFor({state:'detached'});
+  await page.mouse.move(700,500);
+  await page.screenshot({path:path.join(output,'tasks-collapsed.png'),animations:'disabled'});
+  await dot.click();
+  await row('task-98').waitFor();
+  assert.equal(await focusedTask(),'task-98');
+  assert.equal(await row('task-101').count(),0);
+  assert.equal(await page.locator('[data-selected]').textContent(),'task-1');
+  assert.equal(await page.evaluate(()=>window.reads.length),0);
+  assert.ok(await row('task-98').evaluate(el=>el.getBoundingClientRect().bottom<innerHeight));
+  await page.screenshot({path:path.join(output,'task-located.png'),animations:'disabled'});
+  await page.evaluate(()=>{window.fixture.attention('old-report','unread');window.treeDelay=150;});
+  await dot.press('Enter');
+  await row('old-report').waitFor();
+  assert.equal(await focusedTask(),'old-report');
+  assert.equal(await page.evaluate(()=>window.reads.length),0);
+  await dot.click();
+  assert.equal(await focusedTask(),'task-98');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>window.reads.some(item=>item.sessionId==='task-98'));
+  assert.equal(await dot.count(),1);
+  await dot.click();
+  assert.equal(await focusedTask(),'old-report');
+  await page.keyboard.press('Enter');
+  await dot.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>window.reads.map(item=>item.sessionId)),['task-98','old-report']);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:49}));
+  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:53}));
 } finally { await browser?.close(); await server.close(); }

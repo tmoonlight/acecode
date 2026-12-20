@@ -95,7 +95,7 @@ std::optional<ToolResult> ExecPermissionGate::prepare(
             if (!last_violation->path.empty()) {
                 exec_permission->arguments["permission"]["denied_path"] = last_violation->path;
             }
-            if (!security_.session_disabled() && security_.runtime().available()) {
+            if (security_.sandbox_available()) {
                 const auto baseline = security_.runtime().policy_for(sandbox::SandboxMode::WorkspaceWrite, sandbox_root);
                 const auto suggested = sandbox::suggested_write_root(*last_violation, baseline);
                 if (!suggested.empty()) {

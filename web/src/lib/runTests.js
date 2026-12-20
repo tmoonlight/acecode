@@ -375,6 +375,7 @@ import './navigationHistoryHandoffArchitecture.test.js';
 import './gridPinnedSessions.test.js';
 import './sidebarNavigation.test.js';
 import './sidebarExtensionPreferences.test.js';
+import './sidebarSort.test.js';
 import './sidebarSessionTree.test.js';
 import './sidebarNoWorkspacePinningArchitecture.test.js';
 import './sidebarWorkspaceHeadingArchitecture.test.js';

@@ -38,6 +38,7 @@ struct SessionDisplaySnapshot {
     std::string last_user_message_at;
     std::string last_turn_outcome;
     std::int64_t model_activated_at_ms = 0;
+    std::string updated_at;   // last persisted activity time; empty until this process writes meta
 };
 
 class SessionManager {
@@ -381,6 +382,7 @@ private:
     std::string last_user_summary_;
     std::string last_user_message_at_;
     std::string last_turn_outcome_;
+    std::string updated_at_;
     std::string created_at_;
     std::string pending_title_;
     std::string title_source_;

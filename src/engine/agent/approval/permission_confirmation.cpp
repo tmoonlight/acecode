@@ -63,7 +63,7 @@ std::optional<ToolResult> PermissionConfirmation::confirm(
     PermissionHookSession& permission_session, const nlohmann::json& review_note) {
     const auto callbacks = callbacks_.snapshot();
 
-    // 自动模式（试验）退回弹窗时带上原因(裁决的理由,或「自动检查没有结果」),放在
+    // 自动模式退回弹窗时带上原因(裁决的理由,或「自动检查没有结果」),放在
     // 确认参数的 permission.auto_review 里。bash 的确认参数本来就有 permission 对象;
     // 其它工具的参数是模型给的原文,解析成对象后才能挂,解析不了就原样弹。
     std::string raw_permission_args =

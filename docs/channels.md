@@ -173,7 +173,7 @@ spellings behave the same.
 | `/swarm` (`/sw`) `[star\|mesh\|off]` | Show or switch swarm mode |
 | `/skills` (`/sk`) `[keyword\|page]` | Paged list of skills and project commands; send `/<name>` to use one |
 | `/model` (`/m`) `[name]` | List saved models, or switch the bound session's model from the next turn |
-| `/mode` (`/pm`) `[default\|auto\|auto-review\|yolo]` | Show or change the bound session's permission mode: default, automatic, automatic with model review (experimental), or full access (`accept-edits` is an alias for `auto`) |
+| `/mode` (`/pm`) `[default\|auto\|yolo]` | Show or change the bound session's permission mode: default, automatic, or full access (`accept-edits` and `auto-review` alias `auto`) |
 | `/yolo` (`/y`) | Switch directly to full access, skipping tool permission prompts and allowing pending permission requests |
 | `/effort` (`/e`) `[level\|default]` | Show current reasoning effort and supported levels, set a supported level, or restore the model preset with `default` |
 | `/sandbox` (`/sb`) `[on\|off]` | Same as Desktop `/sandbox` |
@@ -231,9 +231,8 @@ starts with `/` is expanded as an opencode or skill command exactly like Web
 input. Plain text sent while a question is pending is handed to that question as
 an interjection.
 
-Send `/pm` for the four choices. Use `/pm auto` for automatic mode or
-`/pm auto-review` for automatic mode with model review (experimental).
-Both the choice card and the plain text reply list these commands.
+Send `/pm` for the three choices. Use `/pm auto` for automatic mode.
+When the session sandbox is active and available, AI reviews eligible pending approvals.
 
 `/mode`, `/yolo`, and `/effort` apply only to the bound session and work while
 it is busy. Permission changes follow the same rules as Desktop. Effort changes

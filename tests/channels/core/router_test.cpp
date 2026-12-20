@@ -533,7 +533,7 @@ TEST_F(ChannelRouter, ModeCommandsStayInBoundSessionWhileBusy) {
     send("2", "/mode", "m3");
     EXPECT_TRUE(transport->wait_said("权限模式:默认权限 (default)"));
     EXPECT_TRUE(transport->said("/pm auto  自动模式 (auto)"));
-    EXPECT_TRUE(transport->said("/pm auto-review  自动模式（试验） (auto-review)"));
+    EXPECT_FALSE(transport->said("/pm auto-review"));
     send("2", "/mode auto", "m4");
     EXPECT_TRUE(transport->wait_said("已切换权限模式为 自动模式 (auto)"));
     send("2", "/yolo", "m5");

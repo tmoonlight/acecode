@@ -5,7 +5,7 @@
 namespace acecode::web {
 using nlohmann::json;
 
-// 自动模式（试验）的裁决模型(openspec add-auto-review-mode)。保存后只更新进程内
+// 自动模式的裁决模型(openspec add-auto-review-mode)。保存后只更新进程内
 // 配置的 auto_review 段:每个会话在下一次裁决时读到新值,不需要重启。
 void WebServer::Impl::register_auto_review() {
     const auto respond = [this](const crow::request& req, int status, const json& body) {

@@ -41,7 +41,7 @@ struct ToolExecutionOptions {
     ToolLifecycleEvents::Clock clock;
     std::vector<std::string> model_tool_names;
     BackgroundToolSignals background{};
-    // IM 群聊代答会话:自动模式（试验）的裁决记录里,user 角色的话标注为群成员消息。
+    // IM 群聊代答会话:自动模式的裁决记录里,user 角色的话标注为群成员消息。
     bool group_delegate = false;
     ToolContext::ConsultAdvisor consult;
 };

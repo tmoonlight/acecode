@@ -840,6 +840,9 @@ export function createApi(base = null) {
     getSidebarExtensions: () => request('GET', '/api/ui/desktop/sidebar-extensions', undefined, base),
     setSidebarExtensions: (prefs, { ifAbsent = false } = {}) => request(
       'PUT', '/api/ui/desktop/sidebar-extensions' + (ifAbsent ? '?if_absent=1' : ''), prefs, base, { keepalive: true }),
+    getSidebarSort: () => request('GET', '/api/ui/desktop/sidebar-sort', undefined, base),
+    setSidebarSort: (prefs, { ifAbsent = false } = {}) => request(
+      'PUT', '/api/ui/desktop/sidebar-sort' + (ifAbsent ? '?if_absent=1' : ''), prefs, base, { keepalive: true }),
     dismissDesktopOnboarding: ()     => request('POST',   '/api/ui/onboarding/desktop/dismiss', undefined, base),
     getConfigRecoveryNotice: ()      => request('GET',    '/api/config/recovery-notice', undefined, base),
     acknowledgeConfigRecoveryNotice: () => request(
@@ -892,7 +895,7 @@ export function createApi(base = null) {
     refreshHomeIntentPrompts: (force = false, opts = {}) => request('POST', '/api/home/intent-prompts', { force }, base, { timeoutMs: 110000, ...opts }),
     getSummaryGeneration: ()         => request('GET', '/api/config/summary-generation', undefined, base),
     setSummaryGeneration: (config)   => request('PUT', '/api/config/summary-generation', config, base, { keepalive: true }),
-    // 自动模式（试验）的裁决模型:{model_name},空串 = 跟随会话当前模型。
+    // 自动模式的裁决模型:{model_name},空串 = 跟随会话当前模型。
     getAutoReview: ()                => request('GET', '/api/config/auto-review', undefined, base),
     setAutoReview: (config)          => request('PUT', '/api/config/auto-review', config, base, { keepalive: true }),
     setImageGeneration: (config)     => request('PUT', '/api/config/image-generation', config, base, { keepalive: true }),

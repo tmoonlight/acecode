@@ -1043,7 +1043,7 @@ SessionRegistry::make_entry_locked(const std::string& id,
             ref.with([name, &profile](SessionRegistry& registry) { profile = registry.advisor_profile_snapshot(name); });
             return profile ? cache->resolve({name, std::move(profile)}) : nullptr;
         };
-    // 自动模式（试验）的裁决模型:每次裁决时读当前配置,同一份连接配置复用同一个
+    // 自动模式的裁决模型:每次裁决时读当前配置,同一份连接配置复用同一个
     // provider(缓存归这个会话的 AgentLoop 所有)。没配置时返回空,用会话当前模型。
     loop_services.review_provider =
         [cache = std::make_shared<AutoReviewProviderCache>(), ref = lifetime_.ref(*this)] {
@@ -2216,6 +2216,7 @@ std::vector<SessionInfo> SessionRegistry::list_active() const {
             info.turn_count = display.turn_count;
             info.last_user_message_at = display.last_user_message_at;
             info.last_turn_outcome = display.last_turn_outcome;
+            info.updated_at = display.updated_at;
             info.model_activated_at_ms = display.model_activated_at_ms;
             info.last_token_usage = display.last_token_usage;
             info.session_token_usage = display.session_token_usage;

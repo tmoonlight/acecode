@@ -440,6 +440,7 @@ download when nothing changed.
 | POST | `/api/grok/auth/device/poll` | poll one xAI device-flow tick |
 | GET | `/api/ui/onboarding/desktop` | read Desktop guided-tour status |
 | GET / PUT | `/api/ui/desktop/sidebar-extensions` | read or update Desktop sidebar extension order and pins |
+| GET / PUT | `/api/ui/desktop/sidebar-sort` | read or update Desktop sidebar section sort modes |
 | POST | `/api/ui/onboarding/desktop/dismiss` | dismiss the current Desktop guided-tour version |
 | GET | `/api/config/ui-preferences` | read UI preferences |
 | GET | `/api/config/desktop-multi-instance` | read global desktop multi-instance preference |
@@ -482,8 +483,8 @@ download when nothing changed.
 | POST | `/api/config/computer-use/permissions` | explicitly request one macOS system permission |
 | GET | `/api/config/summary-generation` | read summary-model override and available models |
 | PUT | `/api/config/summary-generation` | save summary-model override for automatic session titles |
-| GET | `/api/config/auto-review` | read the reviewer model for Auto (experimental) mode |
-| PUT | `/api/config/auto-review` | save the reviewer model for Auto (experimental) mode |
+| GET | `/api/config/auto-review` | read the reviewer model for Auto mode |
+| PUT | `/api/config/auto-review` | save the reviewer model for Auto mode |
 | PUT | `/api/config/image-generation` | save image generation settings and refresh the tool |
 | POST | `/api/config/image-generation/test` | explicitly generate one standard-quality test image |
 | GET | `/api/config/memory` | read memory settings (use memory, memory summarization, summary model) |
@@ -708,6 +709,11 @@ When a workspace order has been saved, visible workspaces follow that order;
 new workspaces are appended. Hidden workspaces retain their saved positions
 without appearing in this response. The same order is used by the Desktop
 workspace bridge and survives daemon restarts and loopback port changes.
+
+An entry carries `active_updated_at` (ISO 8601) when the daemon has tasks of that
+workspace loaded: the newest update among them, including scheduled runs and IM
+channel sessions that no client subscribes to. It is read from memory only;
+`updated_at` in `session_status_snapshot` covers tasks that are not loaded.
 
 ### `PUT /api/workspaces/order`
 
@@ -2743,10 +2749,11 @@ Body:
 {"mode":"yolo"}
 ```
 
-Canonical modes are `default`, `auto`, `auto-review`, `plan`, and `yolo`
-(`auto-review` is the experimental mode in which a reviewer model decides calls
-that would otherwise prompt; see [auto-review-mode.md](auto-review-mode.md)). Legacy inputs
-`accept-edits` and `acceptEdits` normalize to `auto` in configuration, persisted
+Canonical modes are `default`, `auto`, `plan`, and `yolo`.
+With an active and available session sandbox, `auto` adds [AI review](auto-review-mode.md)
+for eligible requests that would otherwise require approval. With the sandbox
+disabled or unavailable, `auto` keeps its original policy without AI review.
+Legacy inputs `auto-review`, `accept-edits` and `acceptEdits` normalize to `auto` in configuration, persisted
 session metadata, and responses. Switching to
 `yolo` also resolves any open permission prompt with allow. Returns the same
 shape as `GET`.
@@ -4110,6 +4117,15 @@ cache and media charges. Managed profile names are opaque account-scoped
 session identifiers. They are valid for session creation and switching only.
 Keep the unqualified endpoint for editable profiles and saved defaults.
 
+Managed GPT chat models include `vision` and `reasoning` in `capabilities`.
+The desktop catalog can return `vision: false` for unknown image support, so
+ACECode enables image input for these models even in that case. A valid
+`reasoning.supported_efforts` list and its optional default take precedence.
+Without a usable declaration, the session picker offers `low`, `medium`,
+`high`, and `xhigh`, plus `max` for GPT 5.6 and later and Daybreak aliases.
+The fallback leaves the effort unset until the user chooses one. This policy
+does not apply to saved profiles, manual discovery or GPT Image models.
+
 返回所有运行时已启用的模型配置。该路由要求通过 Web 认证，响应包含 `api_key`
 原值和 `has_api_key` 布尔值，供编辑表单默认遮罩回填；调用方必须把整个响应视为
 敏感数据，日志与错误消息仍不得包含密钥。高级字段有值时会原样返回，包括
@@ -4639,6 +4655,12 @@ failure states return `status`, `error`, `message`, and
 PUT 接收完整布局，例如 `{"order":["skills","models","mcp","experts"],"pinned":["skills"]}`。
 两个数组各允许最多 64 个 ID，每个 ID 为 1–64 字节的字符串。`pinned: []` 表示取消全部固定项。
 首次导入旧缓存时使用 `?if_absent=1`，已有有效布局优先。PUT 返回最终保存的布局，数据格式错误返回 400，写入失败返回 500。
+
+### `GET /api/ui/desktop/sidebar-sort` 和 `PUT /api/ui/desktop/sidebar-sort`
+
+侧栏「工作区」和「任务」的排序方式，认证、存储、`?if_absent=1` 与错误码同上。
+数据为 `{"workspaces":"recent","tasks":"manual"}`，两个字段都必填，取值 `recent` / `name` / `manual`。
+`recent` 和 `name` 只是界面的显示顺序，不改动 `PUT /api/workspaces/order` 和 `session-sidebar` 保存的手动顺序。
 
 ### `GET /api/ui/onboarding/desktop`
 
@@ -5308,7 +5330,7 @@ Disabling retains `model_name` and restores
 the previous title-resolution behavior, including the legacy override. This
 setting does not change the conversation model or disable automatic titles.
 
-### Auto (experimental) reviewer settings
+### Auto mode reviewer settings
 
 `GET /api/config/auto-review` returns `model_name` (a saved model name, or an
 empty string meaning "use the session's current model"), `configured` (whether
@@ -5845,7 +5867,7 @@ is one of `command` (bash), `file` (file_write / file_edit / apply_patch),
 denied; `target` is the denied path) or `rule` (remembered rules and session
 grants). `decision` is `allow`, `allow_session`, `allow_scoped`,
 `allow_remember`, `deny`, `forbidden` or `blocked`; `source` on each entry is
-`auto`, `rule`, `session`, `user`, `hook`, `headless`, `goal`, `sandbox` or
+`auto`, `classifier`, `rule`, `session`, `user`, `hook`, `headless`, `goal`, `sandbox` or
 `none`. `q` is a substring match on target / reason / tool, `limit` is 1..500
 (default 100), `before_id` continues from a previous page. Entries look like:
 
@@ -5901,7 +5923,7 @@ a settings toggle nor an HTTP 400/401 model response executes them.
 Returns the permission mode used by newly-created sessions:
 
 ```json
-{"mode":"accept-edits","description":"Auto-allow file edits, prompt for bash"}
+{"mode":"auto","description":"Auto-run edits and sandboxed commands. AI reviews pending actions when the sandbox is active."}
 ```
 
 ### `PUT /api/config/default-permission-mode`
@@ -5909,10 +5931,11 @@ Returns the permission mode used by newly-created sessions:
 Body:
 
 ```json
-{"mode":"accept-edits"}
+{"mode":"auto"}
 ```
 
 Persists the default and updates the in-memory session registry default.
+The legacy values `auto-review`, `accept-edits` and `acceptEdits` are saved and returned as `auto`.
 
 ### `GET /api/config/upgrade`
 
@@ -6918,7 +6941,7 @@ Optional fields only appear when the corresponding choice is available:
   sandbox, `default.sandboxed.rules` otherwise). It is absent for interpreters,
   `rm`, `sudo`, and other banned prefixes.
 
-- `auto_review` (`{why, reason}`) appears when Auto (experimental) mode falls
+- `auto_review` (`{why, reason}`) appears when Auto mode falls
   back to a prompt. `why` is `denial_limit` (the reviewer blocked this call after
   the block limit was reached; `reason` is the reviewer's sentence) or
   `no_verdict` (the review request failed, timed out or could not be read;
@@ -6929,7 +6952,7 @@ Optional fields only appear when the corresponding choice is available:
 Clients that send `allow_scoped` or `allow_remember` for a request that did not
 offer them are treated as `allow` and `allow_session` respectively.
 
-In Auto (experimental) mode a call the reviewer blocks is not prompted. Its tool
+In Auto mode the reviewer can block a call before prompting the user. Its tool
 result fails with `metadata.auto_review`: `{blocked: true, reason, stage}` for a
 block (`stage` is `review_stage1` or `review_stage2`, `locked: true` is added when
 the block limit was reached with nobody to ask), `{locked: true}` for a call
@@ -7059,6 +7082,7 @@ Workspace status snapshot:
         "session_id": "sid",
         "workspace_hash": "abc123",
         "cwd": "C:/repo",
+        "updated_at": "2026-07-04T08:00:00Z",
         "state": "read",
         "attention_state": "read",
         "read_state": "read",
@@ -7071,6 +7095,10 @@ Workspace status snapshot:
   }
 }
 ```
+
+`updated_at` is the session's own last update time (the value session lists show)
+and appears only in snapshots. `timestamp_ms` is the attention record's time and
+also moves when a session is marked read or unread; do not sort by it.
 
 Attention payloads, session lists and snapshots also include `manual_unread`
 (boolean, default `false` for legacy state). Explicit unread sets it and explicit

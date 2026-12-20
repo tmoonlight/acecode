@@ -31,6 +31,8 @@ public:
     const AgentRuntimeEnv& environment() const { return environment_; }
     sandbox::SandboxRuntime& runtime() const { return runtime_; }
     bool session_disabled() const { return session_disabled_.load(); }
+    bool sandbox_available() const { return !session_disabled() && runtime_.available(); }
+    bool auto_review_enabled() const;
     void set_rules(sandbox::ExecRules rules);
     void set_rules_dir(std::string dir);
     void reload_exec_rules();
@@ -50,7 +52,7 @@ public:
     void set_feedback(std::optional<sandbox::SandboxViolation> feedback);
     SafeEditGuard& safe_edit_guard() { return safe_edit_guard_; }
 
-    // 自动模式（试验）(openspec add-auto-review-mode)的会话级状态:拦截计数跨工具
+    // 自动模式(openspec add-auto-review-mode)的会话级状态:拦截计数跨工具
     // 批次存活;裁决模型由宿主提供的取得函数给出(空 = 没配置,用会话当前模型)。
     using ReviewProviderAccessor = std::function<std::shared_ptr<LlmProvider>()>;
     auto_review::DenialTracker& review_denials() { return review_denials_; }

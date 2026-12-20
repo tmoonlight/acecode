@@ -1,6 +1,7 @@
 #include "conversations.hpp"
 
 #include "channels/core/platforms.hpp"
+#include "config/vocab/permission_mode.hpp"
 #include "image/image_processor.hpp"
 #include "platform/crypto/secure_random.hpp"
 #include "session/attachment_store.hpp"
@@ -60,8 +61,7 @@ std::string binding_location_label(const BindingRecord& record) {
 
 std::string permission_mode_label(const std::string& mode) {
     if (mode == "default") return "默认权限 (default)";
-    if (mode == "auto" || mode == "accept-edits") return "自动模式 (auto)";
-    if (mode == "auto-review") return "自动模式（试验） (auto-review)";
+    if (parse_permission_mode_name(mode) == PermissionMode::Auto) return "自动模式 (auto)";
     if (mode == "yolo") return "完全访问权限 (yolo)";
     if (mode == "plan") return "计划模式 (plan)";
     return mode;

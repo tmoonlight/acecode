@@ -13,7 +13,7 @@ const TABLE = {
   SUMMARY_SETTINGS_AUTH_REQUIRED: '后台连接认证已失效，请重新连接 ACECode 后重试',
   SUMMARY_SETTINGS_UNAVAILABLE: '后台服务暂不可用，请稍后重试',
   SUMMARY_MODEL_REQUIRED: '请选择摘要模型',
-  AUTO_REVIEW_SETTINGS_UNSUPPORTED: '当前后台服务不支持自动模式（试验），请更新 ACECode 并重启后重试',
+  AUTO_REVIEW_SETTINGS_UNSUPPORTED: '当前后台服务不支持设置自动模式审批模型，请更新 ACECode 并重启后重试',
   AUTO_REVIEW_SETTINGS_AUTH_REQUIRED: '后台连接认证已失效，请重新连接 ACECode 后重试',
   AUTO_REVIEW_SETTINGS_UNAVAILABLE: '后台服务暂不可用，请稍后重试',
   IMAGE_SETTINGS_AUTH_REQUIRED: '后台连接认证已失效，请重新连接 ACECode 后重试',

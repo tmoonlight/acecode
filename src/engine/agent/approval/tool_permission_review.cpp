@@ -10,7 +10,7 @@
 
 #include <utility>
 
-// 自动模式（试验）在审批门里的那一步(openspec add-auto-review-mode,design D2 ~ D5)。
+// 自动模式在审批门里的那一步(openspec add-auto-review-mode,design D2 ~ D5)。
 // 它是审批门的成员函数,只因为审批门的主文件已经够长才分到这个文件;
 // 调用点只有审批入口一处。
 

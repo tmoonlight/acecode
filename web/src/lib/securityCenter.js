@@ -359,7 +359,7 @@ const REASON_LABELS = {
   plan_mode: '计划模式',
   yolo: 'YOLO 模式',
   mode_auto: '自动模式',
-  'mode_auto-review': '自动模式（试验）',
+  'mode_auto-review': '自动模式',
   mode_default: '默认模式',
   mode_plan: '计划模式',
   mode_yolo: 'YOLO 模式',

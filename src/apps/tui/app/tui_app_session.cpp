@@ -62,7 +62,7 @@ void TuiApp::initialize_agent() {
             auto profile = advisor_profile(config(), name);
             return profile ? cache->resolve({name, std::move(profile)}) : nullptr;
         };
-    // 自动模式（试验）的裁决模型:每次裁决读已发布的配置;没配置时返回空,用当前模型。
+    // 自动模式的裁决模型:每次裁决读已发布的配置;没配置时返回空,用当前模型。
     loop_services.review_provider =
         [cache = std::make_shared<AutoReviewProviderCache>(),
          config = bind(&TuiApp::config_snapshot)] {

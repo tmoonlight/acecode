@@ -57,7 +57,7 @@ export function formatPermissionArgsPreview(args) {
   return truncatePermissionText(text);
 }
 
-// 自动模式（试验）退回弹窗的说明(permission.auto_review)由确认框单独显示,
+// 自动模式退回弹窗的说明(permission.auto_review)由确认框单独显示,
 // 不是工具参数,不进参数预览。
 function withoutReviewNote(args) {
   const permission = args && typeof args === 'object' && !Array.isArray(args) ? args.permission : null;

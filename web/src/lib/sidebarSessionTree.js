@@ -35,6 +35,25 @@ export function sidebarNodeKey(session) {
   return session?.sidebar_key || `session:${session?.id || ''}`;
 }
 
+// 根节点决定分页顺序。折叠组和展开组都按成员摘要遍历，避免重复定位展开的子行。
+export function nextUnreadTask(roots, statusMap, afterId = '', pinnedIds = []) {
+  const pinned = new Set(pinnedIds);
+  let first = null;
+  let takeNext = !afterId;
+  for (const root of roots) {
+    const members = root.sidebar_group ? (root.sidebar_members || []) : [root];
+    for (const member of members) {
+      const id = member.id;
+      if (!id || pinned.has(id) || member.archived || member.parent_session_id) continue;
+      if (sessionAttentionState(statusMap?.get(id) || member) !== 'unread') continue;
+      if (takeNext) return { sessionId: id, root };
+      if (!first) first = { sessionId: id, root };
+      if (id === afterId) takeNext = true;
+    }
+  }
+  return first;
+}
+
 export function sidebarSessionRoots(sessions = []) {
   const roots = [];
   const children = new Map();

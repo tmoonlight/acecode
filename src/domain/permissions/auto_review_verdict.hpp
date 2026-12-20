@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）裁决模型回答的解析(openspec add-auto-review-mode,design D8)。
+// 自动模式裁决模型回答的解析(openspec add-auto-review-mode,design D8)。
 //
 // 裁决模型被要求只输出 `<block>yes|no</block>`,拦下时再附一句 `<reason>…</reason>`。
 // 这里只做文本解析,不做任何策略判断:解析不出就是 Invalid,由调用方决定

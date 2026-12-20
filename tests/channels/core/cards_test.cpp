@@ -203,7 +203,7 @@ TEST(ChannelCards, HelpTextIncludesAllCommands) {
         "/skills(/sk) [关键词|页码] 列出可用技能,发送 /技能名 使用\n"
         "【设置】\n"
         "/model(/m) [名称] 查看或切换模型\n"
-        "/mode(/pm) [default|auto|auto-review|yolo] 查看或切换权限模式\n"
+        "/mode(/pm) [default|auto|yolo] 查看或切换权限模式\n"
         "/yolo(/y) 切换到完全访问权限\n"
         "/effort(/e) [档位|default] 查看或切换思考深度\n"
         "/sandbox(/sb) [on|off] 查看或开关命令沙盒\n"

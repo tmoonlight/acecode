@@ -1,5 +1,5 @@
 // GET / PUT /api/config/auto-review 的纯函数部分(openspec add-auto-review-mode,规格
-// 「裁决模型的配置与接口」)。自动模式（试验）的裁决模型:saved_models 里的一个名字,
+// 「裁决模型的配置与接口」)。自动模式的裁决模型:saved_models 里的一个名字,
 // 留空 = 跟随会话当前模型。
 
 #include <gtest/gtest.h>
@@ -30,7 +30,7 @@ AppConfig review_config() {
 
 } // namespace
 
-// 场景:设置页打开「自动模式（试验）」卡片时读取当前设置。
+// 场景:设置页打开「自动模式」卡片时读取当前设置。
 // 期望:没配置时 model_name 为空、configured 为 false;配置了存在的模型时 configured
 // 为 true;返回可选模型的名字、provider 与模型标识,但绝不带凭据或端点。
 TEST(AutoReviewHandler, ReportsTheCurrentChoiceWithoutSecrets) {

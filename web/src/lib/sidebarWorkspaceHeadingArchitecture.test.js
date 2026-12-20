@@ -25,7 +25,12 @@ test('workspace heading actions stay mounted and reveal on pointer or keyboard i
 
   assert.match(sidebar, /className="ace-sidebar-section-header ace-sidebar-section-text/);
   assert.match(sidebar, /data-sidebar-section-actions=\{sectionId\} className="ace-sidebar-section-actions/);
-  assert.match(sidebar, /data-sidebar-collapse-all-workspaces="true"/);
+  const menu = source('components/SidebarSectionMenu.jsx');
+  assert.match(menu, /data-sidebar-collapse-all-workspaces="true"/);
+  assert.match(menu, /aria-expanded=\{open\}/);
+  assert.match(sidebar, /onCollapseAll=\{collapseAllWorkspaces\}/);
+  // 菜单挂在 body 上,打开后焦点离开标题行,按钮靠 aria-expanded 保持可见。
+  assert.match(styles, /\.ace-sidebar-section-actions:has\(\[aria-expanded="true"\]\),/);
   assert.match(
     sidebar,
     /setExpandedSessionLists\(\(previous\) => \(\s*expandedSessionListsAfterWorkspaceCollapseAll\(previous, workspaces\)\s*\)\);/,
@@ -44,6 +49,20 @@ test('workspace heading actions stay mounted and reveal on pointer or keyboard i
     styles,
     /\.ace-sidebar-section-header:hover \.ace-sidebar-section-actions,\s*\.ace-sidebar-section-header:focus-within \.ace-sidebar-section-actions\s*\{\s*opacity: 1;\s*pointer-events: auto;/,
   );
+});
+
+// 回归:标题行自己有 surface-hi 的悬停底色,右侧按钮再画 surface-alt 会在行里多出一块方框
+// (「任务选项」截图)。标题按钮的悬停只允许变前景色,口径与会话行的置顶 / 归档按钮一致。
+test('section heading buttons only brighten the foreground on hover', () => {
+  const sidebar = source('components/Sidebar.jsx');
+  const styles = source('styles/globals.css');
+  const rule = styles.match(/\.ace-sidebar-heading-collapse-btn:hover\s*\{([^}]*)\}/);
+  assert.ok(rule, '标题按钮的悬停规则必须单独成条,不能和右侧面板按钮共用');
+  assert.match(rule[1], /color:\s*var\(--ace-fg\)/);
+  assert.doesNotMatch(rule[1], /background/);
+  const addProject = sidebar.match(/data-tour-target="sidebar-add-project"[\s\S]*?title="添加工作区"/)[0];
+  assert.match(addProject, /hover:text-fg/);
+  assert.doesNotMatch(addProject, /hover:bg-/);
 });
 
 test('workspace collapse-all keeps disclosure-only reopen session lists compact', () => {

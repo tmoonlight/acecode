@@ -373,7 +373,8 @@ public:
 
     int turn_count() const { return provider_ ? provider_->turn_count() : 0; }
 
-    // 提交前切换权限模式(自动模式（试验）的请求前缀用例要用)。
+    // 提交前切换权限模式(自动模式的请求前缀用例要用)。
+    void set_sandbox_available(bool value) { loop_->set_sandbox_availability_for_tests(value); }
     void set_permission_mode(acecode::PermissionMode mode) { perms_.set_mode(mode); }
 
     std::vector<ChatMessage> request_messages_for_turn(int zero_based_index) const {
@@ -1119,16 +1120,17 @@ TEST(AgentLoopTermination, RequestPrefixIsByteStableAcrossIterationsInATurn) {
     EXPECT_EQ(first.front().content.find("[当前环境状态]"), std::string::npos);
 }
 
-// 场景:自动模式（试验）开着,同一回合内模型调了一次工具,于是有两次请求
+// 场景:自动模式开启沙盒,同一回合内模型调了一次工具,于是有两次请求
 // (openspec add-auto-review-mode,规格「模式提示只在打开时注入」)。
 // 期望:
 //   - 给主模型的模式说明出现在请求里,但不在静态 system prompt 里;
 //   - 第二次请求只在第一次的末尾追加,前面每条消息逐字节相同 —— 模式说明是
 //     内容驱动的固定文字,不会在回合内挪位置或变化。
 // 回归意义:说明如果写进 system prompt 或每次请求重新生成,整段前缀的缓存都会失效。
-TEST(AgentLoopTermination, RequestPrefixIsByteStableInAutoReviewMode) {
+TEST(AgentLoopTermination, RequestPrefixIsByteStableInSandboxedAuto) {
     AgentLoopHarness h;
-    h.set_permission_mode(acecode::PermissionMode::AutoReview);
+    h.set_permission_mode(acecode::PermissionMode::Auto);
+    h.set_sandbox_available(true);
     h.push_tool_call("noop", "{}", "c1");
     h.push_text("done");
 
@@ -1145,10 +1147,10 @@ TEST(AgentLoopTermination, RequestPrefixIsByteStableInAutoReviewMode) {
     }
 
     EXPECT_EQ(first.front().role, "system");
-    EXPECT_EQ(first.front().content.find("Auto mode (experimental) is on."), std::string::npos);
+    EXPECT_EQ(first.front().content.find("Automatic safety review is on."), std::string::npos);
     int carriers = 0;
     for (const auto& message : first) {
-        if (message.content.find("Auto mode (experimental) is on.") != std::string::npos) ++carriers;
+        if (message.content.find("Automatic safety review is on.") != std::string::npos) ++carriers;
     }
     EXPECT_EQ(carriers, 1);
 }

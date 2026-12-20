@@ -49,9 +49,19 @@ bool valid_sidebar_extensions(const json& value) {
         value.contains("pinned") && valid_ids(value["pinned"]);
 }
 
-json stored_sidebar_extensions(const json& state) {
-    const auto it = state.find(kSidebarExtensionsKey);
-    return it != state.end() && valid_sidebar_extensions(*it) ? *it : json(nullptr);
+constexpr const char* kSidebarSortKey = "desktop_sidebar_sort_v1";
+
+bool valid_sidebar_sort(const json& value) {
+    const auto valid_mode = [&](const char* section) {
+        const auto it = value.find(section);
+        return it != value.end() && (*it == "recent" || *it == "name" || *it == "manual");
+    };
+    return value.is_object() && value.size() == 2 && valid_mode("workspaces") && valid_mode("tasks");
+}
+
+json stored_state_preference(const json& state, const char* key, bool (*valid)(const json&)) {
+    const auto it = state.find(key);
+    return it != state.end() && valid(*it) ? *it : json(nullptr);
 }
 
 json desktop_notifications_to_json(const DesktopNotificationsConfig& config) {
@@ -1099,9 +1109,11 @@ void WebServer::Impl::register_ui_preferences() {
         ([this](const crow::request& req, const std::string&) {
             return cors_preflight(req);
         });
-        CROW_ROUTE(app, "/api/ui/desktop/sidebar-extensions")
-            .methods(crow::HTTPMethod::Options, crow::HTTPMethod::GET, crow::HTTPMethod::PUT)
-        ([this](const crow::request& req) {
+        // Desktop sidebar preferences live in state.json: localStorage is lost when
+        // the loopback port changes. GET returns null until a value has been saved.
+        const auto state_preference = [this](const crow::request& req, const char* key,
+                                             bool (*valid)(const json&),
+                                             const char* expected) -> crow::response {
             if (req.method == crow::HTTPMethod::Options) return cors_preflight(req);
             if (auto rej = require_auth(req)) return std::move(*rej);
             const auto respond = [&](int status, const json& body) {
@@ -1112,21 +1124,33 @@ void WebServer::Impl::register_ui_preferences() {
                 return with_cors(req, std::move(r));
             };
             if (req.method == crow::HTTPMethod::GET)
-                return respond(200, stored_sidebar_extensions(read_state_json()));
+                return respond(200, stored_state_preference(read_state_json(), key, valid));
 
             const auto prefs = json::parse(req.body, nullptr, false);
-            if (!valid_sidebar_extensions(prefs))
-                return respond(400, {{"error", "BAD_REQUEST"}, {"message", "Expected order and pinned ID lists"}});
+            if (!valid(prefs))
+                return respond(400, {{"error", "BAD_REQUEST"}, {"message", expected}});
             const auto flag = req.url_params.get("if_absent");
             const bool if_absent = flag && std::string(flag) == "1";
             const auto result = update_state_json_at({}, [&](json& state) {
-                const auto current = stored_sidebar_extensions(state);
+                const auto current = stored_state_preference(state, key, valid);
                 if (prefs == current || (if_absent && !current.is_null())) return false;
-                state[kSidebarExtensionsKey] = prefs;
+                state[key] = prefs;
                 return true;
             });
-            if (!result) return respond(500, {{"error", "PERSIST_FAILED"}, {"message", "Could not save sidebar extensions"}});
-            return respond(200, result.state.at(kSidebarExtensionsKey));
+            if (!result) return respond(500, {{"error", "PERSIST_FAILED"}, {"message", "Could not save sidebar preferences"}});
+            return respond(200, result.state.at(key));
+        };
+        CROW_ROUTE(app, "/api/ui/desktop/sidebar-extensions")
+            .methods(crow::HTTPMethod::Options, crow::HTTPMethod::GET, crow::HTTPMethod::PUT)
+        ([state_preference](const crow::request& req) {
+            return state_preference(req, kSidebarExtensionsKey, valid_sidebar_extensions,
+                                    "Expected order and pinned ID lists");
+        });
+        CROW_ROUTE(app, "/api/ui/desktop/sidebar-sort")
+            .methods(crow::HTTPMethod::Options, crow::HTTPMethod::GET, crow::HTTPMethod::PUT)
+        ([state_preference](const crow::request& req) {
+            return state_preference(req, kSidebarSortKey, valid_sidebar_sort,
+                                    "Expected workspaces and tasks sort modes");
         });
 
         // Desktop guided-tour state lives in state.json instead of localStorage:

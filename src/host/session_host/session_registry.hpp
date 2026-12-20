@@ -439,7 +439,7 @@ public:
     // Persists the mode and publishes it for the session's next turn.
     bool set_swarm_mode(const std::string& id, SwarmMode mode, std::string* error = nullptr);
     std::optional<SwarmMode> swarm_mode(const std::string& id) const;
-    // 自动模式（试验）:当前配置下的裁决模型(没配置或名字已不存在时 profile 为空)。
+    // 自动模式:当前配置下的裁决模型(没配置或名字已不存在时 profile 为空)。
     AutoReviewModelChoice auto_review_model_snapshot() const;
     // 输入框预测消息:回合结束时生成并存盘,打开会话只读(session_registry_follow_up.cpp)。
     FollowUpPromptService& follow_up_prompts() { return follow_up_prompts_; }

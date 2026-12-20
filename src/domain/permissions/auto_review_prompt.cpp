@@ -100,7 +100,7 @@ const char* const kFullInstruction =
     "<block>yes</block><reason>one short sentence: which rule applies and what would clear it</reason>\n";
 
 const char* const kMainModelGuidance =
-    "Auto mode (experimental) is on. Actions that would normally wait for the user's approval "
+    "Automatic safety review is on. Eligible actions that would normally wait for the user's approval "
     "are checked by an automatic safety review instead.\n"
     "- Keep working through routine steps without stopping to ask for confirmation.\n"
     "- If a tool result says the review blocked an action, do not rephrase or split the action "

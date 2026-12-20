@@ -134,7 +134,7 @@ PermissionVerdict ToolPermissionGate::decide(
                         return session->is_plan_file_path(target);
                     });
     bool auto_allow = true;
-    // 自动模式（试验）(openspec add-auto-review-mode D3):命中配置 Deny 规则、bash 的
+    // 自动模式(openspec add-auto-review-mode D3):命中配置 Deny 规则、bash 的
     // prompt 规则、危险路径写入、进出计划模式,这几类只能由用户本人确认,不交给
     // 裁决模型。其它模式不读这个标记。
     bool human_only = false;
@@ -225,7 +225,7 @@ PermissionVerdict ToolPermissionGate::decide(
         }
     }
 
-    // Goal 无人值守模式:所有本会弹给用户的权限确认自动放行。
+    // 未启用 AI 裁决的无人值守 goal 沿用原有的自动放行。
     // 放在 dangerous path 等 auto_allow 降级之后,保证 goal 运行
     // 期间绝不出现确认弹窗。Plan mode 在 goal_unattended_active
     // 内部被排除,只读约束不受影响。
@@ -254,9 +254,10 @@ PermissionVerdict ToolPermissionGate::decide(
                        : std::string("mode_") + PermissionManager::mode_name(permissions_.mode()));
         }
     }
-    // 自动模式（试验）下 goal 回合也由裁决把关(D5),不走这条无条件放行;
-    // 那里同样保证不弹确认。
-    const bool review_mode = permissions_.mode() == PermissionMode::AutoReview;
+    // 命令还要核对 prepare 后的决策快照，沙盒准备失败的命令不能由 AI 代批。
+    // 有效沙盒下的自动模式也审核无人值守的 goal，仍然不弹窗。
+    const bool review_mode = !auto_allow && security_.auto_review_enabled() &&
+        (!exec_permission || exec_permission->input.sandbox_available);
     if (!auto_allow && !review_mode && goal_.unattended_active(session_manager_)) {
         auto_allow = true;
         audit.record(security::kAuditDecisionAllow, security::kAuditSourceGoal, "unattended_goal");
@@ -291,7 +292,7 @@ PermissionVerdict ToolPermissionGate::decide(
         }
     }
 
-    // 自动模式（试验）:走到这里 = 规则与 hook 都没有结论。先交给裁决模型;它放行就
+    // 自动模式:走到这里 = 规则与 hook 都没有结论。先交给裁决模型;它放行就
     // 等同用户点了「允许一次」,拦下或无人可问时在这里直接结束。只有「有人值守且
     // 需要人来定」才继续往下走到弹窗,review_note 是给确认框的说明。
     nlohmann::json review_note;

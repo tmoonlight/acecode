@@ -74,7 +74,7 @@ void SessionManager::publish_display_snapshot_locked() {
     SessionDisplaySnapshot snapshot{
         pending_title_, title_source_, last_user_summary_, turn_count_,
         last_token_usage_, session_token_usage_, worktree_, swarm_mode_, agent_path_,
-        last_user_message_at_, last_turn_outcome_, model_activated_at_ms_,
+        last_user_message_at_, last_turn_outcome_, model_activated_at_ms_, updated_at_,
     };
     std::lock_guard<std::mutex> lock(display_mu_);
     display_snapshot_ = std::move(snapshot);

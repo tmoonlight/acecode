@@ -2976,13 +2976,14 @@ json WebServer::Impl::status_snapshot_sessions(const acecode::desktop::Workspace
 
     json sessions = json::array();
     const auto add = [&](const std::string& id, const std::string& workspace_hash,
-                         const std::string& cwd, bool busy) {
+                         const std::string& cwd, const std::string& updated_at, bool busy) {
         const auto record = attention_record_for_session(workspace_hash, cwd, id, busy);
         const auto payload = attention_payload_for_record(id, workspace_hash, cwd, record);
         sessions.push_back(json{
             {"session_id", id},
             {"workspace_hash", workspace_hash},
             {"cwd", cwd},
+            {"updated_at", updated_at},
             {"state", payload["attention_state"]},
             {"attention_state", payload["attention_state"]},
             {"read_state", payload["read_state"]},
@@ -3004,23 +3005,27 @@ json WebServer::Impl::status_snapshot_sessions(const acecode::desktop::Workspace
             // 缓存里没有就点读那一个文件。
             bool archived = false;
             std::string meta_cwd;
+            std::string meta_updated_at;
             if (const auto cached = by_id.find(s.id); cached != by_id.end()) {
                 archived = cached->second->archived;
                 meta_cwd = cached->second->cwd;
+                meta_updated_at = cached->second->updated_at;
             } else {
                 const auto meta = SessionStorage::read_meta(SessionStorage::meta_path(
                     s.cwd.empty() || s.cwd == ws.cwd ? workspace_dir : project_dir_for_cwd(s.cwd), s.id));
                 archived = !meta.id.empty() && meta.archived;
                 meta_cwd = meta.cwd;
+                meta_updated_at = meta.updated_at;
             }
             if (archived) continue;
-            add(s.id, s.workspace_hash, !s.cwd.empty() ? s.cwd : meta_cwd, s.busy);
+            add(s.id, s.workspace_hash, !s.cwd.empty() ? s.cwd : meta_cwd,
+                !s.updated_at.empty() ? s.updated_at : meta_updated_at, s.busy);
         }
     }
     for (const auto& meta : metas) {
         if (seen.count(meta.id)) continue;
         if (meta.archived || meta.no_workspace || !meta.parent_session_id.empty()) continue;
-        add(meta.id, ws.hash, meta.cwd, false);
+        add(meta.id, ws.hash, meta.cwd, meta.updated_at, false);
     }
     return sessions;
 }

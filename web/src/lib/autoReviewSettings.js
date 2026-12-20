@@ -1,6 +1,6 @@
 import { apiConnectionScope } from './api.js';
 
-// 自动模式（试验）的裁决模型设置(设置 > 工具)。只有一个值:已保存模型的名字,
+// 自动模式的裁决模型设置(设置 > 工具)。只有一个值:已保存模型的名字,
 // 空串 = 跟随会话当前模型。改了就存,没有单独的保存按钮。
 
 // 下拉的选项:第一项固定是「跟随当前模型」;之后是已保存模型;配置的名字已经
@@ -48,6 +48,7 @@ export function autoReviewSettingsStore(client) {
       if (reading) return reading;
       reading = Promise.resolve().then(async () => {
         if (writing) await writing;
+        if (state.error?.action === 'save') return;
         publish({ loading: true, error: null });
         try {
           requireConnection();
@@ -59,7 +60,7 @@ export function autoReviewSettingsStore(client) {
       }).finally(() => { reading = null; });
       return reading;
     },
-    // 选了就存。连续改动时只把最后一次的值发出去;失败则退回服务端已保存的值。
+    // 选了就存。连续改动时只把最后一次的值发出去;失败保留选择，允许重试。
     choose: (modelName) => {
       if (!state.snapshot) return Promise.resolve(false);
       publish({ modelName, error: null });
@@ -74,7 +75,8 @@ export function autoReviewSettingsStore(client) {
             publish({ snapshot });
             if (state.modelName === submitted) publish({ modelName: snapshot.model_name || '' });
           } catch (error) {
-            publish({ modelName: state.snapshot.model_name || '', error: settingsError(error, 'save') });
+            if (state.modelName !== submitted) continue;
+            publish({ error: settingsError(error, 'save') });
             return false;
           }
         }

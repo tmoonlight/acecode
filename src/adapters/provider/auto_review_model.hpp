@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）的裁决模型(openspec add-auto-review-mode,design D6)。
+// 自动模式的裁决模型(openspec add-auto-review-mode,design D6)。
 //
 // 配置 auto_review.model_name 是 saved_models 里的一个名字,留空 = 用会话当前模型。
 // 这里做两件事:

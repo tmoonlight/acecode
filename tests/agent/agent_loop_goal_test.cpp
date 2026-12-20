@@ -648,12 +648,13 @@ TEST(AgentLoopGoal, ContinuationPromptCoversAuditAndUnattendedSections) {
 
 // 场景:auto 模式 + Active goal + 沙盒可用,模型调用 bash 执行危险命令
 // (`rm -rf build`)。期望:确认回调一次都不触发(goal 无人值守承诺),
-// 命令照常执行,但执行上下文里的沙盒仍是决策表给出的批准后沙盒
+// 裁决模型批准后执行,执行上下文里的沙盒仍是决策表给出的批准后沙盒
 // (workspace-write),不会因为无人值守就升级成完整访问。
 // 回归:一版实现把 bash 排除在 goal 自动放行之外,daemon 里 AsyncPrompter
 // 会空等 5 分钟再 Deny,goal 回合被一条 rm 卡死。
-TEST(AgentLoopGoal, UnattendedGoalAutoApprovesDangerousBashInsideSandbox) {
+TEST(AgentLoopGoal, UnattendedGoalRunsReviewedBashInsideSandbox) {
     AgentLoopGoalHarness h("bash_sandbox");
+    h.provider().set_compaction_summary("<block>no</block>");
     h.permissions().set_mode(acecode::PermissionMode::Auto);
     h.loop().set_exec_rules({});
     h.loop().set_sandbox_availability_for_tests(true);

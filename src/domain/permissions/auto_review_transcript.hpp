@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）送给裁决模型的对话记录(openspec add-auto-review-mode,design D7)。
+// 自动模式送给裁决模型的对话记录(openspec add-auto-review-mode,design D7)。
 //
 // 纯函数:输入会话历史与待裁决的调用,输出文本。取舍的原则只有一条 ——
 // 裁决模型只能看到「用户亲手说的话」和「agent 实际要做的事」:

@@ -360,8 +360,24 @@ void WebServer::Impl::register_workspaces() {
                 if (global_session_search) {
                     global_session_search->request_discovery();
                 }
+                // Newest update among this workspace's loaded tasks, including those no
+                // page subscribes to (scheduled runs, IM channels). Memory only: the
+                // sidebar polls this route, and status snapshots cover the rest.
+                std::unordered_map<std::string, std::string> active_updated_at;
+                if (deps.session_client) {
+                    for (const auto& s : deps.session_client->list_sessions()) {
+                        if (s.no_workspace || !s.parent_session_id.empty()) continue;
+                        auto& latest = active_updated_at[s.workspace_hash];
+                        if (s.updated_at > latest) latest = s.updated_at;
+                    }
+                }
                 for (const auto& m : deps.workspace_registry->list()) {
-                    arr.push_back(workspace_to_json(m));
+                    auto item = workspace_to_json(m);
+                    if (const auto latest = active_updated_at.find(m.hash);
+                        latest != active_updated_at.end() && !latest->second.empty()) {
+                        item["active_updated_at"] = latest->second;
+                    }
+                    arr.push_back(std::move(item));
                     seen.insert(m.hash);
                 }
             }

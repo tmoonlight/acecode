@@ -76,9 +76,9 @@ RequestContextOptions RequestContextFactory::options(
             session_manager_, tools_.is_allowed("AskUserQuestion", &source_.tool_policy),
             tools_.is_allowed("ExitPlanMode", &source_.tool_policy), source_.runtime.mtime_tracker());
     }
-    // 自动模式（试验）的说明只在该模式打开时给;切走后这个分节变空,请求构造器
+    // 只在沙盒有效且启用自动裁决时给主模型说明;切走后这个分节变空,请求构造器
     // 追加一条「不再生效」把它收回。静态 system prompt 不受影响。
-    if (permissions_.mode() == PermissionMode::AutoReview) {
+    if (security_.auto_review_enabled()) {
         options.auto_review_context = auto_review::main_model_guidance();
     }
     if (!source_.prompt_config.next_step_box &&

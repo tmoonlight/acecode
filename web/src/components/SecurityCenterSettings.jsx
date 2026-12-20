@@ -348,7 +348,7 @@ function OverviewTab({ sandbox, rules, audit, onNavigate }) {
       <ErrorBanner error={error} fallback="加载沙箱设置失败" onRetry={load} busy={loading} />
       <div className="text-[14px] font-semibold mb-1">沙箱安全</div>
       <p className="text-[12px] text-fg-mute mb-3">AI 执行的命令运行在隔离沙箱里,文件、命令、网络策略按下面的规则生效。</p>
-      <RowCard title="沙箱安全" desc="关闭后所有命令直接在当前用户权限下执行,自动模式的未知命令改为逐条确认">
+      <RowCard title="沙箱安全" desc="关闭后命令以当前用户权限执行，自动模式停用 AI 审批">
         <div className="flex items-center gap-3">
           <StatusPill tone={status.tone} text={status.text} />
           <Toggle on={!!draft?.enabled} disabled={!draft || loading || saving} ariaLabel="沙箱安全"

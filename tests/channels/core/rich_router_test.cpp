@@ -151,23 +151,23 @@ TEST_F(RichRouter, HelpIsAMenuCard) {
     EXPECT_TRUE(transport->texts().empty());
 }
 
-TEST_F(RichRouter, PermissionChoiceSelectsAutoReviewIndependentlyOfAuto) {
+TEST_F(RichRouter, PermissionChoiceOffersOneAutoMode) {
     send("/new", "m1");
     send("/pm", "m2");
     const auto card = wait_card("choice");
     ASSERT_TRUE(card.is_object());
-    ASSERT_EQ(card.at("options").size(), 4u);
+    ASSERT_EQ(card.at("options").size(), 3u);
     const auto& options = card.at("options");
     EXPECT_EQ(options[1].at("command"), "/pm auto");
-    EXPECT_EQ(options[2].at("label"), "自动模式（试验） (auto-review)");
-    EXPECT_EQ(options[2].at("command"), "/pm auto-review");
-    send(options[2].value("command", ""), "m3", {{"card_id", card.at("id")}, {"action_id", "select"}});
-    ASSERT_TRUE(notice_said("已切换权限模式为 自动模式（试验）"));
+    EXPECT_EQ(options[1].at("label"), "自动模式 (auto)");
+    EXPECT_EQ(options[2].at("command"), "/pm yolo");
+    send(options[1].value("command", ""), "m3", {{"card_id", card.at("id")}, {"action_id", "select"}});
+    ASSERT_TRUE(notice_said("已切换权限模式为 自动模式 (auto)"));
     send("/mode", "m4");
     const auto updated = wait_card("choice", 1);
     ASSERT_TRUE(updated.is_object());
-    EXPECT_TRUE(updated.at("options")[2].value("current", false));
-    EXPECT_FALSE(updated.at("options")[1].value("current", false));
+    EXPECT_TRUE(updated.at("options")[1].value("current", false));
+    EXPECT_FALSE(updated.at("options")[2].value("current", false));
 }
 
 TEST_F(RichRouter, WorkspaceCardsSortBeforePagingAndFreezePageNumbers) {

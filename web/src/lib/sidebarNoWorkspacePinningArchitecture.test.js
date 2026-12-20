@@ -45,8 +45,10 @@ test('置顶投影包含任务且普通任务分组只接收未置顶任务', ()
   );
   assert.match(
     sidebar,
-    /sidebarSectionCounts\(\{[\s\S]*?noWorkspaceSessions: sidebarSessionRoots\(unpinnedNoWorkspaceSessions\),[\s\S]*?workspaces,/,
+    /const taskRoots = useMemo\(\(\) => sidebarSessionRoots\(unpinnedNoWorkspaceSessions\)/,
   );
+  assert.match(sidebar, /sidebarSectionCounts\(\{[\s\S]*?noWorkspaceSessions: taskRoots,[\s\S]*?workspaces,/);
+  assert.match(sidebar, /<TaskUnreadButton\s+roots=\{taskRoots\}[\s\S]*?pinnedIds=\{pinnedByWorkspace\.get\(NO_WORKSPACE_PIN_SCOPE\)\}/);
   assert.match(sidebar, /<NoWorkspaceSessionGroup[\s\S]*?sessions=\{unpinnedNoWorkspaceSessions\}/);
   assert.match(sidebar, /<NoWorkspaceSessionGroup[\s\S]*?onTogglePin=\{togglePinnedSession\}/);
 });

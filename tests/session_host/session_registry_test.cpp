@@ -1744,7 +1744,7 @@ TEST(SessionRegistry, SetPermissionModeClearsSessionAllows) {
     fx.registry.destroy(id);
 }
 
-// 场景:配置里指定了自动模式（试验）的裁决模型,daemon 新建一个会话
+// 场景:配置里指定了自动模式的裁决模型,daemon 新建一个会话
 // (openspec add-auto-review-mode,规格「裁决模型的选择」)。
 // 期望:
 //   - 该会话的 AgentLoop 拿到的裁决 provider 就是配置的那个模型(不是会话模型);
@@ -1800,12 +1800,12 @@ TEST(SessionRegistry, SessionsResolveTheConfiguredReviewerModel) {
     registry.destroy(id);
 }
 
-// 场景:会话里有一条挂起的权限确认,用户把模式切到自动模式（试验）
+// 场景:会话里有一条挂起的权限确认,用户把模式切到自动模式
 // (openspec add-auto-review-mode「模式切换时的状态」)。
-// 期望:模式变为 auto-review 并写进会话 meta;挂起的确认仍在等用户作答,
+// 期望:模式变为 auto 并写进会话 meta;挂起的确认仍在等用户作答,
 // 不会像切到 yolo 那样被自动放行。随后用户拒绝,等待方拿到 Deny。
 // 回归意义:如果切到新模式也 resolve_all,用户还没看的危险操作会被静默批准。
-TEST(SessionRegistry, SwitchingToAutoReviewKeepsPendingConfirmation) {
+TEST(SessionRegistry, SwitchingToAutoKeepsPendingConfirmation) {
     TestFixture fx;
     LocalSessionClient client(fx.registry);
     auto id = client.create_session(SessionOptions{});
@@ -1837,10 +1837,10 @@ TEST(SessionRegistry, SwitchingToAutoReviewKeepsPendingConfirmation) {
     }
     ASSERT_FALSE(captured_id.empty());
 
-    ASSERT_TRUE(fx.registry.set_permission_mode(id, PermissionMode::AutoReview));
-    EXPECT_EQ(*fx.registry.permission_mode(id), PermissionMode::AutoReview);
+    ASSERT_TRUE(fx.registry.set_permission_mode(id, PermissionMode::Auto));
+    EXPECT_EQ(*fx.registry.permission_mode(id), PermissionMode::Auto);
     ASSERT_NE(entry->sm, nullptr);
-    EXPECT_EQ(entry->sm->current_permission_mode(), "auto-review");
+    EXPECT_EQ(entry->sm->current_permission_mode(), "auto");
     // 300ms 远大于 resolve_all 把等待方唤醒所需的时间;这段时间内仍未结束,
     // 说明确认没有被模式切换顺手处理掉。
     std::this_thread::sleep_for(300ms);

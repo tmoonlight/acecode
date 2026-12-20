@@ -1,8 +1,47 @@
 #include "desktop/taskbar_badge.hpp"
 
+#ifdef _WIN32
+#include "desktop/taskbar_badge_win.hpp"
+#include "test_support/desktop/icon_pixels_win.hpp"
+#include <algorithm>
+#include <filesystem>
+#endif
+
 #include <gtest/gtest.h>
 
 using namespace acecode::desktop;
+
+#ifdef _WIN32
+TEST(TaskbarBadge, PreservesOriginalArtworkOutsideUpperRightCorner) {
+    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()
+                    / "assets/windows/acecode.ico";
+    using Icon = std::unique_ptr<std::remove_pointer_t<HICON>, decltype(&::DestroyIcon)>;
+    using acecode::test_support::read_icon_pixels;
+    for (const int size : {16, 20, 24, 32, 36, 40, 48, 64}) {
+        SCOPED_TRACE(size);
+        Icon original(static_cast<HICON>(::LoadImageW(nullptr, path.c_str(), IMAGE_ICON,
+                                                      size, size, LR_LOADFROMFILE)), ::DestroyIcon);
+        ASSERT_TRUE(original);
+        std::vector<BYTE> before;
+        ASSERT_NO_FATAL_FAILURE(read_icon_pixels(original.get(), size, before));
+        for (const int count : {1, 32, 120}) {
+            SCOPED_TRACE(count);
+            const TaskbarBadge badge{count, {37, 99, 235}, {255, 255, 255}, {245, 245, 242}};
+            Icon icon(create_taskbar_badged_icon(original.get(), size, badge), ::DestroyIcon);
+            ASSERT_TRUE(icon);
+            std::vector<BYTE> after;
+            ASSERT_NO_FATAL_FAILURE(read_icon_pixels(icon.get(), size, after));
+            EXPECT_NE(before, after);
+            for (int y = 0; y < size; ++y) {
+                const int offset = y * size * 4;
+                const int width = y < size / 2 ? size / 2 : size;
+                ASSERT_TRUE(std::equal(before.begin() + offset, before.begin() + offset + width * 4,
+                                       after.begin() + offset)) << "row " << y;
+            }
+        }
+    }
+}
+#endif
 
 TEST(TaskbarBadge, FormatsUnreadBoundaries) {
     EXPECT_EQ(taskbar_badge_label(0), "");

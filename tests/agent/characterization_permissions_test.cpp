@@ -67,6 +67,8 @@ GoldenDecision golden(const std::string& name) {
         "so this call was not executed. Retry the same command without sandbox_permissions / "
         "with_escalated_permissions / additional_permissions; it will run inside the sandbox.",
         "forbidden", "goal", "escalation_unattended", "", ""};
+    if (name == "exec_review") return {true, "probe ok",
+        "allow", "classifier", "review_stage1", "allow", "classifier"};
     if (name == "exec_safe") return {true, "probe ok", "allow", "auto", "known_safe", "", ""};
     if (name == "exec_no_channel") return {false,
         "[Permission denied] This command requires approval, but no confirmation channel is available.",
@@ -111,7 +113,8 @@ std::vector<PermissionCase> permission_cases() {
         {"ExecDangerousInteractiveDeny", M::Auto, "bash", "none", false, false, "none", A::Deny, "exec_danger_deny", "rm -rf output"},
         {"ExecForbiddenBeforeYoloGoalHook", M::Yolo, "bash", "exec_forbidden", true, true, "allow", A::Allow, "exec_forbidden", "git push"},
         {"ExecGoalDoesNotEscalate", M::Auto, "bash", "none", true, false, "allow", A::Allow, "exec_escalation", "pnpm test", true},
-        {"ExecGoalKeepsDangerousInSandbox", M::Auto, "bash", "none", true, true, "deny", A::Deny, "goal", "rm -rf output"},
+        {"ExecGoalRespectsHookBeforeReview", M::Auto, "bash", "none", true, true, "deny", A::Deny, "hook_deny", "rm -rf output"},
+        {"ExecGoalKeepsDangerousInSandbox", M::Auto, "bash", "none", true, true, "none", A::Deny, "exec_review", "rm -rf output"},
     };
 }
 
@@ -126,6 +129,7 @@ TEST_P(AgentLoopPermissionGolden, PreservesDecisionAuditHookAndGrantSequence) {
     Harness h(isolation, test.name, {}, test.answer.has_value());
     ScopedHeadless headless(test.headless);
     h.permissions.set_mode(test.mode);
+    if (expected.source == "classifier") h.provider->set_compaction_summary("<block>no</block>");
     if (test.answer) h.observed->answer = *test.answer;
     const bool shell = std::string(test.tool) == "bash";
     const bool read_only = std::string(test.tool) == "read_probe";
@@ -180,7 +184,7 @@ TEST_P(AgentLoopPermissionGolden, PreservesDecisionAuditHookAndGrantSequence) {
     ASSERT_EQ(state->results.size(), 1u);
     EXPECT_EQ(state->results[0].success, expected.executed);
     EXPECT_EQ(state->results[0].output, expected.output);
-    EXPECT_EQ(state->executions.size(), expected.executed ? 1u : 0u);
+    ASSERT_EQ(state->executions.size(), expected.executed ? 1u : 0u);
     EXPECT_EQ(state->confirmations, expected.confirmation ? 1 : 0);
     EXPECT_EQ(h.permissions.has_session_allow(test.tool),
         rule == "session" || (expected.session_allow && test.mode != PermissionMode::Plan));
@@ -285,6 +289,7 @@ TEST(AgentLoopPermissionGrantGolden, EscalatedCommandGrantKeepsPrefixAndSandboxS
 TEST(AgentLoopPermissionGrantGolden, ExecWithoutConfirmationChannelCurrentlyLeavesRequestUnresolved) {
     Isolation isolation;
     Harness h(isolation, "no-exec-channel", {}, false);
+    h.loop->set_sandbox_availability_for_tests(false);
     h.permissions.set_mode(PermissionMode::Auto);
     auto shell = create_bash_tool();
     shell.execute = h.probe("bash", false).execute;

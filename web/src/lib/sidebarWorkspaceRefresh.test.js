@@ -10,6 +10,7 @@ import * as pinnedSessions from './pinnedSessions.js';
 import * as auxiliaryFetch from './sidebarAuxiliaryFetch.js';
 import { applyStatusUpdate } from './sessionStatus.js';
 import { createWorkspaceFolderOrderController } from './workspaceFolderOrder.js';
+import { noteActiveWorkspaces } from './sidebarSort.js';
 import { commitIfChanged, structurallyEqual } from './structuralState.js';
 
 // Execute the production callbacks, including the await boundaries and state
@@ -62,7 +63,7 @@ function fixture({
   const context = vm.createContext({
     Map, Set, Array, Promise, setTimeout,
     ...workspaceSessions, ...sidebarSessions, ...sidebarTree, ...pinnedSessions, ...auxiliaryFetch,
-    applyStatusUpdate, commitIfChanged,
+    applyStatusUpdate, commitIfChanged, setWorkspaceActivity() {}, noteActiveWorkspaces,
     workspaces: state.workspaces, activeWorkspaceHash: 'w',
     revealTarget: { noWorkspace: false, workspaceHash: 'w' },
     api: {

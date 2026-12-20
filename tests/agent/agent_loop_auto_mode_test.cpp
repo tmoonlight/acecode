@@ -97,13 +97,14 @@ TEST(AgentLoopAutoMode, SafeAndUnknownCommandsRunInsideAvailableSandbox) {
 
 // 场景:auto 模式下模型执行 `rm -rf output`,用户拒绝。期望:弹一次确认,
 // 确认 args 的 permission.reason 是 dangerous_command,拒绝后工具不执行。
-TEST(AgentLoopAutoMode, DangerousCommandRequiresConfirmationAndCanBeDenied) {
+TEST(AgentLoopAutoMode, DangerousCommandFallsBackToConfirmationWithoutVerdict) {
     AutoHarness h;
     h.answer = PermissionResult::Deny;
     ASSERT_TRUE(h.run({{"command", "rm -rf output"}}));
     EXPECT_TRUE(h.executions.empty());
     ASSERT_EQ(h.prompts.size(), 1u);
     EXPECT_EQ(h.prompts[0]["permission"]["reason"], "dangerous_command");
+    EXPECT_EQ(h.prompts[0]["permission"]["auto_review"]["why"], "no_verdict");
 }
 
 // 场景:auto 模式但沙盒不可用(Codex 的 Windows-disabled 分支)。期望:已知

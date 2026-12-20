@@ -1,6 +1,6 @@
 #pragma once
 
-// 自动模式（试验）的裁决编排(openspec add-auto-review-mode,design D6 / D8)。
+// 自动模式的裁决编排(openspec add-auto-review-mode,design D6 / D8)。
 //
 // 只负责「问一次裁决模型」:选 provider(配置的裁决模型,否则会话当前模型)、渲染
 // 记录、两阶段调用、每阶段时限、响应回合中断,把结果归成 放行 / 拦下 / 没有结果。

@@ -3,15 +3,55 @@
 #include "config/builtin_model_catalog.hpp"
 #include "network/proxy_resolver.hpp"
 #include "utils/sha256.hpp"
+#include "utils/text.hpp"
 #include "utils/token.hpp"
 #include "utils/url_encoding.hpp"
 
 #include <cpr/cpr.h>
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <string_view>
 
 namespace acecode::web {
 using Json = nlohmann::json;
+
+namespace {
+
+// ACEProxy maps max back to xhigh before GPT 5.6. Daybreak is a 5.6 alias.
+bool supports_gpt_max_effort(std::string_view id) {
+    if (id.rfind("gpt-daybreak-", 0) == 0) return true;
+    id.remove_prefix(4); // gpt-
+    const auto version = id.substr(0, id.find('-'));
+    const auto end = version.data() + version.size();
+    unsigned major = 0, minor = 0;
+    const auto [dot, error] = std::from_chars(version.data(), end, major);
+    if (error != std::errc{} || (dot != end && *dot != '.')) return false;
+    if (major != 5 || dot == end) return major > 5;
+    const auto parsed = std::from_chars(dot + 1, end, minor);
+    return parsed.ec == std::errc{} && parsed.ptr == end && minor >= 6;
+}
+
+void set_account_capabilities(ModelProfile& profile, const Json& item) {
+    const auto id = utils::ascii_lower(profile.model);
+    const bool gpt = id.rfind("gpt-", 0) == 0 && id.rfind("gpt-image", 0) != 0;
+    profile.capabilities = {"tool_use"};
+    // The desktop catalog also sends vision=false when image input is unknown.
+    if (gpt || item.value("vision", false) || find_acemodel_catalog_model(id)) {
+        profile.capabilities.push_back("vision");
+    }
+    if (!gpt) return;
+    if (!profile.reasoning) {
+        auto& reasoning = profile.reasoning.emplace();
+        reasoning.supported = true;
+        reasoning.default_enabled = true;
+        reasoning.supported_efforts = {"low", "medium", "high", "xhigh"};
+        if (supports_gpt_max_effort(id)) reasoning.supported_efforts.push_back("max");
+    }
+    profile.capabilities.push_back("reasoning");
+}
+
+} // namespace
 
 DesktopAccount::DesktopAccount(int port, Request request, Load load,
                                std::function<bool(const std::string&)> save, Exclusive exclusive,
@@ -262,8 +302,7 @@ bool DesktopAccount::update_profile() {
         m.base_url = DesktopCatalog::endpoint;
         if (parsed.context_windows.count(id)) m.context_window = parsed.context_windows.at(id);
         m.reasoning = parsed.reasoning[id];
-        m.capabilities = {"tool_use"};
-        if (item.value("vision", false) || find_acemodel_catalog_model(id)) m.capabilities.push_back("vision");
+        set_account_capabilities(m, item);
         if (item.contains("input_multiplier") && item["input_multiplier"].is_number())
             snapshot->input_multipliers[id] = item["input_multiplier"].get<double>();
         snapshot->profiles.push_back(std::move(m));

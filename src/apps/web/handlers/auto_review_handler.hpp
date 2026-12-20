@@ -1,7 +1,7 @@
 #pragma once
 
 // GET / PUT /api/config/auto-review 的纯函数部分(openspec add-auto-review-mode)。
-// 自动模式（试验）的裁决模型:saved_models 里的一个名字,留空 = 跟随会话当前模型。
+// 自动模式的裁决模型:saved_models 里的一个名字,留空 = 跟随会话当前模型。
 
 #include "config/config.hpp"
 

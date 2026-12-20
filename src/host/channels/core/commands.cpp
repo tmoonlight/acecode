@@ -114,7 +114,7 @@ void validate(Command& command) {
                 auto mode = parse_permission_mode_name(argument);
                 if (!mode) mode = parse_permission_mode_name(lower(argument));
                 if (!mode || *mode == PermissionMode::Plan)
-                    command.error = "用法:/mode [default|auto|auto-review|yolo](简写 /pm)。分别为默认权限、自动模式、自动模式（试验）、完全访问权限。";
+                    command.error = "用法:/mode [default|auto|yolo](简写 /pm)。分别为默认权限、自动模式、完全访问权限。";
                 else
                     command.argument = permission_mode_name(*mode);
             }
@@ -196,7 +196,7 @@ constexpr MenuSpec kMenu[] = {
     {CommandKind::Swarm, "执行", "[star|mesh|off]", "查看或切换蜂群模式", ""},
     {CommandKind::Skills, "执行", "[关键词|页码]", "列出可用技能,发送 /技能名 使用", ""},
     {CommandKind::Model, "设置", "[名称]", "查看或切换模型", ""},
-    {CommandKind::Mode, "设置", "[default|auto|auto-review|yolo]", "查看或切换权限模式", ""},
+    {CommandKind::Mode, "设置", "[default|auto|yolo]", "查看或切换权限模式", ""},
     {CommandKind::Yolo, "设置", "", "切换到完全访问权限", ""},
     {CommandKind::Effort, "设置", "[档位|default]", "查看或切换思考深度", ""},
     {CommandKind::Sandbox, "设置", "[on|off]", "查看或开关命令沙盒", ""},

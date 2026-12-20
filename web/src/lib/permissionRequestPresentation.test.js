@@ -145,7 +145,7 @@ run('opaque commands offer neither scoped nor remember options', () => {
   assert.equal(view.hideAllowSession, true);
 });
 
-// 场景:自动模式（试验）因拦截次数达到上限而退回弹窗,daemon 把裁决的理由放在
+// 场景:自动模式因拦截次数达到上限而退回弹窗,daemon 把裁决的理由放在
 // permission.auto_review 里。期望:确认框多出一句说明并带上理由;裁决没有结果时
 // 是另一句固定说明;普通确认没有这句话。非 bash 工具同样适用。
 run('auto review fallback explains why the user is being asked', () => {
