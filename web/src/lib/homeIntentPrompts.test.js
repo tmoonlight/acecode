@@ -147,6 +147,100 @@ await test('generated cache schedules only one lightweight check per idle interv
   f.controller.dispose();
 });
 
+// 场景：半小时没有用户对话，服务端在检查时回 idle: true（后台任务叫醒、定时任务都不算对话）。
+// 期望：不再挂任何定时器，过多久都不再请求；用户发消息后重新挂上，半小时后才检查一次，
+// 仍然没有新对话就再次停掉。
+// 回归：定时器曾经无限续期，没人操作的夜里每半小时都会检查，被后台叫醒时还会连带扣费。
+await test('idle reply ends the timer until the user sends a message', async () => {
+  const f = fixture();
+  let idle = false;
+  f.api.refreshHomeIntentPrompts = async () => { f.calls.push('refresh'); return { ...f.response(), idle }; };
+  await f.controller.start();
+  await f.tick();
+  assert.deepEqual(f.calls, ['read', 'refresh']);
+  assert.equal(f.timers.size, 1);
+  idle = true;
+  await f.tick(HOME_INTENT_REFRESH_MS);
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.timers.size, 0);
+  await f.tick(HOME_INTENT_REFRESH_MS * 20);
+  assert.equal(f.calls.length, 3);
+
+  f.controller.activate();
+  f.controller.activate();
+  assert.equal(f.timers.size, 1);
+  assert.equal(f.calls.length, 3);
+  await f.tick(HOME_INTENT_REFRESH_MS - 1);
+  assert.equal(f.calls.length, 3);
+  await f.tick(1);
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.timers.size, 0);
+  f.controller.dispose();
+});
+
+// 场景：定时器已停，用户在别处（消息通道、另一个窗口）聊了天，再切回这个窗口。
+// 期望：上一批还没到期时只读一次状态；服务端说不再空闲就按原来的到期时间重新计时。
+await test('returning to an idle window only reads the state', async () => {
+  const f = fixture();
+  f.api.refreshHomeIntentPrompts = async () => { f.calls.push('refresh'); return { ...f.response(), idle: true }; };
+  f.api.getHomeIntentPrompts = async () => { f.calls.push('read'); return { ...f.response(), idle: false }; };
+  await f.controller.refresh();
+  assert.equal(f.timers.size, 0);
+  await f.tick(60_000);
+  await f.controller.wake();
+  await f.flush();
+  assert.deepEqual(f.calls, ['refresh', 'read']);
+  assert.equal(f.timers.size, 1);
+  f.controller.dispose();
+});
+
+// 场景：检查请求还没回来时用户刚好发出消息，服务端回的 idle 是发消息之前的状态。
+// 期望：不按过时的 idle 停掉，半小时后再检查一次。
+await test('a message sent during the check keeps the timer', async () => {
+  const f = fixture(); let resolve;
+  f.api.refreshHomeIntentPrompts = () => { f.calls.push('refresh'); return new Promise((r) => { resolve = r; }); };
+  const pending = f.controller.refresh(); await f.flush();
+  f.controller.activate();
+  resolve({ ...f.response(), idle: true }); await pending; await f.flush();
+  assert.equal(f.timers.size, 1);
+  await f.tick(HOME_INTENT_REFRESH_MS - 1);
+  assert.equal(f.calls.length, 1);
+  await f.tick(1);
+  assert.equal(f.calls.length, 2);
+  f.controller.dispose();
+});
+
+// 场景：页面所在电脑的时钟比后台服务快 12 小时（远程打开网页、改过系统时间），服务端给的
+// 下次检查时间在页面看来早就过了。
+// 期望：仍然每半小时检查一次，不会一个接一个地请求。
+await test('a fast page clock does not turn checks into a tight loop', async () => {
+  const f = fixture();
+  f.api.refreshHomeIntentPrompts = async () => {
+    f.calls.push('refresh'); return { ...f.response(), next_refresh_at_ms: 1, idle: false };
+  };
+  await f.controller.refresh();
+  for (let i = 0; i < 5; i += 1) await f.tick();
+  assert.equal(f.calls.length, 1);
+  await f.tick(HOME_INTENT_REFRESH_MS);
+  for (let i = 0; i < 5; i += 1) await f.tick();
+  assert.equal(f.calls.length, 2);
+  f.controller.dispose();
+});
+
+// 场景：请求失败（后台服务连不上），期间没有人发消息。
+// 期望：失败也不会让定时器无限重试；有人刚发过消息时才再试一次。
+await test('a failed check without recent messages does not retry forever', async () => {
+  const f = fixture();
+  f.api.refreshHomeIntentPrompts = async () => { f.calls.push('refresh'); throw new Error('offline'); };
+  await f.controller.refresh();
+  assert.equal(f.timers.size, 0);
+  f.controller.activate();
+  assert.equal(f.timers.size, 1);
+  await f.tick(HOME_INTENT_REFRESH_MS);
+  assert.equal(f.calls.length, 2);
+  f.controller.dispose();
+});
+
 await test('manual refresh is immediate and concurrent presses deduplicate', async () => {
   const f = fixture(); let resolve;
   f.api.refreshHomeIntentPrompts = (force) => { f.calls.push(force); return new Promise((r) => { resolve = r; }); };

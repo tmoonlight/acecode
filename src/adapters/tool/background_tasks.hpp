@@ -71,7 +71,7 @@ struct BackgroundNotice {
     std::string text;
     nlohmann::json metadata;
     // 会话空闲时要不要为它开新回合。有人停掉的任务不叫醒:停的人已经知道了,
-    // 模型在下一回合看到记录即可(自然结束、到时限、有新输出才叫醒)。
+    // 模型在下一回合看到记录即可(自然结束、到时限、有新输出才叫醒;静默提醒由 AgentLoop 另行处理)。
     bool trigger_turn = true;
 };
 
@@ -115,6 +115,7 @@ struct BackgroundRegistryOptions {
     // 子代理状态的检查间隔(需要查会话表,不必太勤)。
     std::chrono::milliseconds agent_poll_interval{250};
     // 后台命令持续这么久没有任何输出时提醒一次模型(之后间隔翻倍);0 = 不提醒。
+    // 不为它叫醒空闲的主会话(AgentLoop::deliver_background_notice)。
     std::chrono::milliseconds quiet_checkin_after{std::chrono::minutes(20)};
     // 逐行通知:同一批最多攒这么久再发,一个任务最多发这么多批。
     std::chrono::milliseconds monitor_batch_window{std::chrono::seconds(1)};

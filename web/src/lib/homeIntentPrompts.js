@@ -57,9 +57,13 @@ export function isHomeIntentRefreshShortcut(event) {
 
 // App-owned, independent of the active page. Timers and clock are injectable so
 // refresh, sleep/resume and concurrency behavior do not require real waits.
+//
+// The refresh timer is finite: once the server reports `idle` (nobody has talked
+// for half an hour) no further timer is set. Sending a message arms it again, and
+// so does returning to the window after somebody talked elsewhere.
 export function createHomeIntentController({ api, onChange = () => {}, onError = () => {},
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let snapshot = { suggestions: [], refreshing: false, next_refresh_at_ms: 0 };
+  let snapshot = { suggestions: [], refreshing: false, next_refresh_at_ms: 0, idle: false };
   let disposed = false;
   let timer;
   let inFlight;
@@ -68,6 +72,7 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
   let manualPending = false;
   let reportManualResult = false;
   let pollingSince = 0;
+  let lastUserActivity = -Infinity;
 
   function publish(value) {
     if (disposed) return;
@@ -77,7 +82,7 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
 
   function schedule() {
     clearTimer(timer);
-    if (disposed) return;
+    if (disposed || (snapshot.idle && !snapshot.refreshing)) return;
     const delay = snapshot.refreshing ? 1500 : Math.max(0, snapshot.next_refresh_at_ms - now());
     timer = setTimer(() => { void request(snapshot.refreshing ? 'read' : 'refresh'); }, delay);
   }
@@ -92,6 +97,7 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
     clearTimer(timer);
     abort = new AbortController();
     const controller = abort;
+    const startedAt = now();
     const mode = snapshot.refreshing ? 'read' : (manualPending ? 'force' : kind);
     inFlightMode = mode;
     if (mode === 'force') manualPending = false;
@@ -101,7 +107,17 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
           ? await api.getHomeIntentPrompts({ signal: controller.signal })
           : await api.refreshHomeIntentPrompts(mode === 'force', { signal: controller.signal });
         if (disposed) return snapshot;
-        const next = { ...value, next_refresh_at_ms: Number(value?.next_refresh_at_ms) || now() };
+        const next = { ...value, idle: value?.idle === true,
+          next_refresh_at_ms: Number(value?.next_refresh_at_ms) || now() };
+        // The server just set this deadline, so one in the past means the two clocks
+        // disagree. Trusting it would repeat the request without a pause.
+        if (mode !== 'read' && next.next_refresh_at_ms <= now())
+          next.next_refresh_at_ms = now() + HOME_INTENT_REFRESH_MS;
+        // The message was sent after the server looked.
+        if (next.idle && lastUserActivity >= startedAt) {
+          next.idle = false;
+          next.next_refresh_at_ms = now() + HOME_INTENT_REFRESH_MS;
+        }
         if (next.refreshing) {
           if (!pollingSince) pollingSince = now();
           // Longer than the server's preparation and model budgets combined.
@@ -114,7 +130,8 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
         }
       } catch (error) {
         if (disposed || error?.name === 'AbortError') return snapshot;
-        publish({ ...snapshot, refreshing: false, next_refresh_at_ms: now() + HOME_INTENT_REFRESH_MS });
+        publish({ ...snapshot, refreshing: false, next_refresh_at_ms: now() + HOME_INTENT_REFRESH_MS,
+          idle: now() - lastUserActivity > HOME_INTENT_REFRESH_MS });
         if (reportManualResult) onError(error);
         reportManualResult = false;
       } finally {
@@ -137,7 +154,15 @@ export function createHomeIntentController({ api, onChange = () => {}, onError =
     wake() {
       if (snapshot.refreshing) return request('read');
       if (now() >= snapshot.next_refresh_at_ms) return request('refresh');
+      if (snapshot.idle) return request('read');
       return Promise.resolve(snapshot);
+    },
+    // The user sent a message from this page.
+    activate() {
+      lastUserActivity = now();
+      if (disposed || inFlight || !snapshot.idle) return;
+      snapshot = { ...snapshot, idle: false, next_refresh_at_ms: now() + HOME_INTENT_REFRESH_MS };
+      schedule();
     },
     snapshot: () => snapshot,
     dispose() { disposed = true; clearTimer(timer); abort?.abort(); },

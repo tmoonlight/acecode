@@ -369,6 +369,31 @@ TEST(HomeIntentPrompts, SummarySelectionWinsEvenWhenAutoTitleDisabled) {
     ASSERT_TRUE(resolve_home_intent_model(cfg, catalog));
 }
 
+// 场景：用户登录了 ACECode 账号，本地还留着手动填写的模型（其中一个是贵的大模型）。
+// 期望：没有指定摘要模型，或指定的已经被删掉时，首页建议固定用账号里的 luna；有几个 luna 时取
+// 倍率最低的，不受目录顺序影响。指定了可用的摘要模型就用它。没登录账号不受影响。
+// 回归：首页建议看不见账号模型，落到手动填写的大模型上，每半小时扣一次那把密钥的钱。
+TEST(HomeIntentPrompts, SignedInUsersGetTheCheapestLunaUnlessASummaryModelIsChosen) {
+    auto cfg = config();
+    EXPECT_FALSE(home_intent_uses_account_model(cfg));
+    auto account = std::make_shared<DesktopCatalog>();
+    for (const auto* model : {"aurora", "starrylight", "gpt-7-luna", "gpt-6-luna"}) {
+        ModelProfile profile;
+        profile.name = std::string("(acecode:7) ") + model; profile.provider = "openai"; profile.model = model;
+        account->profiles.push_back(profile);
+    }
+    account->input_multipliers = {{"aurora", 0.01}, {"gpt-7-luna", 2.0}, {"gpt-6-luna", 0.5}};
+    cfg.desktop_catalog = account;
+    EXPECT_TRUE(home_intent_uses_account_model(cfg));
+    ASSERT_TRUE(home_intent_account_model(*account));
+    EXPECT_EQ(home_intent_account_model(*account)->model, "gpt-6-luna");
+    cfg.summary_generation.model_name = "deleted";
+    EXPECT_TRUE(home_intent_uses_account_model(cfg));
+    cfg.summary_generation.model_name = "summary";
+    EXPECT_FALSE(home_intent_uses_account_model(cfg));
+    EXPECT_FALSE(home_intent_account_model(DesktopCatalog{}));
+}
+
 TEST(HomeIntentPrompts, FallbackUsesActualActivationNotDefaultOrRenameOrBusyFilter) {
     auto cfg = config();
     GlobalSessionCatalog catalog;
@@ -421,13 +446,13 @@ TEST(HomeIntentPrompts, CacheDeduplicatesKeepsFailureAndIgnoresShutdownResults) 
     const auto retry = cache.begin(true, 111, 0, 0);
     ASSERT_TRUE(retry);
     cache.finish(retry, json::array(), "summary", "INVALID_RESPONSE", 112);
-    EXPECT_EQ(cache.snapshot(0)["suggestions"].size(), 1u);
-    EXPECT_EQ(cache.snapshot(0)["model"], "last");
-    EXPECT_EQ(cache.snapshot(0)["generated"], true);
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["suggestions"].size(), 1u);
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["model"], "last");
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["generated"], true);
     const auto running = cache.begin(true, 113, 0, 0);
     ASSERT_TRUE(running); cache.shutdown(); EXPECT_TRUE(running->load());
     cache.finish(running, json::array(), "summary", "", 114);
-    EXPECT_EQ(cache.snapshot(0)["suggestions"].size(), 1u);
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["suggestions"].size(), 1u);
     EXPECT_FALSE(cache.begin(true, 115, 0, 0));
 }
 
@@ -435,24 +460,24 @@ TEST(HomeIntentPrompts, CacheDeduplicatesKeepsFailureAndIgnoresShutdownResults) 
 // windows must neither launch inference nor spin on an expired deadline.
 TEST(HomeIntentPrompts, GeneratedActivitySkipsIdleCyclesUntilNewMessage) {
     HomeIntentPromptCache cache;
-    EXPECT_EQ(cache.snapshot(7)["generated"], false);
+    EXPECT_EQ(cache.snapshot(7, 0, 0)["generated"], false);
     const auto first = cache.begin(false, 100, 7, 0);
     ASSERT_TRUE(first);
     cache.finish(first, json::array(), "summary", "", 110);
     for (int cycle = 1; cycle <= 5; ++cycle) {
         const auto now = 100 + cycle * kHomeIntentRefreshMs;
         EXPECT_FALSE(cache.begin(false, now, 7, now - 1000));
-        EXPECT_EQ(cache.snapshot(7)["generated"], true);
-        EXPECT_EQ(cache.snapshot(7)["next_refresh_at_ms"], now + kHomeIntentRefreshMs);
+        EXPECT_EQ(cache.snapshot(7, 0, 0)["generated"], true);
+        EXPECT_EQ(cache.snapshot(7, 0, 0)["next_refresh_at_ms"], now + kHomeIntentRefreshMs);
         EXPECT_FALSE(cache.begin(false, now, 7, now - 1000)); // A second window.
     }
-    EXPECT_EQ(cache.snapshot(8)["generated"], false);
+    EXPECT_EQ(cache.snapshot(8, 0, 0)["generated"], false);
     const auto due = 100 + 6 * kHomeIntentRefreshMs;
     EXPECT_FALSE(cache.begin(false, due - 1, 8, due - 1000));
     const auto next = cache.begin(false, due, 8, due - 1000);
     ASSERT_TRUE(next);
     cache.finish(next, json::array({draft()}), "summary", "", due + 11);
-    EXPECT_EQ(cache.snapshot(8)["generated"], true);
+    EXPECT_EQ(cache.snapshot(8, 0, 0)["generated"], true);
 }
 
 // 场景:生成期间又有新消息;下一次定时检查时会话仍在进行(最后一条消息在 30 分钟内)。
@@ -463,13 +488,13 @@ TEST(HomeIntentPrompts, ActivityDuringGenerationRemainsPendingAndFailureDoesNotC
     ASSERT_TRUE(first);
     EXPECT_FALSE(cache.begin(true, 105, 2, 105));
     cache.finish(first, json::array({draft()}), "summary", "", 110);
-    EXPECT_EQ(cache.snapshot(2)["generated"], false);
+    EXPECT_EQ(cache.snapshot(2, 0, 0)["generated"], false);
     const auto tick = 100 + kHomeIntentRefreshMs;
     const auto retry = cache.begin(false, tick, 2, tick - 60'000);
     ASSERT_TRUE(retry);
     cache.finish(retry, json::array(), "summary", "INVALID_RESPONSE", tick + 10);
-    EXPECT_EQ(cache.snapshot(2)["generated"], false);
-    EXPECT_EQ(cache.snapshot(2)["suggestions"].size(), 1u);
+    EXPECT_EQ(cache.snapshot(2, 0, 0)["generated"], false);
+    EXPECT_EQ(cache.snapshot(2, 0, 0)["suggestions"].size(), 1u);
     const auto next_tick = 100 + 2 * kHomeIntentRefreshMs;
     EXPECT_TRUE(cache.begin(false, next_tick, 3, next_tick - 60'000));
 }
@@ -489,9 +514,9 @@ TEST(HomeIntentPrompts, IdleConversationStopsAutomaticRefresh) {
     for (int cycle = 1; cycle <= 6; ++cycle) {
         const auto now = last_message + kHomeIntentActiveWindowMs + cycle * kHomeIntentRefreshMs;
         EXPECT_FALSE(cache.begin(false, now, 2, last_message)) << "cycle " << cycle;
-        EXPECT_EQ(cache.snapshot(2)["refreshing"], false);
+        EXPECT_EQ(cache.snapshot(2, 0, 0)["refreshing"], false);
     }
-    EXPECT_EQ(cache.snapshot(2)["suggestions"].size(), 1u);
+    EXPECT_EQ(cache.snapshot(2, 0, 0)["suggestions"].size(), 1u);
     // 用户回来接着聊:最后一条消息就在刚才,下一次检查照常生成。
     const auto back = last_message + kHomeIntentActiveWindowMs + 7 * kHomeIntentRefreshMs;
     EXPECT_TRUE(cache.begin(false, back, 3, back - 5 * 60'000));
@@ -505,11 +530,28 @@ TEST(HomeIntentPrompts, FirstBatchIsImmediateButAFailureIsNotRetriedWhileIdle) {
     const auto first = cache.begin(false, 100, 0, 0);
     ASSERT_TRUE(first);
     cache.finish(first, json::array(), "summary", "INVALID_RESPONSE", 110);
-    EXPECT_EQ(cache.snapshot(0)["generated"], false);
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["generated"], false);
     for (int cycle = 1; cycle <= 4; ++cycle) {
         EXPECT_FALSE(cache.begin(false, 100 + cycle * kHomeIntentRefreshMs, 0, 0)) << "cycle " << cycle;
     }
     EXPECT_TRUE(cache.begin(true, 100 + 5 * kHomeIntentRefreshMs, 0, 0));
+}
+
+// 场景：页面按返回的 idle 决定还要不要挂下一次定时检查。
+// 期望：进程里还没试过生成时 idle 为 false（首页要马上要一批）；之后最后一次用户对话在 30 分钟内
+// 为 false，超过 30 分钟或本进程还没有过对话为 true，再有人说话又变回 false。
+TEST(HomeIntentPrompts, SnapshotReportsIdleHalfAnHourAfterTheLastConversation) {
+    HomeIntentPromptCache cache;
+    EXPECT_EQ(cache.snapshot(0, 100, 0)["idle"], false);
+    const auto first = cache.begin(false, 100, 0, 0);
+    ASSERT_TRUE(first);
+    cache.finish(first, json::array(), "last", "", 110);
+    EXPECT_EQ(cache.snapshot(0, 200, 0)["idle"], true);
+    const std::int64_t talked = 1'000;
+    EXPECT_EQ(cache.snapshot(1, talked + kHomeIntentActiveWindowMs, talked)["idle"], false);
+    EXPECT_EQ(cache.snapshot(1, talked + kHomeIntentActiveWindowMs + 1, talked)["idle"], true);
+    const auto again = talked + 10 * kHomeIntentActiveWindowMs;
+    EXPECT_EQ(cache.snapshot(2, again + 1, again)["idle"], false);
 }
 
 TEST(HomeIntentPrompts, ManualRefreshBypassesGeneratedStateAndCancelledResultDoesNotCoverActivity) {
@@ -520,13 +562,13 @@ TEST(HomeIntentPrompts, ManualRefreshBypassesGeneratedStateAndCancelledResultDoe
     const auto forced = cache.begin(true, 111, 0, 0);
     ASSERT_TRUE(forced);
     cache.finish(forced, json::array(), "summary", "", 112);
-    EXPECT_EQ(cache.snapshot(0)["generated"], true);
+    EXPECT_EQ(cache.snapshot(0, 0, 0)["generated"], true);
     const auto cancelled = cache.begin(true, 113, 1, 113);
     ASSERT_TRUE(cancelled);
     cancelled->store(true);
     cache.finish(cancelled, json::array({draft()}), "summary", "", 114);
-    EXPECT_EQ(cache.snapshot(1)["generated"], false);
-    EXPECT_TRUE(cache.snapshot(1)["suggestions"].empty());
+    EXPECT_EQ(cache.snapshot(1, 0, 0)["generated"], false);
+    EXPECT_TRUE(cache.snapshot(1, 0, 0)["suggestions"].empty());
 }
 
 TEST_F(HomeIntentFixture, SnapshotIncludesVisibleTailButNoToolsOrReasoning) {

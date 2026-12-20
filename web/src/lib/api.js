@@ -9,6 +9,7 @@ import { createSideChatStream } from './sideChatStream.js';
 import { mcpScopeQuery } from './mcpServers.js';
 import { memoryEntryPath, memoryOverviewPath, memoryResetBody } from './memorySettings.js';
 import { cancelUserTurn, noteUserTurnStarted, pluginEffectQuery } from './pluginEffects.js';
+import { announceUserActivity } from './userActivity.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -555,6 +556,7 @@ export function createApi(base = null) {
         : {};
       // 插件特效只在用户自己发起的回合结束时播放:发送前记下,失败撤销。
       noteUserTurnStarted(id);
+      announceUserActivity();
       return request(
         'POST',
         `/api/sessions/${encodeURIComponent(id)}/messages`,
@@ -570,26 +572,33 @@ export function createApi(base = null) {
     // (和可选的 restore_files)。受理后这条消息及之后的内容已移出对话。
     editLastUserMessage: (id, payload) => {
       noteUserTurnStarted(id);
+      announceUserActivity();
       return request('POST', `/api/sessions/${encodeURIComponent(id)}/messages/edit`, payload, base)
         .catch((error) => {
           cancelUserTurn(id);
           throw error;
         });
     },
-    retryLastUserMessage: (id, expectedUserMessageId) => request(
-      'POST',
-      `/api/sessions/${encodeURIComponent(id)}/messages/retry`,
-      { expected_user_message_id: expectedUserMessageId },
-      base,
-    ),
-    steerTurn:        (id, payload)  => request(
-      'POST',
-      `/api/sessions/${encodeURIComponent(id)}/turn/steer`,
-      payload && typeof payload === 'object' && !Array.isArray(payload)
-        ? payload
-        : { text: payload },
-      base,
-    ),
+    retryLastUserMessage: (id, expectedUserMessageId) => {
+      announceUserActivity();
+      return request(
+        'POST',
+        `/api/sessions/${encodeURIComponent(id)}/messages/retry`,
+        { expected_user_message_id: expectedUserMessageId },
+        base,
+      );
+    },
+    steerTurn:        (id, payload)  => {
+      announceUserActivity();
+      return request(
+        'POST',
+        `/api/sessions/${encodeURIComponent(id)}/turn/steer`,
+        payload && typeof payload === 'object' && !Array.isArray(payload)
+          ? payload
+          : { text: payload },
+        base,
+      );
+    },
     // 已插进当前回合、模型还没读到的插话:「立即发送」(提成优先回合并打断)与「撤回」。
     // 模型已读到 / 已随回合结束丢弃 → 409 STEER_NOT_PENDING。
     sendSteerNow:     (id, clientMessageId, expectedTurnId) => request(

@@ -293,7 +293,6 @@ export function App() {
   const [authState, setAuthState] = useState('checking'); // 'checking' | 'ok' | 'need-token'
   // 设置 > 常规 > 输入框「生成首页任务建议」:关掉时不请求、不调模型,首页只显示固定卡片。
   const [homeIntentPrompts, setHomeIntentPrompts] = useState(initialAppearance.homeIntentPrompts);
-  const homeIntentState = useHomeIntentPrompts(api, authState === 'ok' && homeIntentPrompts);
   const computerUseScope = apiConnectionScope(api);
   useEffect(() => {
     if (authState !== 'ok') return undefined;
@@ -638,6 +637,9 @@ export function App() {
   const desktopModeRef = useRef(desktopUiMode());
   const desktopAccount = useDesktopAccount(authState === 'ok' && desktopModeRef.current !== 'browser',
     setModelProfileRevision);
+  // 登录账号时首页建议固定用账号里的 luna,所以等第一次账号同步有了结果再请求。
+  const homeIntentState = useHomeIntentPrompts(api, authState === 'ok' && homeIntentPrompts
+    && (!desktopAccount || desktopAccount.available !== undefined));
   const startupOpenTargetRef = useRef(
     typeof window === 'undefined' ? null : openSessionTargetFromSearch(window.location.search),
   );

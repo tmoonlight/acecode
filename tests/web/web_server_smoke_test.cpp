@@ -12099,6 +12099,72 @@ TEST(WebServerHttp, HomeIntentPromptsSwitchStopsEveryModelCall) {
     EXPECT_EQ(calls.load(), 1);
 }
 
+// 场景:登录了 ACECode 账号,本地还留着一个手动填写、能正常用的模型;先是账号里没有 luna,
+// 再是有 luna 但这次请求失败(测试里没有登录凭据),最后用户指定了摘要模型。
+// 期望:前两种情况都只报错、保留原来的卡片,一次都不落到手动填写的模型上;指定摘要模型后才用它。
+// 回归:首页建议认不出账号模型,落到用户手动填写的大模型,每半小时扣一次那把密钥的钱。
+TEST(WebServerHttp, HomeIntentPromptsForAnAccountNeverBillAnotherModel) {
+    std::atomic<int> calls{0};
+    LocalUpdateServer upstream([&](httplib::Server& server) {
+        server.Post("/v1/chat/completions", [&](const httplib::Request&, httplib::Response& response) {
+            ++calls;
+            response.set_content(json{{"choices", json::array({
+                {{"message", {{"role", "assistant"}, {"content", R"({"suggestions":[]})"}}}, {"finish_reason", "stop"}}
+            })}}.dump(), "application/json");
+        });
+    });
+    WebServerFixture fx;
+    ScopedHomeOverride isolated_home(fx.tmp_dir / "home");
+    const auto account = [](const char* model) {
+        auto catalog = std::make_shared<acecode::DesktopCatalog>();
+        acecode::ModelProfile profile;
+        profile.name = std::string("(acecode:7) ") + model; profile.provider = "openai"; profile.model = model;
+        profile.api_protocol = "responses"; profile.base_url = acecode::DesktopCatalog::endpoint;
+        catalog->profiles.push_back(profile);
+        catalog->access_token = [](const std::string&) { return acecode::DesktopAccessToken{}; };
+        return catalog;
+    };
+    {
+        std::lock_guard<std::shared_mutex> lock(fx.app_config_mu);
+        acecode::ModelProfile profile;
+        profile.name = "hand-filled"; profile.provider = "openai"; profile.model = profile.name;
+        profile.base_url = upstream.base_url() + "v1"; profile.api_key = "local-test-key";
+        fx.cfg.saved_models = {profile};
+        fx.cfg.default_model_name = profile.name;
+        fx.cfg.desktop_catalog = account("aurora");
+    }
+    const auto project = fx.projects_dir / "account_scope";
+    std::filesystem::create_directories(project);
+    acecode::SessionMeta meta;
+    meta.id = "account_session"; meta.cwd = fx.cwd; meta.model_preset = "hand-filled"; meta.model_activated_at_ms = 5;
+    meta.last_user_message_at = meta.updated_at = meta.created_at = "2026-12-20T10:00:00Z";
+    ASSERT_TRUE(acecode::SessionStorage::write_meta(acecode::SessionStorage::meta_path(project.string(), meta.id), meta));
+    acecode::ChatMessage message; message.role = "user"; message.content = "Visible input";
+    message.timestamp = meta.last_user_message_at;
+    ASSERT_TRUE(acecode::SessionStorage::append_message(acecode::SessionStorage::session_path(project.string(), meta.id), message));
+    const auto refresh = [&] {
+        const auto response = cpr::Post(cpr::Url{fx.url("/api/home/intent-prompts")},
+                                        cpr::Body{R"({"force":true})"}, cpr::Timeout{20000});
+        EXPECT_EQ(response.status_code, 200) << response.text;
+        return json::parse(response.text);
+    };
+    EXPECT_EQ(refresh()["error"], "MODEL_UNAVAILABLE");
+    {
+        std::lock_guard<std::shared_mutex> lock(fx.app_config_mu);
+        fx.cfg.desktop_catalog = account("gpt-6-luna");
+    }
+    EXPECT_EQ(refresh()["error"], "GENERATION_FAILED");
+    EXPECT_EQ(calls.load(), 0);
+    {
+        std::lock_guard<std::shared_mutex> lock(fx.app_config_mu);
+        fx.cfg.summary_generation.model_name = "hand-filled";
+    }
+    const auto chosen = refresh();
+    EXPECT_EQ(chosen["error"], "");
+    EXPECT_EQ(chosen["model"], "hand-filled");
+    EXPECT_EQ(calls.load(), 1);
+}
+
 // 场景：会话元数据是旧格式(没有 last_user_message_at)，最近一条用户消息只记在 JSONL 里。
 // 期望：刷新接口经按需读取拿到活动时间，照常把这些会话按活动时间排序后发给模型。
 // 回归：旧实现在请求里补算全部旧会话，真实数据(2.8 万个)在 60 秒内读不完，一直 TIMEOUT。

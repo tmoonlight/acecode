@@ -163,6 +163,43 @@ TEST_F(RecentFixture, LastActivityTimeMovesOnlyWithRealConversation) {
     EXPECT_EQ(session_conversation_last_activity_ms(), after_reply);
 }
 
+// 场景:没有人在场也会开的回合——目标续跑 / 后台叫醒(AgentLoop 开回合时声明不是用户发起)、
+// 定时任务会话自己发的提示词、群聊代答会话的群消息汇总。
+// 期望:这些回合的消息和回复都不算会话激活;用户随后在同一个会话里说话,从那条消息起又算。
+// 回归:夜里每小时一次的定时任务会让首页任务建议跟着每半小时扣一次费。
+TEST_F(RecentFixture, TurnsNobodyStartedAreNotActivity) {
+    const auto user = input("2026-12-20T03:53:00Z");
+    auto reply = user; reply.role = "assistant"; reply.content = "Done";
+    SessionManager woken;
+    woken.start_session(root.string(), "test", "test");
+    ASSERT_TRUE(woken.try_on_message(user));
+    auto revision = session_conversation_activity_revision();
+    woken.set_turn_by_user(false);
+    ASSERT_TRUE(woken.try_on_message(reply));
+    EXPECT_EQ(session_conversation_activity_revision(), revision);
+    ASSERT_TRUE(woken.try_on_message(user)); // 用户在被叫醒的回合里插话。
+    ASSERT_TRUE(woken.try_on_message(reply));
+    EXPECT_EQ(session_conversation_activity_revision(), revision += 2);
+
+    SessionManager scheduled;
+    scheduled.start_session(root.string(), "test", "test");
+    scheduled.set_loop_origin("loop", "run");
+    ASSERT_TRUE(scheduled.try_on_message(user));
+    ASSERT_TRUE(scheduled.try_on_message(reply));
+    EXPECT_EQ(session_conversation_activity_revision(), revision);
+    ASSERT_TRUE(scheduled.try_on_message(user));
+    ASSERT_TRUE(scheduled.try_on_message(reply));
+    EXPECT_EQ(session_conversation_activity_revision(), revision += 2);
+
+    SessionManager delegate;
+    delegate.start_session(root.string(), "test", "test");
+    ChannelDelegate watching; watching.platform = "chat"; watching.chat = "group";
+    delegate.set_channel_delegate(watching);
+    ASSERT_TRUE(delegate.try_on_message(user));
+    ASSERT_TRUE(delegate.try_on_message(reply));
+    EXPECT_EQ(session_conversation_activity_revision(), revision);
+}
+
 TEST_F(RecentFixture, GlobalFiveUseUserTimeAcrossProjectsAndExcludeChildrenAndArchive) {
     for (int i = 0; i < 8; ++i) {
         const auto directory = root / (i % 2 == 0 ? "project-a" : "project-b");

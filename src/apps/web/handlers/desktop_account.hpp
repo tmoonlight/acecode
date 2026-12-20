@@ -23,6 +23,9 @@ public:
     Json command(const std::string& action);
     bool callback(const std::string& state, const std::string& code);
     std::shared_ptr<const DesktopCatalog> catalog() const;
+    // A login is stored, even while its models could not be loaded. Waits for
+    // an account command in progress. False before the first sync.
+    bool signed_in() const;
     static std::string challenge(const std::string& verifier);
 
 private:

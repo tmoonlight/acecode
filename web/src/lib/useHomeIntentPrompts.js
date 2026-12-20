@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { apiConnectionScope } from './api.js';
 import { createHomeIntentController, homeIntentErrorMessage, isHomeIntentRefreshShortcut } from './homeIntentPrompts.js';
+import { USER_ACTIVITY_EVENT } from './userActivity.js';
 import { toast } from '../components/Toast.jsx';
 
 const DISABLED_STATE = Object.freeze({ suggestions: [] });
 
-// `enabled` false (signed out, or Settings turned the generated cards off) stops
+// `enabled` false (signed out, the account state is not known yet, or Settings
+// turned the generated cards off) stops
 // every request; the home page then falls back to the fixed cards.
 export function useHomeIntentPrompts(api, enabled) {
   const [state, setState] = useState({ suggestions: [] });
@@ -26,11 +28,13 @@ export function useHomeIntentPrompts(api, enabled) {
     };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('focus', wake);
+    window.addEventListener(USER_ACTIVITY_EVENT, controller.activate);
     document.addEventListener('visibilitychange', wake);
     void controller.start();
     return () => {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('focus', wake);
+      window.removeEventListener(USER_ACTIVITY_EVENT, controller.activate);
       document.removeEventListener('visibilitychange', wake);
       controller.dispose();
     };

@@ -6,7 +6,9 @@
 #include "agent/transcript/transcript_writer.hpp"
 #include "agent/worker/agent_task_queue.hpp"
 #include "llm/message_predicates.hpp"
+#include "permissions/interaction_mode.hpp"
 #include "session/session_client.hpp"
+#include "session/session_manager.hpp"
 #include "tool/background_notice.hpp"
 #include "tool/background_tasks.hpp"
 #include "utils/time.hpp"
@@ -14,6 +16,12 @@
 #include <utility>
 
 namespace acecode {
+
+namespace {
+bool is_quiet_checkin(const nlohmann::json& task) {
+    return task.is_object() && task.value("event", std::string{}) == "quiet";
+}
+} // namespace
 
 void agent::complete_notice_mail(UserInput& input, const AgentMailbox& mailbox, bool recorded) {
     if (!is_background_task_metadata(input.metadata)) return;
@@ -57,8 +65,19 @@ void AgentLoop::stop_work(StopScope scope) {
 }
 
 void AgentLoop::deliver_background_notice(BackgroundNotice notice) {
-    // 「很久没有输出」只是提醒模型去看一眼;会话被停止之后没有人会去看,不留记录。
-    if (mailbox_->held() && notice.metadata.value("event", std::string{}) == "quiet") return;
+    if (is_quiet_checkin(notice.metadata)) {
+        // 被停止的会话没有人会去看,不留记录。
+        if (mailbox_->held()) return;
+        // 「很久没有输出」只提醒正在跑的回合:为它叫醒空闲会话,等于没人操作时带着整个
+        // 上下文反复请求模型(挂一夜的命令会叫醒好几次)。子代理与 headless 例外:它们要等
+        // 后台命令结束才算做完,不提醒的话一条卡住的命令会让等结果的一方永远等下去。
+        const bool awaited = headless::active() ||
+            (session_manager_ && !session_manager_->current_parent_session_id().empty());
+        if (!awaited) {
+            if (!busy_.load()) return;
+            notice.trigger_turn = false;
+        }
+    }
     UserInput input;
     input.text = std::move(notice.text);
     input.metadata = nlohmann::json::object();
@@ -71,6 +90,8 @@ void AgentLoop::deliver_background_notice(BackgroundNotice notice) {
 
 void AgentLoop::record_silent_notices() {
     for (auto& mail : mailbox_->take_silent_notices()) {
+        // 回合没来得及读到的静默提醒已经没有意义,不写进记录。
+        if (is_quiet_checkin(mail.input.metadata[kBackgroundTaskMetadataKey])) continue;
         agent::complete_notice_mail(mail.input, *mailbox_, /*recorded=*/true);
         transcript_->commit_inter_agent_message(session_manager_, std::move(mail.input));
     }

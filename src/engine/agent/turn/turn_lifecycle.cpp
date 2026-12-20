@@ -13,6 +13,7 @@
 #include "session/permission_prompter.hpp"
 #include "session/session_client.hpp"
 #include "session/session_manager.hpp"
+#include "session/session_recent_activity.hpp"
 #include "session/session_rewind.hpp"
 #include "session/session_storage.hpp"
 #include "session/inter_agent_message.hpp"
@@ -175,6 +176,7 @@ UserTurnInfo TurnLifecycle::prepare_retry_user_turn(const ChatMessage& message) 
 void TurnLifecycle::start_user_turn(const UserTurnInfo& info) {
     const auto callbacks = callbacks_.snapshot();
     if (session_manager_) {
+        session_manager_->set_turn_by_user(is_recent_user_message(info.user_msg));
         if (info.visible_timed_turn) {
             session_manager_->record_trajectory_event(
                 "turn_start",

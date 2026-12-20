@@ -284,6 +284,11 @@ std::shared_ptr<const DesktopCatalog> DesktopAccount::catalog() const {
     return catalog_;
 }
 
+bool DesktopAccount::signed_in() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !refresh_.empty();
+}
+
 Json DesktopAccount::command(const std::string& action) {
     std::lock_guard<std::mutex> lock(mutex_);
     Json output = Json::object();

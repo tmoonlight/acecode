@@ -1,4 +1,5 @@
 #include "web/server_impl.hpp"
+#include "web/handlers/desktop_account.hpp"
 
 #include "platform/locale.hpp"
 #include "provider/provider_factory.hpp"
@@ -41,6 +42,10 @@ void attach_live_session(GlobalSessionCatalogEntry& row,
 } // namespace
 
 void WebServer::Impl::register_home_intent_prompts() {
+    const auto snapshot = [this] {
+        return home_intent_prompts.snapshot(session_conversation_activity_revision(), now_unix_ms(),
+                                            session_conversation_last_activity_ms());
+    };
     const auto respond = [this](const crow::request& req, int status, const json& value) {
         crow::response response(status);
         response.add_header("Content-Type", "application/json");
@@ -51,12 +56,12 @@ void WebServer::Impl::register_home_intent_prompts() {
     CROW_ROUTE(app, "/api/home/intent-prompts").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/home/intent-prompts").methods(crow::HTTPMethod::GET)
-    ([this, respond](const crow::request& req) {
+    ([this, respond, snapshot](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
+        return respond(req, 200, snapshot());
     });
     CROW_ROUTE(app, "/api/home/intent-prompts").methods(crow::HTTPMethod::POST)
-    ([this, respond](const crow::request& req) {
+    ([this, respond, snapshot](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         if (!deps.app_config || !deps.session_client || shutdown_requested.load())
             return respond(req, 503, {{"error", "UNAVAILABLE"}});
@@ -71,11 +76,11 @@ void WebServer::Impl::register_home_intent_prompts() {
         }
         // Settings > General turned the generated home cards off: never call a model,
         // not even for a manual refresh from an older page.
-        if (!enabled) return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
+        if (!enabled) return respond(req, 200, snapshot());
         auto cancellation = home_intent_prompts.begin(force, now_unix_ms(), session_conversation_activity_revision(),
                                                       session_conversation_last_activity_ms());
         if (!cancellation)
-            return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
+            return respond(req, 200, snapshot());
         // Shutdown and the model deadline set `cancellation`; preparation stops on
         // its own deadline and keeps what it found. No async closure borrows Impl,
         // session services, config locks or a live conversation provider.
@@ -103,6 +108,13 @@ void WebServer::Impl::register_home_intent_prompts() {
                 std::shared_lock<std::shared_mutex> lock(app_config_mu);
                 config = *deps.app_config;
             }
+            // The page's first account sync may still be on its way. Wait for it:
+            // a signed-in user's cards must not be billed to another model.
+            if (!config.desktop_catalog && desktop_account && desktop_account->signed_in()) {
+                config.desktop_catalog = desktop_account->catalog();
+                if (!config.desktop_catalog) config.desktop_catalog = std::make_shared<const DesktopCatalog>();
+            }
+            const bool account_model = home_intent_uses_account_model(config);
             const auto projects = discover_global_session_projects(projects_dir(), stop_preparing);
             report["projects"] = projects.size();
             report["discover_ms"] = since(started);
@@ -166,7 +178,8 @@ void WebServer::Impl::register_home_intent_prompts() {
             auto candidates = load_home_intent_candidates(
                 config, std::move(candidates_by_project), read_activity, stop_preparing);
             auto& catalog = candidates.catalog;
-            auto profile = resolve_home_intent_model(config, catalog, read_activity);
+            auto profile = account_model ? home_intent_account_model(*config.desktop_catalog)
+                                         : resolve_home_intent_model(config, catalog, read_activity);
             const auto current = deps.session_client->list_sessions();
             // Refresh busy state after loading, before reading source transcripts.
             for (auto& entry : catalog.entries) {
@@ -215,13 +228,16 @@ void WebServer::Impl::register_home_intent_prompts() {
                 });
                 const auto locale = desktop::resolve_ui_locale(config.ui.locale, desktop::detect_system_locale_tag());
                 auto messages = home_intent_messages(sources, locale);
-                const auto recovered = SummaryModelFallback(config, config.summary_generation.model_name, profile).run(
-                    [&](const ModelProfile& candidate) {
+                const auto attempt = [&](const ModelProfile& candidate) {
                         const auto response = run_abandonable<ChatResponse>(
                         [profile = candidate, config, messages, cancellation]() mutable {
                             if (profile.provider == "openai") {
-                                profile.stream_timeout_ms = (std::min)(profile.stream_timeout_ms.value_or(config.session_title.timeout_ms),
-                                                                       config.session_title.timeout_ms);
+                                // Limits the whole reply: a batch is about 1000 tokens, 20 seconds and
+                                // more. Giving up earlier (it was the 15 seconds of a session title)
+                                // is billed all the same and leaves the page without cards.
+                                profile.stream_timeout_ms = (std::min)(
+                                    profile.stream_timeout_ms.value_or(config.openai.stream_timeout_ms),
+                                    static_cast<int>(kHomeIntentModelBudgetMs));
                             }
                             auto provider = create_provider_from_entry(profile, &config);
                             if (!provider) throw std::runtime_error("provider unavailable");
@@ -246,7 +262,11 @@ void WebServer::Impl::register_home_intent_prompts() {
                             report["response_bytes"] = response->content.size();
                         }
                         return false;
-                }, cancellation.get());
+                };
+                const auto recovered = account_model
+                    ? (attempt(*profile) ? profile : std::nullopt)
+                    : SummaryModelFallback(config, config.summary_generation.model_name, profile)
+                          .run(attempt, cancellation.get());
                 model_timeout.request_stop();
                 report["model_ms"] = since(model_started);
                 if (recovered) model_name = recovered->name;
@@ -267,7 +287,7 @@ void WebServer::Impl::register_home_intent_prompts() {
         const auto line = "[home-intent] " + report.dump(-1, ' ', false, json::error_handler_t::replace);
         if (error.empty()) LOG_INFO(line);
         else LOG_WARN(line);
-        return respond(req, 200, home_intent_prompts.snapshot(session_conversation_activity_revision()));
+        return respond(req, 200, snapshot());
     });
 }
 } // namespace acecode::web

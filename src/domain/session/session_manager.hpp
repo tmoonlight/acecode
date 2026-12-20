@@ -235,6 +235,8 @@ public:
     // 消息通道群聊代答身份(channel_delegate.hpp);不活动的值表示清除。只在变化时写 meta。
     void set_channel_delegate(ChannelDelegate delegate);
     ChannelDelegate current_channel_delegate() const;
+    // 回合开始时由 AgentLoop 说明是不是用户发起的;只影响「会话激活」的判定。
+    void set_turn_by_user(bool by_user);
     // Session cwd (workspace or no-workspace cache dir) and the session-local
     // reasoning choice; mesh children inherit both from their spawner.
     std::string current_cwd() const;
@@ -412,6 +414,8 @@ private:
     AdvisorChoice advisor_;
     std::string agent_path_;
     ChannelDelegate channel_delegate_;
+    bool turn_by_user_ = false;
+    void note_conversation_activity_locked(const ChatMessage& msg);
     void write_swarm_identity_locked(SessionMeta& meta) const;
     void adopt_swarm_identity_locked(const SessionMeta& meta);
     void ensure_file_checkpoints_loaded_locked() const;

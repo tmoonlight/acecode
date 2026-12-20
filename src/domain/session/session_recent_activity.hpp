@@ -16,8 +16,9 @@ struct SessionRecentActivity {
 // make a conversation recent. Reuses the existing persisted message flags.
 bool is_recent_user_message(const ChatMessage& message);
 // Process-local revision for new visible conversation content. SessionManager
-// records successful main-session appends only, never history reads/rewrites.
-// No callbacks or borrowed session state are retained.
+// records successful main-session appends of turns a user started, never turns
+// that woke up by themselves (background task, goal, schedule) and never
+// history reads/rewrites. No callbacks or borrowed session state are retained.
 std::uint64_t session_conversation_activity_revision();
 // Unix ms of the latest such message in this process (0 = none yet). Only real
 // conversation counts: titles, summaries, compaction and predictions never do.

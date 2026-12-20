@@ -5,6 +5,7 @@
 #include "llm/message_predicates.hpp"
 #include "permissions/permissions.hpp"
 #include "session/session_manager.hpp"
+#include "session/session_recent_activity.hpp"
 #include "session/session_storage.hpp"
 #include "test_support/agent/stub_provider.hpp"
 #include "tool/background_tasks.hpp"
@@ -66,6 +67,7 @@ public:
 
     acecode::AgentLoop& loop() { return *loop_; }
     acecode_test::StubLlmProvider& provider() { return *provider_; }
+    acecode::SessionManager& session() { return *sm_; }
     // 在提交回合之前设置,之后只由工具线程读取。
     std::function<void()> on_probe;
 
@@ -131,6 +133,89 @@ TEST(AgentLoopBackgroundStop, FinishedTaskStillWakesAnIdleSession) {
     ASSERT_TRUE(h.wait_turns_and_idle(1));
     ASSERT_EQ(h.persisted_notices().size(), 1u);
     EXPECT_FALSE(recorded(h.persisted_notices().front()));
+}
+
+// 场景:用户已经离开,一条后台命令挂着一直没输出(2026-12-20 的现场:17:33 起没有输出,静默提醒在
+// 18:33、19:53、22:33、次日 03:53 各叫醒一次,每次带着 13 万 token 的上下文请求模型)。
+// 期望:会话空闲时不请求模型,也不往记录里写;之后用户发消息照常只有这一个回合。
+TEST(AgentLoopBackgroundStop, QuietCheckinNeverWakesAnIdleSession) {
+    StopHarness h("quiet_idle");
+    h.loop().deliver_background_notice(notice("bg_quiet", true, "quiet"));
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(h.provider().turn_count(), 0);
+    EXPECT_EQ(h.loop().pending_mailbox_count(), 0u);
+    EXPECT_TRUE(h.persisted_notices().empty());
+
+    h.provider().push_text("answer");
+    h.loop().submit("next question");
+    ASSERT_TRUE(h.wait_turns_and_idle(1));
+    EXPECT_EQ(index_of(h.provider().messages_for_turn(0), "notice bg_quiet"), -1);
+}
+
+// 场景:模型正在干活,它起的后台命令很久没有输出。
+// 期望:同一回合的下一次请求带上提醒,模型可以去看一眼或停掉它;不多开回合。
+TEST(AgentLoopBackgroundStop, QuietCheckinReachesTheRunningTurn) {
+    StopHarness h("quiet_busy");
+    h.on_probe = [&h] { h.loop().deliver_background_notice(notice("bg_quiet", true, "quiet")); };
+    h.provider().push_tool_call("probe", "{}", "call-probe");
+    h.provider().push_text("finished");
+    h.loop().submit("start");
+    ASSERT_TRUE(h.wait_turns_and_idle(2));
+    std::this_thread::sleep_for(150ms);
+    EXPECT_EQ(h.provider().turn_count(), 2);
+    EXPECT_GE(index_of(h.provider().messages_for_turn(1), "notice bg_quiet"), 0);
+}
+
+// 场景:静默提醒到达时模型正在输出最后一段回复,这个回合不会再有下一次请求。
+// 期望:回合结束后丢掉,既不为它开回合,也不写进记录(与「手动停掉」的通知不同,它已经没有意义)。
+TEST(AgentLoopBackgroundStop, QuietCheckinMissedByTheTurnIsDropped) {
+    StopHarness h("quiet_tail");
+    h.provider().set_latency_ms(300);
+    h.provider().push_text("final answer");
+    h.loop().submit("start");
+    ASSERT_TRUE(h.wait([&h] { return h.provider().turn_count() == 1; }));
+    h.loop().deliver_background_notice(notice("bg_quiet", true, "quiet"));
+    ASSERT_TRUE(h.wait([&h] { return !h.loop().has_pending_work() && h.loop().pending_mailbox_count() == 0; }));
+    std::this_thread::sleep_for(150ms);
+    EXPECT_EQ(h.provider().turn_count(), 1);
+    EXPECT_TRUE(h.persisted_notices().empty());
+}
+
+// 场景:子代理起的后台命令卡住了。子代理要等后台命令结束才算做完,父会话在等它。
+// 期望:照常叫醒子代理,让它有机会停掉那条命令;否则父会话永远等不到结果。
+TEST(AgentLoopBackgroundStop, QuietCheckinStillWakesASubagent) {
+    StopHarness h("quiet_child");
+    h.session().set_parent_session_id("parent-session");
+    h.provider().push_text("stopping the stuck command");
+    h.loop().deliver_background_notice(notice("bg_quiet", true, "quiet"));
+    ASSERT_TRUE(h.wait_turns_and_idle(1));
+    EXPECT_EQ(h.persisted_notices().size(), 1u);
+}
+
+// 场景:用户发过一条消息后离开,后台命令跑完,会话被叫醒并写了回复。
+// 期望:用户消息和它的回复算「会话激活」,被叫醒的这一回合不算;用户再发消息又算。
+// 回归:被叫醒的回复曾经算激活,首页任务建议因此在凌晨又调了一次模型。
+TEST(AgentLoopBackgroundStop, WokenTurnIsNotConversationActivity) {
+    StopHarness h("activity");
+    const auto start = acecode::session_conversation_activity_revision();
+    h.provider().push_text("working on it");
+    h.loop().submit("start the build");
+    ASSERT_TRUE(h.wait_turns_and_idle(1));
+    const auto after_user = acecode::session_conversation_activity_revision();
+    const auto active_at = acecode::session_conversation_last_activity_ms();
+    EXPECT_EQ(after_user, start + 2);
+
+    std::this_thread::sleep_for(5ms);
+    h.provider().push_text("the build finished");
+    h.loop().deliver_background_notice(notice("bg_done", true));
+    ASSERT_TRUE(h.wait_turns_and_idle(2));
+    EXPECT_EQ(acecode::session_conversation_activity_revision(), after_user);
+    EXPECT_EQ(acecode::session_conversation_last_activity_ms(), active_at);
+
+    h.provider().push_text("sure");
+    h.loop().submit("thanks, next step");
+    ASSERT_TRUE(h.wait_turns_and_idle(3));
+    EXPECT_EQ(acecode::session_conversation_activity_revision(), after_user + 2);
 }
 
 // 场景:会话空闲时用户在界面上停掉一个后台任务(2026-12-10 的现场:停掉后主代理立刻开了新回合,

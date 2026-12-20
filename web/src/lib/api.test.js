@@ -19,6 +19,38 @@ import {
   sessionTodosPath,
   WORKTREE_CREATE_TIMEOUT_MS,
 } from './api.js';
+import { USER_ACTIVITY_EVENT, announceUserActivity } from './userActivity.js';
+
+// 场景：用户在页面上发送、插话、编辑重发、重试；另外页面自己会查首页建议。
+// 期望：只有人的四种操作各发一次活动信号（首页建议的定时器据此重新计时），读取类请求不发；
+// 没有 window 时静默跳过。信号在调用的同步阶段发出，所以只在那一段替换全局 window。
+await run('only user operations announce activity', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const target = new EventTarget();
+  let count = 0;
+  target.addEventListener(USER_ACTIVITY_EVENT, () => { count += 1; });
+  globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => 'application/json' },
+    json: async () => ({}) });
+  const client = createApi({ origin: 'http://activity.test', token: 'local-test' });
+  const requests = [];
+  try {
+    Object.defineProperty(globalThis, 'window', { value: target, configurable: true, writable: true });
+    requests.push(client.sendInput('s', { text: 'hi' }), client.steerTurn('s', { text: 'more' }),
+      client.editLastUserMessage('s', { text: 'again' }), client.retryLastUserMessage('s', 'm'));
+    const announced = count;
+    requests.push(client.getHomeIntentPrompts(), client.refreshHomeIntentPrompts(false));
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+    await Promise.all(requests);
+    assert.equal(announced, 4);
+    assert.equal(count, 4);
+    assert.doesNotThrow(() => announceUserActivity(null));
+    assert.doesNotThrow(() => announceUserActivity({}));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 await run('annotation transport snapshot freezes daemon credentials and ordinary queue endpoint', async () => {
   const originalFetch = globalThis.fetch;

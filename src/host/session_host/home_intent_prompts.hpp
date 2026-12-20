@@ -15,7 +15,8 @@ namespace acecode {
 
 constexpr std::int64_t kHomeIntentRefreshMs = 30 * 60 * 1000;
 // Automatic refreshes only follow conversation that is still going on: once the
-// last real message is older than this, an idle app never spends model tokens.
+// last real message is older than this, an idle app never spends model tokens and
+// clients stop their refresh timer (`idle` in the snapshot).
 constexpr std::int64_t kHomeIntentActiveWindowMs = 30 * 60 * 1000;
 // A transcript's last user message is never meaningfully newer than its metadata
 // update; persisted data shows one-second rounding differences, so allow more.
@@ -33,6 +34,13 @@ std::vector<GlobalSessionCatalogEntry> select_home_intent_sessions(
 std::optional<ModelProfile> resolve_home_intent_model(
     const AppConfig& config, const GlobalSessionCatalog& catalog,
     const HomeIntentActivityReader& read = {});
+// Signed in to an ACECode account and no usable summary model chosen: the cards
+// are always written by the account's Luna model, its cheapest one. The caller
+// must not fall back to another model, which would bill a key the user never
+// picked for this.
+bool home_intent_uses_account_model(const AppConfig& config);
+// nullopt: this account offers no Luna model.
+std::optional<ModelProfile> home_intent_account_model(const DesktopCatalog& catalog);
 
 // Finding and reading sessions has its own budget, so a cold directory scan
 // cannot spend the time reserved for the model call.
@@ -83,7 +91,10 @@ std::optional<nlohmann::json> parse_home_intent_prompts(
 class HomeIntentPromptCache {
 public:
     ~HomeIntentPromptCache() { shutdown(); }
-    nlohmann::json snapshot(std::uint64_t activity_revision) const;
+    // `idle` tells clients that no timed refresh can do anything until the user
+    // talks again. It stays false until the first batch was attempted.
+    nlohmann::json snapshot(std::uint64_t activity_revision, std::int64_t now_ms,
+                            std::int64_t last_activity_ms) const;
     // Without a batch yet (first request in this process) it generates at once.
     // After that an automatic request generates only when conversation changed
     // since the last batch and the latest real message (`last_activity_ms`, Unix

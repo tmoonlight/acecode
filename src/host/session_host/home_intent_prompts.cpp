@@ -172,6 +172,7 @@ bool ranking_settled(const AppConfig& config, const GlobalSessionCatalog& catalo
     const auto selected = select_home_intent_sessions(catalog, read);
     if (selected.size() < 5 || parse_iso8601_to_epoch_ms(activity(selected.back())) <= bound) return false;
     if (!config.summary_generation.model_name.empty()) return true;
+    if (home_intent_uses_account_model(config)) return true;
     // An unloaded switched session would outrank any activity-based choice.
     const auto fallback = fallback_model(config, catalog, read);
     return fallback.decided && fallback.activated_ms > bound;
@@ -210,6 +211,25 @@ std::optional<ModelProfile> resolve_home_intent_model(const AppConfig& config, c
                                         fallback_model(config, catalog, read).profile);
     if (fallback.candidates().empty()) return std::nullopt;
     return fallback.candidates().front();
+}
+
+bool home_intent_uses_account_model(const AppConfig& config) {
+    return config.desktop_catalog && !profile_named(config, config.summary_generation.model_name);
+}
+
+std::optional<ModelProfile> home_intent_account_model(const DesktopCatalog& catalog) {
+    const ModelProfile* cheapest = nullptr;
+    double lowest = 0;
+    for (const auto& profile : catalog.profiles) {
+        if (profile.model.find("luna") == std::string::npos) continue;
+        const auto rate = catalog.input_multipliers.find(profile.model);
+        const double multiplier = rate == catalog.input_multipliers.end() ? 1.0 : rate->second;
+        if (cheapest && multiplier >= lowest) continue;
+        cheapest = &profile;
+        lowest = multiplier;
+    }
+    if (!cheapest) return std::nullopt;
+    return *cheapest;
 }
 
 HomeIntentCandidates load_home_intent_candidates(
@@ -389,11 +409,19 @@ std::optional<json> parse_home_intent_prompts(const std::string& content, const 
     return result;
 }
 
-json HomeIntentPromptCache::snapshot(std::uint64_t activity_revision) const {
+namespace {
+bool conversation_is_recent(std::int64_t now_ms, std::int64_t last_activity_ms) {
+    return last_activity_ms > 0 && now_ms - last_activity_ms <= kHomeIntentActiveWindowMs;
+}
+} // namespace
+
+json HomeIntentPromptCache::snapshot(std::uint64_t activity_revision, std::int64_t now_ms,
+                                     std::int64_t last_activity_ms) const {
     std::lock_guard<std::mutex> lock(mutex_);
     return {{"suggestions", suggestions_}, {"model", model_}, {"error", error_},
             {"generated_at_ms", generated_at_ms_}, {"next_refresh_at_ms", next_refresh_at_ms_},
             {"refreshing", !!request_},
+            {"idle", attempted_ && !conversation_is_recent(now_ms, last_activity_ms)},
             {"generated", generated_activity_revision_ == activity_revision}};
 }
 
@@ -411,7 +439,7 @@ std::shared_ptr<std::atomic<bool>> HomeIntentPromptCache::begin(
     if (!force && !first) {
         if (generated_activity_revision_ == activity_revision) return {};
         // Conversation stopped more than 30 minutes ago: keep the batch shown.
-        if (last_activity_ms <= 0 || now_ms - last_activity_ms > kHomeIntentActiveWindowMs) return {};
+        if (!conversation_is_recent(now_ms, last_activity_ms)) return {};
     }
     attempted_ = true;
     request_ = std::make_shared<std::atomic<bool>>(false);
