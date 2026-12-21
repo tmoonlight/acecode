@@ -1082,6 +1082,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '已注册工作区': 'Registered workspaces',
   '快捷入口': 'Quick access',
   '打开文件': 'Open file',
+  '打开外部文件': 'Open external file',
+  '更多打开方式': 'More ways to open',
   '打开': 'Open',
   '打开预览': 'Open preview',
   '查看变更': 'View changes',

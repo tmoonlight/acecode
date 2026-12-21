@@ -22,6 +22,7 @@ import { closedPreviewTabLabel } from '../lib/closedPreviewTabs.js';
 import { detachedPanelWindowPosition, pointerOutsideWindow } from '../lib/previewTabDetach.js';
 import { FilePreviewContent } from './FilePreviewContent.jsx';
 import { FileBreadcrumbs } from './FileBreadcrumbs.jsx';
+import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { AgentBrowserPanel } from './AgentBrowserPanel.jsx';
 import { IosSimulatorIcon, IosSimulatorPanel } from './IosSimulatorPanel.jsx';
 import { SessionChangeDetails } from './ChangeReview.jsx';
@@ -313,6 +314,9 @@ export function PreviewDetailsPanel({
   // 加号:开一个空白页签。空白页签里的卡片回调都带上该页签的 key,目标内容接替它;
   // 传 null 的卡片禁用。
   onOpenNewTab,
+  // 加号右边箭头菜单的「打开外部文件」:选一个文件(可以在工作区以外)在「文件」页签打开。
+  // 传 null 时不显示箭头。
+  onOpenExternalFile = null,
   onNewTabFile = null,
   onNewTabSlides = null,
   onNewTabTerminal = null,
@@ -344,6 +348,8 @@ export function PreviewDetailsPanel({
   const [tabDragState, setTabDragState] = useState(null);
   const [tabDragGhost, setTabDragGhost] = useState(null);
   const [tabsOverflow, setTabsOverflow] = useState(false);
+  const addGroupRef = useRef(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [wrapPreview, setWrapPreview] = useWorkbenchState(owner, 'fileWrap', false);
   useWorkbenchScroll(owner, 'previewTabScroll', tabListRef, tabs.length);
   const active = activeTab || tabs[0] || null;
@@ -940,6 +946,45 @@ export function PreviewDetailsPanel({
       <VsIcon name="add" size={16} />
     </button>
   );
+  // 加号右边并排的箭头(与底部控制台加号旁的下拉同一形态),加号本身的行为不变。
+  const addControls = onOpenExternalFile ? (
+    <div ref={addGroupRef} className="ace-preview-details-add-group">
+      {addButton}
+      <button
+        type="button"
+        className="ace-preview-details-add-caret"
+        title="更多打开方式"
+        aria-label="更多打开方式"
+        aria-haspopup="menu"
+        aria-expanded={addMenuOpen}
+        onClick={() => setAddMenuOpen((value) => !value)}
+      >
+        <VsIcon name="expandDown" size={12} />
+      </button>
+      {addMenuOpen && (
+        <AnchoredMenu
+          anchorRef={addGroupRef}
+          onClose={() => setAddMenuOpen(false)}
+          width={184}
+          className="ace-console-shell-menu"
+          role="menu"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="ace-console-shell-item"
+            onClick={() => {
+              setAddMenuOpen(false);
+              onOpenExternalFile();
+            }}
+          >
+            <VsIcon name="folderOpen" size={14} className="shrink-0" />
+            <span className="ace-console-shell-label">打开外部文件</span>
+          </button>
+        </AnchoredMenu>
+      )}
+    </div>
+  ) : addButton;
 
   return (
     <div ref={panelRef} className="ace-preview-details-panel" data-maximized={maximized ? 'true' : 'false'}
@@ -1062,13 +1107,13 @@ export function PreviewDetailsPanel({
               );
             })}
           </div>
-          {!tabsOverflow && addButton}
+          {!tabsOverflow && addControls}
           <PreviewTabScrollbar
             scrollRef={tabListRef}
             onOverflowChange={setTabsOverflow}
           />
         </div>
-        {tabsOverflow && addButton}
+        {tabsOverflow && addControls}
         {windowChrome && <div className="ace-preview-details-drag-gap" aria-hidden="true" />}
         <div className="ace-preview-details-actions">
           {panelWindowAction && (

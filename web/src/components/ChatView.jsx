@@ -6455,7 +6455,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     else openFilePreview(path, lineAttr ? Number(lineAttr) : null);
   });
 
-  // 文件树头部的「打开文件」:调出文件选择器(工作区以外的文件也能开),选中的文件在
+  // 加号右边箭头菜单里的「打开外部文件」:调出文件选择器(工作区以外的文件也能开),选中的文件在
   // 「文件」页签里打开。有专用原生文件选择器(Desktop 壳)走原生,否则走 web 路径选择器
   // (add-web-path-picker)。
   const openPreviewFilePicker = useStableCallback(async () => {
@@ -7586,7 +7586,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       filesEnabled={sidePanelFilesEnabled}
       collapsed={!previewListVisible}
       busy={busy}
-      onOpenFilePicker={sidePanelCwd ? openPreviewFilePicker : null}
       activeFilePath={activeFilePath}
       onOpenFilePreview={openFilePreview}
       onOpenSessionChangePreview={openListSessionChange}
@@ -8115,6 +8114,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onRetargetSimulatorTab={retargetSimulatorPreview}
             onHide={panelWindowOnly ? null : hidePreviewPanel}
             onOpenNewTab={openNewPreviewTab}
+            onOpenExternalFile={sidePanelFilesEnabled ? openPreviewFilePicker : null}
             onNewTabFile={sidePanelFilesEnabled ? openNewTabFiles : null}
             onNewTabSlides={sidePanelFilesEnabled ? openNewTabSlides : null}
             onNewTabTerminal={health?.console?.available ? openNewTabTerminal : null}

@@ -615,8 +615,6 @@ export function SidePanel({
   filesEnabled = true,
   collapsed = false,
   busy = false,
-  // 文件树头部的「打开文件」:调出文件选择器(工作区以外的文件也能开)。
-  onOpenFilePicker = null,
   // 「文件」页签里正在看的文件(相对 cwd);不在这个工作区里时为空。
   activeFilePath = '',
   onOpenFilePreview,
@@ -799,17 +797,6 @@ export function SidePanel({
           </div>
         )}
         <span className="ace-side-tabs-spacer" />
-        {activeTab === 'files' && onOpenFilePicker && (
-          <button
-            type="button"
-            onClick={() => onOpenFilePicker()}
-            className="ace-side-panel-refresh-btn"
-            title="打开文件"
-            aria-label="打开文件"
-          >
-            <VsIcon name="folderOpen" size={16} />
-          </button>
-        )}
         {activeTab === 'files' && (
           <button
             type="button"

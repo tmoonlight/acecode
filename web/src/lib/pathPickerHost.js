@@ -1,6 +1,6 @@
 // Web 路径选择器的 Promise 形态入口(openspec add-web-path-picker)。
 //
-// 调用方(侧栏「添加项目」、侧面板「打开文件」、设置页「浏览」)都是 async 函数,想要的是
+// 调用方(侧栏「添加项目」、详情面板「打开外部文件」、设置页「浏览」)都是 async 函数,想要的是
 // `const picked = await requestPathPick({ mode: 'folder' })`;而弹窗是 React 组件,必须挂在
 // 树里。这里用一个模块级单例把两边接起来:requestPathPick 登记请求并通知订阅者,
 // PathPickerHost 订阅后渲染 PathPickerModal,弹窗确认 / 取消时调 resolvePathPick 结束 Promise。

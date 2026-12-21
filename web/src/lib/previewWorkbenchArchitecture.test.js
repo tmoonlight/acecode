@@ -27,6 +27,7 @@ function run(name, fn) {
 // 场景:点详情面板页签栏的加号。
 // 期望:不弹菜单,直接开一个空白页签;页签里是「打开」区的六张卡片,顺序固定。
 // 回归:加号又变回下拉菜单,或卡片在别处另开页签而不是接替这个空白页签。
+// (菜单只挂在加号右边并排的箭头上,见下一条。)
 run('preview plus button opens a blank tab whose cards replace that tab', () => {
   const preview = source('../components/PreviewDetailsPanel.jsx');
   const newTab = source('../components/PreviewNewTab.jsx');
@@ -53,6 +54,30 @@ run('preview plus button opens a blank tab whose cards replace that tab', () => 
     assert.match(preview, new RegExp(`onNewTab${action}\\(tabKey`));
   }
   assert.match(chat, /replacePreviewTab\(/);
+});
+
+// 场景:点加号右边的箭头。
+// 期望:弹出只有「打开外部文件」一项的菜单,选中后调出文件选择器,文件在「文件」页签打开;
+//       加号本身仍是第一个按钮、行为不变;没有工作目录时不显示箭头。
+//       原来在文件树头部的文件夹按钮去掉了,入口只剩这一个。
+// 回归:文件树头部又出现「打开文件」按钮,或箭头的菜单接管了加号。
+run('the caret beside the preview plus button opens an external file', () => {
+  const preview = source('../components/PreviewDetailsPanel.jsx');
+  const sidePanel = source('../components/SidePanel.jsx');
+  const chat = source('../components/ChatView.jsx');
+  const controls = between(preview, 'const addControls = onOpenExternalFile ? (', ') : addButton;');
+
+  assert.ok(controls.indexOf('{addButton}') < controls.indexOf('ace-preview-details-add-caret'));
+  assert.match(controls, /aria-haspopup="menu"/);
+  assert.match(controls, /<AnchoredMenu[\s\S]*role="menu"/);
+  assert.equal([...controls.matchAll(/role="menuitem"/g)].length, 1);
+  assert.match(controls, /打开外部文件/);
+  assert.match(controls, /setAddMenuOpen\(false\);\s*onOpenExternalFile\(\);/);
+  // 菜单开在内嵌浏览器上方时靠 role="menu" 让原生视图让位;箭头的名字不能与加号的「新标签页」撞上。
+  assert.doesNotMatch(controls, /aria-label="新标签页[^"]/);
+  assert.match(chat, /onOpenExternalFile=\{sidePanelFilesEnabled \? openPreviewFilePicker : null\}/);
+  assert.doesNotMatch(sidePanel, /onOpenFilePicker|aria-label="打开文件"/);
+  assert.doesNotMatch(chat, /onOpenFilePicker=/);
 });
 
 // 场景:空白页签里的终端卡片。
@@ -91,8 +116,8 @@ run('preview plus button follows the last tab until measured overflow pins it', 
   assert.match(scroll, /export function previewTabListOverflows/);
   assert.match(preview, /const \[tabsOverflow, setTabsOverflow\] = useState\(false\)/);
   assert.match(preview, /onOverflowChange\?\.\(overflow\)/);
-  assert.match(preview, /!tabsOverflow && addButton/);
-  assert.match(preview, /\{tabsOverflow && addButton\}/);
+  assert.match(preview, /!tabsOverflow && addControls/);
+  assert.match(preview, /\{tabsOverflow && addControls\}/);
   assert.match(preview, /!tabsOverflow && 'is-add-inline'/);
   assert.match(
     styles,
@@ -194,8 +219,8 @@ run('preview file action uses the native single-file picker when present and the
   assert.match(chat, /const openPreviewFilePicker = useStableCallback\(async/);
   assert.match(chat, /pickPreviewFile\(sidePanelCwd, \{ api \}\)/);
   assert.match(chat, /openFilePreview\(picked\.path\)/);
-  // 文件选择器从「文件」页签里文件树的头部调出(「文件」卡片打开的是文件树本身)。
-  assert.match(chat, /onOpenFilePicker=\{sidePanelCwd \? openPreviewFilePicker : null\}/);
+  // 文件选择器从加号右边箭头菜单的「打开外部文件」调出(「文件」卡片打开的是文件树本身)。
+  assert.match(chat, /onOpenExternalFile=\{sidePanelFilesEnabled \? openPreviewFilePicker : null\}/);
   assert.doesNotMatch(chat, /hasNativePreviewFilePicker\(\)/);
   assert.match(desktop, /host\.bind\("aceDesktop_pickPreviewFile"/);
   assert.match(desktop, /acecode::desktop::pick_single_file/);
