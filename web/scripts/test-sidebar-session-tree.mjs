@@ -647,6 +647,18 @@ try {
   await page.keyboard.press('Enter');
   await dot.waitFor({state:'detached'});
   assert.deepEqual(await page.evaluate(()=>window.reads.map(item=>item.sessionId)),['task-98','old-report']);
+  // The open task (上周报告) falls beyond the loaded page once the list is collapsed back to five rows.
+  // When it turns unread the page hears of it only through the tasks reported beyond the page, and must
+  // still mark the task the user is looking at as read.
+  await page.evaluate(()=>{window.treeDelay=0;});
+  await page.getByRole('button',{name:'折叠显示'}).first().click();
+  await page.waitForFunction(()=>window.calls.filter(call=>!call.hash).at(-1)?.opts.limit===5,null,{timeout:12000});
+  await page.waitForTimeout(300);
+  assert.equal(await row('old-report').count(),0);
+  assert.equal(await page.locator('[data-selected]').textContent(),'old-report');
+  await page.evaluate(()=>window.fixture.attention('old-report','unread'));
+  await page.waitForFunction(()=>window.reads.filter(item=>item.sessionId==='old-report').length===2,null,{timeout:15000});
+  await dot.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:53}));
+  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:54}));
 } finally { await browser?.close(); await server.close(); }
