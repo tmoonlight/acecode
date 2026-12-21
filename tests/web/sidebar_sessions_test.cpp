@@ -118,14 +118,15 @@ protected:
         EXPECT_EQ(response.status_code, 200) << response.text;
         return json::parse(response.text);
     }
-    void mark_task_unread(const std::string& id) {
+    void mark_task(const std::string& id, const std::string& action) {
         const auto marked = cpr::Post(cpr::Url{url("/api/session-batch")},
             cpr::Header{{"Content-Type", "application/json"}},
-            cpr::Body{json{{"action", "unread"}, {"items", json::array({
+            cpr::Body{json{{"action", action}, {"items", json::array({
                 {{"session_id", id}, {"no_workspace", true}}
             })}}.dump()}, cpr::Timeout{3000});
         ASSERT_EQ(marked.status_code, 200) << marked.text;
     }
+    void mark_task_unread(const std::string& id) { mark_task(id, "unread"); }
     static std::vector<std::string> row_ids(const json& rows) {
         std::vector<std::string> ids;
         for (const auto& row : rows) ids.push_back(row.value("id", std::string{}));
@@ -164,7 +165,9 @@ TEST_F(SidebarSessionsHttp, PagesGroupsAndReturnsAllExpandedHistory) {
     EXPECT_TRUE(page["has_more"].get<bool>());
     EXPECT_EQ(page["sessions"][0]["id"], "sidebar-group:loop:daily");
     EXPECT_EQ(page["sessions"][0]["sidebar_latest_session_id"], "run-22");
-    EXPECT_EQ(page["sessions"][0]["sidebar_members"].size(), 13u);
+    // 13 次运行都已读、都不在内存里:组头只报个数,不逐个带它们的状态。
+    EXPECT_EQ(page["sessions"][0]["sidebar_child_count"], 13);
+    EXPECT_TRUE(page["sessions"][0]["sidebar_members"].empty());
     // 场景:分组折叠时点组头,前端要直接打开最新一次执行,而子行这时并未下发。
     // 期望:组头带上那次执行的完整行(真实 id、标题、所属工作区),不是组头的合成字段。
     const auto& latest = page["sessions"][0]["sidebar_latest_session"];
@@ -433,7 +436,10 @@ TEST_F(SidebarSessionsHttp, GroupUsesTaskNameLatestTimeAndUnreadAcrossAllMembers
     EXPECT_EQ(header["attention_state"], "unread");
     EXPECT_FALSE(header["busy"].get<bool>());
     EXPECT_FALSE(header["active"].get<bool>());
-    EXPECT_EQ(header["sidebar_members"].size(), 2u);
+    // 组里两次运行,只有未读的 run-1 带状态;已读的 run-2 不列,但个数里有它。
+    EXPECT_EQ(header["sidebar_child_count"], 2);
+    ASSERT_EQ(header["sidebar_members"].size(), 1u);
+    EXPECT_EQ(header["sidebar_members"][0]["id"], "run-1");
     auto renamed = *task; renamed.name = "Renamed task";
     ASSERT_TRUE(loops.update_loop(task->id, renamed, 2'000).has_value());
     EXPECT_EQ(get()["sessions"][0]["title"], "Renamed task");
@@ -639,6 +645,52 @@ TEST_F(SidebarSessionsHttp, TasksBeyondThePageReportOnlyUnreadAndLiveOnes) {
     // 工作区的列表不带 overflow:工作区有状态推送,页面不靠列表知道页外会话的状态。
     for (int i = 0; i < 7; ++i) record("session-" + std::to_string(i));
     EXPECT_FALSE(get({{"limit", "5"}}).contains("overflow"));
+}
+
+// 场景:一个定时任务已经跑了 40 次(都在磁盘上、都已读),其中第 7 次被标成未读;另有
+// 一次运行正在内存里(刚启动,还没有未读)。侧栏取列表时这个分组是折叠的;然后展开它;
+// 最后把未读的那次标成已读。
+// 期望:
+//   - 分组那一行的 sidebar_members 只有两条:未读的那次和在内存里的那次;其余 39 次
+//     已读、不在内存里的运行不列。组里一共多少次运行看 sidebar_child_count(41);
+//   - 组头照常是未读;展开后 41 次运行各有自己的行,组头带的成员状态仍只有那两条;
+//   - 未读的那次读掉之后,只剩在内存里的那一条,组头变回已读。
+// 回归:原来组头带着组里每一次运行的状态(每次约 0.3 KB,每条还要到会话注册表里查
+// 一次)。一个定时任务跑过两千六百次、分组排在第一页时,只取 5 行的结果仍有约 770 KB,
+// 每 5 秒一次。页面用这份成员状态只做三件事:算组头是否未读、未读定位、任务栏角标,
+// 已读且不会自己变的运行对这三件事都没有贡献。
+TEST_F(SidebarSessionsHttp, GroupRowCarriesOnlyUnreadAndLiveRuns) {
+    for (int i = 10; i < 50; ++i) store_task("run-" + std::to_string(i), "nightly");
+    SessionOptions options;
+    options.no_workspace = true; options.loop_execution = true; options.loop_id = "nightly";
+    const auto live = registry->create(options);
+    mark_task_unread("run-16");
+
+    auto page = tasks({{"limit", "5"}});
+    EXPECT_EQ(page["total"], 1);
+    ASSERT_EQ(page["sessions"].size(), 1u);
+    const auto header = page["sessions"][0];
+    EXPECT_EQ(header["id"], "sidebar-group:loop:nightly");
+    EXPECT_EQ(header["sidebar_child_count"], 41);
+    EXPECT_EQ(header["attention_state"], "unread");
+    std::map<std::string, json> listed;
+    for (const auto& member : header["sidebar_members"]) listed[member.value("id", std::string{})] = member;
+    ASSERT_EQ(listed.size(), 2u) << header["sidebar_members"].dump();
+    ASSERT_TRUE(listed.count("run-16"));
+    EXPECT_EQ(listed["run-16"]["attention_state"], "unread");
+    ASSERT_TRUE(listed.count(live));
+    EXPECT_NE(listed[live]["attention_state"], "unread");
+
+    page = tasks({{"limit", "5"}, {"expanded", "[\"loop:nightly\"]"}});
+    EXPECT_EQ(page["sessions"].size(), 42u); // 组头加 41 次运行
+    EXPECT_EQ(page["sessions"][0]["sidebar_members"].size(), 2u);
+
+    mark_task("run-16", "read");
+    const auto read = tasks({{"limit", "5"}})["sessions"][0];
+    EXPECT_EQ(read["attention_state"], "read");
+    ASSERT_EQ(read["sidebar_members"].size(), 1u);
+    EXPECT_EQ(read["sidebar_members"][0]["id"], live);
+    EXPECT_EQ(read["sidebar_child_count"], 41);
 }
 
 // 场景:6 个会话,用户手动把最旧的 a 拖到了最前面(存盘的顺序是 a f e d c b)。

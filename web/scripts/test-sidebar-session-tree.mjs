@@ -43,6 +43,9 @@ const locate=key=>{
 };
 window.calls=[];window.moves=[];window.reads=[];window.unreads=[];window.retained=[];window.archived=[];
 window.failArchive='';window.failMove=false;window.failPin=false;window.pinDelay=0;window.pinWrites=0;
+// Like the daemon: a group header carries the status of its unread members and of the ones in
+// memory (running, in this fixture), not of every run the task ever had.
+const listed=node=>node.children.filter(child=>child.state==='unread'||child.state==='in_progress');
 const payload=(opts={})=>{
  const tree=roots.filter(root=>!pins.includes(root.id))
   .map(root=>({...root,children:root.children.filter(child=>!pins.includes(child.id))}))
@@ -60,7 +63,7 @@ const payload=(opts={})=>{
    sidebar_latest_session:{id:latest.id,title:latest.title,workspace_hash:'w',cwd:'/fixture',active:true,
     created_at:latest.created||'2026-10-13T09:00:00Z',updated_at:latest.created||'2026-10-13T09:00:00Z',
     attention_state:latest.state||'read',...(latest.loopId?{loop_execution:{loop_id:latest.loopId}}:{})},
-   sidebar_members:node.children.map(child=>({id:child.id,state:child.state||'read',busy:child.state==='in_progress',workspace_hash:'w',cwd:'/fixture'}))}:{}),
+   sidebar_members:listed(node).map(child=>({id:child.id,state:child.state||'read',busy:child.state==='in_progress',workspace_hash:'w',cwd:'/fixture'}))}:{}),
   sidebar_key:node.key,sidebar_parent_key:parent,sidebar_child_count:node.children.length,sidebar_rank:rank,sidebar_expanded:expanded.has(node.key),
   ...(node.loopId?{loop_execution:{loop_id:node.loopId}}:{})});}
  tree.slice(0,limit).forEach((root,rank)=>{emit(root,'',rank);if(expanded.has(root.key))root.children.forEach((child,index)=>emit(child,root.key,index));});
@@ -74,8 +77,8 @@ const payload=(opts={})=>{
    const running=root.state==='in_progress';
    return root.state==='unread'||running?[{id:root.id,attention_state:root.state,manual_unread:!!root.manual_unread,busy:running,active:running,...place}]:[];
   }
-  const members=root.children.filter(child=>child.state==='unread').map(child=>({id:child.id,state:'unread',attention_state:'unread'}));
-  return members.length?[{id:root.id,sidebar_group:true,sidebar_members:members,sidebar_latest_session_id:root.children[0].id,attention_state:'unread',active:false,busy:false,...place}]:[];
+  const members=listed(root).map(child=>({id:child.id,state:child.state,attention_state:child.state,busy:child.state==='in_progress'}));
+  return root.children.some(child=>child.state==='unread')?[{id:root.id,sidebar_group:true,sidebar_members:members,sidebar_latest_session_id:root.children[0].id,attention_state:'unread',active:false,busy:false,...place}]:[];
  });
  if(opts.tasks&&overflow.length)result.overflow=overflow;
  return result;

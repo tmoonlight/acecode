@@ -105,11 +105,63 @@ assert.equal(sidebarTreeRowClick(sessionParent).open.id, 'c2');
 const unnamedParent = { ...sessionParent, sidebar_latest_session_id: '' };
 assert.equal(sidebarTreeRowClick(unnamedParent).open, unnamedParent);
 assert.equal(sidebarTreeRowClick(sessionParent, { expanded: true }).open, sessionParent);
-// 场景:收起分组时判断当前打开的会话是否在组里,折叠时没加载的成员也要算。
+// 场景:收起分组时判断当前打开的会话是否在组里。折叠着的分组没有子行,要认最新的那次
+// 和服务端列在组头上的成员(未读的、在内存里的)。
 assert.equal(sidebarParentContains(collapsedGroup, 'older'), true);
 assert.equal(sidebarParentContains(collapsedGroup, 'latest'), true);
 assert.equal(sidebarParentContains(collapsedGroup, 'n-1'), false);
 assert.equal(sidebarParentContains(collapsedGroup, ''), false);
+
+// 场景:一个定时任务跑过很多次,服务端只在组头上列未读的和在内存里的运行,这里一个都
+// 没有(全部已读、都不在内存里)。分组是展开的,所以每次运行各有自己的行。之后其中一次
+// 已读的运行(old-3)通过状态推送变成未读;另一个工作区里碰巧有同名的分组键。
+// 期望:组头当场变成未读(看已加载的子行,不等下一次取列表);未读定位能走到那一行,
+// 且只走一次;另一个工作区的同名分组不受影响;那次运行读掉之后组头变回已读。
+// 回归:组头原来带着组里每一次运行的状态,页面只看那份摘要。摘要瘦身之后,展开的分组
+// 里一个已读子行变未读,组头要等下一次刷新才跟着变,未读点也跳不到它。
+{
+  const header = (workspace) => ({
+    id: 'sidebar-group:loop:nightly', sidebar_group: true, sidebar_key: 'loop:nightly',
+    workspace_hash: workspace, sidebar_child_count: 3, sidebar_members: [], attention_state: 'read',
+  });
+  const child = (id, rank) => ({
+    id, workspace_hash: 'w1', sidebar_key: `session:${id}`, sidebar_parent_key: 'loop:nightly',
+    sidebar_rank: rank, attention_state: 'read',
+  });
+  const rows = [header('w1'), child('old-1', 0), child('old-2', 1), child('old-3', 2), header('w2')];
+  let live = new Map();
+  let merged = mergeSidebarSessionStatuses(rows, live);
+  assert.equal(merged[0].attention_state, 'read');
+  assert.equal(nextUnreadTask(sidebarSessionRoots(merged), live), null);
+  live = applyStatusUpdate(live, { id: 'old-3', state: 'unread', cursor: 2 });
+  merged = mergeSidebarSessionStatuses(rows, live);
+  assert.equal(merged[0].attention_state, 'unread', 'an expanded group follows its loaded rows');
+  assert.equal(merged[4].attention_state, 'read', 'the same key in another workspace is another group');
+  const roots = sidebarSessionRoots(merged);
+  const target = nextUnreadTask(roots, live);
+  assert.equal(target.sessionId, 'old-3');
+  assert.equal(target.root.id, 'sidebar-group:loop:nightly');
+  assert.equal(nextUnreadTask(roots, live, 'old-3').sessionId, 'old-3', 'it is the only unread member, listed once');
+  // 组头的摘要里也列了它(下一次取列表之后):仍然只算一次。
+  const listedToo = mergeSidebarSessionStatuses(
+    [{ ...rows[0], sidebar_members: [{ id: 'old-3', attention_state: 'unread' }] }, ...rows.slice(1)], live);
+  const walked = [];
+  for (let after = ''; ;) {
+    const next = nextUnreadTask(sidebarSessionRoots(listedToo), live, after);
+    if (!next || walked.includes(next.sessionId)) break;
+    walked.push(next.sessionId);
+    after = next.sessionId;
+  }
+  assert.deepEqual(walked, ['old-3']);
+  live = applyStatusUpdate(live, { id: 'old-3', state: 'read', cursor: 3, read_cursor: 3 });
+  assert.equal(mergeSidebarSessionStatuses(rows, live)[0].attention_state, 'read');
+  // 折叠着的分组(没有子行)仍只看组头列出来的成员。
+  const collapsed = { ...header('w1'), sidebar_members: [{ id: 'run-live', attention_state: 'read' }] };
+  assert.equal(mergeSidebarSessionStatuses([collapsed], new Map())[0].attention_state, 'read');
+  assert.equal(mergeSidebarSessionStatuses([collapsed],
+    applyStatusUpdate(new Map(), { id: 'run-live', state: 'unread', cursor: 1 }))[0].attention_state, 'unread');
+}
+console.log('[pass] a group header follows listed members and loaded rows, each member once');
 
 // 唯一未读任务在第 98 行，数组顺序和侧栏实际排序不同。
 {

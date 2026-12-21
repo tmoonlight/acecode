@@ -965,9 +965,9 @@ the attention fields (`attention_state`, `status_cursor`, `read_cursor`,
 the position fields `sidebar_key`, `sidebar_rank` (its place among all roots, so
 the client knows how far to expand), `sidebar_child_count`, `sidebar_expanded`.
 A group appears when one of its members is unread, as `sidebar_group:true` with
-only the unread members in `sidebar_members`. Titles and other content are not
-included; ask for a larger `limit` to get the rows. An unread or running root
-beyond the page changes `revision`.
+the same `sidebar_members` a header row carries (below). Titles and other content
+are not included; ask for a larger `limit` to get the rows. An unread or running
+root beyond the page changes `revision`.
 
 Automatic group keys use `loop:<task-id>`; manual groups anchored to a detached
 scheduled session use `group:<anchor-session-id>`. Real session keys always use
@@ -983,9 +983,15 @@ session row (the same shape as an ordinary row, never a group). Clicking a
 collapsed header expands it and opens that member; clicking an expanded header
 only collapses it. Any future parent node uses the same two fields for the same
 behavior; clients without `sidebar_latest_session` only toggle. A rename or navigation to older history never replaces the
-task name. `sidebar_members` contains compact attention snapshots for all members,
-including hidden ones, so clients can aggregate subsequent status events while
-collapsed. Headers are never busy: unread members produce `unread`, otherwise
+task name. `sidebar_members` contains compact attention snapshots for the members
+that are unread or loaded in memory, whether or not the group is expanded, so
+clients can aggregate subsequent status events while collapsed. Members that are
+read and not in memory are left out (a scheduled task can have thousands of
+runs); `sidebar_child_count` is the number of all members. A client decides
+whether a header is unread from these snapshots plus the rows of an expanded
+group. A member that is not listed cannot change state by itself; once something
+touches it, the next response lists it. Headers are never busy: unread members
+produce `unread`, otherwise
 `read`, even if a member is running. Metadata parsing is cached by modification
 time and size; neither transcripts nor hidden members' full summaries are read.
 

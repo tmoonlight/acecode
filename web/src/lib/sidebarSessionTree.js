@@ -21,12 +21,31 @@ export function applySidebarSessionStatuses(statusMap, sessions) {
   }), statusMap);
 }
 
+// 分组所在的列表:同一个分组键只在一个列表(某个工作区,或「任务」分区)里有意义。
+function treeScope(session) {
+  return session.no_workspace || session.noWorkspace
+    ? '\u0000' : String(session.workspace_hash || session.workspaceHash || '');
+}
+
+// 组头是否未读。服务端只在组头上列未读的和正在内存里的成员(sidebar_members):一个定时
+// 任务跑过几千次时,不会把每次运行的状态都带过来。分组展开时每个成员还有自己的行,所以
+// 两处都算 —— 一个已读的子行刚变成未读,组头要当场跟着变,不等下一次取列表。
+// 折叠着的分组里,已读又不在内存里的成员不在页面上;它要变成未读得先有人动它,下一次
+// 取列表(最多 5 秒)服务端就会把它列出来。
 export function mergeSidebarSessionStatuses(sessions, statusMap) {
-  return mergeSessionsWithStatus(sessions, statusMap).map(session => {
+  const merged = mergeSessionsWithStatus(sessions, statusMap);
+  const unreadGroups = new Set();
+  sessions.forEach((session, index) => {
+    if (session.sidebar_parent_key && !session.sidebar_group && sessionAttentionState(merged[index]) === 'unread') {
+      unreadGroups.add(`${treeScope(session)}\u0001${session.sidebar_parent_key}`);
+    }
+  });
+  return merged.map((session, index) => {
     if (!session.sidebar_group) return session;
-    const unread = (session.sidebar_members || []).some(member => (
-      sessionAttentionState(statusMap?.get(member.id) || member) === 'unread'
-    ));
+    const unread = unreadGroups.has(`${treeScope(sessions[index])}\u0001${sidebarNodeKey(session)}`)
+      || (session.sidebar_members || []).some(member => (
+        sessionAttentionState(statusMap?.get(member.id) || member) === 'unread'
+      ));
     return { ...session, busy: false, status: 'idle', attention_state: unread ? 'unread' : 'read', read_state: unread ? 'unread' : 'read' };
   });
 }
@@ -35,13 +54,23 @@ export function sidebarNodeKey(session) {
   return session?.sidebar_key || `session:${session?.id || ''}`;
 }
 
-// 根节点决定分页顺序。折叠组和展开组都按成员摘要遍历，避免重复定位展开的子行。
+// 分组里可能未读的成员:展开时是已加载的子行(按显示顺序),折叠时是服务端列在组头上的
+// 那几个(未读的和在内存里的)。两边都有的只算一次。
+function groupMembers(root) {
+  const listed = root.sidebar_members || [];
+  const children = root.sidebar_children || [];
+  if (!children.length) return listed;
+  const loaded = new Set(children.map(child => child.id));
+  return [...children, ...listed.filter(member => !loaded.has(member.id))];
+}
+
+// 根节点决定分页顺序。每个成员只定位一次，不管它在组头的成员摘要里还是已加载的子行里。
 export function nextUnreadTask(roots, statusMap, afterId = '', pinnedIds = []) {
   const pinned = new Set(pinnedIds);
   let first = null;
   let takeNext = !afterId;
   for (const root of roots) {
-    const members = root.sidebar_group ? (root.sidebar_members || []) : [root];
+    const members = root.sidebar_group ? groupMembers(root) : [root];
     for (const member of members) {
       const id = member.id;
       if (!id || pinned.has(id) || member.archived || member.parent_session_id) continue;
@@ -97,8 +126,9 @@ export function sidebarTreeRowClick(row, { expanded = false, pinned = false } = 
   return { toggle: true, open: sidebarParentOpenTarget(row) || self };
 }
 
-// 这个父节点下是否有这条会话(含折叠时没加载的成员),用于收起时判断当前打开的会话
-// 是否就在里面。
+// 这个父节点下是否有这条会话,用于收起时判断当前打开的会话是否就在里面。分组折叠时
+// 页面只知道最新的那次(点组头打开的就是它)和服务端列出来的成员(未读的、在内存里的);
+// 当前会话是组里别的成员时,服务端会为了定位它把分组展开,那时它在已加载的子行里。
 export function sidebarParentContains(row, sessionId) {
   if (!sessionId) return false;
   return row?.sidebar_latest_session_id === sessionId

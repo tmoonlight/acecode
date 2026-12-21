@@ -236,7 +236,7 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         return std::pair<const std::string&, SessionAttentionRecord>{
             cwd, attention_record_for_session(scope, cwd, id, busy)};
     };
-    // 只有状态、没有标题等内容的一行:折叠分组的成员、页外的任务都用它。
+    // 只有状态、没有标题等内容的一行:分组的成员、页外的任务都用它。
     const auto status_row = [&](const std::string& id, const std::string& cwd,
                                 const SessionAttentionRecord& record) {
         auto status = attention_payload_for_record(id, scope, cwd, record);
@@ -245,20 +245,27 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         status["no_workspace"] = no_workspace;
         return status;
     };
+    // 分组那一行要带的成员状态:未读的,和正在内存里的。其余的(已读、不在内存里)不列:
+    // 一个定时任务跑过几千次时,每次运行一条状态会让只取 5 行的结果也有几百 KB,而它们
+    // 什么也不告诉页面。在内存里的要列,是因为它的状态随时会变,页面靠它的状态推送当场
+    // 更新分组;不在内存里的会话要变成未读,得先有人动它,下一次取列表就会带上。
+    // 先看记录再组装:组装一行要到会话注册表里查一次。unread 报告组里有没有未读的成员。
+    const auto group_members = [&](const SidebarNode& node, bool& unread) {
+        json members = json::array();
+        for (const auto& key : node.children) {
+            const auto& id = tree.nodes.at(key).session_id;
+            const auto [cwd, record] = record_of(id);
+            const bool member_unread = session_attention_state_for(record) == SessionAttentionState::Unread;
+            unread = unread || member_unread;
+            if (member_unread || active_bodies.count(id)) members.push_back(status_row(id, cwd, record));
+        }
+        return members;
+    };
     const auto emit = [&](const SidebarNode& node, std::size_t rank) {
         auto body = body_for(node.session_id);
         if (node.group) {
-            json members = json::array();
             bool unread = false;
-            for (const auto& key : node.children) {
-                // Collapsed groups need only attention summaries, not the full
-                // session/expert/worktree serialization of every hidden row.
-                const auto& id = tree.nodes.at(key).session_id;
-                const auto [cwd, record] = record_of(id);
-                auto status = status_row(id, cwd, record);
-                unread = unread || status.value("state", std::string{}) == "unread";
-                members.push_back(std::move(status));
-            }
+            json members = group_members(node, unread);
             // Opening a collapsed parent opens its newest member, so ship that
             // member's complete row: the header alone lacks title, model, worktree
             // and the real active flag that navigation needs.
@@ -320,14 +327,9 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                 place(row, node, rank);
                 continue;
             }
-            json members = json::array();
-            for (const auto& key : node.children) {
-                const auto& id = tree.nodes.at(key).session_id;
-                const auto [cwd, record] = record_of(id);
-                if (session_attention_state_for(record) != SessionAttentionState::Unread) continue;
-                members.push_back(status_row(id, cwd, record));
-            }
-            if (members.empty()) continue;
+            bool unread = false;
+            json members = group_members(node, unread);
+            if (!unread) continue;
             json row = {{"id", "sidebar-group:" + node.key}, {"sidebar_group", true},
                         {"sidebar_members", std::move(members)}, {"sidebar_latest_session_id", node.session_id},
                         {"no_workspace", true}, {"active", false}, {"busy", false},
