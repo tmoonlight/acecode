@@ -1,6 +1,7 @@
 #include "files_handler.hpp"
 
 #include "utils/encoding.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <algorithm>
 #include <array>
@@ -99,8 +100,8 @@ bool is_windows_reparse_directory(const fs::path& path) {
 }
 #endif
 
-bool is_linked_directory(const fs::directory_entry& entry) {
-    const auto& path = entry.path();
+// path 是做文件 IO 用的形态(见 io_path)。
+bool is_linked_directory(const fs::path& path) {
 #ifdef _WIN32
     // Windows 的 mklink /J junction 不一定被 std::filesystem 归类为 symlink,
     // 但文件属性会带 REPARSE_POINT + DIRECTORY。统一跳过这类目录。
@@ -108,11 +109,17 @@ bool is_linked_directory(const fs::directory_entry& entry) {
 #endif
 
     std::error_code ec;
-    auto st = entry.symlink_status(ec);
+    auto st = fs::symlink_status(path, ec);
     if (ec || !fs::is_symlink(st)) return false;
 
     std::error_code dir_ec;
     return fs::is_directory(path, dir_ec) && !dir_ec;
+}
+
+// 文件 IO 用的形态:绝对路径超过 Windows 普通形态的长度时加 `\\?\` 前缀,深层目录才列得出、
+// 读得到(ACECode 不是 longPathAware 程序)。只给文件系统调用,不进返回给前端的路径。
+fs::path io_path(const fs::path& path) {
+    return acecode::long_path_for_io(path);
 }
 
 // 把 fs::path 归一成 forward-slash 字符串(跨平台,前端拼 URL 用)。
@@ -238,25 +245,38 @@ list_directory(const fs::path& abs_dir,
                const fs::path& abs_cwd,
                bool show_hidden,
                bool show_noise) {
+    const fs::path dir_io = io_path(abs_dir);
     std::error_code ec;
-    if (!fs::exists(abs_dir, ec) || ec) {
+    if (!fs::exists(dir_io, ec) || ec) {
         return FileError{FileErrorKind::NotFound, 0, "directory not found"};
     }
-    if (!fs::is_directory(abs_dir, ec) || ec) {
+    if (!fs::is_directory(dir_io, ec) || ec) {
         return FileError{FileErrorKind::NotFound, 0, "not a directory"};
     }
+
+    // 条目相对 cwd 的路径(供前端拼回 URL)= 目录相对 cwd 的路径 + 条目名。按目录算一次:
+    // 逐条 fs::relative 要逐条查盘,超长路径上也查不了。
+    fs::path rel_dir = fs::relative(abs_dir, abs_cwd, ec);
+    if (ec || rel_dir.empty()) {
+        // relative 失败 → 用 lexically_relative fallback(不查盘)
+        ec.clear();
+        rel_dir = abs_dir.lexically_relative(abs_cwd);
+    }
+    if (rel_dir == fs::path(".")) rel_dir.clear();
 
     std::vector<FileEntry> out;
     out.reserve(64);
 
-    fs::directory_iterator it(abs_dir, ec);
+    fs::directory_iterator it(dir_io, ec);
     if (ec) return FileError{FileErrorKind::IoError, 0, ec.message()};
     fs::directory_iterator end;
     for (; it != end; it.increment(ec)) {
         if (ec) break; // 单项错误不致命,跳出循环返回已收集
-        const auto& entry_path = it->path();
-        std::string name = path_to_utf8_generic(entry_path.filename());
+        const fs::path filename = it->path().filename();
+        std::string name = path_to_utf8_generic(filename);
         if (name.empty()) continue;
+        // 目录本身不长、加上条目名才超长时,迭代器给的路径没有前缀,条目要单独换成 IO 形态。
+        const fs::path entry_io = io_path(abs_dir / filename);
 
         // noise 黑名单永远过滤
         if (!show_noise && is_noise_dir(name)) continue;
@@ -264,27 +284,21 @@ list_directory(const fs::path& abs_dir,
         if (!show_hidden && is_hidden(name)) continue;
         // 软连接目录不展示。否则点击后 validate_path_within 会解析到真实目标,
         // 若目标在 workspace 外就会返回 400,体验上像文件树坏了。
-        if (is_linked_directory(*it)) continue;
+        if (is_linked_directory(entry_io)) continue;
 
         FileEntry e;
         e.name = name;
+        e.path = to_forward_slash(rel_dir.empty() ? filename : rel_dir / filename);
 
-        // 算相对 cwd 的路径(供前端拼回 URL)
-        auto rel = fs::relative(entry_path, abs_cwd, ec);
-        if (ec) {
-            // relative 失败 → 用 lexically_relative fallback(不查盘)
-            rel = entry_path.lexically_relative(abs_cwd);
-        }
-        e.path = to_forward_slash(rel);
-
+        // 绝对路径超过普通形态的长度时,不走 IO 形态的 stat 会失败,目录就被当成「文件」。
         std::error_code stat_ec;
-        bool is_dir = fs::is_directory(entry_path, stat_ec);
+        bool is_dir = fs::is_directory(entry_io, stat_ec);
         e.kind = is_dir ? "dir" : "file";
         if (!is_dir) {
-            auto sz = fs::file_size(entry_path, stat_ec);
+            auto sz = fs::file_size(entry_io, stat_ec);
             if (!stat_ec) e.size = static_cast<std::uint64_t>(sz);
         }
-        auto ftime = fs::last_write_time(entry_path, stat_ec);
+        auto ftime = fs::last_write_time(entry_io, stat_ec);
         if (!stat_ec) e.modified_ms = file_time_to_unix_ms(ftime);
 
         out.push_back(std::move(e));
@@ -300,7 +314,8 @@ list_directory(const fs::path& abs_dir,
 }
 
 std::variant<std::string, FileError>
-read_file_content(const fs::path& abs_file) {
+read_file_content(const fs::path& abs_path) {
+    const fs::path abs_file = io_path(abs_path);
     std::error_code ec;
     if (!fs::exists(abs_file, ec) || ec) {
         return FileError{FileErrorKind::NotFound, 0, "file not found"};

@@ -6,6 +6,7 @@
 #include "tool/text_file_errors.hpp"
 #include "tool/safe_text_write.hpp"
 #include "utils/url_encoding.hpp"
+#include "utils/utf8_path.hpp"
 
 namespace acecode::web {
 
@@ -223,12 +224,14 @@ void WebServer::Impl::register_files() {
                 return error_response(req, std::get<FileError>(validated));
             }
             const auto abs_file = std::get<std::filesystem::path>(validated);
+            // 只给下面几个 stat 用;读写走的是同一套文本文件函数,它们自己处理超长路径。
+            const auto file_io = long_path_for_io(abs_file);
             std::error_code ec;
-            if (!std::filesystem::exists(abs_file, ec) || ec ||
-                std::filesystem::is_directory(abs_file, ec)) {
+            if (!std::filesystem::exists(file_io, ec) || ec ||
+                std::filesystem::is_directory(file_io, ec)) {
                 return editable_error_response(req, 404, "not found");
             }
-            const auto size = std::filesystem::file_size(abs_file, ec);
+            const auto size = std::filesystem::file_size(file_io, ec);
             constexpr std::uint64_t kMaxEditableBytes = 5ull * 1024 * 1024;
             if (ec) {
                 return editable_error_response(req, 500, "io error", ec.message());
@@ -290,12 +293,13 @@ void WebServer::Impl::register_files() {
                 return error_response(req, std::get<FileError>(validated));
             }
             const auto abs_file = std::get<std::filesystem::path>(validated);
+            const auto file_io = long_path_for_io(abs_file);
             std::error_code ec;
-            if (!std::filesystem::exists(abs_file, ec) || ec ||
-                std::filesystem::is_directory(abs_file, ec)) {
+            if (!std::filesystem::exists(file_io, ec) || ec ||
+                std::filesystem::is_directory(file_io, ec)) {
                 return editable_error_response(req, 404, "not found");
             }
-            const auto current_size = std::filesystem::file_size(abs_file, ec);
+            const auto current_size = std::filesystem::file_size(file_io, ec);
             if (ec) {
                 return editable_error_response(req, 500, "io error", ec.message());
             }
@@ -373,13 +377,14 @@ void WebServer::Impl::register_files() {
                 return error_response(req, std::get<FileError>(validated));
             }
             const auto source = std::get<std::filesystem::path>(validated);
+            const auto source_io = long_path_for_io(source);
             std::error_code ec;
-            if (!std::filesystem::is_regular_file(source, ec) || ec) {
+            if (!std::filesystem::is_regular_file(source_io, ec) || ec) {
                 return respond(404, {{"error", "source file not found"}});
             }
             // Check readability before showing a dialog; do not retain a file handle
             // while waiting for the user's choice.
-            if (!std::ifstream(source, std::ios::binary)) {
+            if (!std::ifstream(source_io, std::ios::binary)) {
                 return respond(500, {{"error", "failed to open file"}});
             }
             const auto picked = deps.native_file_save_picker(path_to_utf8(source.filename()));
@@ -388,15 +393,16 @@ void WebServer::Impl::register_files() {
                 return respond(200, {{"ok", true}, {"cancelled", true}});
             }
             const auto destination = path_from_utf8(*picked.path);
+            const auto destination_io = long_path_for_io(destination);
             if (!destination.is_absolute() || destination.filename().empty() ||
-                !std::filesystem::is_directory(destination.parent_path(), ec) || ec) {
+                !std::filesystem::is_directory(long_path_for_io(destination.parent_path()), ec) || ec) {
                 return respond(400, {{"error", "destination directory unavailable"}});
             }
             ec.clear();
-            const bool same_file = std::filesystem::equivalent(source, destination, ec);
+            const bool same_file = std::filesystem::equivalent(source_io, destination_io, ec);
             if (!same_file) {
                 ec.clear();
-                std::filesystem::copy_file(source, destination,
+                std::filesystem::copy_file(source_io, destination_io,
                     std::filesystem::copy_options::overwrite_existing, ec);
                 if (ec) return respond(500, {{"error", "unable to save file"}, {"detail", ec.message()}});
             }
@@ -435,7 +441,7 @@ void WebServer::Impl::register_files() {
             if (std::holds_alternative<FileError>(validated)) {
                 return error_response(req, std::get<FileError>(validated));
             }
-            auto abs_file = std::get<std::filesystem::path>(validated);
+            auto abs_file = long_path_for_io(std::get<std::filesystem::path>(validated));
 
             std::error_code ec;
             if (!std::filesystem::exists(abs_file, ec) || ec) {

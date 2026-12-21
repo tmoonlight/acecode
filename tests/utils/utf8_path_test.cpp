@@ -128,3 +128,29 @@ TEST(Utf8PathTest, ExtendedLengthPathIsIdentityOnPosix) {
     EXPECT_EQ(acecode::to_extended_length_path(fs::path("rel/x")), fs::path("rel/x"));
 #endif
 }
+
+// 场景:文件树、预览、编辑器读写深层目录里的文件(用户反馈很深的文件夹在文件列表里展不开)。
+// 期望:只有长到普通形态放不下(>= 248 个 UTF-16 单元)的绝对路径才加 `\\?\` 前缀;短路径一个字符
+// 都不改,包括名字末尾的点(普通形态下 Win32 会把它去掉,加了前缀就不去了,行为会变);
+// 长的相对路径没法加前缀,原样返回。
+TEST(Utf8PathTest, LongPathForIoOnlyPrefixesLongAbsolutePaths) {
+#ifdef _WIN32
+    const fs::path short_path(L"C:/repo/./src/name.");
+    EXPECT_EQ(acecode::long_path_for_io(short_path).native(), short_path.native());
+
+    std::wstring long_text = L"C:\\repo";
+    while (long_text.size() < acecode::kWindowsShortPathLimit) long_text += L"\\segment";
+    const fs::path long_path(long_text);
+    EXPECT_EQ(acecode::long_path_for_io(long_path).native(), L"\\\\?\\" + long_text);
+
+    const fs::path almost(std::wstring(L"C:\\") + std::wstring(acecode::kWindowsShortPathLimit - 4, L'a'));
+    ASSERT_EQ(almost.native().size(), acecode::kWindowsShortPathLimit - 1);
+    EXPECT_EQ(acecode::long_path_for_io(almost).native(), almost.native());
+
+    const fs::path long_relative(std::wstring(acecode::kWindowsShortPathLimit + 10, L'r'));
+    EXPECT_EQ(acecode::long_path_for_io(long_relative).native(), long_relative.native());
+#else
+    const fs::path deep("/" + std::string(400, 'a') + "/x");
+    EXPECT_EQ(acecode::long_path_for_io(deep), deep);
+#endif
+}

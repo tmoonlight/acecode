@@ -108,3 +108,33 @@ TEST(TextFileToolErrors, LossyWriteKeepsMappedGuidanceAndDoesNotRunWriteHook) {
     EXPECT_EQ(read_bytes(path), original);
     fs::remove(path);
 }
+
+// 场景:桌面版在文件详情里编辑并保存一个绝对路径超过 260 字符的文件(深层目录),走的是
+// 与智能体文件工具共用的 read_text_file_buffer / safe_write_text_file。
+// 期望:读得出原文、写入成功,写后读回是新内容。
+// 回归:以前普通形态打不开超长路径,读报「Cannot open file」,编辑器只能退回只读预览。
+TEST(TextFileBuffer, SafeWriteAndReadWorkBeyondMaxPath) {
+    const auto root = temp_path("_long");
+    struct LongTreeCleanup {
+        fs::path root;
+        ~LongTreeCleanup() {
+            std::error_code ec;
+            fs::remove_all(acecode::to_extended_length_path(root), ec);
+        }
+    } cleanup{root};
+    fs::path dir = root;
+    for (int i = 0; i < 8; ++i) dir /= "another_long_directory_name_for_tests_" + std::to_string(i);
+    ASSERT_GT(dir.native().size(), 300u);
+    fs::create_directories(acecode::to_extended_length_path(dir));
+    const auto file = dir / "Deep.txt";
+    write_bytes(acecode::to_extended_length_path(file), "before\n");
+    const auto utf8_path = acecode::path_to_utf8(file);
+
+    auto before = acecode::with_text_file_tool_errors(acecode::read_text_file_buffer(utf8_path, false));
+    ASSERT_TRUE(before.success) << before.error;
+    EXPECT_EQ(before.buffer.text, "before\n");
+
+    auto written = acecode::safe_write_text_file(utf8_path, "after\n", before.buffer.metadata);
+    ASSERT_TRUE(written.success) << written.error;
+    EXPECT_EQ(read_bytes(acecode::to_extended_length_path(file)), "after\n");
+}

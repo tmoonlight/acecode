@@ -34,7 +34,7 @@ TextSafeWriteResult safe_write_text_file(
 
     std::string pre_write_bytes;
     std::string error;
-    const bool existed = std::filesystem::exists(path_from_utf8(path));
+    const bool existed = std::filesystem::exists(long_path_for_io(path_from_utf8(path)));
     if (existed && !read_file_bytes(path, pre_write_bytes, error)) {
         return {false, error, false, false};
     }
@@ -80,7 +80,7 @@ TextSafeWriteResult safe_write_text_file(
         }
     } else {
         std::error_code ec;
-        std::filesystem::remove(path_from_utf8(path), ec);
+        std::filesystem::remove(long_path_for_io(path_from_utf8(path)), ec);
         if (ec) {
             return {false,
                 "[Error] Post-write round-trip verification failed for " + path +

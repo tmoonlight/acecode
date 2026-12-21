@@ -491,8 +491,9 @@ LineEndingStyle write_style_for(LineEndingStyle style) {
 
 } // namespace
 
+// 读写都经 long_path_for_io:深层目录里绝对路径超长的文件也能读写,短路径行为不变。
 bool read_file_bytes(const std::string& path, std::string& out, std::string& error) {
-    std::ifstream ifs(path_from_utf8(path), std::ios::binary);
+    std::ifstream ifs(long_path_for_io(path_from_utf8(path)), std::ios::binary);
     if (!ifs.is_open()) {
         error = "[Error] Cannot open file: " + path;
         return false;
@@ -502,7 +503,7 @@ bool read_file_bytes(const std::string& path, std::string& out, std::string& err
 }
 
 bool write_file_bytes(const std::string& path, const std::string& bytes, std::string& error) {
-    auto fs_path = path_from_utf8(path);
+    auto fs_path = long_path_for_io(path_from_utf8(path));
     auto parent = fs_path.parent_path();
     if (!parent.empty() && !std::filesystem::exists(parent)) {
         try {

@@ -11,6 +11,7 @@
 
 #include "workspace/files_handler.hpp"
 #include "utils/encoding.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -508,4 +509,63 @@ TEST(FilesHandler, ReadFileContentEmptyOk) {
     auto result = read_file_content(empty);
     ASSERT_TRUE(std::holds_alternative<std::string>(result));
     EXPECT_TRUE(std::get<std::string>(result).empty());
+}
+
+// 场景:工作区里有一串很深的目录,绝对路径超过 Windows 普通形态的 260 字符上限(用户反馈「在文件
+// 列表展示」到很深的文件夹就展不开;ACECode 不是 longPathAware 程序)。
+// 期望:超长的那几层照样报成 dir,一路往下都列得出来,最深处的文件有大小、能读出内容;
+// 返回的相对路径是普通形态的正斜杠路径,不带 `\\?\` 前缀。
+// 回归:以前超过 260 字符的那一层被报成 file(没有大小和修改时间),再往下列直接 not found。
+TEST(FilesHandler, ListDirectoryAndReadWorkBeyondMaxPath) {
+    TempDir tmp;
+    // 测试结束时连同超长部分一起删掉(普通形态的 remove_all 删不到 260 字符以外)。
+    struct LongTreeCleanup {
+        fs::path root;
+        ~LongTreeCleanup() {
+            std::error_code ec;
+            fs::remove_all(acecode::to_extended_length_path(root), ec);
+        }
+    } cleanup{tmp.path};
+
+    std::vector<std::string> segments;
+    fs::path deepest = tmp.path;
+    for (int i = 0; i < 8; ++i) {
+        segments.push_back("a_fairly_long_directory_name_for_testing_" + std::to_string(i));
+        deepest /= segments.back();
+    }
+    ASSERT_GT(deepest.native().size(), 300u);
+    fs::create_directories(acecode::to_extended_length_path(deepest));
+    {
+        std::ofstream ofs(acecode::to_extended_length_path(deepest / "Deep.java"), std::ios::binary);
+        ofs << "class Deep {}\n";
+    }
+
+    fs::path dir = tmp.path;
+    std::string dir_rel;
+    for (const auto& segment : segments) {
+        auto listed = list_directory(dir, tmp.path, /*show_hidden=*/false);
+        ASSERT_TRUE(std::holds_alternative<std::vector<FileEntry>>(listed)) << dir_rel;
+        const auto& entries = std::get<std::vector<FileEntry>>(listed);
+        ASSERT_EQ(entries.size(), 1u) << dir_rel;
+        const std::string expected = dir_rel.empty() ? segment : dir_rel + "/" + segment;
+        EXPECT_EQ(entries[0].kind, "dir") << expected;
+        EXPECT_EQ(entries[0].path, expected);
+        EXPECT_TRUE(entries[0].modified_ms.has_value()) << expected;
+        dir /= segment;
+        dir_rel = expected;
+    }
+
+    auto listed = list_directory(deepest, tmp.path, /*show_hidden=*/false);
+    ASSERT_TRUE(std::holds_alternative<std::vector<FileEntry>>(listed));
+    const auto& entries = std::get<std::vector<FileEntry>>(listed);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0].name, "Deep.java");
+    EXPECT_EQ(entries[0].kind, "file");
+    EXPECT_EQ(entries[0].path, dir_rel + "/Deep.java");
+    ASSERT_TRUE(entries[0].size.has_value());
+    EXPECT_EQ(*entries[0].size, 14u);
+
+    auto content = read_file_content(deepest / "Deep.java");
+    ASSERT_TRUE(std::holds_alternative<std::string>(content));
+    EXPECT_EQ(std::get<std::string>(content), "class Deep {}\n");
 }
