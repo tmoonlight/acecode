@@ -581,6 +581,11 @@ struct WebServer::Impl {
     // SessionStorage::get_project_dir 的限时版。
     std::string cwd_storage_hash(const std::string& cwd) const;
     std::string project_dir_for_cwd(const std::string& cwd) const;
+    // 会话记录文件的路径;文件不在返回空。见过一次之后不再访问磁盘。
+    std::string existing_session_jsonl_path(const std::string& project_dir,
+                                            const std::string& session_id) const;
+    mutable std::mutex session_files_mu;
+    mutable std::unordered_set<std::string> known_session_files;
     // 一个已登记工作区的会话所在目录;目录不在时按登记的 hash 找。
     std::string workspace_project_dir(const acecode::desktop::WorkspaceMeta& ws) const;
     // GET /api/sessions/:id/outputs 的增量扫描状态(自带锁)。
@@ -605,7 +610,23 @@ struct WebServer::Impl {
     std::optional<SessionMeta> find_session_meta_for_workspace(
         const acecode::desktop::WorkspaceMeta& ws,
         const std::string& id) const;
+    // 以下几个在 no_workspace_sessions.cpp,文件头说明了为什么要缓存。
     std::string no_workspace_cache_root() const;
+    // 无工作区会话工作目录的存储 hash;目录存在时记住,之后不再访问磁盘。
+    std::string no_workspace_storage_hash(const std::string& cwd) const;
+    // 全部无工作区会话的项目目录(每个会话一个)。
+    std::vector<std::string> no_workspace_project_dirs() const;
+    // 这些目录里的全部会话 meta,走缓存、每次只核对一部分目录;everything 为真时
+    // 全部核对。见 SidebarMetadataCache::read_scattered。
+    std::vector<SessionMeta> no_workspace_session_metas(bool everything = false) const;
+    // 在上面那份缓存里按 id 找一个无工作区会话,找到后重读它的 meta 文件。
+    std::optional<SessionMeta> cached_no_workspace_session_meta(const std::string& id,
+                                                                bool everything) const;
+    mutable std::mutex no_workspace_mu; // 保护下面四个
+    mutable std::string no_workspace_default_root;
+    mutable std::unordered_map<std::string, std::string> no_workspace_hashes;
+    mutable bool no_workspace_full_check_done = false;
+    mutable std::chrono::steady_clock::time_point no_workspace_full_check_at{};
     std::vector<SessionMeta> no_workspace_disk_sessions() const;
     // 无工作区的已归档会话,走归档索引而不是逐个目录整读。
     std::vector<SessionMeta> archived_no_workspace_disk_sessions() const;

@@ -2,6 +2,7 @@
 #include "session_storage.hpp"
 #include "archived_session_index.hpp"
 #include "inter_agent_message.hpp"
+#include "session_directory_changes.hpp"
 #include "session_load_metrics.hpp"
 #include "session_file_reader.hpp"
 #include "session_purge_listeners.hpp"
@@ -241,6 +242,7 @@ bool SessionStorage::write_meta(const std::string& meta_path, const SessionMeta&
     fs::create_directories(path_from_utf8(meta_path).parent_path(), ec);
     if (!atomic_write_file(meta_path, j.dump(2) + '\n')) return false;
     note_archived_session_meta(meta_path, meta); // 落盘之后再登记,见 archived_session_index.hpp
+    note_session_directory_changed(path_to_utf8(path_from_utf8(meta_path).parent_path()));
     return true;
 }
 
@@ -699,6 +701,7 @@ bool SessionStorage::purge_session_files(const std::string& project_dir,
     if (!remove_file(path_from_utf8(meta_path(project_dir, session_id)), "session metadata")) {
         return false;
     }
+    note_session_directory_changed(project_dir);
     notify_session_purged(project_dir, session_id);  // 记忆摘要据此撤回该会话的观察与条目
     return true;
 }

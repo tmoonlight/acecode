@@ -15,6 +15,10 @@ namespace acecode {
 // Discovery for SKILL.md documents. Thread-safe for concurrent reads and
 // reloads. Read APIs refresh from disk before returning so skill edits made
 // while ACECode is running are visible without restart or manual reload.
+//
+// 「重新读磁盘」是走一遍扫描根的目录;没变过的 SKILL.md 不再打开(见
+// skill_scan_cache.hpp)。一段代码里要连着读好几次时,外面套一个 SkillScanScope,
+// 目录也只走一遍。
 class SkillRegistry {
 public:
     SkillRegistry() = default;

@@ -4,6 +4,7 @@
 #include "skills/skill_init.hpp"
 #include "skills/skill_activation.hpp"
 #include "skills/skill_registry.hpp"
+#include "skills/skill_scan_cache.hpp"
 #include "skills/skill_usage_store.hpp"
 #include "utils/utf8_path.hpp"
 #include "utils/logger.hpp"
@@ -148,6 +149,7 @@ SkillToggleResult set_skill_enabled(const std::string& name,
                                        const std::string& config_path,
                                        const SkillRegistry* lookup_registry) {
     SkillToggleResult out;
+    SkillScanScope skill_scan;
 
     // 校验 name 是 "已知的":要么当前在 lookup registry(enabled),要么在
     // disabled list。lookup 缺省 = daemon 全局 registry。
@@ -186,6 +188,7 @@ SkillToggleResult set_skill_enabled(const std::string& name,
 
 std::optional<std::string> get_skill_body(const std::string& name,
                                             const SkillRegistry& registry) {
+    SkillScanScope skill_scan;
     if (!registry.find(name).has_value()) return std::nullopt;
     std::string body = registry.read_skill_body(name);
     return body;
@@ -210,7 +213,6 @@ nlohmann::json build_skills_payload_with_roots(
     SkillRegistry registry;
     registry.set_scan_roots(std::move(roots));
     registry.set_disabled({});
-    registry.scan();
 
     const std::unordered_set<std::string> disabled(
         disabled_list.begin(), disabled_list.end());

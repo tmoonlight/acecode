@@ -4,6 +4,7 @@
 #include "skills/skill_init.hpp"
 #include "skills/skill_activation.hpp"
 #include "skills/skill_registry.hpp"
+#include "skills/skill_scan_cache.hpp"
 #include "llm/tool_icons.hpp"
 #include "utils/logger.hpp"
 
@@ -96,6 +97,8 @@ ToolImpl create_skill_view_tool(SkillRegistry& registry,
             return ToolResult{err.dump(), false};
         }
 
+        // 找技能、读正文、列附属文件各要查一次目录,只走一遍磁盘。
+        SkillScanScope skill_scan;
         auto scoped_registry = ctx.skill_registry
             ? nullptr : workspace_registry_for_context(config, ctx);
         const SkillRegistry& active_registry = ctx.skill_registry

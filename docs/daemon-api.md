@@ -929,9 +929,18 @@ flat session-list routes retain their original protocol.
   should be included, e.g. `["loop:task-id"]`.
 - `reveal=session-id`: include the root containing this session, increasing the
   requested root page when necessary, and expand that root for a history target.
+- `if_revision=<revision>` (GET only): the `revision` of the response the client
+  last applied for the same parameters. When the content is unchanged the
+  response is only `{"unchanged": true, "revision": "<revision>"}`.
 
 Response: `{sessions, total, total_exact:true, has_more, sidebar_tree:true,
-visible_roots}`. `total` and `visible_roots` count non-pinned roots, while
+visible_roots, revision}`. `revision` is a fingerprint of the content, ignoring
+the per-row `timestamp_ms` (rows without a read record carry the current time
+there, so it differs on every request; a real status change always moves a
+cursor or the read state as well). The Web sidebar sends `if_revision` only from
+its 5-second timer and only for the no-workspace list, which can be thousands of
+rows; a refresh that follows a user action always asks for the full list, and so
+does one poll per minute. `total` and `visible_roots` count non-pinned roots, while
 `sessions` is a flat array containing those roots, the children of expanded
 roots, and separately pinned rows. Every non-pinned row adds `sidebar_key`,
 `sidebar_parent_key` (empty for roots), `sidebar_child_count`, `sidebar_rank`

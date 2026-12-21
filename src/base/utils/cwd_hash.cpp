@@ -120,15 +120,20 @@ std::string hash_normalized_cwd(const std::string& normalized) {
 
 } // namespace
 
-std::string normalize_cwd_for_hash(const std::string& cwd) {
+namespace {
+
+// 按文件系统解析路径。resolved 置真表示路径存在并且解析成功;否则原样返回。
+std::string resolve_cwd_identity(const std::string& cwd, bool& resolved) {
     namespace fs = std::filesystem;
 
+    resolved = false;
     std::string normalized = cwd;
     if (!normalized.empty()) {
         std::error_code ec;
 #ifdef _WIN32
         if (auto final_path = final_path_identity(normalized)) {
             normalized = *final_path;
+            resolved = true;
         } else {
 #endif
         fs::path p = path_from_utf8(normalized);
@@ -138,14 +143,21 @@ std::string normalize_cwd_for_hash(const std::string& cwd) {
             auto canonical = fs::weakly_canonical(p, ec);
             if (!ec && !canonical.empty()) {
                 normalized = path_to_utf8(canonical);
+                resolved = true;
             }
         }
 #ifdef _WIN32
         }
 #endif
     }
+    return normalized;
+}
 
-    return normalize_cwd_text(std::move(normalized));
+} // namespace
+
+std::string normalize_cwd_for_hash(const std::string& cwd) {
+    bool resolved = false;
+    return normalize_cwd_text(resolve_cwd_identity(cwd, resolved));
 }
 
 std::string compute_cwd_hash(const std::string& cwd) {
@@ -154,6 +166,13 @@ std::string compute_cwd_hash(const std::string& cwd) {
 
 std::string compute_cwd_hash_unresolved(const std::string& cwd) {
     return hash_normalized_cwd(normalize_cwd_text(cwd));
+}
+
+std::optional<std::string> compute_cwd_hash_if_resolved(const std::string& cwd) {
+    bool resolved = false;
+    std::string identity = resolve_cwd_identity(cwd, resolved);
+    if (!resolved) return std::nullopt;
+    return hash_normalized_cwd(normalize_cwd_text(std::move(identity)));
 }
 
 } // namespace acecode

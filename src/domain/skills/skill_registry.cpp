@@ -3,6 +3,7 @@
 #include "plugins/plugin_catalog.hpp"
 #include "utils/frontmatter.hpp"
 #include "skill_loader.hpp"
+#include "skill_scan_cache.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
@@ -20,6 +21,10 @@ namespace acecode {
 namespace {
 
 const std::array<std::string, 3> kExcludedDirs = {".git", ".github", ".hub"};
+// 技能自带脚本的依赖目录:里面不会有技能,却可能有上万个文件。扫描时不往里走
+// (一个带 node_modules 的技能,就能让每次扫描多枚举几千个目录)。和上面那组不同,
+// 这几个名字只管「不进去」,不参与 is_excluded_segment 对整条路径的判断。
+const std::array<std::string, 3> kDependencyDirs = {"node_modules", "__pycache__", ".venv"};
 
 bool is_excluded_segment(const fs::path& path) {
     for (const auto& part : path) {
@@ -75,6 +80,85 @@ void SkillRegistry::configure(
     allowed_ = std::move(allowed);
 }
 
+namespace {
+
+// 走一遍扫描根,按枚举顺序返回里面全部解析得出来的技能(还没按平台、禁用、
+// 允许名单和重名筛过:那些是各个注册表自己的策略,这一步的结果可以共用)。
+std::vector<SkillMetadata> walk_skill_root(const fs::path& root) {
+    std::vector<SkillMetadata> skills;
+    std::error_code ec;
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return skills;
+    note_skill_root_walk();
+
+    std::unordered_set<std::string> seen_files;
+    auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+    bool complete = !ec;
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (ec) { ec.clear(); complete = false; continue; }
+        // directory_entry 的无参 status/is_directory/is_regular_file 会在
+        // 目录项刚好被同步器、安装器或杀毒软件替换时抛 filesystem_error。
+        // Skill 扫描是 best-effort；单个瞬时不可读项不能终止 daemon。
+        std::error_code status_ec;
+        const fs::file_status status = it->status(status_ec);
+        if (status_ec) {
+            LOG_DEBUG(
+                "[skills] skipping transient directory entry '" +
+                path_to_utf8(it->path()) + "': " + status_ec.message());
+            complete = false;
+            continue;
+        }
+        if (fs::is_directory(status)) {
+            std::string name = path_to_utf8(it->path().filename());
+            for (const auto& ex : kExcludedDirs) {
+                if (name == ex) { it.disable_recursion_pending(); break; }
+            }
+            for (const auto& dependency : kDependencyDirs) {
+                if (name == dependency) { it.disable_recursion_pending(); break; }
+            }
+            continue;
+        }
+        if (!fs::is_regular_file(status)) continue;
+        if (it->path().filename() != "SKILL.md") continue;
+        if (is_excluded_segment(it->path())) continue;
+
+        seen_files.insert(path_to_utf8(it->path()));
+        // 修改时间和大小是枚举目录时带出来的,不用为它们再访问一次文件。
+        SkillFileStamp stamp;
+        std::error_code stamp_ec;
+        stamp.modified = it->last_write_time(stamp_ec);
+        if (!stamp_ec) stamp.size = it->file_size(stamp_ec);
+        auto meta = stamp_ec ? load_skill_from_dir(it->path().parent_path(), root)
+                             : load_skill_cached(it->path().parent_path(), root, stamp);
+        if (meta) skills.push_back(std::move(*meta));
+    }
+    // 中途出错时只看到了一部分文件,不能据此判断其余的技能已经删除。
+    if (complete && !ec) retain_cached_skills(root, seen_files);
+    return skills;
+}
+
+// 已启用插件的技能:每次都从进程快照取(按工作区分层),启停不需要重新 configure。
+std::vector<SkillMetadata> load_plugin_skills(const std::string& working_dir) {
+    std::vector<SkillMetadata> skills;
+    auto catalog = plugins::process_plugin_catalog(working_dir);
+    if (!catalog) return skills;
+    for (const auto& plugin : catalog->plugins) {
+        for (const auto& skill : plugin.components.skills) {
+            auto meta = load_skill_cached(skill.dir, plugin.root);
+            if (!meta) continue;
+            meta->name = plugins::plugin_qualified_name(plugin.name, skill.name);
+            meta->command_key = plugin_skill_command_key(plugin.name, skill.name);
+            meta->category = plugin.name;
+            meta->plugin = plugin.name;
+            meta->text_substitutions = plugins::plugin_text_substitutions(plugin, skill.dir);
+            if (meta->command_key.empty()) continue;
+            skills.push_back(std::move(*meta));
+        }
+    }
+    return skills;
+}
+
+} // namespace
+
 void SkillRegistry::refresh_from_disk() const {
     std::vector<fs::path> roots;
     std::unordered_set<std::string> disabled;
@@ -90,69 +174,36 @@ void SkillRegistry::refresh_from_disk() const {
 
     std::vector<SkillMetadata> found;
     std::unordered_set<std::string> seen_names;
+    const auto consider = [&found, &seen_names, &disabled, &allowed](const SkillMetadata& meta) {
+        if (!skill_matches_platform(meta.platforms)) return;
+        if (disabled.count(meta.name)) return;
+        if (allowed && allowed->count(meta.name) == 0) return;
+        if (!seen_names.insert(meta.name).second) return;
+        found.push_back(meta);
+    };
 
+    // 在扫描作用域里,同一个根(以及同一个工作区的插件技能)只读一遍磁盘。
+    SkillScanScope* scope = SkillScanScope::current();
     for (const auto& root : roots) {
-        std::error_code ec;
-        if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
-
-        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-             !ec && it != fs::recursive_directory_iterator();
-             it.increment(ec)) {
-            if (ec) { ec.clear(); continue; }
-            // directory_entry 的无参 status/is_directory/is_regular_file 会在
-            // 目录项刚好被同步器、安装器或杀毒软件替换时抛 filesystem_error。
-            // Skill 扫描是 best-effort；单个瞬时不可读项不能终止 daemon。
-            std::error_code status_ec;
-            const fs::file_status status = it->status(status_ec);
-            if (status_ec) {
-                LOG_DEBUG(
-                    "[skills] skipping transient directory entry '" +
-                    path_to_utf8(it->path()) + "': " + status_ec.message());
-                continue;
-            }
-            if (fs::is_directory(status)) {
-                std::string name = path_to_utf8(it->path().filename());
-                for (const auto& ex : kExcludedDirs) {
-                    if (name == ex) { it.disable_recursion_pending(); break; }
-                }
-                continue;
-            }
-            if (!fs::is_regular_file(status)) continue;
-            if (it->path().filename() != "SKILL.md") continue;
-            if (is_excluded_segment(it->path())) continue;
-
-            auto meta = load_skill_from_dir(it->path().parent_path(), root);
-            if (!meta) continue;
-            if (!skill_matches_platform(meta->platforms)) continue;
-            if (disabled.count(meta->name)) continue;
-            if (allowed && allowed->count(meta->name) == 0) continue;
-            if (seen_names.count(meta->name)) continue;
-
-            seen_names.insert(meta->name);
-            found.push_back(std::move(*meta));
+        const std::string key = path_to_utf8(root);
+        const std::vector<SkillMetadata>* shared = scope ? scope->find(key) : nullptr;
+        std::vector<SkillMetadata> walked;
+        if (!shared) {
+            walked = walk_skill_root(root);
+            shared = scope ? &scope->store(key, std::move(walked)) : &walked;
         }
+        for (const auto& meta : *shared) consider(meta);
     }
-
-    // 已启用插件的技能:每次刷新都从进程快照取(按工作区分层),启停不需要重新 configure。
-    if (auto catalog = plugins::process_plugin_catalog(working_dir)) {
-        for (const auto& plugin : catalog->plugins) {
-            for (const auto& skill : plugin.components.skills) {
-                auto meta = load_skill_from_dir(skill.dir, plugin.root);
-                if (!meta) continue;
-                meta->name = plugins::plugin_qualified_name(plugin.name, skill.name);
-                meta->command_key = plugin_skill_command_key(plugin.name, skill.name);
-                meta->category = plugin.name;
-                meta->plugin = plugin.name;
-                meta->text_substitutions = plugins::plugin_text_substitutions(plugin, skill.dir);
-                if (meta->command_key.empty()) continue;
-                if (!skill_matches_platform(meta->platforms)) continue;
-                if (disabled.count(meta->name)) continue;
-                if (allowed && allowed->count(meta->name) == 0) continue;
-                if (seen_names.count(meta->name)) continue;
-                seen_names.insert(meta->name);
-                found.push_back(std::move(*meta));
-            }
+    {
+        // 键里的换行不会出现在路径里,和扫描根的键不会撞。
+        const std::string key = "plugins\n" + working_dir;
+        const std::vector<SkillMetadata>* shared = scope ? scope->find(key) : nullptr;
+        std::vector<SkillMetadata> loaded;
+        if (!shared) {
+            loaded = load_plugin_skills(working_dir);
+            shared = scope ? &scope->store(key, std::move(loaded)) : &loaded;
         }
+        for (const auto& meta : *shared) consider(meta);
     }
 
     std::sort(found.begin(), found.end(), [](const SkillMetadata& a, const SkillMetadata& b) {

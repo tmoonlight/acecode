@@ -247,6 +247,97 @@ TEST_F(SidebarSessionsHttp, NoWorkspaceIsIsolatedAndLiveOriginsArePreserved) {
     EXPECT_EQ(get()["total"], 1);
 }
 
+// 场景:侧栏每 5 秒取一次列表。页面带上它上次拿到的内容指纹(if_revision)再来取:
+// 先是内容没变;然后一个会话被改了名;另外用一个对不上的指纹、以及拖动分组的
+// POST 请求各试一次。
+// 期望:每份完整结果都带 16 位的 revision;指纹对得上时只回 {unchanged, revision},
+// 不带会话行;内容变了(改名)就回完整结果,指纹也换了;指纹对不上回完整结果;
+// POST 永远回完整结果(它改了布局,页面要拿结果去替换)。
+// 回归:无工作区会话几千个时,这份列表有几 MB,原来每 5 秒整份重传一次。
+TEST_F(SidebarSessionsHttp, UnchangedListIsAnsweredWithItsRevisionOnly) {
+    record("alpha"); record("beta"); record("run-1", "daily");
+    const auto first = get();
+    ASSERT_TRUE(first.contains("revision"));
+    const auto revision = first["revision"].get<std::string>();
+    EXPECT_EQ(revision.size(), 16u);
+    EXPECT_EQ(first["sessions"].size(), 3u);
+    EXPECT_EQ(get()["revision"], revision) << "same content, same fingerprint";
+
+    const auto unchanged = get({{"if_revision", revision}});
+    EXPECT_EQ(unchanged, (json{{"unchanged", true}, {"revision", revision}}));
+
+    SessionMeta renamed;
+    renamed.id = "alpha"; renamed.cwd = cwd; renamed.title = "alpha renamed";
+    renamed.created_at = "alpha"; renamed.updated_at = "alpha";
+    const auto directory = SessionStorage::get_project_dir(cwd);
+    ASSERT_TRUE(SessionStorage::write_meta(SessionStorage::meta_path(directory, "alpha"), renamed));
+    const auto changed = get({{"if_revision", revision}});
+    EXPECT_FALSE(changed.contains("unchanged"));
+    ASSERT_EQ(changed["sessions"].size(), 3u);
+    EXPECT_NE(changed["revision"], revision);
+    bool saw_new_title = false;
+    for (const auto& row : changed["sessions"]) saw_new_title = saw_new_title || row.value("title", "") == "alpha renamed";
+    EXPECT_TRUE(saw_new_title);
+
+    EXPECT_EQ(get({{"if_revision", "0000000000000000"}})["sessions"].size(), 3u);
+    // 不同的参数是不同的一份结果:展开分组后多出执行记录,指纹不同。
+    const auto expanded = get({{"expanded", "[\"loop:daily\"]"}, {"if_revision", changed["revision"].get<std::string>()}});
+    EXPECT_FALSE(expanded.contains("unchanged"));
+
+    const auto moved = cpr::Post(cpr::Url{url(endpoint())}, cpr::Parameters{{"if_revision", changed["revision"].get<std::string>()}},
+        cpr::Header{{"Content-Type", "application/json"}},
+        cpr::Body{json{{"source", "session:beta"}, {"target", "session:alpha"}, {"placement", "before"}}.dump()},
+        cpr::Timeout{3000});
+    ASSERT_EQ(moved.status_code, 200) << moved.text;
+    EXPECT_TRUE(json::parse(moved.text).contains("sessions"));
+}
+
+// 场景:三个无工作区会话躺在磁盘上(每个会话一个工作目录、一个项目目录),没有一个
+// 在运行。取「任务」列表;然后其中一个被归档(本进程经 SessionStorage::write_meta
+// 写的 meta);再拿一个不存在的会话 id、和一个工作区会话的 id 去取历史记录。
+// 期望:列表里是三个会话,归档之后下一次取就只剩两个(本进程的改动不用等轮到);
+// 不存在的 id 和工作区会话的 id 都不会被当成无工作区会话(404 / 正常返回工作区记录),
+// 而且这两次查询都不需要把每个无工作区目录探一遍。
+TEST_F(SidebarSessionsHttp, NoWorkspaceTasksOnDiskAreListedAndFollowOwnChanges) {
+    const auto task_dir = [this](const std::string& id) {
+        const auto task_cwd = (std::filesystem::path(cache) / id).string();
+        std::filesystem::create_directories(task_cwd);
+        return std::pair<std::string, std::string>{task_cwd, SessionStorage::get_project_dir(task_cwd)};
+    };
+    const auto put_task = [&](const std::string& id, bool archived) {
+        const auto [task_cwd, directory] = task_dir(id);
+        SessionMeta meta;
+        meta.id = id; meta.cwd = task_cwd; meta.title = id; meta.no_workspace = true;
+        meta.created_at = id; meta.updated_at = id; meta.archived = archived;
+        std::filesystem::create_directories(directory);
+        ASSERT_TRUE(SessionStorage::write_meta(SessionStorage::meta_path(directory, id), meta));
+    };
+    put_task("task-1", false); put_task("task-2", false); put_task("task-3", false);
+    record("workspace-session");
+    const auto tasks = [this] {
+        const auto response = cpr::Get(cpr::Url{url("/api/session-sidebar")}, cpr::Timeout{3000});
+        EXPECT_EQ(response.status_code, 200) << response.text;
+        return json::parse(response.text);
+    };
+    auto page = tasks();
+    EXPECT_EQ(page["total"], 3);
+    ASSERT_EQ(page["sessions"].size(), 3u);
+    for (const auto& row : page["sessions"]) EXPECT_TRUE(row["no_workspace"].get<bool>());
+
+    put_task("task-2", true);
+    page = tasks();
+    EXPECT_EQ(page["total"], 2);
+    for (const auto& row : page["sessions"]) EXPECT_NE(row["id"], "task-2");
+
+    EXPECT_EQ(cpr::Get(cpr::Url{url("/api/sessions/no-such-session/messages")},
+                       cpr::Parameters{{"limit", "20"}}, cpr::Timeout{3000}).status_code, 404);
+    const auto compat = cpr::Get(cpr::Url{url("/api/sessions")}, cpr::Timeout{3000});
+    ASSERT_EQ(compat.status_code, 200) << compat.text;
+    int listed_tasks = 0;
+    for (const auto& row : json::parse(compat.text)) listed_tasks += row.value("no_workspace", false) ? 1 : 0;
+    EXPECT_EQ(listed_tasks, 2) << "the compatibility list reads the same cached tasks";
+}
+
 TEST_F(SidebarSessionsHttp, PinnedRepresentativeDoesNotConsumeRootSlotsOrHideHistory) {
     record("run-1", "daily"); record("run-2", "daily"); record("run-3", "daily");
     for (int i = 0; i < 6; ++i) record("normal-" + std::to_string(i));

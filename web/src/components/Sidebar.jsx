@@ -137,6 +137,7 @@ import {
   opencodePreviewTargets,
   pinnedRefreshTargets,
 } from '../lib/sidebarAuxiliaryFetch.js';
+import { createSidebarTaskListPoll } from '../lib/sidebarTaskListPoll.js';
 import {
   createSidebarSessionLoadPool,
   sidebarSessionLoadKey,
@@ -2044,6 +2045,9 @@ export function Sidebar({
     [activeRef, sessionSelectionIntent],
   );
   treeNavigationRef.current = selectedRevealTarget;
+  // 「任务」分区定时刷新的内容指纹:没变就不重传,见 lib/sidebarTaskListPoll.js。
+  const taskListPollRef = useRef(null);
+  if (!taskListPollRef.current) taskListPollRef.current = createSidebarTaskListPoll();
   const sidebarTreeOptions = useCallback((scope, limit) => {
     const prefix = `${scope}\u0000`;
     const target = treeNavigationRef.current;
@@ -2692,6 +2696,8 @@ export function Sidebar({
       return;
     }
     acceptSidebarTreePage(scope, page);
+    // 这份结果不是定时刷新取来的:界面上的任务列表不再等于上次定时刷新的那一份。
+    taskListPollRef.current.invalidate();
     const incoming = page.sessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession);
     setSessions(previous => retainUnrefreshedSidebarSessions(previous, incoming, {
       refreshNoWorkspace: true, pinnedByWorkspace: pinnedByWorkspaceRef.current,
@@ -2745,7 +2751,8 @@ export function Sidebar({
     return () => window.removeEventListener(SESSION_PIN_TOGGLE_EVENT, handler);
   }, [togglePinnedSession]);
 
-  const refresh = useCallback(async (preferredHash = null) => {
+  // polled:5 秒定时器触发的刷新。只有它可以对「任务」分区带内容指纹。
+  const refresh = useCallback(async (preferredHash = null, { polled = false } = {}) => {
     if (treeSavingRef.current || batchOperationRef.current || archiveOperationsRef.current.size > 0) return;
     const treeRevision = treeRevisionRef.current;
     const { activeWorkspaceHash, revealTarget } = refreshSelectionRef.current;
@@ -2877,7 +2884,10 @@ export function Sidebar({
         workspace.hash,
         startWorkspacePageLoad(workspace),
       ]));
-      const noWorkspaceListPromise = api.listSidebarSessions('', sidebarTreeOptions(NO_WORKSPACE_PIN_SCOPE, 0)).catch(() => null);
+      const noWorkspaceOptions = sidebarTreeOptions(NO_WORKSPACE_PIN_SCOPE, 0);
+      const noWorkspaceListPromise = api.listSidebarSessions(
+        '', taskListPollRef.current.requestOptions(noWorkspaceOptions, { polled }),
+      ).catch(() => null);
 
       const pinnedTargets = new Set(pinnedRefreshTargets(withActive, earlyVisibleWorkspaceHashes));
       const [pinnedPairs, noWorkspacePinnedIds] = await Promise.all([
@@ -2975,9 +2985,14 @@ export function Sidebar({
         // 所有等待结束后再检查代次，不能让这里较慢的请求造成旧摘要回写。
         const noWorkspaceResponse = await noWorkspaceListPromise;
         if (treeRevision !== treeRevisionRef.current) return;
+        // 「没变」和请求失败走同一条路:任务行保持原样,下面不替换、不重算。
         const noWorkspaceRaw = treeRevision === treeRevisionRef.current && noWorkspaceResponse
+          && !taskListPollRef.current.consumeUnchanged(noWorkspaceResponse)
           ? normalizeWorkspaceSessionListResponse(noWorkspaceResponse) : null;
-        if (noWorkspaceRaw) acceptSidebarTreePage(NO_WORKSPACE_PIN_SCOPE, noWorkspaceRaw);
+        if (noWorkspaceRaw) {
+          acceptSidebarTreePage(NO_WORKSPACE_PIN_SCOPE, noWorkspaceRaw);
+          taskListPollRef.current.noteApplied(noWorkspaceOptions, noWorkspaceResponse);
+        }
         const perWorkspace = settledPages.flatMap(({ workspace, sequence, result }) => {
           if (!result.ok || treeRevision !== treeRevisionRef.current) return [];
           if (sequence !== undefined && !sidebarWorkspacePageIsCurrent(
@@ -3017,7 +3032,12 @@ export function Sidebar({
           refreshNoWorkspace: !!noWorkspaceRaw,
         }));
         setStatusBySession((prev) => applySidebarSessionStatuses(prev, incoming));
-        syncRetainedSessionIds(incoming.filter((s) => s.active && s.id).map((s) => s.id));
+        // 「任务」这一轮没有新数据(内容没变,或请求失败)时,原来的任务行还留在界面上,
+        // 其中活跃会话的实时连接也要留着:只按这一轮拿到的行算,会把它们断开。
+        const liveRows = noWorkspaceRaw
+          ? incoming
+          : [...incoming, ...sessionsRef.current.filter(isNoWorkspaceSession)];
+        syncRetainedSessionIds(liveRows.filter((s) => s.active && s.id).map((s) => s.id));
       }
       catch { /* 鉴权失败不致命 */ }
       finally {
@@ -3197,7 +3217,7 @@ export function Sidebar({
 
   useEffect(() => {
     refresh();
-    const t = setInterval(() => refresh().catch(() => {}), 5000);
+    const t = setInterval(() => refresh(null, { polled: true }).catch(() => {}), 5000);
     return () => clearInterval(t);
   }, [refresh, revealTarget.workspaceHash, revealTarget.noWorkspace]);
 

@@ -1,6 +1,7 @@
 #include "skill_activation.hpp"
 
 #include "skill_registry.hpp"
+#include "skill_scan_cache.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -223,6 +224,8 @@ ExplicitSkillPromptExpansion inject_explicit_skill_instructions(
     const SkillRegistry& registry) {
     ExplicitSkillPromptExpansion result;
     result.prompt = user_text;
+    // 选中几个技能就要再按名字查几次,只走一遍磁盘。
+    SkillScanScope skill_scan;
     for (const auto& skill : collect_explicit_skill_mentions(user_text, registry)) {
         auto contents = registry.read_skill_text(skill.name);
         if (!contents.has_value()) {

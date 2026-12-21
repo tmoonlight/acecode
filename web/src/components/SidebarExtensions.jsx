@@ -66,8 +66,17 @@ function useSidebarExtensionCounts(workspaceHash) {
 
   useEffect(() => {
     refreshCounts().catch(() => {});
-    const timer = window.setInterval(() => refreshCounts().catch(() => {}), 15000);
-    return () => window.clearInterval(timer);
+    // 这里只为了显示个数,却要取完整的技能 / 模型 / 专家列表(技能列表要把技能目录
+    // 走一遍):一分钟一次足够,窗口不可见时不取,回到窗口时补一次。
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== 'hidden') refreshCounts().catch(() => {});
+    };
+    const timer = window.setInterval(refreshIfVisible, 60000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
   }, [refreshCounts]);
 
   return counts;

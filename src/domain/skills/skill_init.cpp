@@ -231,7 +231,6 @@ void initialize_skill_registry(SkillRegistry& skill_registry,
             packaged.set_scan_roots(prepended_roots);
             packaged.set_disabled({});
             packaged.set_allowed(std::nullopt);
-            packaged.scan();
             for (const auto& skill : packaged.list()) {
                 selected.insert(skill.name);
             }
@@ -252,7 +251,8 @@ void initialize_skill_registry(SkillRegistry& skill_registry,
         std::move(roots),
         std::move(effective_disabled),
         std::move(effective_allowed));
-    skill_registry.scan();
+    // 这里不预先扫描:每个读接口自己会读磁盘,预扫的结果没有人用。新建 / 恢复
+    // 会话都会经过这里,技能多的时候白走一遍目录就是点开会话时多等的那一段。
 }
 
 std::unordered_set<std::string> skill_root_keys(

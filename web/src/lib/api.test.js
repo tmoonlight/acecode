@@ -120,6 +120,10 @@ await run('sidebar queries retain expansion, pagination and reveal when URLSearc
     const move = { source: 'session:older', target: 'loop:每日 / + 简报', placement: 'inside' };
     await api.moveSidebarSession('工作区 / one', move, options);
     await api.listSidebarSessions('', { limit: 0, expanded: [], reveal: '' });
+    // 定时刷新带上次拿到的内容指纹;没有指纹时不出现这个参数。
+    await api.listSidebarSessions('', { limit: 0, ifRevision: '0123456789abcdef' });
+    assert.equal(calls[4].url.searchParams.get('if_revision'), '0123456789abcdef');
+    assert.equal(calls[3].url.searchParams.has('if_revision'), false);
     assert.equal(calls[0].url.pathname, '/api/workspaces/' + encodeURIComponent('工作区 / one') + '/session-sidebar');
     assert.equal(calls[1].url.pathname, '/api/session-sidebar');
     for (const index of [0, 1, 2]) {

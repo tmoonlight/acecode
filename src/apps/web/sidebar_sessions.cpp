@@ -8,12 +8,57 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <set>
+#include <string_view>
 
 namespace acecode::web {
 using nlohmann::json;
 
 namespace {
+
+// 侧栏列表内容的指纹。页面每 5 秒取一次列表,带上它上次拿到的指纹;内容没变就只
+// 回一句「没变」,几千行会话不用再传一遍,页面也不用再处理一遍。
+//
+// timestamp_ms 不算进指纹:没有已读记录的会话,这个字段填的是「现在」,每次请求都
+// 不一样。它只用来给状态排先后;状态真的变了,游标和已读 / 未读字段一定跟着变。
+void mix_text(std::uint64_t& hash, std::string_view text) {
+    for (const unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ULL; // FNV-1a 64
+    }
+    hash ^= 0xFF; // 分隔相邻的两段,"ab"+"c" 与 "a"+"bc" 不能算成一样
+    hash *= 1099511628211ULL;
+}
+
+void mix_json(std::uint64_t& hash, const json& value) {
+    if (value.is_object()) {
+        mix_text(hash, "{");
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            if (it.key() == "timestamp_ms") continue;
+            mix_text(hash, it.key());
+            mix_json(hash, it.value());
+        }
+        mix_text(hash, "}");
+    } else if (value.is_array()) {
+        mix_text(hash, "[");
+        for (const auto& item : value) mix_json(hash, item);
+        mix_text(hash, "]");
+    } else if (value.is_string()) {
+        mix_text(hash, value.get_ref<const std::string&>());
+    } else {
+        mix_text(hash, value.dump());
+    }
+}
+
+std::string content_revision(const json& body) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    mix_json(hash, body);
+    static const char* const digits = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int index = 15; index >= 0; --index, hash >>= 4) out[index] = digits[hash & 0xF];
+    return out;
+}
 
 // 行对应的定时任务运行:普通行看自己的 loop_execution,分组行看它最新的那次运行。
 std::string sidebar_row_loop_run_id(const json& row) {
@@ -60,18 +105,10 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
     timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
     // 这里不拿全局锁:读 meta 是整个请求里最慢的一步(冷读每个文件几毫秒),缓存按
     // 目录各自加锁,一个项目读得慢、或者目录连不上,都不该让别的项目的列表跟着等。
-    std::vector<std::string> directories;
-    std::string workspace_dir;
-    if (no_workspace) {
-        // 无工作区会话的目录都在数据目录下面,不会连不上,直接算。
-        for (const auto& cwd : list_no_workspace_session_cwds(no_workspace_cache_root())) {
-            directories.push_back(SessionStorage::get_project_dir(cwd));
-        }
-    } else {
-        workspace_dir = workspace_project_dir(ws);
-        directories.push_back(workspace_dir);
-    }
-    const auto metas = sidebar_metadata_cache.read(directories);
+    // 无工作区会话每个一个目录,走分批核对的那条路(no_workspace_sessions.cpp)。
+    const std::string workspace_dir = no_workspace ? std::string{} : workspace_project_dir(ws);
+    const auto metas = no_workspace ? no_workspace_session_metas()
+                                    : sidebar_metadata_cache.read({workspace_dir});
     std::map<std::string, const SessionMeta*> by_id;
     json summaries = json::array();
     const auto pin_path = no_workspace ? no_workspace_pinned_sessions_path()
@@ -270,7 +307,12 @@ crow::response WebServer::Impl::handle_sidebar_sessions(const crow::request& req
         auto body = sidebar_session_page(ws, no_workspace, parse_session_list_limit(req.url_params.get("limit")),
                                          std::move(expanded), raw_reveal ? raw_reveal : "", move);
         const auto error = body.value("error", std::string{});
-        return respond(error.empty() ? 200 : error == "SIDEBAR_SAVE_FAILED" ? 500 : 409, body);
+        if (!error.empty()) return respond(error == "SIDEBAR_SAVE_FAILED" ? 500 : 409, body);
+        const std::string revision = content_revision(body);
+        const auto* known = req.method == crow::HTTPMethod::GET ? req.url_params.get("if_revision") : nullptr;
+        if (known && revision == known) return respond(200, {{"unchanged", true}, {"revision", revision}});
+        body["revision"] = revision;
+        return respond(200, body);
     } catch (const json::exception&) {
         return respond(400, {{"error", "invalid sidebar request"}});
     }

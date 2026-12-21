@@ -14,6 +14,14 @@ namespace acecode {
 std::optional<SkillMetadata> load_skill_from_dir(const std::filesystem::path& dir,
                                                  const std::filesystem::path& scan_root);
 
+// 解析一个已知是普通文件的 SKILL.md(调用方刚从目录枚举里拿到它,不再探测一次)。
+// 读不出内容时返回 nullopt 并把 *unreadable 置真:那可能只是一时被占用,调用方
+// 不该把这次失败记成「这个文件不是技能」。
+std::optional<SkillMetadata> parse_skill_file(const std::filesystem::path& skill_md,
+                                              const std::filesystem::path& dir,
+                                              const std::filesystem::path& scan_root,
+                                              bool* unreadable = nullptr);
+
 // Return the current runtime OS identifier used for platform filtering
 // ("windows", "macos", "linux", or "unknown").
 std::string current_platform_identifier();

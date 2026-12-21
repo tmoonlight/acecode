@@ -7,6 +7,7 @@
 #include "prompt/memory_prompt.hpp"
 #include "prompt/mesh_swarm_prompts.hpp"
 #include "skills/skill_registry.hpp"
+#include "skills/skill_scan_cache.hpp"
 #include "skills/skill_activation.hpp"
 #include "skills/skill_usage_store.hpp"
 #include "session/request_context_record.hpp"
@@ -187,6 +188,8 @@ std::string ApiRequestBuilder::static_system_prompt(const RequestContextOptions&
 }
 
 std::vector<ChatMessage> ApiRequestBuilder::initial_context(const RequestContextOptions& options) const {
+    // 下面要读好几次技能目录(画图说明、休眠名单、技能索引),只走一遍磁盘。
+    SkillScanScope skill_scan;
     std::vector<ChatMessage> context;
 
     std::string system_prompt = static_system_prompt(options);
@@ -247,6 +250,9 @@ std::vector<ChatMessage> ApiRequestBuilder::initial_context(const RequestContext
 RequestBuildInputs ApiRequestBuilder::capture(
     const RequestContextOptions& options, std::vector<ChatMessage> history,
     bool emergency_profile) {
+    // 组一次请求要读四五次技能目录(画图说明、休眠名单、两份技能索引),只走一遍
+    // 磁盘;几次读到的也因此是同一份目录状态。
+    SkillScanScope skill_scan;
     RequestBuildInputs inputs;
     inputs.emergency_profile = emergency_profile;
     inputs.session_cache_key = options.memory_session_key.empty()

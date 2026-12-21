@@ -8,6 +8,7 @@ import * as sidebarSessions from './sidebarSessions.js';
 import * as sidebarTree from './sidebarSessionTree.js';
 import * as pinnedSessions from './pinnedSessions.js';
 import * as auxiliaryFetch from './sidebarAuxiliaryFetch.js';
+import { createSidebarTaskListPoll } from './sidebarTaskListPoll.js';
 import { applyStatusUpdate } from './sessionStatus.js';
 import { createWorkspaceFolderOrderController } from './workspaceFolderOrder.js';
 import { noteActiveWorkspaces } from './sidebarSort.js';
@@ -49,7 +50,7 @@ const compactPage = () => ({ sessions: sessions(5), total: 20, has_more: true })
 
 function fixture({
   initialSessions = sessions(5), loaded = true, noWorkspace, pinned, cachedPinnedIds = [],
-  workspaceList, otherWorkspaces = [],
+  workspaceList, otherWorkspaces = [], noWorkspaceResponses = [],
 } = {}) {
   const workspace = { hash: 'w', cwd: '/fixture', active: true };
   const state = {
@@ -58,6 +59,7 @@ function fixture({
     totals: new Map(), statuses: new Map(), workspaces: [workspace, ...otherWorkspaces],
     expandedSessionLists: new Map(),
     retainedSyncs: [],
+    noWorkspaceQueries: [],
   };
   const requests = [];
   const context = vm.createContext({
@@ -69,7 +71,15 @@ function fixture({
     api: {
       listWorkspaces: () => workspaceList?.promise || Promise.resolve([workspace, ...otherWorkspaces]),
       listSidebarSessions: (hash, query) => {
-        if (!hash) return noWorkspace?.promise || Promise.resolve([]);
+        if (!hash) {
+          state.noWorkspaceQueries.push(query);
+          if (noWorkspaceResponses.length) {
+            // 函数项在取用时才执行(用来给出一个失败的请求)。
+            const next = noWorkspaceResponses.shift();
+            return typeof next === 'function' ? next() : Promise.resolve(next);
+          }
+          return noWorkspace?.promise || Promise.resolve([]);
+        }
         const request = { hash, query, ...deferred() };
         requests.push(request);
         return request.promise;
@@ -107,6 +117,7 @@ function fixture({
     sessionListDisclosureCompactRef: new Set(),
     opencodePreviewProbedRef: new Set(),
     pinnedByWorkspaceRef: new Map([['w', cachedPinnedIds]]), pinnedOrderItemsRef: [],
+    taskListPollRef: createSidebarTaskListPoll(),
   };
   for (const [name, current] of Object.entries(refs)) context[name] = { current };
   // structural = 生产代码里用 useStructuralState 声明的状态:内容不变时不写入。
@@ -444,7 +455,8 @@ test('runtime promotion and internal workspace selection do not change refresh d
 });
 
 test('sidebar default session list is explicitly scoped to no-workspace tasks', () => {
-  assert.match(source, /api.listSidebarSessions\('', sidebarTreeOptions\(NO_WORKSPACE_PIN_SCOPE, 0\)\)/);
+  assert.match(source, /const noWorkspaceOptions = sidebarTreeOptions\(NO_WORKSPACE_PIN_SCOPE, 0\);/);
+  assert.match(source, /api\.listSidebarSessions\(\s*'', taskListPollRef\.current\.requestOptions\(noWorkspaceOptions, \{ polled \}\),/);
   assert.doesNotMatch(source, /api.listSessions\(\)/);
 });
 
@@ -557,6 +569,104 @@ test('a rejected desktop activation clears loading and still loads that workspac
   assert.equal(state.loading.has('w'), false);
   assert.equal(state.loaded.has('w'), true);
   assert.equal(state.sessions.length, 2);
+});
+
+// 场景:「任务」分区有几千个无工作区会话,侧栏每 5 秒刷新一次。第一次刷新拿到完整
+// 的任务列表(带内容指纹 r1);之后两次定时刷新时服务端的内容没变;再之后有一个
+// 任务被改了名(指纹变成 r2)。
+// 期望:定时刷新带上 r1;服务端答「没变」时任务行原样保留,会话列表和状态一次都
+// 不写入(界面不重算);内容变了的那次拿到完整结果并替换,之后带的指纹换成 r2。
+// 回归:原来每 5 秒把全部任务(3000 个时 3.9 MB)整份取回、解析、逐行比对一遍。
+test('a polled refresh skips an unchanged task list and applies a changed one', async () => {
+  const task = (id, title) => ({ id, no_workspace: true, title, updated_at: '2026-09-20T00:00:00Z' });
+  const first = { sessions: [task('task-a', 'A'), task('task-b', 'B')], sidebar_tree: true, total: 2, revision: 'r1' };
+  const renamed = { sessions: [task('task-a', 'A renamed'), task('task-b', 'B')], sidebar_tree: true, total: 2, revision: 'r2' };
+  const { context, state, requests } = fixture({
+    noWorkspaceResponses: [first, { unchanged: true, revision: 'r1' }, { unchanged: true, revision: 'r1' }, renamed,
+      { unchanged: true, revision: 'r2' }],
+  });
+  const run = async (options) => {
+    const done = options ? context.refresh(null, options) : context.refresh();
+    await nextTask();
+    requests.splice(0).forEach((request) => request.resolve(compactPage()));
+    await done;
+  };
+  const taskTitles = () => state.sessions.filter((session) => session.no_workspace).map((session) => session.title);
+
+  await run();
+  assert.deepEqual(taskTitles(), ['A', 'B']);
+  assert.equal(state.noWorkspaceQueries[0].ifRevision, undefined, 'the first load has nothing to compare with');
+
+  const rowsBefore = state.sessions;
+  const writesBefore = { sessions: state.writes.sessions, statuses: state.writes.statuses };
+  await run({ polled: true });
+  await run({ polled: true });
+  assert.equal(state.noWorkspaceQueries[1].ifRevision, 'r1');
+  assert.equal(state.noWorkspaceQueries[2].ifRevision, 'r1');
+  assert.equal(state.sessions, rowsBefore, 'an unchanged answer must not replace the session list');
+  assert.deepEqual({ sessions: state.writes.sessions, statuses: state.writes.statuses }, writesBefore);
+  assert.deepEqual(taskTitles(), ['A', 'B'], 'task rows stay while the server reports no change');
+
+  await run({ polled: true });
+  assert.equal(state.noWorkspaceQueries[3].ifRevision, 'r1');
+  assert.deepEqual(taskTitles(), ['A renamed', 'B']);
+  await run({ polled: true });
+  assert.equal(state.noWorkspaceQueries[4].ifRevision, 'r2');
+  assert.deepEqual(taskTitles(), ['A renamed', 'B']);
+});
+
+// 场景:一个无工作区任务正开着(active),侧栏靠 retainSession 保持它的实时连接。之后
+// 几次定时刷新服务端都答「没变」,又有一次请求失败。
+// 期望:这几轮里它一直在「要保持连接」的名单上。
+// 回归(加内容指纹时差点引入):名单只按这一轮拿到的行算,而「没变」的那一轮没有
+// 任务行,开着的任务会被断开实时连接,状态要等下一次完整刷新才更新。
+test('an unchanged or failed task poll keeps live connections of open tasks', async () => {
+  const open = { id: 'task-open', no_workspace: true, active: true, title: 'open', updated_at: '2026-09-20T00:00:00Z' };
+  const idle = { id: 'task-idle', no_workspace: true, title: 'idle', updated_at: '2026-09-19T00:00:00Z' };
+  const { context, state, requests } = fixture({
+    noWorkspaceResponses: [
+      { sessions: [open, idle], sidebar_tree: true, total: 2, revision: 'r1' },
+      { unchanged: true, revision: 'r1' },
+      () => Promise.reject(new Error('offline')),
+    ],
+  });
+  const run = async (options) => {
+    const done = options ? context.refresh(null, options) : context.refresh();
+    await nextTask();
+    requests.splice(0).forEach((request) => request.resolve(compactPage()));
+    await done;
+  };
+  await run();
+  assert.deepEqual([...state.retainedSyncs.at(-1)], ['task-open']);
+  await run({ polled: true });
+  assert.deepEqual([...state.retainedSyncs.at(-1)], ['task-open'], 'unchanged answer');
+  await run({ polled: true });
+  assert.deepEqual([...state.retainedSyncs.at(-1)], ['task-open'], 'failed request');
+});
+
+// 场景:用户刚做了一个操作(改名、新建、归档),代码随后调用不带 polled 的 refresh();
+// 或者定时刷新的参数变了(展开了一个分组)。
+// 期望:这两种刷新都不带指纹,拿服务端完整的一份 —— 操作之后界面上可能有先行改动,
+// 必须用完整结果对齐;参数不同的结果本来就不是同一份。
+test('a refresh after a user action, or with other options, always asks for the full task list', async () => {
+  const task = { id: 'task-a', no_workspace: true, title: 'A', updated_at: '2026-09-20T00:00:00Z' };
+  const page = (revision) => ({ sessions: [task], sidebar_tree: true, total: 1, revision });
+  const { context, state, requests } = fixture({ noWorkspaceResponses: [page('r1'), page('r1'), page('r1')] });
+  const run = async (options) => {
+    const done = options ? context.refresh(null, options) : context.refresh();
+    await nextTask();
+    requests.splice(0).forEach((request) => request.resolve(compactPage()));
+    await done;
+  };
+  await run({ polled: true });
+  await run();
+  assert.equal(state.noWorkspaceQueries[1].ifRevision, undefined, 'an explicit refresh never sends the fingerprint');
+  context.sidebarTreeOptions = (scope, limit) => ({ limit, expanded: ['loop:daily'] });
+  await run({ polled: true });
+  assert.equal(state.noWorkspaceQueries[2].ifRevision, undefined, 'different options are a different list');
+  // 生产代码里,不经过定时刷新替换任务列表的那条路(拖动、归档、定位)要作废指纹。
+  assert.match(source, /treeApplyRef\.current = \(scope, page\) => \{[\s\S]*?taskListPollRef\.current\.invalidate\(\);/);
+  assert.match(source, /setInterval\(\(\) => refresh\(null, \{ polled: true \}\)\.catch/);
 });
 
 let failures = 0;

@@ -4,6 +4,7 @@
 #include "config/config.hpp"
 #include "skills/skill_init.hpp"
 #include "skills/skill_activation.hpp"
+#include "skills/skill_scan_cache.hpp"
 #include "utils/utf8_path.hpp"
 #include "skills/skill_registry.hpp"
 #include "utils/encoding.hpp"
@@ -37,7 +38,6 @@ void initialize_global_skill_registry(SkillRegistry& registry,
     } else {
         registry.set_allowed(std::nullopt);
     }
-    registry.scan();
 }
 
 } // namespace
@@ -113,6 +113,8 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
         }
         out["commands"] = std::move(command_arr);
 
+        // 工作区注册表和全局注册表的扫描根大半重合,各根只走一遍。
+        SkillScanScope skill_scan;
         std::vector<SkillMetadata> entries;
         std::unordered_set<std::string> seen;
         // 斜杠菜单按来源分组(项目技能排最前),归属规则与设置 > 技能同一份。

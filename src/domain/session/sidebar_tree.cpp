@@ -1,5 +1,6 @@
 #include "sidebar_tree.hpp"
 
+#include "session_directory_changes.hpp"
 #include "utils/atomic_file.hpp"
 #include "utils/paths.hpp"
 
@@ -258,6 +259,14 @@ constexpr auto kIndexSaveInterval = std::chrono::minutes(5);
 constexpr auto kIndexFreshWindow = std::chrono::seconds(2);
 constexpr int kIndexVersion = 1;
 
+// read_scattered:最近更新的这么多个会话所在的目录每次都核对。
+constexpr std::size_t kScatteredRecent = 32;
+// 其余目录大约这么多次调用轮完一遍,但每次至少核对 kScatteredMinBudget 个
+// (目录不多时就是每次全部核对)。
+constexpr std::size_t kScatteredRounds = 32;
+constexpr std::size_t kScatteredMinBudget = 64;
+constexpr const char* kScatteredIndexName = "scattered-sessions.json";
+
 bool is_meta_filename(const std::string& name) {
     return name.size() >= 10 && name.compare(name.size() - 10, 10, ".meta.json") == 0;
 }
@@ -309,12 +318,7 @@ void SidebarMetadataCache::load_index(const std::string& path, Directory& dir) c
         for (const auto& [name, record] : document.at("files").items()) {
             if (!is_meta_filename(name)) continue;
             Entry entry;
-            entry.modified = from_index_stamp(record.at("modified").get<std::int64_t>());
-            entry.size = record.at("size").get<std::uintmax_t>();
-            const auto& raw = record.at("meta");
-            if (!raw.is_object()) continue;
-            entry.meta = SessionStorage::meta_from_json(raw);
-            entry.raw = raw.dump(-1, ' ', false, json::error_handler_t::replace);
+            if (!decode_index_entry(record, entry)) continue;
             loaded.emplace(name, std::move(entry));
         }
     } catch (const json::exception&) {
@@ -322,6 +326,25 @@ void SidebarMetadataCache::load_index(const std::string& path, Directory& dir) c
     }
     dir.entries = std::move(loaded);
     dir.saved_at = std::chrono::steady_clock::now();
+}
+
+bool SidebarMetadataCache::decode_index_entry(const json& record, Entry& entry) {
+    entry.modified = from_index_stamp(record.at("modified").get<std::int64_t>());
+    entry.size = record.at("size").get<std::uintmax_t>();
+    const auto& raw = record.at("meta");
+    if (!raw.is_object()) return false;
+    entry.meta = SessionStorage::meta_from_json(raw);
+    entry.raw = raw.dump(-1, ' ', false, json::error_handler_t::replace);
+    return true;
+}
+
+bool SidebarMetadataCache::encode_index_entry(const Entry& entry, json& record) {
+    // 存原文(解析成 JSON 对象嵌进去)。读不出来的文件不进索引,每次启动重读一个。
+    auto raw = json::parse(entry.raw, nullptr, false);
+    if (!raw.is_object()) return false;
+    record = {{"modified", index_stamp(entry.modified)}, {"size", entry.size},
+              {"meta", std::move(raw)}};
+    return true;
 }
 
 void SidebarMetadataCache::save_index_if_due(const std::string& path, Directory& dir) const {
@@ -336,11 +359,8 @@ void SidebarMetadataCache::save_index_if_due(const std::string& path, Directory&
     std::size_t skipped = 0;
     for (const auto& [name, entry] : dir.entries) {
         if (entry.modified > fresh_after) { ++skipped; continue; }
-        // 存原文(解析成 JSON 对象嵌进去)。读不出来的文件不进索引,每次启动重读一个。
-        auto raw = json::parse(entry.raw, nullptr, false);
-        if (!raw.is_object()) continue;
-        files[name] = {{"modified", index_stamp(entry.modified)}, {"size", entry.size},
-                       {"meta", std::move(raw)}};
+        json record;
+        if (encode_index_entry(entry, record)) files[name] = std::move(record);
     }
     const json document = {{"version", kIndexVersion}, {"directory", path}, {"files", std::move(files)}};
     std::error_code ec;
@@ -390,8 +410,205 @@ bool SidebarMetadataCache::refresh(const std::string& path, Directory& dir) {
             ++it;
         }
     }
+    dir.partial = false;
     save_index_if_due(path, dir);
     return true;
+}
+
+std::string SidebarMetadataCache::scattered_index_path() const {
+    if (index_dir_.empty()) return {};
+    return path_to_utf8(path_from_utf8(index_dir_) / kScatteredIndexName);
+}
+
+// 和单目录的那份一样只是缓存:对不上就整份不用。不同的是这里的条目会先被拿来用、
+// 之后才轮到核对(见 read_scattered),所以最近更新的会话总是第一批核对。
+void SidebarMetadataCache::load_scattered_index(const std::string& parent) {
+    const auto file = scattered_index_path();
+    if (file.empty()) return;
+    std::ifstream input(path_from_utf8(file), std::ios::binary);
+    if (!input) return;
+    std::map<std::string, Entries> loaded;
+    try {
+        const auto document = json::parse(input);
+        if (!document.is_object() || document.value("version", 0) != kIndexVersion
+            || document.value("parent", std::string{}) != parent) return;
+        for (const auto& [directory, files] : document.at("directories").items()) {
+            if (!files.is_object()) continue;
+            Entries entries;
+            for (const auto& [name, record] : files.items()) {
+                if (!is_meta_filename(name)) continue;
+                Entry entry;
+                if (!decode_index_entry(record, entry)) continue;
+                entries.emplace(name, std::move(entry));
+            }
+            if (!entries.empty()) loaded.emplace(directory, std::move(entries));
+        }
+    } catch (const json::exception&) {
+        return;
+    }
+    scattered_index_ = std::move(loaded);
+    // 刚读进来的这份就算存过了:启动后的头几个小改动不值得马上把整份重写一遍。
+    scattered_saved_ = true;
+    scattered_saved_at_ = std::chrono::steady_clock::now();
+}
+
+void SidebarMetadataCache::save_scattered_index_if_due(
+    const std::vector<std::string>& directories,
+    const std::vector<std::shared_ptr<Directory>>& slots) {
+    if (scattered_unsaved_ == 0 || directories.empty()) return;
+    const auto file = scattered_index_path();
+    if (file.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (scattered_saved_ && now - scattered_saved_at_ < kIndexSaveInterval) return;
+    const auto fresh_after = std::filesystem::file_time_type::clock::now() - kIndexFreshWindow;
+    json listed = json::object();
+    std::size_t skipped = 0;
+    for (std::size_t index = 0; index < directories.size(); ++index) {
+        auto& dir = *slots[index];
+        std::lock_guard<std::mutex> lock(dir.mu);
+        json files = json::object();
+        for (const auto& [name, entry] : dir.entries) {
+            if (entry.modified > fresh_after) { ++skipped; continue; }
+            json record;
+            if (encode_index_entry(entry, record)) files[name] = std::move(record);
+        }
+        if (files.empty()) continue;
+        listed[path_to_utf8(path_from_utf8(directories[index]).filename())] = std::move(files);
+    }
+    const json document = {
+        {"version", kIndexVersion},
+        {"parent", path_to_utf8(path_from_utf8(directories.front()).parent_path())},
+        {"directories", std::move(listed)},
+    };
+    std::error_code ec;
+    std::filesystem::create_directories(path_from_utf8(index_dir_), ec);
+    // 写不进去不影响列表,只是下次启动要逐个目录重读;等下一个间隔再试。
+    atomic_write_file(file, document.dump(-1, ' ', false, json::error_handler_t::replace), false, true);
+    scattered_unsaved_ = skipped;
+    scattered_saved_ = true;
+    scattered_saved_at_ = now;
+}
+
+std::size_t SidebarMetadataCache::last_scattered_checks() {
+    std::lock_guard<std::mutex> serial(scattered_mu_);
+    return scattered_checks_;
+}
+
+std::vector<SessionMeta> SidebarMetadataCache::read_scattered(
+    const std::vector<std::string>& directories, bool everything) {
+    std::lock_guard<std::mutex> serial(scattered_mu_);
+    scattered_checks_ = 0;
+    if (!scattered_index_loaded_ && !directories.empty() && !index_dir_.empty()) {
+        scattered_index_loaded_ = true;
+        load_scattered_index(path_to_utf8(path_from_utf8(directories.front()).parent_path()));
+    }
+
+    std::vector<std::shared_ptr<Directory>> slots;
+    slots.reserve(directories.size());
+    std::set<std::string> current(directories.begin(), directories.end());
+    {
+        std::lock_guard<std::mutex> lock(map_mu_);
+        // 上次有、这次没有的目录:会话已经删掉了,缓存跟着丢。
+        for (const auto& path : scattered_paths_) {
+            if (current.count(path) == 0) directories_.erase(path);
+        }
+        for (const auto& path : directories) {
+            auto& slot = directories_[path];
+            if (!slot) slot = std::make_shared<Directory>();
+            slots.push_back(slot);
+        }
+    }
+    scattered_paths_ = std::move(current);
+
+    // 没被列进「必须核对」的目录:先按最近更新挑几个,再按最久没核对挑一批。
+    struct Waiting {
+        std::size_t index = 0;
+        bool checked = false;
+        std::uint64_t tick = 0;
+        std::string newest;
+    };
+    std::vector<std::size_t> selected;
+    std::vector<Waiting> waiting;
+    std::vector<std::uint64_t> stamps(directories.size(), 0);
+    for (std::size_t index = 0; index < directories.size(); ++index) {
+        auto& dir = *slots[index];
+        stamps[index] = session_directory_change_stamp(directories[index]);
+        std::lock_guard<std::mutex> lock(dir.mu);
+        if (!dir.index_loaded) {
+            // 小目录没有单独的落盘索引,这里认领合存的那一份里属于它的条目。
+            dir.index_loaded = true;
+            if (dir.entries.empty() && !scattered_index_.empty()) {
+                const auto saved = scattered_index_.find(
+                    path_to_utf8(path_from_utf8(directories[index]).filename()));
+                if (saved != scattered_index_.end()) {
+                    dir.entries = std::move(saved->second);
+                    scattered_index_.erase(saved);
+                }
+            }
+        }
+        if (everything || dir.partial || (!dir.checked && dir.entries.empty())
+            || stamps[index] != dir.change_stamp) {
+            selected.push_back(index);
+            continue;
+        }
+        Waiting item{index, dir.checked, dir.checked_tick, {}};
+        for (const auto& [name, entry] : dir.entries) {
+            const auto& stamp = entry.meta.updated_at.empty() ? entry.meta.created_at
+                                                              : entry.meta.updated_at;
+            if (stamp > item.newest) item.newest = stamp;
+        }
+        waiting.push_back(std::move(item));
+    }
+    scattered_index_.clear(); // 没被认领的是已经不存在的目录
+
+    const auto recent = std::min(kScatteredRecent, waiting.size());
+    std::partial_sort(waiting.begin(), waiting.begin() + static_cast<std::ptrdiff_t>(recent),
+                      waiting.end(), [](const Waiting& a, const Waiting& b) {
+                          if (a.newest != b.newest) return a.newest > b.newest;
+                          return a.index < b.index;
+                      });
+    const auto budget = std::min(
+        waiting.size() - recent,
+        std::max(kScatteredMinBudget, (directories.size() + kScatteredRounds - 1) / kScatteredRounds));
+    const auto rest = waiting.begin() + static_cast<std::ptrdiff_t>(recent);
+    std::partial_sort(rest, rest + static_cast<std::ptrdiff_t>(budget), waiting.end(),
+                      [](const Waiting& a, const Waiting& b) {
+                          if (a.checked != b.checked) return !a.checked;
+                          if (a.tick != b.tick) return a.tick < b.tick;
+                          return a.index < b.index;
+                      });
+    for (std::size_t item = 0; item < recent + budget; ++item) selected.push_back(waiting[item].index);
+
+    for (const auto index : selected) {
+        auto& dir = *slots[index];
+        std::lock_guard<std::mutex> lock(dir.mu);
+        const auto unsaved_before = dir.unsaved;
+        if (!refresh(directories[index], dir)) {
+            // 目录不在了(会话被删、或者项目目录还没建出来):缓存里的内容不能再用。
+            std::error_code ec;
+            if (!std::filesystem::exists(path_from_utf8(directories[index]), ec) && !ec
+                && !dir.entries.empty()) {
+                dir.entries.clear();
+                ++dir.unsaved;
+            }
+        }
+        if (dir.unsaved > unsaved_before) scattered_unsaved_ += dir.unsaved - unsaved_before;
+        dir.checked = true;
+        dir.checked_tick = ++scattered_tick_;
+        dir.change_stamp = stamps[index];
+        ++scattered_checks_;
+    }
+
+    std::vector<SessionMeta> result;
+    result.reserve(directories.size());
+    for (const auto& slot : slots) {
+        std::lock_guard<std::mutex> lock(slot->mu);
+        for (const auto& [name, entry] : slot->entries) {
+            if (!entry.meta.id.empty()) result.push_back(entry.meta);
+        }
+    }
+    save_scattered_index_if_due(directories, slots);
+    return result;
 }
 
 std::vector<SessionMeta> SidebarMetadataCache::read(const std::vector<std::string>& directories) {
@@ -521,6 +738,7 @@ std::vector<RecentSession> SidebarMetadataCache::recent(
                 continue;
             }
             if (found != cache.end()) cache.erase(found);
+            dir.partial = true; // 这个文件下面不一定补读,见 Directory::partial
             unread.push_back({modified, size, file.path(), std::move(name), &dir, &scope});
         }
         // 枚举中途出错时只看到了一部分文件,不能据此删缓存。

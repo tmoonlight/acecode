@@ -573,9 +573,14 @@ void WebServer::Impl::register_skills() {
                 } else {
                     ws = compatibility_workspace();
                 }
-                std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
-                arr = build_skills_payload(*deps.app_config, ws->cwd,
-                                           deps.skill_usage_store);
+                // 扫描技能目录要读磁盘,技能多的时候不短,不能在配置锁里做:持共享锁
+                // 期间只要有一个写配置的请求在等,后面所有读配置的请求都排在它后面。
+                AppConfig config;
+                {
+                    std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
+                    config = *deps.app_config;
+                }
+                arr = build_skills_payload(config, ws->cwd, deps.skill_usage_store);
             }
             crow::response r(arr.dump());
             r.add_header("Content-Type", "application/json");
@@ -689,11 +694,14 @@ void WebServer::Impl::register_commands() {
             }
             SkillRegistry empty_registry;
             const auto& registry = deps.skill_registry ? *deps.skill_registry : empty_registry;
-            json payload;
-            {
+            // 同上:先拷配置,读技能目录放到配置锁外面。
+            std::optional<AppConfig> config;
+            if (deps.app_config) {
                 std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
-                payload = build_commands_payload(registry, workspace_cwd, deps.app_config);
+                config = *deps.app_config;
             }
+            const json payload =
+                build_commands_payload(registry, workspace_cwd, config ? &*config : nullptr);
             crow::response r(payload.dump());
             r.add_header("Content-Type", "application/json");
             return with_cors(req, std::move(r));

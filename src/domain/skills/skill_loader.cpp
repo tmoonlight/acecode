@@ -58,9 +58,16 @@ std::string first_non_empty_body_line(const std::string& body) {
 }
 
 std::string derive_category(const fs::path& skill_dir, const fs::path& scan_root) {
-    std::error_code ec;
-    auto rel = fs::relative(skill_dir, scan_root, ec);
-    if (ec) return "";
+    // 扫描时 skill_dir 就是从 scan_root 往下枚举出来的,按字面取相对路径即可。
+    // fs::relative 会先把两边各规范化一遍(各开一次文件句柄),技能多的时候光这一步
+    // 就是上千次磁盘访问;只有字面上不在根下面时(调用方自己拼的路径)才退回它。
+    fs::path rel = skill_dir.lexically_relative(scan_root);
+    if (rel.empty() || *rel.begin() == "..") {
+        std::error_code ec;
+        rel = fs::relative(skill_dir, scan_root, ec);
+        if (ec) return "";
+    }
+    if (rel == ".") return "";
     auto it = rel.begin();
     if (it == rel.end()) return "";
     // rel = "<category>/<name>" (at minimum two components) → first segment
@@ -152,12 +159,20 @@ std::optional<SkillMetadata> load_skill_from_dir(const fs::path& dir,
                                                  const fs::path& scan_root) {
     fs::path skill_md = dir / "SKILL.md";
     std::error_code ec;
-    if (!fs::exists(skill_md, ec) || !fs::is_regular_file(skill_md, ec)) {
+    if (!fs::is_regular_file(skill_md, ec)) {
         return std::nullopt;
     }
+    return parse_skill_file(skill_md, dir, scan_root);
+}
 
+std::optional<SkillMetadata> parse_skill_file(const fs::path& skill_md,
+                                              const fs::path& dir,
+                                              const fs::path& scan_root,
+                                              bool* unreadable) {
+    if (unreadable) *unreadable = false;
     std::string chunk = read_frontmatter_chunk(skill_md);
     if (chunk.empty()) {
+        if (unreadable) *unreadable = true;
         LOG_WARN("[skills] Empty or unreadable SKILL.md: " + path_to_utf8(skill_md));
         return std::nullopt;
     }

@@ -996,18 +996,12 @@ std::string WebServer::Impl::projects_dir() const {
     return path_to_utf8(path_from_utf8(get_acecode_dir()) / "projects");
 }
 
-std::string WebServer::Impl::no_workspace_cache_root() const {
-    return deps.no_workspace_cache_root.empty()
-        ? default_no_workspace_cache_root()
-        : deps.no_workspace_cache_root;
-}
-
 std::string WebServer::Impl::cwd_storage_hash(const std::string& cwd) const {
     // 无工作区会话每个一个目录,都在本机数据目录下面,不会连不上:直接算。
     // 走探测缓存的话每个目录第一次都要起一个后台线程,几百个会话就是几百个线程。
     const std::string root = no_workspace_cache_root();
     if (!root.empty() && cwd.size() > root.size() && cwd.compare(0, root.size(), root) == 0) {
-        return compute_cwd_hash(cwd);
+        return no_workspace_storage_hash(cwd);
     }
     return cwd_probes.hash(cwd);
 }
@@ -1285,18 +1279,26 @@ void append_loop_execution(json& target,
     };
 }
 
-std::string existing_session_jsonl_path(const std::string& project_dir,
-                                        const std::string& session_id) {
+} // namespace
+
+std::string WebServer::Impl::existing_session_jsonl_path(const std::string& project_dir,
+                                                         const std::string& session_id) const {
     if (project_dir.empty() || session_id.empty()) return {};
-    const std::string path = SessionStorage::session_path(project_dir, session_id);
+    std::string path = SessionStorage::session_path(project_dir, session_id);
+    {
+        std::lock_guard<std::mutex> lock(session_files_mu);
+        if (known_session_files.count(path)) return path;
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path_from_utf8(path), ec) || ec) {
         return {};
     }
+    // 记录文件在就记住:会话列表每一行都要问一次,会话上千时每 5 秒就是上千次磁盘
+    // 访问。记录文件只会随会话一起删除,那时这一行也不在列表里了。
+    std::lock_guard<std::mutex> lock(session_files_mu);
+    known_session_files.insert(path);
     return path;
 }
-
-} // namespace
 
 json WebServer::Impl::session_info_to_json(const SessionInfo& s, const SessionMeta* m) const {
     json o;
@@ -1798,28 +1800,6 @@ json WebServer::Impl::sessions_for_workspace(const acecode::desktop::WorkspaceMe
     return arr;
 }
 
-std::vector<SessionMeta> WebServer::Impl::no_workspace_disk_sessions() const {
-    std::vector<SessionMeta> out;
-    for (const auto& cwd : list_no_workspace_session_cwds(no_workspace_cache_root())) {
-        for (const auto& meta : SessionStorage::list_session_metadata(SessionStorage::get_project_dir(cwd))) {
-            if (meta.no_workspace) out.push_back(meta);
-        }
-    }
-    return out;
-}
-
-std::vector<SessionMeta> WebServer::Impl::archived_no_workspace_disk_sessions() const {
-    // 目录清单只在索引还没补建时才需要;无工作区会话每个一个目录,列一遍不便宜。
-    return list_archived_no_workspace_session_metadata(
-        projects_dir(), [cache_root = no_workspace_cache_root()] {
-            std::vector<std::string> dirs;
-            for (const auto& cwd : list_no_workspace_session_cwds(cache_root)) {
-                dirs.push_back(SessionStorage::get_project_dir(cwd));
-            }
-            return dirs;
-        });
-}
-
 // 旧实现对每个工作区各调一次 sessions_for_workspace(include_no_workspace=true):
 // 每个工作区的全部会话 meta 整读一遍,无工作区会话(每个会话一个目录)还要按
 // 工作区个数重复枚举。实测 20 个工作区 + 372 个无工作区会话时,为了下拉框里的
@@ -1873,8 +1853,8 @@ json WebServer::Impl::recent_feedback_sessions(
         }
     }
 
-    for (const auto& cwd : list_no_workspace_session_cwds(no_workspace_cache_root())) {
-        scopes.push_back({SessionStorage::get_project_dir(cwd), std::string{}, true});
+    for (auto& project_dir : no_workspace_project_dirs()) {
+        scopes.push_back({std::move(project_dir), std::string{}, true});
     }
     std::vector<RecentSession> disk;
     disk = sidebar_metadata_cache.recent(
@@ -1894,13 +1874,6 @@ json WebServer::Impl::recent_feedback_sessions(
     json sessions = json::array();
     for (auto& row : rows) sessions.push_back(std::move(row.body));
     return sessions;
-}
-
-std::optional<SessionMeta>
-WebServer::Impl::find_no_workspace_session_meta(const std::string& id) const {
-    // 逻辑在 session 层(session_registry.hpp 的同名函数);
-    // 空 cache_root 由被调方回退 default_no_workspace_cache_root()。
-    return acecode::find_no_workspace_session_meta(id, deps.no_workspace_cache_root);
 }
 
 bool WebServer::Impl::session_entry_matches_workspace(const SessionEntry& entry,
@@ -2457,7 +2430,7 @@ std::vector<std::string> WebServer::Impl::session_ids_for_no_workspace(
         const auto active = deps.session_registry ? deps.session_registry->acquire(id) : nullptr;
         const auto cwd = active ? active->cwd : no_workspace_session_cwd(id, no_workspace_cache_root());
         const auto meta = SessionStorage::read_meta(
-            SessionStorage::meta_path(SessionStorage::get_project_dir(cwd), id));
+            SessionStorage::meta_path(project_dir_for_cwd(cwd), id));
         if (!meta.id.empty()) return meta.no_workspace && !meta.archived && meta.parent_session_id.empty();
         return active && active->no_workspace && active->parent_session_id.empty();
     });

@@ -648,4 +648,252 @@ TEST_F(SidebarMetaIndex, ConcurrentReadersOfOneDirectoryOpenItsFilesOnce) {
     EXPECT_EQ(shared_rows.load(), 120u);
     EXPECT_EQ(other_rows.load(), 10u);
 }
+
+// 无工作区会话的夹具:每个会话一个项目目录(「一个目录一个会话,目录有几百上千个」)。
+// 会话 id 和目录名用同一个编号,updated_at 随编号递增(编号越大越新)。
+class ScatteredSessions : public SidebarMetaIndex {
+protected:
+    static std::string number(int index) {
+        char buffer[16];
+        std::snprintf(buffer, sizeof(buffer), "%04d", index);
+        return buffer;
+    }
+    static std::string task_id(int index) { return "t" + number(index); }
+    static std::string stamp_of(int index) {
+        // 每个编号隔一分钟,保证 updated_at 互不相同、顺序与编号一致。
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "2020-11-%02dT%02d:%02d:00Z",
+                      1 + index / 1440, (index / 60) % 24, index % 60);
+        return buffer;
+    }
+    // 不经过 SessionStorage::write_meta 直接写文件:模拟「别的进程改了这个会话」。
+    // 本进程经 write_meta 的改动会登记到 session_directory_changes,那是另一条路。
+    static void write_as_other_process(const std::string& directory, const std::string& id,
+                                       const std::string& title, const std::string& updated_at) {
+        SessionMeta meta;
+        meta.id = id;
+        meta.title = title;
+        meta.created_at = "2020-10-01T00:00:00Z";
+        meta.updated_at = updated_at;
+        meta.no_workspace = true;
+        std::ofstream out(path_from_utf8(SessionStorage::meta_path(directory, id)),
+                          std::ios::binary | std::ios::trunc);
+        out << SessionStorage::meta_to_json(meta).dump(2) << '\n';
+        out.close();
+        settle(directory, id);
+    }
+    std::vector<std::string> make_tasks(int count) {
+        // 目录名带上本用例的随机标记:「本进程改过哪些目录」是按目录名记的进程级
+        // 记录(真实目录名是工作目录的 hash,不会重复),不同用例不能共用目录名。
+        const std::string tag = std::to_string(std::random_device{}());
+        std::vector<std::string> directories;
+        for (int index = 0; index < count; ++index) {
+            directories.push_back(dir("task-" + tag + "-" + number(index)));
+            write_as_other_process(directories.back(), task_id(index), "title " + number(index),
+                                   stamp_of(index));
+        }
+        return directories;
+    }
+    static std::string title_of(const std::vector<SessionMeta>& rows, const std::string& id) {
+        const auto found = std::find_if(rows.begin(), rows.end(),
+                                        [&id](const SessionMeta& meta) { return meta.id == id; });
+        return found == rows.end() ? std::string{"<missing>"} : found->title;
+    }
+};
+
+// 场景:20 个无工作区会话(目录不多),另一个进程改了其中最旧的一个的标题。
+// 期望:每次调用都把 20 个目录全部核对,改动下一次调用就能看到 —— 会话少的用户
+// 行为和原来的 read() 完全一样,分批核对只在目录多起来之后才生效。
+TEST_F(ScatteredSessions, SmallSetIsFullyCheckedOnEveryCall) {
+    const auto directories = make_tasks(20);
+    SidebarMetadataCache cache;
+    ASSERT_EQ(cache.read_scattered(directories).size(), 20u);
+    EXPECT_EQ(cache.last_scattered_checks(), 20u);
+
+    write_as_other_process(directories[0], task_id(0), "renamed elsewhere, longer", stamp_of(0));
+    const auto rows = cache.read_scattered(directories);
+    EXPECT_EQ(cache.last_scattered_checks(), 20u);
+    EXPECT_EQ(title_of(rows, task_id(0)), "renamed elsewhere, longer");
+}
+
+// 场景:400 个无工作区会话,侧栏连续刷新;期间本进程给一个很旧的会话改了名
+// (SessionStorage::write_meta),又永久删除了另一个旧会话(purge_session_files)。
+// 期望:第一次每个目录都读(400 个 meta 各打开一次);之后每次只核对一小部分目录
+// (最近更新的 32 个 + 轮到的 64 个),一个 meta 都不重读;本进程自己的改名和删除
+// 不用等轮到,下一次刷新就反映出来。
+// 回归:用户反馈无工作区会话两三千个时整个界面卡 —— 侧栏每 5 秒把每个会话的目录
+// 各枚举一遍(3000 个会话实测每次 0.7 秒,慢机器上更久),改名 / 归档这类自己的操作
+// 如果要等轮到才显示,又会出现「刚归档的会话过一会儿冒回来」。
+TEST_F(ScatteredSessions, LargeSetChecksASliceButShowsOwnChangesAtOnce) {
+    const auto directories = make_tasks(400);
+    SidebarMetadataCache cache;
+
+    std::vector<SessionMeta> rows;
+    EXPECT_EQ(opened_by([&] { rows = cache.read_scattered(directories); }), 400u);
+    EXPECT_EQ(rows.size(), 400u);
+    EXPECT_EQ(cache.last_scattered_checks(), 400u);
+
+    EXPECT_EQ(opened_by([&] { rows = cache.read_scattered(directories); }), 0u);
+    EXPECT_EQ(rows.size(), 400u);
+    EXPECT_EQ(cache.last_scattered_checks(), 96u); // 32 个最近的 + 64 个轮到的
+
+    // 编号 200 既不在最近 32 个里,也还没轮到(刚核对过的是 0..63)。
+    put(directories[200], task_id(200), stamp_of(200), true, "renamed here");
+    std::string error;
+    ASSERT_TRUE(SessionStorage::purge_session_files(directories[201], task_id(201), &error)) << error;
+    EXPECT_EQ(opened_by([&] { rows = cache.read_scattered(directories); }), 1u);
+    EXPECT_EQ(cache.last_scattered_checks(), 98u); // 多出来的两个是刚改过的目录
+    EXPECT_EQ(rows.size(), 399u);
+    EXPECT_EQ(title_of(rows, task_id(200)), "renamed here");
+    EXPECT_EQ(title_of(rows, task_id(201)), "<missing>");
+}
+
+// 场景:400 个无工作区会话,另一个进程(桌面版每个工作区一个 daemon)改了两个会话:
+// 一个是最近更新的,一个很旧。
+// 期望:最近更新的那个下一次刷新就是新内容(最近的 32 个每次都核对);旧的那个
+// 最多一轮之内看到(其余目录 64 个一批轮着核对,368 个目录 6 次轮完);
+// everything = true 时不等轮转,当场全部核对。
+TEST_F(ScatteredSessions, ChangesFromAnotherProcessShowWithinOneRound) {
+    const auto directories = make_tasks(400);
+    SidebarMetadataCache cache;
+    ASSERT_EQ(cache.read_scattered(directories).size(), 400u);
+
+    write_as_other_process(directories[399], task_id(399), "newest renamed elsewhere", stamp_of(399));
+    write_as_other_process(directories[300], task_id(300), "old one renamed elsewhere", stamp_of(300));
+    auto rows = cache.read_scattered(directories);
+    EXPECT_EQ(title_of(rows, task_id(399)), "newest renamed elsewhere");
+
+    int calls = 1;
+    while (title_of(rows, task_id(300)) != "old one renamed elsewhere" && calls < 20) {
+        rows = cache.read_scattered(directories);
+        ++calls;
+    }
+    EXPECT_EQ(title_of(rows, task_id(300)), "old one renamed elsewhere");
+    EXPECT_LE(calls, 7);
+
+    write_as_other_process(directories[100], task_id(100), "found by a full check", stamp_of(100));
+    rows = cache.read_scattered(directories, /*everything=*/true);
+    EXPECT_EQ(cache.last_scattered_checks(), 400u);
+    EXPECT_EQ(title_of(rows, task_id(100)), "found by a full check");
+}
+
+// 场景:列表里多了一个新会话的目录(新建任务),又少了一个目录(会话连同工作目录
+// 被删掉);另有一个会话的项目目录整个不在了,但清单里还列着它。
+// 期望:新目录当场读进来,不用等轮到;不在清单里的目录的会话立刻消失;项目目录
+// 不在了的会话在轮到核对时消失,不会一直留在缓存里。
+TEST_F(ScatteredSessions, DirectoriesAddedAndRemovedAreFollowedAtOnce) {
+    auto directories = make_tasks(200);
+    SidebarMetadataCache cache;
+    ASSERT_EQ(cache.read_scattered(directories).size(), 200u);
+
+    directories.push_back(dir("task-new"));
+    write_as_other_process(directories.back(), "brand-new", "new task", "2020-12-01T00:00:00Z");
+    auto rows = cache.read_scattered(directories);
+    EXPECT_EQ(rows.size(), 201u);
+    EXPECT_EQ(title_of(rows, "brand-new"), "new task");
+
+    directories.erase(directories.begin() + 10);
+    rows = cache.read_scattered(directories);
+    EXPECT_EQ(rows.size(), 200u);
+    EXPECT_EQ(title_of(rows, task_id(10)), "<missing>");
+
+    std::filesystem::remove_all(path_from_utf8(directories[50]));
+    rows = cache.read_scattered(directories, /*everything=*/true);
+    EXPECT_EQ(rows.size(), 199u);
+}
+
+// 场景:400 个无工作区会话。daemon 第一次启动读完之后退出;停着的时候另一个进程
+// 改了最新的那个会话和一个很旧的会话;然后 daemon 重启(新的缓存对象,只共享落盘
+// 的索引目录)。
+// 期望:重启后的第一次读取一个旧 meta 都不打开就给出全部 400 个会话(用落盘的那
+// 一份),只核对一小部分目录;最新的那个会话当场就是改过的内容(最近更新的先核对,
+// 用户眼前那几行总是准的);旧的那个在一轮之内纠正过来。
+// 回归:无工作区会话的目录每个只有一个 meta,达不到单目录落盘索引的门槛,所以每次
+// 启动都要把几千个 meta 逐个打开(3000 个会话实测 15 秒),期间「任务」一直显示加载中。
+TEST_F(ScatteredSessions, RestartServesFromTheSavedIndexAndChecksRecentFirst) {
+    const auto directories = make_tasks(400);
+    const auto index_dir = path_to_utf8(root_ / "index");
+    {
+        SidebarMetadataCache first;
+        first.set_index_dir(index_dir);
+        EXPECT_EQ(opened_by([&] { EXPECT_EQ(first.read_scattered(directories).size(), 400u); }), 400u);
+    }
+    ASSERT_TRUE(std::filesystem::exists(root_ / "index" / "scattered-sessions.json"));
+
+    write_as_other_process(directories[399], task_id(399), "newest changed while stopped", stamp_of(399));
+    write_as_other_process(directories[5], task_id(5), "old one changed while stopped", stamp_of(5));
+
+    SidebarMetadataCache restarted;
+    restarted.set_index_dir(index_dir);
+    std::vector<SessionMeta> rows;
+    // 只重读核对时发现变了的文件:最新的那个必在其中,旧的那个轮到才读。
+    EXPECT_LE(opened_by([&] { rows = restarted.read_scattered(directories); }), 2u);
+    EXPECT_EQ(rows.size(), 400u);
+    EXPECT_EQ(restarted.last_scattered_checks(), 96u);
+    EXPECT_EQ(title_of(rows, task_id(399)), "newest changed while stopped");
+    EXPECT_EQ(title_of(rows, task_id(123)), "title 0123");
+
+    int calls = 1;
+    while (title_of(rows, task_id(5)) != "old one changed while stopped" && calls < 20) {
+        rows = restarted.read_scattered(directories);
+        ++calls;
+    }
+    EXPECT_EQ(title_of(rows, task_id(5)), "old one changed while stopped");
+    EXPECT_LE(calls, 7);
+}
+
+// 场景:落盘的那份索引是别的数据目录留下的(上级目录不同),或者文件坏了。
+// 期望:当它不存在,逐个目录读 meta,结果正确 —— 索引只是缓存,认不出来就不用。
+TEST_F(ScatteredSessions, IndexFromAnotherLocationOrCorruptIsIgnored) {
+    const auto directories = make_tasks(120);
+    const auto index_dir = path_to_utf8(root_ / "index");
+    std::filesystem::create_directories(root_ / "index");
+    const auto index_file = root_ / "index" / "scattered-sessions.json";
+    {
+        json wrong = {{"version", 1}, {"parent", "Z:/somewhere/else"},
+                      {"directories", {{"task-0000", {{task_id(0) + ".meta.json",
+                          {{"modified", 1}, {"size", 1}, {"meta", {{"id", task_id(0)}, {"title", "stale"}}}}}}}}}};
+        std::ofstream(index_file, std::ios::binary) << wrong.dump();
+    }
+    {
+        SidebarMetadataCache cache;
+        cache.set_index_dir(index_dir);
+        std::vector<SessionMeta> rows;
+        EXPECT_EQ(opened_by([&] { rows = cache.read_scattered(directories); }), 120u);
+        EXPECT_EQ(title_of(rows, task_id(0)), "title 0000");
+    }
+    std::ofstream(index_file, std::ios::binary | std::ios::trunc) << "{\"version\":1,\"direct";
+    SidebarMetadataCache cache;
+    cache.set_index_dir(index_dir);
+    std::vector<SessionMeta> rows;
+    EXPECT_EQ(opened_by([&] { rows = cache.read_scattered(directories); }), 120u);
+    EXPECT_EQ(rows.size(), 120u);
+}
+
+// 场景:反馈弹窗的「最近会话」(recent)和侧栏(read_scattered)共用一份缓存。
+// 一个旧会话被别的进程改了之后,先打开反馈弹窗:它只补读排得进前几名的文件,
+// 这个旧会话变过的 meta 被它从缓存里拿掉、却没有读回来。
+// 期望:随后侧栏刷新时这个会话仍然在,而且是新内容 —— 缓存不完整的目录下一次
+// 必须核对,不能等轮到。
+// 回归(改成分批核对时引入的风险):不处理的话,这个会话会从「任务」列表里消失
+// 一两分钟,直到轮到它的目录。
+TEST_F(ScatteredSessions, DirectoryLeftIncompleteByRecentIsReadAgain) {
+    const auto directories = make_tasks(400);
+    SidebarMetadataCache cache;
+    ASSERT_EQ(cache.read_scattered(directories).size(), 400u);
+
+    // 把文件的修改时间拨到三十年前:recent 认为「修改时间比当前第 3 名的 updated_at
+    // 还旧的文件排不进来」,所以不会去读它。
+    write_as_other_process(directories[200], task_id(200), "changed, but too old to rank", stamp_of(200));
+    std::filesystem::last_write_time(
+        path_from_utf8(SessionStorage::meta_path(directories[200], task_id(200))),
+        std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 365 * 30));
+    std::vector<SessionDirectoryScope> scopes;
+    for (const auto& directory : directories) scopes.push_back({directory, "", true});
+    ASSERT_EQ(cache.recent(scopes, 3).size(), 3u);
+
+    const auto rows = cache.read_scattered(directories);
+    EXPECT_EQ(rows.size(), 400u);
+    EXPECT_EQ(title_of(rows, task_id(200)), "changed, but too old to rank");
+}
 } // namespace

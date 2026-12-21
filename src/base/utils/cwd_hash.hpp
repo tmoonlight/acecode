@@ -12,6 +12,7 @@
 //   2) 反斜杠→正斜杠 + 全部小写(Windows 大小写不敏感文件系统)+ 去尾斜杠。
 // SessionStorage::compute_project_hash 委托到这里。
 
+#include <optional>
 #include <string>
 
 namespace acecode {
@@ -26,5 +27,10 @@ std::string compute_cwd_hash(const std::string& cwd);
 // 跳过第 1 步、完全不访问文件系统的 hash。路径不存在或连不上时,
 // compute_cwd_hash 得到的就是这个值;给不能被磁盘拖住的调用方在探测超时后用。
 std::string compute_cwd_hash_unresolved(const std::string& cwd);
+
+// 目录确实存在、路径已经按文件系统解析过时才返回 hash(与 compute_cwd_hash 的结果
+// 相同),否则返回空。只有这种结果可以长期记住:不存在的路径算出来的是未解析形态
+// 的 hash,等目录建出来、而它的上级又是 junction / subst / 映射盘时,结果会变。
+std::optional<std::string> compute_cwd_hash_if_resolved(const std::string& cwd);
 
 } // namespace acecode

@@ -390,6 +390,7 @@ import './sidebarWorkspaceSessions.test.js';
 import './sidebarWorkspaceRefresh.test.js';
 import './sidebarWorkspaceAttention.test.js';
 import './sidebarAuxiliaryFetch.test.js';
+import './sidebarTaskListPoll.test.js';
 import './sidebarTitleMarquee.test.js';
 import './sidebarTitleMarqueeArchitecture.test.js';
 import './sessionHoverDetails.test.js';

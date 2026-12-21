@@ -128,6 +128,27 @@ The LLM is expected to call `skills_list` when a task looks skill-shaped, then `
 
 Both fields default to empty and the whole block may be omitted.
 
+## How skills are read
+
+Every read of the skill catalogue (`list`, `find`, the skill index in a model
+request, the slash menu, `skill_view`) looks at the disk again, so a skill you
+add, edit or delete shows on the next read without a restart. Two things keep
+that cheap when there are hundreds of skills
+(`src/domain/skills/skill_scan_cache.hpp`):
+
+- A `SKILL.md` whose modification time and size have not changed is not opened
+  again; its parsed frontmatter is reused across all sessions and requests. A
+  file written less than three seconds ago is parsed every time, so a same-size
+  rewrite on a filesystem with coarse timestamps is still seen.
+- One model request, one `/api/commands` or `/api/skills` call and one
+  `skill_view` call each walk the skill directories once (`SkillScanScope`),
+  however many times they consult the catalogue.
+
+The walk does not descend into `node_modules`, `__pycache__` or `.venv`: a
+skill's bundled dependencies are not skills, and can be tens of thousands of
+files. Do not wrap a `SkillScanScope` around anything that waits for the user or
+the model; inside a scope the catalogue is one fixed view of the disk.
+
 ## Runtime commands
 
 - `/skills` — open the full-screen capability center on the Skills tab.
