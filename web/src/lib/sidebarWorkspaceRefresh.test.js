@@ -9,6 +9,7 @@ import * as sidebarTree from './sidebarSessionTree.js';
 import * as pinnedSessions from './pinnedSessions.js';
 import * as auxiliaryFetch from './sidebarAuxiliaryFetch.js';
 import { createSidebarTaskListPoll } from './sidebarTaskListPoll.js';
+import * as taskPaging from './sidebarTaskPaging.js';
 import { applyStatusUpdate } from './sessionStatus.js';
 import { createWorkspaceFolderOrderController } from './workspaceFolderOrder.js';
 import { noteActiveWorkspaces } from './sidebarSort.js';
@@ -50,7 +51,7 @@ const compactPage = () => ({ sessions: sessions(5), total: 20, has_more: true })
 
 function fixture({
   initialSessions = sessions(5), loaded = true, noWorkspace, pinned, cachedPinnedIds = [],
-  workspaceList, otherWorkspaces = [], noWorkspaceResponses = [],
+  workspaceList, otherWorkspaces = [], noWorkspaceResponses = [], taskSort = 'manual',
 } = {}) {
   const workspace = { hash: 'w', cwd: '/fixture', active: true };
   const state = {
@@ -60,11 +61,14 @@ function fixture({
     expandedSessionLists: new Map(),
     retainedSyncs: [],
     noWorkspaceQueries: [],
+    taskOverflow: [],
+    expandedSessionGroups: new Map(),
+    badgeScopes: [],
   };
   const requests = [];
   const context = vm.createContext({
     Map, Set, Array, Promise, setTimeout,
-    ...workspaceSessions, ...sidebarSessions, ...sidebarTree, ...pinnedSessions, ...auxiliaryFetch,
+    ...workspaceSessions, ...sidebarSessions, ...sidebarTree, ...pinnedSessions, ...auxiliaryFetch, ...taskPaging,
     applyStatusUpdate, commitIfChanged, setWorkspaceActivity() {}, noteActiveWorkspaces,
     workspaces: state.workspaces, activeWorkspaceHash: 'w',
     revealTarget: { noWorkspace: false, workspaceHash: 'w' },
@@ -89,12 +93,15 @@ function fixture({
       getPinnedSessionOrder: async () => ({ items: [] }),
     },
     hasDesktopBridge: () => false,
-    desktopTaskbarBadge: { retainWorkspaces() {}, replaceScope() {} },
+    desktopTaskbarBadge: {
+      retainWorkspaces() {},
+      replaceScope(scope, rows) { state.badgeScopes.push({ scope, ids: rows.map((row) => row.id) }); },
+    },
+    toast() {}, tr: (text) => text,
     desktopTaskbarBadgeAvailable: () => false,
     connection: { subscribeWorkspaceStatus() {} },
     refreshOpencodeImportPreview: async () => {},
     syncRetainedSessionIds(ids) { state.retainedSyncs.push(ids); }, cancelSessionSelection() {}, onOpenHome() {}, onBeforeNavigate: null,
-    acceptSidebarTreePage() {},
     sidebarTreeOptions: (scope, limit) => ({ limit }),
     setPinnedMap: (value) => { context.pinnedByWorkspaceRef.current = value; },
     setPinnedOrder: (value) => { context.pinnedOrderItemsRef.current = value; },
@@ -118,6 +125,8 @@ function fixture({
     opencodePreviewProbedRef: new Set(),
     pinnedByWorkspaceRef: new Map([['w', cachedPinnedIds]]), pinnedOrderItemsRef: [],
     taskListPollRef: createSidebarTaskListPoll(),
+    taskSortRef: taskSort, taskOverflowRef: state.taskOverflow,
+    expandedSessionGroupsRef: state.expandedSessionGroups,
   };
   for (const [name, current] of Object.entries(refs)) context[name] = { current };
   // structural = 生产代码里用 useStructuralState 声明的状态:内容不变时不写入。
@@ -133,6 +142,8 @@ function fixture({
     ['setStatusBySession', 'statuses', undefined, true],
     ['setWorkspaces', 'workspaces', undefined, true],
     ['setExpandedSessionLists', 'expandedSessionLists', 'expandedSessionListsRef'],
+    ['setExpandedSessionGroups', 'expandedSessionGroups', 'expandedSessionGroupsRef'],
+    ['setTaskOverflow', 'taskOverflow', 'taskOverflowRef', true],
   ]) {
     context[setter] = (update) => {
       const next = typeof update === 'function' ? update(state[key]) : update;
@@ -158,13 +169,20 @@ function fixture({
     assert.ok(node, `Missing production helper ${name}`);
     vm.runInContext(source.slice(node.start, node.end), context);
   }
+  context.treeApplyRef = { current: null };
   for (const name of [
     'setSessionWorkspaceLoading', 'noteSessionWorkspaceLoadResult', 'setSessionWorkspacesLoaded',
-    'markWorkspaceSessionsFullyLoaded',
-    'applyWorkspaceSessionList', 'loadWorkspaceSessions', 'toggleSessionListExpanded', 'refresh', 'onActivate',
+    'markWorkspaceSessionsFullyLoaded', 'taskListLimit', 'acceptSidebarTreePage',
+    'applyWorkspaceSessionList', 'acceptTaskPage', 'loadWorkspaceSessions', 'loadTaskPage',
+    'toggleSessionListExpanded', 'refresh', 'onActivate',
     'invalidateArchiveLists', 'refreshArchivedScope',
   ]) installCallback(context, name);
-  context.treeApplyRef = { current: (scope, page) => context.applyWorkspaceSessionList({ hash: scope }, page) };
+  // 整页替换的那条路(拖动、归档、展开显示都走它)在组件里是一条赋值语句,同样执行生产代码。
+  const applyAssignment = component.body.body.map((statement) => statement.expression)
+    .find((expression) => expression?.type === 'AssignmentExpression'
+      && source.slice(expression.left.start, expression.left.end) === 'treeApplyRef.current');
+  assert.ok(applyAssignment, 'Missing production treeApplyRef assignment');
+  vm.runInContext(`treeApplyRef.current = (${source.slice(applyAssignment.right.start, applyAssignment.right.end)})`, context);
   return { context, state, requests, workspace };
 }
 
@@ -455,7 +473,7 @@ test('runtime promotion and internal workspace selection do not change refresh d
 });
 
 test('sidebar default session list is explicitly scoped to no-workspace tasks', () => {
-  assert.match(source, /const noWorkspaceOptions = sidebarTreeOptions\(NO_WORKSPACE_PIN_SCOPE, 0\);/);
+  assert.match(source, /const noWorkspaceOptions = sidebarTreeOptions\(NO_WORKSPACE_PIN_SCOPE, taskListLimit\(\)\);/);
   assert.match(source, /api\.listSidebarSessions\(\s*'', taskListPollRef\.current\.requestOptions\(noWorkspaceOptions, \{ polled \}\),/);
   assert.doesNotMatch(source, /api.listSessions\(\)/);
 });
@@ -665,8 +683,131 @@ test('a refresh after a user action, or with other options, always asks for the 
   await run({ polled: true });
   assert.equal(state.noWorkspaceQueries[2].ifRevision, undefined, 'different options are a different list');
   // 生产代码里,不经过定时刷新替换任务列表的那条路(拖动、归档、定位)要作废指纹。
-  assert.match(source, /treeApplyRef\.current = \(scope, page\) => \{[\s\S]*?taskListPollRef\.current\.invalidate\(\);/);
+  assert.match(source, /treeApplyRef\.current = \(scope, page, request\) => \{[\s\S]*?taskListPollRef\.current\.invalidate\(\);/);
   assert.match(source, /setInterval\(\(\) => refresh\(null, \{ polled: true \}\)\.catch/);
+});
+
+const TASKS = pinnedSessions.NO_WORKSPACE_PIN_SCOPE;
+const taskRow = (index, extra = {}) => ({
+  id: `task-${index}`, no_workspace: true, title: `task ${index}`, sidebar_key: `session:task-${index}`,
+  sidebar_rank: index, updated_at: new Date(Date.UTC(2026, 8, 20, 0, 5000 - index)).toISOString(), ...extra,
+});
+const taskPage = (count, extra = {}) => ({
+  sessions: Array.from({ length: count }, (_, index) => taskRow(index)),
+  sidebar_tree: true, total: 3000, has_more: true, visible_roots: count, ...extra,
+});
+const taskRows = (state) => state.sessions.filter((session) => session.no_workspace);
+
+// 场景:「任务」分区有 3000 个任务,手动排序。侧栏刷新时只取展开显示的那 5 行;服务端
+// 另外告诉页面:排在这一页后面的 task-40 未读、task-99 正在运行(overflow)。之后一轮
+// 定时刷新服务端答「没变」。
+// 期望:请求带 limit=5(不是取全部);分区的任务总数取服务端的 3000,且没有被当成
+// 「已取全」;页外的两个任务不进会话行(不会被画出来),但未读状态进了状态表和任务栏
+// 角标的统计,正在运行的 task-99 留在「要保持实时连接」的名单上 ——「没变」的那一轮也在。
+// 回归:原来每 5 秒取全部任务(3000 个时 3.9 MB),页面靠全量列表知道每个任务的状态。
+test('the task section loads one page and learns about unread and live tasks beyond it', async () => {
+  const overflow = [
+    { id: 'task-40', no_workspace: true, sidebar_key: 'session:task-40', sidebar_rank: 40, attention_state: 'unread', status_cursor: 3, read_cursor: 1, active: false },
+    { id: 'task-99', no_workspace: true, sidebar_key: 'session:task-99', sidebar_rank: 99, attention_state: 'read', active: true },
+  ];
+  const { context, state, requests } = fixture({
+    noWorkspaceResponses: [{ ...taskPage(5), overflow, revision: 'r1' }, { unchanged: true, revision: 'r1' }],
+  });
+  const run = async (options) => {
+    const done = options ? context.refresh(null, options) : context.refresh();
+    await nextTask();
+    requests.splice(0).forEach((request) => request.resolve(compactPage()));
+    await done;
+  };
+  await run();
+  assert.equal(state.noWorkspaceQueries[0].limit, 5, 'only the displayed batch is requested');
+  assert.equal(taskRows(state).length, 5);
+  assert.equal(state.totals.get(TASKS), 3000);
+  assert.equal(state.fullyLoaded.has(TASKS), false);
+  assert.deepEqual(state.taskOverflow.map((row) => row.id), ['task-40', 'task-99']);
+  assert.equal(taskRows(state).some((row) => row.id === 'task-40' || row.id === 'task-99'), false,
+    'tasks beyond the page are not rows');
+  assert.equal(state.statuses.get('task-40')?.state, 'unread');
+  assert.deepEqual(state.badgeScopes.at(-1), { scope: '', ids: ['task-0', 'task-1', 'task-2', 'task-3', 'task-4', 'task-40', 'task-99'] });
+  assert.deepEqual([...state.retainedSyncs.at(-1)], ['task-99']);
+  await run({ polled: true });
+  assert.equal(state.noWorkspaceQueries[1].ifRevision, 'r1');
+  assert.deepEqual([...state.retainedSyncs.at(-1)], ['task-99'], 'an unchanged poll keeps the live task beyond the page');
+  assert.equal(state.taskOverflow.length, 2);
+});
+
+// 场景:定时刷新按 5 行发出了任务请求,还没回来;用户这时点了「展开显示」,页面马上按
+// 10 行再取一次并先回来;之后那份 5 行的旧结果才到。再往后是一轮定时刷新。
+// 期望:展开显示发的请求带 limit=10;10 行显示出来之后,晚到的 5 行结果被丢掉,列表仍是
+// 10 行;那份被丢掉的结果不算「已用到界面上」,下一轮定时刷新不带它的指纹。
+// 回归(按页取才会出现):任务请求原来只看「树有没有被改过」,而展开显示不改树,晚到的
+// 小页会把刚展开的行冲掉,要等 5 秒后的下一轮才回来。
+test('a late five-row task poll cannot overwrite the page the user just expanded', async () => {
+  const poll = deferred();
+  const { context, state, requests } = fixture({
+    noWorkspaceResponses: [() => poll.promise, { ...taskPage(10), revision: 'r10' }, { ...taskPage(10), revision: 'r10' }],
+  });
+  const refresh = context.refresh(null, { polled: true });
+  await nextTask();
+  requests.splice(0).forEach((request) => request.resolve(compactPage()));
+  await nextTask();
+  context.toggleSessionListExpanded(TASKS, 'expand');
+  await nextTask();
+  assert.equal(state.noWorkspaceQueries[1].limit, 10, 'the expanded batch is fetched right away');
+  assert.equal(taskRows(state).length, 10);
+  poll.resolve({ ...taskPage(5), revision: 'r5' });
+  await refresh;
+  assert.equal(taskRows(state).length, 10, 'the stale five-row answer is dropped');
+  const next = context.refresh(null, { polled: true });
+  await nextTask();
+  requests.splice(0).forEach((request) => request.resolve(compactPage()));
+  await next;
+  assert.equal(state.noWorkspaceQueries[2].limit, 10);
+  assert.equal(state.noWorkspaceQueries[2].ifRevision, undefined, 'a dropped answer leaves no fingerprint behind');
+});
+
+// 场景一:用户点了「折叠显示」,而一份按 20 行取的任务结果还在路上。
+// 场景二:要定位的任务排在第 38 位,服务端为了让它可见把这一页放大到了 40 行。
+// 场景三:任务按「名称」排序(中文按拼音排,只能在页面上排),此时取的是全部 3000 个任务。
+// 期望:一、折叠之后晚到的 20 行结果作废,列表不会被重新撑开;二、展开行数跟着服务端
+// 抬到 40,下一轮照 40 行取,那一行不会又消失;三、请求不带 limit,3000 行都在手里并
+// 记为「已取全」,但展开显示的行数不能被抬到 3000(那样会一次画出全部任务)。
+test('collapse, reveal and name sort each keep the displayed task batch right', async () => {
+  const late = deferred();
+  let { context, state, requests } = fixture({ noWorkspaceResponses: [() => late.promise] });
+  context.setExpandedSessionLists(new Map([[TASKS, 20]]));
+  const refresh = context.refresh();
+  await nextTask();
+  requests.splice(0).forEach((request) => request.resolve(compactPage()));
+  context.toggleSessionListExpanded(TASKS, 'collapse');
+  late.resolve(taskPage(20));
+  await refresh;
+  assert.equal(state.expandedSessionLists.has(TASKS), false, 'the list stays collapsed');
+  assert.equal(taskRows(state).length, 0, 'the answer fetched for 20 rows is dropped');
+
+  ({ context, state, requests } = fixture({ noWorkspaceResponses: [taskPage(40), taskPage(40)] }));
+  for (let round = 0; round < 2; round += 1) {
+    const done = context.refresh();
+    await nextTask();
+    requests.splice(0).forEach((request) => request.resolve(compactPage()));
+    await done;
+  }
+  assert.equal(state.noWorkspaceQueries[0].limit, 5);
+  assert.equal(state.expandedSessionLists.get(TASKS), 40);
+  assert.equal(state.noWorkspaceQueries[1].limit, 40, 'the next poll keeps the revealed rows');
+
+  ({ context, state, requests } = fixture({
+    taskSort: 'name',
+    noWorkspaceResponses: [taskPage(3000, { has_more: false })],
+  }));
+  const done = context.refresh();
+  await nextTask();
+  requests.splice(0).forEach((request) => request.resolve(compactPage()));
+  await done;
+  assert.equal(state.noWorkspaceQueries[0].limit, 0, 'name order is sorted by the page, so it needs every task');
+  assert.equal(taskRows(state).length, 3000);
+  assert.equal(state.fullyLoaded.has(TASKS), true);
+  assert.equal(state.expandedSessionLists.has(TASKS), false, 'a full list must not expand the visible batch to every task');
 });
 
 let failures = 0;

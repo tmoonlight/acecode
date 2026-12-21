@@ -47,6 +47,8 @@ export function normalizeWorkspaceSessionListResponse(data) {
       sessions, total: Math.max(0, rawTotal || 0), totalExact: true,
       hasMore: data.has_more === true, sidebarTree: true,
       visibleRoots: Number(data.visible_roots) || 0,
+      // 「任务」分区按页取时,排在这一页后面的未读 / 运行中任务(sidebarTaskPaging.js)。
+      overflow: Array.isArray(data.overflow) ? data.overflow : [],
     };
   }
   const total = Number.isFinite(rawTotal) && rawTotal >= sessions.length

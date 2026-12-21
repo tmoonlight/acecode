@@ -1,9 +1,10 @@
 // 侧栏「任务」分区(无工作区会话)的定时刷新:内容没变就不重传、不重算。
 //
-// 这个分区每 5 秒取一次全部任务。任务上千时一份结果是几 MB,绝大多数时候和上一份
-// 一模一样,却每次都要传过来、解析、再和界面上的几千行逐行比一遍。服务端给每份
-// 结果一个内容指纹(revision);定时刷新时带上「上次用到界面上的那一份」的指纹,
-// 内容没变,服务端只回 { unchanged: true },界面保持原样。
+// 这个分区每 5 秒取一次任务列表(按页取,见 sidebarTaskPaging.js;「名称」排序和
+// 展开了很多行时一份结果仍然可以很大),绝大多数时候和上一份一模一样,却每次都要
+// 传过来、解析、再和界面上的行逐行比一遍。服务端给每份结果一个内容指纹(revision);
+// 定时刷新时带上「上次用到界面上的那一份」的指纹,内容没变,服务端只回
+// { unchanged: true },界面保持原样。
 //
 // 只有定时刷新可以带指纹,而且只在参数与上次用掉的那份相同时带:用户操作之后的
 // 刷新(改名、归档、拖动、新建)一律取完整的一份 —— 那时界面上可能有先行改动,
@@ -21,6 +22,7 @@ function optionsKey(options = {}) {
     Number(options.limit) > 0 ? Math.floor(Number(options.limit)) : 0,
     Array.isArray(options.expanded) ? options.expanded : [],
     options.reveal ? String(options.reveal) : '',
+    options.sort ? String(options.sort) : '',
   ]);
 }
 

@@ -10,8 +10,10 @@ fixture directory is read or written.
     python -I tests/scripts/scale_bench.py --binary <acecode> [--sessions 3000] [--skills 400]
 
 Use --root to keep the fixture between runs (the second run then measures a
-restart that finds the saved metadata index). Numbers to expect on a fast disk
-are in docs/sidebar-cold-start.md.
+restart that finds the saved metadata index). --grouped N makes the newest N
+tasks runs of one scheduled task, which the sidebar shows as a single group at
+the top of the list. Numbers
+to expect on a fast disk are in docs/sidebar-cold-start.md.
 """
 import argparse
 import datetime as dt
@@ -52,7 +54,7 @@ def stamp(moment: dt.datetime) -> str:
 
 
 def write_session(project_dir: Path, session_id: str, cwd: Path, moment: dt.datetime,
-                  title: str, no_workspace: bool):
+                  title: str, no_workspace: bool, loop_id: str = ''):
     project_dir.mkdir(parents=True, exist_ok=True)
     meta = {
         'id': session_id, 'cwd': str(cwd), 'created_at': stamp(moment),
@@ -63,6 +65,8 @@ def write_session(project_dir: Path, session_id: str, cwd: Path, moment: dt.date
     }
     if no_workspace:
         meta['no_workspace'] = True
+    if loop_id:
+        meta['loop_execution'] = {'loop_id': loop_id, 'run_id': f'run-{session_id}'}
     (project_dir / f'{session_id}.meta.json').write_text(json.dumps(meta, ensure_ascii=False),
                                                          encoding='utf-8')
     lines = []
@@ -74,7 +78,7 @@ def write_session(project_dir: Path, session_id: str, cwd: Path, moment: dt.date
     (project_dir / f'{session_id}.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def build_fixture(root: Path, sessions: int, skills: int) -> dict:
+def build_fixture(root: Path, sessions: int, skills: int, grouped: int = 0) -> dict:
     profile = root / 'profile'
     data = profile / '.acecode'
     (profile / 'AppData').mkdir(parents=True, exist_ok=True)
@@ -112,7 +116,8 @@ def build_fixture(root: Path, sessions: int, skills: int) -> dict:
         task_id = moment.strftime('%Y%m%d_%H%M%S') + f'_{index & 0xFFFF:04x}'
         cwd = cache_root / task_id
         cwd.mkdir(exist_ok=True)
-        write_session(data / 'projects' / cwd_hash(cwd), task_id, cwd, moment, f'task {index}', True)
+        write_session(data / 'projects' / cwd_hash(cwd), task_id, cwd, moment, f'task {index}', True,
+                      'nightly' if index >= sessions - grouped else '')
 
     # The workspace sits inside the fake home: the project chain is walked up to
     # the home directory, and must not reach the real one.
@@ -181,12 +186,15 @@ def run(binary: Path, root: Path, fixture: dict):
                 return payload
 
             ws = fixture['workspace_hash']
-            # The first request of each kind is the "just started" cost.
-            tasks = json.loads(measure('task list (all rows)', '/api/session-sidebar'))
+            # The first request of each kind is the "just started" cost. The sidebar asks for
+            # the displayed batch of tasks (five rows) and repeats that every five seconds with
+            # the fingerprint of its last answer; only name order still loads every task.
+            tasks = json.loads(measure('task list (first 5)', '/api/session-sidebar?limit=5'))
             revision = tasks.get('revision', '') if isinstance(tasks, dict) else ''
             if revision:
-                measure('task list (unchanged poll)', f'/api/session-sidebar?if_revision={revision}')
-            measure('task list (first 5)', '/api/session-sidebar?limit=5')
+                measure('task list (unchanged poll)', f'/api/session-sidebar?limit=5&if_revision={revision}')
+            measure('task list (first 5, recent order)', '/api/session-sidebar?limit=5&sort=recent', repeat=2)
+            measure('task list (all rows, name order)', '/api/session-sidebar', repeat=2)
             measure('workspace list (first 5)', f'/api/workspaces/{ws}/session-sidebar?limit=5', repeat=2)
             measure('skills', '/api/skills')
             measure('slash commands', f'/api/commands?workspace={ws}')
@@ -210,6 +218,8 @@ def main():
     parser.add_argument('--binary', required=True, type=Path)
     parser.add_argument('--sessions', type=int, default=3000)
     parser.add_argument('--skills', type=int, default=400)
+    parser.add_argument('--grouped', type=int, default=0,
+                        help='how many of the tasks are runs of one scheduled task (one sidebar group)')
     parser.add_argument('--root', type=Path, help='keep the fixture here and reuse it when present')
     args = parser.parse_args()
     binary = args.binary.resolve()
@@ -218,13 +228,13 @@ def main():
         root.mkdir(parents=True, exist_ok=True)
         marker = root / 'fixture.json'
         fixture = json.loads(marker.read_text(encoding='utf-8')) if marker.exists() \
-            else build_fixture(root, args.sessions, args.skills)
+            else build_fixture(root, args.sessions, args.skills, args.grouped)
         run(binary, root, fixture)
         return
     # A short real path avoids MAX_PATH trouble: each session adds two directory levels.
     with tempfile.TemporaryDirectory(prefix='ace-scale-', dir=binary.anchor if os.name == 'nt' else None) as temporary:
         root = Path(temporary).resolve()
-        run(binary, root, build_fixture(root, args.sessions, args.skills))
+        run(binary, root, build_fixture(root, args.sessions, args.skills, args.grouped))
 
 
 if __name__ == '__main__':

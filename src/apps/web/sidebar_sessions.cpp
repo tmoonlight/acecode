@@ -100,7 +100,8 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                                            bool no_workspace, int limit,
                                            std::set<std::string> expanded,
                                            const std::string& reveal,
-                                           const json& move) const {
+                                           const json& move,
+                                           bool recent_first) const {
     SessionLoadTimer timer("sidebar_tree", no_workspace ? "no-workspace" : ws.hash);
     timer.quiet_under_ms(kRoutineSessionLoadQuietMs);
     // 这里不拿全局锁:读 meta 是整个请求里最慢的一步(冷读每个文件几毫秒),缓存按
@@ -171,10 +172,20 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
     std::unique_lock<std::mutex> layout_lock(sidebar_sessions_mu, std::defer_lock);
     if (move.is_object() && !move.empty()) layout_lock.lock();
     auto layout = read_sidebar_layout(layout_path);
-    auto tree = build_sidebar_tree(summaries, layout);
+    // 「最近更新」只是显示顺序:去掉手动排的顶层顺序,树自己就按更新时间从新到旧排。
+    // 存盘的布局不动 —— 切回手动排序时,用户拖出来的顺序原样还在。
+    const auto shown_tree = [&] {
+        if (!recent_first) return build_sidebar_tree(summaries, layout);
+        json by_time = layout;
+        if (auto orders = by_time.find("orders"); orders != by_time.end() && orders->is_object()) orders->erase("");
+        return build_sidebar_tree(summaries, by_time);
+    };
+    SidebarTree tree;
+    std::vector<std::string> sources;
     if (move.is_object() && !move.empty()) {
+        // 拖动改的是存盘的布局,在手动顺序的树上做;做完再换成要显示的那棵。
+        tree = build_sidebar_tree(summaries, layout);
         std::string error;
-        std::vector<std::string> sources;
         if (move.contains("sources")) {
             if (!move["sources"].is_array()) return {{"error", "SIDEBAR_INVALID_SOURCES"}};
             for (const auto& source : move["sources"]) {
@@ -191,14 +202,14 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         if (!move_sidebar_nodes(tree, layout, sources, move["target"].get<std::string>(),
                                 move["placement"].get<std::string>(), error)) return {{"error", error}};
         if (!write_sidebar_layout(layout_path, layout, error)) return {{"error", "SIDEBAR_SAVE_FAILED"}, {"detail", error}};
-        tree = build_sidebar_tree(summaries, layout);
-        for (const auto& source : sources) {
-            const auto& moved = tree.nodes.at(source);
-            const auto root = moved.parent.empty() ? moved.key : moved.parent;
-            if (!moved.parent.empty()) expanded.insert(moved.parent);
-            const auto index = std::find(tree.roots.begin(), tree.roots.end(), root) - tree.roots.begin();
-            if (limit > 0) limit = std::max(limit, static_cast<int>((index / 5 + 1) * 5));
-        }
+    }
+    tree = shown_tree();
+    for (const auto& source : sources) {
+        const auto& moved = tree.nodes.at(source);
+        const auto root = moved.parent.empty() ? moved.key : moved.parent;
+        if (!moved.parent.empty()) expanded.insert(moved.parent);
+        const auto index = std::find(tree.roots.begin(), tree.roots.end(), root) - tree.roots.begin();
+        if (limit > 0) limit = std::max(limit, static_cast<int>((index / 5 + 1) * 5));
     }
     for (const auto& [key, node] : tree.nodes) {
         if (reveal.empty() || node.session_id != reveal) continue;
@@ -216,6 +227,24 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
         for (const auto& task : deps.loop_store->list_loops()) loop_names[task.id] = task.name;
     }
     json sessions = json::array();
+    const auto scope = no_workspace ? std::string{} : ws.hash;
+    // 一个会话的状态记录:活跃会话按它自己的 cwd 找(worktree 会话不在工作区目录下)。
+    const auto record_of = [&](const std::string& id) {
+        const auto active = active_bodies.find(id);
+        const auto& cwd = active != active_bodies.end() ? active_storage_cwds.at(id) : by_id.at(id)->cwd;
+        const bool busy = active != active_bodies.end() && active->second.value("busy", false);
+        return std::pair<const std::string&, SessionAttentionRecord>{
+            cwd, attention_record_for_session(scope, cwd, id, busy)};
+    };
+    // 只有状态、没有标题等内容的一行:折叠分组的成员、页外的任务都用它。
+    const auto status_row = [&](const std::string& id, const std::string& cwd,
+                                const SessionAttentionRecord& record) {
+        auto status = attention_payload_for_record(id, scope, cwd, record);
+        status["id"] = id;
+        status["status_cursor"] = status["cursor"];
+        status["no_workspace"] = no_workspace;
+        return status;
+    };
     const auto emit = [&](const SidebarNode& node, std::size_t rank) {
         auto body = body_for(node.session_id);
         if (node.group) {
@@ -225,16 +254,8 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
                 // Collapsed groups need only attention summaries, not the full
                 // session/expert/worktree serialization of every hidden row.
                 const auto& id = tree.nodes.at(key).session_id;
-                const auto active = active_bodies.find(id);
-                const auto scope = no_workspace ? std::string{} : ws.hash;
-                const auto& cwd = active != active_bodies.end()
-                    ? active_storage_cwds.at(id) : by_id.at(id)->cwd;
-                const bool busy = active != active_bodies.end() && active->second.value("busy", false);
-                const auto record = attention_record_for_session(scope, cwd, id, busy);
-                auto status = attention_payload_for_record(id, scope, cwd, record);
-                status["id"] = id;
-                status["status_cursor"] = status["cursor"];
-                status["no_workspace"] = no_workspace;
+                const auto [cwd, record] = record_of(id);
+                auto status = status_row(id, cwd, record);
                 unread = unread || status.value("state", std::string{}) == "unread";
                 members.push_back(std::move(status));
             }
@@ -270,8 +291,52 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
     for (const auto& id : pins) if (ids.count(id)) sessions.push_back(body_for(id));
     if (deps.channel_host) annotate_channel_bound(sessions, deps.channel_host->bound_sessions());
     if (deps.loop_store) annotate_loop_run_attention(sessions, *deps.loop_store);
-    return {{"sessions", std::move(sessions)}, {"total", tree.roots.size()}, {"total_exact", true},
-            {"has_more", count < tree.roots.size()}, {"sidebar_tree", true}, {"visible_roots", count}};
+    json body = {{"sessions", std::move(sessions)}, {"total", tree.roots.size()}, {"total_exact", true},
+                 {"has_more", count < tree.roots.size()}, {"sidebar_tree", true}, {"visible_roots", count}};
+    // 「任务」分区没有工作区那样的状态推送,页面只能从这份列表知道哪些任务未读、
+    // 哪些在运行。列表按页取之后,排在这一页后面的任务不再有行,于是把其中未读的、
+    // 正在内存里的单独列出来(只带状态和位置,不带标题等内容):分区标题上的未读点、
+    // 任务栏角标、活跃会话的实时连接都靠它。这样的任务通常只有几个。
+    if (no_workspace && count < tree.roots.size()) {
+        json overflow = json::array();
+        const auto place = [&](json& row, const SidebarNode& node, std::size_t rank) {
+            row["sidebar_key"] = node.key;
+            row["sidebar_parent_key"] = "";
+            row["sidebar_child_count"] = node.children.size();
+            row["sidebar_rank"] = rank;
+            row["sidebar_expanded"] = expanded.count(node.key) != 0;
+            overflow.push_back(std::move(row));
+        };
+        for (std::size_t rank = count; rank < tree.roots.size(); ++rank) {
+            const auto& node = tree.nodes.at(tree.roots[rank]);
+            if (!node.group) {
+                const auto& id = node.session_id;
+                const bool live = active_bodies.count(id) != 0;
+                const auto [cwd, record] = record_of(id);
+                // 先看记录再组装:组装一行要到会话注册表里查一次,几千个任务不能每个都查。
+                if (!live && session_attention_state_for(record) != SessionAttentionState::Unread) continue;
+                auto row = status_row(id, cwd, record);
+                row["active"] = live;
+                place(row, node, rank);
+                continue;
+            }
+            json members = json::array();
+            for (const auto& key : node.children) {
+                const auto& id = tree.nodes.at(key).session_id;
+                const auto [cwd, record] = record_of(id);
+                if (session_attention_state_for(record) != SessionAttentionState::Unread) continue;
+                members.push_back(status_row(id, cwd, record));
+            }
+            if (members.empty()) continue;
+            json row = {{"id", "sidebar-group:" + node.key}, {"sidebar_group", true},
+                        {"sidebar_members", std::move(members)}, {"sidebar_latest_session_id", node.session_id},
+                        {"no_workspace", true}, {"active", false}, {"busy", false},
+                        {"attention_state", "unread"}, {"read_state", "unread"}};
+            place(row, node, rank);
+        }
+        if (!overflow.empty()) body["overflow"] = std::move(overflow);
+    }
+    return body;
 }
 
 crow::response WebServer::Impl::handle_sidebar_sessions(const crow::request& req,
@@ -304,8 +369,10 @@ crow::response WebServer::Impl::handle_sidebar_sessions(const crow::request& req
             || !move.contains("target") || !move.contains("placement"))) {
             return respond(400, {{"error", "source or sources, target and placement required"}});
         }
+        const auto* raw_sort = req.url_params.get("sort");
         auto body = sidebar_session_page(ws, no_workspace, parse_session_list_limit(req.url_params.get("limit")),
-                                         std::move(expanded), raw_reveal ? raw_reveal : "", move);
+                                         std::move(expanded), raw_reveal ? raw_reveal : "", move,
+                                         raw_sort && std::string_view(raw_sort) == "recent");
         const auto error = body.value("error", std::string{});
         if (!error.empty()) return respond(error == "SIDEBAR_SAVE_FAILED" ? 500 : 409, body);
         const std::string revision = content_revision(body);

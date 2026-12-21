@@ -594,7 +594,8 @@ struct WebServer::Impl {
                                         bool no_workspace, int limit,
                                         std::set<std::string> expanded,
                                         const std::string& reveal,
-                                        const nlohmann::json& move = {}) const;
+                                        const nlohmann::json& move = {},
+                                        bool recent_first = false) const;
     crow::response handle_sidebar_sessions(const crow::request& req,
                                            const std::string& workspace_hash);
 

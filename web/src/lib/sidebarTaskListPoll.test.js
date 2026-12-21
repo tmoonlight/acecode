@@ -32,6 +32,8 @@ test('only a polled request with the same options carries the applied fingerprin
   assert.equal(poll.requestOptions({ ...OPTIONS, expanded: [] }, { polled: true }).ifRevision, undefined);
   assert.equal(poll.requestOptions({ ...OPTIONS, reveal: 'task-9' }, { polled: true }).ifRevision, undefined);
   assert.equal(poll.requestOptions({ ...OPTIONS, limit: 10 }, { polled: true }).ifRevision, undefined);
+  // 换了排序方式(服务端按「最近更新」排了再切页)也是另一份结果。
+  assert.equal(poll.requestOptions({ ...OPTIONS, sort: 'recent' }, { polled: true }).ifRevision, undefined);
 });
 
 // 场景:任务列表被拖动 / 归档 / 定位这些途径整页替换过;或者服务端是旧版本,

@@ -74,6 +74,8 @@ function taskTitle(row) {
 
 // 分页、定位当前任务和计数都按 sidebar_rank 取顶层行,所以这里改写 rank 而不是另给一份
 // 顺序。只排顶层行,定时任务分组里面的顺序不动。
+// 任务按页取(sidebarTaskPaging.js):「最近更新」时服务端已经按同一规则排好再切的页,这里
+// 只是让本地刚加进来的行归位;「名称」时页面取的是全部任务,顺序完全由这里决定。
 export function sortSidebarTasks(sessions, mode) {
   let compare;
   if (mode === 'name') compare = (a, b) => nameCollator.compare(taskTitle(a), taskTitle(b));

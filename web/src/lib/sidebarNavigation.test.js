@@ -161,6 +161,12 @@ test('sidebar section counts separate pinned tasks, no-workspace tasks, and work
   });
   assert.deepEqual(counts, { pinned: 2, tasks: 1, workspaces: 3, shared: 0 });
   assert.equal(sidebarSectionCounts({ sharedTasks: [{ id: 'a' }, { id: 'b' }] }).shared, 2);
+  // 场景:「任务」分区按页取,手里只有 5 行,服务端说一共 3000 个。
+  // 期望:分区标题上的个数用给定的总数;给的不是数字(还没取到)时仍数手里的行。
+  const loadedTasks = Array.from({ length: 5 }, (_, index) => ({ id: `n${index}` }));
+  assert.equal(sidebarSectionCounts({ noWorkspaceSessions: loadedTasks, taskCount: 3000 }).tasks, 3000);
+  assert.equal(sidebarSectionCounts({ noWorkspaceSessions: loadedTasks, taskCount: undefined }).tasks, 5);
+  assert.equal(sidebarSectionCounts({ noWorkspaceSessions: loadedTasks, taskCount: NaN }).tasks, 5);
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.PINNED, counts.pinned), '置顶 (2)');
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.TASKS, counts.tasks), '任务 (1)');
   assert.equal(sidebarSectionTitle(SIDEBAR_SECTION_IDS.WORKSPACES, counts.workspaces), '工作区 (3)');

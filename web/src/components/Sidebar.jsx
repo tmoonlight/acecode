@@ -139,6 +139,15 @@ import {
 } from '../lib/sidebarAuxiliaryFetch.js';
 import { createSidebarTaskListPoll } from '../lib/sidebarTaskListPoll.js';
 import {
+  sidebarTaskListLimit,
+  sidebarTaskListSort,
+  sidebarTaskOverflow,
+  sidebarTaskOverflowLiveIds,
+  sidebarTaskRankLimit,
+  sidebarTaskRootsWithOverflow,
+  sidebarTaskSectionCount,
+} from '../lib/sidebarTaskPaging.js';
+import {
   createSidebarSessionLoadPool,
   sidebarSessionLoadKey,
 } from '../lib/sidebarSessionLoadPool.js';
@@ -1780,6 +1789,7 @@ function NoWorkspaceSessionGroup({
   sessions,
   sessionsPlaceholder = 'empty',
   sessionListVisibleLimit,
+  sessionListTotal = null,
   onToggleSessionList,
   activeId,
   activeTarget,
@@ -1794,7 +1804,13 @@ function NoWorkspaceSessionGroup({
   onWorkspacePointerDown,
   workspaceDragState,
 }) {
-  const projectedSessions = sidebarSessionProjection(sessions, sessionListVisibleLimit);
+  // 任务按页取:手里只有前几行,还有多少行没取要看服务端给的总数。
+  const projectedSessions = sidebarSessionProjection(
+    sessions,
+    sessionListVisibleLimit,
+    undefined,
+    sessionListTotal,
+  );
 
   return (
     <div className="mt-px mb-[10px]">
@@ -1937,6 +1953,12 @@ export function Sidebar({
   const [sessionLoadedWorkspaces, setSessionLoadedWorkspaces] = useState(() => new Set());
   const [sessionFullyLoadedWorkspaces, setSessionFullyLoadedWorkspaces] = useState(() => new Set());
   const [sessionListTotals, setSessionListTotals] = useStructuralState(() => new Map());
+  // 「任务」分区排在已取那一页后面的未读 / 运行中任务(只有状态和位置),见 lib/sidebarTaskPaging.js。
+  const [taskOverflow, setTaskOverflow] = useStructuralState([]);
+  const taskOverflowRef = useRef(taskOverflow);
+  taskOverflowRef.current = taskOverflow;
+  const taskSortRef = useRef(sidebarSort.tasks);
+  taskSortRef.current = sidebarSort.tasks;
   const [expanded,    setExpanded]    = useState(new Set());
   const [expandedSessionLists, setExpandedSessionLists] = useState(new Map());
   const [expandedSessionGroups, setExpandedSessionGroups] = useState(() => new Map());
@@ -2048,19 +2070,28 @@ export function Sidebar({
   // 「任务」分区定时刷新的内容指纹:没变就不重传,见 lib/sidebarTaskListPoll.js。
   const taskListPollRef = useRef(null);
   if (!taskListPollRef.current) taskListPollRef.current = createSidebarTaskListPoll();
+  // 取「任务」分区时的行数:和工作区一样只取展开显示的那几行(「名称」排序取全部)。
+  const taskListLimit = useCallback(() => sidebarTaskListLimit({
+    sort: taskSortRef.current,
+    visibleCount: expandedSessionListsRef.current.get(NO_WORKSPACE_SESSION_LIST_KEY),
+    pinnedIds: pinnedByWorkspaceRef.current.get(NO_WORKSPACE_PIN_SCOPE),
+  }), []);
   const sidebarTreeOptions = useCallback((scope, limit) => {
     const prefix = `${scope}\u0000`;
     const target = treeNavigationRef.current;
     const targetScope = target?.noWorkspace ? NO_WORKSPACE_PIN_SCOPE : target?.workspaceHash;
     return {
       limit,
+      sort: scope === NO_WORKSPACE_PIN_SCOPE ? sidebarTaskListSort(taskSortRef.current) : undefined,
       expanded: [...expandedSessionGroupsRef.current].filter(([key, open]) => open && key.startsWith(prefix))
         .map(([key]) => key.slice(prefix.length)),
       reveal: targetScope === scope && revealedSessionTargetRef.current !== sidebarRevealTargetKey(target)
         ? target?.sessionId : undefined,
     };
   }, []);
-  const acceptSidebarTreePage = useCallback((scope, page) => {
+  // paged:这份结果是按页取的。取全部的结果(「名称」排序的任务)里 visibleRoots 就是
+  // 总数,不能拿它去抬高展开的行数。
+  const acceptSidebarTreePage = useCallback((scope, page, { paged = true } = {}) => {
     if (!page?.sidebarTree) return;
     // 每轮刷新都会走到这里;没有新展开的分组时不能调用 setState。
     commitIfChanged(expandedSessionGroupsRef, setExpandedSessionGroups, (prev) => {
@@ -2077,7 +2108,7 @@ export function Sidebar({
     });
     const requestedRoots = (expandedSessionListsRef.current.get(scope) || 5)
       + normalizePinnedIds(pinnedByWorkspaceRef.current.get(scope) || []).length;
-    if (scope !== NO_WORKSPACE_PIN_SCOPE && page.visibleRoots > requestedRoots) {
+    if (paged && page.visibleRoots > requestedRoots) {
       setExpandedSessionLists((prev) => {
         const next = new Map(prev).set(scope, Math.ceil(page.visibleRoots / 5) * 5);
         expandedSessionListsRef.current = next;
@@ -2478,13 +2509,13 @@ export function Sidebar({
       treeRevisionRef.current += 1;
       workspaceSessionLoadSeqRef.current.set(drag.workspaceHash, (workspaceSessionLoadSeqRef.current.get(drag.workspaceHash) || 0) + 1);
       const scope = drag.workspaceHash;
-      const opts = sidebarTreeOptions(scope, scope === NO_WORKSPACE_PIN_SCOPE ? 0 : (expandedSessionListsRef.current.get(scope) || 5));
+      const opts = sidebarTreeOptions(scope, scope === NO_WORKSPACE_PIN_SCOPE ? taskListLimit() : (expandedSessionListsRef.current.get(scope) || 5));
       api.moveSidebarSession(scope === NO_WORKSPACE_PIN_SCOPE ? '' : scope, {
         ...(sources.length > 1 ? { sources: sources.map(sidebarNodeKey) } : { source: sidebarNodeKey(source) }),
         target: drag.targetTreeKey, placement: drag.placement,
       }, opts).then((raw) => {
         const page = normalizeWorkspaceSessionListResponse(raw);
-        treeApplyRef.current?.(scope, page);
+        treeApplyRef.current?.(scope, page, opts);
         const moved = page.sessions.find(row => sidebarNodeKey(row) === sidebarNodeKey(source) || row.id === source.id);
         const root = moved?.sidebar_parent_key
           ? page.sessions.find(row => sidebarNodeKey(row) === moved.sidebar_parent_key) : moved;
@@ -2499,7 +2530,7 @@ export function Sidebar({
         toast({ kind: 'err', text: tr('保存会话分组失败，请重试') });
       }).finally(() => { treeSavingRef.current = false; });
     }
-  }, [sidebarTreeOptions]);
+  }, [sidebarTreeOptions, taskListLimit]);
 
   const handleWorkspacePointerDown = useStableCallback((event, session, title) => {
     if (folderGestureRef.current || treeSavingRef.current || batchOperationRef.current
@@ -2644,6 +2675,22 @@ export function Sidebar({
     markWorkspaceSessionsFullyLoaded(hash, page?.hasMore === false);
   }, [acceptSidebarTreePage, markWorkspaceSessionsFullyLoaded, noteSessionWorkspaceLoadResult, setSessionWorkspacesLoaded]);
 
+  // 一份「任务」分区的结果里会话行之外的部分:总数、是否取全、排在这一页后面的未读 /
+  // 运行中任务。request 是取这份结果时用的参数。返回会话行和页外任务,由调用方合进列表。
+  const acceptTaskPage = useCallback((page, request) => {
+    const scope = NO_WORKSPACE_PIN_SCOPE;
+    acceptSidebarTreePage(scope, page, { paged: Number(request?.limit) > 0 });
+    const incoming = page.sessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession);
+    const overflow = sidebarTaskOverflow(page, request).map(normalizeNoWorkspaceSession);
+    taskOverflowRef.current = overflow;
+    setTaskOverflow(overflow);
+    setSessionListTotals((prev) => new Map(prev).set(scope, page.total));
+    markWorkspaceSessionsFullyLoaded(scope, page.hasMore === false);
+    // 任务栏角标数的是全部未读任务,页外的也算。
+    desktopTaskbarBadge.replaceScope('', sidebarSessionStatusRows([...incoming, ...overflow]));
+    return { incoming, overflow };
+  }, [acceptSidebarTreePage, markWorkspaceSessionsFullyLoaded]);
+
   const loadWorkspaceSessions = useStableCallback(async (hash, { visibleCount, silent = false } = {}) => {
     const workspaceHash = String(hash || '').trim();
     if (!workspaceHash) return;
@@ -2690,28 +2737,47 @@ export function Sidebar({
     }
   });
 
-  treeApplyRef.current = (scope, page) => {
+  // request:取这份结果时用的参数(任务分区据此判断是不是按页取的)。
+  treeApplyRef.current = (scope, page, request) => {
     if (scope !== NO_WORKSPACE_PIN_SCOPE) {
       applyWorkspaceSessionList(workspaces.find(workspace => workspace.hash === scope) || { hash: scope }, page);
       return;
     }
-    acceptSidebarTreePage(scope, page);
+    const { incoming, overflow } = acceptTaskPage(page, request);
     // 这份结果不是定时刷新取来的:界面上的任务列表不再等于上次定时刷新的那一份。
     taskListPollRef.current.invalidate();
-    const incoming = page.sessions.filter(isNoWorkspaceSession).map(normalizeNoWorkspaceSession);
     setSessions(previous => retainUnrefreshedSidebarSessions(previous, incoming, {
       refreshNoWorkspace: true, pinnedByWorkspace: pinnedByWorkspaceRef.current,
     }));
-    setStatusBySession((prev) => applySidebarSessionStatuses(prev, incoming));
+    setStatusBySession((prev) => applySidebarSessionStatuses(prev, [...incoming, ...overflow]));
   };
-  treeReloadRef.current = async (scope) => {
-    if (scope !== NO_WORKSPACE_PIN_SCOPE) return loadWorkspaceSessions(scope, { silent: true });
+  // 按当前展开的行数和排序方式取一次「任务」分区。quiet:失败不提示,下一轮定时刷新会重试。
+  const loadTaskPage = useStableCallback(async ({ quiet = false } = {}) => {
+    const scope = NO_WORKSPACE_PIN_SCOPE;
     const revision = treeRevisionRef.current;
+    const sequence = (workspaceSessionLoadSeqRef.current.get(scope) || 0) + 1;
+    workspaceSessionLoadSeqRef.current.set(scope, sequence);
+    const request = sidebarTreeOptions(scope, taskListLimit());
     try {
-      const data = await api.listSidebarSessions('', sidebarTreeOptions(scope, 0));
-      if (revision === treeRevisionRef.current) treeApplyRef.current(scope, normalizeWorkspaceSessionListResponse(data));
-    } catch { toast({ kind: 'err', text: tr('读取会话分组失败，请重试') }); }
-  };
+      const data = await api.listSidebarSessions('', request);
+      // 晚到的旧结果不能盖掉更新的一份(5 行的结果盖掉刚展开的 10 行)。
+      if (revision === treeRevisionRef.current && sidebarWorkspacePageIsCurrent(
+        workspaceSessionLoadSeqRef.current.get(scope), sequence,
+      )) treeApplyRef.current(scope, normalizeWorkspaceSessionListResponse(data), request);
+    } catch {
+      if (!quiet) toast({ kind: 'err', text: tr('读取会话分组失败，请重试') });
+    }
+  });
+  treeReloadRef.current = (scope) => (scope !== NO_WORKSPACE_PIN_SCOPE
+    ? loadWorkspaceSessions(scope, { silent: true })
+    : loadTaskPage());
+  // 换排序方式后马上按新的方式取一次:顺序由服务端排,行数也可能不同(「名称」取全部)。
+  const loadedTaskSortRef = useRef(sidebarSort.tasks);
+  useEffect(() => {
+    if (loadedTaskSortRef.current === sidebarSort.tasks) return;
+    loadedTaskSortRef.current = sidebarSort.tasks;
+    loadTaskPage({ quiet: true });
+  }, [sidebarSort.tasks, loadTaskPage]);
 
   const toggleSessionListExpanded = useStableCallback((hash, action) => {
     if (!hash) return;
@@ -2719,6 +2785,10 @@ export function Sidebar({
     // 手动选择批次优先于当前会话的自动揭示，直到发生新的会话导航。
     sessionListDisclosureCompactRef.current.add(hash);
     if (collapsing) {
+      // 在路上的任务结果是按折叠前的行数取的,回来会把列表重新撑开:让它作废。
+      if (hash === NO_WORKSPACE_SESSION_LIST_KEY) {
+        workspaceSessionLoadSeqRef.current.set(hash, (workspaceSessionLoadSeqRef.current.get(hash) || 0) + 1);
+      }
       setExpandedSessionLists((prev) => {
         const next = new Map(prev);
         next.delete(hash);
@@ -2731,7 +2801,12 @@ export function Sidebar({
       + SIDEBAR_SESSION_COLLAPSE_LIMIT;
     expandedSessionListsRef.current = new Map(expandedSessionListsRef.current).set(hash, visibleCount);
     setExpandedSessionLists(expandedSessionListsRef.current);
-    if (hash === NO_WORKSPACE_SESSION_LIST_KEY || sessionFullyLoadedWorkspaces.has(hash)) return;
+    if (sessionFullyLoadedWorkspaces.has(hash)) return;
+    // 任务也按页取:多展开的那几行要现取。
+    if (hash === NO_WORKSPACE_SESSION_LIST_KEY) {
+      loadTaskPage({ quiet: true });
+      return;
+    }
     loadWorkspaceSessions(hash, {
       visibleCount,
       silent: sessionLoadedWorkspaces.has(hash),
@@ -2884,7 +2959,10 @@ export function Sidebar({
         workspace.hash,
         startWorkspacePageLoad(workspace),
       ]));
-      const noWorkspaceOptions = sidebarTreeOptions(NO_WORKSPACE_PIN_SCOPE, 0);
+      const noWorkspaceOptions = sidebarTreeOptions(NO_WORKSPACE_PIN_SCOPE, taskListLimit());
+      // 之后发出的任务请求(展开显示、拖动、归档、换排序)会让这一份作废,见下面取用的地方。
+      const taskSequence = (workspaceSessionLoadSeqRef.current.get(NO_WORKSPACE_PIN_SCOPE) || 0) + 1;
+      workspaceSessionLoadSeqRef.current.set(NO_WORKSPACE_PIN_SCOPE, taskSequence);
       const noWorkspaceListPromise = api.listSidebarSessions(
         '', taskListPollRef.current.requestOptions(noWorkspaceOptions, { polled }),
       ).catch(() => null);
@@ -2985,14 +3063,15 @@ export function Sidebar({
         // 所有等待结束后再检查代次，不能让这里较慢的请求造成旧摘要回写。
         const noWorkspaceResponse = await noWorkspaceListPromise;
         if (treeRevision !== treeRevisionRef.current) return;
-        // 「没变」和请求失败走同一条路:任务行保持原样,下面不替换、不重算。
-        const noWorkspaceRaw = treeRevision === treeRevisionRef.current && noWorkspaceResponse
+        // 「没变」、请求失败、已经被更新的任务请求取代(晚到的 5 行不能盖掉刚展开的 10 行),
+        // 都走同一条路:任务行保持原样,下面不替换、不重算。
+        const taskResponseCurrent = sidebarWorkspacePageIsCurrent(
+          workspaceSessionLoadSeqRef.current.get(NO_WORKSPACE_PIN_SCOPE), taskSequence);
+        const noWorkspaceRaw = taskResponseCurrent && noWorkspaceResponse
           && !taskListPollRef.current.consumeUnchanged(noWorkspaceResponse)
           ? normalizeWorkspaceSessionListResponse(noWorkspaceResponse) : null;
-        if (noWorkspaceRaw) {
-          acceptSidebarTreePage(NO_WORKSPACE_PIN_SCOPE, noWorkspaceRaw);
-          taskListPollRef.current.noteApplied(noWorkspaceOptions, noWorkspaceResponse);
-        }
+        const taskPage = noWorkspaceRaw ? acceptTaskPage(noWorkspaceRaw, noWorkspaceOptions) : null;
+        if (taskPage) taskListPollRef.current.noteApplied(noWorkspaceOptions, noWorkspaceResponse);
         const perWorkspace = settledPages.flatMap(({ workspace, sequence, result }) => {
           if (!result.ok || treeRevision !== treeRevisionRef.current) return [];
           if (sequence !== undefined && !sidebarWorkspacePageIsCurrent(
@@ -3003,10 +3082,8 @@ export function Sidebar({
         refreshedWorkspaceHashes = perWorkspace
           .map((item) => item.workspace?.hash)
           .filter(Boolean);
-        const noWorkspaceIncoming = (noWorkspaceRaw?.sessions || [])
-          .filter(isNoWorkspaceSession)
-          .map(normalizeNoWorkspaceSession);
-        if (noWorkspaceRaw) desktopTaskbarBadge.replaceScope('', sidebarSessionStatusRows(noWorkspaceIncoming));
+        const noWorkspaceIncoming = taskPage?.incoming || [];
+        const taskOverflowIncoming = taskPage?.overflow || [];
         const incomingWorkspaceSessions = perWorkspace.flatMap((item) => (
           (Array.isArray(item.sessions) ? item.sessions : [])
             .filter((session) => !isNoWorkspaceSession(session))
@@ -3029,15 +3106,19 @@ export function Sidebar({
         setSessions((prev) => retainUnrefreshedSidebarSessions(prev, incoming, {
           refreshedWorkspaceHashes,
           pinnedByWorkspace: pinnedByWorkspaceRef.current,
-          refreshNoWorkspace: !!noWorkspaceRaw,
+          refreshNoWorkspace: !!taskPage,
         }));
-        setStatusBySession((prev) => applySidebarSessionStatuses(prev, incoming));
+        setStatusBySession((prev) => applySidebarSessionStatuses(prev, [...incoming, ...taskOverflowIncoming]));
         // 「任务」这一轮没有新数据(内容没变,或请求失败)时,原来的任务行还留在界面上,
         // 其中活跃会话的实时连接也要留着:只按这一轮拿到的行算,会把它们断开。
-        const liveRows = noWorkspaceRaw
+        const liveRows = taskPage
           ? incoming
           : [...incoming, ...sessionsRef.current.filter(isNoWorkspaceSession)];
-        syncRetainedSessionIds(liveRows.filter((s) => s.active && s.id).map((s) => s.id));
+        syncRetainedSessionIds([
+          ...liveRows.filter((s) => s.active && s.id).map((s) => s.id),
+          // 排在已取那一页后面、正在运行的任务没有行,实时连接同样要留着。
+          ...sidebarTaskOverflowLiveIds(taskPage ? taskOverflowIncoming : taskOverflowRef.current),
+        ]);
       }
       catch { /* 鉴权失败不致命 */ }
       finally {
@@ -3056,7 +3137,7 @@ export function Sidebar({
       pendingRefreshHashRef.current = '';
       if (pendingHash) setTimeout(() => refresh(pendingHash).catch(() => {}), 0);
     }
-  }, [acceptSidebarTreePage, applyWorkspaceSessionList, markWorkspaceSessionsFullyLoaded, noteSessionWorkspaceLoadResult, refreshOpencodeImportPreview, setPinnedMap, setPinnedOrder, setSessionWorkspaceLoading, setSessionWorkspacesLoaded, sidebarTreeOptions, syncRetainedSessionIds, updateExpanded]);
+  }, [acceptTaskPage, applyWorkspaceSessionList, markWorkspaceSessionsFullyLoaded, noteSessionWorkspaceLoadResult, refreshOpencodeImportPreview, setPinnedMap, setPinnedOrder, setSessionWorkspaceLoading, setSessionWorkspacesLoaded, sidebarTreeOptions, syncRetainedSessionIds, taskListLimit, updateExpanded]);
   workspaceOrderRefreshRef.current = refresh;
 
   const invalidateArchiveLists = useCallback((scope) => {
@@ -3076,10 +3157,10 @@ export function Sidebar({
       visibleCount: expandedSessionListsRef.current.get(scope),
       pinnedIds: pinnedByWorkspaceRef.current.get(scope),
     });
+    const request = sidebarTreeOptions(scope, noWorkspace ? taskListLimit() : query.limit);
     try {
-      const data = await api.listSidebarSessions(noWorkspace ? '' : scope,
-        sidebarTreeOptions(scope, noWorkspace ? 0 : query.limit));
-      if (isCurrent()) treeApplyRef.current(scope, normalizeWorkspaceSessionListResponse(data));
+      const data = await api.listSidebarSessions(noWorkspace ? '' : scope, request);
+      if (isCurrent()) treeApplyRef.current(scope, normalizeWorkspaceSessionListResponse(data), request);
       // A newer request owns the final state if this request was superseded.
       return true;
     } catch {
@@ -3087,7 +3168,7 @@ export function Sidebar({
     } finally {
       if (isCurrent()) setSessionWorkspaceLoading([scope], false);
     }
-  }, [setSessionWorkspaceLoading, sidebarTreeOptions]);
+  }, [setSessionWorkspaceLoading, sidebarTreeOptions, taskListLimit]);
 
   const notifyArchiveChanged = useCallback(() => {
     window.dispatchEvent(new CustomEvent('ace-session-archive-changed', {
@@ -3318,27 +3399,49 @@ export function Sidebar({
     [noWorkspaceSessions, pinnedByWorkspace],
   );
   const taskRoots = useMemo(() => sidebarSessionRoots(unpinnedNoWorkspaceSessions), [unpinnedNoWorkspaceSessions]);
+  // 未读定位还要走排在已取那一页后面的未读任务(它们没有行,只有状态和位置)。
+  const taskUnreadRoots = useMemo(
+    () => sidebarTaskRootsWithOverflow(taskRoots, taskOverflow),
+    [taskRoots, taskOverflow],
+  );
+  const taskListFullyLoaded = sessionFullyLoadedWorkspaces.has(NO_WORKSPACE_SESSION_LIST_KEY);
+  const taskListTotal = sessionListTotals.get(NO_WORKSPACE_SESSION_LIST_KEY);
+  const taskCount = sidebarTaskSectionCount({
+    loaded: taskRoots.length, total: taskListTotal, fullyLoaded: taskListFullyLoaded,
+  });
   const revealUnreadTask = useStableCallback(({ root }) => {
     const key = NO_WORKSPACE_SESSION_LIST_KEY;
-    if (root.sidebar_group) {
-      const open = expandedSessionGroupsRef.current.get(`${key}\u0000${sidebarNodeKey(root)}`) ?? root.sidebar_expanded;
-      if (!open && toggleSessionGroup(root) === false) return false;
-    }
-    if (!sectionExpansion.tasks) setSectionExpansion(prev => ({ ...prev, tasks: true }));
-    const limit = sidebarSessionRevealLimit(unpinnedNoWorkspaceSessions, { sessionId: root.id, noWorkspace: true });
-    if ((expandedSessionListsRef.current.get(key) ?? SIDEBAR_SESSION_COLLAPSE_LIMIT) < limit) {
+    // 还没有行的任务按它在整个列表里的位置展开,再把那几行取回来。
+    const loaded = unpinnedNoWorkspaceSessions.some(session => sidebarNodeKey(session) === sidebarNodeKey(root));
+    const limit = loaded
+      ? sidebarSessionRevealLimit(unpinnedNoWorkspaceSessions, { sessionId: root.id, noWorkspace: true })
+      : sidebarTaskRankLimit(root.sidebar_rank);
+    const grow = (expandedSessionListsRef.current.get(key) ?? SIDEBAR_SESSION_COLLAPSE_LIMIT) < limit;
+    if (grow) {
       expandedSessionListsRef.current = new Map(expandedSessionListsRef.current).set(key, limit);
       setExpandedSessionLists(expandedSessionListsRef.current);
     }
+    let reloaded = false;
+    if (root.sidebar_group) {
+      const open = expandedSessionGroupsRef.current.get(`${key}\u0000${sidebarNodeKey(root)}`) ?? root.sidebar_expanded;
+      if (!open) {
+        // 展开分组本身会按新的行数重取一次。
+        if (toggleSessionGroup(root) === false) return false;
+        reloaded = true;
+      }
+    }
+    if (!sectionExpansion.tasks) setSectionExpansion(prev => ({ ...prev, tasks: true }));
+    if (grow && !loaded && !reloaded) loadTaskPage({ quiet: true });
   });
   const sectionCounts = useMemo(
     () => sidebarSectionCounts({
       pinnedSessions,
       noWorkspaceSessions: taskRoots,
+      taskCount,
       workspaces,
       sharedTasks,
     }),
-    [pinnedSessions, taskRoots, workspaces, sharedTasks],
+    [pinnedSessions, taskRoots, taskCount, workspaces, sharedTasks],
   );
 
   useEffect(() => {
@@ -3731,14 +3834,16 @@ export function Sidebar({
   const lastAutoReadSessionRef = useRef('');
   useEffect(() => {
     if (!activeId) return;
-    const session = sessions.find((s) => s.id === activeId);
+    // 当前打开的任务排在已取那一页后面时没有行,用页外任务带回来的状态。
+    const session = sessions.find((s) => s.id === activeId)
+      || sidebarSessionStatusRows(taskOverflow).find((row) => row.id === activeId);
     if (!session) return;
     const navigated = !!lastAutoReadSessionRef.current && lastAutoReadSessionRef.current !== activeId;
     lastAutoReadSessionRef.current = activeId;
     if (manualUnreadActiveRef.current === activeId) return;
     const merged = mergeSessionStatus(session, statusBySession);
     if (merged.attention_state === 'unread' && (!merged.manual_unread || navigated)) markSessionRead(merged);
-  }, [activeId, sessions, statusBySession, markSessionRead]);
+  }, [activeId, sessions, taskOverflow, statusBySession, markSessionRead]);
 
   // 会话右键菜单(侧栏行 / 会话菜单按钮 / 顶栏右键)里的「标记为已读 / 未读」。
   // 置顶、隐藏在折叠项目里的会话也可能不在当前列表里,缺的字段用菜单目标补齐;
@@ -4384,7 +4489,7 @@ export function Sidebar({
               onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.TASKS)}
               indicator={(
                 <TaskUnreadButton
-                  roots={taskRoots}
+                  roots={taskUnreadRoots}
                   statusMap={statusBySession}
                   pinnedIds={pinnedByWorkspace.get(NO_WORKSPACE_PIN_SCOPE)}
                   scrollRef={sidebarScrollRef}
@@ -4405,6 +4510,7 @@ export function Sidebar({
                 sessions={unpinnedNoWorkspaceSessions}
                 sessionsPlaceholder="empty"
                 sessionListVisibleLimit={expandedSessionLists.get(NO_WORKSPACE_SESSION_LIST_KEY)}
+                sessionListTotal={taskListFullyLoaded ? taskRoots.length : taskListTotal}
                 expandedSessionGroups={expandedSessionGroups}
                 onToggleSessionGroup={toggleSessionGroup}
                 onWorkspacePointerDown={handleWorkspacePointerDown}

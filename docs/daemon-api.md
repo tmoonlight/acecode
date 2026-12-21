@@ -929,23 +929,45 @@ flat session-list routes retain their original protocol.
   should be included, e.g. `["loop:task-id"]`.
 - `reveal=session-id`: include the root containing this session, increasing the
   requested root page when necessary, and expand that root for a history target.
+- `sort=recent`: order the roots by last update, newest first, before the page is
+  cut, and number `sidebar_rank` in that order. Anything else (or nothing) is the
+  saved manual order. This is a view only: a move sent with `sort=recent` still
+  edits the saved manual order, and `reveal` counts pages in the order shown.
+  There is no `sort=name`; a client that sorts by name loads every row (`limit`
+  omitted) and sorts them itself.
 - `if_revision=<revision>` (GET only): the `revision` of the response the client
   last applied for the same parameters. When the content is unchanged the
   response is only `{"unchanged": true, "revision": "<revision>"}`.
 
 Response: `{sessions, total, total_exact:true, has_more, sidebar_tree:true,
-visible_roots, revision}`. `revision` is a fingerprint of the content, ignoring
+visible_roots, revision}`, plus `overflow` on the no-workspace list (below).
+`revision` is a fingerprint of the content, ignoring
 the per-row `timestamp_ms` (rows without a read record carry the current time
 there, so it differs on every request; a real status change always moves a
 cursor or the read state as well). The Web sidebar sends `if_revision` only from
-its 5-second timer and only for the no-workspace list, which can be thousands of
-rows; a refresh that follows a user action always asks for the full list, and so
+its 5-second timer and only for the no-workspace list; a refresh that follows a
+user action always asks for the full answer, and so
 does one poll per minute. `total` and `visible_roots` count non-pinned roots, while
 `sessions` is a flat array containing those roots, the children of expanded
 roots, and separately pinned rows. Every non-pinned row adds `sidebar_key`,
 `sidebar_parent_key` (empty for roots), `sidebar_child_count`, `sidebar_rank`
 (within siblings), and `sidebar_expanded`.
 Clients must not compare `sessions.length` with root totals.
+
+`overflow` (no-workspace list only, present when the page does not reach the end
+and there is something to report): the roots after the page that are unread or
+loaded in memory. No-workspace sessions have no status snapshot over the
+WebSocket, so a client that loads one page learns about the rest from here: the
+unread indicator of the section, the taskbar badge, and which running sessions to
+keep a live connection to. Each entry is a status row, not a session row: `id`,
+the attention fields (`attention_state`, `status_cursor`, `read_cursor`,
+`manual_unread`, `busy`, ...), `active` (loaded in memory), `no_workspace`, and
+the position fields `sidebar_key`, `sidebar_rank` (its place among all roots, so
+the client knows how far to expand), `sidebar_child_count`, `sidebar_expanded`.
+A group appears when one of its members is unread, as `sidebar_group:true` with
+only the unread members in `sidebar_members`. Titles and other content are not
+included; ask for a larger `limit` to get the rows. An unread or running root
+beyond the page changes `revision`.
 
 Automatic group keys use `loop:<task-id>`; manual groups anchored to a detached
 scheduled session use `group:<anchor-session-id>`. Real session keys always use
@@ -4670,6 +4692,7 @@ PUT 接收完整布局，例如 `{"order":["skills","models","mcp","experts"],"p
 侧栏「工作区」和「任务」的排序方式，认证、存储、`?if_absent=1` 与错误码同上。
 数据为 `{"workspaces":"recent","tasks":"manual"}`，两个字段都必填，取值 `recent` / `name` / `manual`。
 `recent` 和 `name` 只是界面的显示顺序，不改动 `PUT /api/workspaces/order` 和 `session-sidebar` 保存的手动顺序。
+任务列表按页取，所以「最近更新」由服务端先排序再切页（`session-sidebar` 的 `sort=recent`）；「名称」在页面上排（中文按拼音），这时页面取全部任务。
 
 ### `GET /api/ui/onboarding/desktop`
 

@@ -124,6 +124,11 @@ await run('sidebar queries retain expansion, pagination and reveal when URLSearc
     await api.listSidebarSessions('', { limit: 0, ifRevision: '0123456789abcdef' });
     assert.equal(calls[4].url.searchParams.get('if_revision'), '0123456789abcdef');
     assert.equal(calls[3].url.searchParams.has('if_revision'), false);
+    // 「任务」分区按页取:带 limit,「最近更新」时还带 sort;手动顺序不带 sort。
+    await api.listSidebarSessions('', { limit: 10, sort: 'recent' });
+    assert.equal(calls[5].url.searchParams.get('limit'), '10');
+    assert.equal(calls[5].url.searchParams.get('sort'), 'recent');
+    assert.equal(calls[4].url.searchParams.has('sort'), false);
     assert.equal(calls[0].url.pathname, '/api/workspaces/' + encodeURIComponent('工作区 / one') + '/session-sidebar');
     assert.equal(calls[1].url.pathname, '/api/session-sidebar');
     for (const index of [0, 1, 2]) {

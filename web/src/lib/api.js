@@ -103,6 +103,8 @@ function sidebarSessionsPath(hash, opts = {}) {
   if (Number(opts.limit) > 0) qs.set('limit', String(Math.floor(opts.limit)));
   if (opts.expanded?.length) qs.set('expanded', JSON.stringify(opts.expanded));
   if (opts.reveal) qs.set('reveal', String(opts.reveal));
+  // 服务端先按这个方式排顶层行再切页;不带就是手动顺序。
+  if (opts.sort) qs.set('sort', String(opts.sort));
   // 上次拿到的内容指纹;内容没变时服务端只回 { unchanged: true }(见 sidebarTaskListPoll.js)。
   if (opts.ifRevision) qs.set('if_revision', String(opts.ifRevision));
   // WebView 110 has URLSearchParams, but not its newer size property.

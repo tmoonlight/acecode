@@ -48,7 +48,9 @@ test('置顶投影包含任务且普通任务分组只接收未置顶任务', ()
     /const taskRoots = useMemo\(\(\) => sidebarSessionRoots\(unpinnedNoWorkspaceSessions\)/,
   );
   assert.match(sidebar, /sidebarSectionCounts\(\{[\s\S]*?noWorkspaceSessions: taskRoots,[\s\S]*?workspaces,/);
-  assert.match(sidebar, /<TaskUnreadButton\s+roots=\{taskRoots\}[\s\S]*?pinnedIds=\{pinnedByWorkspace\.get\(NO_WORKSPACE_PIN_SCOPE\)\}/);
+  // 未读定位走的是「已加载的顶层任务 + 排在已取那一页后面的未读任务」,两者都不含置顶的任务。
+  assert.match(sidebar, /const taskUnreadRoots = useMemo\(\s*\(\) => sidebarTaskRootsWithOverflow\(taskRoots, taskOverflow\)/);
+  assert.match(sidebar, /<TaskUnreadButton\s+roots=\{taskUnreadRoots\}[\s\S]*?pinnedIds=\{pinnedByWorkspace\.get\(NO_WORKSPACE_PIN_SCOPE\)\}/);
   assert.match(sidebar, /<NoWorkspaceSessionGroup[\s\S]*?sessions=\{unpinnedNoWorkspaceSessions\}/);
   assert.match(sidebar, /<NoWorkspaceSessionGroup[\s\S]*?onTogglePin=\{togglePinnedSession\}/);
 });

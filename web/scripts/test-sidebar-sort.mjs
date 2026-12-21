@@ -161,6 +161,9 @@ try {
     page.on('request', (request) => {
       if (request.method() === 'PUT' && request.url().endsWith('/api/workspaces/order')) orderWrites += 1;
       if (request.method() === 'POST' && request.url().includes('/session-sidebar')) taskMoves += 1;
+      if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/session-sidebar') {
+        taskRequests.push(new URL(request.url()).searchParams);
+      }
     });
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.locator(`[data-desktop-session-id="${tasks.C}"]`).first().waitFor();
@@ -168,6 +171,7 @@ try {
   };
   let orderWrites = 0;
   let taskMoves = 0;
+  const taskRequests = [];
   let page = await openPage();
   const workspaceOrder = () => page.locator('[data-desktop-workspace-id]').evaluateAll((rows) => rows.map((row) => row.dataset.desktopWorkspaceName));
   const taskRows = () => page.locator('.ace-sidebar-session-row[data-desktop-session-id]:not([data-desktop-session-pinned="true"])');
@@ -291,6 +295,39 @@ try {
   await drag(taskRow(before[0]), taskRow(before[2]));
   const moved = [before[1], before[2], before[0]];
   same('tasks can be dragged again in manual mode', [await until(taskOrder, moved), taskMoves], [moved, 1]);
+
+  // 任务多于一页:列表按页取,顺序由服务端先排好再切出第一页。
+  // 再建 6 个任务(共 9 个)。手动顺序里新任务排在前面,前面那三个任务都被挤到第一页(5 行)之后。
+  for (let index = 1; index <= 6; index += 1) {
+    const created = await api('POST', '/api/sessions', { model: 'main', no_workspace: true });
+    await runTurn(created.session_id, `z ${index}`);
+    await api('PUT', `/api/sessions/${created.session_id}/title`, { title: `z ${index}` });
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const taskIds = () => page.locator('.ace-sidebar-session-row[data-desktop-session-no-workspace="true"]')
+    .evaluateAll((rows) => rows.map((row) => row.dataset.desktopSessionId));
+  const taskHeading = async () => (await page.locator('[data-sidebar-section="tasks"]').textContent()).match(/任务 \(\d+\)/)?.[0];
+  const lastTaskRequest = () => { const query = taskRequests.at(-1); return [query.get('limit'), query.get('sort')]; };
+  same('the section counts every task while only one batch is loaded',
+    [await until(taskHeading, '任务 (9)'), (await until(async () => (await taskIds()).length, 5))], ['任务 (9)', 5]);
+  same('the task list is requested five rows at a time', lastTaskRequest(), ['5', null]);
+  same('the older tasks are beyond the first manual page', (await taskOrder()).length, 0);
+  await sleep(1100);
+  // daemon 中途重启过,这个任务只在磁盘上:先恢复再发消息。
+  await api('POST', `/api/sessions/${tasks.C}/resume`, {});
+  await runTurn(tasks.C, 'once more');
+  await sortTasks('最近更新');
+  same('most recently updated task comes first even though it was beyond the manual page',
+    await until(async () => (await taskIds())[0], tasks.C), tasks.C);
+  same('the server sorts by update time before paging', lastTaskRequest(), ['5', 'recent']);
+  await sortTasks('名称');
+  same('name order still loads every task and sorts on the page', await until(taskOrder, tasksByName), tasksByName);
+  same('name order asks for the whole list', lastTaskRequest(), [null, null]);
+  same('name order does not expand the list', (await taskIds()).length, 5);
+  await sortTasks('手动排序');
+  same('manual order goes back to one batch', await until(async () => lastTaskRequest()[0], '5'), '5');
+  await page.getByRole('button', { name: '展开显示' }).first().click();
+  same('expanding loads the next batch', [await until(async () => (await taskIds()).length, 9), lastTaskRequest()[0]], [9, '10']);
 
   same('no page errors', pageErrors, []);
 } catch (error) {

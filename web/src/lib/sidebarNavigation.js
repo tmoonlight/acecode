@@ -142,15 +142,19 @@ export function normalizeSidebarSectionExpansion(value) {
     : { ...DEFAULT_SIDEBAR_SECTION_EXPANSION, ...value };
 }
 
+// taskCount:「任务」分区按页取时,任务总数由服务端给(lib/sidebarTaskPaging.js);
+// 不传就数已加载的顶层行。
 export function sidebarSectionCounts({
   pinnedSessions = [],
   noWorkspaceSessions = [],
+  taskCount,
   workspaces = [],
   sharedTasks = [],
 } = {}) {
+  const loadedTasks = Array.isArray(noWorkspaceSessions) ? noWorkspaceSessions.length : 0;
   return {
     [SIDEBAR_SECTION_IDS.PINNED]: Array.isArray(pinnedSessions) ? pinnedSessions.length : 0,
-    [SIDEBAR_SECTION_IDS.TASKS]: Array.isArray(noWorkspaceSessions) ? noWorkspaceSessions.length : 0,
+    [SIDEBAR_SECTION_IDS.TASKS]: Number.isFinite(taskCount) && taskCount >= 0 ? Math.floor(taskCount) : loadedTasks,
     [SIDEBAR_SECTION_IDS.WORKSPACES]: Array.isArray(workspaces) ? workspaces.length : 0,
     [SIDEBAR_SECTION_IDS.SHARED]: Array.isArray(sharedTasks) ? sharedTasks.length : 0,
   };
