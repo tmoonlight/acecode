@@ -166,9 +166,13 @@
 - daemon 日志里 `[session-load]` 行的 `opened_files`:重启后第一次 `sidebar_tree`
   应该是 0(读的是索引),`status_snapshot` 不应再出现成百上千的 `opened_files`。
 - 无工作区会话要按真实规模造数据:每个会话一个工作目录加一个项目目录(项目目录名
-  是工作目录的存储 hash,算法见 `cwd_hash.cpp`)。三千个会话时 `/api/session-sidebar`
-  应在一百毫秒上下(快盘),带 `limit=5` 时几十毫秒;页面定时刷新拿到的应是几十字节
-  的 `{"unchanged":true,...}`。
+  是工作目录的存储 hash,算法见 `cwd_hash.cpp`)。现成的脚本:
+  `python -I tests/scripts/scale_bench.py --binary <acecode 可执行文件>`,默认造三千个
+  无工作区会话和四百个带附属文件的技能,起一个隔离的 daemon,把侧栏和斜杠菜单会发
+  的请求各量几遍(加 `--root <目录>` 保留数据,第二次运行量的就是「重启后」)。
+  三千个会话时 `/api/session-sidebar` 应在一百毫秒上下(快盘),带 `limit=5` 时几十
+  毫秒;带 `if_revision` 的那几次应是几十字节的 `{"unchanged":true,...}`。改之前的
+  数字:每次 0.7 秒、刚启动 15 秒、每次 3.9 MB。
 
 排查用户机器时,先要 daemon 日志里 `[session-load]` 的 WRN 行(超过 500 毫秒才记)
 和 `slow working directory probe` / `working directory probe still running` 两种行。
