@@ -25,7 +25,14 @@ import {
   DESKTOP_CONTEXT_ACTIONS,
   joinWorkspacePath,
 } from '../lib/desktopContextMenu.js';
-import { fileTreeLocatePlan } from '../lib/fileTreeLocate.js';
+import {
+  addFileTreeRevealTarget,
+  fileTreeLocatePlan,
+  fileTreeLocateReloadPaths,
+  mergeRevealedEntries,
+  missingRevealChildren,
+  pruneFileTreeRevealTargets,
+} from '../lib/fileTreeLocate.js';
 import {
   buildReviewStatusMap,
   entriesWithReviewStatuses,
@@ -66,6 +73,7 @@ const CHANGE_VIEW_OPTIONS = [
 const EMPTY_TREE_CACHE    = new Map();
 const EMPTY_EXPANDED_DIRS = new Set();
 const EMPTY_REVIEW_STATUS = new Map();
+const EMPTY_REVEAL_TARGETS = [];
 
 function treeParentPath(path) {
   const normalized = normalizeTreePath(path);
@@ -119,6 +127,7 @@ function TreeArrowIcon({ open }) {
 // 又跑得更晚把刚拉的根清掉)在这个数据结构下不复存在。
 function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setExpandedDirs,
                     selectedPath, selectedPathRevision = 0, highlightPath = '', visible = true,
+                    locateRequest = null, revealTargets = EMPTY_REVEAL_TARGETS, setRevealTargets,
                     onPickFile, onRefreshTree, refreshToken, reviewStatusByPath }) {
   const [loading, setLoading] = useState(new Set()); // cwd/path request key 集合
   const [errors, setErrors]   = useState(new Map()); // cwd/path request key → 错误文案
@@ -129,9 +138,11 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
   }, []);
   useWorkbenchScroll(owner, `treeScroll:${cwd}`, treeRef, treeCache.size > 0);
   const treeCacheRef = useRef(treeCache);
+  const revealTargetsRef = useRef(revealTargets);
   const inFlightRequestsRef = useRef(new Set());
   const mountedRef = useRef(true);
   treeCacheRef.current = treeCache;
+  revealTargetsRef.current = revealTargets;
   const selectedNormalizedPath = normalizeTreePath(selectedPath);
   const revealKey = JSON.stringify([selectedNormalizedPath, selectedPathRevision]);
   const revealedSelectionRef = useRef(sessionWorkbench.get(owner, `treeReveal:${cwd}`, ''));
@@ -171,7 +182,17 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
     }
 
     try {
-      const entries = await api.listFiles(cwd, path);
+      let entries = await api.listFiles(cwd, path);
+      // 定位过的目标路径上被默认隐藏的那一项(`.` 开头、build / dist 这类):从完整列表里单独补上。
+      const reveal = missingRevealChildren(path, entries, revealTargetsRef.current);
+      if (reveal.length) {
+        const full = await api.listFiles(cwd, path, true, true).catch(() => null);
+        if (Array.isArray(full)) {
+          entries = mergeRevealedEntries(entries, full, reveal);
+          const gone = missingRevealChildren(path, full, reveal);
+          if (gone.length) setRevealTargets?.((prev) => pruneFileTreeRevealTargets(prev, gone));
+        }
+      }
       setTreeCache((prev) => reconcileFileTreeDirectory(prev, path, entries));
       if (!hasCachedEntries && mountedRef.current) {
         setErrors((prev) => {
@@ -202,7 +223,26 @@ function FileTree({ owner, api, cwd, treeCache, setTreeCache, expandedDirs, setE
         });
       }
     }
-  }, [api, cwd, setTreeCache]);
+  }, [api, cwd, setTreeCache, setRevealTargets]);
+
+  // 明确的定位请求(「在文件列表展示」、聊天里的定位):根目录和每一级父目录都重新列一次,
+  // 缓存可能早于目标被创建;再记下目标,让路径上默认隐藏的那一项露出来。声明在挂载拉根
+  // 目录的 effect 之前,目标先记下,请求再发出。
+  const locateToken = Number(locateRequest?.token || 0);
+  const locateLoadedRef = useRef(sessionWorkbench.get(owner, `treeLocateLoaded:${cwd}`, 0));
+  useEffect(() => {
+    if (!cwd || !locateToken || locateLoadedRef.current === locateToken) return;
+    const plan = fileTreeLocatePlan(locateRequest?.path || '', cwd, {
+      includeSelf: locateRequest?.includeSelf !== false,
+    });
+    if (!plan) return;
+    locateLoadedRef.current = locateToken;
+    sessionWorkbench.set(owner, `treeLocateLoaded:${cwd}`, locateToken);
+    revealTargetsRef.current = addFileTreeRevealTarget(revealTargetsRef.current, plan.selectedPath);
+    setRevealTargets?.((prev) => addFileTreeRevealTarget(prev, plan.selectedPath));
+    for (const path of fileTreeLocateReloadPaths(plan)) loadDir(path, { force: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cwd, locateToken]);
 
   // 首次 mount + cwd 变 → 拉根。refreshToken 变时不清 UI 状态,而是后台重拉
   // 根和已展开目录,避免 agent 飙字 / tool 完成时把深层目录折回初始状态。
@@ -678,10 +718,13 @@ export function SidePanel({
   // 每会话独立拥有目录缓存；会话内部再按 cwd 分开，支持 worktree 切换。
   const [treeCacheByCwd, setTreeCacheByCwd] = useWorkbenchState(owner, 'treeCache', () => new Map());
   const [expandedDirsByCwd, setExpandedDirsByCwd] = useWorkbenchState(owner, 'expandedDirs', () => new Map());
+  // 定位过的文件:它们路径上默认隐藏的目录要一直露出来(见 lib/fileTreeLocate.js)。
+  const [revealTargetsByCwd, setRevealTargetsByCwd] = useWorkbenchState(owner, 'treeRevealTargets', () => new Map());
 
   const cwdKey = cwd || '';
   const treeCache    = treeCacheByCwd.get(cwdKey) || EMPTY_TREE_CACHE;
   const expandedDirs = expandedDirsByCwd.get(cwdKey) || EMPTY_EXPANDED_DIRS;
+  const revealTargets = revealTargetsByCwd.get(cwdKey) || EMPTY_REVEAL_TARGETS;
   const fallbackChangeGroups = useMemo(
     () => (changeGroups ? null : aggregateHunksFromMessages(messages || [])),
     [changeGroups, messages],
@@ -713,6 +756,16 @@ export function SidePanel({
       return n;
     });
   }, [cwdKey, setExpandedDirsByCwd]);
+  const setRevealTargets = useCallback((updater) => {
+    setRevealTargetsByCwd(prev => {
+      const cur = prev.get(cwdKey) || EMPTY_REVEAL_TARGETS;
+      const next = typeof updater === 'function' ? updater(cur) : updater;
+      if (next === cur) return prev;
+      const n = new Map(prev);
+      n.set(cwdKey, next);
+      return n;
+    });
+  }, [cwdKey, setRevealTargetsByCwd]);
 
   const refreshFileTree = useCallback(() => {
     if (!filesEnabled || !cwdKey) return;
@@ -836,6 +889,9 @@ export function SidePanel({
             selectedPathRevision={fileLocateRequest?.token || 0}
             highlightPath={fileLocateRequest?.emphasize ? fileLocateRequest.path : ''}
             visible={!collapsed}
+            locateRequest={fileLocateRequest}
+            revealTargets={revealTargets}
+            setRevealTargets={setRevealTargets}
             onPickFile={onPickFile}
             onRefreshTree={refreshFileTree}
             refreshToken={fileRefreshToken}

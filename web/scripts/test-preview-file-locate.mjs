@@ -17,8 +17,20 @@ const session = { id: 'locate-session', session_id: 'locate-session', title: 'Lo
   cwd: 'C:/fixture', workspace_hash: 'fixture', active: true, updated_at: '2026-10-22T10:00:00Z' };
 const messages = [
   { id: 'user-1', role: 'user', content: '定位测试' },
-  { id: 'assistant-1', role: 'assistant', content: '[target.js](src/deep/target.js)\n\n[other.js](other.js)\n\n[outside.js](D:/outside/outside.js)' },
+  { id: 'assistant-1', role: 'assistant', content: '[target.js](src/deep/target.js)\n\n[other.js](other.js)\n\n[outside.js](D:/outside/outside.js)'
+    + '\n\n[check.py](.acecode/tmp/run/check.py)\n\n[out.txt](src/build/out.txt)\n\n[created.js](src/later/inner/created.js)' },
 ];
+// 目录夹具按服务端规则过滤:`.` 开头的项要 show_hidden,build 这类目录要 show_noise。
+const NOISE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '__pycache__', '.venv', 'venv', 'target', '.next', '.cache']);
+const fixtureDirs = new Map([
+  ['', [['src', 'dir'], ['.acecode', 'dir'], ['.git', 'dir'], ['other.js', 'file'], ['.env', 'file']]],
+  ['src', [['deep', 'dir'], ['build', 'dir']]],
+  ['src/deep', [...Array.from({ length: 70 }, (_, i) => [`a${String(i).padStart(2, '0')}.js`, 'file']), ['target.js', 'file']]],
+  ['src/build', [['out.txt', 'file']]],
+  ['.acecode', [['tmp', 'dir'], ['.lock', 'file']]],
+  ['.acecode/tmp', [['run', 'dir']]],
+  ['.acecode/tmp/run', [['check.py', 'file']]],
+]);
 const errors = [], directories = [];
 let browser;
 try {
@@ -63,13 +75,12 @@ try {
     else if (pathname.includes('loops') || pathname.includes('/pty') || pathname.includes('/themes')) data = [];
     else if (pathname === '/api/files') {
       const dir = searchParams.get('path') || ''; directories.push(dir);
-      const entry = (name, kind = 'file') => ({ name, path: dir ? `${dir}/${name}` : name, kind });
-      if (!dir) data = [entry('src', 'dir'), entry('other.js')];
-      else if (dir === 'src') data = [entry('deep', 'dir')];
-      else if (dir === 'src/deep') {
-        await new Promise(resolve => setTimeout(resolve, 150));
-        data = [...Array.from({ length: 70 }, (_, i) => entry(`a${String(i).padStart(2, '0')}.js`)), entry('target.js')];
-      } else throw new Error(`Unexpected directory request: ${dir}`);
+      if (!fixtureDirs.has(dir)) throw new Error(`Unexpected directory request: ${dir}`);
+      if (dir === 'src/deep') await new Promise(resolve => setTimeout(resolve, 150));
+      const showHidden = searchParams.get('show_hidden') === '1', showNoise = searchParams.get('show_noise') === '1';
+      data = fixtureDirs.get(dir)
+        .filter(([name, kind]) => (showNoise || kind !== 'dir' || !NOISE_DIRS.has(name)) && (showHidden || !name.startsWith('.')))
+        .map(([name, kind]) => ({ name, kind, path: dir ? `${dir}/${name}` : name }));
     } else if (pathname.includes('/files/content')) {
       await route.fulfill({ status: 200, contentType: 'text/plain', body: 'export const answer = 42;\n' }); return;
     } else if (pathname.includes('/files/edit')) data = { text: 'export const answer = 42;\n', read_id: 'fixture-read' };
@@ -243,6 +254,49 @@ try {
   await page.waitForTimeout(100);
   assert.equal(await count(), before);
   console.log('[pass] content menu and reduced motion retain feedback and final selection');
+
+  // 目标在默认不列的目录里(`.` 开头、build 这类):只露出通往它的那一条,同级的隐藏项不出来,
+  // 刷新文件列表后也还在。
+  const treeRow = p => page.locator(`.ace-file-tree [data-desktop-file-path="${p}"]`);
+  const waitRevealed = p => page.waitForFunction(path => {
+    const tree = document.querySelector('.ace-file-tree');
+    const found = tree && [...tree.querySelectorAll('[data-desktop-file-path]')]
+      .find(e => e.getAttribute('data-desktop-file-path') === path);
+    if (!found || found.getAttribute('data-desktop-file-selected') !== 'true') return false;
+    const r = found.getBoundingClientRect(), t = tree.getBoundingClientRect();
+    return r.top >= t.top && r.bottom <= t.bottom && t.width > 0;
+  }, p);
+  const locateFromLink = async (name, p) => {
+    await transcript.getByText(name, { exact: true }).click();
+    await page.locator(`[data-desktop-preview-path="${p}"]`).first().waitFor();
+    await page.keyboard.press('Control+BracketLeft');
+    await waitRevealed(p);
+  };
+  await locateFromLink('check.py', '.acecode/tmp/run/check.py');
+  await locateFromLink('out.txt', 'src/build/out.txt');
+  const hiddenSiblings = async () => ({
+    git: await treeRow('.git').count(), env: await treeRow('.env').count(), lock: await treeRow('.acecode/.lock').count(),
+  });
+  assert.deepEqual(await hiddenSiblings(), { git: 0, env: 0, lock: 0 });
+  const requestsBeforeRefresh = directories.length;
+  await page.getByRole('button', { name: '刷新文件列表', exact: true }).click();
+  for (let i = 0; i < 60 && !directories.slice(requestsBeforeRefresh).includes(''); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(directories.slice(requestsBeforeRefresh).includes(''), 'refresh reloads the root');
+  assert.equal(await treeRow('.acecode/tmp/run/check.py').count(), 1);
+  assert.equal(await treeRow('src/build/out.txt').count(), 1);
+  assert.deepEqual(await hiddenSiblings(), { git: 0, env: 0, lock: 0 });
+  console.log('[pass] hidden and build-output ancestors open only along the located path and survive a refresh');
+
+  // 父目录列出之后才新建的目录:全部折叠后再定位,父目录要重新列出,否则停在缓存里那一层。
+  await page.getByRole('button', { name: '全部折叠文件树', exact: true }).click();
+  fixtureDirs.get('src').push(['later', 'dir']);
+  fixtureDirs.set('src/later', [['inner', 'dir']]);
+  fixtureDirs.set('src/later/inner', [['created.js', 'file']]);
+  await locateFromLink('created.js', 'src/later/inner/created.js');
+  console.log('[pass] folders created after their parent was listed are found when locating');
 
   // External files must not change the collapsed list, selection, or scroll.
   await transcript.getByText('outside.js', { exact: true }).click();
