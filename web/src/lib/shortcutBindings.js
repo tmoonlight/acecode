@@ -209,24 +209,24 @@ function normalizeOverrides(value) {
     result[id] = Object.freeze({ code: spec.code, key: spec.key,
       modifiers: Object.freeze({ ctrl: spec.modifiers.ctrl, meta: spec.modifiers.meta }), alt: spec.alt, shift: spec.shift });
   }
-  // An older custom chord can own a newly introduced default. Keep the
-  // customization and leave only that default unassigned until it is released.
-  // Recheck after removing a corrupt override since its default is now active.
+  // 用户早先录的组合可能正好是后来某个版本新加的默认键(Ctrl+[、Ctrl+D、Ctrl+Shift+T 等都是后加的):
+  // 保留用户的设置,只让那个没被用户改过的默认键暂时空着(不写回存储,用户换掉这个组合后默认键回来)。
+  // 以前只对列出的几个新默认键这样做,其余的把用户的设置整条删掉,升级后就「恢复成了原来的快捷键」。
+  // 两个都是用户自己录的组合撞在一起只可能是存储损坏,删掉当前这条;删掉后它的默认键重新生效,所以再查一遍。
   let removed;
   do {
     removed = false;
     for (const [id, spec] of Object.entries(result)) {
       if (!spec) continue;
-      const issue = validateShortcut(id, spec, result);
-      if (!issue) continue;
-      const other = issue.conflict;
-      const newDefault = ['alternateSend', 'forkSend'].includes(other)
-        || (isMacShortcutHost() && Object.hasOwn(MAC_ACTIONS, other));
-      if (!result[other] && newDefault) {
+      let issue;
+      while ((issue = validateShortcut(id, spec, result))) {
+        const other = issue.conflict;
+        if (!other || Object.hasOwn(result, other)) {
+          delete result[id];
+          removed = true;
+          break;
+        }
         result[other] = null;
-      } else {
-        delete result[id];
-        removed = true;
       }
     }
   } while (removed);

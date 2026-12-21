@@ -49,10 +49,25 @@ unsubscribe();
 const malformed = memory();
 malformed.setItem(SHORTCUT_STORAGE_KEY, '{broken');
 assert.deepEqual(createShortcutStore(malformed).getSnapshot(), {});
+// 触发场景:用户早先录的组合后来成了另一个动作的默认键(这里是「聚焦输入框」的 Ctrl+Alt+I;
+// 实际出过的有 Ctrl+[「定位预览文件」、Ctrl+D「语音输入」,都是后加的默认键)。
+// 期望行为:保留用户录的组合,只让那个用户没改过的默认键暂时空着,且这个空位不写回存储。
+// 回归防护:以前只对几个列出的新默认键这样做,其余情况把用户的设置整条删掉,升级后快捷键「恢复成原来的」。
 malformed.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newSession: chord('KeyI') }));
-assert.deepEqual(createShortcutStore(malformed).getSnapshot(), {}, 'conflicting storage falls back to valid defaults');
-malformed.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newSession: chord('KeyI'), focusInput: chord('KeyB'), search: custom }));
-assert.deepEqual(createShortcutStore(malformed).getSnapshot(), { search: custom }, 'restored defaults cannot shadow an earlier override');
+assert.deepEqual(createShortcutStore(malformed).getSnapshot(), { newSession: chord('KeyI'), focusInput: null }, 'a user chord keeps a later default unassigned');
+assert.deepEqual(JSON.parse(malformed.getItem(SHORTCUT_STORAGE_KEY)), { newSession: chord('KeyI') });
+for (const [code, displaced] of [['BracketLeft', 'revealPreviewFile'], ['KeyD', 'dictation']]) {
+  const upgraded = memory();
+  upgraded.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ focusInput: chord(code, { altKey: false }) }));
+  const store = createShortcutStore(upgraded);
+  assert.deepEqual(store.getSnapshot(), { focusInput: chord(code, { altKey: false }), [displaced]: null }, code);
+  assert.deepEqual(store.save('newSession', chord('KeyU')), { ok: true });
+  assert.equal(Object.hasOwn(JSON.parse(upgraded.data.get(SHORTCUT_STORAGE_KEY)), displaced), false, `${displaced} is not stored as cleared`);
+}
+// 触发场景:存储损坏,两个动作存了同一个组合;删掉其中一条后,它的默认键又撞上第三条用户设置。
+// 期望行为:两条用户设置互撞才删掉一条;恢复出来的默认键给用户设置让位,不反过来把用户设置删掉。
+malformed.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newSession: chord('KeyJ'), focusInput: chord('KeyJ'), search: chord('KeyN') }));
+assert.deepEqual(createShortcutStore(malformed).getSnapshot(), { focusInput: chord('KeyJ'), search: chord('KeyN'), newSession: null }, 'restored defaults cannot shadow an earlier override');
 assert.equal(captureShortcut({ code: 'ControlLeft', ctrlKey: true }), null);
 assert.equal(captureShortcut({ code: 'KeyJ', ctrlKey: true, isComposing: true }), null);
 assert.equal(captureShortcut({ code: 'KeyJ', ctrlKey: true, repeat: true }), null);
