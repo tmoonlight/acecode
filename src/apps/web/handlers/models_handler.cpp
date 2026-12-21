@@ -6,6 +6,7 @@
 #include "provider/model_context_metadata.hpp"
 #include "utils/sha256.hpp"
 #include "network/proxy_resolver.hpp"
+#include "utils/state_file.hpp"
 
 #include <cpr/cpr.h>
 
@@ -306,6 +307,35 @@ find_model_by_name(const AppConfig& cfg, const std::string& name) {
         }
     }
     return std::nullopt;
+}
+
+namespace {
+constexpr const char* kLastSelectedModelKey = "last_selected_model";
+constexpr std::size_t kMaxLastSelectedModelBytes = 512;
+} // namespace
+
+std::string read_last_selected_model() {
+    const auto state = read_state_json();
+    const auto it = state.find(kLastSelectedModelKey);
+    if (it == state.end() || !it->is_string()) return {};
+    auto name = it->get<std::string>();
+    return name.size() <= kMaxLastSelectedModelBytes ? name : std::string{};
+}
+
+bool remember_last_selected_model(const std::string& name) {
+    if (name.empty() || name.size() > kMaxLastSelectedModelBytes) return false;
+    return update_state_json_at({}, [&](nlohmann::json& state) {
+        const auto it = state.find(kLastSelectedModelKey);
+        if (it != state.end() && it->is_string() && it->get<std::string>() == name) return false;
+        state[kLastSelectedModelKey] = name;
+        return true;
+    }).persisted;
+}
+
+std::string last_selected_model_for_new_session(const AppConfig& cfg,
+                                                const std::string& remembered) {
+    if (!cfg.web_ui.new_session_last_model || remembered.empty()) return {};
+    return find_model_by_name(cfg, remembered).has_value() ? remembered : std::string{};
 }
 
 nlohmann::json model_state_to_json(const SessionModelState& state) {

@@ -39,6 +39,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES = Object.freeze({
   followUpPrompts: true,
   // 同组:首页任务建议是否由模型按最近会话生成;关掉时首页只显示固定卡片,不调模型。
   homeIntentPrompts: true,
+  // 同组「新会话沿用上次选择的模型」:关掉时新会话用默认模型。上次选的是哪个由 daemon 记在 state.json。
+  newSessionLastModel: true,
   busySendMode: DEFAULT_BUSY_SEND_MODE,
   // 同组:编辑消息前确认。确认框里勾「不再显示」会关掉它。
   confirmMessageEdit: true,
@@ -135,6 +137,10 @@ function inputHomeIntentPrompts(value) {
   return (value?.home_intent_prompts ?? value?.homeIntentPrompts) !== false;
 }
 
+function inputNewSessionLastModel(value) {
+  return (value?.new_session_last_model ?? value?.newSessionLastModel) !== false;
+}
+
 function inputBusySendMode(value) {
   return normalizeBusySendMode(value?.busy_send_mode ?? value?.busySendMode);
 }
@@ -225,6 +231,7 @@ export function normalizeAppearancePreferences(value, scope = globalThis) {
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
     homeIntentPrompts: inputHomeIntentPrompts(value),
+    newSessionLastModel: inputNewSessionLastModel(value),
     busySendMode: inputBusySendMode(value),
     confirmMessageEdit: inputConfirmMessageEdit(value),
     nextStepBox: inputNextStepBox(value),
@@ -261,6 +268,7 @@ export function parseAppearancePreferences(value, scope = globalThis) {
     subagentAvatarStyle: inputSubagentAvatarStyle(value),
     followUpPrompts: inputFollowUpPrompts(value),
     homeIntentPrompts: inputHomeIntentPrompts(value),
+    newSessionLastModel: inputNewSessionLastModel(value),
     busySendMode: inputBusySendMode(value),
     confirmMessageEdit: inputConfirmMessageEdit(value),
     nextStepBox: inputNextStepBox(value),
@@ -316,6 +324,9 @@ export function mergeAppearancePreferences(current, patch, scope = globalThis) {
     homeIntentPrompts: patch?.homeIntentPrompts
       ?? patch?.home_intent_prompts
       ?? current?.homeIntentPrompts,
+    newSessionLastModel: patch?.newSessionLastModel
+      ?? patch?.new_session_last_model
+      ?? current?.newSessionLastModel,
     busySendMode: patch?.busySendMode
       ?? patch?.busy_send_mode
       ?? current?.busySendMode,
@@ -366,6 +377,7 @@ export function appearancePreferencesToApi(value, scope = globalThis) {
     subagent_avatar_style: normalized.subagentAvatarStyle,
     follow_up_prompts: normalized.followUpPrompts,
     home_intent_prompts: normalized.homeIntentPrompts,
+    new_session_last_model: normalized.newSessionLastModel,
     busy_send_mode: normalized.busySendMode,
     confirm_message_edit: normalized.confirmMessageEdit,
     next_step_box: normalized.nextStepBox,

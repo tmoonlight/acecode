@@ -2595,7 +2595,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         const defaultName = defaultResult.status === 'fulfilled'
           ? (defaultResult.value?.name || defaultResult.value?.default_model_name || '')
           : '';
-        setHomeModelName(previous => resolveHomeModelName(options, defaultName, previous));
+        const rememberedName = defaultResult.status === 'fulfilled'
+          ? (defaultResult.value?.last_selected_model || '')
+          : '';
+        setHomeModelName(previous => resolveHomeModelName(options, defaultName, previous, rememberedName));
       });
       return () => { cancelled = true; };
     }
@@ -2657,7 +2660,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         const defaultName = stateResult.status === 'fulfilled'
           ? (stateResult.value?.name || stateResult.value?.default_model_name || '')
           : '';
-        setHomeModelName(previous => resolveHomeModelName(nextOptions, defaultName, previous));
+        const rememberedName = stateResult.status === 'fulfilled'
+          ? (stateResult.value?.last_selected_model || '')
+          : '';
+        setHomeModelName(previous => resolveHomeModelName(nextOptions, defaultName, previous, rememberedName));
         if (permissionResult?.status === 'fulfilled') {
           setPermissionMode(normalizePermissionMode(permissionResult.value?.mode));
         }
@@ -4720,8 +4726,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     if (!nextName || nextName === previousName || modelRefreshing || modelSwitching || reasoningSwitching) return;
     setHomeModelName(nextName);
     // Managed profiles exist only for this account. New session creation already
-    // sends the selected name. Keep the user's persisted local default intact.
-    if (modelOptions.some(option => option.managed && option.name === nextName)) return;
+    // sends the selected name. Keep the user's persisted local default intact;
+    // only remember the choice for「新会话沿用上次选择的模型」(fails quietly).
+    if (modelOptions.some(option => option.managed && option.name === nextName)) {
+      void api.rememberSelectedModel?.(nextName)?.catch?.(() => {});
+      return;
+    }
     setModelSwitching(true);
     try {
       const state = await api.setDefaultModel(nextName);

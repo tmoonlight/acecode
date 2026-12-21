@@ -105,6 +105,14 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
     }
     cfg.inline_visuals = inline_visuals;
 
+    // 「新会话沿用上次选择的模型」同理:设置页只改了当前 daemon,别的工作区新建会话前从这里跟上。
+    bool new_session_last_model = WebUiPreferencesConfig{}.new_session_last_model;
+    if (const auto ui = j.find("web_ui"); ui != j.end() && ui->is_object()) {
+        if (const auto it = ui->find("new_session_last_model"); it != ui->end() && it->is_boolean())
+            new_session_last_model = it->get<bool>();
+    }
+    cfg.web_ui.new_session_last_model = new_session_last_model;
+
     // 消息通道的 /verbose 同理:托管通道的 daemon 不一定是设置页连着的那个。
     ChannelsConfig channels;
     if (j.contains("channels")) load_channels_config_json(j["channels"], channels);

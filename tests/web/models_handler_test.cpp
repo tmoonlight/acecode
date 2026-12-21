@@ -10,9 +10,11 @@
 #include "config/config.hpp"
 #include "config/saved_models.hpp"
 #include "test_support/repo_root.hpp"
+#include "utils/state_file.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 
 using acecode::AppConfig;
 using acecode::ModelProfile;
@@ -961,4 +963,61 @@ TEST(ModelsHandler, ProfileToJsonIncludesSamplingOnlyWhenSet) {
     EXPECT_EQ(j["sampling"]["top_k"], 20);
     EXPECT_FALSE(j["sampling"].contains("temperature"));
     EXPECT_FALSE(j["sampling"].contains("min_p"));
+}
+
+namespace {
+
+// 每个用例一份独立的 state.json,不碰真实数据目录。
+struct ScopedLastModelStateFile {
+    std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("acecode_last_model_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) +
+         "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    ScopedLastModelStateFile() {
+        std::filesystem::create_directories(dir);
+        acecode::set_state_file_path_for_test((dir / "state.json").string());
+    }
+    ~ScopedLastModelStateFile() {
+        acecode::set_state_file_path_for_test("");
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+
+} // namespace
+
+// 触发场景:用户在会话里切换模型 / 设默认模型 / 首页选账号模型后,daemon 把模型名记进 state.json,
+// 下次新建会话(可能是另一个工作区的 daemon)再读出来。
+// 期望:没记过时读出空串;记下后读回同一个名字;同名再记不报错;空名字和超长名字拒收、不覆盖原值。
+TEST(ModelsHandler, LastSelectedModelRoundTripsThroughStateFile) {
+    ScopedLastModelStateFile state;
+    EXPECT_EQ(acecode::web::read_last_selected_model(), "");
+    EXPECT_TRUE(acecode::web::remember_last_selected_model("local-lm"));
+    EXPECT_EQ(acecode::web::read_last_selected_model(), "local-lm");
+    EXPECT_TRUE(acecode::web::remember_last_selected_model("local-lm"));
+    EXPECT_FALSE(acecode::web::remember_last_selected_model(""));
+    EXPECT_FALSE(acecode::web::remember_last_selected_model(std::string(513, 'x')));
+    EXPECT_EQ(acecode::web::read_last_selected_model(), "local-lm");
+}
+
+// 触发场景:新建会话没指定模型(Alt+N、托盘「新建会话」),或首页加载模型菜单。
+// 期望:开关开着且记下的模型还在(已保存的或登录账号的)才用它;开关关掉、没记过、
+// 模型已被删除时一律返回空串,调用方照旧用默认模型。
+TEST(ModelsHandler, LastSelectedModelIsUsedOnlyWhileEnabledAndStillAvailable) {
+    auto cfg = make_cfg_with_two();
+    using acecode::web::last_selected_model_for_new_session;
+    EXPECT_TRUE(cfg.web_ui.new_session_last_model);
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, "local-lm"), "local-lm");
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, ""), "");
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, "deleted-model"), "");
+
+    auto catalog = std::make_shared<acecode::DesktopCatalog>();
+    ModelProfile managed;
+    managed.name = "(acecode:12) moonlight"; managed.provider = "openai"; managed.model = "moonlight";
+    catalog->profiles.push_back(managed);
+    cfg.desktop_catalog = catalog;
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, managed.name), managed.name);
+
+    cfg.web_ui.new_session_last_model = false;
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, "local-lm"), "");
+    EXPECT_EQ(last_selected_model_for_new_session(cfg, managed.name), "");
 }

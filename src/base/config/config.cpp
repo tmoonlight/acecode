@@ -1136,6 +1136,8 @@ static AppConfig load_config_from_path_once(
                         cfg.web_ui.follow_up_prompts = uij["follow_up_prompts"].get<bool>();
                     if (uij.contains("home_intent_prompts") && uij["home_intent_prompts"].is_boolean())
                         cfg.web_ui.home_intent_prompts = uij["home_intent_prompts"].get<bool>();
+                    if (uij.contains("new_session_last_model") && uij["new_session_last_model"].is_boolean())
+                        cfg.web_ui.new_session_last_model = uij["new_session_last_model"].get<bool>();
                     if (uij.contains("busy_send_mode") && uij["busy_send_mode"].is_string() &&
                         is_valid_web_ui_busy_send_mode(uij["busy_send_mode"].get<std::string>()))
                         cfg.web_ui.busy_send_mode = uij["busy_send_mode"].get<std::string>();
@@ -2370,6 +2372,8 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
             web_uij["follow_up_prompts"] = cfg.web_ui.follow_up_prompts;
         if (cfg.web_ui.home_intent_prompts != web_ui_d.home_intent_prompts)
             web_uij["home_intent_prompts"] = cfg.web_ui.home_intent_prompts;
+        if (cfg.web_ui.new_session_last_model != web_ui_d.new_session_last_model)
+            web_uij["new_session_last_model"] = cfg.web_ui.new_session_last_model;
         if (cfg.web_ui.busy_send_mode != web_ui_d.busy_send_mode)
             web_uij["busy_send_mode"] = cfg.web_ui.busy_send_mode;
         if (cfg.web_ui.confirm_message_edit != web_ui_d.confirm_message_edit)

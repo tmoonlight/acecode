@@ -74,6 +74,10 @@ void WebServer::Impl::register_models() {
         ([this](const crow::request& req) {
             return cors_preflight(req);
         });
+        CROW_ROUTE(app, "/api/config/last-selected-model").methods(crow::HTTPMethod::Options)
+        ([this](const crow::request& req) {
+            return cors_preflight(req);
+        });
         CROW_ROUTE(app, "/api/copilot/auth").methods(crow::HTTPMethod::Options)
         ([this](const crow::request& req) {
             return cors_preflight(req);
@@ -238,16 +242,52 @@ void WebServer::Impl::register_models() {
 
         // GET /api/config/default-model: 返回当前 default_model_name
         // (给 WebUI 模型设置页标星用)。读 cfg 的字段,空字符串也照返。
+        // 「新会话沿用上次选择的模型」开着且那个模型还能用时另带 last_selected_model,
+        // 首页据此选模型;关着就不带,首页照旧用默认模型。
         CROW_ROUTE(app, "/api/config/default-model").methods(crow::HTTPMethod::GET)
         ([this](const crow::request& req) {
             if (auto rej = require_auth(req)) return std::move(*rej);
             if (!deps.app_config) return crow::response(503);
+            const std::string remembered = read_last_selected_model();
             std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
             refresh_default_session_preferences_for_new_session_locked();
+            json body{{"name", deps.app_config->default_model_name}};
+            const auto last = last_selected_model_for_new_session(*deps.app_config, remembered);
+            if (!last.empty()) body["last_selected_model"] = last;
             crow::response r(200);
             r.add_header("Content-Type", "application/json");
-            r.body = json{{"name", deps.app_config->default_model_name}}.dump();
+            r.body = body.dump();
             return with_cors(req, std::move(r));
+        });
+
+        // PUT /api/config/last-selected-model body {name}: 首页选了只属于登录账号的模型时,
+        // 不改默认模型,只记下这次选择。切换会话模型、设默认模型的路由自己会记。
+        CROW_ROUTE(app, "/api/config/last-selected-model").methods(crow::HTTPMethod::PUT)
+        ([this](const crow::request& req) {
+            if (auto rej = require_auth(req)) return std::move(*rej);
+            if (!deps.app_config) return crow::response(503);
+            auto reply = [&](int status, json body) {
+                crow::response r(status);
+                r.add_header("Content-Type", "application/json");
+                r.body = body.dump();
+                return with_cors(req, std::move(r));
+            };
+            const auto body = json::parse(req.body, nullptr, false);
+            if (!body.is_object() || !body.contains("name") || !body["name"].is_string() ||
+                body["name"].get_ref<const std::string&>().empty()) {
+                return reply(400, {{"error", "BAD_REQUEST"}, {"message", "expected {name: string}"}});
+            }
+            const auto name = body["name"].get<std::string>();
+            bool known = false;
+            {
+                std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
+                known = find_model_by_name(*deps.app_config, name).has_value();
+            }
+            if (!known) return reply(404, {{"error", "NOT_FOUND"}, {"message", "Unknown model name: " + name}});
+            if (!remember_last_selected_model(name)) {
+                return reply(500, {{"error", "PERSIST_FAILED"}, {"message", "Could not save the model choice"}});
+            }
+            return reply(200, {{"name", name}});
         });
 
         // GET /api/copilot/auth: local credential status only; never returns tokens.
@@ -582,6 +622,8 @@ void WebServer::Impl::register_models() {
                 r.add_header("Content-Type", "application/json");
                 return with_cors(req, std::move(r));
             }
+            // 用户在会话里换了模型:下一个新会话沿用它(开关在 web_ui.new_session_last_model)。
+            remember_last_selected_model(name);
 
             crow::response r(model_state_to_json(state).dump());
             r.add_header("Content-Type", "application/json");
@@ -885,19 +927,23 @@ void WebServer::Impl::register_models() {
             }
             std::string name = body["name"].get<std::string>();
 
-            std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
-            SettingsMutationOptions options;
-            options.config_path = deps.config_path;
-            options.live_config = deps.app_config;
-            const auto result = set_default_model_setting(name, options);
-            if (!result.ok) {
-                const bool not_found =
-                    result.error_kind == SettingsMutationErrorKind::Validation;
-                return json_err(
-                    not_found ? 404 : 500,
-                    not_found ? "NOT_FOUND" : "PERSIST_FAILED",
-                    result.error);
+            {
+                std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
+                SettingsMutationOptions options;
+                options.config_path = deps.config_path;
+                options.live_config = deps.app_config;
+                const auto result = set_default_model_setting(name, options);
+                if (!result.ok) {
+                    const bool not_found =
+                        result.error_kind == SettingsMutationErrorKind::Validation;
+                    return json_err(
+                        not_found ? 404 : 500,
+                        not_found ? "NOT_FOUND" : "PERSIST_FAILED",
+                        result.error);
+                }
             }
+            // 设默认模型也是一次选择(首页模型菜单、模型设置里的星标)。
+            remember_last_selected_model(name);
 
             crow::response r(200);
             r.add_header("Content-Type", "application/json");

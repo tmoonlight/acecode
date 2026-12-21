@@ -15,7 +15,7 @@ import {
 // 代码明暗默认跟随主题;天气效果默认只在新建任务首页;首页标题两段默认空(= 内置文案)。
 const THEME_STYLE_DEFAULTS = Object.freeze({
   themeVariant: '', themeEffects: true, weatherPlacement: 'home', themeSounds: true, subagentAvatarStyle: 'geometric',
-  followUpPrompts: true, homeIntentPrompts: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
+  followUpPrompts: true, homeIntentPrompts: true, newSessionLastModel: true, busySendMode: 'steer', confirmMessageEdit: true, nextStepBox: true, showThinking: false, sideChatRetention: '30m', codeTheme: 'auto',
   homeTitleNoWorkspace: '', homeTitleWorkspace: '', homeIconHidden: false, homeIconSize: 48, homeIconShape: 'fit',
 });
 
@@ -124,6 +124,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
     subagent_avatar_style: 'geometric',
     follow_up_prompts: true,
     home_intent_prompts: true,
+    new_session_last_model: true,
     busy_send_mode: 'steer',
     confirm_message_edit: true,
     next_step_box: true,
@@ -600,6 +601,28 @@ await run('首页任务建议开关缺省为开，关掉后在其它偏好修改
   assert.equal(saves.at(-1).home_intent_prompts, false);
   await controller.change({ homeIntentPrompts: true });
   assert.equal(saves.at(-1).home_intent_prompts, true);
+  assert.equal(saves.at(-1).font_size, 'large');
+});
+
+// 场景:设置 > 常规 > 输入框 关掉「新会话沿用上次选择的模型」(daemon 的 web_ui.new_session_last_model)。
+// 期望:缺省与非布尔值都按开(旧 daemon、桌面版启动注入都不带这个键);关掉后读回为关,
+// 随后改别的外观设置时一起发给 daemon,不会被冲回默认。
+// 回归防护:被冲回默认 = 用户关掉后新会话又悄悄沿用上次的模型。
+await run('新会话沿用上次模型开关缺省为开，关掉后在其它偏好修改时保持', async () => {
+  assert.equal(normalizeAppearancePreferences({}).newSessionLastModel, true);
+  assert.equal(normalizeAppearancePreferences({ new_session_last_model: 'off' }).newSessionLastModel, true);
+  assert.equal(parseAppearancePreferences({ theme: 'dark', color_theme: 'orange', font_size: 'small' }).newSessionLastModel, true);
+  const saves = [];
+  const controller = createAppearancePersistenceController({
+    initial: {}, apply: () => {},
+    save: async (value) => { saves.push(value); return value; },
+  });
+  assert.equal(controller.restore({ theme: 'system', color_theme: 'blue', font_size: 'medium', new_session_last_model: false }), true);
+  assert.equal(controller.current().newSessionLastModel, false);
+  await controller.change({ fontSize: 'large' });
+  assert.equal(saves.at(-1).new_session_last_model, false);
+  await controller.change({ newSessionLastModel: true });
+  assert.equal(saves.at(-1).new_session_last_model, true);
   assert.equal(saves.at(-1).font_size, 'large');
 });
 

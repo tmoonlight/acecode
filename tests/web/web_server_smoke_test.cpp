@@ -13904,6 +13904,73 @@ TEST(WebServerHttp, ModelListRefreshShowsProfilesRecreatedFromSettings) {
     EXPECT_EQ(upstream.requests_with_key("sk-new-b"), 1u);
 }
 
+// 触发场景:「新会话沿用上次选择的模型」(web_ui.new_session_last_model)默认开着。用户在会话 A
+// 里把模型从默认的 first 换成 second,然后回首页(GET /api/config/default-model),再按 Alt+N
+// (POST /api/sessions 不带模型名)。之后在设置里关掉开关;最后再打开,但上次选的模型已被删除。
+// 期望:开着时首页拿到 last_selected_model=second,Alt+N 建出的会话也用 second,默认模型不变;
+// 关掉后首页不带这个字段,Alt+N 建出的会话回到默认模型 first(与加开关前一样);
+// 上次选的模型被删掉后,即使开着也退回默认模型,不会建出一个用不存在模型的会话。
+TEST(WebServerHttp, NewSessionFollowsLastSelectedModelOnlyWhileEnabled) {
+    WebServerFixture fx;
+    install_models_and_write_config(
+        fx, {key_check_profile("first", "http://127.0.0.1:9/v1", "sk-first", "first-model"),
+             key_check_profile("second", "http://127.0.0.1:9/v1", "sk-second", "second-model")},
+        "first");
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const auto home = [&] {
+        auto r = cpr::Get(cpr::Url{fx.url("/api/config/default-model")}, cpr::Timeout{5000});
+        EXPECT_EQ(r.status_code, 200) << r.text;
+        return json::parse(r.text);
+    };
+    const auto alt_n_model = [&] {
+        auto created = cpr::Post(cpr::Url{fx.url("/api/sessions")}, headers, cpr::Body{"{}"},
+                                 cpr::Timeout{5000});
+        EXPECT_EQ(created.status_code, 201) << created.text;
+        const auto sid = json::parse(created.text).value("session_id", std::string{});
+        auto model = cpr::Get(cpr::Url{fx.url("/api/sessions/" + sid + "/model")}, cpr::Timeout{5000});
+        EXPECT_EQ(model.status_code, 200) << model.text;
+        return json::parse(model.text).value("name", std::string{});
+    };
+
+    EXPECT_FALSE(home().contains("last_selected_model")) << "还没选过模型";
+    EXPECT_EQ(alt_n_model(), "first");
+
+    const std::string sid = create_session_with_model(fx, "first");
+    ASSERT_FALSE(sid.empty());
+    auto switched = cpr::Post(cpr::Url{fx.url("/api/sessions/" + sid + "/model")}, headers,
+                              cpr::Body{R"({"name":"second"})"}, cpr::Timeout{5000});
+    ASSERT_EQ(switched.status_code, 200) << switched.text;
+    EXPECT_EQ(home().value("last_selected_model", std::string{}), "second");
+    EXPECT_EQ(home().value("name", std::string{}), "first") << "默认模型不跟着变";
+    EXPECT_EQ(alt_n_model(), "second");
+
+    const auto prefs = cpr::Url{fx.url("/api/config/ui-preferences")};
+    EXPECT_EQ(json::parse(cpr::Get(prefs).text)["new_session_last_model"], true);
+    EXPECT_EQ(cpr::Put(prefs, headers, cpr::Body{R"({"new_session_last_model":"off"})"}).status_code, 400);
+    auto off = cpr::Put(prefs, headers, cpr::Body{R"({"new_session_last_model":false})"});
+    ASSERT_EQ(off.status_code, 200) << off.text;
+    EXPECT_EQ(json::parse(off.text)["new_session_last_model"], false);
+    EXPECT_FALSE(home().contains("last_selected_model"));
+    EXPECT_EQ(alt_n_model(), "first");
+
+    ASSERT_EQ(cpr::Put(prefs, headers, cpr::Body{R"({"new_session_last_model":true})"}).status_code, 200);
+    EXPECT_EQ(alt_n_model(), "second");
+    auto removed = cpr::Delete(cpr::Url{fx.url("/api/models/second")}, cpr::Timeout{5000});
+    ASSERT_EQ(removed.status_code, 200) << removed.text;
+    EXPECT_FALSE(home().contains("last_selected_model"));
+    EXPECT_EQ(alt_n_model(), "first");
+
+    // 首页选了登录账号的模型时前端单独记一次:不认识的名字拒收,不写进 state.json。
+    EXPECT_EQ(cpr::Put(cpr::Url{fx.url("/api/config/last-selected-model")}, headers,
+                       cpr::Body{R"({"name":"missing"})"}, cpr::Timeout{5000}).status_code, 404);
+    EXPECT_EQ(cpr::Put(cpr::Url{fx.url("/api/config/last-selected-model")}, headers,
+                       cpr::Body{R"({"name":""})"}, cpr::Timeout{5000}).status_code, 400);
+    auto remembered = cpr::Put(cpr::Url{fx.url("/api/config/last-selected-model")}, headers,
+                               cpr::Body{R"({"name":"first"})"}, cpr::Timeout{5000});
+    EXPECT_EQ(remembered.status_code, 200) << remembered.text;
+    EXPECT_EQ(home().value("last_selected_model", std::string{}), "first");
+}
+
 TEST(WebServerHttp, PostModelsTestAuthenticatesAndDoesNotSaveDraft) {
     std::atomic<int> requests{0};
     LocalUpdateServer upstream([&](httplib::Server& server) {

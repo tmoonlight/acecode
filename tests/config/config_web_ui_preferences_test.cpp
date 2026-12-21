@@ -675,6 +675,31 @@ TEST(ConfigWebUiPreferencesComposer, HomeIntentPromptsSwitchRoundTrips) {
     std::filesystem::remove(path, ec);
 }
 
+// 场景:设置 > 常规 > 输入框「新会话沿用上次选择的模型」存在 config.json 的 web_ui.new_session_last_model。
+// 期望:默认开;旧配置没有这个键或类型不对按开加载;关掉后写盘并能读回,改回开后这个键不落盘。
+TEST(ConfigWebUiPreferencesComposer, NewSessionLastModelSwitchRoundTrips) {
+    EXPECT_TRUE(WebUiPreferencesConfig{}.new_session_last_model);
+    const auto path = temp_config_path("new-session-last-model");
+    write_json(path, {{"web_ui", {{"font_size", "large"}, {"new_session_last_model", "off"}}}});
+    EXPECT_TRUE(load_config_from_path(path.string()).web_ui.new_session_last_model);
+    AppConfig cfg;
+    cfg.web_ui.new_session_last_model = false;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_EQ(nlohmann::json::parse(input)["web_ui"]["new_session_last_model"], false);
+    }
+    EXPECT_FALSE(load_config_from_path(path.string()).web_ui.new_session_last_model);
+    cfg.web_ui.new_session_last_model = true;
+    save_config(cfg, path.string());
+    {
+        std::ifstream input(path);
+        EXPECT_FALSE(nlohmann::json::parse(input).contains("web_ui"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 // 场景:设置 > 常规 > 侧边聊天保留时间(半小时 / 一天 / 永久)存在 config.json 的 web_ui 里。
 // 期望:默认半小时(30m),与加三档选择之前的默认分钟数一致;旧配置没有这个键、值不认识
 // 或类型不对时按默认加载,不影响同段其他设置;校验函数只认 30m / 1d / forever。

@@ -213,6 +213,39 @@ run('home model selection falls back to first option when default is unavailable
   assert.equal(resolveHomeModelName(options, 'missing', ''), 'fast');
 });
 
+// 触发场景:「新会话沿用上次选择的模型」开着,用户在某个会话里把模型换成 fast 后回到首页
+// (页面里还留着进会话前首页选的 slow),daemon 在 last_selected_model 里给 fast。
+// 期望行为:首页用 fast,压过默认模型和页面里的旧选择。
+run('home model selection follows the remembered last choice when the daemon sends one', () => {
+  const options = [
+    { name: 'fast', provider: 'openai', model: 'gpt-5' },
+    { name: 'slow', provider: 'copilot', model: 'gpt-4o' },
+  ];
+  assert.equal(resolveHomeModelName(options, 'slow', '', 'fast'), 'fast');
+  assert.equal(resolveHomeModelName(options, 'slow', 'slow', 'fast'), 'fast');
+});
+
+// 触发场景:开关关着,daemon 不带 last_selected_model(空串)。
+// 期望行为:与原来完全一样 —— 页面里的选择 > 默认模型 > 第一个。
+run('home model selection keeps the old order when no remembered choice is sent', () => {
+  const options = [
+    { name: 'fast', provider: 'openai', model: 'gpt-5' },
+    { name: 'slow', provider: 'copilot', model: 'gpt-4o' },
+  ];
+  assert.equal(resolveHomeModelName(options, 'slow', '', ''), 'slow');
+  assert.equal(resolveHomeModelName(options, 'slow', 'fast', ''), 'fast');
+});
+
+// 触发场景:上次选的模型后来被删了(或登录账号的模型目录还没同步到页面),列表里没有它。
+// 期望行为:不选一个不存在的模型,退回默认模型。
+run('home model selection ignores a remembered model that is no longer listed', () => {
+  const options = [
+    { name: 'fast', provider: 'openai', model: 'gpt-5' },
+    { name: 'slow', provider: 'copilot', model: 'gpt-4o' },
+  ];
+  assert.equal(resolveHomeModelName(options, 'slow', '', 'deleted-model'), 'slow');
+});
+
 run('create session options include selected home model without mutating source', () => {
   const base = { initial_user_message: 'hello', auto_start: true };
   const next = withCreateSessionModel(base, 'fast');

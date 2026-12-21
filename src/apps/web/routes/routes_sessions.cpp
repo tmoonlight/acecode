@@ -1286,10 +1286,7 @@ void WebServer::Impl::register_sessions() {
 
             std::string id;
             try {
-                {
-                    std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
-                    refresh_default_session_preferences_for_new_session_locked();
-                }
+                prepare_new_session_options(opts);
                 id = deps.session_client->create_session(opts);
             } catch (const SessionReasoningValidationError& ex) {
                 crow::response r(400);

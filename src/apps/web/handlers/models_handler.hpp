@@ -39,6 +39,16 @@ nlohmann::json list_desktop_models(const AppConfig& cfg);
 std::optional<ModelProfile>
 find_model_by_name(const AppConfig& cfg, const std::string& name);
 
+// 「新会话沿用上次选择的模型」(web_ui.new_session_last_model):用户最后一次选的模型名
+// (首页模型菜单、会话里切换、模型设置里设默认)存在 state.json,桌面版各工作区的 daemon 共用。
+// 读不到 / 不是字符串时返回空串;写入只在名字变了时落盘,失败返回 false。
+std::string read_last_selected_model();
+bool remember_last_selected_model(const std::string& name);
+// 开关开着、且这个模型现在还能用(已保存且启用、或登录账号的模型)才返回它;
+// 否则空串,调用方照旧用默认模型。
+std::string last_selected_model_for_new_session(const AppConfig& cfg,
+                                                const std::string& remembered);
+
 // Serialize current per-session model state for GET/POST
 // /api/sessions/:id/model.
 nlohmann::json model_state_to_json(const SessionModelState& state);

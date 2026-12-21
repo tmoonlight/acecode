@@ -293,6 +293,8 @@ export function App() {
   const [authState, setAuthState] = useState('checking'); // 'checking' | 'ok' | 'need-token'
   // 设置 > 常规 > 输入框「生成首页任务建议」:关掉时不请求、不调模型,首页只显示固定卡片。
   const [homeIntentPrompts, setHomeIntentPrompts] = useState(initialAppearance.homeIntentPrompts);
+  // 同组「新会话沿用上次选择的模型」:首页与 Alt+N 用哪个模型由 daemon 按它决定,这里只管设置页开关。
+  const [newSessionLastModel, setNewSessionLastModel] = useState(initialAppearance.newSessionLastModel);
   const computerUseScope = apiConnectionScope(api);
   useEffect(() => {
     if (authState !== 'ok') return undefined;
@@ -504,6 +506,7 @@ export function App() {
     setHomeIconShape(next.homeIconShape);
     setFollowUpPrompts(next.followUpPrompts);
     setHomeIntentPrompts(next.homeIntentPrompts);
+    setNewSessionLastModel(next.newSessionLastModel);
     setBusySendMode(next.busySendMode);
     setConfirmMessageEdit(next.confirmMessageEdit);
     setNextStepBox(next.nextStepBox);
@@ -532,6 +535,7 @@ export function App() {
         subagentAvatarStyle,
         followUpPrompts,
         homeIntentPrompts,
+        newSessionLastModel,
         busySendMode,
         confirmMessageEdit,
         nextStepBox,
@@ -2648,6 +2652,8 @@ export function App() {
             onFollowUpPromptsChange={(next) => changeAppearance({ followUpPrompts: next })}
             homeIntentPrompts={homeIntentPrompts}
             onHomeIntentPromptsChange={(next) => changeAppearance({ homeIntentPrompts: next })}
+            newSessionLastModel={newSessionLastModel}
+            onNewSessionLastModelChange={(next) => changeAppearance({ newSessionLastModel: next })}
             busySendMode={busySendMode}
             onBusySendModeChange={(next) => changeAppearance({ busySendMode: next })}
             nextStepBox={nextStepBox}

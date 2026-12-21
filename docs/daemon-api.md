@@ -428,8 +428,9 @@ download when nothing changed.
 | GET | `/api/models/catalog` | read local model catalog summary and reviewed recommendations |
 | GET | `/api/models/catalog/:provider_id` | search one provider's local model catalog |
 | POST | `/api/models/catalog/refresh` | explicitly refresh the models.dev registry when network refresh is enabled |
-| GET | `/api/config/default-model` | read default saved model name |
+| GET | `/api/config/default-model` | read default saved model name (and the last selected model while new sessions follow it) |
 | POST | `/api/config/default-model` | set default saved model |
+| PUT | `/api/config/last-selected-model` | remember a model choice that does not change the default (account models on the home page) |
 | GET | `/api/copilot/auth` | read Copilot auth status |
 | DELETE | `/api/copilot/auth` | delete saved GitHub token |
 | POST | `/api/copilot/auth/device` | start GitHub device flow |
@@ -4490,8 +4491,22 @@ reasoning 可关闭，`default`、`null` 等非规范值不会进入响应。
 Returns:
 
 ```json
-{"name":"saved-model-name"}
+{"name":"saved-model-name","last_selected_model":"other-model"}
 ```
+
+`last_selected_model` is present only while `web_ui.new_session_last_model` is on
+(Settings > General > Composer「新会话沿用上次选择的模型」, default on) and the
+remembered model can still be used (an enabled saved model or an account model in
+the synced catalog). The home composer starts on it instead of the default; without
+it the page keeps its old order (current choice > default > first model).
+
+The remembered name lives in `state.json` (`last_selected_model`), shared by every
+workspace daemon. It is written when a session's model is switched
+(`POST /api/sessions/:id/model`), when the default model is set
+(`POST /api/config/default-model`), and by `PUT /api/config/last-selected-model`.
+`POST /api/sessions` and `POST /api/workspaces/:hash/sessions` without a model name
+(Alt+N, the tray's new session) use the same rule; with the setting off they start
+on the default model as before.
 
 ### `POST /api/config/default-model`
 
@@ -4506,6 +4521,13 @@ The name must exist in `saved_models`. Success returns:
 ```json
 {"default_model_name":"saved-model-name"}
 ```
+
+### `PUT /api/config/last-selected-model`
+
+Body `{"name":"(acecode:12) moonlight"}`. Remembers a choice that does not touch
+`default_model_name` (the home page picking an account model). The name must be a
+model `find_model_by_name` resolves (`404` otherwise, `400` for an empty or missing
+name); success returns `{"name":...}`, a failed `state.json` write returns `500`.
 
 ### `GET /api/sessions/:id/model?workspace=<hash>`
 
@@ -4754,6 +4776,7 @@ Returns:
   "subagent_avatar_style": "geometric",
   "follow_up_prompts": true,
   "home_intent_prompts": true,
+  "new_session_last_model": true,
   "busy_send_mode": "steer",
   "confirm_message_edit": true,
   "next_step_box": true,
@@ -4836,6 +4859,13 @@ under Settings > General. Off, the client stops requesting home task cards and
 shows the fixed ones, and `POST /api/home/intent-prompts` returns the cached
 snapshot without calling a model (including `force: true`). Persisted, rejected
 with `400` when not a boolean, not part of the Desktop appearance bootstrap.
+
+`new_session_last_model` (boolean, default `true`) is the composer row
+"新会话沿用上次选择的模型" under Settings > General. On, new sessions start on the
+model the user picked last (see `GET /api/config/default-model`); off, they start
+on the default model. Other workspace daemons pick the value up from config.json
+before creating a session. Persisted, rejected with `400` when not a boolean, not
+part of the Desktop appearance bootstrap.
 
 `side_chat_retention` is how long a finished side chat is kept (Settings >
 General): `30m` (default), `1d`, or `forever`. The client clears a side chat

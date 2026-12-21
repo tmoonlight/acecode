@@ -133,6 +133,7 @@ json ui_preferences_to_json(const WebUiPreferencesConfig& cfg) {
         {"subagent_avatar_style", cfg.subagent_avatar_style},
         {"follow_up_prompts", cfg.follow_up_prompts},
         {"home_intent_prompts", cfg.home_intent_prompts},
+        {"new_session_last_model", cfg.new_session_last_model},
         {"busy_send_mode", cfg.busy_send_mode},
         {"confirm_message_edit", cfg.confirm_message_edit},
         {"next_step_box", cfg.next_step_box},
@@ -3078,6 +3079,17 @@ void WebServer::Impl::refresh_default_session_preferences_for_new_session_locked
         auto parsed = parse_permission_mode_name(deps.app_config->default_permission_mode);
         deps.session_registry->set_default_permission_mode(
             parsed.value_or(PermissionMode::Default));
+    }
+}
+
+void WebServer::Impl::prepare_new_session_options(SessionOptions& opts) {
+    // state.json 在锁外读,配置锁里只做内存判断。
+    const std::string remembered =
+        opts.model_name.empty() ? read_last_selected_model() : std::string{};
+    std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
+    refresh_default_session_preferences_for_new_session_locked();
+    if (!remembered.empty() && deps.app_config) {
+        opts.model_name = last_selected_model_for_new_session(*deps.app_config, remembered);
     }
 }
 

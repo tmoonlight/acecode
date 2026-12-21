@@ -126,9 +126,14 @@ export function buildStatusBarModelMenu({ modelOptions = [], selectedModelName =
   };
 }
 
-export function resolveHomeModelName(modelOptions = [], defaultModelName = '', previousName = '') {
+// rememberedName = daemon 在 GET /api/config/default-model 里给的 last_selected_model:只有
+// 「新会话沿用上次选择的模型」开着时才有。它压过页面里留着的旧选择(在会话里换过模型再回首页);
+// 没有或已不在列表里时照旧:页面里的选择 > 默认模型 > 第一个。
+export function resolveHomeModelName(modelOptions = [], defaultModelName = '', previousName = '', rememberedName = '') {
   const options = normalizeModelOptions(modelOptions);
   const hasOption = (name) => !!name && options.some((option) => option.name === name);
+  const remembered = String(rememberedName || '');
+  if (hasOption(remembered)) return remembered;
   const previous = String(previousName || '');
   if (hasOption(previous)) return previous;
   const defaultName = String(defaultModelName || '');

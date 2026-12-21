@@ -807,6 +807,8 @@ export function createApi(base = null) {
     removeModel:      (name)         => request('DELETE', `/api/models/${encodeURIComponent(name)}`, undefined, base),
     setDefaultModel:  (name)         => request('POST',   '/api/config/default-model', {name}, base),
     getDefaultModel:  ()             => request('GET',    '/api/config/default-model', undefined, base),
+    // 首页选了登录账号的模型(不改默认模型)时记下这次选择;切换会话模型、设默认模型由 daemon 自己记。
+    rememberSelectedModel: (name)    => request('PUT',    '/api/config/last-selected-model', {name}, base),
     getCopilotAuth:   ()             => request('GET',    '/api/copilot/auth', undefined, base),
     startCopilotAuth: ()             => request('POST',   '/api/copilot/auth/device', {}, base),
     pollCopilotAuth:  (deviceCode)   => request('POST',   '/api/copilot/auth/device/poll', { device_code: deviceCode }, base),

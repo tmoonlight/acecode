@@ -773,6 +773,9 @@ struct WebServer::Impl {
     // -----------------------------------------------------------------
     void refresh_default_session_preferences_for_new_session();
     void refresh_default_session_preferences_for_new_session_locked();
+    // 新建会话前调用(取配置写锁):跟上 config.json 的默认模型 / 权限;请求没指定模型
+    // (Alt+N、托盘「新建会话」)而「新会话沿用上次选择的模型」开着时,填上次选的模型。
+    void prepare_new_session_options(SessionOptions& opts);
     // 内容有变时把 config.json 的模型配置读进内存(手改即时生效);调用方持写锁。
     void sync_model_config_from_disk_locked();
     std::optional<crow::response> parse_session_options(const crow::request& req,

@@ -212,6 +212,8 @@ export function SettingsPage({
   onFollowUpPromptsChange = () => {},
   homeIntentPrompts = true,
   onHomeIntentPromptsChange = () => {},
+  newSessionLastModel = true,
+  onNewSessionLastModelChange = () => {},
   busySendMode = 'steer',
   onBusySendModeChange = () => {},
   nextStepBox = true,
@@ -541,6 +543,8 @@ export function SettingsPage({
               onFollowUpPromptsChange={onFollowUpPromptsChange}
               homeIntentPrompts={homeIntentPrompts}
               onHomeIntentPromptsChange={onHomeIntentPromptsChange}
+              newSessionLastModel={newSessionLastModel}
+              onNewSessionLastModelChange={onNewSessionLastModelChange}
               busySendMode={busySendMode}
               onBusySendModeChange={onBusySendModeChange}
               nextStepBox={nextStepBox}
@@ -635,6 +639,8 @@ function SectionGeneral({
   onFollowUpPromptsChange,
   homeIntentPrompts,
   onHomeIntentPromptsChange,
+  newSessionLastModel,
+  onNewSessionLastModelChange,
   busySendMode,
   onBusySendModeChange,
   nextStepBox,
@@ -1256,6 +1262,8 @@ function SectionGeneral({
         onFollowUpPromptsChange={onFollowUpPromptsChange}
         homeIntentPrompts={homeIntentPrompts}
         onHomeIntentPromptsChange={onHomeIntentPromptsChange}
+        newSessionLastModel={newSessionLastModel}
+        onNewSessionLastModelChange={onNewSessionLastModelChange}
         busySendMode={busySendMode}
         onBusySendModeChange={onBusySendModeChange}
         confirmMessageEdit={confirmMessageEdit}
