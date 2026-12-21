@@ -141,7 +141,10 @@ TEST_F(SkillScanCacheTest, EditsAdditionsAndRemovalsShowOnTheNextReadAndOnlyThey
 TEST_F(SkillScanCacheTest, JustWrittenSkillIsParsedEveryTimeUntilItSettles) {
     const fs::path skills = root_ / "skills";
     const fs::path file = write_skill(skills, "", "fresh", "description AAAA", /*settled=*/false);
-    const auto written_at = fs::last_write_time(file);
+    // 把修改时间定在「现在」之后一点:无论测试机多慢,读它的那一刻它都还没静置够
+    // (修改时间比本机时钟还新,同样不算静置:时钟比本机快的网络盘就是这样)。
+    const auto written_at = fs::file_time_type::clock::now() + std::chrono::minutes(10);
+    fs::last_write_time(file, written_at);
     SkillRegistry registry;
     registry.set_scan_roots({skills});
     ASSERT_EQ(registry.find("fresh")->description, "description AAAA");
