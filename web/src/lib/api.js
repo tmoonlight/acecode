@@ -847,6 +847,9 @@ export function createApi(base = null) {
     setSidebarExtensions: (prefs, { ifAbsent = false } = {}) => request(
       'PUT', '/api/ui/desktop/sidebar-extensions' + (ifAbsent ? '?if_absent=1' : ''), prefs, base, { keepalive: true }),
     getSidebarSort: () => request('GET', '/api/ui/desktop/sidebar-sort', undefined, base),
+    getShortcutPreferences: () => request('GET', '/api/ui/desktop/shortcuts', undefined, base),
+    setShortcutPreferences: (prefs, { ifAbsent = false } = {}) => request(
+      'PUT', '/api/ui/desktop/shortcuts' + (ifAbsent ? '?if_absent=1' : ''), prefs, base, { keepalive: true }),
     setSidebarSort: (prefs, { ifAbsent = false } = {}) => request(
       'PUT', '/api/ui/desktop/sidebar-sort' + (ifAbsent ? '?if_absent=1' : ''), prefs, base, { keepalive: true }),
     dismissDesktopOnboarding: ()     => request('POST',   '/api/ui/onboarding/desktop/dismiss', undefined, base),

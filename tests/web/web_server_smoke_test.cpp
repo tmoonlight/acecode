@@ -9503,6 +9503,44 @@ TEST(WebServerHttp, DesktopSidebarSortPersistsAndRejectsUnknownModes) {
     EXPECT_TRUE(acecode::read_state_flag("another_flag"));
 }
 
+// 触发场景:桌面版用户在 设置 > 快捷键 里改了快捷键,之后升级,daemon 换了端口(页面换了来源,
+// 本地存储是空的),新页面从 daemon 读回快捷键。
+// 期望:未保存时返回 null;保存后原样读回(含 null = 用户清空的快捷键,{} = 全部恢复默认);
+// 旧来源的本地值导入(if_absent)不覆盖已有值;不认识的动作 id 照存(以后新增的动作);
+// 结构不对的值返回 400 且不改动已保存的值;不影响 state.json 里的其它字段。
+// 回归防护:修之前快捷键只存在本地存储里,每次升级都回到默认。
+TEST(WebServerHttp, DesktopShortcutsPersistAcrossOriginsAndRejectMalformedChords) {
+    WebServerFixture fx;
+    const std::string url = fx.url("/api/ui/desktop/shortcuts");
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const json chord = {{"code", "KeyJ"}, {"key", "J"}, {"modifiers", {{"ctrl", true}, {"meta", false}}},
+                        {"alt", true}, {"shift", false}};
+    const json saved = {{"newSession", chord}, {"search", nullptr}, {"someFutureAction", chord}};
+    acecode::write_state_flag("another_flag", true);
+    EXPECT_EQ(cpr::Get(cpr::Url{url}).text, "null");
+    auto put = cpr::Put(cpr::Url{url}, headers, cpr::Body{saved.dump()});
+    ASSERT_EQ(put.status_code, 200) << put.text;
+    EXPECT_EQ(json::parse(put.text), saved);
+    auto import = cpr::Put(cpr::Url{url + "?if_absent=1"}, headers, cpr::Body{R"({})"});
+    ASSERT_EQ(import.status_code, 200);
+    EXPECT_EQ(json::parse(import.text), saved);
+    auto without_key = chord;
+    without_key.erase("key");
+    auto meta_text = chord;
+    meta_text["modifiers"]["meta"] = "no";
+    for (const std::string bad : {json{{"newSession", without_key}}.dump(),
+                                  json{{"newSession", meta_text}}.dump(),
+                                  json{{"newSession", "Ctrl+J"}}.dump(),
+                                  json{{"", chord}}.dump(), std::string("[]"), std::string("not json")}) {
+        EXPECT_EQ(cpr::Put(cpr::Url{url}, headers, cpr::Body{bad}).status_code, 400) << bad;
+    }
+    EXPECT_EQ(json::parse(cpr::Get(cpr::Url{url}).text), saved);
+    auto reset = cpr::Put(cpr::Url{url}, headers, cpr::Body{R"({})"});
+    ASSERT_EQ(reset.status_code, 200) << reset.text;
+    EXPECT_EQ(json::parse(cpr::Get(cpr::Url{url}).text), json::object());
+    EXPECT_TRUE(acecode::read_state_flag("another_flag"));
+}
+
 // 场景:首次进入 Desktop 时,当前 guide version 尚未 dismiss。
 TEST(WebServerHttp, GetDesktopOnboardingReturnsUnseenVersion) {
     WebServerFixture fx;

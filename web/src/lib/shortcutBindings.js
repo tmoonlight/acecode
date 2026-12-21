@@ -242,6 +242,13 @@ function persistableOverrides(normalized, raw) {
     || (Object.hasOwn(explicit, id) && explicit[id] === null)));
 }
 
+const plainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+// 桌面版 daemon 每次升级都换端口,localStorage 按来源隔离,只存在本地的自定义快捷键会全部丢掉。
+// restore(remote) 接上 daemon 的 state.json(GET / PUT /api/ui/desktop/shortcuts)后以它为准:
+// daemon 有值(包括 {},即用户恢复了全部默认)就采用并写回本地缓存;daemon 还没有值时才把本地
+// 的旧设置导入一次(if_absent)。之后每次保存 / 清空都把要落盘的那份(persistableOverrides)写给
+// daemon;读取期间用户改过,以用户的为准。普通浏览器不传 remote,只存本地。
 export function createShortcutStore(storage, events) {
   const readRaw = () => readWithFallback(SHORTCUT_STORAGE_KEY, EMPTY, null, storage);
   const read = () => normalizeOverrides(readRaw());
@@ -253,7 +260,55 @@ export function createShortcutStore(storage, events) {
     if (event.key !== SHORTCUT_STORAGE_KEY && event.key !== null) return;
     current = read(); notify();
   };
+  let remote = null;
+  let restoration = null;
+  let revision = 0;
+  let pending = null;
+  let pushing = null;
+  async function pushPending() {
+    while (pending) {
+      const target = pending;
+      const saved = await remote.write(target);
+      if (!plainObject(saved)) throw new Error('Invalid saved shortcuts');
+      if (pending === target) pending = null;
+    }
+  }
+  function flush() {
+    if (!remote) return Promise.resolve();
+    if (!pushing && pending) pushing = pushPending().finally(() => { pushing = null; });
+    return pushing || Promise.resolve();
+  }
+  function persisted(next) {
+    revision += 1;
+    pending = next;
+    // 写 daemon 失败时 pending 留着,下一次保存或下一次 restore 会再写。
+    void flush().catch(() => {});
+  }
+  async function restoreFrom(source) {
+    remote = source;
+    // 接上 daemon 之前本页已经改过:本页的为准,直接写给 daemon。
+    if (pending) { await flush(); return; }
+    const started = revision;
+    let saved = await source.read();
+    if (saved === null) {
+      const local = readWithFallback(SHORTCUT_STORAGE_KEY, null, null, storage);
+      if (plainObject(local)) {
+        saved = await source.write(persistableOverrides(normalizeOverrides(local), local), { ifAbsent: true });
+      }
+    }
+    if (revision !== started || !plainObject(saved)) return;
+    writeSafely(SHORTCUT_STORAGE_KEY, saved, storage);
+    current = normalizeOverrides(saved); notify();
+  }
   return {
+    restore(source) {
+      if (!source) return Promise.resolve();
+      if (!restoration) {
+        restoration = restoreFrom(source).catch((error) => { restoration = null; throw error; });
+      }
+      return restoration;
+    },
+    flush,
     getSnapshot: () => current,
     getDraft: (id) => drafts.get(id),
     subscribe(listener) {
@@ -276,6 +331,7 @@ export function createShortcutStore(storage, events) {
       }
       drafts.delete(id);
       current = normalizeOverrides(next); notify();
+      persisted(next);
       return { ok: true };
     },
     // 清空:这个动作不再有快捷键,直到用户重新录入或恢复默认。
@@ -287,6 +343,7 @@ export function createShortcutStore(storage, events) {
       if (!writeSafely(SHORTCUT_STORAGE_KEY, next, storage)) return { ok: false, reason: 'storage' };
       drafts.delete(id);
       current = normalizeOverrides(next); notify();
+      persisted(next);
       return { ok: true };
     },
   };

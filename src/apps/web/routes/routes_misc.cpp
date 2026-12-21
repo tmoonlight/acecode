@@ -59,6 +59,34 @@ bool valid_sidebar_sort(const json& value) {
     return value.is_object() && value.size() == 2 && valid_mode("workspaces") && valid_mode("tasks");
 }
 
+// 设置 > 快捷键 的自定义项(前端 shortcutBindings.js 的 persistableOverrides):动作 id → null
+// (用户清空了这个快捷键)或 {code, key, modifiers: {ctrl, meta}, alt, shift}。这里只查结构、
+// 不认动作 id:读取也走这个校验,写死 id 列表会让以后新增动作的整份设置读不出来。
+constexpr const char* kShortcutsKey = "desktop_shortcuts_v1";
+
+bool valid_shortcut_overrides(const json& value) {
+    if (!value.is_object() || value.size() > 128) return false;
+    const auto short_string = [](const json& node, const char* field, std::size_t max) {
+        const auto it = node.find(field);
+        return it != node.end() && it->is_string() && !it->get_ref<const std::string&>().empty() &&
+            it->get_ref<const std::string&>().size() <= max;
+    };
+    const auto boolean = [](const json& node, const char* field) {
+        const auto it = node.find(field);
+        return it != node.end() && it->is_boolean();
+    };
+    for (const auto& [id, spec] : value.items()) {
+        if (id.empty() || id.size() > 64) return false;
+        if (spec.is_null()) continue;
+        if (!spec.is_object() || !short_string(spec, "code", 32) || !short_string(spec, "key", 16) ||
+            !boolean(spec, "alt") || !boolean(spec, "shift")) return false;
+        const auto modifiers = spec.find("modifiers");
+        if (modifiers == spec.end() || !modifiers->is_object() ||
+            !boolean(*modifiers, "ctrl") || !boolean(*modifiers, "meta")) return false;
+    }
+    return true;
+}
+
 json stored_state_preference(const json& state, const char* key, bool (*valid)(const json&)) {
     const auto it = state.find(key);
     return it != state.end() && valid(*it) ? *it : json(nullptr);
@@ -1137,7 +1165,7 @@ void WebServer::Impl::register_ui_preferences() {
                 state[key] = prefs;
                 return true;
             });
-            if (!result) return respond(500, {{"error", "PERSIST_FAILED"}, {"message", "Could not save sidebar preferences"}});
+            if (!result) return respond(500, {{"error", "PERSIST_FAILED"}, {"message", "Could not save preferences"}});
             return respond(200, result.state.at(key));
         };
         CROW_ROUTE(app, "/api/ui/desktop/sidebar-extensions")
@@ -1151,6 +1179,13 @@ void WebServer::Impl::register_ui_preferences() {
         ([state_preference](const crow::request& req) {
             return state_preference(req, kSidebarSortKey, valid_sidebar_sort,
                                     "Expected workspaces and tasks sort modes");
+        });
+        // 设置 > 快捷键:桌面版升级后 daemon 换了端口,只存在 localStorage 里的自定义快捷键会丢。
+        CROW_ROUTE(app, "/api/ui/desktop/shortcuts")
+            .methods(crow::HTTPMethod::Options, crow::HTTPMethod::GET, crow::HTTPMethod::PUT)
+        ([state_preference](const crow::request& req) {
+            return state_preference(req, kShortcutsKey, valid_shortcut_overrides,
+                                    "Expected shortcut overrides keyed by action id");
         });
 
         // Desktop guided-tour state lives in state.json instead of localStorage:

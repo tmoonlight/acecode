@@ -442,6 +442,7 @@ download when nothing changed.
 | GET | `/api/ui/onboarding/desktop` | read Desktop guided-tour status |
 | GET / PUT | `/api/ui/desktop/sidebar-extensions` | read or update Desktop sidebar extension order and pins |
 | GET / PUT | `/api/ui/desktop/sidebar-sort` | read or update Desktop sidebar section sort modes |
+| GET / PUT | `/api/ui/desktop/shortcuts` | read or update Desktop custom keyboard shortcuts |
 | POST | `/api/ui/onboarding/desktop/dismiss` | dismiss the current Desktop guided-tour version |
 | GET | `/api/config/ui-preferences` | read UI preferences |
 | GET | `/api/config/desktop-multi-instance` | read global desktop multi-instance preference |
@@ -4721,6 +4722,15 @@ PUT 接收完整布局，例如 `{"order":["skills","models","mcp","experts"],"p
 数据为 `{"workspaces":"recent","tasks":"manual"}`，两个字段都必填，取值 `recent` / `name` / `manual`。
 `recent` 和 `name` 只是界面的显示顺序，不改动 `PUT /api/workspaces/order` 和 `session-sidebar` 保存的手动顺序。
 任务列表按页取，所以「最近更新」由服务端先排序再切页（`session-sidebar` 的 `sort=recent`）；「名称」在页面上排（中文按拼音），这时页面取全部任务。
+
+### `GET /api/ui/desktop/shortcuts` 和 `PUT /api/ui/desktop/shortcuts`
+
+设置 > 快捷键的自定义项，认证、存储、`?if_absent=1` 与错误码同上（state.json 的 `desktop_shortcuts_v1`）。
+数据是动作 id 到快捷键的对象：值为 `null` 表示用户清空了这个快捷键，否则为
+`{"code":"KeyJ","key":"J","modifiers":{"ctrl":true,"meta":false},"alt":true,"shift":false}`；`{}` 表示全部恢复默认，也是有效值。
+服务端只查结构（最多 128 项，id 1–64 字节，`code` ≤ 32、`key` ≤ 16 字节），不认动作 id，以后新增的动作照存。
+桌面版（含 Edge 兼容模式）以这里为准：daemon 升级后换端口，页面换了来源，本地存储是空的；
+daemon 还没有值时页面把本地旧设置导入一次（`if_absent`）。普通浏览器不调用，只存本地。
 
 ### `GET /api/ui/onboarding/desktop`
 

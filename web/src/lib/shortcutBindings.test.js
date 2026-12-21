@@ -121,4 +121,99 @@ const legacyClear = memory();
 legacyClear.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify({ newline: chord('Enter') }));
 assert.equal(createShortcutStore(legacyClear).clear('search').ok, true);
 assert.equal(Object.hasOwn(JSON.parse(legacyClear.data.get(SHORTCUT_STORAGE_KEY)), 'forkSend'), false);
-console.log('[pass] editable shortcuts: persistence, conflicts, reset, storage failure, window sync, corruption, capture and contexts');
+// 桌面版的 daemon 存储(GET / PUT /api/ui/desktop/shortcuts 的替身):ifAbsent 时已有值就不覆盖。
+const daemon = (initial = null) => {
+  const state = { saved: initial, writes: [] };
+  state.remote = {
+    read: async () => state.saved,
+    async write(value, { ifAbsent = false } = {}) {
+      state.writes.push({ value, ifAbsent });
+      if (!ifAbsent || state.saved === null) state.saved = JSON.parse(JSON.stringify(value));
+      return state.saved;
+    },
+  };
+  return state;
+};
+const withShortcut = (data) => { const s = memory(); s.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(data)); return s; };
+// 触发场景:桌面版升级后 daemon 换了端口,页面换了来源,本地存储是空的;daemon 的 state.json 里
+// 存着用户之前设好的快捷键。
+// 期望行为:恢复后用 daemon 里的快捷键并写回本地缓存,订阅者收到通知;不往 daemon 写任何东西。
+// 回归防护:修之前只读本地存储,每次升级用户设好的快捷键都回到默认。
+{
+  const remote = daemon({ newSession: custom });
+  const fresh = createShortcutStore(memory());
+  let changed = 0;
+  fresh.subscribe(() => changed++);
+  assert.deepEqual(fresh.getSnapshot(), {});
+  await fresh.restore(remote.remote);
+  assert.deepEqual(fresh.getSnapshot(), { newSession: custom });
+  assert.equal(changed, 1);
+  assert.equal(remote.writes.length, 0);
+}
+// 触发场景:旧端口那个来源的本地存储里还留着过期的设置;用户之后在别的来源把快捷键全部恢复默认,
+// daemon 里存的是 {}。
+// 期望行为:{} 是有效值,以 daemon 为准,过期的本地值被清掉,不会被重新导入 daemon。
+{
+  const stale = withShortcut({ newSession: chord('KeyU') });
+  const remote = daemon({});
+  const store = createShortcutStore(stale);
+  assert.equal(store.getSnapshot().newSession.code, 'KeyU');
+  await store.restore(remote.remote);
+  assert.deepEqual(store.getSnapshot(), {});
+  assert.deepEqual(JSON.parse(stale.data.get(SHORTCUT_STORAGE_KEY)), {});
+  assert.equal(remote.writes.length, 0);
+}
+// 触发场景:第一次用带这个修复的版本,daemon 里还没有快捷键;当前来源的本地存储里有用户的设置
+// (还包含旧版本为让新默认键让位而临时置空的 forkSend)。
+// 期望行为:把本地设置导入 daemon 一次(if_absent),写进去的是要落盘的那份,临时置空的项不写;
+// 之后保存 / 清空都同步写给 daemon。
+{
+  const local = withShortcut({ newline: chord('Enter'), search: custom });
+  const remote = daemon(null);
+  const store = createShortcutStore(local);
+  await store.restore(remote.remote);
+  assert.deepEqual(remote.writes[0], { value: { newline: chord('Enter'), search: custom }, ifAbsent: true });
+  assert.deepEqual(store.getSnapshot(), { newline: chord('Enter'), search: custom, forkSend: null });
+  assert.equal(store.save('newSession', chord('KeyJ', { shiftKey: true })).ok, true);
+  await store.flush();
+  assert.deepEqual(remote.saved.newSession, chord('KeyJ', { shiftKey: true }));
+  assert.equal(Object.hasOwn(remote.saved, 'forkSend'), false);
+  assert.equal(store.clear('search').ok, true);
+  await store.flush();
+  assert.equal(remote.saved.search, null);
+  assert.equal(remote.writes.at(-1).ifAbsent, false);
+}
+// 触发场景:页面刚打开、daemon 还没答复时用户就在设置里改了一个快捷键。
+// 期望行为:读回来的旧值不覆盖用户刚改的,用户的改动写进 daemon。
+{
+  let answer;
+  const remote = daemon({ newSession: custom });
+  const read = remote.remote.read;
+  remote.remote.read = () => new Promise((resolve) => { answer = () => resolve(read()); });
+  const store = createShortcutStore(memory());
+  const restoring = store.restore(remote.remote);
+  assert.equal(store.save('focusInput', chord('KeyM')).ok, true);
+  answer();
+  await restoring;
+  await store.flush();
+  assert.deepEqual(store.getSnapshot(), { focusInput: chord('KeyM') });
+  assert.deepEqual(remote.saved, { focusInput: chord('KeyM') });
+}
+// 触发场景:写 daemon 失败(daemon 正在重启);普通浏览器(不传 daemon)。
+// 期望行为:本地照常保存、不报错;下一次保存时把最新的那份补写进 daemon。浏览器里 restore 什么都不做。
+{
+  const remote = daemon({});
+  const store = createShortcutStore(memory());
+  await store.restore(remote.remote);
+  const write = remote.remote.write;
+  remote.remote.write = async () => { throw new Error('daemon restarting'); };
+  assert.equal(store.save('newSession', custom).ok, true);
+  await store.flush().catch(() => {});
+  assert.deepEqual(remote.saved, {});
+  remote.remote.write = write;
+  assert.equal(store.save('focusInput', chord('KeyM')).ok, true);
+  await store.flush();
+  assert.deepEqual(remote.saved, { newSession: custom, focusInput: chord('KeyM') });
+  await createShortcutStore(memory()).restore(null);
+}
+console.log('[pass] editable shortcuts: persistence, conflicts, reset, storage failure, window sync, corruption, capture and contexts, daemon sync');
