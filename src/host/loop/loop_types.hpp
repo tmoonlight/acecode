@@ -78,6 +78,8 @@ struct LoopRunSession {
     std::string id;
     // Empty means a no-workspace run. Absent means the row predates scope tracking.
     std::optional<std::string> workspace_cwd;
+    std::string run_id;
+    bool finished = false; // 运行已结束;没结束的会话可能还没来得及落盘
 };
 
 struct LoopRun {

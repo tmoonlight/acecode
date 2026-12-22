@@ -1,5 +1,6 @@
 // routes_loops.cpp — daemon-owned LOOP CRUD and run-history routes.
 #include "web/server_impl.hpp"
+#include "web/content_revision.hpp"
 
 #include "loop/loop_schedule.hpp"
 #include "loop/loop_request.hpp"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string_view>
 
 namespace acecode::web {
 
@@ -86,23 +88,33 @@ void WebServer::Impl::register_loops() {
     ([this, unsupported, json_response](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         if (!deps.loop_store) return unsupported(req);
+        // 定时任务页开着时每 2 秒取一次:只要正在显示的那几个(limit)、不带提示词
+        // (summary=1,编辑时另取 GET /api/loops/:id),内容没变就只回一句(if_revision)。
+        // 不带参数 = 全部任务、带提示词,和以前一样。
+        int limit = 0;
+        if (const char* raw = req.url_params.get("limit")) {
+            try { limit = std::max(std::stoi(raw), 0); } catch (...) {}
+        }
+        const char* raw_summary = req.url_params.get("summary");
+        const bool summary = raw_summary && std::string_view(raw_summary) == "1";
         acecode::loop::StoreError error;
-        auto loops = deps.loop_store->list_loops(&error);
+        auto page = deps.loop_store->list_overviews(limit, &error);
         if (!error.code.empty()) return json_response(req, 503, store_error_json(error));
         json items = json::array();
         const auto now = loop_now_ms();
-        for (const auto& loop : loops) {
+        for (const auto& [loop, latest_run] : page.items) {
             auto item = acecode::loop::loop_to_json(loop);
-            auto latest_runs = deps.loop_store->list_runs(loop.id, 1, &error);
-            if (!error.code.empty()) {
-                return json_response(req, 503, store_error_json(error));
-            }
-            item["latest_run"] = latest_runs.empty()
-                ? json(nullptr)
-                : acecode::loop::run_to_json(latest_runs.front(), now);
+            if (summary) item.erase("prompt");
+            item["latest_run"] = latest_run ? acecode::loop::run_to_json(*latest_run, now) : json(nullptr);
             items.push_back(std::move(item));
         }
-        return json_response(req, 200, {{"loops", std::move(items)}});
+        json body{{"loops", std::move(items)}, {"total", page.total}};
+        const std::string revision = content_revision(body);
+        if (const char* known = req.url_params.get("if_revision"); known && revision == known) {
+            return json_response(req, 200, {{"unchanged", true}, {"revision", revision}});
+        }
+        body["revision"] = revision;
+        return json_response(req, 200, body);
     });
 
     CROW_ROUTE(app, "/api/loops/<string>").methods(crow::HTTPMethod::GET)

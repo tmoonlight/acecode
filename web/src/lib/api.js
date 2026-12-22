@@ -123,6 +123,17 @@ function usagePath(opts = {}) {
   return text ? `/api/usage?${text}` : '/api/usage';
 }
 
+// 定时任务列表。limit = 只要最新的几个,summary = 不带提示词,ifRevision = 上次拿到的
+// 内容指纹(没变时服务端只回 { unchanged: true })。都不传 = 全部任务的完整内容。
+export function loopsPath(options = {}) {
+  const qs = new URLSearchParams();
+  if (options.summary) qs.set('summary', '1');
+  if (Number(options.limit) > 0) qs.set('limit', String(Math.trunc(Number(options.limit))));
+  if (options.ifRevision) qs.set('if_revision', String(options.ifRevision));
+  const text = qs.toString();
+  return text ? `/api/loops?${text}` : '/api/loops';
+}
+
 function expertsPath(workspaceHash = '', id = '') {
   const base = id ? `/api/experts/${encodeURIComponent(id)}` : '/api/experts';
   const hash = String(workspaceHash || '').trim();
@@ -431,7 +442,7 @@ export function createApi(base = null) {
     getWorkspaceDraft: (hash = '') => request('GET', workspaceDraftPath(hash), undefined, base),
     setWorkspaceDraft: (hash, draft) => request('PUT', workspaceDraftPath(hash), draft, base, workspaceDraftRequestOptions(draft)),
     clearWorkspaceDraft: (hash, submitted) => request('DELETE', workspaceDraftPath(hash), submitted, base, workspaceDraftRequestOptions(submitted)),
-    listLoops:        ()             => request('GET',    '/api/loops', undefined, base),
+    listLoops:        (options={})   => request('GET',    loopsPath(options), undefined, base),
     listExperts:      (workspace='') => request('GET',    expertsPath(workspace), undefined, base),
     listExpertCapabilities: (workspace='') =>
       request('GET', expertCapabilitiesPath(workspace), undefined, base),

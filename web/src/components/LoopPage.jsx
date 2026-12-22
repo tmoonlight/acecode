@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
+  LOOP_LIST_BATCH,
   LOOP_TEMPLATES,
   buildLoopPayload,
   formFromLoop,
@@ -12,10 +13,13 @@ import {
   loopFormForTemplate,
   loopModelLabel,
   loopModelOptions,
+  mergeLoopList,
   setLoopSessionCleanup,
   validateLoopForm,
   MAX_KEEP_RECENT_SESSIONS,
 } from '../lib/loops.js';
+import { keepIfStructurallyEqual } from '../lib/structuralState.js';
+import { useStableCallback } from '../lib/useStableCallback.js';
 import { VsIcon } from './Icon.jsx';
 import { Modal } from './Modal.jsx';
 import { toast } from './Toast.jsx';
@@ -315,8 +319,57 @@ function RunList({ runs, onOpenSession }) {
   );
 }
 
+// 一个任务一行。用 memo 包着:任务对象没换、没展开就不重画,别的任务变了与它无关。
+const LoopRow = memo(function LoopRow({
+  loop, workspaceName, expanded, runs, onRun, onToggleEnabled, onEdit, onRemove, onToggleRuns, onOpenSession,
+}) {
+  const latestRun = loop.latest_run || null;
+  const latestPresent = latestRun ? loopRunPresentation(latestRun) : null;
+  const statusDot = loopStatusDot(loop);
+  return (
+    <article className="rounded-lg border border-border bg-surface px-3.5 py-2.5">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+        <span aria-hidden="true" data-loop-status={statusDot} className={`w-2 h-2 shrink-0 rounded-full ${STATUS_DOT_CLASS[statusDot]}`} />
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[13px] font-semibold truncate">{loop.name}</h3>
+          <p className="mt-0.5 text-[11px] text-fg-mute truncate">
+            {[
+              loopScheduleLabel(loop.schedule),
+              workspaceName || '无工作空间',
+              loop.workspace_hash ? (loop.use_worktree ? 'worktree' : '当前工作区') : '',
+              loop.permission_mode === 'default' ? '默认权限' : '完全访问权限',
+              loopModelLabel(loop.model_name),
+              loopSessionCleanupLabel(loop),
+            ].filter(Boolean).join(' · ')}
+          </p>
+          <p className="mt-0.5 text-[11px] text-fg-mute flex flex-wrap items-center gap-x-1" aria-live="polite">
+            <span>最近运行：</span>
+            {latestPresent ? <span className={runToneClass(latestPresent)}>{latestPresent.label}</span> : <span>—</span>}
+            {latestRun && <span>· {formatDate(latestRun.started_at_ms || latestRun.scheduled_at_ms)}</span>}
+            <span>· 下次运行：{loop.enabled && loop.next_run_at_ms ? formatDate(loop.next_run_at_ms) : '—'}</span>
+          </p>
+        </div>
+        <div className="flex w-full sm:w-auto shrink-0 items-center justify-end gap-2.5">
+          <button type="button" onClick={() => onRun(loop)}
+            aria-label={`立即运行：${loop.name}`} title="立即运行"
+            className="w-7 h-7 shrink-0 rounded-md hover:bg-surface-hi flex items-center justify-center text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+            <VsIcon name="run" size={14} />
+          </button>
+          <button type="button" onClick={() => onToggleEnabled(loop)} className="h-7 px-2.5 rounded-md text-[11px] border border-border hover:bg-surface-hi">{loop.enabled ? '停用' : '启用'}</button>
+          <button type="button" onClick={() => onEdit(loop)} className="w-7 h-7 rounded-md hover:bg-surface-hi flex items-center justify-center" title="编辑"><VsIcon name="edit" size={14} /></button>
+          <button type="button" onClick={() => onRemove(loop)} className="w-7 h-7 rounded-md hover:bg-surface-hi hover:text-danger flex items-center justify-center" title="删除"><VsIcon name="delete" size={14} /></button>
+          <button type="button" onClick={() => onToggleRuns(loop.id)} className="w-7 h-7 rounded-md hover:bg-surface-hi flex items-center justify-center" title="运行记录"><VsIcon name={expanded ? 'expandUp' : 'expandDown'} size={14} /></button>
+        </div>
+      </div>
+      {expanded && <RunList runs={runs || []} onOpenSession={(run) => onOpenSession(loop, run)} />}
+    </article>
+  );
+});
+
 export function LoopPage({ onOpenSession, onSmartAdd }) {
   const [loops, setLoops] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [limit, setLimit] = useState(LOOP_LIST_BATCH);
   const [models, setModels] = useState([]);
   const [defaultModelName, setDefaultModelName] = useState('');
   const [workspaces, setWorkspaces] = useState([]);
@@ -327,6 +380,21 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
   const [loading, setLoading] = useState(true);
   const [unsupported, setUnsupported] = useState(false);
   const activityRefresh = useRef(Promise.resolve());
+  const scrollRef = useRef(null);
+  const loadMoreRef = useRef(null);
+  // 下一次取列表的参数:要几个、手里那份的内容指纹。放在 ref 里,轮询不必随它们重建。
+  const listRequest = useRef({ limit: LOOP_LIST_BATCH, revision: '' });
+
+  // 只取要显示的这几个、不带提示词;内容没变时服务端只回一句,页面不动。
+  const readLoops = useCallback(async () => {
+    const request = listRequest.current;
+    const data = await api.listLoops({ summary: true, limit: request.limit, ifRevision: request.revision });
+    if (data?.unchanged === true) return;
+    const items = normalizeList(data, 'loops');
+    request.revision = data?.revision || '';
+    setLoops((prev) => mergeLoopList(prev, items));
+    setTotal(Number.isInteger(data?.total) ? data.total : items.length);
+  }, []);
 
   const refreshModels = useCallback(async () => {
     try { setModels(normalizeList(await api.listModels(true), 'models')); }
@@ -334,28 +402,29 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
   }, []);
   const load = useCallback(async () => {
     setLoading(true);
+    // 模型只有打开对话框时才用得到,不让任务列表等它。
+    Promise.all([api.listModels(true), api.getDefaultModel().catch(() => ({ name: '' }))])
+      .then(([modelData, defaultModel]) => {
+        setModels(normalizeList(modelData, 'models'));
+        setDefaultModelName(defaultModel?.name || '');
+      })
+      .catch((e) => toast({ kind: 'err', text: '刷新模型失败：' + (e?.message || '') }));
     try {
-      const [loopData, workspaceData, modelData, defaultModel] = await Promise.all([
-        api.listLoops(), api.listWorkspaces(), api.listModels(true), api.getDefaultModel().catch(() => ({ name: '' })),
-      ]);
-      setLoops(normalizeList(loopData, 'loops'));
+      const [workspaceData] = await Promise.all([api.listWorkspaces(), readLoops()]);
       setWorkspaces(normalizeList(workspaceData, 'workspaces'));
-      setModels(normalizeList(modelData, 'models'));
-      setDefaultModelName(defaultModel?.name || '');
       setUnsupported(false);
     } catch (e) {
       if (e?.status === 404 || e?.status === 501 || e?.code === 'LOOP_UNAVAILABLE') setUnsupported(true);
       else toast({ kind: 'err', text: '读取定时任务失败：' + (e?.message || '') });
     } finally { setLoading(false); }
-  }, []);
+  }, [readLoops]);
   useEffect(() => { load(); }, [load]);
 
   const refreshActivity = useCallback((historyId, showHistoryError = false) => {
     // Keep polling and post-run reads in order so an older snapshot cannot replace a newer one.
     const refresh = activityRefresh.current.then(async () => {
       try {
-        const loopData = await api.listLoops();
-        setLoops(normalizeList(loopData, 'loops'));
+        await readLoops();
         setUnsupported(false);
       } catch (e) {
         if (e?.status === 404 || e?.status === 501 || e?.code === 'LOOP_UNAVAILABLE') setUnsupported(true);
@@ -363,14 +432,17 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
       if (!historyId) return;
       try {
         const result = await api.listLoopRuns(historyId, 20);
-        setRunsByLoop((prev) => ({ ...prev, [historyId]: normalizeList(result, 'runs') }));
+        setRunsByLoop((prev) => {
+          const runs = keepIfStructurallyEqual(prev[historyId], normalizeList(result, 'runs'));
+          return runs === prev[historyId] ? prev : { ...prev, [historyId]: runs };
+        });
       } catch (e) {
         if (showHistoryError) toast({ kind: 'err', text: '读取运行记录失败：' + (e?.message || '') });
       }
     });
     activityRefresh.current = refresh;
     return refresh;
-  }, []);
+  }, [readLoops]);
 
   useEffect(() => {
     let stopped = false;
@@ -391,13 +463,34 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
     };
   }, [expanded, refreshActivity]);
 
+  const visibleLoops = useMemo(() => loops.slice(0, limit), [loops, limit]);
+  const hasMore = total > visibleLoops.length;
+  // 这一批还没取回来时不再往后要,否则列表末尾一直露着,会一口气加到底。
+  const batchReady = loops.length >= Math.min(limit, total);
+  const showMore = useStableCallback(() => {
+    listRequest.current.limit = limit + LOOP_LIST_BATCH;
+    setLimit(limit + LOOP_LIST_BATCH);
+    refreshActivity('');
+  });
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (loading || !hasMore || !batchReady || !sentinel) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      showMore();
+    }, { root: scrollRef.current, rootMargin: '0px 0px 600px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loading, hasMore, batchReady, limit, showMore]);
+
   const workspaceByHash = useMemo(() => new Map(workspaces.map((item) => [item.hash, item])), [workspaces]);
-  const toggleRuns = async (id) => {
+  const toggleRuns = useStableCallback(async (id) => {
     if (expanded === id) { setExpanded(''); return; }
     setExpanded(id);
     await refreshActivity(id, true);
-  };
-  const toggleEnabled = async (loop) => {
+  });
+  const toggleEnabled = useStableCallback(async (loop) => {
     try {
       const updated = await api.setLoopEnabled(loop.id, !loop.enabled);
       setLoops((prev) => prev.map((item) => item.id === loop.id
@@ -406,11 +499,8 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
     } catch (e) {
       toast({ kind: 'err', text: `操作失败：${e?.message || ''}` });
     }
-  };
-  const remove = (loop) => {
-    setDeleteConfirm(loop);
-  };
-  const runNow = async (loop) => {
+  });
+  const runNow = useStableCallback(async (loop) => {
     try {
       await api.runLoopNow(loop.id);
     } catch (e) {
@@ -419,7 +509,21 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
     }
     setExpanded(loop.id);
     await refreshActivity(loop.id, true);
-  };
+  });
+  // 列表里的任务不带提示词,编辑前先取完整的一份;取不到就不打开,否则一保存提示词就没了。
+  const openEditor = useStableCallback(async (loop) => {
+    try {
+      const full = await api.getLoop(loop.id);
+      setDialog((current) => current || { loop: full });
+    } catch (e) {
+      toast({ kind: 'err', text: '读取定时任务失败：' + (e?.message || '') });
+    }
+  });
+  const openRunSession = useStableCallback((loop, run) => onOpenSession({
+    ...run,
+    workspace_hash: loop.workspace_hash,
+    workspace_cwd: loop.workspace_cwd,
+  }));
   const confirmRemove = async () => {
     const loop = deleteConfirm;
     if (!loop) return;
@@ -435,7 +539,7 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto bg-bg">
+    <div ref={scrollRef} className="flex-1 overflow-y-auto bg-bg">
       <div className="max-w-[1040px] mx-auto px-6 py-6">
         <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
           <div><h1 className="text-[20px] font-semibold tracking-tight">定时任务</h1><p className="mt-0.5 text-[12px] text-fg-mute">管理定时提醒和计划执行的任务，查看最近运行记录。</p></div>
@@ -464,59 +568,22 @@ export function LoopPage({ onOpenSession, onSmartAdd }) {
           </div>
           {loading ? <div className="py-6 text-[12px] text-fg-mute">加载中…</div> : !loops.length ? <div className="py-6 rounded-lg border border-dashed border-border text-center text-[12px] text-fg-mute">还没有定时任务，点击“智能添加定时任务”或“手动添加”开始。</div> : (
             <div className="space-y-2">
-              {loops.map((loop) => {
-                const workspace = workspaceByHash.get(loop.workspace_hash);
-                const latestRun = loop.latest_run || null;
-                const latestPresent = latestRun ? loopRunPresentation(latestRun) : null;
-                const statusDot = loopStatusDot(loop);
-                return (
-                  <article key={loop.id} className="rounded-lg border border-border bg-surface px-3.5 py-2.5">
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
-                      <span aria-hidden="true" data-loop-status={statusDot} className={`w-2 h-2 shrink-0 rounded-full ${STATUS_DOT_CLASS[statusDot]}`} />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="text-[13px] font-semibold truncate">{loop.name}</h3>
-                        <p className="mt-0.5 text-[11px] text-fg-mute truncate">
-                          {[
-                            loopScheduleLabel(loop.schedule),
-                            workspace?.name || '无工作空间',
-                            loop.workspace_hash ? (loop.use_worktree ? 'worktree' : '当前工作区') : '',
-                            loop.permission_mode === 'default' ? '默认权限' : '完全访问权限',
-                            loopModelLabel(loop.model_name),
-                            loopSessionCleanupLabel(loop),
-                          ].filter(Boolean).join(' · ')}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-fg-mute flex flex-wrap items-center gap-x-1" aria-live="polite">
-                          <span>最近运行：</span>
-                          {latestPresent ? <span className={runToneClass(latestPresent)}>{latestPresent.label}</span> : <span>—</span>}
-                          {latestRun && <span>· {formatDate(latestRun.started_at_ms || latestRun.scheduled_at_ms)}</span>}
-                          <span>· 下次运行：{loop.enabled && loop.next_run_at_ms ? formatDate(loop.next_run_at_ms) : '—'}</span>
-                        </p>
-                      </div>
-                      <div className="flex w-full sm:w-auto shrink-0 items-center justify-end gap-2.5">
-                        <button type="button" onClick={() => runNow(loop)}
-                          aria-label={`立即运行：${loop.name}`} title="立即运行"
-                          className="w-7 h-7 shrink-0 rounded-md hover:bg-surface-hi flex items-center justify-center text-fg-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                          <VsIcon name="run" size={14} />
-                        </button>
-                        <button type="button" onClick={() => toggleEnabled(loop)} className="h-7 px-2.5 rounded-md text-[11px] border border-border hover:bg-surface-hi">{loop.enabled ? '停用' : '启用'}</button>
-                        <button type="button" onClick={() => setDialog({ loop })} className="w-7 h-7 rounded-md hover:bg-surface-hi flex items-center justify-center" title="编辑"><VsIcon name="edit" size={14} /></button>
-                        <button type="button" onClick={() => remove(loop)} className="w-7 h-7 rounded-md hover:bg-surface-hi hover:text-danger flex items-center justify-center" title="删除"><VsIcon name="delete" size={14} /></button>
-                        <button type="button" onClick={() => toggleRuns(loop.id)} className="w-7 h-7 rounded-md hover:bg-surface-hi flex items-center justify-center" title="运行记录"><VsIcon name={expanded === loop.id ? 'expandUp' : 'expandDown'} size={14} /></button>
-                      </div>
-                    </div>
-                    {expanded === loop.id && (
-                      <RunList
-                        runs={runsByLoop[loop.id] || []}
-                        onOpenSession={(run) => onOpenSession({
-                          ...run,
-                          workspace_hash: loop.workspace_hash,
-                          workspace_cwd: loop.workspace_cwd,
-                        })}
-                      />
-                    )}
-                  </article>
-                );
-              })}
+              {visibleLoops.map((loop) => (
+                <LoopRow
+                  key={loop.id}
+                  loop={loop}
+                  workspaceName={workspaceByHash.get(loop.workspace_hash)?.name || ''}
+                  expanded={expanded === loop.id}
+                  runs={expanded === loop.id ? runsByLoop[loop.id] : undefined}
+                  onRun={runNow}
+                  onToggleEnabled={toggleEnabled}
+                  onEdit={openEditor}
+                  onRemove={setDeleteConfirm}
+                  onToggleRuns={toggleRuns}
+                  onOpenSession={openRunSession}
+                />
+              ))}
+              {hasMore && <div ref={loadMoreRef} aria-hidden="true" className="h-px" />}
             </div>
           )}
         </section>

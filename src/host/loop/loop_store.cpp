@@ -17,7 +17,7 @@ namespace acecode::loop {
 
 namespace {
 
-constexpr int kSchemaVersion = 8;
+constexpr int kSchemaVersion = 9;
 
 constexpr const char* kCreateLoopRuns =
     "CREATE TABLE IF NOT EXISTS loop_runs("
@@ -28,6 +28,7 @@ constexpr const char* kCreateLoopRuns =
     "worktree_branch TEXT NOT NULL DEFAULT '',owner_id TEXT NOT NULL DEFAULT '',"
     "workspace_touched TEXT NOT NULL DEFAULT '',workspace_cwd TEXT,"
     "is_manual INTEGER NOT NULL DEFAULT 0,last_activity_at_ms INTEGER NULL,"
+    "session_settled INTEGER NULL,"
     "FOREIGN KEY(loop_id) REFERENCES loops(id) ON DELETE CASCADE);";
 
 void set_error(StoreError* error, const std::string& code, const std::string& message) {
@@ -179,6 +180,13 @@ constexpr const char* kLoopSelectColumns =
     "id,name,prompt,workspace_hash,workspace_cwd,model_name,permission_mode,"
     "use_worktree,schedule_json,schedule_expr,next_run_at_ms,enabled,created_at_ms,updated_at_ms,"
     "auto_archive_old_sessions,auto_delete_old_sessions,keep_recent_sessions,catch_up_missed";
+
+// 一个任务的运行记录,从新到旧。
+constexpr const char* kSelectRunsOfLoop =
+    "SELECT id,loop_id,scheduled_at_ms,started_at_ms,finished_at_ms,status,reason,"
+    "missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_touched,"
+    "last_activity_at_ms "
+    "FROM loop_runs WHERE loop_id=? ORDER BY scheduled_at_ms DESC,rowid DESC LIMIT ?;";
 
 bool bind_loop_write(sqlite3_stmt* stmt, const LoopDefinition& value, bool include_id) {
     int i = 1;
@@ -387,6 +395,14 @@ bool LoopStore::initialize(StoreError* error) {
                    error))) {
         return false;
     }
+    // v9:loop_runs.session_settled(会话已归档或删掉,清理旧会话时不再看它)。可空列,旧版本
+    // daemon 不认识、不影响共用;老记录读作没处理过,第一次清理时补上。
+    bool has_session_settled = false;
+    if (!table_has_column(db.get(), "loop_runs", "session_settled", has_session_settled, error) ||
+        (!has_session_settled &&
+         !exec_sql(db.get(), "ALTER TABLE loop_runs ADD COLUMN session_settled INTEGER NULL;", error))) {
+        return false;
+    }
     constexpr const char* run_indexes =
         "CREATE INDEX IF NOT EXISTS loop_runs_loop_idx ON loop_runs(loop_id,scheduled_at_ms DESC);"
         "CREATE INDEX IF NOT EXISTS loop_runs_active_idx ON loop_runs(status,owner_id);"
@@ -430,12 +446,12 @@ void LoopStore::rollback_locked() const {
     exec_sql(db_.get(), "ROLLBACK;", &ignored);
 }
 
-std::vector<LoopDefinition> LoopStore::list_loops_locked(StoreError* error) const {
+std::vector<LoopDefinition> LoopStore::list_loops_locked(StoreError* error, int limit) const {
     std::vector<LoopDefinition> result;
     const std::string sql = std::string("SELECT ") + kLoopSelectColumns +
-        " FROM loops ORDER BY created_at_ms DESC,id;";
+        " FROM loops ORDER BY created_at_ms DESC,id LIMIT ?;"; // 负数 = 不限
     Statement stmt(db_.get(), sql.c_str(), error);
-    if (!stmt) return result;
+    if (!stmt || !bind_i64(stmt.get(), 1, limit > 0 ? limit : -1)) return result;
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         auto value = loop_from_row(stmt.get(), error);
@@ -453,6 +469,56 @@ std::vector<LoopDefinition> LoopStore::list_loops(StoreError* error) const {
     std::lock_guard<std::mutex> lock(mu_);
     if (!ensure_available(error)) return {};
     return list_loops_locked(error);
+}
+
+LoopOverviewPage LoopStore::list_overviews_locked(int limit, StoreError& failure) const {
+    LoopOverviewPage page;
+    if (!ensure_available(&failure)) return page;
+    auto loops = list_loops_locked(&failure, limit);
+    if (!failure.code.empty()) return page;
+    page.total = loops.size();
+    if (limit > 0 && loops.size() == static_cast<std::size_t>(limit)) {
+        Statement count(db_.get(), "SELECT COUNT(*) FROM loops;", &failure);
+        if (!count || sqlite3_step(count.get()) != SQLITE_ROW) return page;
+        page.total = static_cast<std::size_t>(sqlite3_column_int64(count.get(), 0));
+    }
+    // 每个任务只取最近一次运行,同一条语句反复用。
+    Statement latest(db_.get(), kSelectRunsOfLoop, &failure);
+    if (!latest || sqlite3_bind_int(latest.get(), 2, 1) != SQLITE_OK) return page;
+    for (auto& loop : loops) {
+        sqlite3_reset(latest.get());
+        LoopOverview item;
+        const int rc = bind_text(latest.get(), 1, loop.id) ? sqlite3_step(latest.get()) : SQLITE_ERROR;
+        if (rc == SQLITE_ROW) {
+            item.latest_run = run_from_row(latest.get());
+        } else if (rc != SQLITE_DONE) {
+            set_error(&failure, "SQLITE_ERROR", sqlite_message(db_.get(), "read latest LOOP run failed"));
+            return page;
+        }
+        item.loop = std::move(loop);
+        page.items.push_back(std::move(item));
+    }
+    return page;
+}
+
+LoopOverviewPage LoopStore::list_overviews(int limit, StoreError* error) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    StoreError failure;
+    auto page = list_overviews_locked(limit, failure);
+    if (failure.code.empty()) return page;
+    if (error) *error = failure;
+    return {};
+}
+
+std::map<std::string, std::string> LoopStore::loop_names(StoreError* error) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, std::string> names;
+    if (!ensure_available(error)) return names;
+    Statement stmt(db_.get(), "SELECT id,name FROM loops;", error);
+    while (stmt && sqlite3_step(stmt.get()) == SQLITE_ROW) {
+        names.emplace(column_text(stmt.get(), 0), column_text(stmt.get(), 1));
+    }
+    return names;
 }
 
 std::optional<LoopDefinition> LoopStore::get_loop_locked(const std::string& id,
@@ -587,11 +653,7 @@ std::vector<LoopRun> LoopStore::list_runs(const std::string& loop_id,
     std::vector<LoopRun> result;
     if (!ensure_available(error)) return result;
     limit = std::clamp(limit, 1, 500);
-    Statement stmt(db_.get(),
-        "SELECT id,loop_id,scheduled_at_ms,started_at_ms,finished_at_ms,status,reason,"
-        "missed_count,session_id,worktree_path,worktree_branch,owner_id,workspace_touched,"
-        "last_activity_at_ms "
-        "FROM loop_runs WHERE loop_id=? ORDER BY scheduled_at_ms DESC,rowid DESC LIMIT ?;", error);
+    Statement stmt(db_.get(), kSelectRunsOfLoop, error);
     if (!stmt || !bind_text(stmt.get(), 1, loop_id) ||
         sqlite3_bind_int(stmt.get(), 2, limit) != SQLITE_OK) return result;
     int rc = SQLITE_ROW;
@@ -629,14 +691,17 @@ std::map<std::string, LoopRun> LoopStore::get_runs(const std::vector<std::string
 }
 
 std::vector<LoopRunSession> LoopStore::list_run_sessions(const std::string& loop_id,
-                                                        StoreError* error) const {
+                                                        StoreError* error,
+                                                        bool unsettled_only) const {
     std::lock_guard<std::mutex> lock(mu_);
     std::vector<LoopRunSession> result;
     if (!ensure_available(error)) return result;
     Statement stmt(db_.get(),
-        "SELECT session_id,workspace_cwd FROM loop_runs WHERE loop_id=? AND session_id<>'' "
+        "SELECT session_id,workspace_cwd,id,finished_at_ms IS NOT NULL FROM loop_runs "
+        "WHERE loop_id=? AND session_id<>'' AND (?=0 OR session_settled IS NULL) "
         "ORDER BY scheduled_at_ms DESC,rowid DESC;", error);
-    if (!stmt || !bind_text(stmt.get(), 1, loop_id)) return result;
+    if (!stmt || !bind_text(stmt.get(), 1, loop_id) ||
+        sqlite3_bind_int(stmt.get(), 2, unsettled_only ? 1 : 0) != SQLITE_OK) return result;
     int rc = SQLITE_ROW;
     std::unordered_set<std::string> seen;
     while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
@@ -644,13 +709,30 @@ std::vector<LoopRunSession> LoopStore::list_run_sessions(const std::string& loop
         if (!seen.insert(id).second) continue;
         std::optional<std::string> cwd;
         if (sqlite3_column_type(stmt.get(), 1) != SQLITE_NULL) cwd = column_text(stmt.get(), 1);
-        result.push_back({std::move(id), std::move(cwd)});
+        result.push_back({std::move(id), std::move(cwd), column_text(stmt.get(), 2),
+                          sqlite3_column_int(stmt.get(), 3) != 0});
     }
     if (rc != SQLITE_DONE) {
         set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "list LOOP sessions failed"));
         return {};
     }
     return result;
+}
+
+bool LoopStore::settle_run_sessions(const std::vector<std::string>& run_ids, StoreError* error) {
+    if (run_ids.empty()) return true;
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!ensure_available(error) || !begin_locked(error)) return false;
+    Statement stmt(db_.get(), "UPDATE loop_runs SET session_settled=1 WHERE id=?;", error);
+    bool ok = static_cast<bool>(stmt);
+    for (std::size_t i = 0; ok && i < run_ids.size(); ++i) {
+        sqlite3_reset(stmt.get());
+        ok = bind_text(stmt.get(), 1, run_ids[i]) && sqlite3_step(stmt.get()) == SQLITE_DONE;
+    }
+    if (ok && commit_locked(error)) return true;
+    set_error(error, "SQLITE_ERROR", sqlite_message(db_.get(), "settle LOOP sessions failed"));
+    if (sqlite3_get_autocommit(db_.get()) == 0) rollback_locked();
+    return false;
 }
 
 std::optional<std::int64_t> LoopStore::earliest_next_run_at(StoreError* error) const {

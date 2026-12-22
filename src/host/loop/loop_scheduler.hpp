@@ -1,5 +1,6 @@
 #pragma once
 
+#include "loop_session_cleanup.hpp"
 #include "loop_store.hpp"
 
 #include "session/session_client.hpp"
@@ -101,8 +102,10 @@ private:
 
     void run();
     void launch(const LoopDefinition& loop, const LoopRun& run, bool manual = false);
-    // 新一轮的会话出现后,按任务开关把更早的执行会话归档或删除到只剩最近几个。
-    void cleanup_old_sessions(const LoopDefinition& loop);
+    // 新一轮的会话出现后,登记这个任务要清理旧会话(按开关归档或删除到只剩最近几个)。
+    void queue_old_session_cleanup(const LoopDefinition& loop);
+    // 调度线程没有任务要启动时做一小段清理;没有要清理的返回 false。
+    bool cleanup_old_sessions_step();
     bool model_exists(const std::string& name);
     // 账号模型在启动等待期内反复核对,出现就返回 true;等不到或调度器停止返回 false。
     bool wait_for_account_model(const std::string& name);
@@ -126,6 +129,8 @@ private:
     std::condition_variable wait_cv_;
     std::uint64_t change_generation_ = 0; // guarded by wait_mu_
     std::deque<ClaimResult> pending_runs_; // owned snapshots, guarded by wait_mu_
+    std::deque<std::string> cleanup_queue_;             // 任务 id;只在调度线程上用
+    std::unique_ptr<LoopSessionCleanupJob> cleanup_job_; // 同上
     std::shared_ptr<CallbackState> callbacks_; // Shared with session listeners until stop unsubscribes.
     acecode::JoiningThread worker_;
 };

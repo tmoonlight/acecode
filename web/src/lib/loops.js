@@ -1,6 +1,7 @@
 import { effectiveLocale } from '../i18n/index.js';
 import { formatDateTime, formatNumber } from './format.js';
 import { accountModelLabel } from './sessionModel.js';
+import { keepIfStructurallyEqual } from './structuralState.js';
 
 export const DEFAULT_KEEP_RECENT_SESSIONS = 3;
 export const MAX_KEEP_RECENT_SESSIONS = 100;
@@ -8,6 +9,20 @@ export const MAX_KEEP_RECENT_SESSIONS = 100;
 function validKeepCount(value) {
   const keep = Number(value);
   return Number.isInteger(keep) && keep >= 1 && keep <= MAX_KEEP_RECENT_SESSIONS;
+}
+
+// 「我的定时任务」一批显示这么多个,滚到末尾再加一批。
+export const LOOP_LIST_BATCH = 50;
+
+// 把新取回的任务列表并进页面现有的列表:没变的任务沿用原来的对象,这样只有真正变了的
+// 那几行会重画;整份都没变时返回原数组,页面完全不动。
+export function mergeLoopList(previous = [], incoming = []) {
+  const known = new Map(previous.map((loop) => [loop.id, loop]));
+  const next = incoming.map((loop) => (
+    known.has(loop?.id) ? keepIfStructurallyEqual(known.get(loop.id), loop) : loop
+  ));
+  const same = next.length === previous.length && next.every((loop, index) => loop === previous[index]);
+  return same ? previous : next;
 }
 
 export const LOOP_TEMPLATES = [

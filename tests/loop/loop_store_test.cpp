@@ -626,6 +626,73 @@ TEST(LoopStore, ListRunSessionIdsIsNewestFirstAndDeduplicated) {
     EXPECT_EQ(others[0].id, "session-other");
 }
 
+// 触发场景:任务跑过三次,前两次的会话已经归档掉并打了标记;库是没有这一列的老库升上来的。
+// 期望:只要没处理完的时只返回第三次(仍在跑,finished=false);要全部时三次都在,
+// 标记不影响运行记录本身。回归:标记没存住,每次运行都要重读任务跑过的所有会话。
+TEST(LoopStore, SettledSessionsAreSkippedOnlyWhenAsked) {
+    const auto path = temp_database("settled");
+    ASSERT_TRUE(create_legacy_database(path, true));
+    StoreError error;
+    {
+        LoopStore store(path);
+        ASSERT_TRUE(store.initialize(&error)) << error.message;
+        for (const std::int64_t at : {4'000, 5'000}) {
+            auto claim = store.claim_now("legacy", at, "owner", &error);
+            ASSERT_EQ(claim.disposition, ClaimDisposition::Claimed) << error.message;
+            ASSERT_TRUE(store.update_run_state(claim.run->id, at == 4'000 ? RunStatus::Completed : RunStatus::Running,
+                                               at + 1, {}, "session-" + std::to_string(at), {}, {}, &error));
+        }
+        const auto all = store.list_run_sessions("legacy", &error, true);
+        ASSERT_EQ(all.size(), 3u) << error.message;
+        EXPECT_FALSE(all[0].finished);
+        EXPECT_TRUE(all[1].finished);
+        EXPECT_EQ(all[2].run_id, "old-run");
+        ASSERT_TRUE(store.settle_run_sessions({all[1].run_id, all[2].run_id}, &error)) << error.message;
+        EXPECT_TRUE(store.settle_run_sessions({}, &error));
+    }
+    LoopStore reopened(path);
+    ASSERT_TRUE(reopened.initialize(&error)) << error.message;
+    const auto pending = reopened.list_run_sessions("legacy", &error, true);
+    ASSERT_EQ(pending.size(), 1u) << error.message;
+    EXPECT_EQ(pending[0].id, "session-5000");
+    EXPECT_EQ(reopened.list_run_sessions("legacy", &error).size(), 3u);
+    EXPECT_EQ(reopened.list_runs("legacy", 10, &error).size(), 3u);
+}
+
+// 触发场景:定时任务页打开时只要最新的两个任务,每个带最近一次运行;另一次不限个数。
+// 期望:按新建时间从新到旧;总数是全部任务数,不受个数限制影响;从没运行过的任务没有最近
+// 运行;同时跑过两次的取较晚那次。loop_names 给出全部任务的名称。
+// 回归:总数跟着个数走的话,页面以为后面没有了,滚到底也不会再加载。
+TEST(LoopStore, OverviewsReturnNewestTasksWithLatestRunAndTotal) {
+    LoopStore store(temp_database("overviews"));
+    ASSERT_TRUE(store.initialize());
+    StoreError error;
+    std::vector<std::string> ids;
+    for (int i = 0; i < 3; ++i) {
+        auto loop = store.create_loop(once_loop("task-" + std::to_string(i), 50'000 + i), 100 + i, &error);
+        ASSERT_TRUE(loop.has_value()) << error.message;
+        ids.push_back(loop->id);
+    }
+    ASSERT_EQ(store.claim_now(ids[2], 1'000, "owner", &error).disposition, ClaimDisposition::Claimed);
+    const auto later = store.claim_now(ids[2], 2'000, "owner", &error);
+    ASSERT_EQ(later.disposition, ClaimDisposition::Claimed);
+
+    const auto page = store.list_overviews(2, &error);
+    ASSERT_EQ(page.items.size(), 2u) << error.message;
+    EXPECT_EQ(page.total, 3u);
+    EXPECT_EQ(page.items[0].loop.id, ids[2]);
+    EXPECT_EQ(page.items[1].loop.id, ids[1]);
+    ASSERT_TRUE(page.items[0].latest_run.has_value());
+    EXPECT_EQ(page.items[0].latest_run->id, later.run->id);
+    EXPECT_FALSE(page.items[1].latest_run.has_value());
+
+    const auto all = store.list_overviews(0, &error);
+    EXPECT_EQ(all.items.size(), 3u);
+    EXPECT_EQ(all.total, 3u);
+    EXPECT_EQ(store.loop_names(&error).at(ids[0]), "task-0");
+    EXPECT_EQ(store.loop_names(&error).size(), 3u);
+}
+
 // 触发场景:每 30 分钟一次的任务(默认打开「错过后补跑」),电脑休眠 95 分钟,期间 4 次到点。
 // 期望:不记错过;领取时 4 次合并成一次运行,按最近错过的那次(第 90 分钟)运行,
 // missed_count 记 4,下次时间直接是第 120 分钟;紧接着再领取什么也领不到。

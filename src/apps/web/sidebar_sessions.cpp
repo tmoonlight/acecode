@@ -1,4 +1,5 @@
 #include "server_impl.hpp"
+#include "content_revision.hpp"
 
 #include "session/session_load_metrics.hpp"
 #include "session/session_pin_store.hpp"
@@ -16,49 +17,6 @@ namespace acecode::web {
 using nlohmann::json;
 
 namespace {
-
-// 侧栏列表内容的指纹。页面每 5 秒取一次列表,带上它上次拿到的指纹;内容没变就只
-// 回一句「没变」,几千行会话不用再传一遍,页面也不用再处理一遍。
-//
-// timestamp_ms 不算进指纹:没有已读记录的会话,这个字段填的是「现在」,每次请求都
-// 不一样。它只用来给状态排先后;状态真的变了,游标和已读 / 未读字段一定跟着变。
-void mix_text(std::uint64_t& hash, std::string_view text) {
-    for (const unsigned char c : text) {
-        hash ^= c;
-        hash *= 1099511628211ULL; // FNV-1a 64
-    }
-    hash ^= 0xFF; // 分隔相邻的两段,"ab"+"c" 与 "a"+"bc" 不能算成一样
-    hash *= 1099511628211ULL;
-}
-
-void mix_json(std::uint64_t& hash, const json& value) {
-    if (value.is_object()) {
-        mix_text(hash, "{");
-        for (auto it = value.begin(); it != value.end(); ++it) {
-            if (it.key() == "timestamp_ms") continue;
-            mix_text(hash, it.key());
-            mix_json(hash, it.value());
-        }
-        mix_text(hash, "}");
-    } else if (value.is_array()) {
-        mix_text(hash, "[");
-        for (const auto& item : value) mix_json(hash, item);
-        mix_text(hash, "]");
-    } else if (value.is_string()) {
-        mix_text(hash, value.get_ref<const std::string&>());
-    } else {
-        mix_text(hash, value.dump());
-    }
-}
-
-std::string content_revision(const json& body) {
-    std::uint64_t hash = 14695981039346656037ULL;
-    mix_json(hash, body);
-    static const char* const digits = "0123456789abcdef";
-    std::string out(16, '0');
-    for (int index = 15; index >= 0; --index, hash >>= 4) out[index] = digits[hash & 0xF];
-    return out;
-}
 
 // 行对应的定时任务运行:普通行看自己的 loop_execution,分组行看它最新的那次运行。
 std::string sidebar_row_loop_run_id(const json& row) {
@@ -223,9 +181,7 @@ json WebServer::Impl::sidebar_session_page(const acecode::desktop::WorkspaceMeta
             : session_meta_to_json(*by_id.at(id), no_workspace ? std::string{} : ws.hash);
     };
     std::map<std::string, std::string> loop_names;
-    if (deps.loop_store) {
-        for (const auto& task : deps.loop_store->list_loops()) loop_names[task.id] = task.name;
-    }
+    if (deps.loop_store) loop_names = deps.loop_store->loop_names();
     json sessions = json::array();
     const auto scope = no_workspace ? std::string{} : ws.hash;
     // 一个会话的状态记录:活跃会话按它自己的 cwd 找(worktree 会话不在工作区目录下)。

@@ -14,9 +14,11 @@ import {
   loopFormForTemplate,
   loopModelLabel,
   loopModelOptions,
+  mergeLoopList,
   setLoopSessionCleanup,
   validateLoopForm,
 } from './loops.js';
+import { loopsPath } from './api.js';
 
 assert.equal(LOOP_TEMPLATES.length, 4);
 assert.deepEqual(LOOP_TEMPLATES.map((item) => item.name), [
@@ -205,3 +207,37 @@ assert.equal(buildLoopPayload({ ...form, catchUpMissed: false }, []).catch_up_mi
 assert.equal(formFromLoop({ name: 'Old', prompt: 'p', model_name: 'model-a', schedule: { kind: 'once', once_at_ms: 1 } }).catchUpMissed, true);
 assert.equal(formFromLoop({ name: 'Off', prompt: 'p', model_name: 'model-a', catch_up_missed: false, schedule: { kind: 'once', once_at_ms: 1 } }).catchUpMissed, false);
 assert.match(loopPageSource, /错过后补跑/);
+
+// 任务列表的定时刷新(每 2 秒)按内容合并。
+// 触发场景:1000 个任务的页面,某次刷新里只有一个任务的最近运行变了,或者什么都没变。
+// 期望行为:没变的任务沿用原来的对象(行组件据此不重画);整份没变时返回原数组。
+// 回归:以前每次刷新都换掉整份列表,1000 行全部重画,每 2 秒卡 0.3 秒。
+{
+  const before = [
+    { id: 'a', name: 'A', schedule: { kind: 'once', once_at_ms: 1 }, latest_run: { id: 'r1', status: 'running' } },
+    { id: 'b', name: 'B', schedule: { kind: 'once', once_at_ms: 2 }, latest_run: null },
+  ];
+  const again = structuredClone(before);
+  assert.equal(mergeLoopList(before, again), before);
+  again[0].latest_run.status = 'completed';
+  const merged = mergeLoopList(before, again);
+  assert.equal(merged[0].latest_run.status, 'completed');
+  assert.equal(merged[1], before[1]);
+  // 新建排到最前、删除、换顺序:内容跟着服务端走,没变的那些仍是原对象。
+  const created = mergeLoopList(before, [{ id: 'c', name: 'C' }, ...structuredClone(before)]);
+  assert.deepEqual(created.map((loop) => loop.id), ['c', 'a', 'b']);
+  assert.equal(created[2], before[1]);
+  assert.deepEqual(mergeLoopList(before, structuredClone(before).slice(1)).map((loop) => loop.id), ['b']);
+  assert.deepEqual(mergeLoopList(before, structuredClone(before).reverse()).map((loop) => loop.id), ['b', 'a']);
+}
+
+// 列表接口的参数:不传 = 旧接口原样(全部任务、带提示词);定时刷新带数量、摘要和指纹。
+assert.equal(loopsPath(), '/api/loops');
+assert.equal(loopsPath({ summary: true, limit: 50 }), '/api/loops?summary=1&limit=50');
+assert.equal(loopsPath({ summary: true, limit: 50, ifRevision: 'ab12' }), '/api/loops?summary=1&limit=50&if_revision=ab12');
+assert.equal(loopsPath({ limit: 0, ifRevision: '' }), '/api/loops');
+
+// 列表里的任务不带提示词,编辑对话框只能用单独取回的完整任务。
+// 回归表现:直接拿列表那份去编辑,一保存提示词就被清空。
+assert.match(loopPageSource, /const full = await api\.getLoop\(loop\.id\);\s*setDialog\(\(current\) => current \|\| \{ loop: full \}\);/);
+assert.doesNotMatch(loopPageSource, /setDialog\(\{ loop \}\)/);
