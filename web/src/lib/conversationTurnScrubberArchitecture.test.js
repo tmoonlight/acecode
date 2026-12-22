@@ -172,25 +172,38 @@ run('composer popup host stacks above the rail in legacy WebView2', () => {
 
 run('turn preparation waits until transcript paint and idle time and remains cancellable', () => {
   const chatView = source('components/ChatView.jsx');
-  assert.match(chatView, /transcriptLoadState !== 'loaded'/);
-  assert.match(chatView, /window\.requestAnimationFrame\(\(\) =>/);
-  assert.match(chatView, /window\.requestIdleCallback\(prepare, \{ timeout: 450 \}\)/);
-  assert.match(chatView, /window\.cancelIdleCallback\(idle\)/);
-  assert.match(chatView, /buildConversationTurnPreviews\(itemsRef\.current, \{ busy \}\)/);
-  assert.match(chatView, /\[busy, lastUserTurnKey, sid, transcriptLoadState\]/);
+  const hook = source('lib/useConversationTurns.js');
+  assert.match(chatView, /loaded: transcriptLoadState === 'loaded'/);
+  assert.match(hook, /if \(!sid \|\| !loaded\) return undefined;/);
+  assert.match(hook, /window\.requestAnimationFrame\(\(\) =>/);
+  assert.match(hook, /window\.requestIdleCallback\(prepare, \{ timeout: 450 \}\)/);
+  assert.match(hook, /window\.cancelIdleCallback\(idle\)/);
+  assert.match(hook, /buildConversationTurnPreviews\(itemsRef\.current, \{ busy \}\)/);
+});
+
+// 触发场景:往上翻页加载更早的消息、点开圆点指向的未加载轮次。
+// 期望行为:圆点按「已加载的提问集合」重算,并把服务端目录里没加载的轮次补上。
+// 回归表现:以前只在最后一条提问变化时重算,翻出来的轮次一直没有圆点。
+run('turn markers follow the loaded question set and the session turn index', () => {
+  const chatView = source('components/ChatView.jsx');
+  const hook = source('lib/useConversationTurns.js');
+  assert.match(hook, /conversationTurnsKey\(items\)/);
+  assert.match(hook, /\[busy, turnsKey, sid, loaded, historyHasMore, index, firstPosition, itemsRef\]/);
+  assert.match(hook, /mergeConversationTurnIndex\(loadedTurns, index, firstPosition\)/);
+  assert.match(chatView, /if \(!targetRow && turn\.unloaded\) \{\s*void loadAndJumpToConversationTurn\(turn, index\);/);
 });
 
 run('turn activation commits the selected marker before a direct transcript jump', () => {
   const chatView = source('components/ChatView.jsx');
   const presentation = source('lib/transcriptItemPresentation.js');
-  assert.match(
-    chatView,
-    /row\.getAttribute\('data-chat-item-id'\) === targetId/,
-  );
   const jumpStart = chatView.indexOf('const jumpToConversationTurn');
   const jumpEnd = chatView.indexOf('const focusChatInput', jumpStart);
   const jumpSource = chatView.slice(jumpStart, jumpEnd);
-  assert.match(jumpSource, /pauseTailFollowForReview\(\)/);
+  assert.match(jumpSource, /conversationTurnRow\(el\.querySelectorAll\('\[data-chat-row="true"\]'\), turn\)/);
+  // 空闲的会话也要停止跟随末尾:pauseTailFollowForReview 只在回合进行中生效,
+  // 用它的话,补进来的记录撑高内容后会把视口拉回末尾,点了圆点等于没跳。
+  assert.match(jumpSource, /cancelTailFollowScroll\(\);\s*setTailFollowFromAction\(\{ type: 'review_pause' \}\);/);
+  assert.doesNotMatch(jumpSource, /pauseTailFollowForReview\(\)/);
   assert.match(
     jumpSource,
     /flushSync\(\(\) => \{\s*setActiveConversationTurn\(index\);\s*\}\)/,
@@ -198,7 +211,7 @@ run('turn activation commits the selected marker before a direct transcript jump
   assert.match(jumpSource, /el\.scrollTop = targetScrollTop/);
   assert.match(
     jumpSource,
-    /conversationTurnActivationRef\.current = \{\s*sid,\s*itemId: targetId,\s*scrollTop: el\.scrollTop,\s*\}/,
+    /conversationTurnActivationRef\.current = \{\s*sid,\s*itemId: targetId,\s*position: turn\.position,\s*scrollTop: el\.scrollTop,\s*\}/,
   );
   assert.doesNotMatch(jumpSource, /behavior:\s*['"]smooth['"]/);
   assert.ok(

@@ -42,6 +42,7 @@
 #include "session/session_serializer.hpp"
 #include "session/session_markdown_export.hpp"
 #include "session/session_outputs_index.hpp"
+#include "session/session_turn_index.hpp"
 #include "session/session_storage.hpp"
 #include "session/sidebar_tree.hpp"
 #include "web/cwd_probe_cache.hpp"
@@ -588,8 +589,12 @@ struct WebServer::Impl {
     mutable std::unordered_set<std::string> known_session_files;
     // 一个已登记工作区的会话所在目录;目录不在时按登记的 hash 找。
     std::string workspace_project_dir(const acecode::desktop::WorkspaceMeta& ws) const;
-    // GET /api/sessions/:id/outputs 的增量扫描状态(自带锁)。
+    // 一个会话的记录文件;在内存里的直接取,否则按「工作区提示 → daemon 自己的目录 →
+    // 无工作区会话」找,找不到返回空。
+    std::string session_history_path(const std::string& id, const std::string& workspace_hint) const;
+    // GET /api/sessions/:id/outputs 与 /turns 的增量扫描状态(自带锁)。
     SessionOutputsIndex session_outputs_index;
+    SessionTurnIndex session_turn_index;
     nlohmann::json sidebar_session_page(const acecode::desktop::WorkspaceMeta& ws,
                                         bool no_workspace, int limit,
                                         std::set<std::string> expanded,
@@ -838,6 +843,7 @@ struct WebServer::Impl {
     void register_sessions();
     void register_background_tasks();
     void register_session_outputs();
+    void register_session_turns();
     void register_message_edit();
     void register_desktop_office();
     void register_task_suggestions();

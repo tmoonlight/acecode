@@ -622,6 +622,16 @@ export function createApi(base = null) {
     withdrawSteer:    (id, clientMessageId) => request(
       'POST', `/api/sessions/${encodeURIComponent(id)}/turn/steer/withdraw`,
       { client_message_id: clientMessageId }, base),
+    // 整个会话的提问目录(位置 + 摘要),左侧回合圆点用它补上没加载的轮次。
+    getSessionTurns: (id) => {
+      const workspaceHash = String(base?.workspaceHash || base?.workspace_hash || '').trim();
+      return request(
+        'GET',
+        `/api/sessions/${encodeURIComponent(id)}/turns${workspaceHash ? `?workspace=${encodeURIComponent(workspaceHash)}` : ''}`,
+        undefined,
+        base,
+      );
+    },
     // 会话产物(这次对话生成的文档 / 表格 / 图片等文件),摘要面板用。
     sessionOutputs: (id, workspaceHash = '') => request(
       'GET',

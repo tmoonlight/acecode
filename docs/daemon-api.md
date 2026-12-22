@@ -380,6 +380,7 @@ download when nothing changed.
 | POST | `/api/sessions/:id/background-tasks/:task_id/stop` | stop a running background task |
 | POST | `/api/sessions/:id/background` | move the running foreground command / subagent wait to the background |
 | GET | `/api/sessions/:id/outputs` | files the conversation produced (documents, spreadsheets, images) |
+| GET | `/api/sessions/:id/turns` | every question the user asked in the session, with positions and previews |
 | GET | `/api/files` | list directory |
 | GET | `/api/files/content` | read text file |
 | GET | `/api/files/blob` | read previewable binary file |
@@ -2927,6 +2928,39 @@ a running turn; an idle session only records it and does not start a turn.
 Asks the running foreground `bash` command or blocking subagent wait to hand its work to
 the background registry without interrupting it. `200 {"ok": true, "busy": bool}`; `busy`
 is false when no turn was running (the request has no effect then).
+
+### Session turns
+
+#### `GET /api/sessions/:id/turns[?workspace=<hash>]`
+
+Every question the user asked in the session, including those outside the loaded history
+pages. The turn markers beside the conversation use it; see
+[web-chat/turn-markers.md](web-chat/turn-markers.md).
+
+```json
+{
+  "session_id": "sid",
+  "turns": [
+    {
+      "message_position": "18230",
+      "message_id": "0b7c…",
+      "question": "one-line preview",
+      "answer": "one-line preview"
+    }
+  ],
+  "total": 86,
+  "covered_position": "1482211"
+}
+```
+
+- `turns` is chronological and holds at most the newest 1000; `total` counts all of them.
+- `message_position` is the value the paged `messages` endpoint reports and accepts as
+  `from_position`. `message_id` is absent on legacy records without a UUID.
+- `question` is empty for attachment-only messages. `answer` is the `task_complete` summary
+  when the turn has one, otherwise its last visible assistant text, and may be empty.
+- `covered_position` is how far the transcript had been read; later records are not included.
+- Background task notices, inter-agent envelopes, hidden goal context and metadata records
+  are not questions. Missing sessions return 404.
 
 ### Session outputs
 

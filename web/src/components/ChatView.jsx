@@ -114,6 +114,7 @@ import { SummaryPanel } from './SummaryPanel.jsx';
 import { mergeWithdrawnContexts, withdrawnSteerComposerState } from '../lib/steerWithdrawal.js';
 import { TranscriptItems } from './TranscriptItems.jsx';
 import { TranscriptHistoryBoundary } from './TranscriptHistoryBoundary.jsx';
+import { useConversationTurns } from '../lib/useConversationTurns.js';
 import { useTranscriptHistory } from '../lib/useTranscriptHistory.js';
 import { PreviewDetailsPanel, previewTabListMode } from './PreviewDetailsPanel.jsx';
 import { Modal } from './Modal.jsx';
@@ -296,7 +297,7 @@ import {
 import {
   activeConversationTurnIndex as resolveActiveConversationTurnIndex,
   activatedConversationTurnIndex as resolveActivatedConversationTurnIndex,
-  buildConversationTurnPreviews,
+  conversationTurnRow,
   shouldShowConversationTurnScrubber,
 } from '../lib/conversationTurnScrubber.js';
 import {
@@ -595,6 +596,8 @@ function collectRowMetrics(container) {
     const rect = node.getBoundingClientRect();
     return {
       id: node.getAttribute('data-chat-item-id') || '',
+      position: node.getAttribute('data-chat-user-message') === 'true'
+        ? node.getAttribute('data-chat-message-position') || '' : '',
       top: rect.top - containerRect.top + container.scrollTop,
       bottom: rect.bottom - containerRect.top + container.scrollTop,
     };
@@ -1343,19 +1346,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const conversationTurnActivationRef = useRef(null);
   const searchJumpRetryRef = useRef({ frame: 0, timer: 0 });
   const [stickyUserContext, setStickyUserContext] = useState(null);
-  const [conversationTurnState, setConversationTurnState] = useState({
-    sid: '',
-    turns: [],
-  });
   const [activeConversationTurn, setActiveConversationTurn] = useState(-1);
-  const preparedConversationTurns = useMemo(
-    () => (
-      conversationTurnState.sid === sid
-        ? conversationTurnState.turns
-        : []
-    ),
-    [conversationTurnState, sid],
-  );
+  const {
+    turns: preparedConversationTurns,
+    loadTurn: loadConversationTurn,
+    cancelTurnLoad: cancelConversationTurnLoad,
+  } = useConversationTurns({
+    sid, api, items: rawItems, itemsRef, busy, loadEarlier,
+    loaded: transcriptLoadState === 'loaded',
+    historyHasMore: transcript.historyHasMore === true,
+  });
   const showConversationTurnScrubber = shouldShowConversationTurnScrubber(
     preparedConversationTurns,
   );
@@ -1375,40 +1375,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       });
     return () => { cancelled = true; };
   }, [transcriptLoadState, searchTargetKey, requestedSearchPosition, searchJumpOrdinal, loadEarlier]);
-
-  useEffect(() => {
-    if (!sid || transcriptLoadState !== 'loaded') return undefined;
-
-    let cancelled = false;
-    let frame = 0;
-    let idle = 0;
-    let timer = 0;
-    const prepare = () => {
-      if (cancelled) return;
-      const nextTurns = buildConversationTurnPreviews(itemsRef.current, { busy });
-      if (cancelled) return;
-      setConversationTurnState({ sid, turns: nextTurns });
-    };
-
-    frame = window.requestAnimationFrame(() => {
-      frame = 0;
-      if (cancelled) return;
-      if (typeof window.requestIdleCallback === 'function') {
-        idle = window.requestIdleCallback(prepare, { timeout: 450 });
-        return;
-      }
-      timer = window.setTimeout(prepare, 0);
-    });
-
-    return () => {
-      cancelled = true;
-      if (frame) window.cancelAnimationFrame(frame);
-      if (idle && typeof window.cancelIdleCallback === 'function') {
-        window.cancelIdleCallback(idle);
-      }
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [busy, lastUserTurnKey, sid, transcriptLoadState]);
 
   const homeWorkspacePreferenceHash = homeWorkspaceSelection?.workspaceHash || '';
   const persistHomeWorkspaceHash = useCallback((hash = '') => {
@@ -3052,14 +3018,44 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     window.setTimeout(scheduleStickyMeasure, 220);
   });
 
+  // 圆点指向还没加载的轮次:取回那一段记录并展开,行画出来之后再跳。
+  const loadAndJumpToConversationTurn = useStableCallback(async (turn, index) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // 点中的圆点当场放大,不等记录取回来;补记录时滚动位置会动,跳过去之前一直亮着。
+    const activation = {
+      sid, itemId: String(turn.itemId), position: turn.position, scrollTop: el.scrollTop, pending: true,
+    };
+    conversationTurnActivationRef.current = activation;
+    setActiveConversationTurn(index);
+    const load = await loadConversationTurn(turn);
+    if (load) await expandTranscriptWindow();
+    for (let attempt = 0; load?.current() && attempt < 30; attempt += 1) {
+      await new Promise((resolve) => { window.requestAnimationFrame(resolve); });
+      if (load.current() && conversationTurnRow(scrollRef.current?.querySelectorAll('[data-chat-row="true"]'), turn)) {
+        jumpToConversationTurn(turn, index);
+        return;
+      }
+    }
+    // 没跳成(没取到,或又点了别的圆点):这个圆点还亮着的话,交还给滚动位置判断。
+    if (conversationTurnActivationRef.current === activation) {
+      conversationTurnActivationRef.current = null;
+      scheduleTranscriptMeasures();
+    }
+  });
+
   const jumpToConversationTurn = useStableCallback((turn, index, retried = false) => {
+    cancelConversationTurnLoad();
     historyController.cancelAnchor();
     const el = scrollRef.current;
     const targetId = String(turn?.itemId || '');
     if (!el || !targetId) return;
 
-    const targetRow = Array.from(el.querySelectorAll('[data-chat-row="true"]'))
-      .find((row) => row.getAttribute('data-chat-item-id') === targetId);
+    const targetRow = conversationTurnRow(el.querySelectorAll('[data-chat-row="true"]'), turn);
+    if (!targetRow && turn.unloaded) {
+      void loadAndJumpToConversationTurn(turn, index);
+      return;
+    }
     if (!targetRow) {
       // scrubber 的回合列表来自全量 itemsRef,目标可能在尾部窗口之外:
       // 全量展开后下一帧重试一次(只重试一次,防坏 id 死循环)。
@@ -3079,10 +3075,13 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       topInset: 20,
     });
 
-    pauseTailFollowForReview();
+    // 会话空闲时也要停止跟随:刚补进来的记录还在撑高内容,否则下一帧又被拉回末尾。
+    cancelTailFollowScroll();
+    setTailFollowFromAction({ type: 'review_pause' });
     conversationTurnActivationRef.current = {
       sid,
       itemId: targetId,
+      position: turn.position,
       scrollTop: el.scrollTop,
     };
     flushSync(() => {
@@ -3092,6 +3091,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     conversationTurnActivationRef.current = {
       sid,
       itemId: targetId,
+      position: turn.position,
       scrollTop: el.scrollTop,
     };
     window.requestAnimationFrame(scheduleTranscriptMeasures);

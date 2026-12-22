@@ -1,5 +1,6 @@
 import { compactOneLinePreview } from './compactMessagePreview.js';
 import { completionSummaryMarkdown } from './taskCompleteSummary.js';
+import { stripTextPreambleTags } from './toolPreamble.js';
 
 export const MIN_CONVERSATION_TURN_SCRUBBER_TURNS = 5;
 export const MAX_CONVERSATION_TURN_SCRUBBER_MARKERS = 20;
@@ -40,12 +41,41 @@ function stableTurnId(item, index) {
   return String(item?.id || item?.messageId || `conversation-turn-${index}`);
 }
 
+function itemPosition(item) {
+  return item?.messagePosition == null ? '' : String(item.messagePosition);
+}
+
+const QUESTION_PREVIEW_LIMIT = 120;
+const ANSWER_PREVIEW_LIMIT = 240;
+
+// 已加载的提问是哪些:往前翻页、编辑重发、整页重载都会变,流式输出不会变。
+// 圆点只在它变化时重算,不跟着每个 token 走。
+export function conversationTurnsKey(items) {
+  if (!Array.isArray(items)) return '';
+  let first = '';
+  let last = '';
+  let count = 0;
+  items.forEach((item, index) => {
+    if (item?.kind !== 'msg' || item.role !== 'user') return;
+    last = String(item.messageId || item.id || index);
+    if (count === 0) first = last;
+    count += 1;
+  });
+  return count === 0 ? '' : `${count}:${first}:${last}`;
+}
+
+// 已加载的记录从文件的哪个位置开始;一条带位置的都没有时为空串。
+export function firstLoadedHistoryPosition(items) {
+  if (!Array.isArray(items)) return '';
+  return itemPosition(items.find((item) => itemPosition(item)));
+}
+
 export function buildConversationTurnPreviews(
   items,
   {
     busy = false,
-    questionLimit = 120,
-    answerLimit = 240,
+    questionLimit = QUESTION_PREVIEW_LIMIT,
+    answerLimit = ANSWER_PREVIEW_LIMIT,
   } = {},
 ) {
   if (!Array.isArray(items) || items.length === 0) return [];
@@ -58,6 +88,7 @@ export function buildConversationTurnPreviews(
       currentTurn = {
         itemId: stableTurnId(item, itemIndex),
         messageId: String(item.messageId || ''),
+        position: itemPosition(item),
         messageOrdinal: turns.length + 1,
         question: compactPreview(
           questionText(item),
@@ -93,6 +124,7 @@ export function buildConversationTurnPreviews(
     return {
       itemId: turn.itemId,
       messageId: turn.messageId,
+      position: turn.position,
       messageOrdinal: turn.messageOrdinal,
       question: turn.question,
       answer: turn.completionAnswer
@@ -101,6 +133,70 @@ export function buildConversationTurnPreviews(
       running: isRunningTurn && !turn.completionAnswer && !turn.assistantAnswer,
     };
   });
+}
+
+// GET /api/sessions/:id/turns 的响应;旧版 daemon 没有这个接口,形状不对就当没有。
+export function normalizeConversationTurnIndex(data) {
+  if (!data || !Array.isArray(data.turns)) return null;
+  const turns = data.turns
+    .filter((turn) => turn && Number.isFinite(Number(turn.message_position)) && turn.message_position !== '')
+    .map((turn) => ({
+      position: String(turn.message_position),
+      messageId: String(turn.message_id || ''),
+      question: String(turn.question || ''),
+      answer: stripTextPreambleTags(String(turn.answer || '')),
+    }));
+  return {
+    turns,
+    total: Math.max(turns.length, Math.floor(Number(data.total) || 0)),
+    covered: Number(data.covered_position) || 0,
+  };
+}
+
+// 目录读到的位置早于已加载的第一条记录时,两者之间的提问谁都没有,得重新取。
+export function conversationTurnIndexCovers(index, firstPosition) {
+  if (!index) return false;
+  return firstPosition === '' || index.covered >= Number(firstPosition);
+}
+
+// 把目录里还没加载的提问补到已加载的前面。以已加载的第一条记录为界,界内一律用
+// 已加载的(回答摘要是实时的,也不会同一轮出现两次)。
+export function mergeConversationTurnIndex(loadedTurns, index, firstPosition = '') {
+  const loaded = Array.isArray(loadedTurns) ? loadedTurns : [];
+  if (!index || index.turns.length === 0) return loaded;
+  let earlier;
+  if (firstPosition !== '') {
+    if (!conversationTurnIndexCovers(index, firstPosition)) return loaded;
+    const boundary = Number(firstPosition);
+    earlier = index.turns.filter((turn) => Number(turn.position) < boundary);
+  } else {
+    // 重试时整份重建过的对话没有位置信息,退回按消息 id 找分界;找不到就不补。
+    const at = index.turns.findIndex((turn) => (
+      turn.messageId && turn.messageId === loaded[0]?.messageId
+    ));
+    if (at < 0) return loaded;
+    earlier = index.turns.slice(0, at);
+  }
+  // 目录只带最近的若干轮,序号仍按整个会话算;已加载的可能比目录带的还早。
+  const skipped = index.total - index.turns.length;
+  const beforeIndex = loaded.filter((turn) => (
+    turn.position && Number(turn.position) < Number(index.turns[0].position)
+  )).length;
+  const offset = Math.max(0, skipped + earlier.length - beforeIndex);
+  if (offset === 0) return loaded;
+  return [
+    ...earlier.map((turn, at) => ({
+      itemId: `history:${turn.position}`,
+      messageId: turn.messageId,
+      position: turn.position,
+      messageOrdinal: skipped + at + 1,
+      question: compactPreview(turn.question, QUESTION_PREVIEW_LIMIT, attachmentQuestionPreview()),
+      answer: compactPreview(turn.answer, ANSWER_PREVIEW_LIMIT, emptyAnswerPreview()),
+      running: false,
+      unloaded: true,
+    })),
+    ...loaded.map((turn) => ({ ...turn, messageOrdinal: turn.messageOrdinal + offset })),
+  ];
 }
 
 export function shouldShowConversationTurnScrubber(
@@ -410,18 +506,55 @@ export function activeConversationTurnIndex(
   const metricById = new Map(
     rowMetrics.map((metric) => [String(metric?.id || ''), metric]),
   );
+  // 刚翻出来的轮次在圆点重算之前还是「未加载」的身份,只能按记录位置对上。
+  const metricByPosition = new Map(
+    rowMetrics.filter((metric) => metric?.position)
+      .map((metric) => [String(metric.position), metric]),
+  );
   const probeY = Math.max(0, Number(scrollTop) || 0)
     + Math.max(0, Number(probeOffset) || 0);
   let activeIndex = -1;
+  let firstMeasuredIndex = -1;
+  let firstMeasured = null;
 
   turns.forEach((turn, index) => {
-    const metric = metricById.get(String(turn?.itemId || ''));
-    if (metric && Number(metric.top) <= probeY) {
-      activeIndex = index;
+    const metric = metricById.get(String(turn?.itemId || ''))
+      || (turn?.position ? metricByPosition.get(String(turn.position)) : null);
+    if (!metric) return;
+    if (firstMeasuredIndex < 0) {
+      firstMeasuredIndex = index;
+      firstMeasured = metric;
     }
+    if (Number(metric.top) <= probeY) activeIndex = index;
   });
 
-  return activeIndex >= 0 ? activeIndex : 0;
+  if (activeIndex >= 0) return activeIndex;
+  // 画出来的行总是一直连到对话末尾:里面一条提问都没有,就都属于最后一轮;
+  // 第一条提问前面还有行,那些行属于它的上一轮(提问本身在窗口外或还没加载)。
+  if (firstMeasuredIndex < 0) return turns.length - 1;
+  return rowMetrics[0] === firstMeasured
+    ? firstMeasuredIndex
+    : Math.max(0, firstMeasuredIndex - 1);
+}
+
+// 激活记录 / 圆点指的是不是同一条提问:翻出来之后 itemId 会换,记录位置不变。
+function sameConversationTurn(turn, { itemId = '', position = '' } = {}) {
+  if (!turn) return false;
+  if (itemId && String(turn.itemId || '') === String(itemId)) return true;
+  return !!position && String(turn.position || '') === String(position);
+}
+
+// 圆点对应的用户消息行;还没加载或在窗口外时返回 null。
+export function conversationTurnRow(rows, turn) {
+  const list = Array.from(rows || []);
+  const itemId = String(turn?.itemId || '');
+  const position = String(turn?.position || '');
+  return list.find((row) => itemId && row.getAttribute('data-chat-item-id') === itemId)
+    || (position && list.find((row) => (
+      row.getAttribute('data-chat-user-message') === 'true'
+      && row.getAttribute('data-chat-message-position') === position
+    )))
+    || null;
 }
 
 export function activatedConversationTurnIndex(
@@ -443,12 +576,16 @@ export function activatedConversationTurnIndex(
     return -1;
   }
 
+  // pending:正在取那一轮的记录,还没跳过去,期间滚动位置变了也算数。
   const tolerance = Math.max(0, Number(scrollTolerance) || 0);
-  if (Math.abs(currentScrollTop - activatedScrollTop) > tolerance) {
+  if (!activation.pending && Math.abs(currentScrollTop - activatedScrollTop) > tolerance) {
     return -1;
   }
 
-  return turns.findIndex((turn) => String(turn?.itemId || '') === itemId);
+  return turns.findIndex((turn) => sameConversationTurn(turn, {
+    itemId,
+    position: activation?.position,
+  }));
 }
 
 export function conversationTurnPreviewTop(
