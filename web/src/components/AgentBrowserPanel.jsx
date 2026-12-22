@@ -173,7 +173,7 @@ export function AgentBrowserPanel({
       if (selectedElement && typeof selectedElement === 'object') {
         const context = createAgentBrowserElementContext(selectedElement, event.detail);
         if (context && typeof onAddContext === 'function' && onAddContext(context) !== false) {
-          toast({ kind: 'ok', text: `已将 ${context.label} 添加到聊天` });
+          toast({ kind: 'ok', text: `已引用 ${context.label}` });
         }
       }
     };
@@ -434,7 +434,7 @@ export function AgentBrowserPanel({
       return;
     }
     if (typeof onAddContext === 'function' && onAddContext(context) !== false) {
-      toast({ kind: 'ok', text: '已将控制台日志添加到聊天' });
+      toast({ kind: 'ok', text: '已引用控制台日志' });
     }
   }, [onAddContext, pageId]);
 
@@ -513,11 +513,11 @@ export function AgentBrowserPanel({
             className={clsx('ace-agent-browser-annotation-toggle', annotations.snapshot.active && 'is-active')}
             disabled={!nativePageVisible || state.element_selection_active || annotations.working}
             aria-pressed={!!annotations.snapshot.active}
-            aria-label={annotations.snapshot.active ? '退出网页批注' : '网页批注'}
-            title={annotations.snapshot.active ? '退出网页批注' : '网页批注'}
+            aria-label={annotations.snapshot.active ? '退出批注' : '批注'}
+            title={annotations.snapshot.active ? '退出批注' : '批注'}
             onClick={() => annotations.command(annotations.snapshot.active ? 'exit' : 'start')}
           >
-            <VsIcon name="chat" size={16} />
+            <VsIcon name="edit" size={16} />
             </button>
           <button
             type="button"
@@ -527,8 +527,8 @@ export function AgentBrowserPanel({
             )}
             disabled={!nativePageVisible || annotations.snapshot.active || annotations.working}
             aria-pressed={state.element_selection_active ? 'true' : 'false'}
-            title={state.element_selection_active ? '停止选择元素 (Esc)' : '将元素添加到聊天'}
-            aria-label="将元素添加到聊天"
+            title={state.element_selection_active ? '停止选择元素 (Esc)' : '引用元素'}
+            aria-label="引用元素"
             onClick={toggleElementSelection}
           >
             <VsIcon name="Inspect" size={17} />

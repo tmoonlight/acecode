@@ -305,14 +305,14 @@ try {
   } })));
   await until(() => input.innerText().then(text => text.includes('参考会话')));
   await windowLocator.locator('[data-composer-control="model"] button').click();
-  await windowLocator.getByRole('option', { name: /text-b/ }).click();
+  await page.getByRole('option', { name: /text-b/ }).click();
   await windowLocator.getByRole('button', { name: /思考深度/ }).click();
   const reasoningMenu = page.getByRole('menu', { name: '思考深度', exact: true });
   await reasoningMenu.waitFor();
   assert.equal(await reasoningMenu.evaluate(el => +getComputedStyle(el).zIndex > +getComputedStyle(document.querySelector('[data-side-chat-window]')).zIndex), true);
   await reasoningMenu.getByRole('menuitemradio', { name: '低', exact: true }).click();
   await windowLocator.locator('[data-composer-control="model"] button').click();
-  await windowLocator.locator('.ace-composer-model-settings').click();
+  await page.locator('.ace-composer-model-settings').click();
   await page.locator('[data-settings-window]').waitFor();
   await windowLocator.waitFor({ state: 'detached' });
   assert.equal(await windowLocator.count(), 0);

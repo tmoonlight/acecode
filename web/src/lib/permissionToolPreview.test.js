@@ -168,18 +168,10 @@ run('docx_edit 与 xlsx_edit 逐条写明位置和新内容', () => {
   assert.equal(word.kind, 'file');
   assert.equal(word.detail, ['第 3 段 改文字：新的 两段', '全文 替换文字：甲 → 乙', '第 5 段后 插入段落：补充', '第 7–9 段 删除段落',
     '第 2 段 改样式：加粗，取消斜体，字号 14', '第 1 段 换段落样式：heading 1'].join('\n'));
-  // 批注:以前确认框里写的是 add_comment 这样的英文代号,回复、解决还被写成改「全文」。
-  assert.equal(buildPermissionToolPreview('docx_edit', { file_path: 'a.docx', edits: [
-    { action: 'join_paragraph', paragraph: 4 },
-    { action: 'add_comment', paragraph: 3, match: '甲', text: '请核对' },
-    { action: 'reply_comment', comment: '2', text: '已改' },
-    { action: 'resolve_comment', comment: '2' },
-    { action: 'resolve_comment', comment: '5', resolved: false },
-    { action: 'delete_comment', comment: '7' }] }).detail,
-  ['第 4 段 并入上一段', '第 3 段 加批注：请核对', '批注 2 回复：已改', '批注 2 标为已解决', '批注 5 重新打开', '批注 7 删除'].join('\n'));
+  assert.equal(buildPermissionToolPreview('docx_edit', { file_path: 'a.docx', edits: [{ action: 'join_paragraph', paragraph: 4 }] }).detail, '第 4 段 并入上一段');
   assert.equal(buildPermissionToolPreview('xlsx_edit', { file_path: 'a.xlsx', edits: [
-    { action: 'reply_comment', sheet: '销售', cell: 'B4', text: '已核对' }, { action: 'set_note', sheet: '销售', cell: 'C1', text: '旧' }] }).detail,
-  '销售!B4 回复批注：已核对\n销售!C1 改批注：旧');
+    { action: 'resize', sheet: '销售', range: 'C:D', width: 14 }, { action: 'resize', range: '3:3', height: 30 }] }).detail,
+  '销售!C:D 改列宽行高：14\n3:3 改列宽行高：30');
   const sheet = buildPermissionToolPreview('xlsx_edit', { file_path: 'a.xlsx', revision: 'x', edits: [
     { action: 'set_cells', sheet: '销售', cell: 'B2', values: [['华东', 12], [null, '=SUM(B2:B3)']] },
     { action: 'set_cells', cell: 'B2', values: 5 },

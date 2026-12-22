@@ -3,10 +3,10 @@
 //   ACE_DAEMON_BINARY=<acecode(.exe)> ACE_PLAYWRIGHT_MODULE=<playwright/index.mjs> [ACE_CHROMIUM_EXECUTABLE=…] \
 //     node scripts/test-document-preview.mjs [--keep=<目录>]
 // --keep 留下截图。
-//   1. Word:选中文字能向 AI 提要求,引用标着段落编号,预览里显示编号;同一段里两处要求分开;
-//   2. Excel:点格子看到地址和公式,拖选几格、点按钮、右键都能提要求;
+//   1. Word:选中文字能写批注,引用标着段落编号,预览里显示编号;同一段里两处批注分开;
+//   2. Excel:点格子看到地址和公式,拖选几格、点按钮、右键都能批注;
 //   3. 一起发送后模型拿到位置和版本号,按它直接改得动;改完两个预览自己换成新内容,编号收起,看到的位置不变;
-//   4. 别的程序改了文件:预览跟着变;写到一半的文件不会把预览弄坏;正在写要求时先不换;
+//   4. 别的程序改了文件:预览跟着变;写到一半的文件不会把预览弄坏;正在写批注时先不换;
 //   5. 切到别的文件再回来,停在原来的工作表和滚动位置;删掉的文件、设了密码的文件说明原因。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +15,7 @@ import { book, check, contentText, readBytes, repo, requests, shortHash, until, 
 fs.writeFileSync(path.join(workspace, 'locked.docx'), Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600)]));
 
 await runDocumentTest(async ({
-  page, idle, shot, composer, wordView, sheetView, paragraph, popover, marks, open, request, selectWords, clickCell, formula,
+  page, idle, shot, composer, wordView, sheetView, paragraph, popover, float, annotate, marks, open, request, selectWords, clickCell, formula,
 }) => {
   // 1
   await open('report.docx');
@@ -25,14 +25,14 @@ await runDocumentTest(async ({
     (await paragraph(5).innerText()).includes('1200') && (await paragraph(4).innerText()).includes('一、经营情况'));
   await shot('1-word');
   await selectWords(5, '1200 万元');
-  await popover.waitFor();
-  const buttons = await popover.locator('button').allInnerTexts();
-  check('selected text offers a request to the AI', buttons.map((text) => text.trim()).join('|').startsWith('引用到聊天|向 AI 提要求'), buttons);
+  await float.waitFor();
+  const buttons = await float.locator('button').evaluateAll((list) => list.map((node) => node.getAttribute('aria-label')));
+  check('selected text can be rewritten, quoted and annotated', buttons.join('|').startsWith('让 AI 改|引用|批注'), buttons);
   await shot('1-actions');
-  await popover.getByText('向 AI 提要求').click();
+  await annotate();
   await request('改成 1300 万元');
   await selectWords(5, '本季度');
-  await popover.getByText('向 AI 提要求').click();
+  await annotate();
   await request('写明是第四季度');
   check('two requests in one paragraph are numbered separately', (await marks()).join() === '1,2', await marks());
   check('the quote names the paragraph', await composer.getByText('report.docx 第 5 段').count() === 2, await composer.innerText());
@@ -40,10 +40,10 @@ await runDocumentTest(async ({
 
   // 右键菜单
   await selectWords(7, '华东区');
-  await popover.waitFor();
+  await float.waitFor();
   const at = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
   await page.mouse.click(...at, { button: 'right' });
-  await page.getByRole('menuitem', { name: '向 AI 提要求' }).click();
+  await page.getByRole('menuitem', { name: '批注', exact: true }).click();
   await popover.locator('textarea').press('Escape');
   await popover.waitFor({ state: 'detached' });
 
@@ -53,8 +53,8 @@ await runDocumentTest(async ({
   await sheetView.locator('[data-sheet-address]').waitFor();
   await clickCell('D2');
   check('the bar shows the formula of the selected cell', (await formula()).startsWith('='), await formula());
-  check('one selected cell does not cover its neighbours with buttons', await popover.count() === 0);
-  await sheetView.getByRole('button', { name: '向 AI 提要求' }).click();
+  check('one selected cell does not cover its neighbours with buttons', await float.count() === 0);
+  await sheetView.locator('.ace-sheet-bar').getByRole('button', { name: '批注' }).click();
   await request('金额保留两位小数');
   const from = await clickCell('A2');
   const to = await clickCell('B3');
@@ -62,18 +62,18 @@ await runDocumentTest(async ({
   await page.mouse.down();
   await page.mouse.move(...to, { steps: 6 });
   await page.mouse.up();
-  await popover.waitFor();
+  await float.waitFor();
   await shot('2-range');
-  await popover.getByText('向 AI 提要求').click();
+  await annotate();
   await request('数量改成 99');
   check('cells carry their own numbers', (await marks()).join() === '1,2', await marks());
   check('the quote names sheet and cells', await composer.getByText('book.xlsx 销售!A2:B3').count() === 1, await composer.innerText());
   await shot('2-sheet');
   const right = await clickCell('B4');
   await page.mouse.click(...right, { button: 'right' });
-  await page.getByRole('menuitem', { name: '向 AI 提要求' }).waitFor();
+  await page.getByRole('menuitem', { name: '批注', exact: true }).waitFor();
   check('the cell menu offers the same actions', await sheetView.locator('[data-sheet-address]').innerText() === 'B4'
-    && await page.getByRole('menuitem', { name: '引用到聊天' }).count() === 1);
+    && await page.getByRole('menuitem', { name: '引用', exact: true }).count() === 1);
   await page.keyboard.press('Escape');
 
   // 3
@@ -118,11 +118,11 @@ await runDocumentTest(async ({
   check('a file changed by another program is shown', await until(async () => (await paragraph(5).innerText().catch(() => '')).includes('1200')));
   check('the scroll position stays', top > 0 && Math.abs(await scroller.evaluate((node) => node.scrollTop) - top) < 2, top);
   await selectWords(7, '华东区');
-  await popover.getByText('向 AI 提要求').click();
+  await annotate();
   await popover.locator('textarea').fill('写到一半');
   fs.writeFileSync(word, edited);
   await page.waitForTimeout(2600);
-  check('writing a request is not interrupted by an update', await popover.locator('textarea').inputValue() === '写到一半' && (await paragraph(5).innerText()).includes('1200'));
+  check('writing an annotation is not interrupted by an update', await popover.locator('textarea').inputValue() === '写到一半' && (await paragraph(5).innerText()).includes('1200'));
   await popover.locator('textarea').press('Escape');
   check('the update follows afterwards', await until(async () => (await paragraph(5).innerText().catch(() => '')).includes('1300')));
 

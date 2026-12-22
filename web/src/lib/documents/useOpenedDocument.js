@@ -6,7 +6,7 @@ const noSubscribe = () => () => {};
 const noVersion = () => 0;
 
 // 正在给 AI 写要求时先不换内容:换内容会让写要求的小框跟着消失。写完或取消后下一轮补上。
-export const documentWriting = () => !!document.querySelector('.ace-selection-action-popover[data-mode="annotation"]');
+export const documentWriting = () => !!document.querySelector('.ace-selection-action-popover[data-mode="annotation"], [data-document-preview] .ace-slide-ask');
 
 // 取用一份打开着的 Word 或 Excel,看得见的时候每两秒问一次文件变了没有。还没取到时返回 null。
 export function useOpenedDocument(kind, api, cwd, path, reloadRevision) {

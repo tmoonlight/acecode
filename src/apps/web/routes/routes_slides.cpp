@@ -1,7 +1,5 @@
 #include "web/server_impl.hpp"
 
-#include "session_host/session_model_resolution.hpp"
-#include "session_host/slide_edit_suggestion.hpp"
 #include "slides/chart_parts.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_merge.hpp"
@@ -19,7 +17,7 @@
 #include <system_error>
 
 // 幻灯片编辑器的接口(docs/slides.md、docs/daemon-api.md 的 /api/slides)。
-// 多数编辑发生在网页里的引擎;这里读写文件、给字体、把「让 AI 改」转给模型,并做引擎做不了的修改。
+// 多数编辑发生在网页里的引擎;这里读写文件、给字体,并做引擎做不了的修改。「让 AI 改」在 routes_edit_suggestions.cpp。
 
 namespace acecode::web {
 using nlohmann::json;
@@ -27,7 +25,6 @@ using nlohmann::json;
 namespace {
 
 constexpr std::size_t kMaxFontFaces = 64;
-constexpr std::size_t kMaxEditRequestBytes = 2 * 1024 * 1024;
 
 std::optional<std::string> edited(const std::string& current, const json& edits, const slides::DeckEditOptions& options,
                                   slides::DeckEditResult& applied, std::string& error) {
@@ -61,8 +58,6 @@ void WebServer::Impl::register_slides() {
     CROW_ROUTE(app, "/api/slides/playback").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/slides/font-file").methods(crow::HTTPMethod::Options)
-    ([this](const crow::request& req) { return cors_preflight(req); });
-    CROW_ROUTE(app, "/api/slides/edit-suggestion").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
 
     const auto respond = [this](const crow::request& req, int status, const json& body) {
@@ -409,48 +404,6 @@ void WebServer::Impl::register_slides() {
         r.add_header("Cache-Control", "private, max-age=86400");
         r.add_header("X-Content-Type-Options", "nosniff");
         return with_cors(req, std::move(r));
-    });
-
-    // {session_id?, slide, selected, request} → {text}:text 是模型回的修改指令,页面解析后让用户确认。
-    CROW_ROUTE(app, "/api/slides/edit-suggestion").methods(crow::HTTPMethod::POST)
-    ([this, respond](const crow::request& req) {
-        if (auto rejected = require_auth(req)) return std::move(*rejected);
-        if (req.body.size() > kMaxEditRequestBytes) return respond(req, 413, {{"error", "slide is too large"}});
-        const auto body = json::parse(req.body, nullptr, false);
-        if (!body.is_object() || !body.contains("slide") || !body["slide"].is_object() ||
-            !body.contains("request") || !body["request"].is_string() ||
-            body["request"].get_ref<const std::string&>().empty()) {
-            return respond(req, 400, {{"error", "slide and request required"}});
-        }
-        if (!deps.app_config) return respond(req, 503, {{"error", "configuration unavailable"}});
-        const std::string session = body.contains("session_id") && body["session_id"].is_string()
-            ? body["session_id"].get<std::string>() : std::string{};
-        std::shared_ptr<LlmProvider> provider;
-        if (!session.empty() && deps.session_registry) {
-            const auto entry = deps.session_registry->acquire_or_restore(session);
-            if (!entry || !entry->model_binding) return respond(req, 404, {{"error", "session not found"}});
-            deps.session_registry->reload_model_profile(session, false); // 手改过的模型设置先生效,与发消息一致
-            provider = entry->model_binding->provider_snapshot();
-        } else {
-            std::shared_ptr<const AppConfig> config;
-            {
-                std::shared_lock<std::shared_mutex> lock(app_config_mu);
-                config = session_model_detail::config_with_account_models(*deps.app_config);
-            }
-            provider = default_slide_edit_provider(*config);
-        }
-        const json input{{"slide", body["slide"]},
-                         {"selected", body.contains("selected") ? body["selected"] : json::array()},
-                         {"request", body["request"]}};
-        SlideEditSuggestion result;
-        try {
-            result = suggest_slide_edit(std::move(provider), input);
-        } catch (const std::exception& e) {
-            LOG_WARN(std::string("[slides] edit suggestion threw: ") + e.what());
-            result.error = "the model request failed";
-        }
-        if (!result.error.empty()) return respond(req, 502, {{"error", result.error}});
-        return respond(req, 200, {{"text", result.text}});
     });
 }
 

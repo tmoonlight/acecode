@@ -1,4 +1,4 @@
-// 把右侧文件树里的行拖出去:落在输入框上 = 在光标处插入 @路径 引用(与右键「添加到会话」相同),
+// 把右侧文件树里的行拖出去:落在输入框上 = 在光标处插入 @路径 引用(与右键「引用」相同),
 // 落在控制台终端上 = 贴入加好引号的绝对路径(与从系统拖文件进终端相同)。
 // 文件树的拖动是自绘的指针拖动(不是 HTML5 拖放,桌面壳会把后者当成系统文件拖放拦走),
 // 目标收不到 drop 事件,所以由文件树在松手时判断落点、派发 FILE_TREE_DROP_EVENT,落点所在的一方认领。
@@ -53,7 +53,7 @@ export function fileTreeDropTargetAt(doc, clientX, clientY) {
   return fileTreeDropTargetFrom(doc.elementFromPoint(clientX, clientY));
 }
 
-// 右键「添加到会话」没有落点:送给文件树所在会话的主输入框。
+// 右键「引用」没有落点:送给文件树所在会话的主输入框。
 export function mainComposerFileTreeDropTarget(doc = globalThis.document) {
   const element = doc?.querySelector?.(`[data-main-composer="true"]${COMPOSER_SELECTOR}`);
   return element ? { kind: 'composer', element } : null;
@@ -67,7 +67,7 @@ export function dispatchFileTreeDrop(target, items, { cwd = '', clientX, clientY
   return detail.handled;
 }
 
-// 输入框与文件树同一个工作区时引用相对路径(与「添加到会话」一致),否则给绝对路径。
+// 输入框与文件树同一个工作区时引用相对路径(与「引用」一致),否则给绝对路径。
 export function insertFileTreeReferences(text, caret, items, { cwd = '', composerCwd = '' } = {}) {
   const relative = !cwd || !composerCwd || sameWorkspace(cwd, composerCwd);
   let next = {

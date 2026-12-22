@@ -5,9 +5,7 @@
 // 设了环境变量 ACE_DOCUMENTS_OUT(目录)时,每个用例把存出的文件留在那里,拿去用真 Word / Excel 打开。
 #include "documents/document_check.hpp"
 #include "documents/office_edits.hpp"
-#include "documents/sheet_comments.hpp"
 #include "documents/sheet_read.hpp"
-#include "documents/word_comments.hpp"
 #include "documents/word_read.hpp"
 #include "documents/workbook.hpp"
 
@@ -71,11 +69,9 @@ inline json contents(DocumentKind kind, const std::string& bytes) {
         const auto document = load_word(*package, nullptr);
         const auto outline = word_outline(*document);
         for (const auto& item : outline.at("paragraphs")) out["paragraphs"].push_back(item.at("text"));
-        out["comments"] = comments_json(word_comments(*package, *document));
         return out;
     }
     const auto workbook = Workbook::load(*package, nullptr);
-    out[""] = comments_json(sheet_comments(*package, *workbook)); // 工作表名不会是空的
     for (std::size_t i = 0; i < workbook->sheets().size(); ++i) {
         const auto* sheet = workbook->sheet(static_cast<int>(i));
         if (!sheet) continue;
@@ -112,7 +108,7 @@ inline Edited edit(DocumentKind kind, const std::string& source, const json& edi
     std::string error;
     // 只有一条时,初始化列表会被当成这一条本身。
     const auto list = edits.is_object() ? json::array({edits}) : edits;
-    auto next = apply_document_edits(kind, source, list, {}, out.result, error);
+    auto next = apply_document_edits(kind, source, list, out.result, error);
     EXPECT_EQ(error, "");
     if (!next) return out;
     auto checked = check_for_save(std::move(*next), source);

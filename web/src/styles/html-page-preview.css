@@ -70,7 +70,7 @@
 .ace-html-toolbar-btn.is-danger:hover {
   color: var(--ace-danger);
 }
-.ace-html-toolbar-ai {
+.ace-html-toolbar-wide {
   padding: 0 8px;
   font-size: 14px;
   white-space: nowrap;

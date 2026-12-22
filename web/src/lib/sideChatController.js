@@ -48,17 +48,6 @@ export function sideChatHandoffText(turn) {
 const LINE_BREAK = String.fromCharCode(10);
 const PARAGRAPH_BREAK = LINE_BREAK + LINE_BREAK;
 
-// 主会话里选中的文字以引用块追加到侧边输入框末尾,光标留在下一段。
-export function sideChatQuoteDraft(draft, text) {
-  const source = String(text || '').trim();
-  if (!source) return String(draft || '');
-  const quote = source.split(LINE_BREAK)
-    .map((line) => `> ${line.replace(/\r$/, '')}`.trimEnd())
-    .join(LINE_BREAK);
-  const base = String(draft || '').trimEnd();
-  return `${base ? base + PARAGRAPH_BREAK : ''}${quote}${PARAGRAPH_BREAK}`;
-}
-
 export function sideChatToolVerb(name) {
   return SIDE_CHAT_TOOL_VERBS[name] || '调用工具';
 }
@@ -388,13 +377,6 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
       } catch (error) {
         finish(request, { status: 'error', error: String(error?.message || '旁路聊天请求失败，请重试。'), errorCode: 'SIDE_CHAT_ERROR' });
       }
-      return true;
-    },
-    // 引用和手动输入使用同一草稿,回答进行中也可继续编辑。
-    insertQuote(text) {
-      const next = sideChatQuoteDraft(snapshot.draft, text);
-      controller.setDraft(next);
-      publish({ open: true });
       return true;
     },
     // 用户在某条侧边回答上点「发到主会话」:挂一张预填问答的卡片,确认后才发送。

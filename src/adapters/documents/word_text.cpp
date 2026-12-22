@@ -184,6 +184,25 @@ private:
 
 // ---- 写 ----
 
+// 一截文字写成 run 里的内容:制表符和段内换行写成各自的元素。
+std::string run_content(const std::string& prefix, const std::string& text) {
+    std::string out;
+    for (std::size_t at = 0; at < text.size();) {
+        const char c = text[at];
+        if (c == '\t') out += "<" + prefix + "tab/>";
+        else if (c == kLineBreak) out += "<" + prefix + "br/>";
+        else if (c == '\n') out += kSplit;
+        else {
+            const auto stop = std::min(text.find_first_of("\t\v\n", at), text.size());
+            out += "<" + prefix + "t xml:space=\"preserve\">" + xml_escape_text(text.substr(at, stop - at)) + "</" + prefix + "t>";
+            at = stop;
+            continue;
+        }
+        ++at;
+    }
+    return out;
+}
+
 // 段落标记的格式用作文字格式:去掉只属于标记的修订记录。
 std::string run_properties_from_mark(const XmlDocument& doc, int paragraph) {
     const int mark = doc.child(doc.child(paragraph, "pPr"), "rPr");
@@ -552,22 +571,24 @@ std::string with_property(const std::string& paragraph, std::string_view name, c
     return apply_xml_edits(xml, {edit}).value_or(paragraph);
 }
 
+// 与 JavaScript 的 \s 相同,页面和这里数出来才一样。
+bool is_blank(char32_t c) {
+    return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
+           c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+}
+
 } // namespace
 
-std::string run_content(const std::string& prefix, const std::string& text) {
-    std::string out;
+std::vector<VisibleCharacter> visible_characters(std::string_view text) {
+    std::vector<VisibleCharacter> out;
     for (std::size_t at = 0; at < text.size();) {
-        const char c = text[at];
-        if (c == '\t') out += "<" + prefix + "tab/>";
-        else if (c == kLineBreak) out += "<" + prefix + "br/>";
-        else if (c == '\n') out += kSplit;
-        else {
-            const auto stop = std::min(text.find_first_of("\t\v\n", at), text.size());
-            out += "<" + prefix + "t xml:space=\"preserve\">" + xml_escape_text(text.substr(at, stop - at)) + "</" + prefix + "t>";
-            at = stop;
-            continue;
-        }
-        ++at;
+        const auto lead = static_cast<unsigned char>(text[at]);
+        const std::size_t size = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        const auto stop = std::min(at + size, text.size());
+        char32_t code = size == 1 ? lead : lead & (0xFF >> (size + 1));
+        for (auto i = at + 1; i < stop; ++i) code = (code << 6) | (static_cast<unsigned char>(text[i]) & 0x3F);
+        if (!is_blank(code)) out.push_back({code, at, stop});
+        at = stop;
     }
     return out;
 }
@@ -668,48 +689,6 @@ std::string with_style(const std::string& paragraph, const std::string& style_id
     if (!doc) return paragraph;
     const auto prefix = name_prefix(doc->node(0));
     return with_property(paragraph, "pStyle", "<" + prefix + "pStyle " + prefix + "val=\"" + xml_escape_attribute(style_id) + "\"/>");
-}
-
-std::string with_marker(const std::string& paragraph, const FieldStack& fields, std::size_t at, bool opening, const std::string& marker) {
-    const auto source = opened(paragraph);
-    const auto in = parse_paragraph(source, fields);
-    if (!in) return paragraph;
-    const auto& doc = in->doc;
-    const auto put = [&source](std::size_t place, const std::string& text) { return apply_xml_edits(source, {{place, place, text}}).value_or(source); };
-    const WordAtom* target = nullptr;
-    for (const auto& atom : in->line.atoms) {
-        if (atom.text.empty() || (opening ? atom.end() <= at : atom.begin >= at)) continue;
-        target = &atom;
-        if (opening) break;
-    }
-    if (!target) {
-        const int properties = doc.child(0, "pPr");
-        return put(!opening ? doc.node(0).close_begin : properties < 0 ? doc.node(0).open_end : doc.node(properties).end, marker);
-    }
-    int holder = target->run >= 0 ? target->run : target->node;
-    const int parent = doc.node(holder).parent;
-    const bool in_link = parent > 0 && doc.node(parent).local == "hyperlink" && doc.node(parent).parent == 0;
-    if (parent != 0 && !in_link) {
-        // 在内容控件、修订这类包起来的内容里:标记放在它外面,不去拆它。
-        while (doc.node(holder).parent != 0) holder = doc.node(holder).parent;
-        return put(opening ? doc.node(holder).begin : doc.node(holder).end, marker);
-    }
-    if (target->run < 0) return put(opening ? doc.node(holder).begin : doc.node(holder).end, marker);
-    const int properties = doc.child(target->run, "rPr");
-    const auto reopen = "</" + std::string(doc.node(target->run).name) + ">" + marker + "<" + std::string(doc.node(target->run).name) + ">" +
-                        (properties < 0 ? std::string{} : node_xml(doc, properties));
-    const auto& node = doc.node(target->node);
-    if (target->begin < at && at < target->end()) {
-        const auto cut = at - target->begin;
-        return apply_xml_edits(source, {{node.begin, node.end, run_content(in->prefix, target->text.substr(0, cut)) + reopen +
-                                                                   run_content(in->prefix, target->text.substr(cut))}}).value_or(source);
-    }
-    // 正好在 run 的头上或末尾就放在它外面,不留下空的 run。
-    const auto& items = doc.node(target->run).children;
-    const auto place = std::find(items.begin(), items.end(), target->node);
-    const bool edge = opening ? std::all_of(items.begin(), place, [&doc](int item) { return doc.node(item).local == "rPr"; }) : place + 1 == items.end();
-    if (edge) return put(opening ? doc.node(target->run).begin : doc.node(target->run).end, marker);
-    return put(opening ? node.begin : node.end, reopen);
 }
 
 std::string new_paragraph(const std::string& model, const std::string& style_id, const std::string& text) {

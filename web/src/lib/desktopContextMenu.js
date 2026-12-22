@@ -46,6 +46,7 @@ export const DESKTOP_CONTEXT_ACTIONS = Object.freeze({
   ADD_FILE_CONTEXT: 'add_file_context',
   ADD_DIRECTORY_CONTEXT: 'add_directory_context',
   ADD_SELECTION_CONTEXT: 'add_selection_context',
+  ANNOTATE_SELECTION: 'annotate_selection',
   TOGGLE_PREVIEW_PRESENTATION: 'toggle_preview_presentation',
   REFRESH_FILE_TREE: 'refresh_file_tree',
   EXPAND_DIRECTORY: 'expand_directory',
@@ -362,7 +363,7 @@ export function buildDesktopContextMenuItems({
     return finalizeContextMenuItems(items, allowNativeActions);
   }
 
-  // 对话里的文件链接只给针对这个文件的操作(仿 Claude 桌面版):添加到会话、
+  // 对话里的文件链接只给针对这个文件的操作(仿 Claude 桌面版):引用、
   // 复制 ▸ 绝对路径 / 文件名、在资源管理器中显示。
   if (!editable && fileLinkTarget) {
     const directory = fileLinkTarget.kind === 'directory';
@@ -404,6 +405,7 @@ export function buildDesktopContextMenuItems({
   if (hasSelection && previewTarget &&
       (previewTarget.kind === 'text' || previewTarget.kind === 'markdown')) {
     addAction(items, DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT, previewTarget, { group: GROUPS.SELECTION });
+    addAction(items, DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION, previewTarget, { group: GROUPS.SELECTION });
   }
   if (previewPresentationTarget) {
     addAction(items, DESKTOP_CONTEXT_ACTIONS.TOGGLE_PREVIEW_PRESENTATION, previewPresentationTarget, { group: GROUPS.SELECTION });

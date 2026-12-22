@@ -21,17 +21,27 @@ function run(name, fn) {
 
 run('selection toolbar keeps the exact quote and annotation contract', () => {
   const popover = source('components/SelectionActionPopover.jsx');
-  const quoteIndex = popover.indexOf('<span>引用到聊天</span>');
-  const annotationIndex = popover.indexOf('<span>{annotationLabel}</span>');
+  const quoteIndex = popover.indexOf('<span>引用</span>');
+  const annotationIndex = popover.lastIndexOf('<span>批注</span>');
   assert.ok(quoteIndex >= 0);
   assert.ok(annotationIndex > quoteIndex);
-  // Word / Excel 里「批注」指写进文件的批注,发给 AI 的叫「向 AI 提要求」,名称由调用方给。
-  assert.match(popover, /annotationLabel = '批注'/);
+  // 用户 2026-12-22 的要求:选中内容之后只有这两种操作,到处都叫这两个名字。
+  assert.equal((popover.slice(quoteIndex).match(/<span>[^<{]+<\/span>/g) || []).length, 2);
   assert.match(popover, /role="toolbar" aria-label="选中文本操作"/);
   assert.match(popover, /event\.key === 'Enter' && !event\.shiftKey/);
   assert.match(popover, /isDismissShortcut\(event\)/);
   assert.match(popover, /maxLength=\{MAX_SELECTION_ANNOTATION_CHARS\}/);
   assert.match(popover, /document\.addEventListener\('pointerdown'/);
+});
+
+// 场景:文字、网页、幻灯片、Word、Excel、内嵌浏览器的浮动条和右键菜单。
+// 期望:放进输入框叫「引用」,写要求叫「批注」;没有「发到侧边对话」。回归:同一件事曾有五种叫法。
+run('every preview names quoting and annotating the same way', () => {
+  for (const file of fs.readdirSync(srcRoot, { recursive: true })) {
+    if (!/\.jsx?$/.test(file) || /\.test\.js$|i18n/.test(file)) continue;
+    assert.doesNotMatch(source(file),
+      /引用到聊天|添加到聊天|添加到会话|加入对话|发到侧边|向 AI 提要求|'AI 编辑'|>AI 编辑</, file);
+  }
 });
 
 run('ChatView scopes preview decorations to transcript and composer contexts', () => {
@@ -47,7 +57,7 @@ run('ChatView scopes preview decorations to transcript and composer contexts', (
   assert.match(chat, /clearPreviewSelection\(\)/);
   assert.match(chat, /<SelectionActionPopover/);
   assert.match(chat, /target\?\.closest\?\.\(SELECTION_PREVIEW_SELECTOR\)/);
-  assert.match(chat, /if \(!event\.shiftKey \|\| !target\?\.closest\?\.\(SELECTION_PREVIEW_SELECTOR\)\) return/);
+  assert.match(chat, /if \(!event\.shiftKey \|\| !target\?\.closest\?\.\(SELECTION_PREVIEW_SELECTOR\) \|\| target\.closest\('\[data-ace-own-selection\]'\)\) return/);
 });
 
 run('file previews expose precise source offsets and both supported decoration surfaces', () => {

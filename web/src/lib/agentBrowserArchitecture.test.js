@@ -167,12 +167,12 @@ run('Agent Browser collaboration chrome mirrors the VS Code page actions', () =>
 
   assert.match(panel, /ace-agent-browser-share-toggle/);
   assert.match(panel, /正在与智能体共享/);
-  assert.match(panel, /将元素添加到聊天/);
+  assert.match(panel, /引用元素/);
   assert.match(panel, /切换开发者工具/);
   // 控制台日志进聊天从工具栏移进「⋮」菜单;工具栏不再有单独按钮。
   assert.match(panel, /<AgentBrowserMoreMenu[\s\S]*onAddConsoleLogs=\{addConsoleLogs\}/);
-  assert.doesNotMatch(panel, /title="将控制台日志添加到聊天"/);
-  assert.match(moreMenu, /将控制台日志添加到聊天/);
+  assert.doesNotMatch(panel, /title="引用控制台日志"/);
+  assert.match(moreMenu, /引用控制台日志/);
   assert.doesNotMatch(panel, /ace-agent-browser-error/);
   assert.doesNotMatch(styles, /\.ace-agent-browser-error/);
 

@@ -4,7 +4,6 @@ import {
   createSideChatController,
   SIDE_CHAT_HISTORY_MAX_BYTES,
   sideChatHandoffText,
-  sideChatQuoteDraft,
   sideChatToolVerb,
   sideChatTurnParts,
 } from './sideChatController.js';
@@ -122,20 +121,6 @@ await runAsync('user handoff prefills the question and answer and reports the de
   const third = state().turns[0].sends[2];
   assert.equal(controller.cancelSend(third.id), true);
   assert.equal(state().turns[0].sends.length, 2);
-});
-
-// 场景:主会话里选中文字点「发到侧边对话」。期望:以引用块追加到侧边输入框末尾,
-// 打开窗口;侧边回答进行中也能继续编辑引用草稿。
-run('quoting main session text into the side chat draft', () => {
-  const { controller, state } = setup();
-  assert.equal(controller.insertQuote(`第一行${nl}第二行`), true);
-  assert.equal(state().open, true);
-  assert.equal(state().draft, `> 第一行${nl}> 第二行${nl}${nl}`);
-  assert.equal(sideChatQuoteDraft('已有问题  ', 'x'), `已有问题${nl}${nl}> x${nl}${nl}`);
-  assert.equal(sideChatQuoteDraft('草稿', '   '), '草稿');
-  controller.submit('q');
-  assert.equal(controller.insertQuote('y'), true);
-  assert.equal(state().draft, '> y\n\n');
 });
 
 // 场景:侧边回答先写一段、调用只读工具,再继续写;中途 provider 重试。

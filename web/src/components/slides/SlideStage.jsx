@@ -45,7 +45,7 @@ function DragGhost({ store, frame, shapeId, rect, from, scale }) {
   return <canvas ref={ref} width={1} height={1} aria-hidden="true" className="ace-slide-ghost" style={{ transform, transformOrigin: origin }} />;
 }
 
-export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, onAsk, cropping, onCroppingChange, onEditChart, onReplacePicture, pins = [] }) {
+export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, onAsk, onQuote, cropping, onCroppingChange, onEditChart, onReplacePicture, pins = [] }) {
   const hostRef = useRef(null);
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -500,7 +500,7 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
               }} />
           )}
           {anchorBounds && !live && !cropping && store.editable && (
-            <SlideToolbar store={store} onCrop={() => onCroppingChange(true)} onEditChart={onEditChart} onReplacePicture={onReplacePicture} hostRef={hostRef} pageRef={pageRef} asking={asking} onAskingChange={onAskingChange} onAsk={onAsk}
+            <SlideToolbar store={store} onCrop={() => onCroppingChange(true)} onEditChart={onEditChart} onReplacePicture={onReplacePicture} hostRef={hostRef} pageRef={pageRef} asking={asking} onAskingChange={onAskingChange} onAsk={onAsk} onQuote={onQuote}
               anchor={{ center: px(anchorBounds.x + anchorBounds.w / 2), top: px(anchorBounds.y), bottom: px(anchorBounds.y + anchorBounds.h) }} />
           )}
         </div>

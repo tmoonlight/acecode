@@ -31,7 +31,7 @@ module	src/adapters/upgrade/	upgrade	adapters	24					D1 D2 D15
 module	src/adapters/themes/	themes	adapters	25					D1 D2 D15
 module	src/adapters/ooxml/	ooxml	adapters	25					Office package reading, in-place XML edits and whole-file replacement
 module	src/adapters/feedback/	feedback	adapters	26					D1 D2 D15
-module	src/adapters/documents/	documents	adapters	26					Word and Excel reading, editing, comments and formula refresh
+module	src/adapters/documents/	documents	adapters	26					Word and Excel reading, editing and formula refresh
 module	src/adapters/slides/	slides	adapters	26					PPTX package editing, PowerPoint repair and layout fonts
 module	src/adapters/computer_use/	computer_use	adapters	27					D1 D2 D15
 module	src/adapters/lsp/	lsp	adapters	28					D1 D2 D15

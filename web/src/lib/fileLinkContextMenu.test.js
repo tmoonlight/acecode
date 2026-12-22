@@ -81,7 +81,7 @@ test('相对链接没有工作目录时不猜测绝对路径', () => {
   assert.equal(resolveFileLinkAbsolutePath('N:\\repo', ''), '');
 });
 
-// 场景:「添加到会话」优先插入工作目录内的相对 @路径。期望:Windows 路径按大小写不敏感
+// 场景:「引用」优先插入工作目录内的相对 @路径。期望:Windows 路径按大小写不敏感
 // 比较;工作目录外、或只是前缀相同的兄弟目录(repo2 对 repo)不算在内。
 test('工作目录内的绝对路径给出相对形态', () => {
   assert.equal(fileLinkWorkspaceRelativePath('N:/Repo', 'n:\\repo\\src\\a.ts'), 'src/a.ts');
@@ -92,7 +92,7 @@ test('工作目录内的绝对路径给出相对形态', () => {
 });
 
 // 场景:右键主对话里的文件链接 `src/foo.ts:12`。期望:目标带原始路径、行号、绝对路径、
-// 相对路径、文件名,并读取区域上的「可添加到会话」声明。
+// 相对路径、文件名,并读取区域上的「可引用」声明。
 test('从链接元素读出文件链接目标', () => {
   const target = fileLinkTargetFromElement(fakeLinkTarget({
     path: 'src/foo.ts', line: '12', cwd: 'N:\\repo', attach: true,
@@ -123,9 +123,9 @@ test('区域外的文件链接不进入文件链接菜单', () => {
   assert.equal(contextTargetsFromElement(fakeLinkTarget({ path: 'a.md', cwd: '/w' })).fileLinkTarget.absolutePath, '/w/a.md');
 });
 
-// 场景:Desktop 里右键主对话的文件链接。期望:与 Claude 桌面版同形 —— 添加到会话、
+// 场景:Desktop 里右键主对话的文件链接。期望:与 Claude 桌面版同形 —— 引用、
 // 复制 ▸(绝对路径 / 文件名)、分隔线、在资源管理器中显示;不再混入复制消息 / 分叉 / 全选。
-test('文件链接菜单:添加到会话、复制二级菜单、在资源管理器中显示', () => {
+test('文件链接菜单:引用、复制二级菜单、在资源管理器中显示', () => {
   const fileLinkTarget = fileLinkTargetFromElement(fakeLinkTarget({ path: 'src/foo.ts', cwd: 'N:\\repo', attach: true }));
   const items = buildDesktopContextMenuItems({
     allowNativeActions: true,
@@ -148,7 +148,7 @@ test('文件链接菜单:添加到会话、复制二级菜单、在资源管理�
   assert.equal(copy.children[0].target.absolutePath, 'N:\\repo\\src\\foo.ts');
 });
 
-// 场景:普通浏览器(没有资源管理器能力)、侧边对话(不可添加到会话)、目录链接、
+// 场景:普通浏览器(没有资源管理器能力)、侧边对话(不可引用)、目录链接、
 // 无法还原绝对路径。期望:分别隐藏资源管理器项 / 隐藏添加项 / 换成目录版文案 / 置灰。
 test('文件链接菜单随运行环境与链接类型收缩', () => {
   const browser = buildDesktopContextMenuItems({
@@ -202,7 +202,7 @@ test('运行环境过滤会递归到二级菜单', () => {
   assert.deepEqual(ids(items[0].children), [DESKTOP_CONTEXT_ACTIONS.COPY_FILE_NAME]);
 });
 
-// 场景:接线。期望:主对话转录区声明工作目录且允许添加到会话;侧边对话只声明工作目录;
+// 场景:接线。期望:主对话转录区声明工作目录且允许引用;侧边对话只声明工作目录;
 // 右键菜单能执行「复制文件名」并渲染二级菜单。回归:漏掉区域声明时右键链接只剩通用菜单。
 test('转录区与侧边对话声明文件链接区域,菜单渲染二级菜单', () => {
   const chat = source('components/ChatView.jsx');

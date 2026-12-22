@@ -48,15 +48,15 @@ function ids(items) {
   return items.map((item) => item.id);
 }
 
-test('presentation follows quote in both reading and editing and requires no selection', () => {
+test('presentation follows quote and annotate in both reading and editing and requires no selection', () => {
   const previewPresentationTarget = { type: 'preview-presentation', element: {}, active: false };
   for (const editable of [false, true]) {
     for (const hasSelection of [false, true]) {
       const items = buildDesktopContextMenuItems({ editable, hasSelection, allowNativeActions: false,
         previewTarget: { kind: 'markdown', path: 'guide.md' }, previewPresentationTarget });
       const actions = ids(items);
-      assert.equal(actions.indexOf(DESKTOP_CONTEXT_ACTIONS.TOGGLE_PREVIEW_PRESENTATION), hasSelection ? 1 : 0);
-      assert.equal(items[hasSelection ? 1 : 0].target, previewPresentationTarget);
+      assert.equal(actions.indexOf(DESKTOP_CONTEXT_ACTIONS.TOGGLE_PREVIEW_PRESENTATION), hasSelection ? 2 : 0);
+      assert.equal(items[hasSelection ? 2 : 0].target, previewPresentationTarget);
     }
   }
   for (const context of [
@@ -202,13 +202,14 @@ test('选中文本时显示全选和复制', () => {
   ]);
 });
 
-test('预览选区把引用到聊天放在第一行', () => {
+test('预览选区把引用和批注放在最前面', () => {
   const items = buildDesktopContextMenuItems({
     hasSelection: true,
     previewTarget: { type: 'preview', path: 'README.md', kind: 'markdown' },
   });
-  assert.deepEqual(ids(items).slice(0, 5), [
+  assert.deepEqual(ids(items).slice(0, 6), [
     DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT,
+    DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION,
     DESKTOP_CONTEXT_ACTIONS.SHOW_IN_FILE_LIST,
     DESKTOP_CONTEXT_ACTIONS.REFRESH_DETAILS,
     DESKTOP_CONTEXT_ACTIONS.COPY_PREVIEW_TEXT,
@@ -217,7 +218,7 @@ test('预览选区把引用到聊天放在第一行', () => {
   assert.equal(items[0].target.path, 'README.md');
 });
 
-test('可编辑预览仍保留引用到聊天并同时提供文本编辑动作', () => {
+test('可编辑预览仍保留引用和批注并同时提供文本编辑动作', () => {
   const items = buildDesktopContextMenuItems({
     editable: true,
     hasSelection: true,
@@ -225,6 +226,7 @@ test('可编辑预览仍保留引用到聊天并同时提供文本编辑动作',
   });
   assert.deepEqual(ids(items), [
     DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT,
+    DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION,
     DESKTOP_CONTEXT_ACTIONS.SHOW_IN_FILE_LIST,
     DESKTOP_CONTEXT_ACTIONS.SELECT_ALL,
     DESKTOP_CONTEXT_ACTIONS.COPY,

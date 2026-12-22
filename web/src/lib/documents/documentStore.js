@@ -1,8 +1,8 @@
-// 一份打开着的 Word 或 Excel:内容、批注、版本号、在别处变了没有。界面只读它的状态,修改也从这里存盘。
+// 一份打开着的 Word 或 Excel:内容、版本号、在别处变了没有。界面只读它的状态,修改也从这里存盘。
 //
 // - 文件在别处(AI、Office)变了就自动换成新内容;用户有输入了还没保存的内容时不换,只记下 outdated。
 // - 新内容先解析好再换上。别的程序正写到一半时解析不了,旧内容留着,下一轮再试。
-// - 页签切走时界面会卸载,这个对象不跟着销毁(见 openDocuments.js)。正在写的批注、正在改的格子因此也放在这里。
+// - 页签切走时界面会卸载,这个对象不跟着销毁(见 openDocuments.js)。正在改的格子和段落因此也放在这里。
 // - 撤销历史在后台(document_history.hpp),这里只知道现在能不能撤销、重做。
 // - 改格子、改段落先显示后保存。保存时文件已被别处改过:要改的地方没变就在新内容上重做,变了就停下来问(conflict)。
 // - 文件被 Office 占着时每两秒再试,直到存上或用户放弃(blocked)。
@@ -10,7 +10,6 @@ const MAX_BROKEN_READS = 3;
 const BUSY_RETRY_MS = 2000;
 const HELD_RETRY_MS = 50;
 const REDRAW_MS = 300;
-export const NEW_COMMENT = 'new';
 
 // 存盘不成功的原因,交给界面换成文字。detail 是后台给的英文说明。
 function editProblem(error) {
@@ -30,18 +29,16 @@ export async function readFile(api, cwd, path) {
 }
 
 export class DocumentStore {
-  // read(api, cwd, path) 读文件。prepare(file) 把它变成能直接画的内容,读不懂就抛错。
-  // relocate(content, draft) 在新内容里重新找到正在写的批注指的地方,找不到返回 null。
-  // relocateInput(content, input, typing) 对打开着的输入框做同样的事;typing 是里面有没保存的内容。
+  // read(api, cwd, path) 读文件。prepare(file, shown) 把它变成能直接画的内容,读不懂就抛错;shown 是正显示着的。
+  // relocateInput(content, input, typing) 在新内容里重新找到输入框打开的地方,找不到返回 null;typing 是里面有没保存的内容。
   // patch(content, done, op) 自己的修改存上了,把动过的地方就地换上;要整份重画时返回 false。
   // commit(content, input) 把输入变成一次修改(见 save),没什么可存时返回 null。
-  constructor(api, cwd, path, { read = readFile, prepare, relocate = (_, draft) => draft, relocateInput = (_, input, typing) => (typing ? input : null), patch = () => false, commit = () => null }) {
+  constructor(api, cwd, path, { read = readFile, prepare, relocateInput = (_, input, typing) => (typing ? input : null), patch = () => false, commit = () => null }) {
     this.api = api;
     this.cwd = cwd;
     this.path = path;
     this.read = read;
     this.prepare = prepare;
-    this.relocate = relocate;
     this.relocateInput = relocateInput;
     this.patch = patch;
     this.commit = commit;
@@ -56,20 +53,20 @@ export class DocumentStore {
     this.changedAt = 0; // 保存时发现别处改过,换上那份内容之后的 generation
     this.patches = 0; // 每次就地改动加一
     this.revisions = new Set(); // 上次别处改过之后,自己这边经历过的版本
-    this.comments = [];
-    this.commentsHidden = false;
     this.canUndo = false;
     this.canRedo = false;
-    // 正在写的批注。键是 NEW_COMMENT(新建)或批注的 id(回复、改备注);值是 { edit, text, problem, … }。
-    this.drafts = new Map();
     this.queue = Promise.resolve();
     this.input = null; // 打开着的单元格或段落输入框:{ text, original, problem, … }
+    this.discarded = null; // 刚用撤销丢掉的输入,紧接着重做时找回来
+    this.undone = 0; // 每撤销、重做成功一次加一
     this.saving = false;
     this.blocked = false; // 文件被占用,正在等
     this.conflict = null; // 同一处被别处改过,等用户选:{ place, theirs, choose(keepMine) }
     this.asking = Promise.resolve();
+    this.ai = null; // 正在等 AI 的修改:{ request }(documentAi.js)
+    this.aiNote = ''; // AI 刚改好的说明,再改别的就收起
     this.held = null; // 界面给的 (own) => boolean:用户正按着鼠标、正在组字时返回 true,这会儿不换内容
-    this.outdated = false; // 文件在别处变了,因为 drafting 没有换上
+    this.outdated = false; // 文件在别处变了,因为 typing 没有换上
     this.brokenReads = 0;
   }
 
@@ -83,35 +80,15 @@ export class DocumentStore {
   // 单元格、段落里有输入了还没保存的内容。
   get typing() { return !!this.input && this.input.text !== this.input.original; }
 
-  // 有输入了还没保存的内容。
-  get drafting() { return this.typing || [...this.drafts.values()].some((draft) => draft.text.trim()); }
-
-  get dirty() { return this.drafting; } // 有没存的内容时不丢掉这份文档(openDocuments.js)
+  get dirty() { return this.typing; } // 有没存的内容时不丢掉这份文档(openDocuments.js)
 
   emit() {
     this.version += 1;
     this.listeners.forEach((listener) => listener());
   }
 
-  // 批注单独读。读不到时(后台比网页旧、批注部件坏了)照样能看文件。
-  async readComments() {
-    try {
-      const notes = await this.api.documentComments(this.cwd, this.path);
-      return Array.isArray(notes?.comments) ? notes : null;
-    } catch {
-      return null;
-    }
-  }
-
-  adoptComments(notes) {
-    if (!notes) return;
-    this.comments = notes.comments;
-    this.canUndo = notes.undo;
-    this.canRedo = notes.redo;
-  }
-
   // known:已经问到的版本号,读取本身失败时用它判断是不是还在同一份坏文件上。
-  // own:自己刚改过或正要存,有没保存的内容也换;写到一半的批注留着,跟到新位置上。
+  // own:自己刚改过或正要存,有没保存的内容也换,输入框跟到新位置上。
   async load(known = '', { own = false } = {}) {
     const token = this.loadToken = {};
     const shown = this.revision;
@@ -119,14 +96,14 @@ export class DocumentStore {
     try {
       const file = await this.read(this.api, this.cwd, this.path);
       revision = file.revision;
-      const [content, notes] = await Promise.all([this.prepare(file), this.readComments()]);
+      const content = await this.prepare(file, this.content);
       while (this.held?.(own) && this.loadToken === token && !this.disposed) await new Promise((resolve) => { setTimeout(resolve, HELD_RETRY_MS); });
       if (this.loadToken !== token || this.disposed) return;
       if (!own && (this.saving || this.revision !== shown)) return; // 读的这会儿自己又改了,读到的是旧的
-      if (this.drafting && !own) { // 读的这会儿用户开始输入了
+      if (this.typing && !own) { // 读的这会儿用户开始输入了
         this.outdated = true;
       } else {
-        this.adopt(file, content, notes);
+        this.adopt(file, content);
       }
     } catch (error) {
       if (this.loadToken !== token || this.disposed) return;
@@ -140,14 +117,10 @@ export class DocumentStore {
     this.emit();
   }
 
-  adopt(file, content, notes) {
+  adopt(file, content) {
     this.content = content;
-    this.adoptComments(notes);
-    const draft = this.drafts.get(NEW_COMMENT);
-    if (draft) {
-      const moved = this.relocate(content, draft);
-      this.drafts.set(NEW_COMMENT, moved ?? { ...draft, lost: true, problem: { code: 'lost' } });
-    }
+    this.canUndo = !!file.undo;
+    this.canRedo = !!file.redo;
     if (this.input) {
       const { input, typing } = this;
       this.input = this.relocateInput(content, input, typing);
@@ -173,7 +146,7 @@ export class DocumentStore {
       // 问的这会儿自己刚换过内容,答案说的是之前的文件。
       if (!revision || this.disposed || this.saving || this.revision !== asked) return;
       if (this.status === 'error' ? revision === this.failedRevision : revision === this.revision) return;
-      if (this.drafting) {
+      if (this.typing) {
         if (!this.outdated) {
           this.outdated = true;
           this.emit();
@@ -191,6 +164,7 @@ export class DocumentStore {
   // ---- 单元格和段落的输入 --------------------------------------------------------
 
   openInput(input) {
+    this.discarded = null;
     this.input = { problem: null, ...input };
     this.inputChanged();
   }
@@ -205,6 +179,14 @@ export class DocumentStore {
     if (!this.input) return;
     this.input = null;
     this.inputChanged();
+  }
+
+  // 输入框里按撤销:打了字就一次丢掉,没打过就关掉它、退回上一步修改。
+  undoInput() {
+    const discarded = this.typing ? this.input : null;
+    this.dropInput();
+    this.discarded = discarded;
+    return discarded ? Promise.resolve(null) : this.undo();
   }
 
   // 保存打开着的输入,没改过就只是关掉。页签切走、预览关掉时也会调用。
@@ -253,7 +235,7 @@ export class DocumentStore {
 
   // 没有未保存的内容了,就补上期间别处的修改。只在页面上改过样子的(stale)等输入框关了一会儿,照文件重画一遍。
   inputChanged() {
-    const missed = () => this.outdated && !this.drafting;
+    const missed = () => this.outdated && !this.typing;
     const redraw = () => this.content?.stale && !this.input;
     if (!this.saving && !this.refreshing && (missed() || redraw())) {
       this.refreshing = setTimeout(async () => {
@@ -266,66 +248,40 @@ export class DocumentStore {
     this.emit();
   }
 
-  // ---- 批注 --------------------------------------------------------------------
-
-  showComments(shown) {
-    this.commentsHidden = !shown;
-    this.emit();
-  }
-
-  // 开始写(或接着写)一条。已经写了字再换一处选中时,字留着,只换位置。
-  startDraft(key, draft) {
-    const text = this.drafts.get(key)?.text || draft.text || '';
-    this.drafts.set(key, { ...draft, text, problem: null, focus: {} });
-    this.commentsHidden = false;
-    this.inputChanged();
-  }
-
-  typeDraft(key, text) {
-    const draft = this.drafts.get(key);
-    if (!draft) return;
-    this.drafts.set(key, { ...draft, text });
-    this.inputChanged();
-  }
-
-  dropDraft(key) {
-    if (this.drafts.delete(key)) this.inputChanged();
-  }
-
-  // 保存写好的一条。存不了时字留着,原因写在 problem 里。
-  async submitDraft(key) {
-    const draft = this.drafts.get(key);
-    if (!draft?.text.trim() || draft.lost || this.saving) return;
-    const problem = await this.edit([{ ...draft.edit, text: draft.text.trim() }], { onSaved: () => this.drafts.delete(key) });
-    const kept = problem && this.drafts.get(key);
-    if (kept && !kept.lost) {
-      this.drafts.set(key, { ...kept, problem });
-      this.emit();
-    }
-  }
-
   // ---- 修改 --------------------------------------------------------------------
 
-  // 执行一组指令并存盘。成功返回 null,否则返回原因;文件一个字节不变。
-  edit(edits, options) {
-    return this.change(() => this.api.editDocument(this.cwd, this.path, this.revision, edits), options);
+  // 成功返回 null,否则返回原因,文件一个字节不变。
+  async undo(redo = false) {
+    const problem = await this.change(() => this.api.undoDocument(this.cwd, this.path, redo), { redo });
+    if (!problem) {
+      this.undone += 1;
+      this.emit();
+    }
+    return problem;
   }
 
-  undo() { return this.change(() => this.api.undoDocument(this.cwd, this.path, false)); }
-
-  redo() { return this.change(() => this.api.undoDocument(this.cwd, this.path, true)); }
+  redo() {
+    if (!this.discarded) return this.undo(true);
+    const { text, ...input } = this.discarded;
+    const now = this.relocateInput(this.content, { ...input, text: input.original }, false);
+    this.discarded = null;
+    if (now) this.openInput({ ...now, text, mode: 'edit' });
+    return Promise.resolve(null);
+  }
 
   // 一次做一件:连按几下 Ctrl+Z 就依次退几步。
   change(request, options = {}) {
     this.pending = (this.pending || 0) + 1;
     this.saving = true;
+    this.discarded = null;
+    this.aiNote = '';
     const done = this.queue.then(() => this.perform(request, options));
     this.queue = done;
     this.emit();
     return done;
   }
 
-  async perform(request, { onSaved, op }) {
+  async perform(request, { op, redo }) {
     let problem = null;
     for (;;) {
       // 排队的时候文件在别处改过:先看要改的地方还是不是原来那样。段落会挪位置(moves),自己重读过也要看。
@@ -338,7 +294,6 @@ export class DocumentStore {
       }
       try {
         await this.adoptChange(await request(), op);
-        onSaved?.();
         problem = null;
       } catch (error) {
         problem = editProblem(error);
@@ -353,8 +308,8 @@ export class DocumentStore {
         await this.load('', { own: true });
         this.changedAt = this.generation;
         if (this.status === 'ready' && op) continue;
-      } else if (problem?.code === 'superseded' || problem?.code === 'empty') {
-        this.adoptComments(await this.readComments());
+      } else if (problem?.code === 'empty') {
+        this[redo ? 'canRedo' : 'canUndo'] = false;
       }
       break;
     }
@@ -368,18 +323,15 @@ export class DocumentStore {
   async adoptChange(done, op) {
     this.canUndo = done.undo;
     this.canRedo = done.redo;
-    const patched = done.base === this.revision && (done.comments_only || this.patch(this.content, done, op?.shownOn === this.content ? op : null));
+    const patched = done.base === this.revision && this.patch(this.content, done, op?.shownOn === this.content ? op : null);
     if (!patched) {
       await this.load(done.revision, { own: true });
       return;
     }
     this.revision = done.revision;
     this.revisions.add(done.revision);
-    if (done.comments_only || this.content.stale) this.adoptComments(await this.readComments()); // 改了字,批注的位置跟着变
-    if (!done.comments_only) {
-      this.patches += 1;
-      this.emit();
-    }
+    this.patches += 1;
+    this.emit();
   }
 
   // 等占用文件的程序放开。返回 false 表示用户放弃了这次修改。

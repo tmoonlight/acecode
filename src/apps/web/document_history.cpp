@@ -5,7 +5,7 @@
 
 namespace acecode::web {
 
-void DocumentHistory::record(const std::string& path, std::string before, std::string after, bool comments_only) {
+void DocumentHistory::record(const std::string& path, std::string before, std::string after) {
     std::lock_guard lock(mutex_);
     auto& file = files_[path];
     file.steps.resize(file.done);
@@ -15,7 +15,6 @@ void DocumentHistory::record(const std::string& path, std::string before, std::s
     if (!file.steps.empty() && *file.steps.back().after == before) step.before = file.steps.back().after;
     else step.before = std::make_shared<const std::string>(std::move(before));
     step.after = std::make_shared<const std::string>(std::move(after));
-    step.comments_only = comments_only;
     file.steps.push_back(std::move(step));
     file.done = file.steps.size();
     file.used = counter_;

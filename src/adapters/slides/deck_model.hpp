@@ -2,7 +2,7 @@
 
 // 一页里有哪些对象:编号、种类、位置、文字。读给模型看,也是修改时按编号找对象的依据。
 //
-// 对象用「页码 + p:cNvPr 的 id」指定,与页面里「加入对话」写出来的相同
+// 对象用「页码 + p:cNvPr 的 id」指定,与页面里「引用」写出来的相同
 // (web/src/lib/slides/selectionContext.js)。位置的单位是像素,1 像素 = 9525 EMU。
 
 #include "pptx_package.hpp"

@@ -3,10 +3,8 @@
 #include "document_path.hpp"
 #include "documents/document_check.hpp"
 #include "documents/office_edits.hpp"
-#include "documents/sheet_comments.hpp"
 #include "documents/sheet_edit.hpp"
 #include "documents/sheet_read.hpp"
-#include "documents/word_comments.hpp"
 #include "documents/word_edit.hpp"
 #include "documents/word_read.hpp"
 #include "llm/tool_icons.hpp"
@@ -28,7 +26,6 @@ namespace {
 using documents::DocumentKind;
 
 constexpr std::size_t kMaxReadBytes = 48 * 1024;
-constexpr std::size_t kMaxCommentBytes = 24 * 1024;
 constexpr std::size_t kRevisionLength = 12;
 
 struct Format {
@@ -100,15 +97,8 @@ ToolResult read_word(const std::string& arguments, const ToolContext& ctx) {
     if (!range) {
         return ToolResult{ToolErrors::invalid_parameter("paragraphs", "use numbers from 1 to " + std::to_string(count) + " such as \"5\" or \"5-20\""), false};
     }
-    auto comments = documents::word_comments(*package, *document);
-    if (range->first > 1 || range->second < count) {
-        comments.erase(std::remove_if(comments.begin(), comments.end(), [&range](const documents::DocumentComment& comment) {
-            return comment.last < range->first || comment.first > range->second;
-        }), comments.end());
-    }
     ToolResult result{revision_line(revision) + std::to_string(count) + (count == 1 ? " paragraph\n\n" : " paragraphs\n\n") +
-                          documents::describe_word(*package, *document, range->first, range->second, kMaxReadBytes) +
-                          documents::describe_comments(comments, kMaxCommentBytes), true};
+                          documents::describe_word(*package, *document, range->first, range->second, kMaxReadBytes), true};
     result.summary = summary_of("Read", target.path, "paragraphs", range->second - range->first + 1, "file_read");
     return result;
 }
@@ -141,7 +131,7 @@ ToolResult read_sheet(const std::string& arguments, const ToolContext& ctx) {
     }
     const auto text = documents::describe_workbook(*workbook, sheet, range, kMaxReadBytes, problem);
     if (!text) return ToolResult{unreadable(kSheet, target.path, problem), false};
-    ToolResult result{revision_line(revision) + *text + documents::describe_sheet_comments(*package, *workbook, sheet, range, kMaxCommentBytes), true};
+    ToolResult result{revision_line(revision) + *text, true};
     result.summary = summary_of("Read", target.path, "sheets", workbook->sheets().size(), "file_read");
     return result;
 }
@@ -169,7 +159,7 @@ ToolResult edit_document(const Format& format, const std::string& arguments, con
     request.path = target.path;
     request.expected_revision = revision;
     request.change = [&format, &applied, &edits](const std::string& current, std::string& error) {
-        return documents::apply_document_edits(format.kind, current, edits, {}, applied, error);
+        return documents::apply_document_edits(format.kind, current, edits, applied, error);
     };
     request.prepare = [](std::string next, const std::string& current) {
         auto checked = documents::check_for_save(std::move(next), current);
@@ -223,8 +213,8 @@ std::string office_reader_name(const std::string& path) {
 
 ToolImpl create_docx_read_tool() {
     auto tool = make_tool("docx_read",
-        "Read a Word .docx file: its revision, every body paragraph with number, style and text, and the comments stored in it. Paragraphs in "
-        "tables also show row and column.",
+        "Read a Word .docx file: its revision and every body paragraph with number, style and text. Paragraphs in tables also show row and "
+        "column.",
         {{"file_path", text_property(kWord.file_path)}, {"paragraphs", text_property("Only these, such as \"5\" or \"5-20\".")}}, {"file_path"});
     tool.is_read_only = true;
     tool.execute = read_word;
@@ -244,8 +234,8 @@ ToolImpl create_docx_edit_tool() {
 
 ToolImpl create_xlsx_read_tool() {
     auto tool = make_tool("xlsx_read",
-        "Read an Excel .xlsx or .xlsm file: its revision, sheets, tables and names, and the cells of one sheet with values, formulas, "
-        "number formats and comments.",
+        "Read an Excel .xlsx or .xlsm file: its revision, sheets, tables and names, and the cells of one sheet with values, formulas "
+        "and number formats.",
         {{"file_path", text_property(kSheet.file_path)}, {"sheet", text_property("Sheet name. The first one by default.")},
          {"range", text_property("Such as \"A1:D20\". Everything by default.")}}, {"file_path"});
     tool.is_read_only = true;
@@ -255,7 +245,7 @@ ToolImpl create_xlsx_read_tool() {
 
 ToolImpl create_xlsx_edit_tool() {
     auto tool = make_tool("xlsx_edit",
-        "Change cells and comments of an Excel .xlsx or .xlsm file in place. Everything that is not edited stays exactly as it was, including charts, pivot "
+        "Change cells of an Excel .xlsx or .xlsm file in place. Everything that is not edited stays exactly as it was, including charts, pivot "
         "tables and macros, so prefer this over a script. If one edit fails, nothing is saved. Formulas that depend on a change are "
         "recalculated; the few that cannot be are named in the result and stay without a value until the file is opened in Excel.",
         {{"file_path", text_property(kSheet.file_path)}, {"revision", text_property("From xlsx_read or the last xlsx_edit.")},

@@ -55,7 +55,7 @@ export function resolveFileLinkAbsolutePath(cwd = '', path = '') {
   return windows ? resolved.replace(/\//g, '\\') : resolved;
 }
 
-// 落在工作目录内时给出相对路径(添加到会话时插入更短的 @路径),否则空串。
+// 落在工作目录内时给出相对路径(引用时插入更短的 @路径),否则空串。
 // Windows 路径大小写不敏感。
 export function fileLinkWorkspaceRelativePath(cwd = '', absolutePath = '') {
   const base = resolveFileLinkAbsolutePath('', cwd);
@@ -95,7 +95,7 @@ export function fileLinkTargetFromElement(target) {
     kind: attr(link, 'data-file-kind') === 'directory' ? 'directory' : 'file',
     line: Number.isInteger(lineValue) && lineValue > 0 ? lineValue : null,
     absolutePath,
-    // 工作目录外的路径没有相对形态,添加到会话时退回绝对路径。
+    // 工作目录外的路径没有相对形态,引用时退回绝对路径。
     relativePath: absolutePath
       ? fileLinkWorkspaceRelativePath(cwd, absolutePath)
       : (isAbsoluteLocalPath(path) ? '' : path),

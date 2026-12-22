@@ -6,8 +6,8 @@
 #include "ooxml/package_parts.hpp"
 #include "ooxml/xml_elements.hpp"
 #include "ooxml/xml_scan.hpp"
-#include "sheet_comments.hpp"
 #include "sheet_read.hpp"
+#include "sheet_sizes.hpp"
 #include "sheet_write.hpp"
 
 #include <algorithm>
@@ -19,6 +19,19 @@ namespace {
 
 using namespace ooxml::edit;
 using Done = std::string; // 做了什么,一句英文
+
+std::string related_part(const Package& package, const std::string& owner, std::string_view kind) {
+    for (const auto& link : package.relationships(owner)) {
+        const auto slash = link.type.rfind('/');
+        if (!link.external && slash != std::string::npos && std::string_view(link.type).substr(slash + 1) == kind && package.has(link.target)) return link.target;
+    }
+    return {};
+}
+
+std::optional<XmlDocument> parsed_part(const Package& package, const std::string& part) {
+    auto raw = part.empty() ? std::nullopt : package.read(part);
+    return raw ? XmlDocument::parse(std::move(*raw)) : std::nullopt;
+}
 
 constexpr long long kMaxCells = 200000;
 constexpr std::size_t kMaxReportBytes = 6 * 1024;
@@ -50,11 +63,10 @@ void check_tables(const Workbook& workbook, const FormulaNode& node, SheetCellAt
 
 class SheetEditor {
 public:
-    SheetEditor(Package& package, const std::string& author) : package_(package) {
+    explicit SheetEditor(Package& package) : package_(package) {
         std::string error;
         workbook_ = Workbook::load(package, &error);
         if (!workbook_) fail(error);
-        comments_.emplace(package_, *workbook_, author);
     }
 
     Done run(const json& edit) {
@@ -63,8 +75,7 @@ public:
         if (action == "set_cells") return set_cells(edit);
         if (action == "clear") return clear(edit);
         if (action == "format") return format(edit);
-        if (action.size() > 8 && action.compare(action.size() - 8, 8, "_comment") == 0) return comment(action, edit);
-        if (action == "set_note") return comment(action, edit);
+        if (action == "resize") return resize(edit);
         fail("unknown action \"" + action + "\"");
     }
 
@@ -79,7 +90,7 @@ public:
             const auto found = std::find_if(sheets.begin(), sheets.end(), [&part](const WorkbookSheet& item) { return item.part == part; });
             return found == sheets.end() ? -1 : static_cast<int>(found - sheets.begin());
         };
-        std::vector<std::string> parts{workbook_->part(), related_part(package_, workbook_->part(), "styles"), related_part(package_, workbook_->part(), "person")};
+        std::vector<std::string> parts{workbook_->part(), related_part(package_, workbook_->part(), "styles")};
         bool cells_changed = false;
         for (std::size_t i = 0; i < was->sheets().size(); ++i) {
             const auto& part = was->sheets()[i].part;
@@ -87,15 +98,14 @@ public:
             const int there = named(*now, part);
             const int here = named(*workbook_, part);
             if (there < 0) fail(kChangedAgain);
-            const auto notes = sheet_notes(before, *was, static_cast<int>(i));
-            const auto notes_after = sheet_notes(after, *now, there);
             if (here < 0) {
                 if (before.read(part) != after.read(part)) fail(kChangedAgain);
                 continue;
             }
-            parts.insert(parts.end(), {part, related_part(package_, part, "comments"), related_part(package_, part, "threadedComment")});
-            if (before.read(part) != after.read(part)) cells_changed = restore_cells(*was, static_cast<int>(i), *now, there, here) || cells_changed;
-            comments_->restore(here, notes, notes_after);
+            parts.push_back(part);
+            if (before.read(part) == after.read(part)) continue;
+            cells_changed = restore_cells(*was, static_cast<int>(i), *now, there, here) || cells_changed;
+            restore_sizes(*was->sheet(static_cast<int>(i)), *now->sheet(there), here);
         }
         if (cells_changed) require_same_tables(before, *was);
         DocumentEditResult ignored;
@@ -116,13 +126,19 @@ public:
             if (links.count() || formulas_changed) recalculate_on_load();
             report_stale(stale, result);
         }
-        for (const auto& [index, changes] : changes_) {
-            if (!changes.empty()) package_.write(sheet_info(index).part, write_cells(sheet(index), changes));
+        for (std::size_t i = 0; i < workbook_->sheets().size(); ++i) {
+            const int index = static_cast<int>(i);
+            const auto cells = changes_.find(index);
+            const auto sizes = sizes_.find(index);
+            const bool filled = cells != changes_.end() && !cells->second.empty();
+            if (!filled && sizes == sizes_.end()) continue;
+            auto xml = filled ? write_cells(sheet(index), cells->second) : sheet(index).text();
+            if (sizes != sizes_.end()) xml = write_sheet_sizes(std::move(xml), sizes->second);
+            package_.write(sheet_info(index).part, std::move(xml));
         }
         if (formulas_changed) remove_calculation_chain();
         rename_table_columns();
         write_styles();
-        comments_->finish();
         result.after = report();
     }
 
@@ -183,6 +199,30 @@ private:
             changes_[here][at].raw = cell ? original_cell(was, *before, *cell) : std::string{};
         }
         return !places.empty();
+    }
+
+    // 列宽和行高:那次修改动过、之后没再变过的换回去。
+    void restore_sizes(const Sheet& before, const Sheet& after, int here) {
+        const auto was = sheet_sizes(before);
+        const auto now = sheet_sizes(after);
+        const auto current = sheet_sizes(sheet(here));
+        const auto restore = [](const std::map<int, SheetSize>& old, const std::map<int, SheetSize>& mine, const std::map<int, SheetSize>& latest) {
+            const auto at = [](const std::map<int, SheetSize>& sizes, int number) {
+                const auto found = sizes.find(number);
+                return found == sizes.end() ? SheetSize{} : found->second;
+            };
+            std::map<int, SheetSize> out;
+            for (const auto* sizes : {&old, &mine}) {
+                for (const auto& [number, size] : *sizes) {
+                    if (at(old, number) == at(mine, number)) continue;
+                    if (at(latest, number) != at(mine, number)) fail(kChangedAgain);
+                    out[number] = at(old, number);
+                }
+            }
+            return out;
+        };
+        SheetSizes out{restore(was.columns, now.columns, current.columns), restore(was.rows, now.rows, current.rows)};
+        if (!out.columns.empty() || !out.rows.empty()) sizes_[here] = std::move(out);
     }
 
     // 一格原来的整个元素。公式不带结果,要按现在的内容重算。
@@ -484,38 +524,24 @@ private:
         return sheet_info(index).name + "!" + range_name(range) + ": formatted";
     }
 
-    Done comment(const std::string& action, const json& edit) {
+    Done resize(const json& edit) {
         const int index = sheet_param(edit);
-        const auto text = text_param(edit, "cell");
-        const auto at = parse_cell(text);
-        if (!at) fail("\"" + text + "\" is not a cell such as B2");
-        const auto name = address(index, *at) + ": ";
-        if (action == "add_comment") {
-            comments_->add(index, *at, plain_text(edit));
-            return name + "comment added";
-        }
-        if (action == "reply_comment") {
-            comments_->reply(index, *at, plain_text(edit));
-            return name + "reply added";
-        }
-        if (action == "resolve_comment") {
-            const bool resolved = flag_param(edit, "resolved").value_or(true);
-            comments_->resolve(index, *at, resolved);
-            return name + (resolved ? "comment resolved" : "comment reopened");
-        }
-        if (action == "delete_comment") {
-            comments_->remove(index, *at);
-            return name + "comment deleted";
-        }
-        if (action != "set_note") fail("unknown action \"" + action + "\"");
-        comments_->set_note(index, *at, plain_text(edit));
-        return name + "note changed";
-    }
-
-    static std::string plain_text(const json& edit) {
-        std::string out;
-        for (const char c : text_param(edit, "text")) if (c != '\r') out += c;
-        return out;
+        auto range = range_param(edit);
+        const bool columns = present(edit, "width");
+        if (columns == present(edit, "height")) fail("resize needs either width or height");
+        const double size = number_param(edit, columns ? "width" : "height");
+        if (columns && !(size > 0 && size <= 255)) fail("width must be more than 0 and at most 255 characters");
+        if (!columns && !(size > 0 && size <= 409.5)) fail("height must be more than 0 and at most 409.5 points");
+        if (guard(index).is_protected) fail("the sheet \"" + sheet_info(index).name + "\" is protected; unprotect it in Excel first");
+        const auto used = sheet(index).used();
+        if (range.last.row == kMaxRow) range.last.row = std::max(range.first.row, used ? used->last.row : 1);
+        if (!columns && range.last.row - range.first.row >= kMaxCells) fail("too many rows in one edit; split it up");
+        const SheetSize wanted{exact_number(size), "1"};
+        auto& sizes = columns ? sizes_[index].columns : sizes_[index].rows;
+        const int last = columns ? range.last.column : range.last.row;
+        for (int at = columns ? range.first.column : range.first.row; at <= last; ++at) sizes[at] = wanted;
+        const auto name = [columns](CellAt at) { return columns ? column_name(at.column) : std::to_string(at.row); };
+        return sheet_info(index).name + "!" + name(range.first) + ":" + name(range.last) + (columns ? ": column width " : ": row height ") + wanted.value;
     }
 
     int style_of(int index, CellAt at) const {
@@ -765,16 +791,16 @@ private:
     Package& package_;
     std::unique_ptr<Workbook> workbook_;
     std::map<int, CellChanges> changes_;
+    std::map<int, SheetSizes> sizes_;
     std::map<int, Guard> guards_;
     std::map<std::string, std::vector<std::string>> columns_; // 表格部件 → 改过之后的列名
     std::vector<SheetRange> touched_;
     std::vector<SheetCellAt> recalculated_;                   // 结果变了的别处的公式
-    std::optional<SheetCommentEditor> comments_;
 };
 
 } // namespace
 
-DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits, const DocumentEditOptions& options) {
+DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits) {
     DocumentEditResult result;
     if (!edits.is_array() || edits.empty()) {
         result.error = "edits must be a non-empty list";
@@ -782,7 +808,7 @@ DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits,
     }
     std::size_t at = edits.size();
     try {
-        SheetEditor editor(package, options.author);
+        SheetEditor editor(package);
         for (at = 0; at < edits.size(); ++at) result.done.push_back(editor.run(edits[at]));
         editor.finish(result);
     } catch (const EditError& problem) {
@@ -794,27 +820,27 @@ DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits,
 }
 
 std::vector<std::string> restore_sheet_edits(ooxml::Package& package, const ooxml::Package& before, const ooxml::Package& after) {
-    return SheetEditor(package, {}).restore(before, after);
+    return SheetEditor(package).restore(before, after);
 }
 
 json sheet_edit_schema() {
     const auto field = [](const char* type, const char* description) { return json{{"type", type}, {"description", description}}; };
     const auto plain = [](const char* type) { return json{{"type", type}}; };
     json properties = json::object();
-    properties["action"] = {{"type", "string"}, {"enum", {"set_cells", "clear", "format", "add_comment", "reply_comment", "resolve_comment", "delete_comment", "set_note"}}};
+    properties["action"] = {{"type", "string"}, {"enum", {"set_cells", "clear", "format", "resize"}}};
     properties["sheet"] = field("string", "Sheet name.");
-    properties["cell"] = field("string", "Such as B2: the top-left cell for set_cells, the commented cell for comments and notes.");
-    properties["text"] = field("string", "What the comment, reply or note says. set_note changes an old-style note, which cannot be answered or resolved.");
-    properties["resolved"] = field("boolean", "resolve_comment: false reopens it.");
+    properties["cell"] = field("string", "set_cells: the top-left cell, such as B2.");
     properties["values"] = {{"type", "array"}, {"items", plain("array")}, {"description", "set_cells: rows of values. Numbers, true and false keep their type, null empties "
         "a cell, \"=SUM(B2:B9)\" is a formula, \"2026-12-22\" or \"2026-12-22 13:45\" a date. Other text is stored as text; start it with ' when it looks like a formula or date."}};
-    properties["range"] = field("string", "clear, format: such as B2:D9 or C:C.");
+    properties["range"] = field("string", "clear, format, resize: such as B2:D9, C:C or 3:3.");
     for (const auto* name : {"bold", "italic", "underline", "strike", "wrap"}) properties[name] = plain("boolean");
     properties["size"] = field("number", "Points.");
     properties["color"] = field("string", "Text color, #RRGGBB.");
     properties["fill"] = field("string", "Background, #RRGGBB or none.");
     properties["font"] = plain("string");
     properties["align"] = {{"type", "string"}, {"enum", {"left", "center", "right", "general"}}};
+    properties["width"] = field("number", "resize: column width in characters.");
+    properties["height"] = field("number", "resize: row height in points.");
     properties["number_format"] = field("string", "Excel format code, such as 0.0% or yyyy-mm-dd.");
     json item = plain("object");
     item["properties"] = std::move(properties);

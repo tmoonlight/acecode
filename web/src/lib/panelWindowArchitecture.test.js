@@ -102,12 +102,11 @@ run('the host disconnects its terminal instances when the panel moves out', () =
   assert.match(chat, /if \(panelWindowRole !== 'host'\) return;\s+for \(const tab of allPreviewTabs\) \{\s+if \(tab\.type === PREVIEW_TAB_TYPES\.TERMINAL && tab\.ptyId\) disposePreviewTerminal\(tab\.ptyId\);/);
 });
 
-// 场景:面板窗口里做的、要落到主窗口输入框上的动作(引用选中文字、加上下文、发到侧边聊天)。
+// 场景:面板窗口里做的、要落到主窗口输入框上的动作(引用选中文字、加上下文)。
 // 期望:转给主窗口,而不是写进面板窗口里那个没有挂载的输入框。
 run('composer-bound actions in the panel window are forwarded to the host', () => {
   assert.match(chat, /if \(panelWindowRoleRef\.current === 'panel'\) return panelWindowRef\.current\.sendIntent\('addBrowserContext', \[context\]\);/);
   assert.match(chat, /panelWindowRef\.current\.sendIntent\('pinSelectionContext', \[context\]\)/);
-  assert.match(chat, /panelWindow\.sendIntent\('quoteIntoSideChat', \[text\]\)/);
   assert.match(chat, /setPanelWindowIntentHandler\?\.\(handlePanelWindowIntent\)/);
 });
 

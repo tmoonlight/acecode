@@ -23,6 +23,7 @@ import {
 import { exportMermaidAsset } from '../lib/mermaidExport.js';
 import { saveFileAs, readFileActionText } from '../lib/fileActions.js';
 import { submenuPosition } from '../lib/submenuPosition.js';
+import { selectionPointerViewportRect } from '../lib/selectionActionPopover.js';
 import { selectionContextFromWindowSelection } from '../lib/selectionChatContext.js';
 import { copyImageToSystemClipboard, copyTextToSystemClipboard } from '../lib/systemClipboard.js';
 import { isDesktopShell, isWebappCompat } from '../lib/desktopShellMode.js';
@@ -85,9 +86,10 @@ const ACTION_LABELS = {
   [DESKTOP_CONTEXT_ACTIONS.COPY_ABSOLUTE_PATH]: '复制绝对路径',
   [DESKTOP_CONTEXT_ACTIONS.COPY_FILE_NAME]: '复制文件名',
   [DESKTOP_CONTEXT_ACTIONS.COPY_SUBMENU]: '复制',
-  [DESKTOP_CONTEXT_ACTIONS.ADD_FILE_CONTEXT]: '添加到会话',
-  [DESKTOP_CONTEXT_ACTIONS.ADD_DIRECTORY_CONTEXT]: '添加到会话',
-  [DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT]: '引用到聊天',
+  [DESKTOP_CONTEXT_ACTIONS.ADD_FILE_CONTEXT]: '引用',
+  [DESKTOP_CONTEXT_ACTIONS.ADD_DIRECTORY_CONTEXT]: '引用',
+  [DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT]: '引用',
+  [DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION]: '批注',
   [DESKTOP_CONTEXT_ACTIONS.TOGGLE_PREVIEW_PRESENTATION]: '全屏演示',
   [DESKTOP_CONTEXT_ACTIONS.REFRESH_FILE_TREE]: '刷新文件树',
   [DESKTOP_CONTEXT_ACTIONS.EXPAND_DIRECTORY]: '展开目录',
@@ -300,7 +302,7 @@ async function runAction(
   rememberedText = '',
   rememberedSelectionContext = null,
   rememberedRichComposerSelection = null,
-  { allowNativeActions = false } = {},
+  { allowNativeActions = false, point = null } = {},
 ) {
   const action = typeof item === 'string' ? item : item?.id;
   const actionTarget = typeof item === 'object' ? item.target : null;
@@ -417,9 +419,11 @@ async function runAction(
       await exportMermaidWithToast(actionTarget, 'source', 'Mermaid 源码');
       break;
     case DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT:
+    case DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION:
       if (!dispatchDesktopContextAction(action, actionTarget, {
         selectedText: rememberedText,
         selectionContext: rememberedSelectionContext,
+        rect: selectionPointerViewportRect(point),
       })) {
         toast({ kind: 'err', text: '操作不可用' });
       }
@@ -822,7 +826,7 @@ export function DesktopContextMenu() {
       selectedText,
       selectionContext,
       richComposerSelection,
-      { allowNativeActions },
+      { allowNativeActions, point: { clientX: menu.x, clientY: menu.y } },
     );
   };
 

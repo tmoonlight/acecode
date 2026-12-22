@@ -174,7 +174,8 @@ export function HtmlEditToolbar({
   bounds,
   textEditing = false,
   range = null,
-  onAiEdit,
+  onQuote,
+  onAnnotate,
   onStyle,
   onEditText,
   onLink,
@@ -259,9 +260,13 @@ export function HtmlEditToolbar({
       style={{ left, top }} onMouseDown={(event) => {
         if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
       }}>
-      <button type="button" className="ace-html-toolbar-btn ace-html-toolbar-ai" onClick={onAiEdit}>
-        <VsIcon name="AiEdit" size={18} />
-        <span>AI 编辑</span>
+      <button type="button" className="ace-html-toolbar-btn ace-html-toolbar-wide" onClick={onQuote}>
+        <VsIcon name="pin" size={18} />
+        <span>引用</span>
+      </button>
+      <button type="button" className="ace-html-toolbar-btn ace-html-toolbar-wide" onClick={onAnnotate}>
+        <VsIcon name="edit" size={18} />
+        <span>批注</span>
       </button>
       {caps.style && text && (
         <>

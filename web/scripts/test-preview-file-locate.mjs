@@ -119,7 +119,7 @@ try {
   const transcript = page.locator('[data-conversation-find-root]');
   await transcript.getByText('target.js', { exact: true }).click();
   await page.locator('[data-desktop-preview-path="src/deep/target.js"]').waitFor();
-  const quote = page.getByRole('button', { name: '引用到聊天', exact: true });
+  const quote = page.getByRole('button', { name: '引用', exact: true });
   const composer = page.locator('[data-main-composer="true"]');
   const referenceTag = composer.getByText(/^target\.js(?::1)?$/);
   const confirmQuote = async action => {
@@ -205,7 +205,7 @@ try {
     await page.mouse.up();
     await quote.waitFor();
     await page.mouse.click(bounds.left + bounds.width / 2, y, { button: 'right' });
-    await confirmQuote(page.getByRole('menuitem', { name: '引用到聊天', exact: true }));
+    await confirmQuote(page.getByRole('menuitem', { name: '引用', exact: true }));
   }
   // Start from a collapsed list (the file tree lives inside the file tab), with no loaded parents.
   await page.locator('.ace-preview-details-actions').getByRole('button', { name: '收起列表', exact: true }).click();

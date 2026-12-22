@@ -4,11 +4,6 @@ import { cellName, rangeName } from './sheetAddress.js';
 
 export const DOCUMENT_SELECTION_EVENT = 'acecode:document-selection';
 
-// 操作条里点了「批注」:由开着的预览对当前选中的内容新建一条写进文件的批注。
-export const DOCUMENT_COMMENT_EVENT = 'acecode:document-comment';
-export const canCommentOnDocument = () => !!document.querySelector('[data-document-preview][data-document-editable]');
-export const startDocumentComment = () => { window.dispatchEvent(new CustomEvent(DOCUMENT_COMMENT_EVENT)); };
-
 // 对话工具报告的版本号只有前 12 位,引用里也写这么多。
 const REVISION_LENGTH = 12;
 export const shortRevision = (revision) => String(revision || '').slice(0, REVISION_LENGTH);
@@ -47,7 +42,7 @@ export function sheetContext({ path, revision, sheet, range }) {
   });
 }
 
-// action:'actions' 在 rect 旁弹出操作条,'annotation' 直接写要求,'quote' 引用到聊天,'side' 发到侧边对话。
+// action:'actions' 在 rect 旁弹出操作条,'annotation' 直接写批注,'quote' 引用。
 export function sendDocumentSelection(action, context, rect, target = window) {
   target.dispatchEvent(new CustomEvent(DOCUMENT_SELECTION_EVENT, { detail: { action, context, rect } }));
 }

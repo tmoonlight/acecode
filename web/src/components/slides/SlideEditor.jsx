@@ -171,8 +171,8 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
       } else if (detail.target?.closest?.('[data-slide-stage]') && store.selection.length && store.editable && !store.review) {
         items.push(
           { id: 'slide_ai', label: '让 AI 改', group: 'slide-ai', onSelect: () => setAsking('ai') },
+          { id: 'slide_quote', label: '引用', group: 'slide-ai', onSelect: () => addToChat() },
           { id: 'slide_note', label: '批注', group: 'slide-ai', onSelect: () => setAsking('note') },
-          { id: 'slide_chat', label: '加入对话', group: 'slide-ai', onSelect: () => addToChat() },
           ...(selectedMember(store) ? [] : [
             { id: 'slide_copy', label: '复制一份', group: 'slide-copy', onSelect: () => { void duplicate(store); } },
             ...(canGroup(store.selectedShapes) ? [{ id: 'slide_group', label: '组合', group: 'slide-copy', onSelect: () => { void group(store); } }] : []),
@@ -350,7 +350,7 @@ function SlideEditorView({ store, sourcePath, owner, sessionId, reloadRevision, 
           <div className="ace-slide-canvas">
             <SlideStage store={store} zoom={zoom} onZoomChange={setZoom} asking={asking} onAskingChange={setAsking}
               onAsk={(text, kind) => { if (kind === 'note') annotate(text); else void store.askAi(text, sessionId); }}
-              cropping={cropping} onCroppingChange={setCropping} onEditChart={setChart} onReplacePicture={() => replaceRef.current.click()}
+              onQuote={() => addToChat()} cropping={cropping} onCroppingChange={setCropping} onEditChart={setChart} onReplacePicture={() => replaceRef.current.click()}
               pins={shownPins} />
             {review && (
               <div className="ace-slide-notice is-bottom" role="region" aria-label="AI 的修改">

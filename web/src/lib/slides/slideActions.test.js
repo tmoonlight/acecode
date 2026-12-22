@@ -138,7 +138,7 @@ await run('a refused remote edit explains itself and changes nothing', async () 
   store.dispose();
 });
 
-// 场景:刚插入的形状(内存里还没有文件编号)马上旋转,再加入对话;新插的页也一样。
+// 场景:刚插入的形状(内存里还没有文件编号)马上旋转,再引用;新插的页也一样。
 // 期望:发给后台和模型的是存盘后分到的编号,不是 0;换内容后仍选中它。
 await run('an object added a moment ago is addressed by the number it gets in the file', async () => {
   const { api, store } = await open();

@@ -1,5 +1,6 @@
 // 覆盖撤销和重做(src/adapters/documents/document_revert.cpp):之后没人动过就整份换回;
 // 又被 AI 或 Office 改过别处时只退回自己改的几处;同一处又变过就拒绝。
+#include "documents/sheet_sizes.hpp"
 #include "test_support/documents_fixture.hpp"
 
 using namespace acecode_test::documents;
@@ -82,23 +83,6 @@ TEST(DocumentsRevert, RefusesWhenTheSamePlaceChangedAgain) {
     EXPECT_EQ(refusal(DocumentKind::Sheet, book, filled, sheet(filled, set_cell("B3", 2))), kChanged);
 }
 
-// 场景:用户删掉一条带回复的批注,AI 又在别处加了一条,然后用户撤销删除。
-// 期望:批注连同回复回到原来的位置,AI 加的那条还在。
-TEST(DocumentsRevert, BringsBackWordComments) {
-    const auto source = fixture("features.docx");
-    const auto comments = [](const std::string& bytes) { return contents(DocumentKind::Word, bytes).at("comments"); };
-    const auto mine = word(source, {{"action", "delete_comment"}, {"comment", 1}});
-    const auto theirs = word(mine, {{"action", "add_comment"}, {"paragraph", 27}, {"text", "AI 的批注"}});
-    const auto undone = undo(DocumentKind::Word, source, mine, theirs);
-    const auto now = comments(undone);
-    EXPECT_EQ(now.size(), comments(source).size() + 1);
-    EXPECT_EQ(now.at(0), comments(source).at(0));
-    // 别人已经在这条下面回复过,撤销新建会连回复一起弄丢:不撤销。
-    const auto added = word(source, {{"action", "add_comment"}, {"paragraph", 27}, {"text", "我的批注"}});
-    const auto id = comments(added).back().at("id");
-    EXPECT_EQ(refusal(DocumentKind::Word, source, added, word(added, {{"action", "reply_comment"}, {"comment", id}, {"text", "回复"}})), kChanged);
-}
-
 // 场景:用户改了一个数字(有公式依赖它)并把一格标成黄色,AI 又改了别的格子和格式,然后用户撤销。
 // 期望:自己改的两格回到原来的值和格式,AI 改的还在;依赖它们的公式按现在的数字重新算。
 // 回归:公式的旧结果是按修改之前的数字算的,AI 改过别的数字之后再放回去就是错的。
@@ -143,26 +127,28 @@ TEST(DocumentsRevert, RestoresTableColumns) {
     const auto header = [&](const std::string& text) { return json{{"action", "set_cells"}, {"sheet", name}, {"cell", cell_name(table.range.first)}, {"values", text}}; };
     const auto mine = sheet(source, header("新列名"));
     ASSERT_NE(part_of(mine, table.part), part_of(source, table.part));
-    const auto undone = undo(DocumentKind::Sheet, source, mine, sheet(mine, {{"action", "add_comment"}, {"sheet", name}, {"cell", "A1"}, {"text", "别处"}}));
+    const auto undone = undo(DocumentKind::Sheet, source, mine, sheet(mine, {{"action", "set_cells"}, {"sheet", name}, {"cell", "Z40"}, {"values", "别处"}}));
     EXPECT_EQ(part_of(undone, table.part), part_of(source, table.part));
 }
 
-// 场景:用户在一张从来没有批注的表里加了一条,AI 又在另一格加了一条,然后用户撤销;以及撤销删除。
-// 期望:只去掉自己那条,AI 的那条照常能打开;删掉的连同回复回来。
-TEST(DocumentsRevert, RevertsSheetComments) {
-    const auto places = [](const std::string& bytes) {
-        std::string out;
-        const auto listed = contents(DocumentKind::Sheet, bytes);
-        for (const auto& item : listed.at("")) out += item.at("place").get<std::string>() + " ";
-        return out;
-    };
-    const auto comment = [](const char* at, const char* text) { return json{{"action", "add_comment"}, {"sheet", "表"}, {"cell", at}, {"text", text}}; };
-    const auto plain = simple_workbook({{"表", "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>", ""}});
-    const auto mine = sheet(plain, comment("A1", "我的"));
-    EXPECT_EQ(places(undo(DocumentKind::Sheet, plain, mine, sheet(mine, comment("B2", "AI 的")))), "表!B2 ");
-
+// 场景:用户拖宽了 B 到 D 列、拖高了第 3 行(原来没写行高)和一个空行,AI 又改了别的列宽和一格内容,然后用户撤销;以及 AI 改了同一列。
+// 期望:自己动过的列宽、行高和原来一样,AI 改的还在;同一列又变过就拒绝。
+TEST(DocumentsRevert, RestoresColumnWidthsAndRowHeights) {
+    const auto resize = [](const char* range, const char* what, double size) { return json{{"action", "resize"}, {"sheet", "销售"}, {"range", range}, {what, size}}; };
+    const auto sizes = [](const std::string& bytes) { return sheet_sizes(*Sheet::parse(part_of(bytes, "xl/worksheets/sheet1.xml"))); };
     const auto source = fixture("features.xlsx");
-    const auto deleted = sheet(source, {{{"action", "delete_comment"}, {"sheet", "销售"}, {"cell", "B4"}}, {{"action", "delete_comment"}, {"sheet", "销售"}, {"cell", "C3"}}});
-    const auto undone = undo(DocumentKind::Sheet, source, deleted, sheet(deleted, set_cell("K20", "AI 写的")));
-    EXPECT_EQ(contents(DocumentKind::Sheet, undone).at(""), contents(DocumentKind::Sheet, source).at(""));
+    const auto mine = sheet(source, {resize("B:D", "width", 30), resize("3:3", "height", 40), resize("60:60", "height", 50)});
+    EXPECT_EQ(sizes(mine).columns.at(3).value, "30");
+    EXPECT_EQ(sizes(mine).rows.at(60).value, "50");
+    const auto undone = undo(DocumentKind::Sheet, source, mine, sheet(mine, {resize("F:F", "width", 5), set_cell("K20", "AI 写的")}));
+    const auto was = sizes(source);
+    const auto now = sizes(undone);
+    EXPECT_EQ(now.columns.at(6).value, "5");
+    EXPECT_EQ(cell(undone, "销售", "K20"), "AI 写的");
+    for (const int column : {1, 2, 3, 4, 5}) {
+        EXPECT_EQ(now.columns.count(column), was.columns.count(column)) << column;
+        if (was.columns.count(column)) EXPECT_EQ(now.columns.at(column), was.columns.at(column)) << column;
+    }
+    EXPECT_EQ(now.rows, was.rows);
+    EXPECT_EQ(refusal(DocumentKind::Sheet, source, mine, sheet(mine, resize("C:C", "width", 12))), kChanged);
 }

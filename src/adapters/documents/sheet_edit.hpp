@@ -11,9 +11,9 @@
 
 namespace acecode::documents {
 
-DocumentEditResult apply_sheet_edits(ooxml::Package& package, const nlohmann::json& edits, const DocumentEditOptions& options);
+DocumentEditResult apply_sheet_edits(ooxml::Package& package, const nlohmann::json& edits);
 
-// 撤销:那次修改把 before 变成了 after,这里把动过的单元格和批注换回 before。
+// 撤销:那次修改把 before 变成了 after,这里把动过的单元格换回 before。
 // 它们现在的样子与 after 对不上就抛 EditError。返回这里管的部件名。
 std::vector<std::string> restore_sheet_edits(ooxml::Package& package, const ooxml::Package& before, const ooxml::Package& after);
 

@@ -2,7 +2,7 @@
 import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore, readFile } from './documentStore.js';
 import { relocateInput, setText } from './wordEdits.js';
-import { markParagraphs, relocateWordDraft } from './wordParagraphs.js';
+import { markParagraphs } from './wordParagraphs.js';
 
 const WORD_OPTIONS = Object.freeze({
   className: 'ace-docx-preview-doc',
@@ -35,7 +35,7 @@ export async function readWord(api, cwd, path) {
     const file = await readFile(api, cwd, path);
     if (!file.editable || !file.prefix) return file;
     const outline = await api.documentOutline(cwd, path);
-    if (outline.revision === file.revision) return { ...file, outline };
+    if (outline.revision === file.revision) return { ...file, outline, undo: outline.undo, redo: outline.redo };
     if (!left) return { ...file, editable: false };
   }
 }
@@ -43,8 +43,8 @@ export async function readWord(api, cwd, path) {
 // 表格的内容由后台读好。后台读不了的工作簿(或后台比网页旧)改用浏览器里的解析,只能看。
 export async function readSheets(api, cwd, path) {
   try {
-    const { revision, editable, ...view } = await api.documentWorkbook(cwd, path);
-    return { revision, editable, view };
+    const { revision, editable, undo, redo, ...view } = await api.documentWorkbook(cwd, path);
+    return { revision, editable, undo, redo, view };
   } catch (error) {
     const reason = error?.body?.error;
     if (reason !== 'unreadable document' && (error?.status !== 404 || reason === 'not found')) throw error;
@@ -52,16 +52,15 @@ export async function readSheets(api, cwd, path) {
   }
 }
 
-export async function prepareSheets({ view, blob }) {
+export async function prepareSheets({ view, blob }, shown) {
   sheetTools ??= await import('./sheetTools.js');
-  return view ? sheetTools.buildWorkbook(view) : { sheets: sheetTools.parseWorkbookArrayBuffer(await blob.arrayBuffer()) };
+  return view ? sheetTools.buildWorkbook(view, shown) : { sheets: sheetTools.parseWorkbookArrayBuffer(await blob.arrayBuffer()) };
 }
 
 const KINDS = {
   word: {
     read: readWord,
     prepare: prepareWord,
-    relocate: ({ host }, draft) => relocateWordDraft(host, draft),
     relocateInput,
     // 改字时页面上已经是新的样子,输入框关掉之后再照文件重画;改格式的要马上重画。
     patch: (content, _, op) => { if (op?.show) content.stale = true; return !!op?.show; },
@@ -70,7 +69,6 @@ const KINDS = {
   spreadsheet: {
     read: readSheets,
     prepare: prepareSheets,
-    relocate: ({ sheets }, draft) => (sheets.some((sheet) => sheet.name === draft.edit.sheet) ? draft : null),
     relocateInput: (content, input, typing) => (typing ? input : sheetTools.relocateCell(content, input)),
     patch: (content, { changes }) => !!changes && sheetTools.patchWorkbook(content, changes),
     commit: (content, input) => sheetTools.commitCell(content, input),

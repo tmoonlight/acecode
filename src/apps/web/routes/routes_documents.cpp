@@ -2,12 +2,9 @@
 
 #include "documents/document_check.hpp"
 #include "documents/office_edits.hpp"
-#include "documents/sheet_comments.hpp"
 #include "documents/sheet_view.hpp"
-#include "documents/word_comments.hpp"
 #include "documents/word_model.hpp"
 #include "documents/word_read.hpp"
-#include "platform/user_name.hpp"
 #include "tool/office_document.hpp"
 #include "utils/sha256.hpp"
 #include "web/document_history.hpp"
@@ -30,23 +27,20 @@ namespace {
 // 与 /api/files/blob 相同:再大的文件浏览器里也画不动。
 constexpr std::uint64_t kMaxPreviewBytes = 20ull * 1024 * 1024;
 
-bool only_comments(const json& edits) {
-    return edits.is_array() && std::all_of(edits.begin(), edits.end(), [](const json& edit) {
-        const auto action = edit.is_object() ? edit.value("action", json{}) : json{};
-        const auto name = action.is_string() ? action.get<std::string>() : std::string{};
-        return name == "set_note" || (name.size() > 8 && name.compare(name.size() - 8, 8, "_comment") == 0);
-    });
+// 存盘是整份替换,换上去的那一瞬间读不到,稍等再试。
+template <typename Attempt, typename Done>
+auto settled(const Attempt& attempt, const Done& done) {
+    auto result = attempt();
+    for (int left = 4; !done(result) && left > 0; --left) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        result = attempt();
+    }
+    return result;
 }
 
-// 存盘是整份替换,换上去的那一瞬间读不到,稍等再试。
 template <typename Attempt>
 auto settled(const Attempt& attempt) {
-    auto done = attempt();
-    for (int left = 4; !done && left > 0; --left) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        done = attempt();
-    }
-    return done;
+    return settled(attempt, [](const auto& result) { return static_cast<bool>(result); });
 }
 
 std::optional<std::string> read_settled(const std::string& path) {
@@ -63,8 +57,6 @@ void WebServer::Impl::register_documents() {
     CROW_ROUTE(app, "/api/documents/outline").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/documents/workbook").methods(crow::HTTPMethod::Options)
-    ([this](const crow::request& req) { return cors_preflight(req); });
-    CROW_ROUTE(app, "/api/documents/comments").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/documents/edit").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
@@ -84,7 +76,7 @@ void WebServer::Impl::register_documents() {
         int status = 0;
         json body;
     };
-    const auto locate = [](const crow::request& req) {
+    const auto locate_once = [](const crow::request& req) {
         const auto refused = [](int status, json body) { return Target{{}, DocumentKind::None, status, std::move(body)}; };
         const char* cwd = req.url_params.get("cwd");
         const char* path = req.url_params.get("path");
@@ -94,14 +86,18 @@ void WebServer::Impl::register_documents() {
         Target target;
         target.path = std::get<std::filesystem::path>(resolved);
         std::error_code ec;
-        const auto exists = [&target, &ec] { return std::filesystem::is_regular_file(target.path, ec) && !ec; };
-        if (!settled(exists)) return refused(404, {{"error", "not found"}});
+        if (!std::filesystem::is_regular_file(target.path, ec) || ec) return refused(404, {{"error", "not found"}});
         target.kind = documents::document_kind(lowercase_extension(path_to_utf8(target.path)));
         if (target.kind == DocumentKind::None) return refused(415, {{"error", "unsupported file type"}});
         const auto size = std::filesystem::file_size(target.path, ec);
         if (ec) return refused(500, {{"error", "io error"}});
         if (size > kMaxPreviewBytes) return refused(413, {{"error", "file too large"}, {"size", size}});
         return target;
+    };
+    // 替换的那一瞬间,路径可能解析成系统给旧文件起的临时名字(book.xlsx~RF….TMP),所以要从头再找一遍。
+    const auto locate = [locate_once](const crow::request& req) {
+        return settled([&req, &locate_once] { return locate_once(req); },
+                       [](const Target& target) { return target.status != 404 && target.status != 415 && target.status != 500; });
     };
     // 与文本文件编辑同一条规矩:只有桌面版托管的 daemon、且文件在已登记的根里才能写。
     const auto editable = [this](const crow::request& req) {
@@ -152,14 +148,23 @@ void WebServer::Impl::register_documents() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
-        const auto revision = document_revision(target.path);
+        const auto revision = settled([&target] { return document_revision(target.path); });
         if (!revision) return respond(req, 500, {{"error", "io error"}});
         return respond(req, 200, {{"revision", *revision}});
     });
 
+    const auto history = std::make_shared<DocumentHistory>();
+
+    // 用户在这个文件上现在能不能撤销、重做。
+    const auto add_history = [history](json& body, const std::filesystem::path& path) {
+        const auto steps = history->available(path_to_utf8(path));
+        body["undo"] = steps.undo;
+        body["redo"] = steps.redo;
+    };
+
     // Word 每一段的编号、原文和不能改的原因,页面用来核对画出来的段落。
     CROW_ROUTE(app, "/api/documents/outline").methods(crow::HTTPMethod::GET)
-    ([this, respond, locate](const crow::request& req) {
+    ([this, respond, locate, add_history](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
@@ -174,12 +179,13 @@ void WebServer::Impl::register_documents() {
         auto body = documents::word_outline(*document);
         body["revision"] = revision;
         if (!documents::word_settings(*package, *document).protection.empty()) body["restricted"] = true;
+        add_history(body, target.path);
         return respond(req, 200, body);
     });
 
     // 表格预览的内容:单元格的值、公式、格式和行列大小(sheet_view.hpp)。读不了的工作簿 422,页面改读原文件。
     CROW_ROUTE(app, "/api/documents/workbook").methods(crow::HTTPMethod::GET)
-    ([this, respond, locate, editable](const crow::request& req) {
+    ([this, respond, locate, editable, add_history](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
@@ -194,36 +200,8 @@ void WebServer::Impl::register_documents() {
         auto body = documents::workbook_view(*package, *workbook);
         body["revision"] = revision;
         body["editable"] = editable(req);
+        add_history(body, target.path);
         return respond(req, 200, body);
-    });
-
-    const auto history = std::make_shared<DocumentHistory>();
-
-    // 文件自带的批注,以及现在能不能撤销、重做。
-    CROW_ROUTE(app, "/api/documents/comments").methods(crow::HTTPMethod::GET)
-    ([this, respond, locate, history](const crow::request& req) {
-        if (auto rejected = require_auth(req)) return std::move(*rejected);
-        const auto target = locate(req);
-        if (target.status) return respond(req, target.status, target.body);
-        const auto path = path_to_utf8(target.path);
-        auto bytes = read_settled(path);
-        if (!bytes) return respond(req, 500, {{"error", "io error"}});
-        const auto revision = sha256_hex(*bytes);
-        std::string problem;
-        json comments = json::array();
-        if (target.kind == DocumentKind::Word) {
-            const auto package = documents::open_word(std::move(*bytes), &problem);
-            const auto document = package ? documents::load_word(*package, &problem) : std::nullopt;
-            if (!document) return respond(req, 422, {{"error", "unreadable document"}, {"detail", problem}});
-            comments = documents::comments_json(documents::word_comments(*package, *document));
-        } else {
-            const auto package = documents::open_workbook(std::move(*bytes), &problem);
-            const auto workbook = package ? documents::Workbook::load(*package, &problem) : nullptr;
-            if (!workbook) return respond(req, 422, {{"error", "unreadable document"}, {"detail", problem}});
-            comments = documents::comments_json(documents::sheet_comments(*package, *workbook));
-        }
-        const auto steps = history->available(path);
-        return respond(req, 200, {{"revision", revision}, {"comments", std::move(comments)}, {"undo", steps.undo}, {"redo", steps.redo}});
     });
 
     // 请求体里的文件;不能改时返回 nullopt。
@@ -267,14 +245,14 @@ void WebServer::Impl::register_documents() {
         out.update = update_document_file(request);
         return out;
     };
-    const auto answer = [respond, history](const crow::request& req, const Writable& target, const Saved& saved, bool comments_only) {
+    const auto answer = [respond, history](const crow::request& req, const Writable& target, const Saved& saved) {
         const auto& update = saved.update;
         const auto steps = history->available(target.path);
         switch (update.status) {
         case DocumentUpdate::Status::Saved: {
             json body{{"revision", update.revision}, {"base", saved.before.empty() ? update.revision : sha256_hex(saved.before)},
-                      {"comments_only", comments_only}, {"undo", steps.undo}, {"redo", steps.redo}};
-            if (target.kind == DocumentKind::Sheet && !comments_only && !saved.before.empty()) {
+                      {"undo", steps.undo}, {"redo", steps.redo}};
+            if (target.kind == DocumentKind::Sheet && !saved.before.empty()) {
                 if (auto changes = documents::workbook_changes(saved.before, saved.after)) body["changes"] = std::move(*changes);
             }
             return respond(req, 200, body);
@@ -288,7 +266,7 @@ void WebServer::Impl::register_documents() {
         return respond(req, 500, {{"error", "io error"}});
     };
 
-    // {cwd, path, revision, edits}:执行与对话工具相同的指令并存盘。批注署用户自己的名字。
+    // {cwd, path, revision, edits}:执行与对话工具相同的指令并存盘。
     CROW_ROUTE(app, "/api/documents/edit").methods(crow::HTTPMethod::POST)
     ([this, respond, writable, save, answer, history](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
@@ -303,13 +281,12 @@ void WebServer::Impl::register_documents() {
         const auto& edits = body["edits"];
         auto saved = save(*target, revision.get<std::string>(), [&](const std::string& current, std::string& error) {
             documents::DocumentEditResult applied;
-            auto next = documents::apply_document_edits(target->kind, current, edits, {system_user_name()}, applied, error);
+            auto next = documents::apply_document_edits(target->kind, current, edits, applied, error);
             if (!next && !applied.error.empty()) error = applied.error;
             return next;
         });
-        const bool comments_only = only_comments(edits);
-        if (saved.update.written) history->record(target->path, saved.before, saved.after, comments_only);
-        return answer(req, *target, saved, comments_only);
+        if (saved.update.written) history->record(target->path, saved.before, saved.after);
+        return answer(req, *target, saved);
     });
 
     // {cwd, path, redo?}:退回(或重做)用户自己的上一次修改。之后又被别处改过时只退自己改的那几处。
@@ -328,7 +305,7 @@ void WebServer::Impl::register_documents() {
         });
         if (saved.update.status == DocumentUpdate::Status::Saved) history->moved(target->path, step->id, redo);
         if (saved.update.status == DocumentUpdate::Status::Declined) return respond(req, 409, {{"error", "changed since"}, {"detail", saved.update.detail}});
-        return answer(req, *target, saved, step->comments_only);
+        return answer(req, *target, saved);
     });
 }
 

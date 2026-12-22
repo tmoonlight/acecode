@@ -45,22 +45,7 @@ WorkbookTable read_table(const XmlDocument& doc, const std::string& part, int sh
     return out;
 }
 
-std::vector<std::string> read_strings(const std::string& xml) {
-    std::vector<std::string> out;
-    XmlScanner scanner(xml);
-    XmlTag tag;
-    while (scanner.next(tag)) {
-        if (tag.closing || tag.local != "si") continue;
-        const auto begin = tag.end;
-        const auto close = scanner.skip(tag);
-        if (close == std::string_view::npos) break;
-        out.push_back(close > begin ? rich_text(std::string_view(xml).substr(begin, close - begin)) : std::string{});
-    }
-    return out;
-}
-
-} // namespace
-
+// 一条带格式的文字(<si>、<is>)里显示的内容:拼起各段 <t>,注音不算。
 std::string rich_text(std::string_view xml) {
     XmlScanner scanner(xml);
     XmlTag tag;
@@ -77,6 +62,22 @@ std::string rich_text(std::string_view xml) {
     }
     return decode_cell_text(out);
 }
+
+std::vector<std::string> read_strings(const std::string& xml) {
+    std::vector<std::string> out;
+    XmlScanner scanner(xml);
+    XmlTag tag;
+    while (scanner.next(tag)) {
+        if (tag.closing || tag.local != "si") continue;
+        const auto begin = tag.end;
+        const auto close = scanner.skip(tag);
+        if (close == std::string_view::npos) break;
+        out.push_back(close > begin ? rich_text(std::string_view(xml).substr(begin, close - begin)) : std::string{});
+    }
+    return out;
+}
+
+} // namespace
 
 bool same_name(std::string_view a, std::string_view b) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };

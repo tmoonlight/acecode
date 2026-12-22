@@ -1,4 +1,5 @@
-// Word 和 Excel 预览读不出来时、文件在别处改过时显示的内容。
+// Word 和 Excel 预览读不出来时、文件在别处改过时、AI 正在改和刚改好时显示的内容。
+import { cancelDocumentAi } from '../../lib/documents/documentAi.js';
 import { formatBytes } from '../../lib/format.js';
 import { isMissingFileError, missingResourceMessage } from '../../lib/previewResourceMissing.js';
 import { VsIcon } from '../Icon.jsx';
@@ -11,7 +12,8 @@ function loadErrorMessage(error) {
   return error?.status ? `读取失败 (HTTP ${error.status})` : '这个文件已损坏，无法打开';
 }
 
-export function DocumentStatus({ store, path }) {
+// onUndo:撤销 AI 刚做的修改。
+export function DocumentStatus({ store, path, onUndo }) {
   if (store?.status === 'ready' && store.conflict) {
     const { place, theirs, choose } = store.conflict;
     return (
@@ -27,6 +29,24 @@ export function DocumentStatus({ store, path }) {
       <div className="ace-document-outdated" role="status">
         <span>文件正被其他程序占用，关闭后自动保存</span>
         <button type="button" onClick={() => store.giveUp?.()}>放弃修改</button>
+      </div>
+    );
+  }
+  if (store?.status === 'ready' && store.ai) {
+    return (
+      <div className="ace-document-outdated" role="status">
+        <i className="ace-slide-spinner" />
+        <span>{store.ai.request}</span>
+        <button type="button" onClick={() => cancelDocumentAi(store)}>取消</button>
+      </div>
+    );
+  }
+  if (store?.status === 'ready' && store.aiNote) {
+    return (
+      <div className="ace-document-outdated" role="status">
+        <span title={store.aiNote}>{store.aiNote}</span>
+        <button type="button" onClick={onUndo}>撤销</button>
+        <button type="button" onClick={() => { store.aiNote = ''; store.emit(); }}>关闭</button>
       </div>
     );
   }

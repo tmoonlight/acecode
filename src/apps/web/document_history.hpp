@@ -23,7 +23,6 @@ public:
         std::uint64_t id = 0;
         std::shared_ptr<const std::string> before;
         std::shared_ptr<const std::string> after;
-        bool comments_only = false; // 只动了批注,页面不用重画正文
     };
     struct Available {
         bool undo = false;
@@ -31,7 +30,7 @@ public:
     };
 
     // 新的修改会清掉还没重做的那些。
-    void record(const std::string& path, std::string before, std::string after, bool comments_only);
+    void record(const std::string& path, std::string before, std::string after);
     // 下一次撤销(或重做)要退的是哪一步。
     std::optional<Step> next(const std::string& path, bool redo) const;
     // 这一步退(或重做)成功了。

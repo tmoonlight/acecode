@@ -241,8 +241,47 @@ TEST(DocumentsSheetEdit, UnderstandsTypedValues) {
     EXPECT_EQ(cell(edited.bytes, "表", "A1:G1"), "1234.5 | B1: 0.15 | C1: 2026-12-22 | D1: TRUE | E1: '007 | F1: =1+1 → 2 | G1: 普通文字");
 }
 
+// 场景:改列宽和行高,落在原来写着一片列宽的中间、没写过行高的行、文件里还没有的行;文件里有的行没写行号。
+// 期望:只换动到的那几列和那几行,原来的格式、隐藏照旧;行号补齐;单元格不动。
+TEST(DocumentsSheetEdit, ResizesColumnsAndRows) {
+    auto source = simple_workbook({{"表", "<row ht=\"20\" customHeight=\"1\" x=\"y\"><c><v>1</v></c></row><row s=\"0\"/><row r=\"5\"><c r=\"A5\"><v>9</v></c></row>", ""}});
+    source = with_part_change(source, "xl/worksheets/sheet1.xml", "<sheetData>", "<cols><col min=\"2\" max=\"6\" width=\"9\" style=\"0\" bestFit=\"1\" customWidth=\"1\"/></cols><sheetData>");
+    const auto edited = edit_sheet(source, {{{"action", "resize"}, {"range", "C:D"}, {"width", 14.28515625}}, {{"action", "resize"}, {"range", "H:H"}, {"width", 3}},
+                                            {{"action", "resize"}, {"range", "A1:B4"}, {"height", 30.75}}});
+    ASSERT_TRUE(edited.result.ok) << edited.result.error;
+    EXPECT_EQ(edited.result.done.front(), "表!C:D: column width 14.28515625");
+    const auto xml = part_of(edited.bytes, "xl/worksheets/sheet1.xml");
+    EXPECT_NE(xml.find("<cols><col min=\"2\" max=\"2\" width=\"9\" style=\"0\" bestFit=\"1\" customWidth=\"1\"/>"
+                       "<col min=\"3\" max=\"4\" style=\"0\" width=\"14.28515625\" customWidth=\"1\"/>"
+                       "<col min=\"5\" max=\"6\" width=\"9\" style=\"0\" bestFit=\"1\" customWidth=\"1\"/>"
+                       "<col min=\"8\" max=\"8\" width=\"3\" customWidth=\"1\"/></cols>"), std::string::npos) << xml;
+    EXPECT_NE(xml.find("<sheetData><row r=\"1\" x=\"y\" ht=\"30.75\" customHeight=\"1\"><c><v>1</v></c></row><row r=\"2\" s=\"0\" ht=\"30.75\" customHeight=\"1\"/>"
+                       "<row r=\"3\" ht=\"30.75\" customHeight=\"1\"/><row r=\"4\" ht=\"30.75\" customHeight=\"1\"/><row r=\"5\"><c r=\"A5\"><v>9</v></c></row></sheetData>"),
+              std::string::npos) << xml;
+}
+
+// 场景:没有列宽、没有任何行的空表;一次又填内容又改行高;宽度不像话、两个都给、受保护的表。
+// 期望:补出该有的元素;内容和行高都在;不行的说清原因。
+TEST(DocumentsSheetEdit, ResizesAnEmptySheetAndRefusesNonsense) {
+    const auto empty = simple_workbook({{"表", "", ""}});
+    const auto edited = edit_sheet(empty, {{{"action", "resize"}, {"range", "A1"}, {"width", 20}}, {{"action", "resize"}, {"range", "2:2"}, {"height", 33}},
+                                           {{"action", "set_cells"}, {"cell", "A2"}, {"values", 7}}});
+    ASSERT_TRUE(edited.result.ok) << edited.result.error;
+    const auto xml = part_of(edited.bytes, "xl/worksheets/sheet1.xml");
+    EXPECT_NE(xml.find("<cols><col min=\"1\" max=\"1\" width=\"20\" customWidth=\"1\"/></cols><sheetData><row r=\"2\" ht=\"33\" customHeight=\"1\"><c r=\"A2\"><v>7</v></c></row></sheetData>"),
+              std::string::npos) << xml;
+    const auto bare = with_part_change(empty, "xl/worksheets/sheet1.xml", "<sheetData></sheetData>", "<sheetData/>");
+    EXPECT_NE(part_of(edit_sheet(bare, {{"action", "resize"}, {"range", "1:1"}, {"height", 33}}).bytes, "xl/worksheets/sheet1.xml").find("<sheetData><row r=\"1\" ht=\"33\" customHeight=\"1\"/></sheetData>"),
+              std::string::npos);
+    const auto refused = [&](const std::string& bytes, const json& edit) { return edit_sheet(bytes, edit).result.error; };
+    EXPECT_NE(refused(empty, {{"action", "resize"}, {"range", "A:A"}, {"width", 300}}).find("at most 255 characters"), std::string::npos);
+    EXPECT_NE(refused(empty, {{"action", "resize"}, {"range", "A:A"}}).find("either width or height"), std::string::npos);
+    const auto locked = simple_workbook({{"表", "", "<sheetProtection sheet=\"1\"/>"}});
+    EXPECT_NE(refused(locked, {{"action", "resize"}, {"range", "A:A"}, {"width", 9}}).find("is protected"), std::string::npos);
+}
+
 // 场景:样例之外的真实工作簿,由环境变量 ACE_DOCUMENTS_SAMPLES 指定目录,平时跳过。
-// 期望:每份都能读;在每张表里改一个数字、写一条公式、改一处格式、加一条带回复的批注之后没有新问题。
+// 期望:每份都能读;在每张表里改一个数字、写一条公式、改一处格式、改列宽和行高之后没有新问题。
 TEST(DocumentsSheetSamples, EditsEveryWorkbookInAFolder) {
     const char* folder = std::getenv("ACE_DOCUMENTS_SAMPLES");
     if (!folder) GTEST_SKIP() << "set ACE_DOCUMENTS_SAMPLES to a folder of .xlsx files";
@@ -265,8 +304,8 @@ TEST(DocumentsSheetSamples, EditsEveryWorkbookInAFolder) {
             const auto free = cell_name({used ? used->last.row + 2 : 1, used ? used->last.column + 2 : 1});
             std::vector<json> tries{{{"action", "set_cells"}, {"sheet", name}, {"cell", free}, {"values", {{"=1+1", "2026-12-22", "文字"}}}},
                                     {{"action", "format"}, {"sheet", name}, {"range", free}, {"bold", true}, {"fill", "#FFFF00"}},
-                                    {{"action", "add_comment"}, {"sheet", name}, {"cell", free}, {"text", "核对一下"}},
-                                    {{"action", "reply_comment"}, {"sheet", name}, {"cell", free}, {"text", "好的"}}};
+                                    {{"action", "resize"}, {"sheet", name}, {"range", "B:C"}, {"width", 18.5}},
+                                    {{"action", "resize"}, {"sheet", name}, {"range", "2:" + std::to_string(used ? used->last.row + 5 : 5)}, {"height", 30}}};
             int numbers = 0;
             for (const auto& item : sheet->cells()) {
                 if (item.type == SheetCell::Type::Number && item.value_end && ++numbers <= 3) {
@@ -276,7 +315,7 @@ TEST(DocumentsSheetSamples, EditsEveryWorkbookInAFolder) {
             for (const auto& one : tries) {
                 std::string error;
                 DocumentEditResult result;
-                auto next = apply_document_edits(DocumentKind::Sheet, bytes, json::array({one}), {}, result, error);
+                auto next = apply_document_edits(DocumentKind::Sheet, bytes, json::array({one}), result, error);
                 if (!next) { // 合并区域、保护这类拒绝是正常的
                     problem = result.error;
                     continue;

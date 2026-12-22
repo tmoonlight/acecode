@@ -67,7 +67,7 @@ Word 预览 SHALL 允许按段落修改文字、新增段落和删除段落,确�
 - **THEN** 显示变为百分比,单元格的值不变
 
 ### Requirement: 撤销和重做
-在预览里做的修改 SHALL 能逐步撤销和重做,包括批注的增删;Windows 上 Ctrl+Y 与 Ctrl+Shift+Z SHALL 都能重做。
+在预览里做的修改 SHALL 能逐步撤销和重做,包括行高列宽;Windows 上 Ctrl+Y 与 Ctrl+Shift+Z SHALL 都能重做。
 
 #### Scenario: 撤销一次修改
 - **WHEN** 用户改完单元格后按 Ctrl+Z
@@ -105,7 +105,7 @@ Word 预览 SHALL 允许按段落修改文字、新增段落和删除段落,确�
 
 #### Scenario: 在普通浏览器里打开
 - **WHEN** 用户从普通浏览器打开一份 `.docx`
-- **THEN** 能查看内容和批注,不能修改
+- **THEN** 能查看内容,不能修改
 
 #### Scenario: 带宏的工作簿
 - **WHEN** 用户修改并保存 `.xlsm`

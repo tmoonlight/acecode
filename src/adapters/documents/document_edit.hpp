@@ -8,9 +8,8 @@
 
 namespace acecode::documents {
 
-struct DocumentEditOptions {
-    std::string author = "ACECode"; // 批注署名
-};
+// 撤销时发现那几处后来又变过。
+constexpr const char* kChangedAgain = "what this edit changed has been changed again since";
 
 struct DocumentEditResult {
     bool ok = false;

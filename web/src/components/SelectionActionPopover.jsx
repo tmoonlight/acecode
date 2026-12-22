@@ -8,12 +8,9 @@ import { VsIcon } from './Icon.jsx';
 export function SelectionActionPopover({
   snapshot,
   mode = 'actions',
-  annotationLabel = '批注',
   onQuote,
-  onSendToSideChat,
   onStartAnnotation,
   onSubmitAnnotation,
-  onComment,
   onCancel,
 }) {
   const rootRef = useRef(null);
@@ -106,8 +103,8 @@ export function SelectionActionPopover({
             value={draft}
             rows={2}
             maxLength={MAX_SELECTION_ANNOTATION_CHARS}
-            placeholder={`${annotationLabel}...`}
-            aria-label={annotationLabel}
+            placeholder="写批注"
+            aria-label="批注"
             aria-invalid={error ? 'true' : 'false'}
             onChange={(event) => {
               setDraft(event.target.value);
@@ -130,7 +127,7 @@ export function SelectionActionPopover({
             <div className="ace-selection-annotation-actions">
               <button type="button" onClick={onCancel}>取消</button>
               <button type="button" className="is-primary" onClick={submit}>
-                <span>引用</span>
+                <span>批注</span>
                 <span className="ace-action-shortcut-hint">Enter</span>
               </button>
             </div>
@@ -140,24 +137,12 @@ export function SelectionActionPopover({
         <div className="ace-selection-action-buttons" role="toolbar" aria-label="选中文本操作">
           <button type="button" onClick={onQuote}>
             <VsIcon name="pin" size={13} />
-            <span>引用到聊天</span>
+            <span>引用</span>
           </button>
           <button type="button" onClick={onStartAnnotation}>
             <VsIcon name="edit" size={13} />
-            <span>{annotationLabel}</span>
+            <span>批注</span>
           </button>
-          {onComment && (
-            <button type="button" onClick={onComment}>
-              <VsIcon name="Comment" size={13} />
-              <span>批注</span>
-            </button>
-          )}
-          {onSendToSideChat && (
-            <button type="button" onClick={onSendToSideChat}>
-              <VsIcon name="ChatBubble" size={13} />
-              <span>发到侧边对话</span>
-            </button>
-          )}
         </div>
       )}
     </div>

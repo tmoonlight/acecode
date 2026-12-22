@@ -180,7 +180,7 @@ function editOnce(text, index, splice) {
   console.log('[pass] HTML link wrapping keeps descendant ids');
 }
 
-// 场景:AI 编辑把元素的行号带给模型。期望:行号从 1 开始,跨行元素给出起止行。
+// 场景:引用时把元素的行号带给模型。期望:行号从 1 开始,跨行元素给出起止行。
 {
   const index = indexHtmlSource(PAGE, parse);
   const h1 = byTag(index, 'h1');

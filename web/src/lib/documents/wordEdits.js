@@ -116,9 +116,16 @@ export function removeText(content, { first, last, start, end, whole }) {
   });
 }
 
-// 改格式、改样式。target 是选中的地方:{ paragraph, to, match, start },写法与批注相同。
+// 改格式、改样式。target 是选中的地方:{ paragraph, to, match, start }(wordTarget)。
 export function formatText(content, { paragraph, to = paragraph, ...rest }, change) {
   return makeOp(content, paragraph, to, (at) => [{ ...change, paragraph: at, to: at + to - paragraph, ...(change.action === 'format' ? rest : {}) }]);
+}
+
+// 一次改几段。edits 里的段落编号都按 content 写,文件在别处变过时一起挪。
+export function rewriteParagraphs(content, first, last, edits) {
+  const moved = (edit, by) => Object.fromEntries(Object.entries(edit)
+    .map(([key, value]) => [key, ['paragraph', 'to', 'after', 'before'].includes(key) ? value + by : value]));
+  return makeOp(content, first, last, (at) => edits.map((edit) => moved(edit, at - first)));
 }
 
 // 打开着的输入框在新内容里是第几段。找不到、或者打了字而原文被别处改过时返回 null。

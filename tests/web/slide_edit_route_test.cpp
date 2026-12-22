@@ -1,4 +1,4 @@
-// 覆盖 POST /api/slides/edit-suggestion(幻灯片里的「让 AI 改」)用哪个模型。
+// 覆盖「让 AI 改」用哪个模型:POST /api/slides/edit-suggestion 与 /api/documents/edit-suggestion。
 // 一旦回归:
 //   - 会话用的是登录账号的模型,「让 AI 改」却悄悄发给了 config.json 里的第一个模型
 //     (扣错账户;那个账户没余额时直接 403,而同一个会话里聊天是好的)
@@ -17,7 +17,7 @@
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_model_resolution.hpp"
 #include "session_host/session_registry.hpp"
-#include "session_host/slide_edit_suggestion.hpp"
+#include "session_host/edit_suggestion.hpp"
 #include "test_support/agent/stub_provider.hpp"
 #include "test_support/memory/memory_test_home.hpp"
 #include "utils/joining_thread.hpp"
@@ -142,6 +142,13 @@ protected:
             cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{body.dump()}, cpr::Timeout{20000});
     }
 
+    cpr::Response ask_document(const std::string& session_id, const json& kind) {
+        json body{{"kind", kind}, {"content", {{"paragraphs", json::array()}}}, {"request", "shorten it"}};
+        if (!session_id.empty()) body["session_id"] = session_id;
+        return cpr::Post(cpr::Url{url("/api/documents/edit-suggestion")},
+            cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{body.dump()}, cpr::Timeout{20000});
+    }
+
     std::vector<std::string> called_models() {
         std::lock_guard<std::mutex> lock(called_mu);
         return called;
@@ -202,10 +209,27 @@ TEST_F(SlideEditHttp, WithoutSessionAsksTheDefaultModel) {
 TEST_F(SlideEditHttp, DefaultModelCanComeFromTheAccount) {
     AppConfig account_only;
     publish_desktop_catalog(account_only, account_catalog());
-    const auto provider = default_slide_edit_provider(
+    const auto provider = default_edit_provider(
         *session_model_detail::config_with_account_models(account_only));
     ASSERT_TRUE(provider);
     EXPECT_EQ(provider->model(), "account-model");
+}
+
+// 触发场景:在 Word 和 Excel 里点「让 AI 改」,会话选的是第二个模型;再换成不存在的会话、
+//           不认识的文件种类各问一次。
+// 期望行为:与幻灯片同一条规则:只调会话自己的模型,会话找不到回 404,种类不对回 400,都不调别的模型。
+// 回归:幻灯片改好了而 Word / Excel 仍按名字在 config.json 里找,会悄悄扣到另一个账户上。
+TEST_F(SlideEditHttp, WordAndExcelFollowTheSameRule) {
+    const auto entry = create_session("second-model");
+    ASSERT_TRUE(entry);
+    for (const char* kind : {"word", "spreadsheet"}) {
+        const auto response = ask_document(entry->id, kind);
+        EXPECT_EQ(response.status_code, 200) << response.text;
+    }
+    EXPECT_EQ(ask_document("no-such-session", "word").status_code, 404);
+    EXPECT_EQ(ask_document(entry->id, "pdf").status_code, 400);
+    EXPECT_EQ(ask_document(entry->id, 7).status_code, 400);
+    EXPECT_EQ(called_models(), (std::vector<std::string>{"second-model", "second-model"}));
 }
 
 } // namespace

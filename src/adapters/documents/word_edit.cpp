@@ -2,7 +2,6 @@
 
 #include "ooxml/edit_params.hpp"
 #include "ooxml/xml_elements.hpp"
-#include "word_comments.hpp"
 #include "word_read.hpp"
 #include "word_styles.hpp"
 #include "word_text.hpp"
@@ -31,8 +30,7 @@ struct Slot {
 
 class WordEditor {
 public:
-    WordEditor(Package& package, WordDocument document, const std::string& author)
-        : package_(package), document_(std::move(document)), comments_(package, document_, author) {}
+    WordEditor(Package& package, WordDocument document) : package_(package), document_(std::move(document)) {}
 
     Done run(const json& edit) {
         if (!edit.is_object()) fail("each edit must be an object");
@@ -44,23 +42,6 @@ public:
         if (action == "join_paragraph") return join_paragraph(edit);
         if (action == "format") return format(edit);
         if (action == "set_style") return set_style(edit);
-        if (action == "add_comment") return add_comment(edit);
-        if (action == "reply_comment") {
-            const auto id = comment_param(edit);
-            comments_.reply(id, normalized(text_param(edit, "text")));
-            return "comment " + id + ": reply added";
-        }
-        if (action == "resolve_comment") {
-            const auto id = comment_param(edit);
-            const bool resolved = flag_param(edit, "resolved").value_or(true);
-            comments_.resolve(id, resolved);
-            return "comment " + id + (resolved ? ": resolved" : ": reopened");
-        }
-        if (action == "delete_comment") {
-            const auto id = comment_param(edit);
-            comments_.remove(id);
-            return "comment " + id + ": deleted";
-        }
         fail("unknown action \"" + action + "\"");
     }
 
@@ -89,7 +70,7 @@ public:
         }
         auto next = apply_xml_edits(document_.doc->text(), std::move(edits));
         if (!next) fail("the change does not fit the document's structure");
-        package_.write(document_.part, comments_.finish(std::move(*next)));
+        package_.write(document_.part, std::move(*next));
         return report(touched);
     }
 
@@ -301,11 +282,6 @@ private:
         return names(first, last) + ": style " + document_.style_by_id(style)->name;
     }
 
-    static std::string comment_param(const json& edit) {
-        if (present(edit, "comment") && edit["comment"].is_number_integer()) return std::to_string(whole_param(edit, "comment"));
-        return text_param(edit, "comment");
-    }
-
     // 几段里的一处文字:从第 from 截的第 begin 个字节到第 to 截的第 end 个字节。没有拆开的段落就是一截。
     struct Place {
         struct Piece {
@@ -372,17 +348,6 @@ private:
             out.end = to.end;
         }
         return out;
-    }
-
-    Done add_comment(const json& edit) {
-        const auto [first, last] = range_param(edit);
-        const auto place = find_text(edit, first, last);
-        const auto added = comments_.add(normalized(text_param(edit, "text")));
-        const auto& end = place.pieces[place.to];
-        *end.xml = with_marker(*end.xml, info(end.number).fields, place.end, false, added.end);
-        const auto& start = place.pieces[place.from];
-        *start.xml = with_marker(*start.xml, info(start.number).fields, place.begin, true, added.start);
-        return names(first, last) + ": comment " + added.id + " added";
     }
 
     std::string style_param(const std::string& name) {
@@ -496,12 +461,11 @@ private:
     Package& package_;
     WordDocument document_;
     std::map<std::size_t, Slot> slots_;
-    WordCommentEditor comments_;
 };
 
 } // namespace
 
-DocumentEditResult apply_word_edits(Package& package, const json& edits, const DocumentEditOptions& options) {
+DocumentEditResult apply_word_edits(Package& package, const json& edits) {
     DocumentEditResult result;
     if (!edits.is_array() || edits.empty()) {
         result.error = "edits must be a non-empty list";
@@ -510,16 +474,12 @@ DocumentEditResult apply_word_edits(Package& package, const json& edits, const D
     auto document = load_word(package, &result.error);
     if (!document) return result;
     const auto settings = word_settings(package, *document);
-    const bool comments_only = std::all_of(edits.begin(), edits.end(), [](const json& edit) {
-        const auto action = edit.is_object() && edit.contains("action") && edit["action"].is_string() ? edit["action"].get<std::string>() : "";
-        return action.size() > 8 && action.compare(action.size() - 8, 8, "_comment") == 0;
-    });
-    if (!settings.protection.empty() && !(comments_only && settings.protection == "comments")) {
+    if (!settings.protection.empty()) {
         result.error = "editing of this document is restricted; turn off Restrict Editing in Word first";
         return result;
     }
-    if (settings.track_changes && !comments_only) result.warnings.push_back("Track Changes is on in this document, but these edits are not marked as tracked changes");
-    WordEditor editor(package, std::move(*document), options.author);
+    if (settings.track_changes) result.warnings.push_back("Track Changes is on in this document, but these edits are not marked as tracked changes");
+    WordEditor editor(package, std::move(*document));
     std::size_t at = 0;
     try {
         for (; at < edits.size(); ++at) result.done.push_back(editor.run(edits[at]));
@@ -537,19 +497,17 @@ json word_edit_schema() {
     const auto plain = [](const char* type) { return json{{"type", type}}; };
     json properties = json::object();
     properties["action"] = {{"type", "string"}, {"enum", {"set_text", "replace_text", "insert_paragraphs", "delete_paragraphs", "join_paragraph", "format",
-                                                       "set_style", "add_comment", "reply_comment", "resolve_comment", "delete_comment"}}};
+                                                       "set_style"}}};
     properties["paragraph"] = field("integer", "Paragraph number from docx_read. replace_text covers the whole document without it; "
                                                "join_paragraph moves it to the end of the one before.");
     properties["to"] = field("integer", "Last paragraph when an edit covers several.");
     properties["after"] = field("integer", "insert_paragraphs: the paragraph to insert after; or use before.");
     properties["before"] = plain("integer");
     properties["text"] = field("string", "set_text: the whole new text of the paragraph; unchanged words keep their formatting, keep marks like "
-                                         "[[picture]] in place. Each line becomes a paragraph; U+000B is a line break inside one. For comments: what the comment says.");
+                                         "[[picture]] in place. Each line becomes a paragraph; U+000B is a line break inside one.");
     properties["find"] = plain("string");
     properties["replace"] = plain("string");
-    properties["match"] = field("string", "format, add_comment: only this text inside the paragraph.");
-    properties["comment"] = field("string", "Comment number from docx_read.");
-    properties["resolved"] = field("boolean", "resolve_comment: false reopens it.");
+    properties["match"] = field("string", "format: only this text inside the paragraph.");
     properties["style"] = field("string", "Paragraph style name such as \"heading 1\".");
     for (const auto* name : {"bold", "italic", "underline", "strike"}) properties[name] = plain("boolean");
     properties["size"] = field("number", "Points.");

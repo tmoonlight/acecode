@@ -400,7 +400,7 @@ run('side chat docks into a preview tab and pops back out without stopping the a
   const chat = source('../components/ChatView.jsx');
   const side = source('../components/SideChatWindow.jsx');
   const dock = between(chat, 'const openNewTabSideChat = useStableCallback', 'const openNewTabChanges');
-  const toggle = between(chat, 'const toggleSideChatWindow = useStableCallback', 'const sendSelectionToSideChat');
+  const toggle = between(chat, 'const toggleSideChatWindow = useStableCallback', 'const handleDocumentSelection');
   const undock = between(toggle, 'if (docked) {', 'return;');
   const show = between(chat, 'const showSideChat = useStableCallback', 'const openSideQuestionComposer');
 
@@ -415,9 +415,9 @@ run('side chat docks into a preview tab and pops back out without stopping the a
   assert.match(undock, /closePreviewTab\(prev, \{ \.\.\.previewContext, tabKey: docked\.key \}\)/);
   assert.match(undock, /sideChat\.open\(\)/);
   assert.doesNotMatch(undock, /sideChat\.close\(/);
-  // /btw、/side、「发到侧边对话」:停靠着就激活页签,不另开窗口。
+  // /btw、/side:停靠着就激活页签,不另开窗口。
   assert.match(show, /activatePreviewTab\(prev, \{ \.\.\.previewContext, tabKey: docked\.key \}\)/);
-  assert.equal((chat.match(/showSideChat\(\);/g) || []).length, 3);
+  assert.equal((chat.match(/showSideChat\(\);/g) || []).length, 2);
   // 只有关掉页签才等同最小化。
   assert.match(chat, /tab\.type === PREVIEW_TAB_TYPES\.SIDE_CHAT\)\) sideChat\.close\(\);/);
   // 页签外壳保留窗口的按键隔离,但没有 Esc 关闭,卸载时也不碰控制器。

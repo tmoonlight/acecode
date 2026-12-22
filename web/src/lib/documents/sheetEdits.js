@@ -1,6 +1,6 @@
 // 对单元格的修改:变成后台的指令,以及怎样先显示、怎样判断同一处有没有被别处改过(documentStore.js 的 apply)。
 import { cellName, rangeName } from './sheetAddress.js';
-import { cellAt, cellInput, showTyped } from './sheetView.js';
+import { cellAt, cellInput, showSize, showTyped, storedSize } from './sheetView.js';
 
 const isBlank = (text) => text === '' || text == null;
 
@@ -52,6 +52,21 @@ export function clearCells(content, sheet, area) {
 
 // 改格式不会盖掉别处改的内容,文件变过也照样重做。
 export const formatCells = (sheet, area, change) => ({ edits: [{ action: 'format', sheet, range: rangeName(area), ...change }] });
+
+// 拖第 at 列(行)的边线。选中了好几整列时拖其中一列,一起改。
+export function draggedLines(area, { column, at }) {
+  const [whole, first, last] = column ? [area.wholeColumns, area.sci, area.eci] : [area.wholeRows, area.sri, area.eri];
+  return whole && at >= first && at <= last ? { column, first, last } : { column, first: at, last: at };
+}
+
+export function resizeLines(content, sheet, lines) {
+  const { column, first, last, size } = lines;
+  const area = column ? { sri: 0, eri: 0, sci: first, eci: last, wholeColumns: true } : { sri: first, eri: last, sci: 0, eci: 0, wholeRows: true };
+  return {
+    edits: [{ action: 'resize', sheet, range: rangeName(area), [column ? 'width' : 'height']: storedSize(content, column, size) }],
+    show: (shown) => showSize(shown.sheets.find(({ name }) => name === sheet), lines),
+  };
+}
 
 // 粘贴。只复制了一格、选中了好几格时,每格都填上它。
 export function pasteCells(content, sheet, area, values) {

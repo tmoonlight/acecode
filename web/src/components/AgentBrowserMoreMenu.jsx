@@ -144,7 +144,7 @@ export function AgentBrowserMoreMenu({ pageId, ready, onAddConsoleLogs }) {
             <span className="w-5 shrink-0 flex items-center justify-center">
               <VsIcon name="Output" size={16} />
             </span>
-            <span className="flex-1 min-w-0 truncate">将控制台日志添加到聊天</span>
+            <span className="flex-1 min-w-0 truncate">引用控制台日志</span>
           </button>
           {cookie.supported && (
             <>

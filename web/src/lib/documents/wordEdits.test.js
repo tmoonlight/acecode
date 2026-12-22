@@ -102,14 +102,13 @@ function disk(...start) {
     else if (action === 'join_paragraph') file.lines.splice(paragraph - 2, 2, file.lines[paragraph - 2] + file.lines[paragraph - 1]);
   };
   const api = {
-    documentComments: async () => ({ comments: [], undo: false, redo: false }),
     documentRevision: async () => ({ revision: String(file.revision) }),
     editDocument: async (cwd, path, expected, edits) => {
       if (expected !== String(file.revision)) throw Object.assign(new Error('409'), { status: 409, body: { error: 'file changed' } });
       edits.forEach(run);
       file.edits.push(edits);
       file.revision += 1;
-      return { revision: String(file.revision), base: expected, comments_only: false, undo: true, redo: false };
+      return { revision: String(file.revision), base: expected, undo: true, redo: false };
     },
   };
   // 与 openedDocuments.js 的 word 相同,只是不画页面。

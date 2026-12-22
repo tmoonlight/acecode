@@ -9,7 +9,7 @@
 
 namespace acecode::documents {
 
-DocumentEditResult apply_word_edits(Package& package, const nlohmann::json& edits, const DocumentEditOptions& options);
+DocumentEditResult apply_word_edits(Package& package, const nlohmann::json& edits);
 
 // 指令的参数说明(JSON Schema),与实现放在一起,免得两边对不上。
 nlohmann::json word_edit_schema();

@@ -76,33 +76,41 @@ export const shortHash = (file) => crypto.createHash('sha256').update(readBytes(
 
 // 假模型:用户消息里 CALL 后面的 JSON 是要依次调用的工具;调完回一句话。REVISION(<文件>) 换成那条消息里引用带来的版本号。
 export const requests = [];
+// 「让 AI 改」的请求不是流式的:记在 asked 里,回 answer.text。answer.wait 是回答前要等的承诺。
+export const asked = [];
+export const answer = { text: '', wait: null };
 export const contentText = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.map((part) => part?.text || '').join('') : '');
 const model = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (chunk) => { raw += chunk; });
-  req.on('end', () => {
+  req.on('end', async () => {
     const body = JSON.parse(raw || '{}');
     const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
     if (!body.stream) {
+      const editing = /^You edit (part of a Word|cells of an Excel)/.test(contentText(body.messages?.[0]?.content));
+      if (editing) {
+        asked.push(contentText(body.messages.at(-1).content));
+        await answer.wait;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id: 'x', object: 'chat.completion', model: 'main-model', usage,
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }));
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: editing ? answer.text : 'ok' } }] }));
       return;
     }
     requests.push(body);
     const messages = body.messages || [];
-    let asked = -1;
+    let latest = -1;
     let plan = [];
     messages.forEach((message, index) => {
       const text = contentText(message.content);
       const at = message.role === 'user' ? text.indexOf('CALL ') : -1;
       if (at < 0) return;
-      asked = index;
+      latest = index;
       const revisionOf = (name) => text.split('\n').find((line) => line.startsWith('Source: ') && line.includes(name))?.match(/revision ([0-9a-f]+)/)?.[1] || 'missing';
       plan = JSON.parse(text.slice(at + 5).split('\n')[0].replace(/REVISION\(([^)]+)\)/g, (_, name) => revisionOf(name)));
     });
-    const answered = messages.slice(asked + 1).filter((message) => message.role === 'tool').length;
+    const answered = messages.slice(latest + 1).filter((message) => message.role === 'tool').length;
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk',
       model: 'main-model', ...(finish ? { usage } : {}), choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
@@ -179,6 +187,8 @@ export async function runDocumentTest(test) {
     const paragraph = (n) => wordView.locator(`[data-document-paragraph="${n}"]`);
     const formula = () => sheetView.locator('[data-sheet-content]').inputValue();
     const popover = page.locator('.ace-selection-action-popover');
+    const float = page.locator('.ace-slide-float');
+    const annotate = () => float.getByRole('button', { name: '批注', exact: true }).click();
     const marks = () => page.locator('.ace-document-requests .ace-selection-annotation-bubble-number').allInnerTexts();
     const open = (name) => page.locator(`button[data-desktop-file-preview][data-desktop-file-path$="${name}"]`).click();
     const request = async (text) => {
@@ -188,7 +198,7 @@ export async function runDocumentTest(test) {
     };
     // 用鼠标在一段里拖选某几个字。
     const selectWords = async (n, words) => {
-      await paragraph(n).scrollIntoViewIfNeeded();
+      await paragraph(n).evaluate((node) => node.scrollIntoView({ block: 'nearest' })); // 刚改完时整篇会换一遍
       const box = await paragraph(n).evaluate((node, text) => {
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         for (let current = walker.nextNode(); current; current = walker.nextNode()) {
@@ -213,6 +223,10 @@ export async function runDocumentTest(test) {
     const clickCell = async (address) => {
       const grid = await sheetView.locator('.x-spreadsheet-overlayer').boundingBox();
       await page.mouse.click(grid.x + 20, grid.y + 12);
+      if ((await sheetView.locator('[data-sheet-address]').innerText()).includes(':')) { // 原来选着几格:先收成一格
+        await page.keyboard.press('ArrowDown');
+        await sleep(100);
+      }
       const place = async () => {
         const [, letter, row] = (await sheetView.locator('[data-sheet-address]').innerText()).match(/^([A-Z])(\d+)/);
         return [letter.charCodeAt(0) - 65, Number(row)];
@@ -232,7 +246,7 @@ export async function runDocumentTest(test) {
 
     await page.locator('button[aria-label^="展开整个右侧面板"]').first().click();
     await page.getByRole('button', { name: /^文件/ }).first().click();
-    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, marks, open, request, selectWords, clickCell });
+    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, float, annotate, marks, open, request, selectWords, clickCell });
     check('no page errors', errors.length === 0, errors);
     check('no requests leave this machine', outside.length === 0, outside);
   } catch (error) {

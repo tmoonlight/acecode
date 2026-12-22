@@ -17,7 +17,7 @@ namespace acecode::documents {
 // 图表工作表和读不了的工作表没有 cells。
 nlohmann::json workbook_view(const ooxml::Package& package, const Workbook& workbook);
 
-// 自己的一次修改(或撤销)动了哪些格子:{styles?, sheets:[{name, cells}]}。
+// 自己的一次修改(或撤销)动了哪些格子:{styles?, sheets:[{name, cells, rows?, columns?}]}。行高或列宽变了才有后两个,各是全部。
 // 动得太多、说不清楚时返回 nullopt,页面重新读整份。
 std::optional<nlohmann::json> workbook_changes(const std::string& before, const std::string& after);
 

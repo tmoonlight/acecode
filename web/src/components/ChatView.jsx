@@ -81,8 +81,7 @@ import CustomHomeIcon from './CustomHomeIcon.jsx';
 import { customHomeTitle } from '../lib/homeAppearance.js';
 import { MessageEditContext, MessageEditDialog } from './MessageEditor.jsx';
 import { SelectionActionPopover } from './SelectionActionPopover.jsx';
-import { requestLabel } from './documents/documentMenu.js';
-import { DOCUMENT_SELECTION_EVENT, canCommentOnDocument, isDocumentKind, startDocumentComment } from '../lib/documents/documentContext.js';
+import { DOCUMENT_SELECTION_EVENT } from '../lib/documents/documentContext.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { ExpertPickerDialog } from './ExpertCatalog.jsx';
 import { QueueCardList } from './QueueCardList.jsx';
@@ -1152,8 +1151,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     (message) => api.sendSideChatToMain(sid, message),
     (file) => uploadComposerAttachment(api, sid, file),
   ), [api, sid, sideChatKey]);
-  // 递增即让侧边输入框重新获得焦点(主会话「发到侧边对话」之后)。
-  const [sideChatFocusRequest, setSideChatFocusRequest] = useState(0);
   const sideChatState = useSyncExternalStore(
     sideChat.subscribe, sideChat.getSnapshot, sideChat.getSnapshot,
   );
@@ -2219,11 +2216,17 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const pinSelectionAnnotation = useCallback((context, text) => {
     const annotation = createSelectionAnnotation({ text });
     if (!annotation) return false;
+    // 网页里框出来的一块不是文字选区:批注写进它的说明里。
+    if (context?.type === 'browser') {
+      const added = addBrowserContext({ ...context, note: annotation.text, content: `${context.content}\n\nComment from the user: ${annotation.text}` });
+      if (added) setSelectionAction(null);
+      return added;
+    }
     return pinSelectionContext({
       ...context,
       annotations: mergeSelectionAnnotations(context?.annotations, annotation),
     });
-  }, [pinSelectionContext]);
+  }, [addBrowserContext, pinSelectionContext]);
 
   const dismissSelectionAction = useCallback(({ preserveSelection = false } = {}) => {
     setSelectionAction(null);
@@ -2294,7 +2297,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       const target = event.target?.nodeType === Node.ELEMENT_NODE
         ? event.target
         : event.target?.parentElement;
-      if (!event.shiftKey || !target?.closest?.(SELECTION_PREVIEW_SELECTOR)) return;
+      if (!event.shiftKey || !target?.closest?.(SELECTION_PREVIEW_SELECTOR) || target.closest('[data-ace-own-selection]')) return;
       scheduleActionUpdate({
         anchor: 'selection',
         rect: null,
@@ -3705,28 +3708,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     setSideChatAnchor(anchor);
   });
 
-  // 选中主会话里的文字 →「发到侧边对话」:以引用块放进侧边输入框,接着写问题
-  // (对齐 Claude 的 Send to side chat)。
-  const quoteIntoSideChat = useStableCallback((text) => {
-    showSideChat();
-    sideChat.insertQuote(text);
-    setSideChatFocusRequest((value) => value + 1);
-  });
-  const sendSelectionToSideChat = useStableCallback((context = selectionAction?.context) => {
-    const text = String(context?.text || context?.selected_text || '').trim();
-    if (!sidRef.current || !text) {
-      toast({ kind: 'err', text: '没有可发送的选中文本' });
-      return;
-    }
-    // 侧边聊天在主窗口里:面板窗口把选中的文字交过去。
-    if (panelWindowRole === 'panel') panelWindow.sendIntent('quoteIntoSideChat', [text]);
-    else quoteIntoSideChat(text);
-    dismissSelectionAction();
-  });
   // Word / Excel 预览里选中内容后的操作(lib/documents/documentContext.js)。
   const handleDocumentSelection = useStableCallback(({ action, context, rect }) => {
     if (action === 'quote') pinSelectionContext(context);
-    else if (action === 'side') sendSelectionToSideChat(context);
     else {
       setSelectionAction({
         key: selectionContextFingerprint(context),
@@ -3743,12 +3727,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     window.addEventListener(DOCUMENT_SELECTION_EVENT, handler);
     return () => window.removeEventListener(DOCUMENT_SELECTION_EVENT, handler);
   }, [handleDocumentSelection]);
-  // 面板窗口里做的、要落到主窗口输入框 / 侧边聊天上的动作。
+  // 面板窗口里做的、要落到主窗口输入框上的动作。
   // 浏览器页签在面板窗口里时,批注的上报与发送也从那边过来(待发卡片和发送都在主窗口)。
   const handlePanelWindowIntent = useStableCallback((name, args = []) => {
     if (name === 'pinSelectionContext') pinSelectionContext(args[0]);
     else if (name === 'addBrowserContext') addBrowserContext(args[0]);
-    else if (name === 'quoteIntoSideChat' && sidRef.current && typeof args[0] === 'string') quoteIntoSideChat(args[0]);
     else if (name === 'annotationObserve' && typeof args[0] === 'string') annotationOutboxFor(args[0], api)?.observe(args[1] || {});
     else if (name === 'submitAnnotations' && typeof args[0] === 'string') return requestAnnotationSubmit(args[0]);
     else if (name === 'editAnnotation') return editAnnotationHere(args[0]);
@@ -5135,18 +5118,23 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const handler = (event) => {
       const detail = event.detail || {};
       const { action, target } = detail;
-      if (action !== DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT) return;
+      if (action !== DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT && action !== DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION) return;
       const context = detail.selectionContext
         || selectionContextFromWindowSelection({
           target,
           selectedText: detail.selectedText || '',
         });
       detail.handled = true;
+      if (action === DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION && context) {
+        const rect = detail.rect || selectionRangeViewportRect() || selectionTargetViewportRect(document.activeElement);
+        setSelectionAction({ key: selectionContextFingerprint(context) || context.id, context, rect, anchor: detail.anchor || 'pointer', mode: 'annotation' });
+        return;
+      }
       if (!pinSelectionContext(context)) {
         toast({ kind: 'err', text: '没有可引用的选中文本' });
         return;
       }
-      toast({ kind: 'ok', text: '已引用到聊天' });
+      toast({ kind: 'ok', text: '已引用' });
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
@@ -5172,7 +5160,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         toast({ kind: 'err', text: '输入框当前不可用' });
         return;
       }
-      toast({ kind: 'ok', text: '已添加到会话' });
+      toast({ kind: 'ok', text: '已引用' });
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
@@ -5198,7 +5186,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         toast({ kind: 'err', text: '输入框当前不可用' });
         return;
       }
-      toast({ kind: 'ok', text: '已添加到会话' });
+      toast({ kind: 'ok', text: '已引用' });
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
@@ -7592,7 +7580,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     onSendConfirm: sideChat.confirmSend,
     onSendCancel: sideChat.cancelSend,
     onStartSend: sideChat.startSendToMain,
-    focusRequest: sideChatFocusRequest,
   };
   // 面板窗口自己画标题条时(没有系统标题栏),页签栏兼作标题条;「放回主窗口」由窗口外壳画。
   const panelWindowChrome = panelWindowRole === 'panel' ? (panelWindow?.chrome || null) : null;
@@ -8235,12 +8222,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             toast({ kind: 'err', text: '没有可引用的选中文本' });
           }
         }}
-        annotationLabel={isDocumentKind(selectionAction?.context?.source?.kind) ? requestLabel() : undefined}
-        onComment={isDocumentKind(selectionAction?.context?.source?.kind) && selectionAction.context.source.place && canCommentOnDocument() ? () => {
-          startDocumentComment();
-          dismissSelectionAction();
-        } : undefined}
-        onSendToSideChat={sid ? () => sendSelectionToSideChat() : undefined}
         onStartAnnotation={() => {
           setSelectionAction((prev) => (prev ? { ...prev, mode: 'annotation' } : prev));
         }}

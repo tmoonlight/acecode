@@ -3,21 +3,23 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import '../../styles/document-preview.css';
 import { CONTEXT_MENU_DELEGATE_EVENT, openDesktopContextMenu } from '../../lib/desktopContextMenu.js';
 import { sendDocumentSelection, sheetContext } from '../../lib/documents/documentContext.js';
-import { sheetCommentDraft, replyDraft, noteDraft } from '../../lib/documents/documentComments.js';
-import { NEW_COMMENT } from '../../lib/documents/documentStore.js';
-import { cellName, parseSheetPlace, rangeName } from '../../lib/documents/sheetAddress.js';
+import { sheetRequest } from '../../lib/documents/documentAi.js';
+import { parseSheetPlace, rangeName } from '../../lib/documents/sheetAddress.js';
+import { draggedLines, resizeLines } from '../../lib/documents/sheetEdits.js';
 import { createSheetGrid } from '../../lib/documents/sheetGrid.js';
+import { showSize } from '../../lib/documents/sheetView.js';
 import { useOpenedDocument } from '../../lib/documents/useOpenedDocument.js';
 import { parseCsvText } from '../../lib/officePreview.js';
 import { selectionPointerViewportRect } from '../../lib/selectionActionPopover.js';
 import { VsIcon } from '../Icon.jsx';
 import { officeZoomActions, useOfficePreviewZoom } from '../OfficePreviewControls.jsx';
-import { DocumentCommentMarks, DocumentComments } from './DocumentComments.jsx';
+import { DocumentFloatBar } from './DocumentFloatBar.jsx';
 import { DocumentRequestMarks } from './DocumentRequestMarks.jsx';
 import { DocumentStatus } from './DocumentStatus.jsx';
 import { SheetField, SheetFormatBar, SheetFormula, useSheetEditing } from './SheetEditing.jsx';
-import { requestLabel, documentSelectionMenu } from './documentMenu.js';
+import { documentSelectionMenu } from './documentMenu.js';
 import { useDocumentEditing } from './useDocumentEditing.js';
+import { useSheetResize } from './useSheetResize.js';
 
 const CONTEXT_MENU_DELEGATE = 'sheet-preview';
 
@@ -75,7 +77,20 @@ function useSheetGrid({ hostRef, sheets, patches = 0, zoom, viewOwner }) {
   useLayoutEffect(() => { if (patches > 0) gridRef.current?.refresh(latest.current.sheets); }, [patches]);
 
   useLayoutEffect(() => { gridRef.current?.resize(); }, [zoom]);
-  return { gridRef, layout, error };
+
+  // 拖了边线。不能改的文件只是看着方便,不存。
+  const resizeRef = useRef(null);
+  useSheetResize({
+    hostRef, gridRef,
+    onResize: (border, size) => {
+      if (resizeRef.current?.(border, size)) return;
+      const current = gridRef.current;
+      const shown = latest.current.sheets;
+      showSize(shown[current.index], { ...draggedLines(current.area, border), size });
+      current.refresh(shown);
+    },
+  });
+  return { gridRef, resizeRef, layout, error };
 }
 
 function parseCsv(text) {
@@ -104,7 +119,6 @@ export function CsvPreview({ text, path, renderMenu }) {
 }
 
 const NO_VIEW = {};
-const cellPlace = (sheet, { sri, sci }) => `${sheet.name}!${cellName(sri, sci)}`;
 
 export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, contexts, reloadRevision, renderMenu }) {
   const store = useOpenedDocument('spreadsheet', api, cwd, path, reloadRevision);
@@ -113,7 +127,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
   const hostRef = useRef(null);
   const { zoom, zoomIn, zoomOut } = useOfficePreviewZoom(path, shellRef);
   const sheets = store?.status === 'ready' ? store.content.sheets : null;
-  const { gridRef, layout, error } = useSheetGrid({ hostRef, sheets, patches: store?.patches, zoom, viewOwner: store ?? NO_VIEW });
+  const { gridRef, resizeRef, layout, error } = useSheetGrid({ hostRef, sheets, patches: store?.patches, zoom, viewOwner: store ?? NO_VIEW });
   const grid = layout ? gridRef.current : null;
   const sheet = grid && sheets?.[grid.index];
   const selection = sheet ? grid.selection : null;
@@ -130,21 +144,27 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
     sendDocumentSelection(action, context, rect ?? new DOMRect(box.left + area.left, box.top + area.top, area.width, area.height));
   }, [gridRef, path, sourcePath, store]);
 
-  // 对选中区域左上角那一格写批注。一格只有一串:已经有批注的接着回复,有旧式备注的改备注。
-  const startComment = useCallback(() => {
-    const current = gridRef.current;
-    const selected = current && store.content.sheets[current.index];
-    if (!selected) return;
-    const known = store.comments.find((comment) => comment.place === cellPlace(selected, current.selection));
-    if (!known) store.startDraft(NEW_COMMENT, sheetCommentDraft(selected, current.selection));
-    else store.startDraft(known.id, known.note ? noteDraft(known) : replyDraft(known));
-  }, [gridRef, store]);
-  const editing = useDocumentEditing({ store, shellRef, startComment });
+  const editing = useDocumentEditing({ store, shellRef });
   const { editable, run } = editing;
   const cells = useSheetEditing({ store, gridRef, editable, run });
   const { start, finish, focusField } = cells;
   const canType = editable && !!sheet && !sheet.locked;
   useEffect(() => { gridRef.current?.keepFocus(canType); }, [canType, gridRef]);
+  resizeRef.current = (border, size) => {
+    if (canType) cells.change((target, chosen) => resizeLines(store.content, target.name, { ...draggedLines(chosen, border), size }));
+    return canType;
+  };
+
+  // 撤销、重做之后跳到变了的地方。
+  const undone = store?.undone;
+  useEffect(() => {
+    const touched = undone ? store.content.touched : null;
+    const current = gridRef.current;
+    if (!touched || !current || store.input) return;
+    const index = store.content.sheets.findIndex(({ name }) => name === touched.sheet);
+    if (touched.range) current.goTo(index, touched.range.sri, touched.range.sci, touched.range);
+    else current.showSheet(index);
+  }, [gridRef, store, undone]);
 
   const onDoubleClick = (event) => {
     if (!canType || !event.target.closest?.('.x-spreadsheet-overlayer')) return;
@@ -152,18 +172,29 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
     if (ri >= 0 && ci >= 0) start('edit');
   };
 
-  // 拖选了几格才弹操作条。只点一格不弹:它会盖住下面的格子,连着看几格很碍事。
+  // 拖选了几格才放浮动条(不能改的文件是对话页的操作条)。只点一格不放:它会盖住旁边的格子,连着看几格很碍事。
+  const [dragged, setDragged] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const area = dragged && canType && !store.input && !grid.single ? grid.rectOf(selection) : null;
+  useEffect(() => { if (!area) setAsking(false); }, [!area]);
+  const askedFor = () => {
+    const { index, area: chosen } = gridRef.current;
+    return sheetRequest(store.content.sheets[index], chosen);
+  };
   useEffect(() => {
     const host = hostRef.current;
     let dragging = false;
     const onDown = (event) => {
       if (store?.input) finish(); // 点别的格子就是改完了这一格
+      setDragged(false);
       dragging = event.button === 0 && !!event.target.closest?.('.x-spreadsheet-overlayer');
     };
     const onUp = (event) => {
       if (!dragging) return;
       dragging = false;
-      if (gridRef.current && !gridRef.current.single) send('actions', selectionPointerViewportRect(event));
+      if (!gridRef.current || gridRef.current.single) return;
+      if (canType) setDragged(true);
+      else send('actions', selectionPointerViewportRect(event));
     };
     host.addEventListener('mousedown', onDown, true);
     window.addEventListener('mouseup', onUp);
@@ -171,7 +202,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
       host.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [finish, gridRef, send, store]);
+  }, [canType, finish, gridRef, send, store]);
 
   useEffect(() => {
     const onDelegate = ({ detail }) => {
@@ -181,12 +212,12 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
       detail.handled = true;
       openDesktopContextMenu({
         x: detail.x, y: detail.y, target: detail.target, placement: 'pointer', showIcons: false,
-        leadingItems: documentSelectionMenu((action) => send(action), { sessionId, onComment: editable ? startComment : null }),
+        leadingItems: documentSelectionMenu((action) => send(action)),
       });
     };
     window.addEventListener(CONTEXT_MENU_DELEGATE_EVENT, onDelegate);
     return () => window.removeEventListener(CONTEXT_MENU_DELEGATE_EVENT, onDelegate);
-  }, [editable, gridRef, send, sessionId, startComment]);
+  }, [gridRef, send]);
 
   const locate = useCallback(({ place }) => {
     const target = parseSheetPlace(place);
@@ -196,59 +227,38 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
     return area ? [area] : [];
   }, [gridRef, store]);
 
-  const locateComment = useCallback(({ place }) => {
-    const target = parseSheetPlace(place);
-    const current = gridRef.current;
-    if (!target || !current || store.content.sheets[current.index]?.name !== target.sheet) return [];
-    const area = current.cellRect(target.range.sri, target.range.sci);
-    return area ? [area] : [];
-  }, [gridRef, store]);
-  const selectComment = useCallback(({ place }) => {
-    const target = parseSheetPlace(place);
-    const index = target ? store.content.sheets.findIndex((item) => item.name === target.sheet) : -1;
-    if (index >= 0) gridRef.current?.goTo(index, target.range.sri, target.range.sci);
-  }, [gridRef, store]);
-  const placeOf = ({ place }) => (sheets?.length > 1 ? place : place.slice(place.lastIndexOf('!') + 1));
-
   return (
     <div ref={shellRef} className="ace-office-preview-shell ace-document-preview" data-document-preview="spreadsheet" tabIndex={-1}
       data-document-editable={editable ? 'true' : undefined} onKeyDown={editing.onKeyDown}
       onFocus={(event) => { if (canType && event.target === shellRef.current) focusField(); }}
       data-desktop-context-menu-delegate={CONTEXT_MENU_DELEGATE}>
-      <div className="ace-document-body">
-        <div className="ace-document-main ace-sheet-preview">
-          {canType && <SheetFormatBar look={store.content.looks[cell?.look]} editing={cells} />}
-          {sheet && (
-            <div className="ace-sheet-bar">
-              <span className="ace-sheet-address" data-sheet-address>{rangeName(selection)}</span>
-              {canType
-                ? <SheetFormula store={store} sheet={sheet} cell={cell} editing={cells} />
-                : <span className="ace-sheet-content" data-sheet-content>{cell?.formula ? `=${cell.formula}` : cell?.text}</span>}
-              <button type="button" className="ace-sheet-action" title={requestLabel()} aria-label={requestLabel()} onClick={() => send('annotation')}>
-                <VsIcon name="edit" size={14} />
-              </button>
-              {editable && (
-                <button type="button" className="ace-sheet-action" title="批注" aria-label="批注" onClick={startComment}>
-                  <VsIcon name="Comment" size={14} />
-                </button>
-              )}
-            </div>
-          )}
-          <div ref={areaRef} className="ace-sheet-area" data-ace-own-selection onDoubleClick={onDoubleClick}>
-            <div ref={hostRef} className="ace-side-spreadsheet-preview" />
-            {sheet && (
-              <>
-                <DocumentCommentMarks comments={store.comments} frameRef={areaRef} locate={locateComment} layout={layout} corner />
-                <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={areaRef} locate={locate} layout={layout} />
-                {canType && <SheetField store={store} grid={grid} sheet={sheet} editing={cells} zoom={zoom} />}
-              </>
-            )}
-            {!error && <DocumentStatus store={store} path={path} />}
-          </div>
+      {canType && <SheetFormatBar look={store.content.looks[cell?.look]} editing={cells} />}
+      {sheet && (
+        <div className="ace-sheet-bar">
+          <span className="ace-sheet-address" data-sheet-address>{rangeName(selection)}</span>
+          {canType
+            ? <SheetFormula store={store} sheet={sheet} cell={cell} editing={cells} />
+            : <span className="ace-sheet-content" data-sheet-content>{cell?.formula ? `=${cell.formula}` : cell?.text}</span>}
+          <button type="button" className="ace-sheet-action" title="批注" aria-label="批注" onClick={() => send('annotation')}>
+            <VsIcon name="edit" size={14} />
+          </button>
         </div>
+      )}
+      <div ref={areaRef} className="ace-sheet-area" data-ace-own-selection onDoubleClick={onDoubleClick}>
+        <div ref={hostRef} className="ace-side-spreadsheet-preview" />
         {sheet && (
-          <DocumentComments store={store} editable={editable} activeId={cellPlace(sheet, selection)} placeOf={placeOf} onSelect={selectComment} run={editing.run} />
+          <>
+            <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={areaRef} locate={locate} layout={layout} />
+            {canType && <SheetField store={store} grid={grid} sheet={sheet} editing={cells} zoom={zoom} />}
+          </>
         )}
+        {area && (
+          <DocumentFloatBar store={store} sessionId={sessionId} frameRef={areaRef} look={{ size: 11, ...store.content.looks[cell?.look] }} justify={false}
+            anchor={{ center: area.left + area.width / 2, top: area.top, bottom: area.top + area.height }}
+            asking={asking} onAskingChange={(value) => { setAsking(value); if (!value) focusField(); }}
+            request={askedFor} onFormat={cells.format} onFill={(fill) => cells.format({ fill: fill || 'none' })} send={(action) => send(action)} />
+        )}
+        {!error && <DocumentStatus store={store} path={path} onUndo={() => { void run(() => store.undo()); }} />}
       </div>
       {error && <div role="alert" className="ace-empty-state ace-document-cover text-danger">{error}</div>}
       {renderMenu(sheets && !error ? [...editing.menu, ...officeZoomActions(zoom, zoomIn, zoomOut)] : [])}

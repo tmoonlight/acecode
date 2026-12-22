@@ -113,7 +113,7 @@ export function agentBrowserSurfacePresentation(state = {}) {
     return {
       ...common,
       title: '浏览器',
-      detail: '使用“将元素添加到聊天”在聊天提示中引用 UI 元素。',
+      detail: '使用“引用元素”在聊天提示中引用 UI 元素。',
     };
   }
   if (kind === 'loading') {

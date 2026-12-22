@@ -41,160 +41,11 @@
 }
 
 .ace-document-preview {
-  outline: none;
-  container-type: inline-size;
-}
-.ace-document-body {
-  display: flex;
-  height: 100%;
-}
-.ace-document-main {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-.ace-document-main.is-column {
   display: flex;
   flex-direction: column;
+  outline: none;
 }
 
-/* 文件自带的批注。 */
-.ace-document-comments {
-  display: flex;
-  flex: 0 0 232px;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  border-left: 1px solid var(--ace-border-soft);
-  background: var(--ace-surface);
-  color: var(--ace-fg);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.ace-document-comment {
-  flex: 0 0 auto;
-  padding: 8px 10px 10px;
-  border-bottom: 1px solid var(--ace-border-soft);
-  outline: none;
-}
-article.ace-document-comment { cursor: pointer; }
-article.ace-document-comment:hover { background: var(--ace-surface-hi); }
-article.ace-document-comment:focus-visible { box-shadow: inset 0 0 0 1px rgba(var(--ace-accent-rgb), 0.5); }
-.ace-document-comment[data-active] { box-shadow: inset 2px 0 0 var(--ace-accent); }
-.ace-document-comment[data-resolved] :is(p, .ace-document-comment-author) { opacity: 0.6; }
-.ace-document-comment p {
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
-}
-.ace-document-comment-place {
-  overflow: hidden;
-  color: var(--ace-fg-mute);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ace-document-comment-state {
-  flex: none;
-  color: var(--ace-fg-mute);
-}
-.ace-document-comment-actions {
-  display: flex;
-  flex: none;
-  margin: -2px -4px -2px auto;
-  opacity: 0;
-}
-.ace-document-comment:hover .ace-document-comment-actions,
-.ace-document-comment:focus-within .ace-document-comment-actions,
-.ace-document-comment[data-active] .ace-document-comment-actions { opacity: 1; }
-.ace-document-comment-actions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  color: var(--ace-fg-2);
-}
-.ace-document-comment-actions button:hover:not(:disabled) { background: var(--ace-surface-alt); color: var(--ace-fg); }
-.ace-document-comment-by {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ace-document-comment-author {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ace-document-comment-by time {
-  flex: none;
-  color: var(--ace-fg-mute);
-}
-.ace-document-comment-reply {
-  margin-top: 6px;
-  padding-left: 8px;
-  border-left: 2px solid var(--ace-border-soft);
-}
-.ace-document-comment-form { cursor: default; }
-.ace-document-comment > :not(:first-child).ace-document-comment-form { margin-top: 8px; }
-.ace-document-comment-form textarea {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--ace-border);
-  border-radius: 6px;
-  resize: vertical;
-  outline: none;
-  background: var(--ace-surface);
-  color: var(--ace-fg);
-  font: inherit;
-}
-.ace-document-comment-form textarea:focus { border-color: var(--ace-accent); }
-.ace-document-comment-form .ace-selection-annotation-actions button:disabled { opacity: 0.5; }
-.ace-document-comment-marks {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: hidden;
-  pointer-events: none;
-}
-.ace-document-comment-area {
-  position: absolute;
-  background: rgba(250, 204, 21, 0.26);
-}
-.ace-document-comment-area[data-resolved] { background: rgba(148, 163, 184, 0.2); }
-.ace-document-comment-area[data-active] {
-  background: rgba(250, 204, 21, 0.5);
-  box-shadow: 0 1px 0 rgb(202, 138, 4);
-}
-.ace-document-comment-corner {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  margin-left: -9px;
-  background: rgb(220, 38, 38);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-.ace-document-comment-corner[data-resolved] { background: rgb(148, 163, 184); }
-/* 右侧面板窄的时候列表放到下面。 */
-@container (max-width: 560px) {
-  .ace-document-body { flex-direction: column; }
-  .ace-document-comments {
-    flex: 0 1 auto;
-    max-height: 40%;
-    border-top: 1px solid var(--ace-border-soft);
-    border-left: 0;
-  }
-}
-
-.ace-sheet-preview {
-  display: flex;
-  flex-direction: column;
-}
 .ace-sheet-bar {
   display: flex;
   flex: 0 0 auto;
@@ -343,6 +194,15 @@ textarea.ace-sheet-content {
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 面板窄的时候浮动条换行,不伸到外面去。 */
+.ace-document-preview .ace-slide-float {
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+  height: auto;
+  min-height: 40px;
+}
+/* 去写要求的时候浏览器不再标出选中的文字,自己标着。 */
+::highlight(ace-document-picked) { background: rgba(var(--ace-accent-rgb), 0.24); }
 /* 控件里选区的层级很高,圈在它自己里面,才盖不住输入框。 */
 .ace-sheet-area > .ace-side-spreadsheet-preview { isolation: isolate; }
 /* 控件自带的「新建工作表」和选区角上的填充柄都会改动内容,预览里不放。 */
@@ -350,3 +210,10 @@ textarea.ace-sheet-content {
 .ace-side-spreadsheet-preview .x-spreadsheet-selector-corner {
   display: none;
 }
+/* 控件自带的只能在表头上拖,换成 useSheetResize.js 的。 */
+.ace-side-spreadsheet-preview .x-spreadsheet-resizer { display: none !important; }
+.ace-side-spreadsheet-preview[data-sheet-border="column"] .x-spreadsheet-overlayer { cursor: col-resize; }
+.ace-side-spreadsheet-preview[data-sheet-border="row"] .x-spreadsheet-overlayer { cursor: row-resize; }
+.ace-sheet-resize-line { position: absolute; z-index: 20; top: 0; left: 0; background: var(--ace-accent); pointer-events: none; }
+.ace-sheet-resize-line[data-side="column"] { width: 1px; }
+.ace-sheet-resize-line[data-side="row"] { height: 1px; }

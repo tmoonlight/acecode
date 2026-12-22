@@ -14,7 +14,7 @@ import { changedParts, check, repo, runDocumentTest, sleep, until, word, workspa
 
 const original = path.join(repo, 'tests/fixtures/documents/features.docx');
 
-await runDocumentTest(async ({ page, api, shot, changeElsewhere, wordView, sheetView, paragraph, popover, open, selectWords }) => {
+await runDocumentTest(async ({ page, api, shot, changeElsewhere, wordView, sheetView, paragraph, float, open, selectWords }) => {
   const query = (name) => new URLSearchParams({ cwd: workspace, path: name });
   const outline = async () => (await api('GET', `/api/documents/outline?${query('report.docx')}`))[1].paragraphs;
   const text = async (n) => (await outline())[n - 1]?.text;
@@ -195,7 +195,7 @@ await runDocumentTest(async ({ page, api, shot, changeElsewhere, wordView, sheet
   // 5
   const second = numberOf('粘贴的第二段');
   await selectWords(second, '第二');
-  await popover.waitFor();
+  await float.waitFor();
   await press('Control+b');
   const weights = () => paragraph(second).evaluate((node) => {
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
@@ -205,7 +205,7 @@ await runDocumentTest(async ({ page, api, shot, changeElsewhere, wordView, sheet
   });
   check('ctrl+b makes only the selected words bold', await until(async () => await weights() === '[["粘贴的",false],["第二",true],["段",false]]'), await weights());
   check('the words stay selected', await page.evaluate(() => window.getSelection().toString()) === '第二' && await until(async () => await button('粗体').getAttribute('aria-pressed') === 'true'), await page.evaluate(() => window.getSelection().toString()));
-  const size = wordView.getByRole('textbox', { name: '字号' });
+  const size = wordView.getByRole('toolbar', { name: '格式' }).getByRole('textbox', { name: '字号' });
   await size.fill('20');
   await size.press('Enter');
   const sizes = () => paragraph(second).evaluate((node) => [...node.querySelectorAll('span')].filter((span) => !span.firstElementChild).map((span) => `${span.textContent}:${Math.round(Number.parseFloat(getComputedStyle(span).fontSize) * 0.75)}`).join(' '));

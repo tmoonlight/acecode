@@ -1244,10 +1244,9 @@ export function createApi(base = null) {
     documentRevision: (cwd, path) => request('GET', `/api/documents/revision?${fileQuery(cwd, path)}`, undefined, base),
     // Word 每一段的编号、原文和不能改的原因。
     documentOutline: (cwd, path) => request('GET', `/api/documents/outline?${fileQuery(cwd, path)}`, undefined, base),
-    // 文件自带的批注,以及能不能撤销、重做。
-    documentComments: (cwd, path) => request('GET', `/api/documents/comments?${fileQuery(cwd, path)}`, undefined, base),
     // edits 与对话工具 docx_edit / xlsx_edit 的指令相同。
     editDocument: (cwd, path, revision, edits) => request('POST', '/api/documents/edit', { cwd, path, revision, edits }, base, { timeoutMs: 60000 }),
+    suggestDocumentEdit: (payload) => request('POST', '/api/documents/edit-suggestion', payload, base, { timeoutMs: 200000 }),
     undoDocument: (cwd, path, redo = false) => request('POST', '/api/documents/undo', { cwd, path, redo }, base, { timeoutMs: 60000 }),
 
     // SidePanel browser-native previews use an authenticated binary fetch. A

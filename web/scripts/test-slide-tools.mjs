@@ -7,7 +7,7 @@
 //   1. 从文件树打开 PPT,默认面板宽度下缩略图看得见;
 //   2. 模型先读后改,默认权限弹确认框,逐条写明要改什么;拒绝后文件不变;
 //   3. 同意后文件改好,开着的编辑器自己换成新内容;在编辑器里撤销能退回改之前,重做再回来;
-//   4. 编辑器里「加入对话」写出的编号,工具按它能改到同一个对象;
+//   4. 编辑器里「引用」写出的编号,工具按它能改到同一个对象;
 //   5. 按检查点还原,文件逐字节回到改之前。
 //   6. 模型从零做一份新的:同意之前不落盘,做好后进「产物」,按检查点还原时新文件被删掉;
 //   7. 新标签页的「幻灯片」卡片:在项目目录里新建一份并打开,能直接打字;选外观再建一份不会重名。
@@ -209,14 +209,14 @@ try {
   const user = history.messages.filter((message) => message.role === 'user').at(-1);
   await page.mouse.click(canvas.x + canvas.width / 2, (await page.locator('.ace-slide-page').boundingBox()).y + canvas.height * 0.46);
   await page.locator('.ace-slide-overlay').click({ button: 'right', position: { x: canvas.width / 2, y: canvas.height * 0.46 } });
-  await page.getByRole('menuitem', { name: /加入对话/ }).click();
+  await page.getByRole('menuitem', { name: '引用', exact: true }).click();
   await page.locator('[data-main-composer="true"] [data-slate-editor="true"]').click();
   const second = [['pptx_edit', { file_path: 'deck.pptx', edits: [{ action: 'format', slide: 1, shape: 2, bold: true }] }]];
   await page.keyboard.insertText(`把这个加粗 CALL ${JSON.stringify(second)}`);
   await page.keyboard.press('Enter');
   await page.getByText('第 1 页 改样式').first().waitFor();
   const pinned = contentText(requests.at(-1).messages.filter((message) => message.role === 'user').at(-1).content);
-  check('"add to chat" gives the model the same slide and shape numbers', pinned.includes('Slide 1') && pinned.includes('shape id 2 "标题 1"'), pinned);
+  check('quoting gives the model the same slide and shape numbers', pinned.includes('Slide 1') && pinned.includes('shape id 2 "标题 1"'), pinned);
   await page.getByRole('button', { name: /^(允许一次|允许|仅此一次)/ }).first().click();
   await idle();
   await shot('4-second');

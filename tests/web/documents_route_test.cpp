@@ -16,14 +16,16 @@
 #include "session_host/session_registry.hpp"
 #include "test_support/documents_fixture.hpp"
 #include "test_support/memory/memory_test_home.hpp"
-#include "platform/user_name.hpp"
 #include "utils/joining_thread.hpp"
 #include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 #include "web/server.hpp"
 
+#include <array>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <vector>
 
 using namespace acecode;
 using nlohmann::json;
@@ -186,7 +188,7 @@ TEST_F(DocumentsHttp, RefusalsNameTheReason) {
     write(root() / "note.txt", "text");
     const auto reason = [](const cpr::Response& response) { return json::parse(response.text)["error"].get<std::string>(); };
 
-    for (const std::string what : {"document", "revision", "outline", "comments"}) {
+    for (const std::string what : {"document", "revision", "outline"}) {
         EXPECT_EQ(get(what, "gone.docx").status_code, 404) << what;
         EXPECT_EQ(reason(get(what, "gone.docx")), "not found") << what;
         EXPECT_EQ(get(what, "note.txt").status_code, 415) << what;
@@ -201,72 +203,125 @@ TEST_F(DocumentsHttp, RefusalsNameTheReason) {
     EXPECT_EQ(get("outline", "broken.docx").status_code, 422);
 }
 
-// 场景:用户在预览里给 Word 加一条批注、回复,撤销两次,再重做。
-// 期望:署的是系统账户的名字,不是 ACECode;每一步都存进文件;撤销两次后逐字节回到原来;能不能撤销、重做随之变化。
-TEST_F(DocumentsHttp, CommentsAreSignedByTheUserAndCanBeUndone) {
+// 场景:用户在预览里改两次 Word,撤销两次,再重做。
+// 期望:每一步都存进文件;撤销两次后逐字节回到原来;能不能撤销、重做随之变化,重新读内容时也说得对。
+TEST_F(DocumentsHttp, EditsCanBeUndone) {
     start(true);
     const auto path = root() / "in.docx";
     const auto source = acecode_test::documents::fixture("features.docx");
     write(path, source);
-    const auto listed = json::parse(get("comments", "in.docx").text);
-    EXPECT_EQ(listed["undo"], false);
-    const auto count = listed["comments"].size();
-    ASSERT_GT(count, 0u);
-
-    const auto added = post("edit", {{"path", "in.docx"}, {"revision", listed["revision"]}, {"edits", {{{"action", "add_comment"}, {"paragraph", 27}, {"text", "请核对"}}}}});
-    ASSERT_EQ(added.status_code, 200) << added.text;
-    const auto saved = json::parse(added.text);
-    EXPECT_EQ(saved["base"], listed["revision"]);
-    EXPECT_EQ(saved["comments_only"], true);
+    const auto outline = [this] { return json::parse(get("outline", "in.docx").text); };
+    const auto change = [this](const json& revision, const char* text) {
+        return post("edit", {{"path", "in.docx"}, {"revision", revision}, {"edits", {{{"action", "set_text"}, {"paragraph", 27}, {"text", text}}}}});
+    };
+    const auto opened = outline();
+    EXPECT_EQ(opened["undo"], false);
+    const auto first = change(opened["revision"], "请核对");
+    ASSERT_EQ(first.status_code, 200) << first.text;
+    const auto saved = json::parse(first.text);
+    EXPECT_EQ(saved["base"], opened["revision"]);
     EXPECT_EQ(saved["undo"], true);
     EXPECT_EQ(saved["redo"], false);
     EXPECT_EQ(saved["revision"], sha256_hex(bytes_of(path)));
-    const auto now = json::parse(get("comments", "in.docx").text);
-    ASSERT_EQ(now["comments"].size(), count + 1);
-    const auto mine = now["comments"].back();
-    EXPECT_EQ(mine["messages"][0]["author"], system_user_name());
-    EXPECT_EQ(mine["place"], "paragraph 27");
+    EXPECT_EQ(outline()["undo"], true);
     const auto once = bytes_of(path);
-    const auto reply = post("edit", {{"path", "in.docx"}, {"revision", now["revision"]}, {"edits", {{{"action", "reply_comment"}, {"comment", mine["id"]}, {"text", "好"}}}}});
-    ASSERT_EQ(reply.status_code, 200) << reply.text;
+    ASSERT_EQ(change(saved["revision"], "核对过了").status_code, 200);
 
     EXPECT_EQ(json::parse(post("undo", {{"path", "in.docx"}}).text)["redo"], true);
     EXPECT_EQ(bytes_of(path), once);
     EXPECT_EQ(json::parse(post("undo", {{"path", "in.docx"}}).text)["undo"], false);
     EXPECT_EQ(bytes_of(path), source);
+    EXPECT_EQ(outline()["redo"], true);
     EXPECT_EQ(post("undo", {{"path", "in.docx"}}).status_code, 409);
     ASSERT_EQ(post("undo", {{"path", "in.docx"}, {"redo", true}}).status_code, 200);
     EXPECT_EQ(bytes_of(path), once);
 }
 
-// 场景:用户加了批注之后,AI 又改了另一段;以及 AI 在用户那条批注下回复过。
-// 期望:前一种撤销只去掉批注、留着 AI 的修改;后一种 409「changed since」,文件一个字节不变。
+// 场景:用户改了一段之后,AI 又改了另一段;以及 AI 改了用户改的那一段。
+// 期望:前一种撤销只退回用户那段、留着 AI 的修改;后一种 409「changed since」,文件一个字节不变。
 // 回归:整份写回旧内容会把 AI 的修改抹掉。
 TEST_F(DocumentsHttp, UndoKeepsWhatOthersChanged) {
     start(true);
     const auto path = root() / "in.docx";
     write(path, acecode_test::documents::fixture("features.docx"));
-    const auto add = [&] {
-        const auto listed = json::parse(get("comments", "in.docx").text);
-        const auto done = post("edit", {{"path", "in.docx"}, {"revision", listed["revision"]}, {"edits", {{{"action", "add_comment"}, {"paragraph", 27}, {"text", "请核对"}}}}});
+    const auto text = [&path](std::size_t number) { return acecode_test::documents::word_text(bytes_of(path), number, number); };
+    const auto was = text(27);
+    const auto by_user = [&] {
+        const auto done = post("edit", {{"path", "in.docx"}, {"revision", sha256_hex(bytes_of(path))}, {"edits", {{{"action", "set_text"}, {"paragraph", 27}, {"text", "请核对"}}}}});
         ASSERT_EQ(done.status_code, 200) << done.text;
     };
-    const auto by_ai = [&](const json& edit) { write(path, acecode_test::documents::edit_word(bytes_of(path), edit).bytes); };
-    add();
-    by_ai({{"action", "set_text"}, {"paragraph", 4}, {"text", "AI 改的"}});
+    const auto by_ai = [&](int number) {
+        write(path, acecode_test::documents::edit_word(bytes_of(path), {{"action", "set_text"}, {"paragraph", number}, {"text", "AI 改的"}}).bytes);
+    };
+    by_user();
+    by_ai(4);
     const auto undone = post("undo", {{"path", "in.docx"}});
     ASSERT_EQ(undone.status_code, 200) << undone.text;
-    EXPECT_EQ(undone.text.find("请核对"), std::string::npos);
-    EXPECT_EQ(get("comments", "in.docx").text.find("请核对"), std::string::npos);
-    EXPECT_NE(acecode_test::documents::word_text(bytes_of(path), 4, 4).find("AI 改的"), std::string::npos);
+    EXPECT_EQ(text(27), was);
+    EXPECT_NE(text(4).find("AI 改的"), std::string::npos);
 
-    add();
-    by_ai({{"action", "reply_comment"}, {"comment", json::parse(get("comments", "in.docx").text)["comments"].back()["id"]}, {"text", "已核对"}});
+    by_user();
+    by_ai(27);
     const auto before = bytes_of(path);
     const auto refused = post("undo", {{"path", "in.docx"}});
     EXPECT_EQ(refused.status_code, 409);
     EXPECT_EQ(json::parse(refused.text)["error"], "changed since");
     EXPECT_EQ(bytes_of(path), before);
+}
+
+// 场景:在表格预览里拖宽一列、拖高一行,再撤销。
+// 期望:回答里带着整张表新的列宽和行高,页面据此就地换上;撤销的回答里是原来的。没动列宽行高的修改不带这两项。
+TEST_F(DocumentsHttp, SheetSizesComeBackWithTheChange) {
+    start(true);
+    const auto path = root() / "book.xlsx";
+    write(path, acecode_test::documents::fixture("features.xlsx"));
+    const auto view = json::parse(get("workbook", "book.xlsx").text)["sheets"][0];
+    const auto edit = [&](const json& one) {
+        const auto done = post("edit", {{"path", "book.xlsx"}, {"revision", sha256_hex(bytes_of(path))}, {"edits", json::array({one})}});
+        EXPECT_EQ(done.status_code, 200) << done.text;
+        return json::parse(done.text)["changes"]["sheets"];
+    };
+    const auto wide = edit({{"action", "resize"}, {"sheet", "销售"}, {"range", "C:C"}, {"width", 30}});
+    ASSERT_EQ(wide.size(), 1u);
+    EXPECT_EQ(wide[0]["cells"], json::array());
+    EXPECT_NE(wide[0]["columns"].dump().find("[3,3,30.0,false]"), std::string::npos) << wide[0]["columns"];
+    const auto tall = edit({{"action", "resize"}, {"sheet", "销售"}, {"range", "3:3"}, {"height", 40.5}});
+    EXPECT_NE(tall[0]["rows"].dump().find("[3,40.5,false]"), std::string::npos) << tall[0]["rows"];
+    EXPECT_FALSE(edit({{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "K20"}, {"values", 1}})[0].contains("rows"));
+    for (int i = 0; i < 2; ++i) ASSERT_EQ(post("undo", {{"path", "book.xlsx"}}).status_code, 200);
+    const auto back = json::parse(post("undo", {{"path", "book.xlsx"}}).text)["changes"]["sheets"][0];
+    EXPECT_EQ(back["columns"], view["columns"]);
+    EXPECT_EQ(back["rows"], view["rows"]);
+}
+
+// 场景:页面一边每隔一会儿读内容、查版本号,一边连着存盘(别的页签、杀毒软件也会这样占住文件几毫秒)。
+// 期望:每次读到的都是完整的一份,每次存盘都成功;连存 40 次是为了让两边真的撞上。
+// 回归表现:偶尔回 500 / 415(路径在替换的瞬间解析成系统的临时名字),或存盘报「file is in use」,用户白改一次。
+TEST_F(DocumentsHttp, ReadingWhileSavingNeverFails) {
+    start(true);
+    const auto path = root() / "book.xlsx";
+    write(path, acecode_test::documents::fixture("features.xlsx"));
+    std::atomic<bool> done{false};
+    std::array<std::string, 2> failures;
+    {
+        std::vector<JoiningThread> readers;
+        for (std::size_t i = 0; i < failures.size(); ++i) {
+            readers.emplace_back([this, &done, &failure = failures[i], kind = i ? "workbook" : "revision"] {
+                while (!done) {
+                    const auto read = get(kind, "book.xlsx");
+                    if (read.status_code != 200) failure += std::to_string(read.status_code) + ' ' + read.text + '\n';
+                    std::this_thread::sleep_for(5ms);
+                }
+            });
+        }
+        for (int i = 0; i < 40; ++i) {
+            const auto saved = post("edit", {{"path", "book.xlsx"}, {"revision", sha256_hex(bytes_of(path))},
+                {"edits", json::array({{{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "K20"}, {"values", i}}})}});
+            EXPECT_EQ(saved.status_code, 200) << saved.text;
+        }
+        done = true;
+    }
+    for (const auto& failure : failures) EXPECT_EQ(failure, "");
 }
 
 // 场景:版本过期、位置找不到、不能改的地方。期望:各有各的状态码,文件都不变。
@@ -279,25 +334,38 @@ TEST_F(DocumentsHttp, RefusesEditsItCannotMake) {
     const auto send = [&](const std::string& revision, const json& edit, const std::string& where = {}) {
         return post("edit", {{"path", "book.xlsx"}, {"revision", revision}, {"edits", json::array({edit})}}, where);
     };
-    const json comment{{"action", "add_comment"}, {"sheet", "销售"}, {"cell", "D9"}, {"text", "?"}};
-    EXPECT_EQ(send("000000000000", comment).status_code, 409);
+    const json filled{{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "D9"}, {"values", "?"}};
+    EXPECT_EQ(send("000000000000", filled).status_code, 409);
     const auto revision = sha256_hex(bytes);
-    const auto taken = send(revision, {{"action", "add_comment"}, {"sheet", "销售"}, {"cell", "B4"}, {"text", "?"}});
+    const auto taken = send(revision, {{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "H1"}, {"values", "?"}});
     EXPECT_EQ(taken.status_code, 422);
-    EXPECT_NE(json::parse(taken.text)["detail"].get<std::string>().find("already has a comment"), std::string::npos);
-    EXPECT_EQ(send(revision, comment, path_to_utf8(outside)).status_code, 403);
+    EXPECT_NE(json::parse(taken.text)["detail"].get<std::string>().find("is inside the merged cells G1:H1"), std::string::npos);
+    EXPECT_EQ(send(revision, filled, path_to_utf8(outside)).status_code, 403);
     EXPECT_EQ(post("undo", {{"path", "book.xlsx"}}, path_to_utf8(outside)).status_code, 403);
     EXPECT_EQ(post("edit", {{"path", "book.xlsx"}}).status_code, 400);
     EXPECT_EQ(bytes_of(root() / "book.xlsx"), bytes);
-    EXPECT_EQ(send(revision, comment).status_code, 200);
+    EXPECT_EQ(send(revision, filled).status_code, 200);
 }
 
-// 场景:普通浏览器用的 daemon。期望:批注能看,不能改。
+// 场景:「让 AI 改」少了要求、少了选中的内容、种类不认识,以及一个模型都没配置。
+// 期望:前三种说缺东西,不去问模型;没有模型时说清原因。
+TEST_F(DocumentsHttp, SuggestionNeedsContentAndAModel) {
+    start(true);
+    const json content{{"paragraphs", {{{"paragraph", 1}, {"text", "第一段"}}}}};
+    EXPECT_EQ(post("edit-suggestion", {{"kind", "word"}, {"content", content}}).status_code, 400);
+    EXPECT_EQ(post("edit-suggestion", {{"kind", "word"}, {"request", "改短一点"}}).status_code, 400);
+    EXPECT_EQ(post("edit-suggestion", {{"kind", "slides"}, {"content", content}, {"request", "改短一点"}}).status_code, 400);
+    const auto refused = post("edit-suggestion", {{"kind", "word"}, {"content", content}, {"request", "改短一点"}});
+    EXPECT_EQ(refused.status_code, 502) << refused.text;
+    EXPECT_FALSE(json::parse(refused.text)["error"].get<std::string>().empty());
+}
+
+// 场景:普通浏览器用的 daemon。期望:内容能看,不能改。
 TEST_F(DocumentsHttp, BrowserDaemonCannotEdit) {
     start(false);
     const auto bytes = acecode_test::documents::fixture("features.docx");
     write(root() / "in.docx", bytes);
-    EXPECT_EQ(get("comments", "in.docx").status_code, 200);
+    EXPECT_EQ(get("outline", "in.docx").status_code, 200);
     EXPECT_EQ(post("edit", {{"path", "in.docx"}, {"revision", sha256_hex(bytes)}, {"edits", json::array()}}).status_code, 403);
 }
 

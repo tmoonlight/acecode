@@ -3,13 +3,12 @@
 #include "ooxml/edit_params.hpp"
 #include "ooxml/xml_spans.hpp"
 #include "sheet_edit.hpp"
-#include "word_comments.hpp"
 #include "word_model.hpp"
 
 #include <algorithm>
 #include <string_view>
 
-// 撤销一次修改(docs/documents.md)。Excel 的单元格和批注在 sheet_edit.cpp 里换回,这里管 Word 正文和其余部件。
+// 撤销一次修改(docs/documents.md)。Excel 的单元格在 sheet_edit.cpp 里换回,这里管 Word 正文和其余部件。
 
 namespace acecode::documents {
 namespace {
@@ -137,21 +136,19 @@ std::vector<std::string> restore_word(Package& package, const Package& before, c
     const auto expected = pieces_of(*now);
     wanted.front() = expected.front(); // 文档开头声明的命名空间只会越加越多,后来加的内容可能用得到
     auto text = restored_text(wanted, expected, pieces_of(*document));
-    auto parts = restore_word_comments(package, document->part, before, after);
-    parts.push_back(document->part);
     package.write(document->part, std::move(text));
-    return parts;
+    return {document->part};
 }
 
 bool ends_with(const std::string& text, std::string_view tail) {
     return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-// 其余部件(表格的列名……)只能整个换回。登记表、人员表、备注框只会越加越多,留着现在的。
+// 其余部件(表格的列名……)只能整个换回。登记表只会越加越多,留着现在的。
 void restore_others(Package& package, const Package& before, const Package& after, const std::vector<std::string>& done) {
     for (const auto& part : before.parts()) {
         if (std::find(done.begin(), done.end(), part) != done.end()) continue;
-        if (part == "[Content_Types].xml" || ends_with(part, ".rels") || ends_with(part, ".vml") || ends_with(part, "/people.xml") || ends_with(part, "/calcChain.xml")) continue;
+        if (part == "[Content_Types].xml" || ends_with(part, ".rels") || ends_with(part, "/calcChain.xml")) continue;
         const auto wanted = before.read(part);
         const auto expected = after.read(part);
         if (wanted == expected) continue;

@@ -279,7 +279,7 @@ const SideChatConversation = forwardRef(function SideChatConversation({
       <div
         ref={transcriptRef}
         className="ace-side-chat-transcript ace-scrollbar"
-        // 文件链接右键可复制路径、在资源管理器中显示;不提供「添加到会话」,
+        // 文件链接右键可复制路径、在资源管理器中显示;不提供「引用」,
         // 那会把文件塞进主会话的输入框。
         data-file-link-root="true"
         data-file-link-cwd={fileLinkCwd}
@@ -368,7 +368,6 @@ export function SideChatWindow({
   onSendConfirm,
   onSendCancel,
   onStartSend,
-  focusRequest = 0,
   // 顶栏「侧边聊天」按钮:打开时从它放大出来,最小化时缩回它。
   launcherRef = null,
   // 会话切换时窗口直接出现 / 消失,不播动画。
@@ -514,15 +513,6 @@ export function SideChatWindow({
     };
   }, [open]);
 
-  // 主会话里「发到侧边对话」后,把光标放到引用之后,直接接着写问题。
-  useEffect(() => {
-    if (!open || !focusRequest) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      conversationRef.current?.focusInput();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [open, focusRequest]);
-
   const startPointer = (event, direction = '') => {
     if (event.button !== 0 || pointerRef.current) return;
     if (!direction && event.target.closest('button, a, input, textarea')) return;
@@ -663,16 +653,16 @@ export function SideChatWindow({
 
 // 详情面板页签里的侧边聊天:与悬浮窗口是同一份对话(同一个控制器),只是换了外壳。
 // 停靠 / 弹出只换展示,不结束正在生成的回答;这里的 effect 清理也不碰控制器。
-export function SideChatPanel({ focusRequest = 0, onClear, ...conversationProps }) {
+export function SideChatPanel({ onClear, ...conversationProps }) {
   const conversationRef = useRef(null);
 
-  // 页签显示出来、或主会话「发到侧边对话」之后,光标进输入框。
+  // 页签显示出来之后,光标进输入框。
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       conversationRef.current?.focusInput();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [focusRequest]);
+  }, []);
 
   return (
     <section

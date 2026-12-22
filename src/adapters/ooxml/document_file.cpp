@@ -67,10 +67,17 @@ std::error_code write_document_file(const std::string& path, const std::string& 
 #endif
     if (std::fclose(file.release()) != 0) return io_error();
 #ifdef _WIN32
-    const bool installed = mode == DocumentFileMode::Create
-        ? ::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)
-        : ::ReplaceFileW(target.c_str(), tmp.c_str(), nullptr, 0, nullptr, nullptr);
-    if (!installed) return {static_cast<int>(::GetLastError()), std::system_category()};
+    // 页面定时查版本号、杀毒软件扫描都会占住文件几毫秒,等一下再换;一直占着的才算被别的程序打开。
+    for (int left = 8;; --left) {
+        const bool installed = mode == DocumentFileMode::Create
+            ? ::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)
+            : ::ReplaceFileW(target.c_str(), tmp.c_str(), nullptr, 0, nullptr, nullptr);
+        if (installed) break;
+        const auto error = ::GetLastError();
+        const bool held = error == ERROR_SHARING_VIOLATION || error == ERROR_UNABLE_TO_REMOVE_REPLACED;
+        if (!held || left == 0) return {static_cast<int>(error), std::system_category()};
+        ::Sleep(25);
+    }
 #else
     if (mode == DocumentFileMode::Replace) {
         if (::rename(tmp.c_str(), target.c_str()) != 0) return io_error();

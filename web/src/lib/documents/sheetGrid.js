@@ -8,6 +8,8 @@
 import { officePreviewLogicalSize } from '../officePreviewZoom.js';
 
 const MIN_VIEW = 120;
+const COLUMN_REACH = 4; // 离边线这么近就能拖
+const ROW_REACH = 3;
 
 const loadControl = async () => {
   await Promise.all([import('x-data-spreadsheet/dist/xspreadsheet.css'), import('x-data-spreadsheet/dist/xspreadsheet.js')]);
@@ -89,6 +91,31 @@ export async function createSheetGrid(host, { tabs, zoom, onChange = () => {}, c
   sheet.on('cell-selected', () => onChange());
   sheet.on('cells-selected', () => onChange());
 
+  // 离这一点最近的边线是第几列(行)的右边(下边),-1 是最前面那条。隐藏的列与前一列共用一条,算前一列的。
+  const edgeNear = (len, sizeOf, scrolled, point, reach) => {
+    let edge = -scrolled;
+    let near = Math.abs(point - edge) <= reach ? { at: -1, size: 0, edge } : null;
+    for (let at = 0; at < len && edge <= point + reach; at += 1) {
+      const size = sizeOf(at);
+      edge += size;
+      if (size && Math.abs(point - edge) <= Math.min(reach, near ? Math.abs(point - near.edge) : reach)) near = { at, size, edge };
+    }
+    return near && near.edge >= 0 ? near : null;
+  };
+  const edgesAt = (clientX, clientY) => {
+    const { cols, rows, scroll } = sheet.data;
+    const { left, top, width, height } = sheet.getTableOffset();
+    const box = host.getBoundingClientRect();
+    const x = (clientX - box.left) / zoom() - left;
+    const y = (clientY - box.top) / zoom() - top;
+    if ((x < 0 && y < 0) || x > width || y > height) return {};
+    return {
+      x, y,
+      column: x > -COLUMN_REACH ? edgeNear(cols.len, (at) => cols.getWidth(at), scroll.x, x, COLUMN_REACH) : null,
+      row: y > -ROW_REACH ? edgeNear(rows.len, (at) => rows.getHeight(at), scroll.y, y, ROW_REACH) : null,
+    };
+  };
+
   const grid = {
     get index() { return control.datas.indexOf(sheet.data); },
     get selection() { return range(sheet.data.selector.range); },
@@ -160,12 +187,16 @@ export async function createSheetGrid(host, { tabs, zoom, onChange = () => {}, c
     cellRect(row, column) {
       return grid.rectOf(sheet.data.merges.getFirstIncludes(row, column) ?? { sri: row, sci: column, eri: row, eci: column });
     },
-    // 切到某张表并选中一格,看不见时滚过去。
-    goTo(index, row, column) {
+    showSheet(index) {
       if (control.datas[index] !== sheet.data && bottombar) bottombar.clickSwap2(bottombar.items[index]);
+    },
+    // 切到某张表并选中一格(给了 end 就选到那一格为止),看不见时滚过去。
+    goTo(index, row, column, end) {
+      grid.showSheet(index);
       const { data } = sheet;
       if (row >= data.rows.len || column >= data.cols.len) return;
       sheet.selector.set(row, column);
+      if (end && (end.eri > row || end.eci > column)) sheet.selector.setEnd(end.eri, end.eci, false);
       const { left, top, width, height } = data.getRect({ sri: row, sci: column, eri: row, eci: column });
       const table = sheet.getTableOffset();
       if (left < 0 || left + width > table.width) data.scrollx(beforeEdge(Math.max(0, data.cols.sumWidth(0, column) - table.width / 3)), () => {});
@@ -195,6 +226,30 @@ export async function createSheetGrid(host, { tabs, zoom, onChange = () => {}, c
       const box = host.getBoundingClientRect();
       const scale = zoom();
       return sheet.data.getCellRectByXY((clientX - box.left) / scale, (clientY - box.top) / scale);
+    },
+    // 屏幕上这一点压着哪条能拖的边线:哪一列(行)、现在多宽、这条线在 host 里的位置和长度。合并的格子里面没有边线。
+    borderAt(clientX, clientY) {
+      const { x, y, column, row } = edgesAt(clientX, clientY);
+      const { ri, ci } = x >= 0 && y >= 0 ? grid.cellAtPoint(clientX, clientY) : {};
+      const merged = ri >= 0 && ci >= 0 ? sheet.data.merges.getFirstIncludes(ri, ci) : null;
+      const across = x >= 0 && column?.edge > 0 && !(merged && merged.sci <= column.at && column.at < merged.eci) ? column : null;
+      const down = y >= 0 && row?.edge > 0 && !(merged && merged.sri <= row.at && row.at < merged.eri) ? row : null;
+      const near = across && (!down || Math.abs(x - across.edge) <= Math.abs(y - down.edge)) ? across : down;
+      if (!near) return null;
+      const { left, top, width, height } = sheet.getTableOffset();
+      const scale = zoom();
+      const [from, length] = near === across ? [left, top + height] : [top, left + width];
+      return { column: near === across, at: near.at, size: near.size, edge: (from + near.edge) * scale, length: length * scale, scale };
+    },
+    // 在表头上双击隐藏的列(行)旁边的线:显示出来。
+    showHiddenAt(clientX, clientY) {
+      const { x, y, column, row } = edgesAt(clientX, clientY);
+      const [edge, lines] = y < 0 ? [column, sheet.data.cols] : [x < 0 && row, sheet.data.rows];
+      if (!edge || !lines.isHide(edge.at + 1)) return;
+      let next = edge.at + 1;
+      while (lines.isHide(next)) next += 1;
+      lines.unhide(next);
+      grid.resize();
     },
     // 屏幕上这一点是不是已经选中的单元格:右键点在选区外面时先改选那一格。
     selectAt(clientX, clientY) {

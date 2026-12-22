@@ -346,11 +346,11 @@ try {
   await panel.mouse.down();
   await panel.mouse.move(bounds.right - 1, y, { steps: 10 });
   await panel.mouse.up();
-  await panel.getByRole('button', { name: '引用到聊天', exact: true }).click();
+  await panel.getByRole('button', { name: '引用', exact: true }).click();
   await main.locator('[data-main-composer="true"]').getByText(/^target\.js(?::1)?$/).waitFor();
   console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框');
 
-  // ── 面板窗口里对 Word、Excel 提要求 → 卡片进主窗口的输入框,编号画在面板窗口的预览里 ──
+  // ── 面板窗口里对 Word、Excel 写批注 → 卡片进主窗口的输入框,编号画在面板窗口的预览里 ──
   const panelFile = (name) => panel.locator(`.ace-file-tree [data-desktop-file-path="${name}"]`);
   const ask = async (text) => {
     await panel.locator('.ace-selection-action-popover textarea').fill(text);
@@ -371,7 +371,7 @@ try {
   await panel.mouse.down();
   await panel.mouse.move(words.right - 1, words.top + words.height / 2, { steps: 10 });
   await panel.mouse.up();
-  await panel.getByRole('button', { name: '向 AI 提要求', exact: true }).click();
+  await panel.locator('.ace-selection-action-popover').getByRole('button', { name: '批注', exact: true }).click();
   await ask('写短一点');
   await composerCard('report.docx 第 2 段').waitFor();
   await numbers.waitFor();
@@ -379,7 +379,7 @@ try {
   await panelFile('book.xlsx').click();
   await panel.locator('[data-sheet-address]').waitFor();
   assert.equal(await panel.locator('.ace-document-format, .ace-sheet-field').count(), 0);
-  await panel.locator('.ace-sheet-bar').getByRole('button', { name: '向 AI 提要求' }).click();
+  await panel.locator('.ace-sheet-bar').getByRole('button', { name: '批注' }).click();
   await ask('改成城市');
   await composerCard('book.xlsx 销售!A1').waitFor();
   await numbers.waitFor();
@@ -389,7 +389,7 @@ try {
   await numbers.waitFor({ state: 'detached' });
   await panelFile('src/target.js').click();
   await panel.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
-  console.log('[pass] 面板窗口里对 Word、Excel 提的要求进了主窗口的输入框,编号两边一致');
+  console.log('[pass] 面板窗口里对 Word、Excel 写的批注进了主窗口的输入框,编号两边一致');
 
   // ── 主窗口切会话 → 面板窗口跟着切 ─────────────────────────────────────
   await openSession(other);

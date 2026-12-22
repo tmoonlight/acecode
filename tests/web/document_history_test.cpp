@@ -9,9 +9,9 @@ using acecode::web::DocumentHistory;
 TEST(DocumentHistory, StepsBackAndForth) {
     DocumentHistory history;
     EXPECT_FALSE(history.next("a", false));
-    history.record("a", "0", "1", false);
-    history.record("a", "1", "2", true);
-    history.record("a", "2", "3", false);
+    history.record("a", "0", "1");
+    history.record("a", "1", "2");
+    history.record("a", "2", "3");
     auto step = history.next("a", false);
     ASSERT_TRUE(step);
     EXPECT_EQ(*step->after, "3");
@@ -20,10 +20,9 @@ TEST(DocumentHistory, StepsBackAndForth) {
     history.moved("a", step->id, false); // 同一步报告两次(两个窗口同时按)只算一次
     step = history.next("a", false);
     EXPECT_EQ(*step->before + *step->after, "12");
-    EXPECT_TRUE(step->comments_only);
     history.moved("a", step->id, false);
     EXPECT_EQ(*history.next("a", true)->after, "2");
-    history.record("a", "1", "x", false);
+    history.record("a", "1", "x");
     EXPECT_FALSE(history.available("a").redo);
     const auto latest = history.next("a", false);
     history.moved("a", latest->id, false);
@@ -35,7 +34,7 @@ TEST(DocumentHistory, StepsBackAndForth) {
 // 期望:每份最多留 30 步;超过上限先丢最久没动的文件,正在改的这份至少还能退一步。
 TEST(DocumentHistory, StaysWithinItsLimits) {
     DocumentHistory history;
-    for (int i = 0; i < 40; ++i) history.record("a", std::to_string(i), std::to_string(i + 1), false);
+    for (int i = 0; i < 40; ++i) history.record("a", std::to_string(i), std::to_string(i + 1));
     int steps = 0;
     while (const auto step = history.next("a", false)) {
         history.moved("a", step->id, false);
@@ -44,8 +43,8 @@ TEST(DocumentHistory, StaysWithinItsLimits) {
     EXPECT_EQ(steps, 30);
 
     const std::size_t big = 20 * 1024 * 1024;
-    history.record("b", std::string(big, 'b'), std::string(big, 'c'), false);
-    history.record("c", std::string(big, 'd'), std::string(big, 'e'), false);
+    history.record("b", std::string(big, 'b'), std::string(big, 'c'));
+    history.record("c", std::string(big, 'd'), std::string(big, 'e'));
     EXPECT_FALSE(history.available("a").redo);
     EXPECT_FALSE(history.available("b").undo);
     EXPECT_TRUE(history.available("c").undo);

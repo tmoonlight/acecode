@@ -554,7 +554,7 @@ export function createPanelWindowClient({
     status: () => status,
     start() { hello(); },
     sendBatch(batch) { if (status === 'attached') post('units', { batch }); },
-    // 面板里做的、要落到主窗口输入框上的动作(引用选中文字、批注、发到侧边聊天)。
+    // 面板里做的、要落到主窗口输入框上的动作(引用、批注)。
     sendIntent(name, args) {
       if (status !== 'attached') return false;
       post('intent', { name, args });

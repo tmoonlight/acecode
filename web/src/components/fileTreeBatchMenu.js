@@ -14,7 +14,7 @@ import { copyTextToSystemClipboard } from '../lib/systemClipboard.js';
 import { toast } from './Toast.jsx';
 
 const LABELS = {
-  [FILE_TREE_BATCH_ACTIONS.ADD_CONTEXT]: '添加到会话',
+  [FILE_TREE_BATCH_ACTIONS.ADD_CONTEXT]: '引用',
   [FILE_TREE_BATCH_ACTIONS.PREVIEW]: '预览文件',
   [FILE_TREE_BATCH_ACTIONS.COPY_RELATIVE_PATHS]: '复制相对路径',
   [FILE_TREE_BATCH_ACTIONS.COPY_ABSOLUTE_PATHS]: '复制绝对路径',
@@ -41,7 +41,7 @@ export function openFileTreeBatchMenu({
         fileTreeDropItems(outermostFileTreeEntries(entries), cwd),
         { cwd },
       );
-      toast(added ? { kind: 'ok', text: '已添加到会话' } : { kind: 'err', text: '输入框当前不可用' });
+      toast(added ? { kind: 'ok', text: '已引用' } : { kind: 'err', text: '输入框当前不可用' });
     },
     [FILE_TREE_BATCH_ACTIONS.PREVIEW]: () => onPreviewFiles?.(files),
     [FILE_TREE_BATCH_ACTIONS.COPY_RELATIVE_PATHS]: () => copyLines(entries.map(entry => entry.path)),

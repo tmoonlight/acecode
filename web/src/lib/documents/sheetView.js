@@ -156,15 +156,36 @@ function grow(sheet) {
   sheet.cols.len = Math.max(sheet.cols.len || 0, 26, columns + 5);
 }
 
+// 列宽以默认字体的一个数字为单位,中文字体的数字宽一点。
+const columnUnit = (content) => (/[\u2e80-\uffff]|SimSun|DengXian/i.test(content.looks[0]?.font || '') ? 8 : 7);
+
+// 后台存的列宽(字符数)和行高(磅)。显示时再换回来是同一个像素数。
+export const storedSize = (content, column, size) => (column ? Math.trunc((size / columnUnit(content)) * 256) / 256 : size / PT);
+
+// 拖边线定下来的宽高,单位是界面上的像素。
+export function showSize(sheet, { column, first, last, size }) {
+  for (let at = first; at <= last; at += 1) {
+    if (column) {
+      sheet.cols[at] = { width: size };
+      (sheet.kept ??= {})[at] = size;
+    } else {
+      const line = sheet.rows[at] ??= { cells: {} };
+      line.height = size;
+      delete line.hide;
+    }
+  }
+}
+
+// columns、rows 是这张表里写了宽度、高度的全部,没写到的是默认的。
 function columnWidths(content, sheet, columns) {
-  // 列宽以默认字体的一个数字为单位,中文字体的数字宽一点。
-  const unit = /[\u2e80-\uffff]|SimSun|DengXian/i.test(content.looks[0]?.font || '') ? 8 : 7;
+  const unit = columnUnit(content);
+  sheet.cols = { len: sheet.cols.len };
   for (const [first, last, width, hidden] of columns) {
     for (let column = first; column <= Math.min(last, sheet.cols.len); column += 1) {
       sheet.cols[column - 1] = hidden || width === 0 ? { hide: true } : { ...(width != null && { width: Math.round(width * unit) }) };
     }
   }
-  // Excel 里放不下的字会盖到右边的空格子上,控件不会,所以这样的列放宽到能看见。
+  // Excel 里放不下的字会盖到右边的空格子上,控件不会,所以这样的列放宽到能看见。在这里拖过的(kept)照拖的。
   const merged = new Set(sheet.merges.map((merge) => merge.slice(0, merge.indexOf(':'))));
   for (const [row, { cells }] of Object.entries(sheet.rows)) {
     if (row === 'len') continue;
@@ -172,7 +193,7 @@ function columnWidths(content, sheet, columns) {
       const column = Number(key);
       const { text, kind, look } = cells[column];
       const next = cells[column + 1];
-      if (!text || sheet.cols[column]?.hide || (kind === 's' && next?.kind) || content.looks[look]?.wrap || merged.has(cellName(Number(row), column))) continue;
+      if (!text || sheet.cols[column]?.hide || (sheet.kept?.[column] && sheet.kept[column] === sheet.cols[column]?.width) || (kind === 's' && next?.kind) || content.looks[look]?.wrap || merged.has(cellName(Number(row), column))) continue;
       const lines = text.includes('\n') ? text.split('\n') : [text];
       const wanted = Math.round(Math.min(300, (Math.max(...lines.map(textWidth)) + 1) * 0.64 * (content.looks[look]?.size || 11) + 10));
       if (wanted > (sheet.cols[column]?.width ?? 72)) sheet.cols[column] = { width: wanted };
@@ -180,10 +201,12 @@ function columnWidths(content, sheet, columns) {
   }
 }
 
-function buildSheet(content, source) {
-  const sheet = { name: source.name, rows: {}, cols: {}, merges: source.merges || [], styles: content.palette.list, locked: !source.cells };
-  for (const cell of source.cells || []) putCell(content, sheet, cell);
-  for (const [row, height, hidden] of source.rows || []) {
+function rowHeights(sheet, rows) {
+  for (const line of Object.values(sheet.rows)) {
+    delete line.height;
+    delete line.hide;
+  }
+  for (const [row, height, hidden] of rows) {
     if (row > 1 << 20 || (!hidden && height == null)) continue;
     const line = sheet.rows[row - 1] ??= { cells: {} };
     if (hidden || height === 0) line.hide = true;
@@ -191,39 +214,61 @@ function buildSheet(content, source) {
   }
   // 没写行高、里面有换行的行按行数撑开,Excel 打开时也会这样。
   for (const [row, line] of Object.entries(sheet.rows)) {
-    if (line.height || line.hide) continue;
+    if (row === 'len' || line.height || line.hide) continue;
     const lines = Math.max(1, ...Object.values(line.cells).map(({ text }) => text.split('\n').length));
     if (lines > 1) sheet.rows[row].height = Math.max(DEFAULT_ROW, lines * 19 + 6);
   }
+}
+
+function buildSheet(content, source, kept) {
+  const sheet = { name: source.name, rows: {}, cols: {}, merges: source.merges || [], styles: content.palette.list, locked: !source.cells, kept };
+  for (const cell of source.cells || []) putCell(content, sheet, cell);
+  rowHeights(sheet, source.rows || []);
   grow(sheet);
   applyMerges(content, sheet);
   columnWidths(content, sheet, source.columns || []);
   return sheet;
 }
 
-export function buildWorkbook({ styles, date1904, sheets }) {
+// shown 是换掉的那一份。
+export function buildWorkbook({ styles, date1904, sheets }, shown) {
   const content = { looks: styles, date1904, palette: new Palette() };
-  content.sheets = sheets.map((sheet) => buildSheet(content, sheet));
+  content.sheets = sheets.map((sheet) => buildSheet(content, sheet, shown?.sheets.find(({ name }) => name === sheet.name)?.kept));
   return content;
 }
 
-// 把自己一次修改动过的格子换上。返回 false 表示对不上,要整份重读。
+// 这一格写了什么、什么样子。公式只看公式:算出来的数跟着别的格子变,不算动过它。
+const written = (looks, cell) => JSON.stringify([cell?.formula ?? [cell?.kind || '', cell?.value ?? ''], looks[cell?.look || 0]]);
+
+// 把自己一次修改动过的格子换上。返回 false 表示对不上,要整份重读。content.touched 是真正动过的地方,撤销后跳过去看。
 export function patchWorkbook(content, { styles, sheets }) {
   if (!content.palette || sheets.some(({ name }) => !content.sheets.some((sheet) => sheet.name === name))) return false;
+  const before = content.looks;
   if (styles) {
     content.looks = styles;
     content.palette.forget();
   }
-  for (const { name, cells } of sheets) {
+  content.touched = null;
+  for (const { name, cells, rows, columns } of sheets) {
     const sheet = content.sheets.find((item) => item.name === name);
+    const touched = [];
     for (const cell of cells) {
+      const at = () => sheet.rows[cell[0] - 1]?.cells[cell[1] - 1];
+      const old = written(before, at());
       putCell(content, sheet, cell);
+      if (written(content.looks, at()) !== old) touched.push([cell[0] - 1, cell[1] - 1]);
       const { text } = sheet.rows[cell[0] - 1].cells[cell[1] - 1] ?? {};
       const line = sheet.rows[cell[0] - 1];
       if (text?.includes('\n')) line.height = Math.max(line.height || DEFAULT_ROW, text.split('\n').length * 19 + 6);
     }
+    if (rows) rowHeights(sheet, rows);
     grow(sheet);
     applyMerges(content, sheet);
+    if (columns) columnWidths(content, sheet, columns);
+    if (content.touched?.range || (!touched.length && (content.touched || !(rows || columns)))) continue;
+    const [first, last] = [touched[0], touched.at(-1)];
+    const whole = first && (last[0] - first[0] + 1) * (last[1] - first[1] + 1) === touched.length;
+    content.touched = { sheet: name, range: first && { sri: first[0], sci: first[1], eri: (whole ? last : first)[0], eci: (whole ? last : first)[1] } };
   }
   return true;
 }

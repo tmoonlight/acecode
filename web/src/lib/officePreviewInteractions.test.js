@@ -31,7 +31,7 @@ run('Word preview keeps browser zoom centered on the visible viewport', () => {
   const wordPreview = source('../components/documents/WordPreview.jsx');
   const styles = source('../styles/globals.css');
   assert.match(wordPreview, /function WordPreview[\s\S]*useOfficePreviewZoom\(path, shellRef\)/);
-  assert.match(wordPreview, /className="ace-side-docx-renderer"[\s\S]*style=\{\{[\s\S]*zoom,[\s\S]*\}\}/);
+  assert.match(wordPreview, /className="ace-side-docx-renderer"[^>]*style=\{\{ zoom \}\}/);
   assert.doesNotMatch(wordPreview, /100\s*\/\s*zoom/);
   assert.match(styles, /\.ace-side-docx-renderer\s*\{[\s\S]*width:\s*100%;/);
   assert.match(wordPreview, /ref=\{viewportRef\}[\s\S]*className="ace-side-docx-preview"/);

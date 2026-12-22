@@ -818,6 +818,7 @@ struct WebServer::Impl {
     void register_html_site();
     void register_slides();
     void register_documents();
+    void register_edit_suggestions();
     crow::response serve_html_site(const crow::request& req);
     HtmlSiteRegistry html_sites;
     void register_speech_recognition();

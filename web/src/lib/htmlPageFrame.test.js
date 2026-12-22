@@ -120,7 +120,7 @@ function withoutComments(text) {
 }
 
 // 场景:选中脚本生成的元素、被脚本克隆出重复编号的元素、普通标题、省略结束标签的段落。
-// 期望:前两种只能交给 AI 编辑;标题全部能力都有;段落能改样式但不能直接改字或包链接。
+// 期望:前两种只能引用或批注;标题全部能力都有;段落能改样式但不能直接改字或包链接。
 {
   const h1 = { tag: 'h1', textLeaf: true, hasEndTag: true };
   const p = { tag: 'p', textLeaf: false, hasEndTag: false };

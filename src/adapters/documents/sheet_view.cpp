@@ -42,6 +42,32 @@ double points(std::string_view text) {
 
 bool is_on(std::string_view text) { return text == "1" || text == "true"; }
 
+// [行, 高(磅)或 null, 隐藏]
+json rows_json(const Sheet& sheet) {
+    auto rows = json::array();
+    for (const auto& row : sheet.rows()) {
+        XmlTag tag;
+        XmlScanner(sheet.text(), row.begin).next(tag);
+        const auto height = tag.value("ht");
+        const bool hidden = is_on(tag.value("hidden"));
+        if (!height.empty() || hidden) rows.push_back({row.number, height.empty() ? json() : json(points(height)), hidden});
+    }
+    return rows;
+}
+
+// [第一列, 最后一列, 宽(字符)或 null, 隐藏]
+json columns_json(const Sheet& sheet) {
+    const auto& doc = sheet.frame();
+    auto columns = json::array();
+    for (const int item : doc.children(doc.child(doc.root(), "cols"), "col")) {
+        const auto& node = doc.node(item);
+        const auto width = node.value("width");
+        columns.push_back({std::atoi(node.value("min").c_str()), std::atoi(node.value("max").c_str()),
+                           width.empty() ? json() : json(points(width)), is_on(node.value("hidden"))});
+    }
+    return columns;
+}
+
 json sheet_json(const Workbook& workbook, int index, const json& styles) {
     const auto* sheet = workbook.sheet(index);
     json out{{"name", workbook.sheets()[static_cast<std::size_t>(index)].name}};
@@ -52,27 +78,9 @@ json sheet_json(const Workbook& workbook, int index, const json& styles) {
     }
     out["cells"] = std::move(cells);
 
-    // [行, 高(磅)或 null, 隐藏]
-    auto rows = json::array();
-    for (const auto& row : sheet->rows()) {
-        XmlTag tag;
-        XmlScanner(sheet->text(), row.begin).next(tag);
-        const auto height = tag.value("ht");
-        const bool hidden = is_on(tag.value("hidden"));
-        if (!height.empty() || hidden) rows.push_back({row.number, height.empty() ? json() : json(points(height)), hidden});
-    }
-    out["rows"] = std::move(rows);
-
-    // [第一列, 最后一列, 宽(字符)或 null, 隐藏]
+    out["rows"] = rows_json(*sheet);
+    out["columns"] = columns_json(*sheet);
     const auto& doc = sheet->frame();
-    auto columns = json::array();
-    for (const int item : doc.children(doc.child(doc.root(), "cols"), "col")) {
-        const auto& node = doc.node(item);
-        const auto width = node.value("width");
-        columns.push_back({std::atoi(node.value("min").c_str()), std::atoi(node.value("max").c_str()),
-                           width.empty() ? json() : json(points(width)), is_on(node.value("hidden"))});
-    }
-    out["columns"] = std::move(columns);
     auto merges = json::array();
     for (const auto& area : sheet->merged()) if (!area.single()) merges.push_back(range_name(area));
     out["merges"] = std::move(merges);
@@ -144,7 +152,14 @@ std::optional<json> workbook_changes(const std::string& before, const std::strin
             if (same_place) ++left;
             ++right;
         }
-        if (!cells.empty()) out["sheets"].push_back({{"name", info.name}, {"cells", std::move(cells)}});
+        json changed{{"name", info.name}, {"cells", std::move(cells)}};
+        auto rows = rows_json(*now);
+        auto columns = columns_json(*now);
+        if (rows != rows_json(*was) || columns != columns_json(*was)) {
+            changed["rows"] = std::move(rows);
+            changed["columns"] = std::move(columns);
+        }
+        if (!changed["cells"].empty() || changed.contains("rows")) out["sheets"].push_back(std::move(changed));
     }
     if (auto looks = cell_looks(*package, book->part()); looks != cell_looks(*old_package, old_book->part())) out["styles"] = std::move(looks);
     return out;

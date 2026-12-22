@@ -852,8 +852,8 @@ export const InputBar = forwardRef(function InputBar({
     return () => window.removeEventListener(SESSION_REFERENCE_DROP_EVENT, onDrop);
   }, [currentSessionId, sessionReferenceDropEnabled, t]);
 
-  // 右侧文件树里的行拖到本输入框(或多选后右键「添加到会话」):在光标处插入 @路径 引用,
-  // 一次可以是多个;效果同逐个「添加到会话」。
+  // 右侧文件树里的行拖到本输入框(或多选后右键「引用」):在光标处插入 @路径 引用,
+  // 一次可以是多个;效果同逐个「引用」。
   const acceptFileTreeDrop = useStableCallback((event) => {
     const detail = event.detail;
     if (disabled || !detail || detail.handled || detail.kind !== 'composer') return;

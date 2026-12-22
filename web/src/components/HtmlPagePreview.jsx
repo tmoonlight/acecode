@@ -57,7 +57,7 @@ import { HtmlEditToolbar } from './HtmlEditToolbar.jsx';
 import { toast } from './Toast.jsx';
 
 const HISTORY_LIMIT = 100;
-// 选区的工具栏只有「AI 编辑」。
+// 选区的工具栏只有「引用」和「批注」。
 const REGION_CAPS = Object.freeze({});
 const HISTORY_MERGE_MS = 1000;
 
@@ -88,12 +88,15 @@ function safeExternalUrl(value) {
   }
 }
 
-function pinSelectionContext(selectionContext) {
+// 给了 rect 是在它旁边写批注,没给是直接引用。
+function pinSelectionContext(selectionContext, rect = null) {
   const detail = {
-    action: DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT,
+    action: rect ? DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION : DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT,
     target: null,
     handled: false,
     selectionContext,
+    rect,
+    anchor: 'selection',
   };
   window.dispatchEvent(new CustomEvent(DESKTOP_CONTEXT_ACTION_EVENT, { detail }));
   if (!detail.handled) toast({ kind: 'err', text: '输入框当前不可用' });
@@ -374,7 +377,7 @@ export default function HtmlPagePreview({
     const caps = htmlElementCapabilities(info, record);
     if (!caps.text) {
       if (info.text) {
-        toast({ kind: 'info', text: caps.mapped ? '这个元素不能直接改文字' : '这部分由脚本生成,请用 AI 编辑' });
+        toast({ kind: 'info', text: caps.mapped ? '这个元素不能直接改文字' : '这部分由脚本生成,请用批注说明怎么改' });
       }
       return;
     }
@@ -461,7 +464,13 @@ export default function HtmlPagePreview({
     setAttributeWithHistory(record, info.sid, 'src', src);
   }, [selectedRecord, setAttributeWithHistory]);
 
-  const aiEdit = useCallback(() => {
+  // 框里的位置换成窗口里的。
+  const frameRect = ({ x, y, w = 0, h = 0 }) => {
+    const { left, top } = iframeRef.current.getBoundingClientRect();
+    return { left: left + x, top: top + y, right: left + x + w, bottom: top + y + h, width: w, height: h };
+  };
+
+  const pickElement = useCallback((annotate) => {
     const { info, record, caps } = selectedRecord();
     if (!info) return;
     const source = textRef.current;
@@ -492,30 +501,32 @@ export default function HtmlPagePreview({
         kind: 'text',
       });
     }
-    pinSelectionContext(context);
+    pinSelectionContext(context, annotate ? frameRect(info.rect) : null);
   }, [activeTextRange, contentRevision, selectedRecord, sourcePath]);
 
   // 拖出的选区:作为「选区」引用加进输入框,正文带选区里元素的源码行号与片段。
-  const aiEditRegion = useCallback(() => {
+  const pickRegion = useCallback((annotate) => {
     const context = createHtmlRegionContext({
       path: sourcePath, region: regionRef.current, source: textRef.current, index: indexRef.current,
     });
     if (!context) return;
-    if (typeof onAddContext === 'function' && onAddContext(context) !== false) {
-      toast({ kind: 'ok', text: '已将选区添加到聊天' });
+    if (annotate) {
+      pinSelectionContext(context, frameRect(regionRef.current.rect));
+    } else if (typeof onAddContext === 'function' && onAddContext(context) !== false) {
+      toast({ kind: 'ok', text: '已引用' });
     } else {
       toast({ kind: 'err', text: '输入框当前不可用' });
     }
   }, [onAddContext, sourcePath]);
 
-  const quoteText = useCallback((selected) => {
+  const quoteText = useCallback((selected, rect = null) => {
     pinSelectionContext(createSelectionContext({
       text: selected,
       selectedText: selected,
       path: sourcePath,
       kind: 'text',
       view: 'rendered',
-    }));
+    }), rect);
   }, [sourcePath]);
 
   // ---- 框内消息 ----------------------------------------------------------------
@@ -568,13 +579,16 @@ export default function HtmlPagePreview({
       leadingItems.push(
         { id: 'html_page_copy', label: '复制', group: 'html-page',
           onSelect: () => copyTextToSystemClipboard(selected, window, { allowEmpty: false }) },
-        { id: 'html_page_quote', label: '引用到聊天', group: 'html-page', onSelect: () => quoteText(selected) },
+        { id: 'html_page_quote', label: '引用', group: 'html-page', onSelect: () => quoteText(selected) },
+        { id: 'html_page_annotate', label: '批注', group: 'html-page', onSelect: () => quoteText(selected, frameRect(message)) },
       );
     }
-    if (editingRef.current && regionRef.current) {
-      leadingItems.push({ id: 'html_page_ai_edit', label: 'AI 编辑', group: 'html-page', onSelect: aiEditRegion });
-    } else if (editingRef.current && selectionRef.current) {
-      leadingItems.push({ id: 'html_page_ai_edit', label: 'AI 编辑', group: 'html-page', onSelect: aiEdit });
+    const pick = editingRef.current && !selected.trim() && (regionRef.current ? pickRegion : selectionRef.current && pickElement);
+    if (pick) {
+      leadingItems.push(
+        { id: 'html_page_quote', label: '引用', group: 'html-page', onSelect: () => pick(false) },
+        { id: 'html_page_annotate', label: '批注', group: 'html-page', onSelect: () => pick(true) },
+      );
     }
     openDesktopContextMenu({
       target: element,
@@ -658,6 +672,7 @@ export default function HtmlPagePreview({
         setRegion((previous) => {
           const rect = normalizeHtmlRegion({ rect: message.rect })?.rect;
           if (!previous || !rect) return previous;
+          if (regionRef.current) regionRef.current = { ...regionRef.current, rect }; // 批注框照滚动以后的位置放
           const a = previous.rect;
           if (a.x === rect.x && a.y === rect.y && a.w === rect.w && a.h === rect.h) return previous;
           return { ...previous, rect };
@@ -673,6 +688,7 @@ export default function HtmlPagePreview({
       case 'rect':
         setSelection((previous) => {
           if (!previous || previous.sid !== message.sid || !message.rect) return previous;
+          if (selectionRef.current?.sid === message.sid) selectionRef.current = { ...selectionRef.current, rect: message.rect };
           const a = previous.rect || {};
           const b = message.rect;
           if (a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h) return previous;
@@ -685,7 +701,7 @@ export default function HtmlPagePreview({
       case 'textEditRejected':
         if (Number(message.sid) !== pendingTextEditRef.current) break;
         pendingTextEditRef.current = 0;
-        toast({ kind: 'info', text: '这段文字已被页面脚本改动,请用 AI 编辑' });
+        toast({ kind: 'info', text: '这段文字已被页面脚本改动,请用批注说明怎么改' });
         break;
       case 'textEditStarted':
         setTextEditing(true);
@@ -747,7 +763,7 @@ export default function HtmlPagePreview({
       )}
       {editActive && region && !selection && (
         <HtmlEditToolbar info={{ kind: 'region', rect: region.rect }} caps={REGION_CAPS} bounds={bounds}
-          onAiEdit={aiEditRegion} />
+          onQuote={() => pickRegion(false)} onAnnotate={() => pickRegion(true)} />
       )}
       {editActive && selection && caps && (
         <HtmlEditToolbar
@@ -756,7 +772,8 @@ export default function HtmlPagePreview({
           bounds={bounds}
           textEditing={textEditing}
           range={textEditing && textRange?.sid === selection.sid ? textRange : null}
-          onAiEdit={aiEdit}
+          onQuote={() => pickElement(false)}
+          onAnnotate={() => pickElement(true)}
           onStyle={applyStyle}
           onEditText={() => (textEditing ? endTextEdit() : beginTextEdit(selection.sid))}
           onLink={applyLink}

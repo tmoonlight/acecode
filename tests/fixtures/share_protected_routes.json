@@ -384,12 +384,12 @@
     "path": "/api/documents/workbook"
   },
   {
-    "method": "GET",
-    "path": "/api/documents/comments"
+    "method": "POST",
+    "path": "/api/documents/edit"
   },
   {
     "method": "POST",
-    "path": "/api/documents/edit"
+    "path": "/api/documents/edit-suggestion"
   },
   {
     "method": "POST",

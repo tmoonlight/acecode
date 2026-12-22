@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clearCells, commitCell, formatCells, pasteCells, relocateCell } from './sheetEdits.js';
+import { sheetRequest, wordRequest } from './documentAi.js';
+import { clearCells, commitCell, draggedLines, formatCells, pasteCells, relocateCell, resizeLines } from './sheetEdits.js';
 import { buildWorkbook, cellAt, cellInput, parseClipboardTable, patchWorkbook } from './sheetView.js';
 
 const LOOKS = [
@@ -102,4 +103,63 @@ test('a pasted block, a cleared range and a format are one change each', () => {
   assert.deepEqual([shown(content, 1, 1), cellAt(content, 'S', 1, 1).look], ['', 6], '清空不动格式');
   assert.equal(clearCells(content, 'S', { sri: 5, sci: 5, eri: 9, eci: 9 }), null);
   assert.deepEqual(formatCells('S', { sri: 2, sci: 0, eri: 2, eci: 25, wholeRows: true }, { bold: true }).edits, [{ action: 'format', sheet: 'S', range: '3:3', bold: true }]);
+});
+
+test('dragging a border changes that line, or every line of a selected block', () => {
+  // 场景:整列选中了 B:D,拖其中一列的边线;再拖没选中的 F 列;再拖一行。
+  // 期望:选中的几列一起变,没选中的只变自己,写进文件的宽度换回来还是同样的像素。
+  const content = workbook([[1, 1, 0, 'n', 1]]);
+  const columns = { sri: 0, eri: 99, sci: 1, eci: 3, wholeColumns: true, wholeRows: false };
+  assert.deepEqual(draggedLines(columns, { column: true, at: 2 }), { column: true, first: 1, last: 3 });
+  assert.deepEqual(draggedLines(columns, { column: true, at: 5 }), { column: true, first: 5, last: 5 });
+  assert.deepEqual(draggedLines(columns, { column: false, at: 2 }), { column: false, first: 2, last: 2 });
+  const wide = resizeLines(content, 'S', { column: true, first: 1, last: 3, size: 121 });
+  assert.equal(wide.edits[0].range, 'B:D');
+  wide.show(content);
+  assert.deepEqual([content.sheets[0].cols[1].width, content.sheets[0].cols[3].width], [121, 121]);
+  patchWorkbook(content, { sheets: [{ name: 'S', cells: [], columns: [[2, 4, wide.edits[0].width, false]] }] });
+  assert.equal(content.sheets[0].cols[2].width, 121);
+  const high = resizeLines(content, 'S', { column: false, first: 2, last: 2, size: 40 });
+  assert.deepEqual(high.edits, [{ action: 'resize', sheet: 'S', range: '3:3', height: 30 }]);
+});
+
+test('a column the user made narrow is not widened again', () => {
+  // 场景:很长的数字原本会让列自动放宽,用户把它拖窄,随后别处的修改让整份重新读一遍。
+  // 期望:重读之后仍是拖过的宽度。回归表现:一保存就弹回原来的宽度。
+  const cells = [[1, 1, 0, 'n', 123456789012345]];
+  const content = workbook(cells);
+  const own = content.sheets[0].cols[0]?.width;
+  resizeLines(content, 'S', { column: true, first: 0, last: 0, size: 30 }).show(content);
+  const again = buildWorkbook({ styles: LOOKS, date1904: false, sheets: [{ name: 'S', cells, rows: [], columns: [[1, 1, 30 / 7, false]] }] }, content);
+  assert.ok(own > 60);
+  assert.equal(again.sheets[0].cols[0].width, 30);
+});
+
+test('undo knows which cells changed', () => {
+  // 场景:后台说动了两格,其中一格只是跟着算、内容没变。期望:只指向真正变了的那一格;只改列宽时指向那张表。
+  const content = workbook([[1, 1, 0, 'n', 1], [3, 2, 0, 'n', 5]]);
+  patchWorkbook(content, { sheets: [{ name: 'S', cells: [[1, 1, 0, 'n', 1], [3, 2, 0, 'n', 6]] }] });
+  assert.deepEqual(content.touched, { sheet: 'S', range: { sri: 2, sci: 1, eri: 2, eci: 1 } });
+  patchWorkbook(content, { sheets: [{ name: 'S', cells: [], columns: [[1, 1, 20, false]] }] });
+  assert.deepEqual(content.touched, { sheet: 'S', range: undefined });
+});
+
+test('the AI can fill empty cells but not overwrite ones outside the selection', () => {
+  // 场景:选中 A1:B1 让 AI 改,它写到右边和下面。期望:空格子可以填,已有内容的格子不许碰,整次不执行。
+  const content = workbook([[1, 1, 0, 'n', 1], [1, 2, 0, 'n', 2], [2, 1, 0, 'n', 3]]);
+  const { build } = sheetRequest(content.sheets[0], { sri: 0, sci: 0, eri: 0, eci: 1 });
+  assert.deepEqual(build([{ action: 'set_cells', cell: 'B1', values: [[4, '=A1']] }]).edits, [{ action: 'set_cells', sheet: 'S', cell: 'B1', values: [[4, '=A1']] }]);
+  assert.throws(() => build([{ action: 'set_cells', cell: 'A1', values: [[1], [2]] }]), /选区外面/);
+  assert.throws(() => build([{ action: 'clear', range: 'A1:A2' }]), /选区外面/);
+  assert.throws(() => build([{ action: 'delete_rows', range: '1:1' }]), /格式不对/);
+  assert.throws(() => build([{ action: 'format', range: 'A1' }]), /格式不对/);
+});
+
+test('the AI changes only the selected words of a paragraph', () => {
+  // 场景:选中第 2 段里的「二」两个字中的一个。期望:只换这一处;指向别的段落的指令不执行。
+  const content = { paragraphs: [{ text: '第一段' }, { text: '第二段,第二次' }, { text: '第三段' }], styles: [] };
+  const request = wordRequest(content, { first: 2, last: 2, selected: [4, 6], target: { paragraph: 2, match: '第二', start: 4 } });
+  assert.deepEqual([request.content.selected, request.content.before, request.content.after], ['第二', '第一段', '第三段']);
+  assert.deepEqual(request.build([{ action: 'replace_selection', text: '第 2 ' }]).edits, [{ action: 'set_text', paragraph: 2, text: '第二段,第 2 次' }]);
+  assert.throws(() => request.build([{ action: 'set_text', paragraph: 3, text: '改别处' }]), /格式不对/);
 });

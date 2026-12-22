@@ -157,11 +157,11 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, urlOf
   snapshot('everything');
   check('notes are stored', (await store('s=>s.slide.notes')) === '讲三分钟');
 
-  // ---- 加入对话、让 AI 改 ----
+  // ---- 引用、让 AI 改 ----
   await thumb(0).click();
   await page.mouse.click(...await at(640, 300));
   await page.mouse.click(...await at(640, 300), { button: 'right' });
-  await page.getByRole('menuitem', { name: '加入对话' }).click();
+  await page.getByRole('menuitem', { name: '引用', exact: true }).click();
   check('a selection can be added to the chat', /^Slide 1\n- shape id \d+/.test(await page.evaluate(() => window.chatContexts[0]?.text || '')), await page.evaluate(() => window.chatContexts));
   modelReplies.text = '{"note":"已缩短标题","edits":[{"op":"text","story":"s1.t1","paragraphs":["四季度回顾"]}]}';
   await page.locator('.ace-slide-float').getByRole('button', { name: '让 AI 改' }).click();

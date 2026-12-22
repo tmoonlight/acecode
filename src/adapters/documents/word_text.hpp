@@ -77,11 +77,13 @@ std::string joined(const std::string& first, const std::string& second);
 
 std::string with_style(const std::string& paragraph, const std::string& style_id);
 
-// 在整段文字的第 at 个字节处放一个不占位置的标记(批注的起止)。opening 时紧挨着后面的字放,否则紧跟着前面的字放。
-std::string with_marker(const std::string& paragraph, const FieldStack& fields, std::size_t at, bool opening, const std::string& marker);
-
-// 一截文字写成 run 里的内容:制表符和段内换行写成各自的元素。
-std::string run_content(const std::string& prefix, const std::string& text);
+// 不算空白的字,每个带着它在原文里的位置。页面画出来的空白与文件里的写法不同,两边都按这个数。
+struct VisibleCharacter {
+    char32_t code = 0;
+    std::size_t begin = 0;
+    std::size_t end = 0;
+};
+std::vector<VisibleCharacter> visible_characters(std::string_view text);
 
 // 跟在 model 后面的新段落:沿用段落和文字格式;style_id 非空时只用这个样式。
 std::string new_paragraph(const std::string& model, const std::string& style_id, const std::string& text);

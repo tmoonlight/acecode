@@ -2,11 +2,12 @@
 //
 // 选中格子时焦点一直在那个看不见的输入框里,打字就是改这一格,中文输入法也照常组字。
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { editProblemMessage } from '../../lib/documents/documentComments.js';
+import { editProblemMessage } from '../../lib/documents/editProblems.js';
 import { cellInput, parseClipboardTable } from '../../lib/documents/sheetView.js';
 import { clearCells, formatCells, pasteCells } from '../../lib/documents/sheetEdits.js';
 import { SlidePopover } from '../slides/SlideControls.jsx';
 import { DocumentFormatBar } from './DocumentFormatBar.jsx';
+import { historyKey } from './useDocumentEditing.js';
 
 const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
 const FORMAT_KEYS = { b: 'bold', i: 'italic', u: 'underline' };
@@ -58,7 +59,10 @@ export function useSheetEditing({ store, gridRef, editable, run }) {
   // 输入框和公式栏共用。返回 true 表示已经处理。
   const onEditingKey = (event) => {
     const { key, shiftKey } = event;
-    if (key === 'Enter' && event.altKey) {
+    const history = historyKey(event.nativeEvent);
+    if (history) {
+      if (history === 'undo') void run(() => store.undoInput());
+    } else if (key === 'Enter' && event.altKey) {
       const { selectionStart: from, selectionEnd: to, value } = event.target;
       store.type(`${value.slice(0, from)}\n${value.slice(to)}`, { caret: from + 1 });
     } else if (key === 'Enter') finish(shiftKey ? -1 : 1, 0);

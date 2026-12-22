@@ -6,16 +6,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { editingHistoryAction } from '../../lib/editingHistoryShortcuts.js';
 import { isWindowsRedoKey } from '../../lib/htmlPageFrame.js';
 import { isDismissShortcut, isMacShortcutHost } from '../../lib/shortcutBindings.js';
-import { editProblemMessage } from '../../lib/documents/documentComments.js';
+import { editProblemMessage } from '../../lib/documents/editProblems.js';
 import { formatText, inputFor, joinParagraph, lockedReason, removeText } from '../../lib/documents/wordEdits.js';
-import { numberOf, paragraphAt, paragraphElement, wordCommentDraft, wordSelection } from '../../lib/documents/wordParagraphs.js';
+import { numberOf, paragraphAt, paragraphElement, wordSelection, wordTarget } from '../../lib/documents/wordParagraphs.js';
 import { matchedParagraph, objectCount, offsetAt, paragraphLength, pointAt, readParagraph, replaceText, writeParagraph } from '../../lib/documents/wordText.js';
 import { documentWriting } from '../../lib/documents/useOpenedDocument.js';
 
 const SAME_WORD_MS = 600;
 const MAX_STEPS = 200;
 const FORMAT_KEYS = { b: 'bold', i: 'italic', u: 'underline' };
-const TOOLBAR = '.ace-document-format, .ace-slide-popover';
+const TOOLBAR = '.ace-document-format, .ace-slide-popover, .ace-slide-float';
+const PICKED = 'ace-document-picked'; // 选中的文字自己标着时用的名字(::highlight)
 const BUSY_FIELD = `input, textarea, ${TOOLBAR}`;
 const EDGE = 4; // 光标离段落上下边多近算第一行、最后一行
 
@@ -48,13 +49,14 @@ function caretFromPoint(x, y) {
   return range ? [range.startContainer, range.startOffset] : null;
 }
 
-export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, run, layout, onLayout }) {
+export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, run, layout, onLayout, onUnplaced }) {
   // 只有事件里用得到的状态:可输入的那一段、它的撤销步骤、最近的选区。
   const live = useRef({ element: null, steps: [], step: 0, target: null, spots: null }).current;
   const [hint, setHint] = useState(null);
   const [look, setLook] = useState(null);
+  const [picked, setPicked] = useState(null); // 选中的文字在 frame 里的 { center, top, bottom }
   const latest = useRef(null);
-  latest.current = { store, editable, onLayout };
+  latest.current = { store, editable, onLayout, onUnplaced };
 
   // 紧挨在一段下面的位置,出了可见范围就贴着边。
   const below = useCallback((element) => {
@@ -104,7 +106,7 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
         writeParagraph(next, text);
         next.setAttribute('contenteditable', 'true');
         next.setAttribute('spellcheck', 'false');
-        const active = document.activeElement; // 焦点在别的地方(字号框、写批注的框、对话框)时不抢
+        const active = document.activeElement; // 焦点在别的地方(字号框、对话框)时不抢
         if (!active || active === document.body || (shellRef.current.contains(active) && !active.closest(BUSY_FIELD))) {
           next.focus({ preventScroll: true });
           select(input.caret);
@@ -237,8 +239,7 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
       const number = numberOf(paragraphAt(range.startContainer));
       return number ? { paragraph: number } : null;
     }
-    const { action: _, ...place } = wordCommentDraft(range)?.edit ?? {};
-    return place.paragraph ? place : null;
+    return wordTarget(range);
   }, [hostRef, live]);
 
   const change = useCallback((edit) => {
@@ -263,6 +264,70 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
   const format = useCallback((edit) => change({ action: 'format', ...edit }), [change]);
   const setStyle = useCallback((style) => change({ action: 'set_style', style }), [change]);
 
+  // ---- 选中的文字 ------------------------------------------------------------------
+
+  // 选区按段落和字数记着(live.spots),点到别处的输入框里、内容重画之后都还找得到。
+  const pickedRange = useCallback(() => {
+    const ends = live.spots?.map(({ number, offset }) => {
+      const paragraph = paragraphElement(latest.current.store.content.host, number);
+      return paragraph ? pointAt(paragraph, offset) : null;
+    });
+    if (!ends?.every(Boolean)) return null;
+    const range = document.createRange();
+    range.setStart(...ends[0]);
+    range.setEnd(...ends[1]);
+    return range;
+  }, [live]);
+
+  const reselect = useCallback(() => {
+    const range = pickedRange();
+    if (!range) return;
+    (live.element ?? shellRef.current)?.focus({ preventScroll: true });
+    window.getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+  }, [live, pickedRange, shellRef]);
+
+  useLayoutEffect(() => {
+    const range = editable && look && !live.pressed ? pickedRange() : null;
+    const frame = frameRef.current?.getBoundingClientRect();
+    const rects = range && !range.collapsed
+      ? [...range.getClientRects()].filter(({ width, height, top, bottom }) => width && height && bottom > frame.top && top < frame.bottom) : [];
+    if (!rects.length) {
+      setPicked(null);
+      return;
+    }
+    setPicked({
+      center: (Math.min(...rects.map(({ left }) => left)) + Math.max(...rects.map(({ right }) => right))) / 2 - frame.left,
+      top: Math.max(0, Math.min(...rects.map(({ top }) => top)) - frame.top),
+      bottom: Math.min(frame.height, Math.max(...rects.map(({ bottom }) => bottom)) - frame.top),
+    });
+  }, [editable, frameRef, layout, live, look, pickedRange, store?.generation, store?.patches]);
+
+  // 光标去了别的输入框之后,选中的文字自己标着。返回取消的办法。
+  const markPicked = useCallback(() => {
+    const range = pickedRange();
+    if (!range || !window.CSS?.highlights) return undefined;
+    CSS.highlights.set(PICKED, new Highlight(range));
+    return () => CSS.highlights.delete(PICKED);
+  }, [pickedRange]);
+
+  // 选中的地方,交给 documentAi.js。不能改时在旁边说明原因,返回 null。
+  const pickedPlace = useCallback(() => {
+    const place = target();
+    if (!place || !live.spots) return null;
+    const { content } = store;
+    const { paragraph: first, to: last = first } = place;
+    for (let number = first; number <= last; number += 1) {
+      const reason = lockedReason(content, number);
+      if (reason) {
+        showHint(reason, paragraphElement(content.host, number) ?? shellRef.current);
+        return null;
+      }
+    }
+    const [from, to] = live.spots;
+    const part = place.match && from.number === first && to.number === first && to.offset > from.offset;
+    return { first, last, target: place, selected: part ? [from.offset, to.offset] : null };
+  }, [live, shellRef, showHint, store, target]);
+
   // ---- 换内容前后 ------------------------------------------------------------------
 
   // replace 把新画好的内容放上去。选区按段落和字数记住,换完放回原处。
@@ -273,16 +338,13 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     if (caret && input) input.caret = caret;
     // 去点字号框时选区就不在正文里了,用记着的那个。
     const mine = selection.rangeCount > 0 && hostRef.current.contains(selection.getRangeAt(0).commonAncestorContainer);
-    const spots = !input && (mine || selection.isCollapsed) ? live.spots : null;
+    const kept = !input && (mine || selection.isCollapsed);
     live.element = null;
     replace();
     sync();
-    const ends = spots?.map(({ number, offset }) => {
-      const paragraph = paragraphElement(latest.current.store.content.host, number);
-      return paragraph ? pointAt(paragraph, offset) : null;
-    });
-    if (ends?.every(Boolean) && !document.activeElement?.closest(BUSY_FIELD)) selection.setBaseAndExtent(...ends[0], ...ends[1]);
-  }, [caretOf, hostRef, live, sync]);
+    const range = kept && !document.activeElement?.closest(BUSY_FIELD) ? pickedRange() : null;
+    if (range) selection.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+  }, [caretOf, hostRef, live, pickedRange, sync]);
 
   useLayoutEffect(() => { if (store?.status === 'ready' && hostRef.current.firstChild === store.content.host) sync(); });
 
@@ -306,9 +368,13 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
       setHint(null);
       Object.assign(live, { pressed: true, pressedOn: event.target });
       live.element?.removeAttribute('contenteditable');
+      setPicked(null);
+      const selection = window.getSelection();
+      if (event.detail === 1 && !event.shiftKey && !selection.isCollapsed) selection.removeAllRanges(); // 从选中的文字里起拖是重新选,不是拖走这段文字
     };
-    const settle = ({ clientX, clientY }) => {
+    const settle = (event) => {
       if (!live.pressed) return;
+      const { clientX, clientY } = event;
       const on = live.pressedOn;
       Object.assign(live, { pressed: false, pressedOn: null });
       if (!host.isConnected) return;
@@ -334,14 +400,19 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
       }
       live.element?.setAttribute('contenteditable', 'true');
       finish();
+      if (picked && !place) latest.current.onUnplaced(event); // 页眉、文本框里的文字没有编号
       if (!single) return;
       const ready = paragraph && !lockedReason(store.content, place.first);
       const ends = ready && [[picked.startContainer, picked.startOffset], [picked.endContainer, picked.endOffset]]
         .map(([node, offset]) => (paragraph.contains(node) ? offsetAt(paragraph, node, offset) : paragraphLength(paragraph)));
       open(place.first, ends || [0, 0], picked.collapsed ? on.closest('p') : null);
     };
-    const onUp = (event) => { if (live.pressed) setTimeout(settle, 0, event); }; // 点在选中的文字上,松开之后选区才收起来
-    const onMove = (event) => { if (live.pressed && !(event.buttons & 1)) settle(event); }; // 在窗口外面松开的
+    const release = (event) => {
+      settle(event);
+      live.read?.(); // 拖的时候没有放浮动条,松开以后再看
+    };
+    const onUp = (event) => { if (live.pressed) setTimeout(release, 0, event); }; // 点在选中的文字上,松开之后选区才收起来
+    const onMove = (event) => { if (live.pressed && !(event.buttons & 1)) release(event); }; // 在窗口外面松开的
     const noDrag = (event) => event.preventDefault();
 
     const onBeforeInput = (event) => {
@@ -435,6 +506,7 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
       setLook(live.target ? lookOf(node, store.content) : null);
     };
     const schedule = () => { frame ||= requestAnimationFrame(read); };
+    live.read = schedule;
     schedule();
     document.addEventListener('selectionchange', schedule);
     return () => {
@@ -500,12 +572,15 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     let handled = true;
     if (name && (typing || event.target === shellRef.current)) format({ [name]: !look?.[name] });
     else if (!typing) {
-      handled = event.target === shellRef.current && (key === 'Delete' || key === 'Backspace') && window.getSelection().rangeCount > 0 && removeSelected();
+      handled = event.target === shellRef.current && window.getSelection().rangeCount > 0
+        && (key === 'Delete' || key === 'Backspace' ? removeSelected() : isDismissShortcut(event) && !!live.spots);
+      if (handled && isDismissShortcut(event)) unpick();
     } else if (isDismissShortcut(event)) {
       if (live.steps[0].text === store.input.original) restore(0);
       else store.content.stale = true; // 上次没存上的字,重画一遍才去得掉
       store.dropInput();
       sync();
+      unpick();
     } else if (store.typing && editingHistoryAction(event.nativeEvent) === 'undo') restore(live.step - 1);
     else if (store.typing && (editingHistoryAction(event.nativeEvent) || isWindowsRedoKey(event.nativeEvent, isMacShortcutHost()))) restore(live.step + 1);
     else if (command || event.altKey) handled = false;
@@ -532,7 +607,12 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     event.stopPropagation();
   };
 
-  return { hint, problem, look, format, setStyle, swap, onKeyDown };
+  return { hint, problem, look, picked, format, setStyle, swap, onKeyDown, reselect, markPicked, pickedPlace };
 }
 
 const inputHas = (element, target) => !!element && element.contains(target);
+
+function unpick() {
+  const selection = window.getSelection();
+  if (selection.rangeCount) selection.collapseToStart();
+}
