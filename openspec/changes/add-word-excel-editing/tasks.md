@@ -67,7 +67,7 @@
 
 ## 8. 整体验收
 
-- [ ] 8.1 对比 1.1 的基线,Windows x64 包增量不超过 0.5 MB,`web/package.json` 没有新增依赖
-- [ ] 8.2 用真实模型走完「读同事的批注 → 逐条修改 → 回复批注」,Word 和 Excel 各一次,最后用 Office 打开确认
-- [ ] 8.3 全部单测、`pnpm test`、五类静态检查和幻灯片浏览器脚本通过
-- [ ] 8.4 在 `CLAUDE.md` 加一行摘要和 `docs/documents.md` 的链接;`docs/documents.md` 写明没有验证过的平台和软件(WPS、macOS 版 Office)
+- [x] 8.1 对比 1.1 的基线,Windows x64 包增量不超过 0.5 MB,`web/package.json` 没有新增依赖
+- [x] 8.2 用真实模型走完「读同事的批注 → 逐条修改 → 回复批注」,Word 和 Excel 各一次,最后用 Office 打开确认
+- [x] 8.3 全部单测、`pnpm test`、五类静态检查和幻灯片浏览器脚本通过
+- [x] 8.4 在 `CLAUDE.md` 加一行摘要和 `docs/documents.md` 的链接;`docs/documents.md` 写明没有验证过的平台和软件(WPS、macOS 版 Office)

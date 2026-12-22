@@ -474,6 +474,7 @@ await import('./memorySettings.test.js');
 await import('../i18n/runtime.test.js');
 await import('./uiLocale.test.js');
 await import('./slashCommands.test.js');
+await import('./slides/showChannel.test.js');
 import './composerCommandSync.test.js';
 import './composerDropdownKeyboard.test.js';
 import './composerSelection.test.js';

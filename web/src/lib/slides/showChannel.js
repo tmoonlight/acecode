@@ -15,10 +15,21 @@ const channelFor = (id) => new BroadcastChannel(`acecode.slide-show.${id}`);
 
 // 页面活着就一直占着一把锁,对面排队等它:页面没了(关掉、重载、崩溃)锁自己放开。
 // 不用定时问答判断:窗口被挡住时定时器会慢到一分钟一次,会把好好的放映关掉。
-function holdLock(win, name) {
+// onHeld 在占到以后调。返回放开它的函数,还没占到时就是不要了。
+function holdLock(win, name, onHeld = () => {}) {
+  let stopped = false;
   let release = () => {};
-  win.navigator.locks?.request(name, () => new Promise((resolve) => { release = resolve; }));
-  return () => release();
+  const held = () => {
+    if (stopped) return undefined;
+    onHeld();
+    return new Promise((resolve) => { release = resolve; });
+  };
+  if (win.navigator.locks) win.navigator.locks.request(name, held);
+  else held();
+  return () => {
+    stopped = true;
+    release();
+  };
 }
 function whenReleased(win, name, callback) {
   const stop = new AbortController();
@@ -82,7 +93,6 @@ export class AudienceWindow {
 // 观众那边。onWelcome 只调一次;演讲者窗口没了就关掉自己。返回 { input, stop }。
 export function followShow(id, { onWelcome, onState, win = window }) {
   const channel = channelFor(id);
-  const unlock = holdLock(win, `acecode-show-${id}-audience`);
   const leave = () => closePanelWindow(win);
   let welcomed = false;
   let stopWatching = () => {};
@@ -96,8 +106,12 @@ export function followShow(id, { onWelcome, onState, win = window }) {
     }
   };
   const hello = () => { if (!welcomed) channel.postMessage({ type: 'hello' }); };
-  const timer = setInterval(hello, HELLO_RETRY_MS);
-  hello();
+  // 占到锁才报到:演讲者收到以后就去排这把锁,它要是先拿到,会以为这边已经关了。
+  let timer = 0;
+  const unlock = holdLock(win, `acecode-show-${id}-audience`, () => {
+    timer = setInterval(hello, HELLO_RETRY_MS);
+    hello();
+  });
   const bye = () => channel.postMessage({ type: 'bye' });
   win.addEventListener('pagehide', bye);
   return {
