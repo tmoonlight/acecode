@@ -1,14 +1,12 @@
 import './desktopOffice.test.js';
 import './desktopAccount.test.js';
 import './pageAnnotations.test.js';
-import './annotationChromeSuspension.test.js';
 import './pageAnnotationText.test.js';
-import './pageAnnotationTextField.test.js';
 import './annotationOutbox.test.js';
 import './pageAnnotationMessage.test.js';
 import './annotationEdit.test.js';
-import './annotationFocus.test.js';
 import './pageAnnotationCount.test.js';
+import './pageAnnotationChrome.test.js';
 import './pageAnnotationEditDialog.test.js';
 import './pageAnnotationPollRetryArchitecture.test.js';
 import './inviteLink.test.js';
@@ -481,4 +479,3 @@ import './composerSelection.test.js';
 
 // The hook fixture controls browser globals; isolate it from other test modules.
 runHookTest(process.execPath, [hookTestPath(new URL('./sessionTranscriptLoading.test.js', import.meta.url))], { stdio: 'inherit' });
-runHookTest(process.execPath, [hookTestPath(new URL('./pageAnnotationPopup.test.js', import.meta.url))], { stdio: 'inherit' });

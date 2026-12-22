@@ -403,6 +403,39 @@ renderer failure 时显示对应 ACECode 状态并隐藏 controller。
 > - 自动模式的裁决记录只取用户打的字和批注描述,不取网页原文。
 > - 批注不拦截、不取消任何导航,也不弹离开确认;文档换了以后旧记录只是降级。
 > - 保存后截的是视口图(缩略图 + 整屏图);一页的待发记录清空后整屏图随之释放。
+> - 批注的全部界面(工具条、卡片、气泡、下拉、确认框)都画在**被批注的网页里**,见下一节
+>   「批注界面画在网页里」。后文「宿主浮窗 / 可信浮窗 / PageAnnotationPopup」说的是旧做法。
+
+### 批注界面画在网页里
+
+以前工具条和卡片画在 ACECode 主界面上,再在原生浏览器窗口上挖洞露出来。窗口区域只有
+「有 / 没有」两种状态,孔边是硬边,阴影和圆角外侧会露出一圈主界面的底色,看上去是网页上
+多了个方框。批注的界面从不伸出网页区域,所以现在直接画成网页里的 div:
+
+- 工具条、卡片等挂在批注层自己的 closed shadow root 里,由宿主在隔离世界中执行,
+  网页脚本拿不到这些元素,网页的样式也进不来。代码在 `src/apps/desktop/`:
+  `page_annotation_chrome_runtime.hpp`(工具条、确认框、气泡)、
+  `page_annotation_card_runtime.hpp`(卡片)、`page_annotation_chrome_styles.hpp`(样式)。
+- 文案、主题颜色、字体、缩放由主界面随 `start` / `set_chrome` 的 `chrome` 字段送进去
+  (`web/src/lib/pageAnnotationChrome.js`),只送变化的部分;换了文档整份重送。
+  页内代码不写中文。只有命令带 `chrome` 时才附上这部分源码,轮询用的 `read` 不带。
+- 页内界面没有通往主界面的消息通道。选区、撤销、隐藏标记、退出等在页内直接完成;
+  保存、发送、全部丢弃要经过原生侧,页内把请求放进快照的 `intent`
+  (`{seq, client, type, description?, send?}`),主界面下一次 `read` 时取走执行,再用
+  `set_chrome` 的 `result` 告诉页内成败。`client` 是主界面这次挂载的编号,重载后的主界面
+  不会重复执行旧请求;15 秒没有回音时页内自己恢复可操作。
+- 批注界面里的键盘、鼠标事件在到达网页的监听之前就被截下。网页若在 window 的捕获阶段
+  更早装了监听,仍能看到在描述框里的按键。
+- 保存后要截一张不带界面的视口图,工具条等截图完成(或 2.5 秒)才重新出现。批注模式开着时
+  Agent 自己截的图会带上工具条。
+- 只有会伸出网页区域的主界面浮层(地址栏下拉、更多菜单、右键菜单、Toast 等)继续挖洞。
+  **新加的、不会伸出网页区域的浮层照批注的做法画进网页,不要再挖洞。**
+
+改这一块后跑 `pnpm --dir web test:annotations:browser`(真浏览器,不在 `pnpm test` 里)、
+`tests/desktop/page_annotation_{lifecycle,text}_smoke.mjs <Chromium 路径>` 和
+`PageAnnotationSessionTest.*`。
+
+### 最初的单条批注（#194）
 
 已加载网页的地址栏提供仅图标的批注入口。开启后点击一个元素，再点选框旁的 Annotate
 按钮，在覆盖原生浏览器的宿主浮窗中填写描述并保存。关闭浮窗取消当前草稿；退出模式
@@ -422,34 +455,31 @@ renderer failure 时显示对应 ACECode 状态并隐藏 controller。
   未知动作/字段、旧文档、旧回调和不匹配的目标被拒绝。
 - `src/apps/desktop/page_annotation_runtime.hpp` 由宿主执行，Windows 使用主框架的
   CDP isolated world，macOS 使用 `WKContentWorld`。运行时保存精确 DOM 引用及
-  document 身份，仅返回选框/浮窗意图、目标摘要和视口；描述不会注入网页。
-  闭合 shadow root 只有选框、控制按钮及图钉，没有第二套描述编辑器或消息通道。
+  document 身份，返回选框/卡片状态、目标摘要、视口和页内界面的请求（`intent`）。
 - `PageAnnotationSession::snapshot()` 返回 `document_id/active/popup/target/viewport/records/
   pending_count/revision`；记录包含稳定 `id/number/page_id/document_id`、`description`、
   `targets`、`differences`、`region`、`status`、`valid`。描述批注的真实属性差异为
   空数组、region 为 null、status 为 pending。返回值是快照，不授予修改已保存记录的能力。
   文档替换使旧记录失效，不按 locator 重新匹配。
 - `web/src/lib/pageAnnotations.js` 的 `createPageAnnotationController` 串行调用可信
-  bridge，绑定入队时的文档/目标身份，丢弃旧 revision 和卸载后的结果。
-  `web/src/components/PageAnnotations.jsx` 的 `PageAnnotationPopup` 使用现有
-  `data-ace-native-overlay="overlap"` 局部遮挡协议，在 Windows window region / macOS
-  layer mask 与 hit-test 路径上露出可信表单，不是聊天栏替代。遮挡孔按浮窗圆角挖出，
-  但被 Browser 边界裁掉的那一侧角落必须保持直角（`occlusion_rects[].square_corners`）：
-  给裁切边补圆角会在浮窗与网页交界处画出一段四分之一圆的接缝。选择状态通过宿主发起的
-  read 读取，不接受网页主动发来的特权请求。
+  bridge，绑定入队时的文档/目标身份，丢弃旧 revision 和卸载后的结果。选择状态通过宿主
+  发起的 read 读取，不接受网页主动发来的特权请求。
+
+下面这几段讲的是主界面浮层（菜单、下拉）在原生浏览器窗口上挖的孔，批注界面已不走这条路。
+被 Browser 边界裁掉的那一侧角落必须保持直角（`occlusion_rects[].square_corners`）：给裁切
+边补圆角会在浮窗与网页交界处画出一段四分之一圆的接缝。
 
 遮挡孔按浮窗自己的像素网格对齐：`CreateRoundRectRgn` 这类 native region 只能到整设备
 像素，用 `Math.round` 取整会把浮窗边缘那一条（正好带 1px 外框线）整条丢掉，表现为右下
 两边没有框线。所以孔的近边（左/上）取包住浮窗的像素，远边（右/下）再多留 1 个设备像素
 （`HOLE_FAR_EDGE_GUARD`）。孔不再向外扩宽：多出来的每一像素都会把 WebUI 的底色漏在浮窗
 外面，网页不是白底时就是一圈发白的锯齿。只有 `role="menu" | "listbox" | "tooltip"` 这类
-隐式浮窗还保留 1px（`NATIVE_SURFACE_IMPLICIT_OVERLAY_BLEED`）给自己的投影；注解卡片不自
-己外扩，靠对齐已经足够。需要显式控制的浮窗可写 `data-ace-native-overlay-bleed`，`"0"`
+隐式浮窗还保留 1px（`NATIVE_SURFACE_IMPLICIT_OVERLAY_BLEED`）给自己的投影。
+需要显式控制的浮窗可写 `data-ace-native-overlay-bleed`，`"0"`
 表示完全对齐 border box。
 
 代价要说清楚：window region 是 1 bit 的，浮窗圆角在网页上永远是一条 1 设备像素的硬边，
-做不到 CSS 那样的抗锯齿。要真正消除这条硬边，只能换掉"原生 WebView 挖洞"这套结构
-（例如 per-pixel alpha 的合成层），不属于本次范围。
+做不到 CSS 那样的抗锯齿，这也是批注界面改画进网页的原因。
 
 后续样式、文本、多目标/区域功能分别扩展上述运行时、原生草稿模型及可信浮窗，不要改走
 `selected_element`（它仍会创建聊天上下文）。截图、批量发送及完整导航确认由其他票负责；
@@ -526,8 +556,8 @@ Windows 翻译单元编译通过，`openspec validate add-html-page-annotations 
 新增验证：`pnpm --dir web test:annotations:browser` 启动独立临时 headless Chromium
 profile，覆盖全部属性、简写展开、真实差异、比例锁、同目标保存/取消、原始比较、
 过渡、克隆清理、ShadowRoot、trusted 鼠标输入与实际隔离运行时。可通过
-`ACECODE_TEST_BROWSER` 指定 Chromium 可执行文件。浮窗 JSX 行为由
-`node web/src/lib/pageAnnotationPopup.test.js` 覆盖，原生模型测试为
+`ACECODE_TEST_BROWSER` 指定 Chromium 可执行文件。页内卡片与工具条的
+行为由同一命令里的 `pageAnnotationChrome.browser.test.js` 覆盖，原生模型测试为
 `PageAnnotationSessionTest.*`。新增测试不使用共享原生 build 输出目录。
 
 2026-11-19 在 #195 独立工作树：原生模型 10/10、运行时/控制器、浮窗 JSX 4 项、

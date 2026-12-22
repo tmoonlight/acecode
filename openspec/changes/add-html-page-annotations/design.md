@@ -420,3 +420,16 @@ back to `#ffffff`) and `style_preview.previous_values` are additional snapshot
 fields used by the UI. `text`/`style` helpers gained `discardAll()`, and runtime
 `discard` reverts all text/style layers, clears pins, resets `original`,
 `markersHidden` and `modalSuspended`, and the session resets numbering to 1.
+
+## In-page annotation UI (2026-12-23)
+
+This supersedes every earlier mention of the host overlay for annotations
+(`PageAnnotationPopup`, `PageAnnotationSendBar`, `PageAnnotationTextField`, their
+native-overlay holes and the `page_background` snapshot field). A window region is
+one bit per pixel, so the overlay always showed a hard edge and a frame of WebUI
+colour around the toolbar. The toolbar, card, tooltips, dropdowns and discard dialog
+are now rendered inside the annotation layer's closed shadow root, in the isolated
+world. The WebUI passes labels and theme values through `start` / `set_chrome`, and
+the page asks for host work only through the `intent` field of the snapshot.
+Overlays that can extend beyond the page area keep using native-surface holes.
+Details: `docs/agent-browser.md`.

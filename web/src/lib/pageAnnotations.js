@@ -64,27 +64,3 @@ export function createPageAnnotationController({ pageId, invoke = runPageAnnotat
     dispose() { disposed = true; },
   };
 }
-
-export function pageAnnotationPopupPosition({ width, height, popupWidth, popupHeight, target, viewport }) {
-  const scaleX = viewport?.width > 0 ? width / viewport.width : 1;
-  const scaleY = viewport?.height > 0 ? height / viewport.height : 1;
-  const left = (target?.bounds?.x || 0) * scaleX;
-  const top = (target?.bounds?.y || 0) * scaleY;
-  const bottom = top + (target?.bounds?.height || 0) * scaleY;
-  const clamp = (value, available) => Math.max(8, Math.min(value, available - 8));
-  return {
-    left: clamp(left, width - popupWidth),
-    top: clamp(bottom + 8 + popupHeight <= height ? bottom + 8 : top - popupHeight - 8, height - popupHeight),
-  };
-}
-
-export function pageAnnotationPopupDragPosition({
-  startLeft, startTop, deltaX = 0, deltaY = 0,
-  width, height, popupWidth, popupHeight,
-}) {
-  const clamp = (value, available) => Math.max(8, Math.min(value, available - 8));
-  return {
-    left: clamp(startLeft + deltaX, width - popupWidth),
-    top: clamp(startTop + deltaY, height - popupHeight),
-  };
-}

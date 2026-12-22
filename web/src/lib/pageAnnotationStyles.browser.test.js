@@ -1,73 +1,18 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { extractRuntime as extract, openAnnotationBrowser } from './pageAnnotationBrowserHarness.js';
 
-const executable = process.env.ACECODE_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-assert.ok(fs.existsSync(executable), 'Set ACECODE_TEST_BROWSER to a Chromium-compatible browser executable');
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'acecode-annotation-styles-'));
-const child = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-  '--disable-background-mode', '--disable-breakpad', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
-const exited = once(child, 'exit');
-let socket;
-const pending = new Map();
-let sequence = 0;
-const request = (method, params = {}) => new Promise((resolve, reject) => {
-  const id = ++sequence;
-  const timeout = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 15000);
-  pending.set(id, { resolve, reject, timeout });
-  socket.send(JSON.stringify({ id, method, params }));
-});
-const extract = (name, delimiter) => fs.readFileSync(new URL(`../../../src/apps/desktop/${name}`, import.meta.url), 'utf8')
-  .split(`R"${delimiter}(`).slice(1).map(part => part.split(`)${delimiter}"`)[0]).join('');
 const styles = extract('page_annotation_style_runtime.hpp', 'ACESTYLES');
 const runtime = extract('page_annotation_runtime.hpp', 'ACEANNOTATION');
 const text = extract('page_annotation_text_runtime.hpp', 'ACETEXT');
-const globalStyles = fs.readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8');
-const popupStyles = globalStyles.slice(
-  globalStyles.indexOf('.ace-annotation-card {'),
-  globalStyles.indexOf('.ace-agent-browser-frame {'),
-);
+// 卡片样式和运行时一起进网页;源码是一个 JS 模板字符串,去掉首尾反引号就是样式表。
+const popupStyles = extract('page_annotation_chrome_styles.hpp', 'ACECSS').slice(1, -1);
 assert.ok(popupStyles.includes('.ace-annotation-card.is-adjusting'), 'annotation popup CSS must be present');
+const browser = await openAnnotationBrowser();
+const { request } = browser;
 let contextId;
-const evaluate = async expression => {
-  const response = await request('Runtime.evaluate', { expression, contextId, returnByValue: true, awaitPromise: true });
-  assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails));
-  return response.result.value;
-};
+const evaluate = expression => browser.evaluate(expression, contextId);
 try {
-  const portFile = path.join(profile, 'DevToolsActivePort');
-  const deadline = Date.now() + 20000;
-  let port;
-  while (!port && Date.now() < deadline) {
-    try {
-      const candidate = fs.readFileSync(portFile, 'utf8').split('\n')[0].trim();
-      if (/^\d+$/.test(candidate)) port = candidate;
-    } catch (error) {
-      if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error;
-    }
-    if (!port) await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  assert.ok(port, 'Headless browser did not expose its debugging endpoint');
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
-  socket.addEventListener('message', event => {
-    const message = JSON.parse(event.data);
-    const waiter = pending.get(message.id);
-    if (!waiter) return;
-    clearTimeout(waiter.timeout);
-    pending.delete(message.id);
-    if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
-    else waiter.resolve(message.result);
-  });
-  await once(socket, 'open');
-  await request('Page.enable');
-  const tree = await request('Page.getFrameTree');
-  contextId = (await request('Page.createIsolatedWorld', {
-    frameId: tree.frameTree.frame.id, worldName: 'acecode-annotation-style-tests', grantUniveralAccess: false,
-  })).executionContextId;
+  contextId = await browser.isolatedWorld('acecode-annotation-style-tests');
   await request('Emulation.setDeviceMetricsOverride', {
     width: 600, height: 500, deviceScaleFactor: 1, mobile: false,
   });
@@ -77,7 +22,7 @@ try {
     style.textContent = ${JSON.stringify(popupStyles)};
     document.head.append(style);
     document.body.innerHTML = \`
-      <form class="ace-annotation-card is-adjusting" style="--ace-annotation-adjust-width:380px;--ace-annotation-adjust-height:460px">
+      <div class="ace-annotation-layer"><form class="ace-annotation-card is-adjusting" style="--ace-annotation-adjust-width:380px;--ace-annotation-adjust-height:460px">
         <div class="ace-annotation-design">
           <div class="ace-annotation-row">
             <span>宽度</span>
@@ -101,7 +46,7 @@ try {
             </div>
           </div>
         </div>
-      </form>\`;
+      </form></div>\`;
   })()`);
   const popupLayout = await evaluate(`(() => {
     const rect = selector => {
@@ -412,20 +357,5 @@ try {
   await run('exit');
   console.log('[pass] set_modal_suspended suspends and resumes the in-page chrome through the real runtime');
 } finally {
-  for (const waiter of pending.values()) clearTimeout(waiter.timeout);
-  pending.clear();
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ id: ++sequence, method: 'Browser.close' }));
-    socket.close();
-  }
-  if (child.exitCode === null) {
-    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 3000))]);
-    if (child.exitCode === null) child.kill();
-  }
-  assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
-  try { await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
-  catch (error) {
-    if (!['EPERM', 'EBUSY'].includes(error.code)) throw error;
-    console.warn(`Temporary browser profile remains locked: ${profile}`);
-  }
+  await browser.close();
 }

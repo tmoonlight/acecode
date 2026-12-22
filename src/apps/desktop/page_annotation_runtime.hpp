@@ -3,7 +3,7 @@
 namespace acecode::desktop {
 
 inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
-((command, createTextPreview, createStyles) => {
+((command, createTextPreview, createStyles, createChrome) => {
   const key = '__acecodePageAnnotationsV1';
   let runtime = globalThis[key];
   if (runtime && command.action === 'start' && runtime.document_id !== command.document_id) {
@@ -38,6 +38,11 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     const styles = createStyles(rootDocument);
     let original = false;
     let markersHidden = false;
+    let chrome = null;
+    // 每开一份新草稿加一,页内卡片据此重建;编辑号为空表示这是一条新批注。
+    let draftId = 0;
+    let editingNumber = null;
+    let draftDescription = '';
     const host = document.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
     host.setAttribute('data-ace-annotation-overlay', '');
@@ -60,14 +65,6 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       const bounds = target.getBoundingClientRect();
       return {x:bounds.x, y:bounds.y, width:bounds.width, height:bounds.height};
     };
-    const pageBackground = () => {
-      for (const node of [document.body, document.documentElement]) {
-        if (!node) continue;
-        const color = getComputedStyle(node).backgroundColor;
-        if (color && color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return color;
-      }
-      return '#ffffff';
-    };
     const pagePoint = event => ({x:Math.max(0, event.clientX + scrollX), y:Math.max(0, event.clientY + scrollY)});
     const regionRect = (first, last) => ({x:Math.min(first.x, last.x), y:Math.min(first.y, last.y),
       width:Math.abs(last.x - first.x), height:Math.abs(last.y - first.y)});
@@ -84,6 +81,13 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       drag = null;
       hovered = null;
       open = false;
+      editingNumber = null;
+      draftDescription = '';
+    };
+    const cancelDraft = () => {
+      textPreview.cancel();
+      styles.cancel();
+      clearDraft();
     };
     const clearPins = () => {
       for (const pin of pins) {
@@ -179,17 +183,19 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
         pin.marker.style.top = `${bounds.y}px`;
         if (pin.outline) place(pin.outline, bounds);
       }
+      chrome?.sync();
     };
     const lifecycle = () => ({document_id:documentId,
       invalid_numbers:pins.filter(pin => pin.invalid).map(pin => pin.number)});
     const snapshot = () => {
       layout();
+      chrome?.refresh();
       const target = connected(selected) ? summary(selected) : null;
       return {...lifecycle(), active, popup:!!(target || region) && open, target,
         targets:targets.map(summary), region, selection_mode:selectionMode, original,
         markers_hidden:markersHidden, modal_suspended:modalSuspended,
         differences:[...textPreview.differences(), ...styles.differences()],
-        page_background:pageBackground(),
+        editing_number:editingNumber, intent:chrome?.intent() || null,
         viewport:{width:innerWidth, height:innerHeight, scroll_x:scrollX, scroll_y:scrollY}};
     };
     const select = event => {
@@ -198,9 +204,9 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       event.preventDefault();
       event.stopImmediatePropagation();
       if (open && selectionMode !== 'element') {
-        textPreview.cancel();
-        styles.cancel();
-        clearDraft();
+        // 正在保存的草稿不因为又点了一下网页而丢掉。
+        if (chrome?.escape()) return;
+        cancelDraft();
         layout();
         return;
       }
@@ -218,6 +224,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       selectedId = ids.get(target);
       styles.select(target, selectedId);
       selectionMode = null;
+      if (!open) draftId += 1;
       open = true;
       layout();
     };
@@ -265,6 +272,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
         selected = null;
         selectedId = '';
         selectionMode = null;
+        if (!open) draftId += 1;
         open = true;
       }
       layout();
@@ -294,21 +302,64 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       if (event.relatedTarget) return;
       dropHover();
     };
-    const escape = event => {
-      if (!active || modalSuspended || !event.isTrusted || event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
+    const leave = () => {
+      active = false;
+      markersHidden = false;
+      modalSuspended = false;
+      cancelDraft();
+      layout();
+    };
+    const stepBack = () => {
+      if (chrome?.escape()) return;
       if (selectionMode) {
         selectionMode = null;
         drag = null;
         layout();
-        return;
-      }
-      active = false;
-      textPreview.cancel();
-      styles.cancel();
-      clearDraft();
-      layout();
+      } else if (chrome && open) {
+        cancelDraft();
+        layout();
+      } else leave();
+    };
+    const escape = event => {
+      if (!active || modalSuspended || !event.isTrusted || event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      stepBack();
+    };
+    const setOriginal = enabled => {
+      original = enabled;
+      textPreview.setOriginal(original);
+      styles.setOriginal(original);
+    };
+    // 页内界面能做的事:取消、退出、隐藏标记、看原图、样式和文字预览都当场生效;
+    // 状态变化随下一次 read 回到原生侧。
+    const chromeEnv = {host, shadow, rootDocument, layout, dropHover, escape:stepBack, exit:leave,
+      dragging:() => !!drag,
+      state:() => ({active, open, selectionMode, draftId, selectedId, original, markersHidden, description:draftDescription}),
+      anchor:() => connected(selected) ? rect(selected) : region ? viewportRegion(region) : null,
+      tag:() => selected ? selected.localName.slice(0, 64) : '',
+      style:() => connected(selected) ? styles.describe(selected, selectedId) : null,
+      text:() => connected(selected) ? textPreview.describe(selected, selectedId) : {value:'', editable:false, error:''},
+      differences:() => [...textPreview.differences(), ...styles.differences()],
+      previewStyle(values, ratio) {
+        try { styles.preview(selected, selectedId, values, ratio); }
+        catch (error) { return String(error.message); }
+        layout();
+        return '';
+      },
+      previewText(value) {
+        const result = textPreview.preview(selected, selectedId, value);
+        layout();
+        return result.error || '';
+      },
+      cancel() { cancelDraft(); layout(); },
+      hideMarkers(enabled) { markersHidden = enabled; layout(); },
+      setOriginal(enabled) { setOriginal(enabled); layout(); },
+    };
+    const configureChrome = config => {
+      if (!config || typeof createChrome !== 'function') return;
+      chrome = chrome || createChrome(chromeEnv);
+      chrome.configure(config);
     };
     document.addEventListener('pointerdown', pointerDown, true);
     document.addEventListener('pointermove', pointerMove, true);
@@ -333,9 +384,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
         }
       }
       if (targets.some(target => removed(target, draftChains.get(target) || ancestors(target), records))) {
-        textPreview.cancel();
-        styles.cancel();
-        clearDraft();
+        cancelDraft();
       }
       if (invalidIds.size) {
         textPreview.invalidate?.(invalidIds);
@@ -357,6 +406,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(layout) : null;
     sizes?.observe(document.documentElement);
     runtime = Object.freeze({document_id:documentId, dispose() {
+      chrome?.dispose();
       textPreview.dispose();
       styles.dispose();
       mutations?.disconnect();
@@ -381,21 +431,21 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       }
       inspect(mutations?.takeRecords?.() || []);
       switch (next.action) {
-        case 'start': active = true; markersHidden = false; modalSuspended = false; hovered = null; break;
+        case 'start':
+          active = true;
+          markersHidden = false;
+          modalSuspended = false;
+          hovered = null;
+          configureChrome(next.chrome);
+          break;
         case 'read': break;
+        case 'set_chrome': configureChrome(next.chrome); break;
         case 'set_modal_suspended':
           modalSuspended = next.enabled === true;
           if (modalSuspended) hovered = null;
           break;
-        case 'exit':
-          textPreview.cancel();
-          styles.cancel();
-          active = false;
-          markersHidden = false;
-          modalSuspended = false;
-          clearDraft();
-          break;
-        case 'cancel': textPreview.cancel(); styles.cancel(); clearDraft(); break;
+        case 'exit': chrome?.settle(); leave(); break;
+        case 'cancel': chrome?.settle(); cancelDraft(); break;
         case 'hide_markers':
           markersHidden = next.enabled === true;
           break;
@@ -404,11 +454,10 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
           styles.discardAll();
           clearPins();
           clearDraft();
-          original = false;
           markersHidden = false;
           modalSuspended = false;
-          textPreview.setOriginal(false);
-          styles.setOriginal(false);
+          setOriginal(false);
+          chrome?.settle();
           break;
         case 'remove_pins': {
           const released = new Set(Array.isArray(next.numbers) ? next.numbers : []);
@@ -420,7 +469,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
           }
           break;
         }
-        case 'original': original = next.enabled; textPreview.setOriginal(original); styles.setOriginal(original); break;
+        case 'original': setOriginal(next.enabled); break;
         case 'preview_style': {
           if (!active || !open || selectionMode || !connected(selected) || selectedId !== next.target_id) return {error:'stale_target'};
           try { styles.preview(selected, selectedId, next.styles, next.ratio_lock); }
@@ -459,6 +508,8 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
           if (number === null || selectionMode) return {error:'stale_target'};
           const pin = pins.find(item => item.number === number);
           if (!pin || pin.invalid || !pin.targets.every(connected)) return {error:'stale_target'};
+          chrome?.settle();
+          cancelDraft();
           active = true;
           markersHidden = false;
           modalSuspended = false;
@@ -478,7 +529,9 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
             styles.select(selected, selectedId);
           }
           open = true;
-          layout();
+          draftId += 1;
+          editingNumber = number;
+          draftDescription = typeof next.description === 'string' ? next.description : '';
           break;
         }
         case 'save': {
@@ -487,6 +540,9 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
               JSON.stringify(targets.map(target => ids.get(target))) !== JSON.stringify(next.target_ids) ||
               (region ? !next.region || ['x','y','width','height'].some(field => region[field] !== next.region[field])
                 : next.region !== null) || !Number.isSafeInteger(next.number)) return {error:'stale_target'};
+          // 原生侧以为还在编辑旧记录、页内其实已经换成新草稿时不能存:会盖掉那条旧批注。
+          // 正在编辑的那条已被删除时,这份草稿按新批注存。
+          if (editingNumber !== next.number && pins.some(pin => pin.number === next.number || pin.number === editingNumber)) return {error:'stale_target'};
           if (original) return {error:'original_view_active'};
           const result = textPreview.save();
           if (result.error) return result;
@@ -513,6 +569,8 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
             pins.splice(previous, 1);
           }
           pins.push({number:next.number, targets:[...targets], chains:targets.map(ancestors), region, marker, outline:savedOutline, invalid:false});
+          if (editingNumber !== next.number) chrome?.hold();
+          chrome?.settle();
           clearDraft();
           return {...snapshot(), differences};
         }

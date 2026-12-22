@@ -1,5 +1,8 @@
 #pragma once
 
+#include "page_annotation_card_runtime.hpp"
+#include "page_annotation_chrome_runtime.hpp"
+#include "page_annotation_chrome_styles.hpp"
 #include "page_annotation_runtime.hpp"
 #include "page_annotation_text_runtime.hpp"
 #include "page_annotation_targets.hpp"
@@ -19,9 +22,15 @@
 
 namespace acecode::desktop {
 
+// 页内界面(工具条 / 卡片)只在命令带着 chrome 配置时才需要,其余命令不必带上它的源码。
 inline std::string page_annotation_runtime_expression(const nlohmann::json& payload) {
-    return std::string(kPageAnnotationRuntime) + "(" + payload.dump() + "," +
-        kPageAnnotationTextRuntime + "," + kPageAnnotationStyleRuntime + ")";
+    auto expression = std::string(kPageAnnotationRuntime) + "(" + payload.dump() + "," +
+        kPageAnnotationTextRuntime + "," + kPageAnnotationStyleRuntime;
+    if (payload.contains("chrome")) {
+        expression += std::string(",") + kPageAnnotationChromeRuntime + "(" +
+            kPageAnnotationChromeStyles + "," + kPageAnnotationCardRuntime + ")";
+    }
+    return expression + ")";
 }
 
 inline nlohmann::json page_annotation_remove_pins_payload(
@@ -99,7 +108,7 @@ public:
                 {"selection_mode", selection_mode_}, {"viewport", viewport_}, {"records", records},
                 {"page_shot", store_->page_shot(page_id_)},
                 {"pending_count", pending_count}, {"original", original_}, {"differences", differences_},
-                {"page_background", page_background_}, {"markers_hidden", markers_hidden_},
+                {"intent", intent_}, {"markers_hidden", markers_hidden_},
                 {"modal_suspended", modal_suspended_}, {"draft_description", draft_description_},
                 {"editing_record_id", editing_record_id_},
                 {"revision", revision_}};
@@ -212,10 +221,8 @@ public:
         region_ = nullptr;
         selection_mode_ = nullptr;
         differences_ = Json::array();
-        page_background_.clear();
-        editing_record_id_.clear();
-        editing_number_ = 0;
-        draft_description_.clear();
+        intent_ = nullptr;
+        end_editing();
         document_id_.clear();
         for (auto& record : store_->mutable_records(page_id_)) {
             record["valid"] = false;
@@ -254,7 +261,7 @@ public:
             action != "add_region" && action != "select_target" && action != "select_region" &&
             action != "preview_text" && action != "preview_style" && action != "original" &&
             action != "hide_markers" && action != "set_modal_suspended" && action != "discard" &&
-            action != "edit_record") {
+            action != "edit_record" && action != "set_chrome") {
             error = "Unsupported annotation action";
             return false;
         }
@@ -268,7 +275,8 @@ public:
                 !(action == "save" && (item.key() == "description" || item.key() == "target_id" ||
                                       item.key() == "target_ids" || item.key() == "region")) &&
                 !(action == "select_target" && item.key() == "target_id") &&
-                !(action == "edit_record" && item.key() == "record_id")) {
+                !(action == "edit_record" && item.key() == "record_id") &&
+                !((action == "start" || action == "set_chrome") && item.key() == "chrome")) {
                 error = "Unsupported annotation field";
                 return false;
             }
@@ -371,6 +379,10 @@ public:
             error = "Invalid marker visibility request";
             return false;
         }
+        if (command.contains("chrome") ? !command["chrome"].is_object() : action == "set_chrome") {
+            error = "Invalid annotation chrome";
+            return false;
+        }
         if (action == "set_modal_suspended" &&
             (!command.contains("enabled") || !command["enabled"].is_boolean())) {
             error = "Invalid modal suspension request";
@@ -384,11 +396,7 @@ public:
             return false;
         }
         // 只有编辑和保存要保留铅笔态；开始新批注、取消、退出都结束这次编辑。
-        if (action == "start" || action == "cancel" || action == "exit" || action == "discard") {
-            editing_record_id_.clear();
-            editing_number_ = 0;
-            draft_description_.clear();
-        }
+        if (action == "start" || action == "cancel" || action == "exit" || action == "discard") end_editing();
         pending_ = command;
         page_id_ = page_id;
         Json payload{{"action", action}, {"document_id", document_id_}};
@@ -410,7 +418,9 @@ public:
         if (action == "select_target") payload["target_id"] = command["target_id"];
         if (action == "edit_record") {
             payload["number"] = editing_number_;
+            payload["description"] = draft_description_;
         }
+        if (command.contains("chrome")) payload["chrome"] = command["chrome"];
         if (action == "preview_style") {
             payload["target_id"] = command["target_id"];
             payload["styles"] = command["styles"];
@@ -428,9 +438,7 @@ public:
         busy_ = false;
         poll_pending_ = false;
         ++poll_token_;
-        editing_record_id_.clear();
-        editing_number_ = 0;
-        draft_description_.clear();
+        end_editing();
         requests.cancel("Annotation navigation started");
     }
     bool pollable() const {
@@ -477,12 +485,12 @@ public:
             error = "Annotation action did not complete";
             return false;
         }
-        const bool changed = action == "save" || action == "original" || action == "discard" ||
+        bool changed = action == "save" || action == "original" || action == "discard" ||
             action == "hide_markers" || action == "set_modal_suspended" || active_ != result["active"] ||
             popup_ != result["popup"] || target_ != result["target"] || viewport_ != result["viewport"] ||
             targets_ != result["targets"] || region_ != result["region"] || selection_mode_ != result["selection_mode"] ||
             differences_ != result.value("differences", Json::array()) ||
-            page_background_ != result.value("page_background", std::string()) ||
+            intent_ != result.value("intent", Json()) || original_ != result.value("original", false) ||
             markers_hidden_ != result.value("markers_hidden", false) ||
             modal_suspended_ != result.value("modal_suspended", false);
         if (((action == "preview_style" || action == "preview_text") &&
@@ -515,9 +523,7 @@ public:
                     found = true;
                     break;
                 }
-                editing_record_id_.clear();
-                editing_number_ = 0;
-                draft_description_.clear();
+                end_editing();
                 // 记录在编辑期间被删掉时不能静默成功：那会把这次修改丢掉，
                 // 而界面已经退出编辑态。
                 if (!found) {
@@ -536,6 +542,13 @@ public:
         } else if (action == "discard") {
             store_->discard(page_id_);
         }
+        // 铅笔编辑可能已经在页内取消(点了卡片外面、按了 Esc)。原生侧若还记着那条旧记录,
+        // 下一条新批注就会用它的编号保存,把旧批注的内容盖掉。
+        if (!editing_record_id_.empty() && result.contains("editing_number") &&
+            result["editing_number"].is_null()) {
+            end_editing();
+            changed = true;
+        }
         active_ = result["active"].get<bool>();
         popup_ = result["popup"].get<bool>();
         target_ = result["target"];
@@ -545,7 +558,7 @@ public:
         viewport_ = result["viewport"];
         original_ = result.value("original", false);
         differences_ = targets_.empty() ? Json::array() : result.value("differences", Json::array());
-        page_background_ = result.value("page_background", std::string());
+        intent_ = result.value("intent", Json());
         markers_hidden_ = result.value("markers_hidden", false);
         modal_suspended_ = result.value("modal_suspended", false);
         if (changed) ++revision_;
@@ -555,13 +568,31 @@ public:
     void fail(std::uint64_t sequence) {
         if (sequence == sequence_) {
             busy_ = false;
-            editing_record_id_.clear();
-            editing_number_ = 0;
-            draft_description_.clear();
+            // 保存或轮询失败时草稿还开着,仍是在改同一条;只有没能进入编辑才结束编辑态。
+            if (pending_.is_object() && pending_.value("action", Json()) == "edit_record") end_editing();
         }
     }
 
 private:
+    void end_editing() {
+        editing_record_id_.clear();
+        editing_number_ = 0;
+        draft_description_.clear();
+    }
+
+    // 页内界面请求主界面代办的动作。它来自网页进程,形状不对就整条结果作废。
+    static bool valid_intent(const Json& intent) {
+        if (intent.is_null()) return true;
+        if (!intent.is_object() || !intent.contains("seq") || !intent["seq"].is_number_integer() ||
+            !intent.contains("client") || !intent["client"].is_string() ||
+            intent["client"].get_ref<const std::string&>().size() > 128 || !intent.contains("type")) return false;
+        const auto& type = intent["type"];
+        if (type == "send" || type == "discard") return true;
+        return type == "save" && intent.contains("description") && intent["description"].is_string() &&
+            intent["description"].get_ref<const std::string&>().size() <= 16384 &&
+            intent.contains("send") && intent["send"].is_boolean();
+    }
+
     static bool style_field(const std::string& field, bool difference = false) {
         if (field.empty() || field.find('|') != std::string::npos) return false;
         static const std::string fields = "|color|background-color|opacity|font-family|font-size|font-weight|"
@@ -627,9 +658,9 @@ private:
         if (result.contains("original") && !result["original"].is_boolean()) return false;
         if (result.contains("markers_hidden") && !result["markers_hidden"].is_boolean()) return false;
         if (result.contains("modal_suspended") && !result["modal_suspended"].is_boolean()) return false;
-        if (result.contains("page_background") &&
-            (!result["page_background"].is_string() ||
-             result["page_background"].get_ref<const std::string&>().size() > 128)) return false;
+        if (result.contains("intent") && !valid_intent(result["intent"])) return false;
+        if (result.contains("editing_number") && !result["editing_number"].is_null() &&
+            !result["editing_number"].is_number_integer()) return false;
         if (result.contains("differences")) {
             if (!result["differences"].is_array() || result["differences"].size() > 3136) return false;
             std::vector<std::pair<std::string, std::string>> seen;
@@ -695,7 +726,7 @@ private:
     std::uint64_t poll_token_ = 0;
     Json viewport_ = nullptr;
     Json differences_ = Json::array();
-    std::string page_background_;
+    Json intent_ = nullptr;
     // 铅笔路径（#217）：正在改哪一条、该条的页内编号与描述。
     std::string editing_record_id_;
     int editing_number_ = 0;

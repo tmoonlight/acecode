@@ -14,9 +14,9 @@ assert.equal(pageAnnotationPendingCount({
   records: [{ status: 'pending' }],
 }), 0, 'explicit native counts are authoritative');
 
-const sendBar = fs.readFileSync(new URL('../components/PageAnnotationSendBar.jsx', import.meta.url), 'utf8');
-assert.match(sendBar, /pageAnnotationPendingCount\(snapshot\)/);
-assert.doesNotMatch(sendBar, /pendingTotal/,
+const chrome = fs.readFileSync(new URL('./pageAnnotationChrome.js', import.meta.url), 'utf8');
+assert.match(chrome, /pageAnnotationPendingCount\(snapshot\)/);
+assert.doesNotMatch(chrome, /pendingTotal/,
   'the in-page toolbar must not display the session-wide pending total');
 
 const panel = fs.readFileSync(new URL('../components/AgentBrowserPanel.jsx', import.meta.url), 'utf8');

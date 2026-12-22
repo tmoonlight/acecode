@@ -88,15 +88,88 @@ TEST_F(PageAnnotationSessionTest, PassivePollIsBoundedAndNeverAdvancesCommandSeq
     EXPECT_TRUE(session.finish_poll(current));
 }
 
-TEST_F(PageAnnotationSessionTest, SnapshotRetainsPageBackgroundForOverlayCorners) {
-    ASSERT_TRUE(prepare(command("start"))) << error;
-    auto initial = result(true, false);
-    initial["page_background"] = "rgb(18, 53, 30)";
-    ASSERT_TRUE(session.complete(session.sequence(), initial, error)) << error;
-    EXPECT_EQ(session.snapshot()["page_background"], "rgb(18, 53, 30)");
+// 触发场景:start / set_chrome 带着页内界面的文案和颜色,read 不带。
+// 期望行为:只有带 chrome 时才附上页内界面的源码(每 200 毫秒一次的轮询不必背着它);
+//           chrome 不是对象、或者挂在别的动作上都拒绝。
+TEST_F(PageAnnotationSessionTest, ChromeConfigIsOnlyAttachedToStartAndSetChrome) {
+    auto request = command("start");
+    request["chrome"] = {{"count_label", "count"}};
+    ASSERT_TRUE(prepare(request)) << error;
+    EXPECT_NE(expression.find("ace-annotation-toolbar"), std::string::npos);
+    EXPECT_NE(expression.find("\"count_label\":\"count\""), std::string::npos);
+    ASSERT_TRUE(session.complete(session.sequence(), result(), error)) << error;
 
+    ASSERT_TRUE(prepare(command("read"))) << error;
+    EXPECT_EQ(expression.find("ace-annotation-toolbar"), std::string::npos);
+    ASSERT_TRUE(session.complete(session.sequence(), result(), error)) << error;
+
+    EXPECT_FALSE(prepare(command("set_chrome"))) << "set_chrome 必须带配置";
+    for (const auto& invalid : {Json(nullptr), Json("x"), Json::array()}) {
+        request = command("set_chrome");
+        request["chrome"] = invalid;
+        EXPECT_FALSE(prepare(request)) << invalid.dump();
+    }
+    request = command("read");
+    request["chrome"] = Json::object();
+    EXPECT_FALSE(prepare(request));
+    request = command("set_chrome");
+    request["chrome"] = {{"sending", true}};
+    ASSERT_TRUE(prepare(request)) << error;
+    ASSERT_TRUE(session.complete(session.sequence(), result(), error)) << error;
+}
+
+// 触发场景:用户在页内按下保存,请求(intent)随快照回来;网页进程送来形状不对的请求。
+// 期望行为:合法请求进快照并推进 revision;换文档后清空;不合法的整条结果作废。
+// 回归表现:revision 不变时主界面不更新,按下 Enter 没有反应。
+TEST_F(PageAnnotationSessionTest, PageIntentReachesSnapshotAndIsValidated) {
+    start();
+    const auto revision = session.snapshot()["revision"];
+    auto reported = result(true, true, target());
+    reported["intent"] = {{"seq", 1}, {"client", "c"}, {"type", "save"}, {"description", "x"}, {"send", false}};
+    ASSERT_TRUE(prepare(command("read"))) << error;
+    ASSERT_TRUE(session.complete(session.sequence(), reported, error)) << error;
+    EXPECT_EQ(session.snapshot()["intent"], reported["intent"]);
+    EXPECT_NE(session.snapshot()["revision"], revision);
+
+    for (const auto& invalid : {Json("save"), Json{{"seq", 1}},
+                                Json{{"seq", 1}, {"client", "c"}, {"type", "remove"}},
+                                Json{{"seq", "1"}, {"client", "c"}, {"type", "send"}},
+                                Json{{"seq", 1}, {"client", "c"}, {"type", "save"}, {"description", 1}, {"send", false}}}) {
+        reported["intent"] = invalid;
+        ASSERT_TRUE(prepare(command("read"))) << error;
+        EXPECT_FALSE(session.complete(session.sequence(), reported, error)) << invalid.dump();
+    }
     session.replace_document();
-    EXPECT_EQ(session.snapshot()["page_background"], "");
+    EXPECT_TRUE(session.snapshot()["intent"].is_null());
+}
+
+// 触发场景:用户点铅笔编辑第 1 条,没保存就在页内按 Esc 取消,随后给别的元素写新批注。
+// 期望行为:页内报告 editing_number 为空后,原生侧结束编辑态,新批注拿新编号。
+// 回归表现:新批注用旧编号保存,第 1 条的内容被盖掉。
+TEST_F(PageAnnotationSessionTest, DraftCancelledInsidePageEndsEditing) {
+    start();
+    select();
+    save("Original");
+    auto request = command("edit_record");
+    request["record_id"] = session.snapshot()["records"][0]["id"];
+    ASSERT_TRUE(prepare(request)) << error;
+    EXPECT_NE(expression.find("\"description\":\"Original\""), std::string::npos) << "描述要送进页内卡片";
+    auto editing = result(true, true, target());
+    editing["editing_number"] = 1;
+    ASSERT_TRUE(session.complete(session.sequence(), editing, error)) << error;
+    EXPECT_NE(session.snapshot()["editing_record_id"], "");
+
+    auto cancelled = result();
+    cancelled["editing_number"] = nullptr;
+    ASSERT_TRUE(prepare(command("read"))) << error;
+    ASSERT_TRUE(session.complete(session.sequence(), cancelled, error)) << error;
+    EXPECT_EQ(session.snapshot()["editing_record_id"], "");
+    select();
+    save("New record");
+    const auto records = session.snapshot()["records"];
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_EQ(records[0]["description"], "Original");
+    EXPECT_EQ(records[1]["number"], 2);
 }
 
 TEST(AnnotationRequests, DeadlineBoundShutdownAndReentrantCompletion) {
@@ -716,7 +789,10 @@ TEST_F(PageAnnotationSessionTest, EditSaveReusesRecordAndNumber) {
     EXPECT_EQ(session.snapshot()["editing_record_id"], "");
 }
 
-TEST_F(PageAnnotationSessionTest, EditFailureAndCancelClearEditingState) {
+// 触发场景:编辑第 1 条时保存失败一次,重试;另一次编辑后取消。
+// 期望行为:失败后仍在编辑同一条(卡片还开着),重试改的还是它;取消才结束编辑。
+// 回归表现:失败一次后重试会多出一条新批注,旧的那条没改。
+TEST_F(PageAnnotationSessionTest, EditFailureKeepsEditingAndCancelEndsIt) {
     start();
     select();
     save("Original");
@@ -731,9 +807,13 @@ TEST_F(PageAnnotationSessionTest, EditFailureAndCancelClearEditingState) {
     save_request["target_id"] = "target-1";
     ASSERT_TRUE(prepare(save_request)) << error;
     session.fail(session.sequence());
-    EXPECT_EQ(session.snapshot()["editing_record_id"], "");
-    EXPECT_EQ(session.snapshot()["draft_description"], "");
+    EXPECT_EQ(session.snapshot()["editing_record_id"], original["id"]);
+    save("Original");
+    ASSERT_EQ(session.snapshot()["records"].size(), 1u);
 
+    ASSERT_TRUE(prepare(request)) << error;
+    session.fail(session.sequence());
+    EXPECT_EQ(session.snapshot()["editing_record_id"], "") << "没能进入编辑时不算在编辑";
     ASSERT_TRUE(prepare(request)) << error;
     ASSERT_TRUE(session.complete(session.sequence(), result(true, true, target()), error)) << error;
     ASSERT_TRUE(prepare(command("cancel"))) << error;

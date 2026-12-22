@@ -5,8 +5,6 @@ import React from 'react';
 import { transformWithEsbuild } from 'vite';
 import {
   createPageAnnotationController,
-  pageAnnotationPopupDragPosition,
-  pageAnnotationPopupPosition,
   runPageAnnotationCommand,
 } from './pageAnnotations.js';
 
@@ -444,117 +442,39 @@ function fixture() {
   assert.equal(result.ok, true);
   assert.deepEqual(calls, [{ page_id: 'local-without-session', command: { action: 'start', document_id: '' } }]);
   assert.equal((await runPageAnnotationCommand('page-1', {}, {})).ok, false);
-  const position = pageAnnotationPopupPosition({
-    width: 400, height: 300, popupWidth: 200, popupHeight: 150,
-    target: { bounds: { x: 700, y: 500, height: 50 } }, viewport: { width: 800, height: 600 },
-  });
-  assert.deepEqual(position, { left: 192, top: 92 });
-  assert.deepEqual(pageAnnotationPopupPosition({ width: 120, height: 80, popupWidth: 104, popupHeight: 64 }), { left: 8, top: 8 });
-  assert.deepEqual(pageAnnotationPopupDragPosition({
-    startLeft: 100, startTop: 50, deltaX: 300, deltaY: 250,
-    width: 600, height: 400, popupWidth: 200, popupHeight: 150,
-  }), { left: 392, top: 242 });
-  assert.deepEqual(pageAnnotationPopupDragPosition({
-    startLeft: 100, startTop: 50, deltaX: -300, deltaY: -250,
-    width: 600, height: 400, popupWidth: 200, popupHeight: 150,
-  }), { left: 8, top: 8 });
-  console.log('[pass] annotation bridge is session-independent and popup placement accounts for viewport zoom and edges');
+  console.log('[pass] annotation bridge is session-independent');
 }
 
 {
-  const hooks = [];
-  let cursor = 0;
-  const calls = [];
-  const popupSource = fs.readFileSync(new URL('../components/PageAnnotations.jsx', import.meta.url), 'utf8');
-  const compiled = await transformWithEsbuild(
-    popupSource.replace(/^import[\s\S]*?;\r?$/gm, '').replace(/^export /gm, ''),
-    'PageAnnotations.jsx', { loader: 'jsx', jsxFactory: 'React.createElement' },
-  );
-  const popup = vm.runInNewContext(`${compiled.code}\nPageAnnotationPopup`, {
-    React,
-    PageAnnotationTextField: () => null,
-    clearTimeout, setTimeout,
-    useRef: value => ({ current: value ?? null }), useEffect: () => {}, useLayoutEffect: () => {},
-    useState: initial => {
-      const index = cursor++;
-      if (!(index in hooks)) hooks[index] = initial;
-      return [hooks[index], next => { hooks[index] = next; }];
-    },
-  });
-  const snapshot = { document_id: 'doc-1', popup: true, target: { id: 'target-1', tag: 'button' },
-    targets: [{ id: 'target-1', tag: 'button', locator: 'button#first' }], region: null };
-  const render = () => {
-    cursor = 0;
-    return popup({ snapshot, command: (...args) => calls.push(args), working: false, viewportRef: { current: null } });
-  };
-  const nodes = node => {
-    if (!node || typeof node !== 'object') return [];
-    if (typeof node.type === 'function') return nodes(node.type(node.props));
-    return [node, ...React.Children.toArray(node.props?.children).flatMap(nodes)];
-  };
-  const textarea = tree => nodes(tree).find(node => node.type === 'textarea');
-  textarea(render()).props.onChange({ target: { value: 'Shared request for every target' } });
-  let tree = render();
-  const adjust = nodes(tree).find(node => node.props?.['aria-label'] === '调整');
-  assert.equal(adjust.props['aria-pressed'], undefined);
-  assert.equal(adjust.props['aria-expanded'], false);
-  const sendBar = fs.readFileSync(new URL('../components/PageAnnotationSendBar.jsx', import.meta.url), 'utf8');
-  assert.match(sendBar, /run\('hide_markers'/);
-  assert.match(sendBar, /run\('discard'\)/);
-  assert.match(sendBar, /requestAnnotationSubmit\(sessionId\)[\s\S]{0,220}result\?\.ok === false/,
-    'toolbar sends must inspect the shared submission result');
-  assert.match(sendBar, /!active \|\| snapshot\.selection_mode \|\| snapshot\.popup/);
-  assert.match(sendBar, /这一页的所有编辑都将被移除/);
-  assert.match(sendBar, /其他页签的待发批注不受影响/);
-  assert.match(sendBar, /<Modal[^>]*nativeOverlayMode="overlap"[^>]*nativeOverlayInteraction="disabled"/);
-  assert.match(sendBar, /suspendDialogChrome[\s\S]*setAnnotationChromeSuspended\('dialog', enabled/);
-  assert.match(sendBar, /closeDiscard[\s\S]*setConfirmDiscard\(false\)[\s\S]*suspendDialogChrome\(false\)/);
-  assert.match(sendBar, /setConfirmDiscard\(true\)[\s\S]*suspendDialogChrome\(true\)/);
-  assert.doesNotMatch(sendBar, />\s*放弃。\s*</);
-  assert.match(sendBar, />\s*放弃\s*</);
-  // Menus floated over the page must hide the in-page outline and hover card,
-  // otherwise they show through a context menu that is narrower than the card.
+  // 批注界面画在网页里,主界面不能再放需要从原生网页窗口上挖洞的批注浮层。
+  // 回归表现:工具条四周露出一圈主界面的方形底色。
   const annotationsSource = fs.readFileSync(new URL('../components/PageAnnotations.jsx', import.meta.url), 'utf8');
-  assert.match(annotationsSource, /requestAnnotationSubmit\(sessionId\)[\s\S]{0,500}sent\?\.ok === false/,
-    'popup Ctrl+Enter must surface a failed annotation send');
   const panelSource = fs.readFileSync(new URL('../components/AgentBrowserPanel.jsx', import.meta.url), 'utf8');
-  assert.match(panelSource, /onAnnotationsSaved=\{[\s\S]{0,500}annotationOutbox\?\.observe\(/,
+  const coordinator = fs.readFileSync(new URL('./agentBrowserSurfaceCoordinator.js', import.meta.url), 'utf8');
+  const globalStyles = fs.readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8');
+  for (const [name, content] of Object.entries({ annotationsSource, panelSource })) {
+    assert.doesNotMatch(content, /className="ace-annotation-|data-ace-native-overlay=/, name);
+  }
+  assert.doesNotMatch(globalStyles, /\.ace-annotation-(?:toolbar|card|tooltip|select-menu)\b/);
+  assert.doesNotMatch(coordinator, /native-overlay-square/);
+  assert.match(annotationsSource, /action === 'start' \? \{ \.\.\.chrome\.startFields\(\), \.\.\.fields \}/,
+    '开始批注时要把页内界面的文案和颜色一起送过去');
+  assert.match(annotationsSource, /requestAnnotationSubmit\(contextRef\.current\.sessionId\)/);
+  assert.match(panelSource, /onSaved: snapshot => observeAnnotationsRef\.current\?\.\(snapshot\)/,
     'popup sends must sync the freshly saved record before the session outbox is read');
+  assert.match(panelSource, /finally \{[\s\S]{0,160}annotationsRef\.current\.captured\(\)/,
+    '截图不管成没成,都要让页内工具条重新露出来');
   assert.match(panelSource, /registerAnnotationEditor\(pageId, async \(record\) => \{[\s\S]{0,180}await selectAgentBrowserPage\(pageId\)/,
     'annotation editing must activate the native page before reopening the record');
+  assert.match(panelSource, /edited\?\.ok === true\) void runAgentBrowserBridgeAction\('aceDesktop_agentBrowserFocus', pageId\)/,
+    '描述框在网页里,从主界面点铅笔后要把键盘焦点交给网页');
   assert.match(panelSource, /!annotations\.snapshot\?\.document_id/,
     'the editor is published only after the remounted pane has its annotation document');
-  assert.match(annotationsSource, /focusAnnotationDescription\(inputRef\.current\)/,
-    'opening an element editor or an existing record must put the caret in the description');
-  const annotationFocusSource = fs.readFileSync(new URL('./annotationFocus.js', import.meta.url), 'utf8');
-  assert.match(annotationFocusSource, /aceDesktop_focusActiveWebview/,
-    'the description focus must return native focus from the browser surface to the WebUI first');
+  // Menus floated over the page must hide the in-page outline and hover card,
+  // otherwise they show through a context menu that is narrower than the card.
   assert.match(annotationsSource, /querySelectorAll\('\[role="menu"\]'\)/);
-  assert.match(annotationsSource, /setAnnotationChromeSuspended\('menu', menuOpen\(\), apply\)/);
-  assert.match(annotationsSource, /action === 'set_modal_suspended'/,
-    'chrome suppression must not mark the annotation session busy');
-  snapshot.selection_mode = 'element';
-  tree = render();
-  assert.equal(tree.props.style.display, 'none');
-  assert.equal(tree.props['data-ace-native-overlay'], undefined);
-  snapshot.targets.push({ id: 'target-2', tag: 'section', locator: 'section' });
-  snapshot.target = snapshot.targets[1];
-  snapshot.selection_mode = null;
-  tree = render();
-  assert.equal(textarea(tree).props.value, 'Shared request for every target');
-  assert.equal(tree.props['data-ace-native-overlay'], 'overlap');
-  assert.equal(nodes(tree).filter(node => String(node.props?.className || '').includes('ace-annotation-chip')).length, 0);
-  snapshot.region = { x: 0, y: 500, width: 40, height: 30 };
-  snapshot.target = null;
-  tree = render();
-  assert.equal(nodes(tree).filter(node => node.type === 'textarea').length, 1);
-  assert.equal(nodes(tree).filter(node => node.type === 'input').length, 0);
-  await tree.props.onSubmit({ preventDefault() {} });
-  assert.equal(calls.at(-1)[0], 'save');
-  assert.equal(calls.at(-1)[1].description, 'Shared request for every target');
-  const panel = fs.readFileSync(new URL('../components/AgentBrowserPanel.jsx', import.meta.url), 'utf8');
-  assert.match(panel, /key=\{`\$\{pageId\}:\$\{annotations.snapshot.document_id\}`\}/);
-  console.log('[pass] trusted popup preserves shared description while hidden for selection and when switching element/region targets');
+  assert.match(annotationsSource, /command\('set_modal_suspended', \{ enabled: next \}\)/);
+  console.log('[pass] 主界面不再画批注浮层,只负责接线');
 }
 
 {
@@ -562,7 +482,6 @@ function fixture() {
   const popup = fs.readFileSync(new URL('../components/PageAnnotations.jsx', import.meta.url), 'utf8');
   assert.match(panel, /createAgentBrowserElementContext\(selectedElement, event.detail\)/);
   assert.match(panel, /toggleAgentBrowserElementSelection\(pageId\)/);
-  assert.match(popup, /data-ace-native-overlay=\{snapshot.selection_mode \? undefined : 'overlap'\}/);
   assert.doesNotMatch(popup, /onAddContext|submitMessage|fetch\(|aceDesktop_.*(?:Write|Send)/);
   const windows = fs.readFileSync(new URL('../../../src/apps/desktop/agent_browser_host.cpp', import.meta.url), 'utf8');
   assert.match(windows, /#include "agent_browser_native_commands_win\.hpp"/);
@@ -571,6 +490,12 @@ function fixture() {
   assert.match(commands, /Page.createIsolatedWorld/);
   assert.match(commands, /"contextId", world\["executionContextId"\]/);
   assert.match(commands, /"grantUniveralAccess", false/);
-  assert.doesNotMatch(source, /chrome\.webview|webkit\.messageHandlers|postMessage|fetch\(/);
-  console.log('[pass] annotation popup uses local native occlusion and leaves source-selection/conversation path independent');
+  // 页内界面只能经快照里的 intent 找主界面办事,不能自己带出一条通往宿主或网络的路,
+  // 也不能用 innerHTML(网页的 Trusted Types 会拦,批注文案也不该当 HTML 解析)。
+  const inPage = ['page_annotation_chrome_runtime.hpp', 'page_annotation_card_runtime.hpp']
+    .map(name => fs.readFileSync(new URL(`../../../src/apps/desktop/${name}`, import.meta.url), 'utf8')).join('\n');
+  for (const content of [source, inPage]) {
+    assert.doesNotMatch(content, /chrome\.webview|webkit\.messageHandlers|postMessage|fetch\(|XMLHttpRequest|innerHTML|aceDesktop_/);
+  }
+  console.log('[pass] annotation UI stays inside the page and leaves source-selection/conversation path independent');
 }
