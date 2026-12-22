@@ -1,0 +1,73 @@
+# 需要本机装有 Office 和 pywin32。用本机 Word / Excel 打开目录里每个文件,与旁边 .json 里我们自己读到的内容逐项比对。
+# 用法:office_compare.py <目录> word|excel [起始 步长](可分几份并行)
+import sys; sys.stdout.reconfigure(encoding='utf-8')
+import os, glob, json, re, win32com.client as w
+folder, kind = os.path.abspath(sys.argv[1]), sys.argv[2]
+start, step = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (0, 1)
+paths = sorted(glob.glob(os.path.join(folder, '*.docx' if kind == 'word' else '*.xls[xm]')))[start::step]
+bad = 0
+def report(p, *what):
+    global bad; bad += 1
+    if bad < 60: print(os.path.basename(p), *what)
+def norm(f): return f.replace(' ', '').replace('\r\n', '\n').upper()
+def ours(p):
+    try: return json.load(open(p + '.json', encoding='utf-8'))
+    except FileNotFoundError: return None
+def excel(app, p):
+    b = app.Workbooks.Open(p, 0, True)
+    try:
+        if 'epair' in app.Caption or '修复' in app.Caption or '修复' in b.Name: report(p, 'REPAIRED', app.Caption)
+        app.CalculateFull()
+        mine = ours(p)
+        errors = 0
+        for s in b.Worksheets:
+            u = s.UsedRange
+            top, left = u.Row, u.Column
+            def grid(v): return v if isinstance(v, tuple) else ((v,),)
+            formulas, values = grid(u.Formula2 if u.Count < 200000 else u.Formula), grid(u.Value2)
+            seen = {}
+            for r, row in enumerate(formulas):
+                for c, f in enumerate(row):
+                    if f in ('', None): continue
+                    n, col = left + c, ''
+                    while n: n, m = divmod(n - 1, 26); col = chr(65 + m) + col
+                    seen[col + str(top + r)] = (f, values[r][c])
+            if mine is None: continue
+            for a, (f, v) in seen.items():
+                got = mine.get(s.Name, {}).get(a)
+                if got is None: 
+                    if not (isinstance(f, str) and f.startswith('=')): report(p, s.Name, a, 'missing here', f)
+                    continue
+                if got[0]:
+                    # 表格的本行引用,Excel 报告时省掉表名、写成 [@列]
+                    short = lambda t: re.sub(r'(?:[^\W\d][\w.]*)?\[\[#THISROW\],\[([^\]]*)\]\]', r'[@\1]', norm(t)).replace('[@[', '[@').replace(']]', ']')
+                    if short('=' + got[0]) != re.sub(r'@(?=[A-Z])', '', short(f)): report(p, s.Name, a, 'formula', got[0], '|', f)
+                    if v == -2146826259: report(p, s.Name, a, '#NAME?', f)
+                elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                    if v < 0 and int(v) in range(-2146826300, -2146826200): continue
+                    try: ok = abs(float(got[1]) - v) <= abs(v) * 1e-14
+                    except ValueError: ok = got[1].startswith('#')
+                    if not ok: report(p, s.Name, a, 'value', got[1], v)
+                elif isinstance(v, bool): pass
+                elif got[1].replace('\r\n', '\n') != str(v).replace('\r\n', '\n'): report(p, s.Name, a, 'text', repr(got[1]), repr(v))
+    finally: b.Close(False)
+def word(app, p):
+    d = app.Documents.Open(p, False, True, False)
+    try:
+        mine = ours(p)
+        if mine is None: return
+        real = [x for x in re.split('[\r\x07]', d.Content.Text)]
+        def flat(t): return re.sub(r'[\U0001d400-\U0001d7ff][\U0001d400-\U0001d7ff0-9+=]*|\[\[[^\]]*\]\]|[\s\x00-\x1f\u200b/]', '', t)
+        a = [t for t in (flat(x) for x in mine['paragraphs']) if t]; b = [t for t in (flat(x) for x in real) if t]
+        if a != b:
+            i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            report(p, 'text differs at', i, a[i:i+2], b[i:i+2])
+    finally: d.Close(0)
+app = w.DispatchEx('Word.Application' if kind == 'word' else 'Excel.Application')
+app.Visible = False; app.DisplayAlerts = 0 if kind == 'word' else False
+try:
+    for p in paths:
+        try: (word if kind == 'word' else excel)(app, p)
+        except Exception as e: report(p, 'ERROR', str(e)[:200])
+finally: app.Quit()
+print(kind, len(paths), 'files,', bad, 'problems')

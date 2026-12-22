@@ -114,6 +114,12 @@ TEST_F(DetailPanelTool, DescribesRequestedTabAndRejectsOutOfRange) {
     EXPECT_EQ(deck["details"]["kind"], "slide deck");
     EXPECT_EQ(deck["details"]["read_with"], "pptx_read");
     EXPECT_FALSE(deck["details"]["exists"].get<bool>());
+    auto documents = three_tabs(0);
+    documents["tabs"][1] = json{{"kind", "file"}, {"path", path("a.docx")}};
+    documents["tabs"][2] = json{{"kind", "file"}, {"path", path("b.xlsx")}};
+    send_with(documents);
+    EXPECT_EQ(run(R"({"tab":2})")["details"]["read_with"], "docx_read");
+    EXPECT_EQ(run(R"({"tab":3})")["details"]["read_with"], "xlsx_read");
     const auto missing = run(R"({"tab":9})");
     EXPECT_FALSE(missing.contains("details"));
     EXPECT_NE(missing["error"].get<std::string>().find("No tab 9"), std::string::npos);

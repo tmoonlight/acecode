@@ -237,3 +237,18 @@ TEST(ConfirmQuestion, AdditionalPermissionsAndOpaqueCommandsShapeOptions) {
     EXPECT_EQ(acecode::tui::build_confirm_options("file_write", R"({"file_path":"a"})").size(), 3u);
     EXPECT_EQ(acecode::tui::build_confirm_options("file_write", "not json").size(), 3u);
 }
+
+// 场景:终端里确认修改 Word / Excel 文件。
+// 期望:写明改哪一段 / 哪张表哪一格、改成什么;不写的话用户只看到文件名,等于闭眼批准。
+TEST(ConfirmQuestion, OfficeEditsShowPlaceAndContent) {
+    const auto word = build_confirm_question("docx_edit", R"({"file_path":"a.docx","edits":[
+        {"action":"set_text","paragraph":3,"text":"new title"},{"action":"delete_paragraphs","paragraph":5,"to":7}]})");
+    EXPECT_NE(word.find("a.docx"), std::string::npos) << word;
+    EXPECT_NE(word.find("paragraph 3 "), std::string::npos) << word;
+    EXPECT_NE(word.find("new title"), std::string::npos) << word;
+    EXPECT_NE(word.find("paragraph 5-7 "), std::string::npos) << word;
+    const auto sheet = build_confirm_question("xlsx_edit", R"J({"file_path":"b.xlsx","edits":[
+        {"action":"set_cells","sheet":"Q1","cell":"B2","values":[["=SUM(A1:A3)"]]}]})J");
+    EXPECT_NE(sheet.find("Q1 B2 "), std::string::npos) << sheet;
+    EXPECT_NE(sheet.find("=SUM(A1:A3)"), std::string::npos) << sheet;
+}

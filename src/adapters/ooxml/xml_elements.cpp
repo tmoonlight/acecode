@@ -49,4 +49,12 @@ std::string with_child(const std::string& element, const std::vector<std::string
     return apply_xml_edits(element, std::move(edits)).value_or(element);
 }
 
+std::string shown_text(std::string text, std::string_view space) {
+    if (space == "preserve") return text;
+    const auto end = text.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos) return {};
+    const auto begin = text.find_first_not_of(" \t\r\n");
+    return text.substr(begin, end + 1 - begin);
+}
+
 } // namespace acecode::ooxml

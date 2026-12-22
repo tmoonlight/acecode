@@ -40,8 +40,9 @@ TEST(PathAccessPolicy, BoundedYoloAllowsReadsButRejectsWritesOutsideRoot) {
     EXPECT_TRUE(policy.path_validation_error("file_read", outside).empty());
     EXPECT_NE(policy.path_validation_error("file_write", outside).find("Write boundary blocked"),
         std::string::npos);
-    EXPECT_NE(policy.path_validation_error("pptx_edit", outside).find("Write boundary blocked"),
-        std::string::npos);
+    for (const auto* tool : {"pptx_edit", "docx_edit", "xlsx_edit"}) {
+        EXPECT_NE(policy.path_validation_error(tool, outside).find("Write boundary blocked"), std::string::npos) << tool;
+    }
     host.root.clear();
     EXPECT_TRUE(policy.path_validation_error("file_write", outside).empty());
 }

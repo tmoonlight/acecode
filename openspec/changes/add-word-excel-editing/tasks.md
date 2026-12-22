@@ -11,17 +11,17 @@
 
 ## 2. AI 读写工具
 
-- [ ] 2.1 实现 Word 读取(段落编号、样式、表格位置、版本号、分段读取);单测覆盖表格、嵌套表格、内容控件、修订和空段落的编号
-- [ ] 2.2 实现 Word 修改(改文字、查找替换、插入、删除、格式、样式)和拒绝规则;单测证明没改的部件逐字节相同、做不了时整批不存
-- [ ] 2.3 实现 Excel 读取(工作表、区域、值、公式、数字格式、数据范围、版本号);单测覆盖共享字符串、单元格内文字、共享公式、两种日期系统和超大表
-- [ ] 2.4 实现 Excel 写单元格和格式,处理值的类型、共享公式首格、合并区域、表格标题行和 `calcChain`;单测覆盖每种情况,并按 design.md 第 6 条的清单证明其余部件逐字节不变
-- [ ] 2.5 找出受影响的公式,去掉旧结果并标明待重算,写上「打开时全部重算」;单测覆盖跨工作表、名称、表格列、`INDIRECT` 和外部工作簿,用本机 Excel 打开确认结果都已重算
-- [ ] 2.6 实现存盘前检查(关系、内容类型、批注引用、样式索引);单测用故意弄坏的包证明会拒绝
-- [ ] 2.7 注册 `docx_read`、`docx_edit`、`xlsx_read`、`xlsx_edit` 到三个入口;单测守住四个工具的说明和参数合计不超过 8 KB
-- [ ] 2.8 接入权限与写边界:`permissions.hpp` 两处、`default_rules.cpp`、`tool_permission_gate.cpp`;单测证明 `.git` 内拒绝、写边界外拒绝、计划模式要确认
-- [ ] 2.9 接入确认框与展示:`confirm_question.cpp`、`permissionToolPreview.js`、`toolIcons.js`、`toolPresentation.js`、`transcriptProjection.js`;前端测试证明确认内容逐条写明位置和新内容
-- [ ] 2.10 接入提示与详情面板:`tool_executor.cpp`、`tool_preamble.cpp`、`text_file_errors.cpp`、`detail_panel_tool.cpp`、`detail_panel_context.cpp`;单测证明 `file_read` 打开这两种文件时会指向新工具
-- [ ] 2.11 用本机 Word 和 Excel 打开每种修改存出的文件,确认没有修复提示且内容正确;结果记进 `docs/documents.md`
+- [x] 2.1 实现 Word 读取(段落编号、样式、表格位置、版本号、分段读取);单测覆盖表格、嵌套表格、内容控件、修订和空段落的编号
+- [x] 2.2 实现 Word 修改(改文字、查找替换、插入、删除、格式、样式)和拒绝规则;单测证明没改的部件逐字节相同、做不了时整批不存
+- [x] 2.3 实现 Excel 读取(工作表、区域、值、公式、数字格式、数据范围、版本号);单测覆盖共享字符串、单元格内文字、共享公式、两种日期系统和超大表
+- [x] 2.4 实现 Excel 写单元格和格式,处理值的类型、共享公式首格、合并区域、表格标题行和 `calcChain`;单测覆盖每种情况,并按 design.md 第 6 条的清单证明其余部件逐字节不变
+- [x] 2.5 找出受影响的公式,去掉旧结果并标明待重算,写上「打开时全部重算」;单测覆盖跨工作表、名称、表格列、`INDIRECT` 和外部工作簿,用本机 Excel 打开确认结果都已重算
+- [x] 2.6 实现存盘前检查(关系、内容类型、批注引用、样式索引);单测用故意弄坏的包证明会拒绝
+- [x] 2.7 注册 `docx_read`、`docx_edit`、`xlsx_read`、`xlsx_edit` 到三个入口;单测守住四个工具的说明和参数合计不超过 8 KB
+- [x] 2.8 接入权限与写边界:`permissions.hpp` 两处、`default_rules.cpp`、`tool_permission_gate.cpp`;单测证明 `.git` 内拒绝、写边界外拒绝、计划模式要确认
+- [x] 2.9 接入确认框与展示:`confirm_question.cpp`、`permissionToolPreview.js`、`toolIcons.js`、`toolPresentation.js`、`transcriptProjection.js`;前端测试证明确认内容逐条写明位置和新内容
+- [x] 2.10 接入提示与详情面板:`tool_executor.cpp`、`tool_preamble.cpp`、`text_file_errors.cpp`、`detail_panel_tool.cpp`、`detail_panel_context.cpp`;单测证明 `file_read` 打开这两种文件时会指向新工具
+- [x] 2.11 用本机 Word 和 Excel 打开每种修改存出的文件,确认没有修复提示且内容正确;结果记进 `docs/documents.md`
 
 ## 3. 向 AI 提要求
 
@@ -32,6 +32,7 @@
 - [ ] 3.5 实现「向 AI 提要求」:可连续提几处、预览里有编号、AI 改完自动收起;浏览器脚本用假模型走完「提两处 → 发送 → AI 修改 → 预览刷新」
 - [ ] 3.6 在拉出的面板窗口里验证引用和提要求都能到主窗口的输入框;`test-panel-window.mjs` 增加这两种文件
 - [ ] 3.7 在 `DesktopContextMenu` 放行这两种预览的右键菜单,补 `i18n-en-overrides.mjs` 并重新生成目录;桌面版右键能看到操作,`pnpm test` 通过
+- [ ] 3.8 Word 和表格预览在文件变化后自动更新,位置不变;浏览器脚本覆盖 AI 修改、别的程序修改、写到一半和页签切回来
 
 ## 4. 文件自带的批注
 
@@ -50,6 +51,7 @@
 - [ ] 5.4 实现格式修改(粗体、斜体、下划线、字号、颜色、底色、对齐、数字格式);存出的文件用 Excel 核对
 - [ ] 5.5 把撤销重做接到单元格编辑,实现两边同时修改和文件占用的处理,Word 编辑共用;浏览器脚本覆盖 Ctrl+Z、Ctrl+Y、Ctrl+Shift+Z、改不同处、改同一处和文件被占用
 - [ ] 5.6 测 5 万个非空单元格的文件,改一格到显示结果不超过 1 秒;结果记进 `docs/documents.md`
+- [ ] 5.7 有未保存的输入时不自动更新并提示,保存或放弃后更新,Word 编辑共用;浏览器脚本证明输入没有被冲掉
 
 ## 6. Word 手动编辑
 

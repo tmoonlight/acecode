@@ -72,24 +72,67 @@ export const SLIDE_ACTIONS = {
   add_chart: '加图表', set_chart_data: '改图表数据', set_theme: '换主题', set_background: '改背景', set_layout: '换版式',
   set_notes: '写备注', add_slide: '新建页面', duplicate_slide: '复制页面', delete_slide: '删除页面', move_slide: '移动页面',
 };
-const MAX_SLIDE_EDIT_LINES = 8;
+// 与后台的指令一一对应(documentActions.test.js 守着)。
+export const DOCUMENT_ACTIONS = {
+  docx_edit: {
+    set_text: '改文字', replace_text: '替换文字', insert_paragraphs: '插入段落', delete_paragraphs: '删除段落', format: '改样式', set_style: '换段落样式',
+  },
+  xlsx_edit: { set_cells: '写入', clear: '清空', format: '改样式' },
+};
+const MAX_EDIT_LINES = 8;
+
+const oneLine = (content) => {
+  const text = String(content ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+};
+const withRest = (lines, count) => (count > MAX_EDIT_LINES ? [...lines, `另外 ${count - MAX_EDIT_LINES} 处`] : lines);
 
 const themeName = (id) => SLIDE_THEMES.find((theme) => theme.id === id)?.name ?? id;
 
 // 一条修改一行:第几页、做什么、新的文字。
 function slideEditLines(edits) {
-  const lines = edits.slice(0, MAX_SLIDE_EDIT_LINES).map((edit) => {
+  return withRest(edits.slice(0, MAX_EDIT_LINES).map((edit) => {
     const action = SLIDE_ACTIONS[edit?.action] || String(edit?.action || '');
     const place = Number.isInteger(edit?.slide) ? `第 ${edit.slide} 页` : '全部页面';
     const content = edit?.action === 'replace_text' ? `${edit.find} → ${edit.replace}`
       : Array.isArray(edit?.texts) ? edit.texts.join(' / ')
         : Array.isArray(edit?.rows) ? edit.rows.flat().join(' / ')
           : edit?.text ?? edit?.image ?? edit?.title ?? themeName(edit?.theme) ?? edit?.layout ?? '';
-    const text = String(content).replace(/\s+/g, ' ').trim();
-    return `${place} ${action}${text ? `：${text.length > 60 ? `${text.slice(0, 60)}…` : text}` : ''}`;
-  });
-  if (edits.length > MAX_SLIDE_EDIT_LINES) lines.push(`另外 ${edits.length - MAX_SLIDE_EDIT_LINES} 处`);
-  return lines;
+    const text = oneLine(content);
+    return `${place} ${action}${text ? `：${text}` : ''}`;
+  }), edits.length);
+}
+
+function paragraphPlace(edit) {
+  if (Number.isInteger(edit?.after)) return `第 ${edit.after} 段后`;
+  if (Number.isInteger(edit?.before)) return `第 ${edit.before} 段前`;
+  if (!Number.isInteger(edit?.paragraph)) return '全文';
+  return Number.isInteger(edit.to) && edit.to !== edit.paragraph ? `第 ${edit.paragraph}–${edit.to} 段` : `第 ${edit.paragraph} 段`;
+}
+
+// 改样式时写明改了哪几样:单看「改样式」不知道要批准什么。
+const FORMAT_NAMES = {
+  bold: '加粗', italic: '斜体', underline: '下划线', strike: '删除线', wrap: '自动换行',
+  size: '字号', color: '文字颜色', fill: '底色', font: '字体', align: '对齐', number_format: '数字格式',
+};
+function formatChanges(edit) {
+  return Object.entries(FORMAT_NAMES).filter(([key]) => edit?.[key] !== undefined && edit[key] !== null)
+    .map(([key, name]) => (edit[key] === true ? name : edit[key] === false ? `取消${name}` : `${name} ${edit[key]}`)).join('，');
+}
+
+// Word 写第几段,Excel 写工作表和地址;后面是新内容。
+function documentEditLines(tool, edits) {
+  const names = DOCUMENT_ACTIONS[tool];
+  return withRest(edits.slice(0, MAX_EDIT_LINES).map((edit) => {
+    const place = tool === 'docx_edit' ? paragraphPlace(edit)
+      : [edit?.sheet, edit?.cell ?? edit?.range].filter(Boolean).join('!');
+    const content = edit?.action === 'replace_text' ? `${edit.find} → ${edit.replace}`
+      : edit?.action === 'format' ? formatChanges(edit)
+        : edit?.values !== undefined ? [edit.values].flat(2).map((value) => value ?? '').join(' / ')
+          : edit?.text ?? edit?.style ?? '';
+    const text = oneLine(content);
+    return `${place} ${names[edit?.action] || String(edit?.action || '')}${text ? `：${text}` : ''}`.trim();
+  }), edits.length);
 }
 
 const PATCH_KIND_MARK = { add: 'A', update: 'M', delete: 'D' };
@@ -143,6 +186,10 @@ export function buildPermissionToolPreview(tool, args) {
 
   if (tool === 'pptx_edit' && a && typeof a.file_path === 'string' && a.file_path && Array.isArray(a.edits)) {
     return { toolLabel, kind: 'file', filePath: a.file_path, detail: [...(a.create ? [`新建 PPT：${themeName(a.create)}`] : []), ...slideEditLines(a.edits)].join('\n') };
+  }
+
+  if (Object.hasOwn(DOCUMENT_ACTIONS, tool) && a && typeof a.file_path === 'string' && a.file_path && Array.isArray(a.edits)) {
+    return { toolLabel, kind: 'file', filePath: a.file_path, detail: documentEditLines(tool, a.edits).join('\n') };
   }
 
   if (tool === 'bash' && a && typeof a.command === 'string') {

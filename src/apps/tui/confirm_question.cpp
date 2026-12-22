@@ -25,6 +25,7 @@
 
 #include "tui/confirm_question.hpp"
 
+#include "permissions/permissions.hpp"
 #include "tool/apply_patch_format.hpp"
 
 #include <nlohmann/json.hpp>
@@ -219,7 +220,7 @@ std::string build_confirm_question(const std::string& tool_name,
             }
         }
 
-        if (tool_name == "pptx_edit" && j.contains("file_path") && j["file_path"].is_string()) {
+        if (is_office_edit_tool(tool_name) && j.contains("file_path") && j["file_path"].is_string()) {
             std::string out = "Do you want to edit " + truncate_path(j["file_path"].get<std::string>()) + "?";
             const auto edits = j.contains("edits") && j["edits"].is_array() ? j["edits"] : nlohmann::json::array();
             constexpr size_t kMaxLines = 6;
@@ -230,10 +231,20 @@ std::string build_confirm_question(const std::string& tool_name,
                 if (edit.contains("slide") && edit["slide"].is_number_integer()) {
                     out += "slide " + std::to_string(edit["slide"].get<int>()) + " ";
                 }
-                for (const char* key : {"action", "find", "text", "replace", "image"}) {
+                for (const char* key : {"paragraph", "after", "before"}) {
+                    if (!edit.contains(key) || !edit[key].is_number_integer()) continue;
+                    out += "paragraph " + std::to_string(edit[key].get<int>());
+                    if (edit.contains("to") && edit["to"].is_number_integer()) out += "-" + std::to_string(edit["to"].get<int>());
+                    out += " ";
+                }
+                for (const char* key : {"sheet", "cell", "range"}) {
+                    if (edit.contains(key) && edit[key].is_string()) out += edit[key].get<std::string>() + " ";
+                }
+                for (const char* key : {"action", "find", "text", "replace", "style", "image"}) {
                     if (!edit.contains(key) || !edit[key].is_string()) continue;
                     out += (std::string(key) == "action" ? "" : ": ") + truncate_first_line(edit[key].get<std::string>());
                 }
+                if (edit.contains("values")) out += ": " + truncate_first_line(edit["values"].dump());
             }
             if (edits.size() > kMaxLines) out += "\n  ... " + std::to_string(edits.size() - kMaxLines) + " more";
             return out;

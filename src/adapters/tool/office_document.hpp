@@ -36,7 +36,7 @@ struct PreparedDocument {
 
 struct DocumentUpdateRequest {
     std::string path;
-    std::string expected_revision;  // 空表示不比对
+    std::string expected_revision;  // 空表示不比对;可以只给开头至少 12 位(对话工具用的短写法)
     // 从现有内容得到新内容;返回 nullopt 表示放弃,error 写原因。在文件锁里调用。
     std::function<std::optional<std::string>(const std::string& current, std::string& error)> change;
     // 存盘前的修补和检查,必须给。

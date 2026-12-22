@@ -204,8 +204,11 @@ Paragraph blank_like(const Paragraph& model) {
 bool set_paragraph_text(Paragraph& paragraph, const std::string& text) {
     const auto old = paragraph.text();
     if (old == text) return true;
-    const auto change = text_change(old, text);
-    return replace_range(paragraph, change.begin, change.end, change.insert);
+    const auto changes = text_changes(old, text);
+    // 从后往前换,前面的位置才不会变。
+    return std::all_of(changes.rbegin(), changes.rend(), [&paragraph](const auto& change) {
+        return replace_range(paragraph, change.begin, change.end, change.insert);
+    });
 }
 
 void set_level(Paragraph& paragraph, int level) {

@@ -16,6 +16,11 @@
 
 namespace acecode {
 
+// 改 PPT / Word / Excel 的工具:确认、自动放行、保护目录和写边界都与 file_edit 相同。
+inline bool is_office_edit_tool(const std::string& name) {
+    return name == "pptx_edit" || name == "docx_edit" || name == "xlsx_edit";
+}
+
 // Rule action for the permission rules engine
 enum class RuleAction { Allow, Deny };
 
@@ -50,7 +55,7 @@ class PermissionManager {
 public:
     PermissionManager() {
         // 所有宿主与子会话共用内置保护,不能由模型自行写入免确认规则。
-        for (const char* tool : {"file_write", "file_edit", "apply_patch", "pptx_edit"}) {
+        for (const char* tool : {"file_write", "file_edit", "apply_patch", "pptx_edit", "docx_edit", "xlsx_edit"}) {
             for (const char* path : {".acecode/rules/**", "**/.acecode/rules/**"}) {
                 rules_.push_back({tool, path, "", RuleAction::Deny, 1000});
             }
@@ -236,7 +241,7 @@ public:
         // AgentLoop (src/sandbox/exec_decision), never here.
         if (mode_.load(std::memory_order_relaxed) == PermissionMode::Auto) {
             if (tool_name == "file_write" || tool_name == "file_edit" ||
-                tool_name == "apply_patch" || tool_name == "pptx_edit") {
+                tool_name == "apply_patch" || is_office_edit_tool(tool_name)) {
                 return true;
             }
         }

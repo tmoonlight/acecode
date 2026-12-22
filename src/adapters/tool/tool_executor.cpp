@@ -1,6 +1,7 @@
 #include "tool_executor.hpp"
 #include "apply_patch_format.hpp"
 #include "llm/tool_protocol_names.hpp"
+#include "permissions/permissions.hpp"
 #include "session/output_attachments.hpp"
 #include "utils/logger.hpp"
 #include "utils/encoding.hpp"
@@ -571,7 +572,8 @@ std::string ToolExecutor::build_tool_call_preview(const std::string& tool_name,
             }
         } else if (tool_name == "file_read" || tool_name == "file_write" ||
                    tool_name == "file_edit" || tool_name == "pptx_read" ||
-                   tool_name == "pptx_edit") {
+                   tool_name == "docx_read" || tool_name == "xlsx_read" ||
+                   is_office_edit_tool(tool_name)) {
             if (j.contains("file_path") && j["file_path"].is_string()) {
                 std::string p = j["file_path"].get<std::string>();
                 // Tail-truncate long paths so the filename stays visible.

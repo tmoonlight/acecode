@@ -1,5 +1,6 @@
 #include "slides_tool.hpp"
 
+#include "document_path.hpp"
 #include "llm/tool_icons.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_model.hpp"
@@ -8,7 +9,6 @@
 #include "slides_document.hpp"
 #include "tool_args_parser.hpp"
 #include "tool_errors.hpp"
-#include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <filesystem>
@@ -24,34 +24,12 @@ namespace fs = std::filesystem;
 constexpr std::size_t kMaxDescriptionBytes = 48 * 1024;
 constexpr std::uintmax_t kMaxPictureBytes = 50ull * 1024 * 1024;
 
-struct ResolvedPath {
-    std::string path;
-    std::string error;
-};
-
-// 相对路径按会话目录算:daemon 进程自己的当前目录与会话无关。
-ResolvedPath resolve_path(const std::string& given, const ToolContext& ctx) {
-    const auto alias = ctx.resolve_scratch_path_alias(given);
-    if (!alias.success) return {{}, alias.error};
-    auto path = path_from_utf8(alias.path);
-    if (path.is_relative() && !ctx.cwd.empty()) path = path_from_utf8(ctx.cwd) / path;
-    return {path_to_utf8(path.lexically_normal()), {}};
-}
-
-ResolvedPath resolve_file(const std::string& given, const ToolContext& ctx) {
-    const auto resolved = resolve_path(given, ctx);
-    if (!resolved.error.empty()) return resolved;
-    const auto path = path_from_utf8(resolved.path);
-    std::error_code ec;
-    if (!fs::exists(path, ec)) return {{}, ToolErrors::file_not_found(path_to_utf8(path), ctx.cwd)};
-    if (!fs::is_regular_file(path, ec)) return {{}, ToolErrors::path_not_regular_file(path_to_utf8(path))};
-    return {path_to_utf8(path), {}};
-}
+using ResolvedPath = ResolvedDocumentPath;
 
 ResolvedPath resolve_deck(const ToolArgsParser& parser, const ToolContext& ctx) {
     const auto given = parser.get_or<std::string>("file_path", "");
     if (given.empty()) return {{}, ToolErrors::missing_parameter("file_path")};
-    auto out = resolve_file(given, ctx);
+    auto out = resolve_document_file(given, ctx);
     if (!out.error.empty()) return out;
     if (!is_slides_path(out.path)) return {{}, "[Error] Only .pptx files are supported: " + out.path};
     std::error_code ec;
@@ -67,7 +45,7 @@ std::string unreadable(const std::string& path, const std::string& reason) {
 }
 
 std::optional<std::string> read_picture(const std::string& given, const ToolContext& ctx, std::string& error) {
-    const auto resolved = resolve_file(given, ctx);
+    const auto resolved = resolve_document_file(given, ctx);
     if (!resolved.error.empty()) {
         error = "picture not found: " + given;
         return std::nullopt;
@@ -125,15 +103,6 @@ std::string report(const slides::DeckEditResult& applied) {
     return text;
 }
 
-void save_checkpoint(const ToolContext& ctx, const std::string& path) {
-    if (!ctx.track_file_write_before) return;
-    try {
-        ctx.track_file_write_before(path);
-    } catch (const std::exception& e) {
-        LOG_WARN(std::string("pptx_edit checkpoint hook failed: ") + e.what());
-    }
-}
-
 // 先在内存里做好整份再落盘:中途有一条不行,就不会留下半成品。
 ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits, const slides::DeckEditOptions& options,
                        const ToolContext& ctx) {
@@ -141,7 +110,7 @@ ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits
     if (!theme) return ToolResult{ToolErrors::invalid_parameter("create", "use one of the listed themes"), false};
     const auto given = parser.get_or<std::string>("file_path", "");
     if (given.empty()) return ToolResult{ToolErrors::missing_parameter("file_path"), false};
-    const auto target = resolve_path(given, ctx);
+    const auto target = resolve_document_path(given, ctx);
     if (!target.error.empty()) return ToolResult{target.error, false};
     if (!is_slides_path(target.path)) return ToolResult{"[Error] The file name must end in .pptx: " + target.path, false};
     auto bytes = slides::new_deck(*theme);
@@ -156,7 +125,7 @@ ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits
         if (prepared.bytes.empty()) return ToolResult{"[Error] The presentation could not be written: " + prepared.error, false};
         bytes = std::move(prepared.bytes);
     }
-    const auto created = create_document_file(target.path, bytes, [&ctx, &target] { save_checkpoint(ctx, target.path); });
+    const auto created = create_document_file(target.path, bytes, [&ctx, &target] { save_document_checkpoint(ctx, target.path); });
     if (created.status == SlidesUpdate::Status::Conflict) {
         return ToolResult{"[Error] " + target.path + " already exists. Leave out create to change it, or choose another name.", false};
     }
@@ -191,7 +160,7 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
         }
         return package->save(&error);
     };
-    request.before_write = [&ctx, &target] { save_checkpoint(ctx, target.path); };
+    request.before_write = [&ctx, &target] { save_document_checkpoint(ctx, target.path); };
     const auto update = update_slides_file(request);
     using Status = SlidesUpdate::Status;
     if (update.status != Status::Saved) {

@@ -249,6 +249,11 @@ std::string xml_unescape(std::string_view raw) {
             i = close + 3;
             continue;
         }
+        if (raw[i] == '\r') { // XML 规定原样写着的 \r\n、\r 都读成 \n
+            if (raw.compare(i + 1, 1, "\n") != 0) out += '\n';
+            ++i;
+            continue;
+        }
         if (raw[i] != '&') {
             out += raw[i++];
             continue;

@@ -210,7 +210,10 @@ std::optional<json> sanitize_snapshot(const json& raw) {
 std::string tab_label(const json& tab) {
     const std::string kind = tab.value("kind", std::string{});
     if (kind == "file") {
-        return lower_extension(tab.value("path", std::string{})) == ".pptx" ? "slide deck" : "file";
+        const auto extension = lower_extension(tab.value("path", std::string{}));
+        if (extension == ".pptx") return "slide deck";
+        if (extension == ".docx") return "Word document";
+        return extension == ".xlsx" || extension == ".xlsm" ? "Excel workbook" : "file";
     }
     if (kind == "changes") {
         return tab.value("scope", std::string{}) == "git" ? "git changes" : "this session's changes";

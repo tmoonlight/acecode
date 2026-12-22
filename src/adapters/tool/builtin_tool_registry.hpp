@@ -17,6 +17,7 @@
 #include "lsp_tool.hpp"
 #include "plan_mode_tool.hpp"
 #include "show_image_tool.hpp"
+#include "documents_tool.hpp"
 #include "slides_tool.hpp"
 #include "stop_background_task_tool.hpp"
 #include "task_complete_tool.hpp"
@@ -42,6 +43,10 @@ inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig&
     tools.register_tool(create_show_image_tool());
     tools.register_tool(create_pptx_read_tool());
     tools.register_tool(create_pptx_edit_tool());
+    tools.register_tool(create_docx_read_tool());
+    tools.register_tool(create_docx_edit_tool());
+    tools.register_tool(create_xlsx_read_tool());
+    tools.register_tool(create_xlsx_edit_tool());
     tools.register_tool(create_grep_tool());
     tools.register_tool(create_glob_tool());
     tools.register_tool(create_task_complete_tool());

@@ -155,6 +155,28 @@ run('pptx_edit 逐条说明要改什么', () => {
   assert.equal(buildPermissionToolPreview('pptx_edit', { file_path: 'a.pptx' }).kind, 'json');
 });
 
+// 场景:改 Word / Excel 请求确认。
+// 期望:每条写明第几段或哪个单元格、做什么、新内容;改样式写明改了哪几样,不只写「改样式」。
+run('docx_edit 与 xlsx_edit 逐条写明位置和新内容', () => {
+  const word = buildPermissionToolPreview('docx_edit', { file_path: 'a.docx', revision: 'x', edits: [
+    { action: 'set_text', paragraph: 3, text: '新的\n两段' },
+    { action: 'replace_text', find: '甲', replace: '乙' },
+    { action: 'insert_paragraphs', after: 5, text: '补充' },
+    { action: 'delete_paragraphs', paragraph: 7, to: 9 },
+    { action: 'format', paragraph: 2, bold: true, italic: false, size: 14 },
+    { action: 'set_style', paragraph: 1, style: 'heading 1' }] });
+  assert.equal(word.kind, 'file');
+  assert.equal(word.detail, ['第 3 段 改文字：新的 两段', '全文 替换文字：甲 → 乙', '第 5 段后 插入段落：补充', '第 7–9 段 删除段落',
+    '第 2 段 改样式：加粗，取消斜体，字号 14', '第 1 段 换段落样式：heading 1'].join('\n'));
+  const sheet = buildPermissionToolPreview('xlsx_edit', { file_path: 'a.xlsx', revision: 'x', edits: [
+    { action: 'set_cells', sheet: '销售', cell: 'B2', values: [['华东', 12], [null, '=SUM(B2:B3)']] },
+    { action: 'set_cells', cell: 'B2', values: 5 },
+    { action: 'clear', sheet: '销售', range: 'C1:C9' },
+    { action: 'format', sheet: '销售', range: 'D:D', number_format: '0.0%', fill: 'none' }] });
+  assert.equal(sheet.detail, ['销售!B2 写入：华东 / 12 / / =SUM(B2:B3)', 'B2 写入：5', '销售!C1:C9 清空', '销售!D:D 改样式：底色 none，数字格式 0.0%'].join('\n'));
+  assert.equal(buildPermissionToolPreview('xlsx_edit', { file_path: 'a.xlsx' }).kind, 'json');
+});
+
 // 场景:bash 请求确认 —— 命令本身就是用户要审的内容。
 // 期望:kind='command',原样透出 command(截断由渲染层负责)。
 run('bash 透出命令本体', () => {

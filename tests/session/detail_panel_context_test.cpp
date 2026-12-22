@@ -120,6 +120,8 @@ TEST(DetailPanelContext, BriefUsesStableIdentifiersOnly) {
               "file \"D:/other/a.txt\"");
     EXPECT_EQ(dp::brief(snapshot_with(json::array({file_tab("N:/proj/q4.PPTX")}), 0), "N:/proj"),
               "slide deck \"q4.PPTX\"");
+    EXPECT_EQ(dp::brief(snapshot_with(json::array({file_tab("N:/proj/a.docx")}), 0), "N:/proj"), "Word document \"a.docx\"");
+    EXPECT_EQ(dp::brief(snapshot_with(json::array({file_tab("N:/proj/b.xlsm")}), 0), "N:/proj"), "Excel workbook \"b.xlsm\"");
     const json browser{{"kind", "browser"}, {"page_id", "p-9"}, {"title", "Evil"}, {"url", "https://evil"}};
     const std::string browser_brief = dp::brief(snapshot_with(json::array({browser}), 0), "N:/proj");
     EXPECT_EQ(browser_brief, "browser page \"p-9\"");

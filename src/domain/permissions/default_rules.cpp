@@ -24,7 +24,7 @@ void configure_tui_default_permissions(PermissionManager& permissions,
     permissions.add_rule({"file_edit", ".git/**", "", RuleAction::Deny, 100});
     permissions.add_rule({"apply_patch", "*.env", "", RuleAction::Deny, 100});
     permissions.add_rule({"apply_patch", ".git/**", "", RuleAction::Deny, 100});
-    permissions.add_rule({"pptx_edit", ".git/**", "", RuleAction::Deny, 100});
+    for (const char* tool : {"pptx_edit", "docx_edit", "xlsx_edit"}) permissions.add_rule({tool, ".git/**", "", RuleAction::Deny, 100});
     permissions.add_rule({"bash", "", "rm -rf /", RuleAction::Deny, 100});
 }
 

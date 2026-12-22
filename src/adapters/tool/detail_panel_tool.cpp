@@ -1,5 +1,6 @@
 #include "detail_panel_tool.hpp"
 
+#include "documents_tool.hpp"
 #include "llm/tool_protocol_names.hpp"
 #include "session/detail_panel_context.hpp"
 #include "session/session_manager.hpp"
@@ -65,8 +66,8 @@ void describe_file(json& out, const json& tab, const ToolContext& ctx) {
     }
     out["path"] = path;
     if (tab.value("unsaved", false)) out["unsaved_edits"] = true;
-    const bool slides = detail_panel::tab_label(tab) == "slide deck";
-    out["read_with"] = model_tool_name_for_native(slides ? "pptx_read" : "file_read");
+    const auto reader = office_reader_name(path);
+    out["read_with"] = model_tool_name_for_native(reader.empty() ? "file_read" : reader);
     if (ctx.extra_read_denied && ctx.extra_read_denied(path)) {
         out["note"] = "File details are not available here.";
         return;
@@ -91,7 +92,7 @@ void describe_file(json& out, const json& tab, const ToolContext& ctx) {
         const std::string iso = utc_iso8601(modified);
         if (!iso.empty()) out["modified_utc"] = iso;
     }
-    if (!slides && size_known) {
+    if (reader.empty() && size_known) {
         if (const auto lines = text_line_count(fs_path, size)) out["lines"] = *lines;
     }
 }

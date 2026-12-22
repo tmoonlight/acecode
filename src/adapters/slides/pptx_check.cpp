@@ -1,6 +1,7 @@
 #include "pptx_check.hpp"
 
 #include "deck_text.hpp"
+#include "ooxml/package_check.hpp"
 #include "ooxml/package_parts.hpp"
 
 #include <algorithm>
@@ -152,37 +153,6 @@ bool give_each_slide_its_own_parts(PptxPackage& package) {
 
 // ---- 检查 ----
 
-void check_part(const PptxPackage& package, const std::string& part, std::vector<std::string>& problems) {
-    const auto raw = package.read(part);
-    const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
-    if (!doc) {
-        problems.push_back("unreadable XML: " + part);
-        return;
-    }
-    for (const auto& prefix : undeclared_prefixes(*doc)) problems.push_back("undeclared prefix: " + part + " " + prefix);
-    const auto links = package.relationships(part);
-    std::set<std::string> ids;
-    for (const auto& link : links) {
-        ids.insert(link.id);
-        if (!link.external && !package.has(link.target)) {
-            problems.push_back("missing part: " + part + " -> " + link.target);
-        }
-    }
-    const auto relation_prefix = doc->prefix_for(doc->root(),
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
-    for (std::size_t i = 0; i < doc->nodes().size(); ++i) {
-        for (const auto& attribute : doc->node(static_cast<int>(i)).attributes) {
-            const auto colon = attribute.name.find(':');
-            if (colon == std::string_view::npos || attribute.raw_value.empty()) continue;
-            const auto prefix = attribute.name.substr(0, colon);
-            if (prefix != (relation_prefix ? std::string_view(*relation_prefix) : std::string_view("r"))) continue;
-            if (!ids.count(xml_unescape(attribute.raw_value))) {
-                problems.push_back("unknown relationship: " + part + " " + std::string(attribute.raw_value));
-            }
-        }
-    }
-}
-
 void check_animations(const PptxPackage& package, const std::string& part, std::vector<std::string>& problems) {
     const auto raw = package.read(part);
     if (!raw || raw->find("spTgt") == std::string::npos) return;
@@ -213,16 +183,13 @@ std::vector<std::string> package_problems(const PptxPackage& package) {
     const auto main = package.presentation_part();
     if (main.empty()) return {"not a presentation"};
     check_part(package, main, problems);
+    check_content_types(package, false, problems);
 
     const auto types_raw = package.read("[Content_Types].xml");
     const auto types = types_raw ? XmlDocument::parse(*types_raw) : std::nullopt;
-    if (!types) return {"unreadable XML: [Content_Types].xml"};
+    if (!types) return problems;
     std::set<std::string> overrides;
-    for (const int index : types->children(types->root(), "Override")) {
-        const auto name = types->node(index).value("PartName");
-        if (!overrides.insert(name).second) problems.push_back("content type listed twice: " + name);
-        if (name.size() > 1 && !package.has(name.substr(1))) problems.push_back("content type without part: " + name);
-    }
+    for (const int index : types->children(types->root(), "Override")) overrides.insert(types->node(index).value("PartName"));
 
     const auto slides = package.slides();
     if (slides.empty()) problems.push_back("presentation has no slides");
@@ -283,17 +250,8 @@ PreparedPackage prepare_for_save(std::string bytes, const std::string& baseline,
     out.problems = package_problems(*package);
     if (!out.problems.empty()) {
         // 原文件本来就有的问题不算这次改出来的。页面增删会改部件编号,所以按「问题种类」的条数比。
-        std::map<std::string, int> known;
-        const auto kind = [](const std::string& problem) { return problem.substr(0, problem.find(':')); };
-        if (const auto before = PptxPackage::open(baseline)) {
-            for (const auto& problem : package_problems(*before)) ++known[kind(problem)];
-        }
-        std::vector<std::string> added;
-        for (auto& problem : out.problems) {
-            if (known[kind(problem)]-- > 0) continue;
-            added.push_back(std::move(problem));
-        }
-        out.problems = std::move(added);
+        const auto before = PptxPackage::open(baseline);
+        out.problems = added_problems(std::move(out.problems), before ? package_problems(*before) : std::vector<std::string>{});
         if (!out.problems.empty()) return out;
     }
     auto saved = package->save(&out.error);

@@ -4,6 +4,8 @@ const names = {
   file_read: ['读取文件', 'Read File'], file_write: ['写入文件', 'Write File'],
   file_edit: ['编辑文件', 'Edit File'], apply_patch: ['应用补丁', 'Apply Patch'],
   pptx_read: ['读取 PPT', 'Read Presentation'], pptx_edit: ['修改 PPT', 'Edit Presentation'],
+  docx_read: ['读取 Word', 'Read Word Document'], docx_edit: ['修改 Word', 'Edit Word Document'],
+  xlsx_read: ['读取 Excel', 'Read Excel Workbook'], xlsx_edit: ['修改 Excel', 'Edit Excel Workbook'],
   grep: ['搜索内容', 'Search Content'], glob: ['查找文件', 'Find Files'],
   bash: ['执行命令', 'Run Command'], askuserquestion: ['询问用户', 'Ask User'],
   todowrite: ['更新待办', 'Update Todos'], task_complete: ['完成任务', 'Complete Task'],

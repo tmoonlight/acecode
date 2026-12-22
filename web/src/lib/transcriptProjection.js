@@ -250,9 +250,11 @@ function countTranscriptOnlyTools(items) {
   return items.filter((item) => isToolTranscriptMessage(item)).length;
 }
 
+const FILE_READERS = new Set(['file_read', 'pptx_read', 'docx_read', 'xlsx_read']);
+const FILE_EDITORS = new Set(['file_edit', 'apply_patch', 'pptx_edit', 'docx_edit', 'xlsx_edit']);
+
 function isFileToolName(name) {
-  return name === 'file_read' || name === 'file_edit' || name === 'file_write'
-    || name === 'apply_patch' || name === 'pptx_read' || name === 'pptx_edit';
+  return name === 'file_write' || FILE_READERS.has(name) || FILE_EDITORS.has(name);
 }
 
 function summarizeToolItems(items) {
@@ -298,10 +300,10 @@ function summarizeToolItems(items) {
         countObject(edited, 'edited', index, object);
       }
       countedAsFile = true;
-    } else if (name === 'file_edit' || name === 'apply_patch' || name === 'pptx_edit') {
+    } else if (FILE_EDITORS.has(name)) {
       countObject(edited, 'edited', index, object);
       countedAsFile = true;
-    } else if (name === 'file_read' || name === 'pptx_read') {
+    } else if (FILE_READERS.has(name)) {
       countObject(read, 'read', index, object);
       countedAsFile = true;
     }

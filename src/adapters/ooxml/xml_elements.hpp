@@ -18,4 +18,7 @@ std::string with_child(const std::string& element, const std::vector<std::string
                        const std::vector<std::string_view>& replaces, std::string_view local, const std::string& child);
 std::string with_attribute(const std::string& element, std::string_view name, const std::string& value);
 
+// 文字元素(<t>)里显示的字:没有标 xml:space="preserve" 时,Office 会去掉首尾空格(全角空格不算)。
+std::string shown_text(std::string text, std::string_view space);
+
 } // namespace acecode::ooxml

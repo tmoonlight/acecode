@@ -82,7 +82,7 @@ PermissionVerdict ToolPermissionGate::decide(
         effective_tc.function_name == "file_write" ||
         effective_tc.function_name == "file_edit" ||
         effective_tc.function_name == "apply_patch" ||
-        effective_tc.function_name == "pptx_edit";
+        is_office_edit_tool(effective_tc.function_name);
 
     // 安全审计(openspec add-security-center D1):下面每个「决定已作出」
     // 的分支调一次 record_audit。bash 记命令原文,文件工具记首个路径

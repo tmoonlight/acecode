@@ -41,7 +41,8 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     const auto current = read_bytes(request.path);
     if (!current) return out;
     out.revision = sha256_hex(*current);
-    if (!request.expected_revision.empty() && out.revision != request.expected_revision) {
+    const auto& expected = request.expected_revision;
+    if (!expected.empty() && (expected.size() < 12 || out.revision.compare(0, expected.size(), expected) != 0)) {
         out.status = DocumentUpdate::Status::Conflict;
         return out;
     }
