@@ -31,7 +31,11 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
   // 只在页内发生的失败(应用没有回执、丢弃没成功);下一次操作时清掉。
   let localError = '';
   const labels = () => config.labels || {};
-  const put = (node, name, value) => { if (node[name] !== value) node[name] = value; };
+  const accepted = new WeakMap();
+  const put = (node, name, value) => {
+    if (node[name] !== value) node[name] = value;
+    if (name === 'value') accepted.set(node, node.value);
+  };
   const attribute = (node, name, value) => {
     const next = String(value);
     if (node.getAttribute(name) !== next) node.setAttribute(name, next);
@@ -282,6 +286,7 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
       handlers.get(node).hold(false);
     }
   };
+  const remember = () => { const node = shadow.activeElement; if (editable(node)) accepted.set(node, node.value); };
   const focusMoved = () => {
     const focused = shadow.activeElement;
     if (focused) lastFocus = focused;
@@ -366,7 +371,7 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
       if (card.open()) card.key(event);
       else if (event.key === 'Enter' && owner(shadow.activeElement, 'hold')) event.preventDefault();
     },
-    focusin:() => queueMicrotask(focusMoved),
+    focusin() { remember(); queueMicrotask(focusMoved); },
     focusout:() => queueMicrotask(focusMoved),
   };
   for (const type of ['mouseup', 'mousemove', 'mouseover', 'mouseout', 'pointerover', 'pointerout', 'dblclick', 'auxclick',
@@ -401,7 +406,30 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
   const contain = event => event.stopPropagation();
   const contained = ['beforeinput', 'input', 'change', 'compositionstart', 'compositionupdate', 'compositionend', 'select'];
   for (const type of contained) shadow.addEventListener(type, contain);
-  shadow.addEventListener('focusin', focusMoved);
+  shadow.addEventListener('focusin', () => { remember(); focusMoved(); });
+  // 光标在批注层里时,网页脚本仍能用 document.execCommand 往光标处写字,而描述会被当成用户的
+  // 原话交给模型。用户打字、输入法、粘贴、拖放、撤销都先有 beforeinput,execCommand 没有:
+  // 对不上的改动当场还原。取色面板除外,它不走文字编辑。
+  let typing = null;
+  let typingTimer = 0;
+  const typed = event => {
+    clearTimeout(typingTimer);
+    typing = event.isTrusted ? {node:event.target, type:event.inputType, data:event.data} : null;
+    // 有的按键不产生改动(空框里按退格),这次许可不能留给后面的脚本。
+    typingTimer = setTimeout(() => { typing = null; });
+  };
+  const edited = event => {
+    const node = event.target;
+    if (!editable(node) || node.type === 'color') return;
+    const allowed = event.isTrusted && typing?.node === node && typing.type === event.inputType
+      && (typing.data === null || event.data === null || typing.data === event.data);
+    typing = null;
+    if (allowed) { accepted.set(node, node.value); return; }
+    event.stopImmediatePropagation();
+    if (accepted.has(node) && node.value !== accepted.get(node)) node.value = accepted.get(node);
+  };
+  shadow.addEventListener('beforeinput', typed, true);
+  shadow.addEventListener('input', edited, true);
   const sizes = new ResizeObserver(() => { hideTip(); card.closeMenu(); placeBar(); card.place(); });
   sizes.observe(layer);
   const configure = next => {

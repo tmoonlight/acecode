@@ -191,7 +191,7 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
       inputmode:numeric ? 'decimal' : null, spellcheck:'false', autocomplete:'off',
       ...(select ? {'aria-haspopup':'listbox', 'aria-expanded':'false', on:{click:toggle}} : {})});
     input.addEventListener('input', () => {
-      if (kind === 'opacity' && (Number(input.value) > 100 || Number(input.value) < 0)) input.value = shown(kind, written(kind, input.value));
+      if (kind === 'opacity' && (Number(input.value) > 100 || Number(input.value) < 0)) put(input, 'value', shown(kind, written(kind, input.value)));
       change(input.value);
     });
     const holder = h('span', {class:`ace-annotation-value-box${select ? ' has-select' : ''}${options.compact ? ' is-compact' : ''}`}, input,
@@ -333,7 +333,7 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
       on:{tip:tip(label.adjust), click:adjust}}, svg('0 0 16 16', 14, ['M2 4.5h12M2 8h12M2 11.5h12'], [5.5, 4.5, 1.5], [10.5, 8, 1.5], [7, 11.5, 1.5]));
     parts.comment = h('textarea', {class:'ace-annotation-comment', 'aria-label':label.description, placeholder:label.placeholder,
       maxlength:4096, rows:1});
-    parts.comment.value = description;
+    put(parts.comment, 'value', description);
     parts.comment.addEventListener('input', () => { description = parts.comment.value; refresh(); });
     parts.tag = h('div', {class:'ace-annotation-target-tag', title:label.tag});
     parts.handle = h('div', {class:'ace-annotation-design-handle', hidden:true}, parts.tag,

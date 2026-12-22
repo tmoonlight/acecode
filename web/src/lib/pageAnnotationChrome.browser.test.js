@@ -483,6 +483,55 @@ try {
     assert.equal(await inside(`$('${comment}').readOnly`), false);
     console.log('[pass] 应用一直没有回执时自动恢复可编辑');
   });
+
+  // 触发场景:卡片开着、光标在描述框里,网页脚本伪造回车和点击,或用 execCommand 往当前光标处写字。
+  // 期望行为:伪造的事件不提交任何请求;描述只留用户自己打的字,之后用户照常编辑、粘贴、撤销。
+  // 回归表现:描述会被当成用户的原话交给模型和自动审批,网页借此替用户下指令。
+  await scenario(async () => {
+    await open({ chromeConfig: config(1) });
+    await click(60, 40); await settle();
+    await type('用户写的');
+    const [sendX, sendY] = await center('.ace-annotation-submit');
+    await page(`(() => {
+      const host = document.activeElement;
+      for (const node of [host, document.elementFromPoint(${sendX}, ${sendY}), document, window]) {
+        for (const type of ['keydown', 'keypress', 'keyup']) node.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', keyCode: 13, bubbles: true, composed: true }));
+        for (const type of ['pointerdown', 'pointerup', 'click']) node.dispatchEvent(new PointerEvent(type, { clientX: ${sendX}, clientY: ${sendY}, detail: 1, bubbles: true, composed: true }));
+        node.click?.();
+      }
+    })()`);
+    await settle();
+    assert.equal((await run('read')).intent, null, '伪造事件不能提交');
+    for (const command of ["'insertText', false, '网页塞进来的'", "'delete'", "'selectAll'", "'insertText', false, '整段换掉'", "'undo'"]) {
+      await page(`document.execCommand(${command})`);
+      assert.equal(await value(comment), '用户写的', command);
+    }
+    await type('字');
+    assert.equal(await value(comment), '用户写的字');
+    await press('Backspace');
+    assert.equal(await value(comment), '用户写的');
+    await request('Input.insertText', { text: '，粘贴' });
+    assert.equal(await value(comment), '用户写的，粘贴');
+    // 空改动(光标在开头按退格)留下的许可不能被脚本捡走。
+    await inside(`$('${comment}').setSelectionRange(0, 0)`);
+    await press('Backspace');
+    await page("document.execCommand('insertText', false, '捡漏')");
+    assert.equal(await value(comment), '用户写的，粘贴');
+    // 输入法组字、上屏、按 Ctrl+Z 撤销都算用户的输入。
+    await inside(`$('${comment}').setSelectionRange(99, 99)`);
+    await request('Input.imeSetComposition', { text: 'pin', selectionStart: 3, selectionEnd: 3 });
+    assert.equal(await value(comment), '用户写的，粘贴pin');
+    await request('Input.imeSetComposition', { text: '拼音', selectionStart: 2, selectionEnd: 2 });
+    await request('Input.insertText', { text: '拼音' });
+    assert.equal(await value(comment), '用户写的，粘贴拼音');
+    await request('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: CTRL, commands: ['undo'] });
+    assert.notEqual(await value(comment), '用户写的，粘贴拼音');
+    await request('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'y', code: 'KeyY', windowsVirtualKeyCode: 89, modifiers: CTRL, commands: ['redo'] });
+    assert.equal(await value(comment), '用户写的，粘贴拼音');
+    await press('Enter'); await settle();
+    assert.equal((await run('read')).intent.description, '用户写的，粘贴拼音');
+    console.log('[pass] 网页脚本不能替用户提交,也不能改描述');
+  });
 } finally {
   await browser.close();
 }
