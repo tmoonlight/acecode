@@ -388,6 +388,9 @@ download when nothing changed.
 | POST | `/api/files/import` | copy files dragged in from the system into a workspace folder (Desktop) |
 | POST | `/api/files/html-site` | register the resource site for an HTML file preview |
 | GET | `/api/html-site/<id>/<path>` | serve a page resource for the HTML preview iframe |
+| GET | `/api/documents/document` | content for the Word / Excel preview |
+| GET | `/api/documents/revision` | has the file changed |
+| GET | `/api/documents/outline` | numbers and text of a Word file's paragraphs |
 | GET / PUT | `/api/slides/document` | open or safely replace a whole `.pptx` |
 | GET | `/api/slides/revision` | has the file changed |
 | POST | `/api/slides/fonts` | measurements of installed fonts for slide layout |
@@ -1976,6 +1979,10 @@ Queues a user input turn. Body:
 `attachments` may contain strings or objects with an `id` field. `contexts`
 with `type:"selection"` or `type:"page_annotations"` are sanitized and expanded
 into model-visible context while preserving the user's original display text.
+A selection quoted from a Word or Excel preview carries `source.place`
+(`paragraph 5`, `paragraphs 3-5` or `Sheet!B2:D6`, at most 400 bytes) and the first
+12 digits of the file's revision in `source.content_revision`; both reach the
+model on the source line, so it can edit without reading the file again.
 Other context objects are passed as browser context content parts.
 
 `swarm_mode` (optional) switches the session-level swarm mode before the input
@@ -3529,6 +3536,34 @@ font. It only looks fonts up by name and never accepts a path.
 asks the session's model (the default model without a session) and returns
 `{"text":"..."}`, the raw reply. No tools are offered and no file is touched.
 The call can take up to three minutes; a failed model request is `502`.
+
+### `/api/documents/*`
+
+The Word and Excel previews in file details ([documents.md](documents.md)). All
+routes need the usual token. `cwd` and `path` are query parameters and resolve
+like `/api/files/content`; `.docx`, `.xlsx` and `.xlsm` files up to 20 MiB are
+accepted (`413` with `size`, `415` for other types, `404 {"error":"not found"}`).
+
+`GET /api/documents/document?cwd=&path=` returns the bytes to draw. An Excel file
+comes back unchanged. A Word file comes back as a copy with one empty bookmark at
+the start of every paragraph, named prefix + paragraph number; the numbers are
+the ones `docx_read` and `docx_edit` use. The copy is only for drawing and is
+never written to disk. Headers:
+
+- `X-Document-Revision`: SHA-256 of the file on disk (not of the copy);
+- `X-Document-Editable`: `1` only on a Desktop-managed daemon for a file inside a
+  registered root (the `/api/files/editable` rule), otherwise `0`;
+- `X-Document-Paragraph-Prefix`: the bookmark prefix. Empty for Excel, and for a
+  Word file whose structure could not be read: it is returned unchanged.
+
+Password-protected Word files are `415 {"error":"unreadable document","detail":"encrypted or legacy file"}`.
+
+`GET /api/documents/revision?cwd=&path=` returns `{"revision":"..."}`. It is cheap
+to poll: the hash is only recomputed when size or modification time changed.
+
+`GET /api/documents/outline?cwd=&path=` (Word only) returns
+`{"revision","paragraphs":[{"n","text","style"?,"cell"?,"locked"?}],"styles":[{"id","name","default"?}]}`.
+`cell` is `[table, row, column]`; `locked` says why the text cannot be edited.
 
 ### `GET /api/fs/roots`
 

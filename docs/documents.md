@@ -12,6 +12,9 @@
 | 工具 | [documents_tool.cpp](../src/adapters/tool/documents_tool.cpp) | `docx_read` / `docx_edit` / `xlsx_read` / `xlsx_edit`,三个入口都有 |
 | 存盘 | [office_document.cpp](../src/adapters/tool/office_document.cpp) | 文件锁、版本比对、检查点、整份替换;各格式只提供自己的检查 |
 
+| 预览接口 | [routes_documents.cpp](../src/apps/web/routes/routes_documents.cpp) | `/api/documents/*`,见 [daemon-api.md](daemon-api.md) |
+| 预览 | [web/src/components/documents/](../web/src/components/documents)、[web/src/lib/documents/](../web/src/lib/documents) | 画 Word 和表格、选中后的操作、编号、自动更新 |
+
 ## 包大小
 
 上限:Windows x64 包因 Word / Excel 编辑增加的部分不超过 0.5 MB,`web/package.json` 不加依赖。
@@ -21,6 +24,7 @@
 | 时间点 | acecode.exe | acecode-desktop.exe | 两者合计 | 网页资源 |
 | --- | --- | --- | --- | --- |
 | 改动前(c69b709a) | 18,720,239 | 9,527,484 | 28,247,723 | 3,412,266 |
+| AI 读写工具(7ae6dcbe) | 18,938,997 | 9,527,484 | 28,466,481(+218,758) | 未变 |
 
 ## 对话工具的规则
 
@@ -52,14 +56,26 @@
 
 只查与原文件不同的部件,原来就有的问题不拦。查 XML 能不能读、关系和内容类型、批注编号、样式编号、单元格以段落结尾、表格列名、共享公式。
 
+## 预览
+
+- **自动更新**:看得见的时候每两秒问一次 `/api/documents/revision`,变了就换成新内容,滚动位置、缩放、工作表和选中的单元格不变。新内容先在页面外画好再整块换上;别的程序正写到一半时读不出来,旧内容留着,同一份内容连续三次读不了才报损坏。
+- **有输入了还没保存的内容时不自动更新**,只显示「文件在别处改过」(`DocumentStore.drafting`)。正在给 AI 写要求时也先等着。
+- 打开着的文件存在组件之外([openDocuments.js](../web/src/lib/openDocuments.js),幻灯片也用它),切走页签十分钟内回来不重读,停在原处。
+- **Word 的段落编号只有后台一份**。后台给的是每段开头带编号书签的副本,预览库把书签画成带 id 的 span,页面照着记到段落上,自己不数。**不要**改成在页面上按先后数:文本框、页眉、脚注里也有段落,数着数着就错开。副本同时去掉表格里的内容控件外壳,预览库不认,里面的字会整格不见。
+- 选中的内容带上位置和版本号发给 AI(`source.place`、`content_revision` 前 12 位),写法与 `docx_read` / `xlsx_read` 相同,AI 不用重读就能改。单元格引用写地址、公式和结果,不是只有文字。
+- 编号只画当前版本的:文件变过以后原来的位置不可靠,编号收起。
+- 表格控件(x-data-spreadsheet)自带的算式引擎一律关掉:它认得的函数很少,算出来的不可信。没有结果的公式显示「待重算」。它挂在 window 上的监听从不解绑,`sheetGrid.js` 创建时记下来、销毁时摘掉。
+
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
+- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单。
 - **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。
 
 | 日期 | 内容 | 结果 |
 | --- | --- | --- |
 | 2026-12-22 | 单测存出的文件(每种指令都有) | Word 16、Excel 16 全部能打开,文字、公式、数值一致,受影响的公式都已重算 |
 | 2026-12-22 | 微软 Office 与 WPS 自带模板 117 份(其中 1 份工作表受保护),另有 python-docx、openpyxl、Open XML SDK 生成的 4 份,每份改十来处 | 能改的全部能打开,没有修复提示,内容一致 |
+| 2026-12-22 | 预览的段落编号:Office、WPS 模板和 python-docx 生成的 62 份,2432 段 | 编号没有落错的,全部画得出来;20 段文字与清单不同(17 段带文本框,2 段带符号,1 段题注编号) |
 
-没有验证过:WPS 打开改过的文件、macOS 版 Office。
+没有验证过:LibreOffice 存出的 Word 文件、WPS 打开改过的文件、macOS 版 Office。

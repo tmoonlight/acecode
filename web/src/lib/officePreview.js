@@ -3,11 +3,14 @@ import * as XLSX from 'xlsx';
 function cellText(cell) {
   if (!cell) return '';
   if (cell.w != null) return String(cell.w);
-  if (cell.f && cell.v == null) return `=${cell.f}`;
-  if (cell.v == null) return '';
+  if (cell.t === 'z' || cell.v == null) return '';
   if (cell.v instanceof Date) return cell.v.toISOString();
   return String(cell.v);
 }
+
+// 公式没有存着结果:改过它用到的单元格,还没有在 Excel 里重算(formula_links.cpp 去掉了旧结果)。
+const isPending = (cell) => !!cell?.f && (cell.t === 'z' || (cell.v == null && cell.w == null));
+const PENDING_STYLES = [{ color: '#8c8c8c' }];
 
 function columnWidthForText(text) {
   const width = Math.min(42, Math.max(10, String(text || '').length + 2));
@@ -82,9 +85,11 @@ export function worksheetToXSpreadsheetData(name, worksheet = {}) {
     const row = { cells: {} };
     for (let colIndex = range.s.c; colIndex <= range.e.c; colIndex += 1) {
       const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
-      const text = cellText(worksheet[address]);
-      if (!text) continue;
-      row.cells[colIndex] = { text };
+      const cell = worksheet[address];
+      const pending = isPending(cell);
+      const text = pending ? '待重算' : cellText(cell);
+      if (!text && !cell?.f) continue;
+      row.cells[colIndex] = { text, ...(cell.f && { formula: cell.f }), ...(pending && { pending, style: 0 }) };
       maxColWidths.set(
         colIndex,
         Math.max(maxColWidths.get(colIndex) || 0, columnWidthForText(text)),
@@ -113,6 +118,7 @@ export function worksheetToXSpreadsheetData(name, worksheet = {}) {
     rows,
     cols,
     merges,
+    styles: PENDING_STYLES,
   };
 }
 
@@ -130,6 +136,7 @@ export function parseWorkbookArrayBuffer(buffer) {
     cellDates: true,
     cellFormula: true,
     cellHTML: false,
+    sheetStubs: true, // 不要的话,没有结果的公式会整格丢掉
   });
   return workbookToXSpreadsheetData(workbook);
 }

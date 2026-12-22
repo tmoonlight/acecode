@@ -29,11 +29,12 @@ function tooltipPosition(anchor) {
 export function SelectionAnnotationBadge({
   number = 0,
   annotations = [],
+  label: givenLabel = '',
   compact = false,
 }) {
   const items = normalizeSelectionAnnotations(annotations);
   const annotationNumber = Math.max(1, Math.floor(Number(number) || 0));
-  const label = `${annotationNumber} 号批注位置，共 ${items.length} 条批注`;
+  const label = givenLabel || `${annotationNumber} 号批注位置，共 ${items.length} 条批注`;
   const tooltipId = useId();
   const anchorRef = useRef(null);
   const [position, setPosition] = useState(null);

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
@@ -20,6 +22,20 @@ const messages = [
   { id: 'user-1', role: 'user', content: '面板窗口测试' },
   { id: 'assistant-1', role: 'assistant', content: '[target.js](src/target.js)\n\n[other.js](other.js)' },
 ];
+// 文件详情里的 Word 和 Excel:Word 是带段落编号书签的最小文件(后台给预览的就是这种副本)。
+const wordFile = await (async () => {
+  // jszip 是 docx-preview 的依赖,从它那里找。
+  const JSZip = createRequire(createRequire(import.meta.url).resolve('docx-preview'))('jszip');
+  const zip = new JSZip();
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+  zip.file('[Content_Types].xml', `${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}"/></Types>`);
+  zip.file('_rels/.rels', `${xml}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+  const paragraphs = ['第一段', '第二段的内容'].map((text, index) => `<w:p><w:bookmarkStart w:id="${index + 1}" w:name="_ace_p${index + 1}"/><w:bookmarkEnd w:id="${index + 1}"/><w:r><w:t>${text}</w:t></w:r></w:p>`);
+  zip.file('word/document.xml', `${xml}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+})();
+const documents = { 'report.docx': wordFile, 'book.xlsx': fs.readFileSync(path.join(web, '../tests/fixtures/documents/features.xlsx')) };
 const errors = [];
 const requests = new Map();
 // 假的桌面壳内嵌浏览器(最后一段才打开):两个页面都调它,它按「调用来自哪个窗口」管原生
@@ -129,7 +145,13 @@ try {
     else if (pathname === '/api/files') {
       const dir = searchParams.get('path') || '';
       const entry = (name, kind = 'file') => ({ name, path: dir ? `${dir}/${name}` : name, kind });
-      data = dir === 'src' ? [entry('target.js')] : [entry('src', 'dir'), entry('other.js')];
+      data = dir === 'src' ? [entry('target.js')] : [entry('src', 'dir'), entry('other.js'), entry('report.docx'), entry('book.xlsx')];
+    } else if (pathname === '/api/documents/document') {
+      const name = path.basename(searchParams.get('path'));
+      await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: documents[name],
+        headers: { 'X-Document-Revision': `${name}-1`.padEnd(64, '0'), 'X-Document-Editable': '1', 'X-Document-Paragraph-Prefix': name.endsWith('.docx') ? '_ace_p' : '' } }); return;
+    } else if (pathname === '/api/documents/revision') {
+      data = { revision: `${path.basename(searchParams.get('path'))}-1`.padEnd(64, '0') };
     } else if (pathname.includes('/files/content')) {
       await route.fulfill({ status: 200, contentType: 'text/plain', body: 'export const answer = 42;\n' }); return;
     } else if (pathname.includes('/files/edit')) data = { text: 'export const answer = 42;\n', read_id: 'fixture-read' };
@@ -325,6 +347,46 @@ try {
   await panel.getByRole('button', { name: '引用到聊天', exact: true }).click();
   await main.locator('[data-main-composer="true"]').getByText(/^target\.js(?::1)?$/).waitFor();
   console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框');
+
+  // ── 面板窗口里对 Word、Excel 提要求 → 卡片进主窗口的输入框,编号画在面板窗口的预览里 ──
+  const panelFile = (name) => panel.locator(`.ace-file-tree [data-desktop-file-path="${name}"]`);
+  const ask = async (text) => {
+    await panel.locator('.ace-selection-action-popover textarea').fill(text);
+    await panel.locator('.ace-selection-action-popover textarea').press('Enter');
+  };
+  const composerCard = (label) => main.locator('[data-main-composer="true"]').getByText(label, { exact: true });
+  const numbers = panel.locator('.ace-document-requests .ace-selection-annotation-bubble-number');
+  await panelFile('report.docx').click();
+  const wordParagraph = panel.locator('[data-document-paragraph="2"]');
+  await wordParagraph.waitFor();
+  await panel.waitForTimeout(500); // 第一次打开会按面板大小缩放一次
+  const words = await wordParagraph.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().toJSON();
+  });
+  await panel.mouse.move(words.left + 1, words.top + words.height / 2);
+  await panel.mouse.down();
+  await panel.mouse.move(words.right - 1, words.top + words.height / 2, { steps: 10 });
+  await panel.mouse.up();
+  await panel.getByRole('button', { name: '向 AI 提要求', exact: true }).click();
+  await ask('写短一点');
+  await composerCard('report.docx 第 2 段').waitFor();
+  await numbers.waitFor();
+  assert.deepEqual(await numbers.allInnerTexts(), ['1']);
+  await panelFile('book.xlsx').click();
+  await panel.locator('[data-sheet-address]').waitFor();
+  await panel.locator('.ace-sheet-bar').getByRole('button', { name: '向 AI 提要求' }).click();
+  await ask('改成城市');
+  await composerCard('book.xlsx 销售!A1').waitFor();
+  await numbers.waitFor();
+  assert.deepEqual(await numbers.allInnerTexts(), ['1']);
+  // 在主窗口里去掉卡片,面板窗口的编号跟着收起。
+  await main.locator('[data-main-composer="true"] [title*="book.xlsx"]').getByRole('button', { name: '移除引用上下文' }).click();
+  await numbers.waitFor({ state: 'detached' });
+  await panelFile('src/target.js').click();
+  await panel.locator('[data-desktop-preview-path="src/target.js"]').waitFor();
+  console.log('[pass] 面板窗口里对 Word、Excel 提的要求进了主窗口的输入框,编号两边一致');
 
   // ── 主窗口切会话 → 面板窗口跟着切 ─────────────────────────────────────
   await openSession(other);

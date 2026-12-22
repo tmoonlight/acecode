@@ -365,7 +365,7 @@ async function request(method, path, body, base, options = {}) {
   }
 }
 
-const slidesQuery = (cwd, path) => `cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`;
+const fileQuery = (cwd, path) => `cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`;
 
 // 正文是二进制的请求;出错时与 request 一样抛 ApiError。
 async function binaryRequest(method, path, body, base) {
@@ -1169,7 +1169,7 @@ export function createApi(base = null) {
 
     // 幻灯片编辑器(docs/slides.md)。正文是整份 pptx,版本号和能否编辑放在响应头里。
     readSlides: async (cwd, path) => {
-      const resp = await binaryRequest('GET', `/api/slides/document?${slidesQuery(cwd, path)}`, undefined, base);
+      const resp = await binaryRequest('GET', `/api/slides/document?${fileQuery(cwd, path)}`, undefined, base);
       const font = resp.headers.get('X-Slides-East-Asian-Font') || '';
       return {
         bytes: new Uint8Array(await resp.arrayBuffer()),
@@ -1178,9 +1178,9 @@ export function createApi(base = null) {
         eastAsianFont: font ? new TextDecoder().decode(Uint8Array.from(atob(font), (c) => c.charCodeAt(0))) : '',
       };
     },
-    slidesRevision: (cwd, path) => request('GET', `/api/slides/revision?${slidesQuery(cwd, path)}`, undefined, base),
+    slidesRevision: (cwd, path) => request('GET', `/api/slides/revision?${fileQuery(cwd, path)}`, undefined, base),
     saveSlides: async (cwd, path, revision, bytes) => {
-      const url = `/api/slides/document?${slidesQuery(cwd, path)}&revision=${encodeURIComponent(revision)}`;
+      const url = `/api/slides/document?${fileQuery(cwd, path)}&revision=${encodeURIComponent(revision)}`;
       return (await binaryRequest('PUT', url, bytes, base)).json();
     },
     // 在 cwd 里新建一份空白的,返回 { path, revision };重名时后台自己加序号。
@@ -1190,23 +1190,37 @@ export function createApi(base = null) {
       request('POST', '/api/slides/edit', { cwd, path, revision, edits }, base, { timeoutMs: 60000 }),
     // 页面和别处同时改了文件时合并:before 是分开之前的内容,mine 是页面现在的。合不了抛 409。
     mergeSlides: async (cwd, path, before, mine) => {
-      const url = `/api/slides/merge?${slidesQuery(cwd, path)}&base=${before.length}`;
+      const url = `/api/slides/merge?${fileQuery(cwd, path)}&base=${before.length}`;
       return (await binaryRequest('POST', url, new Blob([before, mine]), base)).json();
     },
     // source 是复制那一刻的整份内容。
     pasteSlides: (cwd, path, revision, source, query) =>
-      binaryRequest('POST', `/api/slides/paste?${slidesQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
-    slidesPlayback: (cwd, path) => request('GET', `/api/slides/playback?${slidesQuery(cwd, path)}`, undefined, base),
+      binaryRequest('POST', `/api/slides/paste?${fileQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
+    slidesPlayback: (cwd, path) => request('GET', `/api/slides/playback?${fileQuery(cwd, path)}`, undefined, base),
     // 各版式里占位符的位置(EMU),画版式示意图用:{ layouts: [{ part, name, boxes: [{ type, x, y, width, height }] }] }。
-    slidesLayouts: (cwd, path) => request('GET', `/api/slides/layouts?${slidesQuery(cwd, path)}`, undefined, base),
+    slidesLayouts: (cwd, path) => request('GET', `/api/slides/layouts?${fileQuery(cwd, path)}`, undefined, base),
     slidesChart: (cwd, path, part) =>
-      request('GET', `/api/slides/chart?${slidesQuery(cwd, path)}&part=${encodeURIComponent(part)}`, undefined, base),
+      request('GET', `/api/slides/chart?${fileQuery(cwd, path)}&part=${encodeURIComponent(part)}`, undefined, base),
     slidesFonts: (faces) => request('POST', '/api/slides/fonts', { faces }, base, { timeoutMs: 60000 }),
     slidesFontFile: async ({ family, bold, italic }) => {
       const query = `family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`;
       return (await binaryRequest('GET', `/api/slides/font-file?${query}`, undefined, base)).arrayBuffer();
     },
     suggestSlideEdit: (payload) => request('POST', '/api/slides/edit-suggestion', payload, base, { timeoutMs: 200000 }),
+
+    // Word 和 Excel 预览(docs/documents.md)。Word 给的是每段开头带编号书签的副本,书签名的前缀在 prefix 里。
+    readDocument: async (cwd, path) => {
+      const resp = await binaryRequest('GET', `/api/documents/document?${fileQuery(cwd, path)}`, undefined, base);
+      return {
+        blob: await resp.blob(),
+        revision: resp.headers.get('X-Document-Revision') || '',
+        editable: resp.headers.get('X-Document-Editable') === '1',
+        prefix: resp.headers.get('X-Document-Paragraph-Prefix') || '',
+      };
+    },
+    documentRevision: (cwd, path) => request('GET', `/api/documents/revision?${fileQuery(cwd, path)}`, undefined, base),
+    // Word 每一段的编号、原文和不能改的原因。
+    documentOutline: (cwd, path) => request('GET', `/api/documents/outline?${fileQuery(cwd, path)}`, undefined, base),
 
     // SidePanel browser-native previews use an authenticated binary fetch. A
     // plain <img>/<object data="/api/..."> cannot attach the daemon token header.

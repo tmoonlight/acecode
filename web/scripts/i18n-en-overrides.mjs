@@ -3395,4 +3395,11 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "全文": "Whole document",
   "删除段落": "Delete paragraphs",
   "数字格式": "Number format",
+  "向 AI 提要求": "Ask AI to change this",
+  "要求 {{p0}}": "Request {{p0}}",
+  "这个文件设了密码，无法打开": "This file is password-protected and cannot be opened",
+  "这个文件已损坏，无法打开": "This file is damaged and cannot be opened",
+  "文件在别处改过": "The file was changed elsewhere",
+  "请输入内容": "Enter some text",
+  "待重算": "Not calculated yet",
 });

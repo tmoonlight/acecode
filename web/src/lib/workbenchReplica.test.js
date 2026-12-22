@@ -218,9 +218,13 @@ assert.equal(compareClocks([3, 'host'], undefined), 1);
   assert.deepEqual(panel.store.get(OWNER, 'fileLocate'), { path: 'src/a.js', token: 1 });
   assert.equal(panel.store.get(OWNER, 'gitBase:/repo'), 'origin/main');
   assert.equal(panel.store.has('session:other', 'fileLocate'), false);
+  // 输入框里带批注的引用只在主窗口有,要带过去才能在面板窗口的预览里画编号。
+  host.store.set(OWNER, 'pinnedSelections', [{ id: 'q1' }], []);
+  settle();
+  assert.deepEqual(panel.store.get(OWNER, 'pinnedSelections'), [{ id: 'q1' }]);
   host.replica.setOwner('');
   host.store.set(OWNER, 'fileLocate', { path: 'src/b.js', token: 2 });
-  assert.equal(host.sent, 2);
+  assert.equal(host.sent, 3);
 }
 
 // ── 主页面重载后重新接上 ─────────────────────────────────────────────────

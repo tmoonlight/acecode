@@ -310,6 +310,7 @@ std::string selection_line_suffix(const json& source) {
 
 std::optional<json> sanitized_selection_context_meta(const json& ctx) {
     constexpr std::size_t kMaxContentRevisionBytes = 128;
+    constexpr std::size_t kMaxPlaceBytes = 400;
     if (!ctx.is_object() || json_string_field(ctx, "type") != "selection") {
         return std::nullopt;
     }
@@ -347,6 +348,10 @@ std::optional<json> sanitized_selection_context_meta(const json& ctx) {
         if (has_non_whitespace(content_revision)) {
             source["content_revision"] = content_revision;
         }
+        // Word 的段落编号或 Excel 的「工作表!地址」。工作表名是文件里的内容,压成一行。
+        std::string place = truncate_utf8_prefix(json_string_field(raw_source, "place"), kMaxPlaceBytes, "");
+        std::replace_if(place.begin(), place.end(), [](unsigned char c) { return c < 0x20; }, ' ');
+        if (has_non_whitespace(place)) source["place"] = place;
     }
 
     json meta = json::object();
@@ -389,6 +394,14 @@ SelectionPromptContext build_selection_prompt_context(const json& contexts) {
         std::string source_label = json_string_field(source, "path");
         if (!source_label.empty()) {
             source_label += selection_line_suffix(source);
+            // 写法与 docx_read / xlsx_read 的报告相同,版本号对得上时可以直接修改。
+            if (const auto place = json_string_field(source, "place"); !place.empty()) {
+                source_label += " (" + place;
+                if (const auto revision = json_string_field(source, "content_revision"); !revision.empty()) {
+                    source_label += ", revision " + revision;
+                }
+                source_label += ")";
+            }
         } else {
             source_label = json_string_field(*meta, "label");
         }

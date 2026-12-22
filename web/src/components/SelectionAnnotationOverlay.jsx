@@ -70,6 +70,37 @@ function measuredMarkers(frame, host, groups) {
   return [...resolved, ...stale];
 }
 
+export function AnnotationBubble({ number, annotations, left, top, label, title = label, stale = false }) {
+  return (
+    <button
+      type="button"
+      className="ace-selection-annotation-bubble"
+      data-stale={stale ? 'true' : 'false'}
+      style={{ left, top }}
+      aria-label={label}
+    >
+      <span className="ace-selection-annotation-bubble-number">{number}</span>
+      <span className="ace-selection-annotation-bubble-tail" aria-hidden="true" />
+      <span
+        className="ace-selection-annotation-bubble-tooltip"
+        data-ace-native-overlay="overlap"
+        role="tooltip"
+      >
+        <span className="ace-selection-annotation-bubble-title">{title}</span>
+        {annotations.map((annotation, index) => (
+          <span
+            className="ace-selection-annotation-bubble-item"
+            key={annotation.id || index}
+          >
+            <span>{index + 1}</span>
+            <span>{annotation.text}</span>
+          </span>
+        ))}
+      </span>
+    </button>
+  );
+}
+
 export function SelectionAnnotationOverlay({
   layoutRevision = 0,
   hostRef,
@@ -179,42 +210,20 @@ export function SelectionAnnotationOverlay({
   if (markers.length === 0) return null;
   return (
     <div className="ace-selection-annotation-layer">
-      {markers.map((marker) => {
-        const label = marker.stale
-          ? `批注 ${marker.number}，原文已变化`
-          : `批注 ${marker.number}`;
-        return (
-          <button
-            key={`${marker.id}-${marker.number}`}
-            type="button"
-            className="ace-selection-annotation-bubble"
-            data-stale={marker.stale ? 'true' : 'false'}
-            style={{ left: marker.left, top: marker.top }}
-            aria-label={label}
-          >
-            <span className="ace-selection-annotation-bubble-number">{marker.number}</span>
-            <span className="ace-selection-annotation-bubble-tail" aria-hidden="true" />
-            <span
-              className="ace-selection-annotation-bubble-tooltip"
-              data-ace-native-overlay="overlap"
-              role="tooltip"
-            >
-              <span className="ace-selection-annotation-bubble-title">
-                {marker.stale ? `${marker.number} · 原文已变化` : `批注 ${marker.number}`}
-              </span>
-              {marker.annotations.map((annotation, index) => (
-                <span
-                  className="ace-selection-annotation-bubble-item"
-                  key={annotation.id || index}
-                >
-                  <span>{index + 1}</span>
-                  <span>{annotation.text}</span>
-                </span>
-              ))}
-            </span>
-          </button>
-        );
-      })}
+      {markers.map((marker) => (
+        <AnnotationBubble
+          key={`${marker.id}-${marker.number}`}
+          number={marker.number}
+          annotations={marker.annotations}
+          left={marker.left}
+          top={marker.top}
+          stale={marker.stale}
+          label={marker.stale
+            ? `批注 ${marker.number}，原文已变化`
+            : `批注 ${marker.number}`}
+          title={marker.stale ? `${marker.number} · 原文已变化` : `批注 ${marker.number}`}
+        />
+      ))}
     </div>
   );
 }

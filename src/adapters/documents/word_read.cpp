@@ -121,6 +121,19 @@ std::optional<WordPreviewCopy> word_preview_copy(const Package& package, const W
         const auto at = properties < 0 ? node.open_end : doc.node(properties).end;
         edits.push_back({at, at, std::move(mark)});
     }
+    // 预览库不认表格、行、单元格里的内容控件,里面的内容整块不画(模板里很常见)。副本里去掉这层壳。
+    for (std::size_t i = 0; i < doc.nodes().size(); ++i) {
+        const auto& node = doc.nodes()[i];
+        if (node.local != "sdt") continue;
+        int holder = node.parent;
+        while (holder >= 0 && (doc.node(holder).local == "sdt" || doc.node(holder).local == "sdtContent")) holder = doc.node(holder).parent;
+        if (holder < 0) continue;
+        const auto& name = doc.node(holder).local;
+        const int content = doc.child(static_cast<int>(i), "sdtContent");
+        if (content < 0 || doc.node(content).self_closing || (name != "tbl" && name != "tr" && name != "tc")) continue;
+        edits.push_back({node.begin, doc.node(content).open_end, ""});
+        edits.push_back({doc.node(content).close_begin, node.end, ""});
+    }
     auto next = apply_xml_edits(doc.text(), std::move(edits));
     const auto original = package.save();
     auto copy = next && original ? Package::open(*original) : nullptr;

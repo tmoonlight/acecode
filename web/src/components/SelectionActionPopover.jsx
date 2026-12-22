@@ -8,6 +8,7 @@ import { VsIcon } from './Icon.jsx';
 export function SelectionActionPopover({
   snapshot,
   mode = 'actions',
+  annotationLabel = '批注',
   onQuote,
   onSendToSideChat,
   onStartAnnotation,
@@ -73,7 +74,7 @@ export function SelectionActionPopover({
   const submit = () => {
     const text = draft.trim();
     if (!text) {
-      setError('请输入批注内容');
+      setError('请输入内容');
       textareaRef.current?.focus();
       return;
     }
@@ -104,8 +105,8 @@ export function SelectionActionPopover({
             value={draft}
             rows={2}
             maxLength={MAX_SELECTION_ANNOTATION_CHARS}
-            placeholder="添加批注..."
-            aria-label="批注内容"
+            placeholder={`${annotationLabel}...`}
+            aria-label={annotationLabel}
             aria-invalid={error ? 'true' : 'false'}
             onChange={(event) => {
               setDraft(event.target.value);
@@ -142,7 +143,7 @@ export function SelectionActionPopover({
           </button>
           <button type="button" onClick={onStartAnnotation}>
             <VsIcon name="edit" size={13} />
-            <span>批注</span>
+            <span>{annotationLabel}</span>
           </button>
           {onSendToSideChat && (
             <button type="button" onClick={onSendToSideChat}>

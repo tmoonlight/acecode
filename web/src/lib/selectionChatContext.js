@@ -1,8 +1,11 @@
+import { wordPlace, wordSelection } from './documents/wordParagraphs.js';
+
 export const SELECTION_CONTEXT_TYPE = 'selection';
 export const SELECTION_PREVIEW_SELECTOR = '[data-desktop-preview-path]';
 export const MAX_SELECTION_CONTEXT_CHARS = 40000;
 export const MAX_SELECTION_ANNOTATION_CHARS = 4000;
 export const MAX_SELECTION_CONTENT_REVISION_CHARS = 128;
+const MAX_SELECTION_PLACE_CHARS = 200;
 
 let annotationSequence = 0;
 
@@ -142,15 +145,25 @@ export function formatSelectionLineRange(source = {}) {
   return `${start}-${end}`;
 }
 
+const isDocumentSource = (source = {}) => source.kind === 'word' || source.kind === 'spreadsheet';
+
+// Word 的位置记作 paragraphs 3-4(给模型看的写法),Excel 是「工作表!地址」。
+function formatSelectionPlace(place) {
+  const paragraphs = /^paragraphs? (\d+(?:-\d+)?)$/.exec(asString(place));
+  return paragraphs ? `第 ${paragraphs[1]} 段` : asString(place);
+}
+
 export function formatSelectionContextLabel(ctx = {}) {
   const source = ctx.source && typeof ctx.source === 'object' ? ctx.source : {};
   const file = basenameForPath(source.path || ctx.path || ctx.label || '') || 'Selection';
+  if (isDocumentSource(source)) return source.place ? `${file} ${formatSelectionPlace(source.place)}` : file;
   const range = formatSelectionLineRange(source);
   return range ? `${file}:${range}` : file;
 }
 
 export function formatSelectionContextNote(ctx = {}) {
   const source = ctx.source && typeof ctx.source === 'object' ? ctx.source : {};
+  if (isDocumentSource(source)) return '';
   const lines = positiveInt(source.line_count ?? source.lineCount) || selectionLineCount(ctx.text);
   return lines > 0 ? `${lines} 行` : '';
 }
@@ -163,6 +176,7 @@ export function selectionContextFingerprint(ctx = {}) {
     source.start_line || source.startLine || '',
     source.end_line || source.endLine || '',
     source.content_revision || source.contentRevision || '',
+    source.place || '',
     asString(ctx.text),
   ].join('\u001f');
 }
@@ -179,6 +193,12 @@ export function selectionContextLocationKey(ctx = {}) {
   const contentRevision = asString(
     source.content_revision ?? source.contentRevision,
   ).slice(0, MAX_SELECTION_CONTENT_REVISION_CHARS);
+  // 同一段里选了不同的字是两处,所以连同原文一起认。
+  if (path && isDocumentSource(source)) {
+    return [
+      SELECTION_CONTEXT_TYPE, path, asString(source.place), startOffset, endOffset, contentRevision, selectionAnchorText(ctx),
+    ].join('\u001f');
+  }
   if (!path || (startOffset < 0 && !start)) return '';
   if (startOffset >= 0 && endOffset > startOffset) {
     return [
@@ -310,6 +330,7 @@ export function createSelectionContext({
   startOffset = -1,
   endOffset = -1,
   contentRevision = '',
+  place = '',
   annotations = [],
 } = {}) {
   const clippedText = truncateSelectionText(text);
@@ -334,6 +355,7 @@ export function createSelectionContext({
   const safeContentRevision = asString(contentRevision)
     .slice(0, MAX_SELECTION_CONTENT_REVISION_CHARS);
   if (safeContentRevision) source.content_revision = safeContentRevision;
+  if (place) source.place = asString(place).slice(0, MAX_SELECTION_PLACE_CHARS);
 
   const context = {
     type: SELECTION_CONTEXT_TYPE,
@@ -413,6 +435,7 @@ export function normalizeComposerContext(ctx = {}) {
     startOffset: source.start_offset ?? source.startOffset,
     endOffset: source.end_offset ?? source.endOffset,
     contentRevision: source.content_revision ?? source.contentRevision,
+    place: source.place,
     annotations: ctx.annotations ?? ctx.annotation ?? [],
   });
   if (!normalized.text.trim()) return null;
@@ -500,6 +523,9 @@ export function contextPresentation(ctx = {}, annotationPresentations = null) {
       icon: 'info',
       label,
       note,
+      annotationLabel: isDocumentSource(ctx.source)
+        ? `要求 ${annotationNumber}`
+        : `${annotationNumber} 号批注位置，共 ${annotations.length} 条批注`,
       title: [label, note, annotationText].filter(Boolean).join('\n'),
       annotations,
       annotationNumber,
@@ -578,7 +604,7 @@ export function textControlSelection(target) {
 }
 
 export function selectionPreviewKindSupportsActions(kind) {
-  return kind === 'text' || kind === 'markdown';
+  return kind === 'text' || kind === 'markdown' || kind === 'word';
 }
 
 function textOffsetWithinElement(root, node, offset) {
@@ -762,6 +788,17 @@ export function selectionContextFromWindowSelection({
   if (!path) return null;
   const kind = preview.getAttribute('data-desktop-preview-kind') || '';
   if (!selectionPreviewKindSupportsActions(kind)) return null;
+  if (kind === 'word') {
+    // 位置写段落编号;对不上编号(页眉、文本框)时只带原文。
+    const place = wordSelection(range);
+    return createSelectionContext({
+      id, localId, text, path, kind, view: 'rendered',
+      startOffset: place?.start ?? -1,
+      endOffset: place?.end ?? -1,
+      place: place ? wordPlace(place) : '',
+      contentRevision: preview.querySelector('[data-document-revision]')?.getAttribute('data-document-revision') || '',
+    });
+  }
   const contentRevision = preview.getAttribute('data-selection-source-revision') || '';
 
   let startLine = controlSelection?.startLine || 0;

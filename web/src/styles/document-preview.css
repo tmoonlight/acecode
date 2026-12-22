@@ -1,0 +1,90 @@
+/* Word 和 Excel 预览(docs/documents.md)。 */
+.ace-document-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: var(--ace-surface);
+}
+.ace-document-outdated {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 6;
+  padding: 4px 10px;
+  border: 1px solid var(--ace-border);
+  border-radius: 999px;
+  background: var(--ace-surface);
+  box-shadow: var(--ace-shadow-lg);
+  color: var(--ace-fg-2);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+.ace-document-requests {
+  overflow: hidden;
+}
+.ace-document-requests .ace-selection-annotation-bubble:hover,
+.ace-document-requests .ace-selection-annotation-bubble:focus-visible {
+  z-index: 1;
+}
+.ace-document-request-area {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(var(--ace-accent-rgb), 0.16);
+}
+
+.ace-sheet-preview {
+  display: flex;
+  flex-direction: column;
+}
+.ace-sheet-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--ace-border-soft);
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  font-size: 12px;
+}
+.ace-sheet-address {
+  flex: 0 0 auto;
+  min-width: 56px;
+  color: var(--ace-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.ace-sheet-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 8px;
+  border-left: 1px solid var(--ace-border-soft);
+  text-overflow: ellipsis;
+  white-space: pre;
+  user-select: text;
+}
+.ace-sheet-request {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ace-fg-2);
+}
+.ace-sheet-request:hover {
+  background: var(--ace-surface-hi);
+  color: var(--ace-fg);
+}
+.ace-sheet-area {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 控件自带的「新建工作表」和选区角上的填充柄都会改动内容,预览里不放。 */
+.ace-side-spreadsheet-preview .x-spreadsheet-bottombar .x-spreadsheet-menu > li:first-child > .x-spreadsheet-icon,
+.ace-side-spreadsheet-preview .x-spreadsheet-selector-corner {
+  display: none;
+}

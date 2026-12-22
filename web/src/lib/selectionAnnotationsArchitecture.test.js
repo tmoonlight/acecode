@@ -22,9 +22,11 @@ function run(name, fn) {
 run('selection toolbar keeps the exact quote and annotation contract', () => {
   const popover = source('components/SelectionActionPopover.jsx');
   const quoteIndex = popover.indexOf('<span>引用到聊天</span>');
-  const annotationIndex = popover.indexOf('<span>批注</span>');
+  const annotationIndex = popover.indexOf('<span>{annotationLabel}</span>');
   assert.ok(quoteIndex >= 0);
   assert.ok(annotationIndex > quoteIndex);
+  // Word / Excel 里「批注」指写进文件的批注,发给 AI 的叫「向 AI 提要求」,名称由调用方给。
+  assert.match(popover, /annotationLabel = '批注'/);
   assert.match(popover, /role="toolbar" aria-label="选中文本操作"/);
   assert.match(popover, /event\.key === 'Enter' && !event\.shiftKey/);
   assert.match(popover, /isDismissShortcut\(event\)/);
@@ -35,7 +37,8 @@ run('selection toolbar keeps the exact quote and annotation contract', () => {
 run('ChatView scopes preview decorations to transcript and composer contexts', () => {
   const chat = source('components/ChatView.jsx');
   assert.match(chat, /selectionContextsFromTranscriptItems\(rawItems\)/);
-  assert.match(chat, /\[\.\.\.sentSelectionContexts, \.\.\.composerContexts\]/);
+  // 面板拉出成独立窗口后输入框还在主窗口,那边用主窗口交过来的批注。
+  assert.match(chat, /\[\.\.\.sentSelectionContexts, \.\.\.\(panelWindowRole === 'panel' \? pinnedSelections : composerContexts\)\]/);
   assert.match(chat, /selectionAnnotationPresentationMap\(previewSelectionContexts\)/);
   assert.match(chat, /annotationPresentations:\s*selectionAnnotationPresentations/);
   assert.match(chat, /annotationPresentations=\{selectionAnnotationPresentations\}/);

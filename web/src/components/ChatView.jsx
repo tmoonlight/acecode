@@ -81,6 +81,8 @@ import CustomHomeIcon from './CustomHomeIcon.jsx';
 import { customHomeTitle } from '../lib/homeAppearance.js';
 import { MessageEditContext, MessageEditDialog } from './MessageEditor.jsx';
 import { SelectionActionPopover } from './SelectionActionPopover.jsx';
+import { requestLabel } from './documents/documentMenu.js';
+import { DOCUMENT_SELECTION_EVENT, isDocumentKind } from '../lib/documents/documentContext.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { ExpertPickerDialog } from './ExpertCatalog.jsx';
 import { QueueCardList } from './QueueCardList.jsx';
@@ -717,6 +719,8 @@ function isRealWorkspaceHash(hash) {
 const EXPERT_SWITCH_CANONICAL_POLL_ATTEMPTS = 6;
 const EXPERT_SWITCH_CANONICAL_POLL_INTERVAL_MS = 160;
 const FORK_ACTION_KEY = 'fork-session';
+
+const NO_PINNED_SELECTIONS = Object.freeze([]);
 
 export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeTitleNoWorkspace = '', homeTitleWorkspace = '', homeIconUrl = '', homeIconHidden = false, homeIconSize, homeIconShape, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, showThinking = false, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
@@ -2282,7 +2286,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         : null;
       const actionRect = actionTrigger?.rect || rangeRect;
       if (!next || !rangeRect) {
-        setSelectionAction((prev) => (prev?.mode === 'annotation' ? prev : null));
+        // 表格里选的是单元格,浏览器自己没有选区。
+        setSelectionAction((prev) => (prev?.mode === 'annotation' || prev?.cells ? prev : null));
         return;
       }
       const fingerprint = selectionContextFingerprint(next);
@@ -2313,7 +2318,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       const target = event.target?.nodeType === Node.ELEMENT_NODE
         ? event.target
         : event.target?.parentElement;
-      if (!target?.closest?.(SELECTION_PREVIEW_SELECTOR)) return;
+      if (!target?.closest?.(SELECTION_PREVIEW_SELECTOR) || target.closest('[data-ace-own-selection]')) return;
       scheduleActionUpdate({
         anchor: 'pointer',
         rect: selectionPointerViewportRect(event),
@@ -2351,9 +2356,18 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     [rawItems],
   );
 
+  // 输入框在主窗口里。面板拉出去后,由主窗口把还没发出的批注交给面板窗口画编号,原文只用来归组,不带整段引用。
+  const [pinnedSelections, setPinnedSelections] = useWorkbenchState(workbenchOwner, 'pinnedSelections', NO_PINNED_SELECTIONS);
+  useEffect(() => {
+    if (panelWindowRole === 'panel') return;
+    const pinned = panelWindowRole === 'host' ? composerContexts.filter((context) => context.annotations?.length) : [];
+    setPinnedSelections((current) => (pinned.length || current.length
+      ? pinned.map(({ type, id, selected_text: text, source, annotations }) => ({ type, id, selected_text: text, source, annotations })) : current));
+  }, [composerContexts, panelWindowRole, setPinnedSelections]);
+
   const previewSelectionContexts = useMemo(
-    () => [...sentSelectionContexts, ...composerContexts],
-    [composerContexts, sentSelectionContexts],
+    () => [...sentSelectionContexts, ...(panelWindowRole === 'panel' ? pinnedSelections : composerContexts)],
+    [composerContexts, panelWindowRole, pinnedSelections, sentSelectionContexts],
   );
 
   const selectionAnnotationPresentations = useMemo(
@@ -3698,8 +3712,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     sideChat.insertQuote(text);
     setSideChatFocusRequest((value) => value + 1);
   });
-  const sendSelectionToSideChat = useStableCallback(() => {
-    const context = selectionAction?.context;
+  const sendSelectionToSideChat = useStableCallback((context = selectionAction?.context) => {
     const text = String(context?.text || context?.selected_text || '').trim();
     if (!sidRef.current || !text) {
       toast({ kind: 'err', text: '没有可发送的选中文本' });
@@ -3710,6 +3723,26 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     else quoteIntoSideChat(text);
     dismissSelectionAction();
   });
+  // Word / Excel 预览里选中内容后的操作(lib/documents/documentContext.js)。
+  const handleDocumentSelection = useStableCallback(({ action, context, rect }) => {
+    if (action === 'quote') pinSelectionContext(context);
+    else if (action === 'side') sendSelectionToSideChat(context);
+    else {
+      setSelectionAction({
+        key: selectionContextFingerprint(context),
+        context,
+        rect,
+        anchor: action === 'actions' ? 'pointer' : 'selection',
+        mode: action,
+        cells: context.source.kind === 'spreadsheet',
+      });
+    }
+  });
+  useEffect(() => {
+    const handler = (event) => handleDocumentSelection(event.detail);
+    window.addEventListener(DOCUMENT_SELECTION_EVENT, handler);
+    return () => window.removeEventListener(DOCUMENT_SELECTION_EVENT, handler);
+  }, [handleDocumentSelection]);
   // 面板窗口里做的、要落到主窗口输入框 / 侧边聊天上的动作。
   // 浏览器页签在面板窗口里时,批注的上报与发送也从那边过来(待发卡片和发送都在主窗口)。
   const handlePanelWindowIntent = useStableCallback((name, args = []) => {
@@ -8202,7 +8235,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             toast({ kind: 'err', text: '没有可引用的选中文本' });
           }
         }}
-        onSendToSideChat={sid ? sendSelectionToSideChat : undefined}
+        annotationLabel={isDocumentKind(selectionAction?.context?.source?.kind) ? requestLabel() : undefined}
+        onSendToSideChat={sid ? () => sendSelectionToSideChat() : undefined}
         onStartAnnotation={() => {
           setSelectionAction((prev) => (prev ? { ...prev, mode: 'annotation' } : prev));
         }}

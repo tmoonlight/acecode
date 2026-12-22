@@ -70,7 +70,10 @@ run('worksheetToXSpreadsheetData maps cells, columns, and merges', () => {
   assert.equal(sheet.cols.len, 3);
   assert.equal(sheet.rows[0].cells[0].text, 'Name');
   assert.equal(sheet.rows[1].cells[1].text, '42');
-  assert.equal(sheet.rows[2].cells[2].text, '=SUM(B2:B2)');
+  // 没有存着结果的公式:留着空白或拿别的引擎去算都会误导人。原文另外留着,引用给 AI 时要写。
+  assert.deepEqual([sheet.rows[2].cells[2].text, sheet.rows[2].cells[2].pending], ['待重算', true]);
+  assert.equal(sheet.rows[2].cells[2].formula, 'SUM(B2:B2)');
+  assert.equal('formula' in sheet.rows[1].cells[1], false);
   assert.equal(sheet.merges[0], 'A1:B1');
   assert.equal(sheet.cols[0].width >= 126, true);
 });

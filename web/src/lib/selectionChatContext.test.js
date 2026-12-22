@@ -434,10 +434,11 @@ run('transcript content parts restore session selection contexts in message orde
   assert.equal(contexts[1].annotations[0].text, 'Second annotation');
 });
 
-run('selection action scope stays limited to text and markdown previews', () => {
+// 表格选的是单元格,不是浏览器里的文字选区,由表格预览自己交给对话页。
+run('selection actions cover text, markdown and Word previews', () => {
   assert.equal(selectionPreviewKindSupportsActions('text'), true);
   assert.equal(selectionPreviewKindSupportsActions('markdown'), true);
-  assert.equal(selectionPreviewKindSupportsActions('word'), false);
+  assert.equal(selectionPreviewKindSupportsActions('word'), true);
   assert.equal(selectionPreviewKindSupportsActions('pdf'), false);
   assert.equal(selectionPreviewKindSupportsActions('spreadsheet'), false);
 });

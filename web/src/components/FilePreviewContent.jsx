@@ -8,10 +8,6 @@ import { isDesktopShell } from '../lib/desktopShellMode.js';
 import { langForFile } from '../lib/lang.js';
 import { renderMarkdown } from '../lib/markdown.js';
 import {
-  officePreviewFitZoom,
-  officePreviewLogicalSize,
-} from '../lib/officePreviewZoom.js';
-import {
   DESKTOP_CONTEXT_ACTION_EVENT,
   DESKTOP_CONTEXT_ACTIONS,
 } from '../lib/desktopContextMenu.js';
@@ -41,10 +37,6 @@ import { FilePreviewMenu } from './FilePreviewMenu.jsx';
 import { CodeThemeToggleButton } from './CodeThemeToggleButton.jsx';
 import { VsIcon } from './Icon.jsx';
 import { ImageLightbox } from './ImageLightbox.jsx';
-import {
-  officeZoomActions,
-  useOfficePreviewZoom,
-} from './OfficePreviewControls.jsx';
 import { SelectionAnnotationOverlay } from './SelectionAnnotationOverlay.jsx';
 import { toast } from './Toast.jsx';
 
@@ -56,12 +48,10 @@ const MarkdownWysiwygEditor = lazy(() => import('./MarkdownWysiwygEditor.jsx'));
 const HtmlPagePreview = lazy(() => import('./HtmlPagePreview.jsx'));
 // 幻灯片编辑器自己读写文件(docs/slides.md),不走下面的 blob / 草稿通道。
 const SlideEditor = lazy(() => import('./slides/SlideEditor.jsx'));
-const loadDocxRenderer = () => import('docx-preview').then((module) => module.renderAsync);
-const loadSpreadsheetRuntime = () => Promise.all([
-  import('../lib/officePreview.js'),
-  import('x-data-spreadsheet/dist/xspreadsheet.css'),
-  import('x-data-spreadsheet/dist/xspreadsheet.js'),
-]).then(([office]) => office);
+// Word 和 Excel 也自己读写文件(docs/documents.md);CSV 只用其中的表格。
+const WordPreview = lazy(() => import('./documents/WordPreview.jsx'));
+const SheetPreview = lazy(() => import('./documents/SheetPreview.jsx'));
+const CsvPreview = lazy(() => import('./documents/SheetPreview.jsx').then((module) => ({ default: module.CsvPreview })));
 
 function escapeHtml(s) {
   return String(s)
@@ -332,7 +322,7 @@ export function FilePreviewContent({
       };
     }
 
-    if (nextKind === 'presentation') {
+    if (nextKind === 'presentation' || nextKind === 'word' || nextKind === 'spreadsheet') {
       setState({ status: 'ok', kind: nextKind, text: '', error: null, lang: '', size: 0, previewUrl: '', contentType: '', blob: null });
       return undefined;
     }
@@ -644,18 +634,23 @@ export function FilePreviewContent({
       </div>
     );
   }
-  if (state.kind === 'word') {
+  if (state.kind === 'word' || state.kind === 'spreadsheet') {
+    const Preview = state.kind === 'word' ? WordPreview : SheetPreview;
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
-        <WordPreview blob={state.blob} path={path} renderMenu={renderMenu} />
+        <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
+          <Preview key={`${cwd}:${path}`} api={api} cwd={cwd} path={path} sourcePath={sourcePath} sessionId={sessionId}
+            contexts={selectionContexts} reloadRevision={reloadRevision} renderMenu={renderMenu} />
+        </Suspense>
       </div>
     );
   }
-  if (state.kind === 'spreadsheet' || showCsvGrid) {
+  if (showCsvGrid) {
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
-        <SpreadsheetPreview blob={state.blob} csvText={showCsvGrid ? previewText : undefined}
-          path={path} renderMenu={renderMenu} />
+        <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
+          <CsvPreview text={previewText} path={path} renderMenu={renderMenu} />
+        </Suspense>
       </div>
     );
   }
@@ -845,240 +840,6 @@ export function FilePreviewContent({
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-function cssPixelLength(style, property) {
-  const value = Number.parseFloat(style?.[property]);
-  return Number.isFinite(value) ? value : 0;
-}
-
-function applyInitialWordPreviewFit(viewport, host, setZoom) {
-  const page = host?.querySelector('section.ace-docx-preview-doc');
-  const wrapper = page?.parentElement;
-  if (!viewport || !page || !wrapper) return false;
-
-  const viewportStyle = window.getComputedStyle(viewport);
-  const wrapperStyle = window.getComputedStyle(wrapper);
-  const pageStyle = window.getComputedStyle(page);
-  const viewportRect = viewport.getBoundingClientRect();
-  const viewportWidth = viewportRect.width
-    - cssPixelLength(viewportStyle, 'borderLeftWidth')
-    - cssPixelLength(viewportStyle, 'borderRightWidth')
-    - cssPixelLength(viewportStyle, 'paddingLeft')
-    - cssPixelLength(viewportStyle, 'paddingRight');
-  const viewportHeight = viewportRect.height
-    - cssPixelLength(viewportStyle, 'borderTopWidth')
-    - cssPixelLength(viewportStyle, 'borderBottomWidth')
-    - cssPixelLength(viewportStyle, 'paddingTop')
-    - cssPixelLength(viewportStyle, 'paddingBottom');
-  const pageWidth = page.offsetWidth
-    + cssPixelLength(pageStyle, 'marginLeft')
-    + cssPixelLength(pageStyle, 'marginRight')
-    + cssPixelLength(wrapperStyle, 'paddingLeft')
-    + cssPixelLength(wrapperStyle, 'paddingRight');
-  const pageHeight = page.offsetHeight
-    + cssPixelLength(pageStyle, 'marginTop')
-    + cssPixelLength(pageStyle, 'marginBottom')
-    + cssPixelLength(wrapperStyle, 'paddingTop')
-    + cssPixelLength(wrapperStyle, 'paddingBottom');
-  if (Math.min(viewportWidth, viewportHeight, pageWidth, pageHeight) <= 0) return false;
-
-  setZoom(officePreviewFitZoom(viewportWidth, viewportHeight, pageWidth, pageHeight));
-  return true;
-}
-
-function WordPreview({ blob, path, renderMenu }) {
-  const hostRef = useRef(null);
-  const shellRef = useRef(null);
-  const viewportRef = useRef(null);
-  const [error, setError] = useState('');
-  const {
-    zoom,
-    setZoom,
-    zoomIn,
-    zoomOut,
-  } = useOfficePreviewZoom(path, shellRef);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host || !blob) return undefined;
-    let cancelled = false;
-    let fitApplied = false;
-    let fitFrame = 0;
-    let fitObserver = null;
-    setError('');
-    host.replaceChildren();
-    loadDocxRenderer().then((renderAsync) => {
-      if (cancelled) return undefined;
-      return renderAsync(blob, host, host, {
-        className: 'ace-docx-preview-doc',
-        inWrapper: true,
-        ignoreWidth: false,
-        ignoreHeight: false,
-        breakPages: true,
-        renderHeaders: true,
-        renderFooters: true,
-        renderFootnotes: true,
-        renderEndnotes: true,
-      });
-    }).then(() => {
-      if (cancelled) return;
-      const scheduleFit = () => {
-        if (cancelled || fitApplied) return;
-        if (fitFrame) window.cancelAnimationFrame(fitFrame);
-        fitFrame = window.requestAnimationFrame(() => {
-          fitFrame = 0;
-          if (cancelled || fitApplied) return;
-          if (!applyInitialWordPreviewFit(viewportRef.current, host, setZoom)) return;
-          fitApplied = true;
-          fitObserver?.disconnect();
-          fitObserver = null;
-        });
-      };
-      const viewport = viewportRef.current;
-      if (viewport && typeof ResizeObserver !== 'undefined') {
-        fitObserver = new ResizeObserver(scheduleFit);
-        fitObserver.observe(viewport);
-      }
-      scheduleFit();
-    }).catch((err) => {
-      if (cancelled) return;
-      setError(err?.message || 'Word 文件预览失败');
-    });
-    return () => {
-      cancelled = true;
-      if (fitFrame) window.cancelAnimationFrame(fitFrame);
-      fitObserver?.disconnect();
-      host.replaceChildren();
-    };
-  }, [blob, setZoom]);
-
-  if (error) {
-    return (
-      <div className="ace-empty-state">
-        {renderMenu()}
-        <div className="text-danger text-[12px] mb-1">{error}</div>
-        <div className="text-fg-mute text-[10px] opacity-70 break-all">{path}</div>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={shellRef} className="ace-office-preview-shell">
-      <div ref={viewportRef} className="ace-side-docx-preview">
-        <div
-          ref={hostRef}
-          className="ace-side-docx-renderer"
-          style={{
-            zoom,
-          }}
-        />
-      </div>
-      {renderMenu(officeZoomActions(zoom, zoomIn, zoomOut))}
-    </div>
-  );
-}
-
-function SpreadsheetPreview({ blob, csvText, path, renderMenu }) {
-  const hostRef = useRef(null);
-  const shellRef = useRef(null);
-  const spreadsheetRef = useRef(null);
-  const zoomRef = useRef(1);
-  const [error, setError] = useState('');
-  const {
-    zoom,
-    zoomIn,
-    zoomOut,
-  } = useOfficePreviewZoom(path, shellRef);
-  zoomRef.current = zoom;
-
-  const syncSpreadsheetGeometry = useCallback(() => {
-    const host = hostRef.current;
-    const spreadsheet = spreadsheetRef.current;
-    if (!host || !spreadsheet) return;
-    const root = host.querySelector(':scope > .x-spreadsheet');
-    if (root) root.style.zoom = String(zoomRef.current);
-    spreadsheet.sheet?.reload?.();
-  }, []);
-
-  useLayoutEffect(() => {
-    syncSpreadsheetGeometry();
-  }, [syncSpreadsheetGeometry, zoom]);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    const isCsv = csvText !== undefined;
-    if (!host || (!blob && !isCsv)) return undefined;
-    let cancelled = false;
-    let resizeObserver = null;
-    let spreadsheet = null;
-    setError('');
-    host.replaceChildren();
-
-    const render = async () => {
-      try {
-        const [buffer, office] = await Promise.all([
-          blob?.arrayBuffer(),
-          loadSpreadsheetRuntime(),
-        ]);
-        if (cancelled) return;
-        const data = isCsv ? office.parseCsvText(csvText) : office.parseWorkbookArrayBuffer(buffer);
-        const factory = window.x_spreadsheet;
-        if (typeof factory !== 'function') {
-          throw new Error('x-spreadsheet renderer unavailable');
-        }
-        spreadsheet = factory(host, {
-          mode: 'read',
-          evalPaused: isCsv,
-          showToolbar: false,
-          showGrid: true,
-          showContextmenu: false,
-          showBottomBar: data.length > 1,
-          view: {
-            height: () => officePreviewLogicalSize(host.clientHeight, zoomRef.current, 120),
-            width: () => officePreviewLogicalSize(host.clientWidth, zoomRef.current, 120),
-          },
-          row: {
-            len: 100,
-            height: 24,
-          },
-          col: {
-            len: 26,
-            width: 100,
-            indexWidth: 46,
-            minWidth: 60,
-          },
-        });
-        spreadsheetRef.current = spreadsheet;
-        spreadsheet.loadData(data);
-        syncSpreadsheetGeometry();
-        if (typeof ResizeObserver !== 'undefined') {
-          resizeObserver = new ResizeObserver(syncSpreadsheetGeometry);
-          resizeObserver.observe(host);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        setError(err?.message || '表格预览失败');
-      }
-    };
-    render();
-
-    return () => {
-      cancelled = true;
-      resizeObserver?.disconnect();
-      host.replaceChildren();
-      if (spreadsheetRef.current === spreadsheet) spreadsheetRef.current = null;
-      spreadsheet = null;
-    };
-  }, [blob, csvText, syncSpreadsheetGeometry]);
-
-  return (
-    <div ref={shellRef} className="ace-office-preview-shell">
-      <div ref={hostRef} className="ace-side-spreadsheet-preview" hidden={!!error} />
-      {error && <div role="alert" className="ace-empty-state text-danger">{error}</div>}
-      {renderMenu(error ? [] : officeZoomActions(zoom, zoomIn, zoomOut))}
     </div>
   );
 }

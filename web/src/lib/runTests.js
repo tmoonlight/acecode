@@ -27,6 +27,7 @@ import './htmlPreview.test.js';
 import './htmlSourceMap.test.js';
 import './htmlPageFrame.test.js';
 import './htmlRegionContext.test.js';
+import './documents/documents.test.js';
 import './desktopOfficePreferences.test.js';
 import './questionPicker.test.js';
 import './turnCancellation.test.js';

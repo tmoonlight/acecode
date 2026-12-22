@@ -6,7 +6,8 @@
 // 更新浏览器页签标题,不会把面板窗口里正在打字的那个单元整份盖回去。
 
 // 一直保持同步的字段。
-export const REPLICATED_FIELDS = Object.freeze(['previews', 'reviewRequest', 'fileLocate']);
+// pinnedSelections:输入框里带批注的引用,主窗口写、面板窗口读,用来在预览里画编号(ChatView.jsx)。
+export const REPLICATED_FIELDS = Object.freeze(['previews', 'reviewRequest', 'fileLocate', 'pinnedSelections']);
 export const REPLICATED_FIELD_PREFIXES = Object.freeze(['gitBase:']);
 // 只在接上时带过去一次、之后各管各的字段(文件树展开到哪、列表停在哪一页这类)。
 export const SEEDED_FIELDS = Object.freeze(['expandedDirs', 'fileWrap', 'previewTextZoom']);

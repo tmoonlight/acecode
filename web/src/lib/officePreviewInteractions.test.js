@@ -28,32 +28,26 @@ run('Office previews share bounded zoom menu actions and native Ctrl-wheel captu
 });
 
 run('Word preview keeps browser zoom centered on the visible viewport', () => {
-  const preview = source('../components/FilePreviewContent.jsx');
+  const wordPreview = source('../components/documents/WordPreview.jsx');
   const styles = source('../styles/globals.css');
-  const wordPreview = preview.slice(
-    preview.indexOf('function WordPreview'),
-    preview.indexOf('function SpreadsheetPreview'),
-  );
-  assert.match(preview, /function WordPreview[\s\S]*useOfficePreviewZoom\(path, shellRef\)/);
+  assert.match(wordPreview, /function WordPreview[\s\S]*useOfficePreviewZoom\(path, shellRef\)/);
   assert.match(wordPreview, /className="ace-side-docx-renderer"[\s\S]*style=\{\{[\s\S]*zoom,[\s\S]*\}\}/);
   assert.doesNotMatch(wordPreview, /100\s*\/\s*zoom/);
   assert.match(styles, /\.ace-side-docx-renderer\s*\{[\s\S]*width:\s*100%;/);
   assert.match(wordPreview, /ref=\{viewportRef\}[\s\S]*className="ace-side-docx-preview"/);
-  assert.match(wordPreview, /renderAsync\([\s\S]*?\)\.then\(\(\) => \{/);
-  assert.match(wordPreview, /if \(cancelled \|\| fitApplied\) return;[\s\S]*new ResizeObserver\(scheduleFit\)/);
-  assert.match(wordPreview, /fitApplied = true;[\s\S]*fitObserver\?\.disconnect\(\)/);
-  assert.match(wordPreview, /applyInitialWordPreviewFit\(viewportRef\.current, host, setZoom\)/);
-  assert.match(wordPreview, /renderMenu\(officeZoomActions\(zoom, zoomIn, zoomOut\)\)/);
+  // 只在第一次打开时自动适配,之后(自动更新、切回来)用 store 上记着的缩放。
+  assert.match(wordPreview, /if \(view\.zoom\) setZoom\(view\.zoom\);[\s\S]*if \(view\.zoom\) return undefined;[\s\S]*applyInitialWordPreviewFit\(/);
+  assert.match(wordPreview, /renderMenu\(content \? officeZoomActions\(zoom, zoomIn, zoomOut\) : \[\]\)/);
 });
 
 run('Spreadsheet resize and zoom reload canvas plus native scrollbar geometry', () => {
-  const preview = source('../components/FilePreviewContent.jsx');
-  const spreadsheetBlock = preview.slice(preview.indexOf('function SpreadsheetPreview'));
-  assert.match(spreadsheetBlock, /officePreviewLogicalSize\(host\.clientWidth, zoomRef\.current, 120\)/);
-  assert.match(spreadsheetBlock, /officePreviewLogicalSize\(host\.clientHeight, zoomRef\.current, 120\)/);
-  assert.match(spreadsheetBlock, /root\.style\.zoom = String\(zoomRef\.current\)/);
-  assert.match(spreadsheetBlock, /spreadsheet\.sheet\?\.reload\?\.\(\)/);
-  assert.match(spreadsheetBlock, /new ResizeObserver\(syncSpreadsheetGeometry\)/);
-  assert.doesNotMatch(spreadsheetBlock, /reRender/);
-  assert.doesNotMatch(spreadsheetBlock, /overflow-x|scrollLeft/);
+  const grid = source('./documents/sheetGrid.js');
+  const preview = source('../components/documents/SheetPreview.jsx');
+  assert.match(grid, /officePreviewLogicalSize\(host\.clientWidth, zoom\(\), MIN_VIEW\)/);
+  assert.match(grid, /officePreviewLogicalSize\(host\.clientHeight, zoom\(\), MIN_VIEW\)/);
+  assert.match(grid, /root\.style\.zoom = String\(zoom\(\)\)/);
+  assert.match(grid, /sheet\.reload\(\)/);
+  assert.match(preview, /new ResizeObserver\(\(\) => grid\.resize\(\)\)/);
+  assert.doesNotMatch(grid, /reRender/);
+  assert.doesNotMatch(grid, /overflow-x|scrollLeft/);
 });

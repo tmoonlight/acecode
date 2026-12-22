@@ -369,6 +369,18 @@
   },
   {
     "method": "GET",
+    "path": "/api/documents/document"
+  },
+  {
+    "method": "GET",
+    "path": "/api/documents/revision"
+  },
+  {
+    "method": "GET",
+    "path": "/api/documents/outline"
+  },
+  {
+    "method": "GET",
     "path": "/api/slides/document"
   },
   {

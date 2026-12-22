@@ -182,6 +182,7 @@ function ComposerSelectionCard({
       <SelectionAnnotationBadge
         number={presentation.annotationNumber}
         annotations={presentation.annotations}
+        label={presentation.annotationLabel}
         compact
       />
     </div>

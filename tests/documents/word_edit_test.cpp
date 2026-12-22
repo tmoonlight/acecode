@@ -63,6 +63,41 @@ TEST(DocumentsWordRead, NumbersEveryBodyParagraph) {
                     "27: 第二节的正文。\n");
 }
 
+// 场景:表格的单元格、单元格里的段落各套着一层内容控件(Office 自带模板大量这样写)。
+// 期望:给预览的副本去掉这两层壳,编号书签和文字都还在;正文里的内容控件不动。
+// 回归:预览库不认表格里的内容控件,整格显示成空白,也选不中。
+TEST(DocumentsWordRead, PreviewCopyUnwrapsControlsInTables) {
+    const auto source = Package::open(docx());
+    auto body = *source->read(kBody);
+    const std::string open = "<w:sdt><w:sdtPr/><w:sdtContent>";
+    const std::string close = "</w:sdtContent></w:sdt>";
+    const auto cell = body.find("<w:tc>");
+    const auto cell_end = body.find("</w:tc>", cell) + 7;
+    const auto paragraph = body.find("<w:p ", cell);
+    const auto paragraph_end = body.find("</w:p>", paragraph) + 6;
+    ASSERT_LT(paragraph_end, cell_end);
+    body.insert(cell_end, close);
+    body.insert(paragraph_end, close);
+    body.insert(paragraph, open);
+    body.insert(cell, open);
+    source->write(kBody, body);
+    const auto package = open_word(*source->save(), nullptr);
+    const auto document = load_word(*package, nullptr);
+    ASSERT_TRUE(document);
+    const auto copy = word_preview_copy(*package, *document);
+    ASSERT_TRUE(copy);
+    const auto drawn = part_of(copy->bytes, kBody);
+    const auto count = [](const std::string& text, const std::string& words) {
+        std::size_t found = 0;
+        for (auto at = text.find(words); at != std::string::npos; at = text.find(words, at + 1)) ++found;
+        return found;
+    };
+    EXPECT_EQ(count(drawn, "<w:sdt>"), count(body, "<w:sdt>") - 2);
+    EXPECT_NE(drawn.find("name=\"" + copy->prefix + "10\""), std::string::npos);
+    EXPECT_NE(drawn.find("地区"), std::string::npos);
+    EXPECT_TRUE(acecode::ooxml::XmlDocument::parse(drawn));
+}
+
 // 场景:只读一段范围,以及内容超过上限。期望:编号与整份读取时相同;停下来时写明从哪里接着读。
 TEST(DocumentsWordRead, ReadsARangeAndSaysWhereItStopped) {
     EXPECT_EQ(word_text(docx(), 4, 5).rfind("4 {heading 1}", 0), 0u);

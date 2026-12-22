@@ -812,6 +812,7 @@ struct WebServer::Impl {
     // serve_path:Crow 1.3.2 的 <path> 模板会破坏 bind,任意深度的路径只能从那里进来。
     void register_html_site();
     void register_slides();
+    void register_documents();
     crow::response serve_html_site(const crow::request& req);
     HtmlSiteRegistry html_sites;
     void register_speech_recognition();
