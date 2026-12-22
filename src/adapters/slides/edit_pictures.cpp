@@ -1,7 +1,7 @@
 // 图片:插入、换进占位符、替换、裁剪。
 #include "edit_common.hpp"
 
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -101,7 +101,7 @@ ToolResult execute_read(const std::string& arguments, const ToolContext& ctx) {
     if (parser.has_error()) return ToolResult{parser.error(), false};
     const auto target = resolve_deck(parser, ctx);
     if (!target.error.empty()) return ToolResult{target.error, false};
-    auto bytes = read_slides_file(target.path);
+    auto bytes = read_document_file(target.path);
     if (!bytes) return ToolResult{ToolErrors::cannot_open_file(target.path), false};
     std::string problem;
     const auto package = slides::PptxPackage::open(std::move(*bytes), &problem);
@@ -156,7 +156,7 @@ ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits
         if (prepared.bytes.empty()) return ToolResult{"[Error] The presentation could not be written: " + prepared.error, false};
         bytes = std::move(prepared.bytes);
     }
-    const auto created = create_slides_file(target.path, bytes, [&ctx, &target] { save_checkpoint(ctx, target.path); });
+    const auto created = create_document_file(target.path, bytes, [&ctx, &target] { save_checkpoint(ctx, target.path); });
     if (created.status == SlidesUpdate::Status::Conflict) {
         return ToolResult{"[Error] " + target.path + " already exists. Leave out create to change it, or choose another name.", false};
     }

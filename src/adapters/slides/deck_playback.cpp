@@ -1,6 +1,6 @@
 #include "deck_playback.hpp"
 
-#include "xml_spans.hpp"
+#include "ooxml/xml_spans.hpp"
 
 #include <algorithm>
 #include <cstdlib>

@@ -1,21 +1,22 @@
 #pragma once
 
-// 按原文位置读写 XML(docs/slides.md)。
+// 按原文位置读写 XML(docs/slides.md、docs/documents.md)。
 //
-// 改 PPT 时只动要改的那几个字节:解析只记录每个元素和属性在原文里的位置,
+// 改 PPT / Word / Excel 时只动要改的那几个字节:解析只记录每个元素和属性在原文里的位置,
 // 修改是一组「把 [begin, end) 换成 replacement」,没碰到的内容逐字节不变。
 // 不用会整份重新输出的 XML 库,就是为了这一点。
 //
 // 只处理 Office 会写出的 XML:UTF-8、没有 DTD。遇到 DTD 或不成对的标签直接算解析失败。
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace acecode::slides {
+namespace acecode::ooxml {
 
 struct XmlAttribute {
     std::string_view name;       // 带前缀的原名,如 r:id
@@ -94,10 +95,10 @@ std::optional<std::string> apply_xml_edits(const std::string& text, std::vector<
 XmlEdit set_attribute_edit(const XmlNode& node, std::string_view name, std::string_view value);
 XmlEdit remove_node_edit(const XmlNode& node);
 
-// 用到了、但在那个位置没有声明的命名空间前缀。有一个 PowerPoint 就打不开整份文件。
+// 用到了、但在那个位置没有声明的命名空间前缀。有一个 Office 就打不开整份文件。
 // Open XML SDK 生成的文件把声明写在每个小元素上,往旁边加一个同前缀的元素就会缺。
 std::vector<std::string> undeclared_prefixes(const XmlDocument& doc);
-// 给缺声明的元素补上声明:先用文档别处对同一前缀的声明,没有就用 a / p / r 的惯用含义。
-std::string declare_prefixes(std::string xml);
+// 给缺声明的元素补上声明:先用文档别处对同一前缀的声明,没有就用 usual 里给的惯用含义(前缀 → 网址)。
+std::string declare_prefixes(std::string xml, std::map<std::string, std::string> usual);
 
-} // namespace acecode::slides
+} // namespace acecode::ooxml

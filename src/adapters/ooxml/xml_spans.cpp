@@ -6,7 +6,7 @@
 #include <memory>
 #include <set>
 
-namespace acecode::slides {
+namespace acecode::ooxml {
 namespace {
 
 constexpr std::size_t kMaxDepth = 256;
@@ -42,7 +42,7 @@ void append_utf8(std::string& out, std::uint32_t cp) {
     }
 }
 
-// XML 1.0 不允许出现的控制字符;写进文件 PowerPoint 会拒绝打开。
+// XML 1.0 不允许出现的控制字符;写进文件 Office 会拒绝打开。
 bool is_forbidden_control(char c) {
     const auto u = static_cast<unsigned char>(c);
     return u < 0x20 && c != '\t' && c != '\n' && c != '\r';
@@ -405,14 +405,10 @@ std::vector<std::string> undeclared_prefixes(const XmlDocument& doc) {
     return out;
 }
 
-std::string declare_prefixes(std::string xml) {
+std::string declare_prefixes(std::string xml, std::map<std::string, std::string> meaning) {
     const auto doc = XmlDocument::parse(xml);
     const auto missing = doc ? missing_prefixes(*doc) : std::vector<MissingPrefix>{};
     if (missing.empty()) return xml;
-    std::map<std::string, std::string> meaning{
-        {"a", "http://schemas.openxmlformats.org/drawingml/2006/main"},
-        {"p", "http://schemas.openxmlformats.org/presentationml/2006/main"},
-        {"r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}};
     for (const auto& node : doc->nodes()) {
         for (const auto& attribute : node.attributes) {
             if (attribute.name.substr(0, kDeclaration.size()) != kDeclaration) continue;
@@ -428,4 +424,4 @@ std::string declare_prefixes(std::string xml) {
     return apply_xml_edits(xml, std::move(edits)).value_or(xml);
 }
 
-} // namespace acecode::slides
+} // namespace acecode::ooxml

@@ -10,7 +10,7 @@ import { deck, keep, modelReplies, modelRequests, runProperties, runSlideChecks,
 
 const measure = process.argv.find((arg) => arg.startsWith('--measure='))?.slice(10) || '';
 
-await runSlideChecks(async ({ page, browser, check, errors, outside, open, daemonPort, TOKEN }) => {
+await runSlideChecks(async ({ page, browser, check, errors, outside, open, urlOf, daemonPort, TOKEN }) => {
   await open('演示.pptx');
   const store = (fn, arg) => page.evaluate(`(${fn})(window.store, ${JSON.stringify(arg ?? null)})`);
   const at = async (x, y) => {
@@ -263,7 +263,7 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, daemo
     const narrow = await browser.newPage({ viewport: { width: 650, height: 800 } });
     narrow.on('pageerror', (error) => errors.push(error.stack || error.message));
     fs.copyFileSync(sample, path.join(workspace, 'narrow.pptx'));
-    await narrow.goto(page.url().replace(/path=[^&]*/, 'path=narrow.pptx'));
+    await narrow.goto(urlOf('narrow.pptx')); // 地址栏里的令牌打开后就会被去掉,不能照抄
     await narrow.locator('.ace-slide-overlay').waitFor({ timeout: 60000 });
     const thumbs = narrow.locator('.ace-slide-thumb');
     const first = await thumbs.nth(0).boundingBox();
@@ -313,7 +313,7 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, daemo
       await session.send('HeapProfiler.collectGarbage');
       return Math.round((await other2.evaluate(() => performance.memory.usedJSHeapSize)) / 1e6);
     };
-    await other2.goto(page.url().replace(/path=[^&]*/, 'path=measure.pptx'));
+    await other2.goto(urlOf('measure.pptx'));
     const opened = Date.now();
     await other2.locator('.ace-slide-overlay').waitFor({ timeout: 60000 });
     const step = await other2.evaluate(async () => {

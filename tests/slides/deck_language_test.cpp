@@ -3,7 +3,7 @@
 // (2026-12-11 真实模型做的发布会 PPT 在 PowerPoint 里实测;只在全文默认样式里写语言没有用)。
 #include "slides/deck_merge.hpp"
 #include "slides/deck_template.hpp"
-#include "slides/package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 #include "test_support/slides_fixture.hpp"
 
 #include <gtest/gtest.h>

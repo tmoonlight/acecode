@@ -2,7 +2,7 @@
 // 设了环境变量 ACE_SLIDES_OUT(目录)时,每个用例把存出的文件留在那里,拿去用真 PowerPoint 打开。
 #include "slides/deck_edit.hpp"
 #include "slides/deck_model.hpp"
-#include "slides/package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 #include "slides/pptx_check.hpp"
 #include "test_support/slides_fixture.hpp"
 

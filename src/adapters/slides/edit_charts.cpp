@@ -2,7 +2,7 @@
 #include "edit_common.hpp"
 
 #include "chart_parts.hpp"
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 
 namespace acecode::slides::edit {
 namespace {

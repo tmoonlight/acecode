@@ -2,7 +2,7 @@
 // 指令本身的行为在 tests/slides/deck_edit_test.cpp。
 #include "tool/slides_tool.hpp"
 
-#include "slides/slides_file.hpp"
+#include "ooxml/document_file.hpp"
 #include "tool/file_read_tool.hpp"
 #include "tool/slides_document.hpp"
 #include "utils/sha256.hpp"
@@ -108,7 +108,7 @@ TEST_F(SlidesTool, SavingPreservesExistingSiblingFiles) {
 
 TEST_F(SlidesTool, CreationPreservesAFileThatAppearsAfterTheCheck) {
     const auto target = root / "new.pptx";
-    const auto result = create_slides_file(path_to_utf8(target), original, [&] {
+    const auto result = create_document_file(path_to_utf8(target), original, [&] {
         std::ofstream(target, std::ios::binary) << "concurrent document";
     });
     EXPECT_EQ(result.status, SlidesUpdate::Status::Conflict);
@@ -121,7 +121,7 @@ TEST_F(SlidesTool, FailedReplacementOnlyCleansItsOwnStagingFile) {
     ASSERT_TRUE(fs::create_directory(blocked));
     const auto sibling = root / "occupied.pptx.tmp";
     std::ofstream(sibling, std::ios::binary) << "keep this file";
-    EXPECT_TRUE(slides::write_slides_file(path_to_utf8(blocked), original, slides::SlidesFileMode::Replace));
+    EXPECT_TRUE(ooxml::write_document_file(path_to_utf8(blocked), original, ooxml::DocumentFileMode::Replace));
     EXPECT_TRUE(fs::is_directory(blocked));
     EXPECT_EQ(read(sibling), "keep this file");
     EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator{}), 3);

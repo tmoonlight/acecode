@@ -1,5 +1,7 @@
 #include "deck_text.hpp"
 
+#include "ooxml/text_align.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -9,7 +11,6 @@ namespace acecode::slides {
 namespace {
 
 constexpr char kLineBreak = '\v';
-constexpr std::size_t kMaxAlignedParagraphs = 2000;
 constexpr int kMaxLevel = 8;
 
 const std::vector<std::string_view> kRunOrder{
@@ -112,8 +113,6 @@ std::string run_properties_from_end(const std::string& end, const std::string& p
     return out;
 }
 
-bool is_continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
-
 // 紧挨着、格式相同的两截并成一截,免得改几次之后碎成很多段。
 std::vector<Piece> merged(std::vector<Piece> pieces) {
     std::vector<Piece> out;
@@ -205,15 +204,8 @@ Paragraph blank_like(const Paragraph& model) {
 bool set_paragraph_text(Paragraph& paragraph, const std::string& text) {
     const auto old = paragraph.text();
     if (old == text) return true;
-    std::size_t head = 0;
-    const auto shorter = std::min(old.size(), text.size());
-    while (head < shorter && old[head] == text[head]) ++head;
-    while (head > 0 && ((head < old.size() && is_continuation(old[head])) ||
-                        (head < text.size() && is_continuation(text[head])))) --head;
-    std::size_t tail = 0;
-    while (tail < shorter - head && old[old.size() - 1 - tail] == text[text.size() - 1 - tail]) ++tail;
-    while (tail > 0 && is_continuation(old[old.size() - tail])) --tail;
-    return replace_range(paragraph, head, old.size() - tail, text.substr(head, text.size() - tail - head));
+    const auto change = text_change(old, text);
+    return replace_range(paragraph, change.begin, change.end, change.insert);
 }
 
 void set_level(Paragraph& paragraph, int level) {
@@ -249,27 +241,6 @@ std::vector<Line> split_lines(const std::string& text) {
         if (stop == text.size()) return out;
         at = stop + 1;
     }
-}
-
-// 最长公共子序列:返回每个新段落对应的旧段落,没有就是 -1。
-std::vector<int> align(const std::vector<std::string>& before, const std::vector<Line>& after) {
-    std::vector<int> match(after.size(), -1);
-    const auto rows = before.size();
-    const auto columns = after.size();
-    if (rows > kMaxAlignedParagraphs || columns > kMaxAlignedParagraphs) return match;
-    std::vector<std::vector<std::uint16_t>> best(rows + 1, std::vector<std::uint16_t>(columns + 1, 0));
-    for (std::size_t i = rows; i-- > 0;) {
-        for (std::size_t j = columns; j-- > 0;) {
-            best[i][j] = before[i] == after[j].whole ? static_cast<std::uint16_t>(best[i + 1][j + 1] + 1)
-                                                     : std::max(best[i + 1][j], best[i][j + 1]);
-        }
-    }
-    for (std::size_t i = 0, j = 0; i < rows && j < columns;) {
-        if (before[i] == after[j].whole) match[j++] = static_cast<int>(i++);
-        else if (best[i + 1][j] >= best[i][j + 1]) ++i;
-        else ++j;
-    }
-    return match;
 }
 
 // ---- 中日韩文字的语言标记 ----
@@ -469,15 +440,6 @@ void format_range(Paragraph& paragraph, std::size_t begin, std::size_t end, cons
 
 } // namespace
 
-std::string name_prefix(const XmlNode& node) {
-    return std::string(node.name.substr(0, node.name.size() - node.local.size()));
-}
-
-std::string node_xml(const XmlDocument& doc, int index) {
-    const auto& node = doc.node(index);
-    return doc.text().substr(node.begin, node.end - node.begin);
-}
-
 const std::vector<std::string_view>& fill_kinds() {
     static const std::vector<std::string_view> kinds{"noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"};
     return kinds;
@@ -485,42 +447,6 @@ const std::vector<std::string_view>& fill_kinds() {
 
 std::string solid_fill(const std::string& prefix, const std::string& rgb) {
     return "<" + prefix + "solidFill><" + prefix + "srgbClr val=\"" + rgb + "\"/></" + prefix + "solidFill>";
-}
-
-std::string with_attribute(const std::string& element, std::string_view name, const std::string& value) {
-    const auto doc = XmlDocument::parse(element);
-    if (!doc) return element;
-    return apply_xml_edits(element, {set_attribute_edit(doc->node(0), name, value)}).value_or(element);
-}
-
-std::string with_child(const std::string& element, const std::vector<std::string_view>& order,
-                       const std::vector<std::string_view>& replaces, std::string_view local, const std::string& child) {
-    const auto doc = XmlDocument::parse(element);
-    if (!doc) return element;
-    const auto& node = doc->node(0);
-    if (node.self_closing) {
-        const auto slash = element.rfind('/');
-        return element.substr(0, slash) + ">" + child + "</" + std::string(node.name) + ">";
-    }
-    const auto rank = [&order](std::string_view name) {
-        return std::find(order.begin(), order.end(), name) - order.begin();
-    };
-    std::vector<XmlEdit> edits;
-    auto place = node.close_begin;
-    for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
-        const auto& item = doc->node(*it);
-        const bool replaced = std::find(replaces.begin(), replaces.end(), item.local) != replaces.end();
-        if (replaced) edits.push_back(remove_node_edit(item));
-        if (replaced || rank(item.local) > rank(local)) place = item.begin;
-    }
-    // 插入点可能正好是被去掉的那个元素的起点,并成一处修改。
-    for (auto& edit : edits) {
-        if (edit.begin != place) continue;
-        edit.replacement = child;
-        return apply_xml_edits(element, std::move(edits)).value_or(element);
-    }
-    edits.push_back({place, place, child});
-    return apply_xml_edits(element, std::move(edits)).value_or(element);
 }
 
 std::string body_text(const XmlDocument& doc, int body) {
@@ -547,22 +473,9 @@ std::optional<std::string> body_with_text(const XmlDocument& doc, int body, cons
     }
     std::vector<std::string> lines;
     for (const auto& paragraph : before) lines.push_back(paragraph.line());
-    auto match = align(lines, after);
-    // 两个对上的段落之间,剩下的新旧段落按先后配对改写。
-    std::size_t next_old = 0;
-    for (std::size_t j = 0; j < after.size(); ++j) {
-        if (match[j] >= 0) {
-            next_old = static_cast<std::size_t>(match[j]) + 1;
-            continue;
-        }
-        std::size_t limit = before.size();
-        for (std::size_t k = j + 1; k < after.size(); ++k) {
-            if (match[k] < 0) continue;
-            limit = static_cast<std::size_t>(match[k]);
-            break;
-        }
-        if (next_old < limit) match[j] = static_cast<int>(next_old++);
-    }
+    std::vector<std::string> wanted;
+    for (const auto& line : after) wanted.push_back(line.whole);
+    const auto match = pair_lines(lines, wanted);
     std::vector<Paragraph> result;
     for (std::size_t j = 0; j < after.size(); ++j) {
         Paragraph paragraph;

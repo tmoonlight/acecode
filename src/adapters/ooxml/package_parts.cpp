@@ -4,7 +4,7 @@
 #include <cctype>
 #include <vector>
 
-namespace acecode::slides {
+namespace acecode::ooxml {
 namespace {
 
 constexpr const char* kTypesPart = "[Content_Types].xml";
@@ -18,7 +18,7 @@ std::string lowered(std::string text) {
 }
 
 // 往根元素末尾加一个子元素。
-void append_to_root(PptxPackage& package, const std::string& part, const std::string& raw, const XmlDocument& doc,
+void append_to_root(Package& package, const std::string& part, const std::string& raw, const XmlDocument& doc,
                     const std::string& element) {
     const auto& root = doc.node(doc.root());
     if (root.self_closing) {
@@ -30,7 +30,7 @@ void append_to_root(PptxPackage& package, const std::string& part, const std::st
     if (auto next = apply_xml_edits(raw, {{root.close_begin, root.close_begin, element}})) package.write(part, std::move(*next));
 }
 
-void add_type_entry(PptxPackage& package, std::string_view kind, std::string_view attribute, const std::string& name,
+void add_type_entry(Package& package, std::string_view kind, std::string_view attribute, const std::string& name,
                     std::string_view type) {
     const auto raw = package.read(kTypesPart);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
@@ -44,7 +44,7 @@ void add_type_entry(PptxPackage& package, std::string_view kind, std::string_vie
         xml_escape_attribute(name) + "\" ContentType=\"" + std::string(type) + "\"/>");
 }
 
-std::string content_type(const PptxPackage& package, const std::string& part) {
+std::string content_type(const Package& package, const std::string& part) {
     const auto raw = package.read(kTypesPart);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
     if (!doc) return {};
@@ -60,7 +60,7 @@ std::string content_type(const PptxPackage& package, const std::string& part) {
 
 } // namespace
 
-std::string next_part_name(const PptxPackage& package, const std::string& part) {
+std::string next_part_name(const Package& package, const std::string& part) {
     const auto dot = part.rfind('.');
     const std::string extension = dot == std::string::npos ? "" : part.substr(dot);
     std::string stem = dot == std::string::npos ? part : part.substr(0, dot);
@@ -71,7 +71,7 @@ std::string next_part_name(const PptxPackage& package, const std::string& part) 
     }
 }
 
-void copy_content_type(PptxPackage& package, const std::string& from, const std::string& to) {
+void copy_content_type(Package& package, const std::string& from, const std::string& to) {
     const auto raw = package.read("[Content_Types].xml");
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
     if (!doc) return;
@@ -91,15 +91,15 @@ void copy_content_type(PptxPackage& package, const std::string& from, const std:
     // 没有单独登记的靠扩展名默认类型(如内嵌的 xlsx),同扩展名不用再登记。
 }
 
-void add_content_type(PptxPackage& package, const std::string& part, std::string_view type) {
+void add_content_type(Package& package, const std::string& part, std::string_view type) {
     add_type_entry(package, "Override", "PartName", "/" + part, type);
 }
 
-void add_extension_type(PptxPackage& package, std::string_view extension, std::string_view type) {
+void add_extension_type(Package& package, std::string_view extension, std::string_view type) {
     add_type_entry(package, "Default", "Extension", std::string(extension), type);
 }
 
-std::string add_relationship(PptxPackage& package, const std::string& part, std::string_view type, const std::string& target,
+std::string add_relationship(Package& package, const std::string& part, std::string_view type, const std::string& target,
                              bool external) {
     const auto name = relationships_part(part);
     const auto raw = package.read(name).value_or(kEmptyRelationships);
@@ -118,7 +118,7 @@ std::string add_relationship(PptxPackage& package, const std::string& part, std:
     return id;
 }
 
-void remove_relationships(PptxPackage& package, const std::string& part, const std::set<std::string>& ids) {
+void remove_relationships(Package& package, const std::string& part, const std::set<std::string>& ids) {
     const auto name = relationships_part(part);
     const auto raw = package.read(name);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
@@ -131,7 +131,7 @@ void remove_relationships(PptxPackage& package, const std::string& part, const s
     if (auto next = apply_xml_edits(*raw, std::move(edits))) package.write(name, std::move(*next));
 }
 
-void retarget_relationships(PptxPackage& package, const std::string& part, const std::map<std::string, std::string>& targets) {
+void retarget_relationships(Package& package, const std::string& part, const std::map<std::string, std::string>& targets) {
     const auto name = relationships_part(part);
     const auto raw = package.read(name);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
@@ -147,7 +147,7 @@ void retarget_relationships(PptxPackage& package, const std::string& part, const
     if (auto next = apply_xml_edits(*raw, std::move(edits))) package.write(name, std::move(*next));
 }
 
-std::string clone_part(PptxPackage& package, const std::string& part) {
+std::string clone_part(Package& package, const std::string& part) {
     const auto content = package.read(part);
     if (!content) return part;
     const auto to = next_part_name(package, part);
@@ -165,7 +165,7 @@ std::string clone_part(PptxPackage& package, const std::string& part) {
     return to;
 }
 
-std::string import_part(const PptxPackage& source, const std::string& part, PptxPackage& package, bool reuse) {
+std::string import_part(const Package& source, const std::string& part, Package& package, bool reuse) {
     const auto content = source.read(part);
     if (!content) return {};
     if (reuse && package.read(part) == content) return part;
@@ -190,7 +190,7 @@ std::string import_part(const PptxPackage& source, const std::string& part, Pptx
     return to;
 }
 
-std::set<std::string> reachable_parts(const PptxPackage& package) {
+std::set<std::string> reachable_parts(const Package& package) {
     std::set<std::string> seen;
     std::vector<std::string> pending{""};
     while (!pending.empty()) {
@@ -203,7 +203,7 @@ std::set<std::string> reachable_parts(const PptxPackage& package) {
     return seen;
 }
 
-void remove_part(PptxPackage& package, const std::string& part) {
+void remove_part(Package& package, const std::string& part) {
     package.remove(part);
     package.remove(relationships_part(part));
     const auto raw = package.read(kTypesPart);
@@ -216,4 +216,4 @@ void remove_part(PptxPackage& package, const std::string& part) {
     }
 }
 
-} // namespace acecode::slides
+} // namespace acecode::ooxml

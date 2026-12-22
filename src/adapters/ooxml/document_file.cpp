@@ -1,4 +1,4 @@
-#include "slides_file.hpp"
+#include "document_file.hpp"
 
 #include "utils/scope_exit.hpp"
 #include "utils/uuid.hpp"
@@ -20,7 +20,7 @@
 #endif
 #endif
 
-namespace acecode::slides {
+namespace acecode::ooxml {
 
 namespace {
 namespace fs = std::filesystem;
@@ -47,9 +47,9 @@ std::FILE* open_staging_file(const fs::path& path) {
 }
 } // namespace
 
-std::error_code write_slides_file(const std::string& path, const std::string& bytes, SlidesFileMode mode) {
+std::error_code write_document_file(const std::string& path, const std::string& bytes, DocumentFileMode mode) {
     const auto target = path_from_utf8(path);
-    const auto tmp = target.parent_path() / (".acecode-slides-" + generate_uuid() + ".tmp");
+    const auto tmp = target.parent_path() / (".acecode-office-" + generate_uuid() + ".tmp");
     std::unique_ptr<std::FILE, decltype(&std::fclose)> file(open_staging_file(tmp), &std::fclose);
     if (!file) return io_error();
     ScopeExit cleanup([&tmp, &file] {
@@ -59,7 +59,7 @@ std::error_code write_slides_file(const std::string& path, const std::string& by
     });
     if (std::fwrite(bytes.data(), 1, bytes.size(), file.get()) != bytes.size()) return io_error();
 #ifndef _WIN32
-    if (mode == SlidesFileMode::Replace) {
+    if (mode == DocumentFileMode::Replace) {
         struct stat original{};
         if (::stat(target.c_str(), &original) != 0 ||
             ::fchmod(::fileno(file.get()), original.st_mode & 0777) != 0) return io_error();
@@ -67,12 +67,12 @@ std::error_code write_slides_file(const std::string& path, const std::string& by
 #endif
     if (std::fclose(file.release()) != 0) return io_error();
 #ifdef _WIN32
-    const bool installed = mode == SlidesFileMode::Create
+    const bool installed = mode == DocumentFileMode::Create
         ? ::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)
         : ::ReplaceFileW(target.c_str(), tmp.c_str(), nullptr, 0, nullptr, nullptr);
     if (!installed) return {static_cast<int>(::GetLastError()), std::system_category()};
 #else
-    if (mode == SlidesFileMode::Replace) {
+    if (mode == DocumentFileMode::Replace) {
         if (::rename(tmp.c_str(), target.c_str()) != 0) return io_error();
     } else {
 #if defined(__APPLE__)
@@ -93,4 +93,4 @@ std::error_code write_slides_file(const std::string& path, const std::string& by
     return {};
 }
 
-} // namespace acecode::slides
+} // namespace acecode::ooxml

@@ -2,7 +2,7 @@
 #include "edit_common.hpp"
 
 #include "deck_template.hpp"
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 
 #include <algorithm>
 #include <cmath>

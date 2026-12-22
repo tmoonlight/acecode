@@ -1,7 +1,7 @@
 #include "pptx_check.hpp"
 
 #include "deck_text.hpp"
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 
 #include <algorithm>
 #include <map>

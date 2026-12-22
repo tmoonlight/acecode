@@ -156,7 +156,7 @@ void WebServer::Impl::register_slides() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
-        auto bytes = read_slides_file(path_to_utf8(target.path));
+        auto bytes = read_document_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         std::string problem;
         std::string font;
@@ -229,7 +229,7 @@ void WebServer::Impl::register_slides() {
             const auto target = resolve_editable_path(cwd.c_str(), file.c_str(), allowed_file_cwds());
             if (!std::holds_alternative<std::filesystem::path>(target)) return respond(req, 403, {{"error", "this folder is not writable here"}});
             const auto path = path_to_utf8(std::get<std::filesystem::path>(target));
-            const auto created = create_slides_file(path, bytes);
+            const auto created = create_document_file(path, bytes);
             if (created.status == SlidesUpdate::Status::Conflict) continue;
             if (!created.written) break;
             return respond(req, 200, {{"path", file}, {"revision", created.revision}});
@@ -346,7 +346,7 @@ void WebServer::Impl::register_slides() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
         const char* part = req.url_params.get("part");
-        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto bytes = read_document_file(path_to_utf8(target.path));
         const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
         const auto raw = package && part ? package->read(part) : std::nullopt;
         std::string error;
@@ -367,7 +367,7 @@ void WebServer::Impl::register_slides() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
-        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto bytes = read_document_file(path_to_utf8(target.path));
         const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
         if (!package) return respond(req, 404, {{"error", "presentation not found"}});
         json list = json::array();
@@ -387,7 +387,7 @@ void WebServer::Impl::register_slides() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
-        const auto bytes = read_slides_file(path_to_utf8(target.path));
+        const auto bytes = read_document_file(path_to_utf8(target.path));
         const auto package = bytes ? slides::PptxPackage::open(*bytes) : nullptr;
         if (!package) return respond(req, 415, {{"error", "unreadable presentation"}});
         return respond(req, 200, {{"revision", sha256_hex(*bytes)}, {"slides", slides::deck_playback(*package)}});

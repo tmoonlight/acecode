@@ -1,7 +1,7 @@
 // 对象的位置、旋转、增删、复制、组合。
 #include "edit_common.hpp"
 
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 #include "pptx_check.hpp"
 
 #include <algorithm>

@@ -7,6 +7,7 @@
 #include "deck_edit.hpp"
 #include "deck_model.hpp"
 #include "deck_text.hpp"
+#include "ooxml/edit_params.hpp"
 
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -18,24 +19,11 @@
 namespace acecode::slides::edit {
 
 using nlohmann::json;
-
-struct EditError {
-    std::string message;
-};
-[[noreturn]] void fail(std::string message);
+using namespace acecode::ooxml::edit;
 
 constexpr double kEmuPerPoint = 12700;
 
 // ---- 参数 ----
-bool present(const json& edit, const char* name);
-std::string text_param(const json& edit, const char* name);
-std::string optional_text(const json& edit, const char* name);
-double number_param(const json& edit, const char* name);
-double number_or(const json& edit, const char* name, double fallback);
-int whole_param(const json& edit, const char* name);
-std::optional<bool> flag_param(const json& edit, const char* name);
-std::string color_param(const json& edit, const char* name);      // RRGGBB
-std::vector<std::string> texts_param(const json& edit, const char* name); // 没给返回空表;数字也收
 std::size_t slide_param(const json& edit, const PptxPackage& package, const char* name = "slide"); // 从 0 数
 
 // ---- 找对象、写回 ----

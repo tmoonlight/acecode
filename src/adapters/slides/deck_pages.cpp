@@ -2,7 +2,7 @@
 
 #include "deck_model.hpp"
 #include "deck_text.hpp"
-#include "package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 
 #include <algorithm>
 #include <cstdlib>

@@ -4,7 +4,8 @@
 //
 // 对外的写法:每段一行;行首的制表符个数是大纲级别;段内换行是 U+000B。
 
-#include "xml_spans.hpp"
+#include "ooxml/xml_elements.hpp"
+#include "ooxml/xml_spans.hpp"
 
 #include <optional>
 #include <string>
@@ -12,6 +13,8 @@
 #include <vector>
 
 namespace acecode::slides {
+
+using namespace acecode::ooxml;
 
 struct TextFormat {
     std::optional<bool> bold;
@@ -51,13 +54,6 @@ std::optional<std::string> body_with_languages(const XmlDocument& doc, int body)
 
 // ---- 拼 XML 用的小工具,形状和页面的修改也用 ----
 
-// 元素名前缀,带冒号(a:p → "a:")。
-std::string name_prefix(const XmlNode& node);
-std::string node_xml(const XmlDocument& doc, int index);
-// 往一个元素里放子元素:先去掉 replaces 里列的,再按 order 规定的先后插到正确位置。element 是完整的一个元素。
-std::string with_child(const std::string& element, const std::vector<std::string_view>& order,
-                       const std::vector<std::string_view>& replaces, std::string_view local, const std::string& child);
-std::string with_attribute(const std::string& element, std::string_view name, const std::string& value);
 std::string solid_fill(const std::string& prefix, const std::string& rgb);
 // 六种填充写法,换填充时要先去掉原来的那种。
 const std::vector<std::string_view>& fill_kinds();

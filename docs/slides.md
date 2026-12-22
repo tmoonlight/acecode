@@ -15,8 +15,9 @@
 | 引擎 | npm 包 `@betteroffice/pptx`(Apache-2.0,WebAssembly) | 解析、排版、画到画布、多数修改、撤销 |
 | 逻辑 | [web/src/lib/slides/](../web/src/lib/slides) | 状态、自动保存、吸附、改字、AI 指令;纯函数加真引擎的单测 |
 | 界面 | [web/src/components/slides/](../web/src/components/slides) | 画布、缩略图、浮动工具栏、属性栏 |
-| 后台 | [src/adapters/slides/](../src/adapters/slides)、[routes_slides.cpp](../src/apps/web/routes/routes_slides.cpp) | 包读写、存盘前修补和检查、引擎做不了的修改、合并、本机字体、把「让 AI 改」转给模型 |
-| 存盘 | [slides_document.cpp](../src/adapters/tool/slides_document.cpp) | 文件锁、版本比对、修补检查、整份替换;编辑器和工具共用 |
+| 后台 | [src/adapters/slides/](../src/adapters/slides)、[routes_slides.cpp](../src/apps/web/routes/routes_slides.cpp) | 存盘前修补和检查、引擎做不了的修改、合并、本机字体、把「让 AI 改」转给模型 |
+| 包读写 | [src/adapters/ooxml/](../src/adapters/ooxml) | zip 包、按原文位置改 XML、整份替换;与 Word / Excel 共用 |
+| 存盘 | [office_document.cpp](../src/adapters/tool/office_document.cpp)、[slides_document.cpp](../src/adapters/tool/slides_document.cpp) | 文件锁、版本比对、整份替换(与 Word / Excel 共用);PPT 的修补检查。编辑器和工具都走这里 |
 | 修改指令 | `src/adapters/slides/deck_edit.cpp` 分发,`edit_*.cpp` 各做一类 | 编辑器和对话工具共用的 26 种修改 |
 | 对话工具 | [slides_tool.cpp](../src/adapters/tool/slides_tool.cpp) | 读 PPT、按指令改 PPT、从零新建 |
 

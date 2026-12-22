@@ -2,7 +2,7 @@
 #include "slides/chart_parts.hpp"
 #include "slides/deck_merge.hpp"
 #include "slides/deck_template.hpp"
-#include "slides/package_parts.hpp"
+#include "ooxml/package_parts.hpp"
 #include "test_support/slides_fixture.hpp"
 
 #include <algorithm>
@@ -226,7 +226,7 @@ TEST(SlidesCharts, ChangesTheDataOfAnExistingChart) {
 
     auto guarded = PptxPackage::open(source);
     const auto workbook = related_part(*guarded, part, "/package");
-    auto book = PptxPackage::open_archive(*guarded->read(workbook));
+    auto book = Package::open(*guarded->read(workbook));
     for (const auto& name : book->parts()) {
         if (name != "xl/worksheets/sheet1.xml") continue;
         auto sheet = *book->read(name);

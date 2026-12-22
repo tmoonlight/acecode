@@ -354,7 +354,7 @@ std::optional<std::string> chart_with_data(const std::string& chart_xml, const C
 }
 
 bool is_plain_workbook(const std::string& bytes) {
-    const auto package = PptxPackage::open_archive(bytes);
+    const auto package = Package::open(bytes);
     if (!package) return false;
     int sheets = 0;
     for (const auto& part : package->parts()) {
