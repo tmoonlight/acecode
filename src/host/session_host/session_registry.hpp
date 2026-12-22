@@ -37,6 +37,7 @@
 #include <condition_variable>
 #include <functional>
 #include <memory>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -87,6 +88,8 @@ struct SessionEntry {
     bool loop_execution = false;
     std::string loop_id;
     std::string loop_run_id;
+    // 只为推送运行状态而挂的常驻订阅个数(WebServer::track_subagent),不算「有人在看」。
+    std::atomic<std::size_t> status_listeners{0};
     // spawn_subagent 的主 checkout 监视:父会话在 worktree 里时记下派生时刻
     // 主 checkout 的 git status 行,子会话结束后比对,把绕过 worktree 的写入
     // 附进 wait 结果(见 spawn_subagent_tool.cpp::append_workspace_watch_report)。
@@ -254,6 +257,15 @@ public:
     // 销毁 session。abort 当前 LLM/tool + join worker + 移出 map。
     // expected is a call-scoped borrow. When supplied, keep any replacement entry.
     bool destroy(const std::string& id, const SessionEntry* expected = nullptr);
+
+    // 把没人在用的会话连同它的子代理移出内存,归还线程、内存和写入租约;记录都在盘上,之后
+    // 照常恢复(session_registry_release.cpp)。正在跑、有后台任务、有活动目标、有页面订阅、
+    // 有请求正拿着、属于网状蜂群的都不放。last_seq 由调用方保存,初值 0:两次调用之间会话
+    // 发过事件就不放,只更新它。
+    enum class IdleRelease { Released, InUse, NotLoaded };
+    IdleRelease release_idle_session(const std::string& id, std::uint64_t& last_seq);
+    // acquire();会话是本进程刚释放掉的就先恢复。给手里的列表还没刷新的页面用。
+    std::shared_ptr<SessionEntry> acquire_or_restore(const std::string& id);
 
     // Queue lifecycle work on a registry-owned external thread. Self-deletion
     // uses this after its turn boundary so destroy() never joins the AgentLoop
@@ -472,9 +484,19 @@ private:
                                          const std::string& status);
     void start_follow_up_prompt(const std::string& id, const std::string& status);
 
+    // 释放过的会话:在哪恢复,以及只存在于内存里的定时任务执行身份。
+    struct ReleasedSession {
+        std::string id;
+        SessionOptions options;
+    };
+    const SessionOptions* find_released_locked(const std::string& id) const;
+    void remember_released_locked(ReleasedSession session);
+    void forget_released_locked(const std::string& id);
+
     SessionRegistryDeps                                          deps_;
     mutable std::mutex                                            mu_;
     std::unordered_map<std::string, std::shared_ptr<SessionEntry>> entries_;
+    std::deque<ReleasedSession> released_; // 旧的在前,受 mu_ 保护。
     std::atomic<bool>                                              shutting_down_{false};
     std::mutex shutdown_mu_;
     std::mutex creation_mu_;
@@ -488,6 +510,7 @@ private:
     std::mutex                                                    resume_inflight_mu_;
     std::condition_variable                                       resume_inflight_cv_;
     std::unordered_set<std::string>                               resume_inflight_;
+    std::unordered_set<std::string> releasing_; // 受 resume_inflight_mu_ 保护。
     mutable std::mutex swarm_guard_mu_;
     SwarmModeGuard swarm_guard_;
     AgentTreeStop agent_tree_stop_; // Guarded by swarm_guard_mu_.

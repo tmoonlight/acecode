@@ -37,6 +37,9 @@ constexpr std::int64_t kLoopSchedulerPollMs = 15'000;
 constexpr std::int64_t kLoopLiveWakeGraceMs = 45'000;
 static_assert(kLoopLiveWakeGraceMs > kLoopSchedulerPollMs &&
               kLoopLiveWakeGraceMs < kLoopMinuteMs);
+// 跑完的会话每隔这么久看一次,连续两次之间没有任何动静、也没有页面在看,就移出内存(每个
+// 会话占一个线程和几百 KB)。所以最快跑完两分钟后释放;再打开时从记录恢复。
+constexpr std::int64_t kFinishedSessionCheckMs = kLoopMinuteMs;
 // 登录账号带来的模型随桌面页面第一次同步才发布进配置(见 register_desktop_account),
 // daemon 刚起来时还没有。调度器启动后这么久之内,账号模型任务先等它出现再判断。
 constexpr std::int64_t kAccountModelStartupWaitMs = 90'000;
@@ -106,6 +109,8 @@ private:
     void queue_old_session_cleanup(const LoopDefinition& loop);
     // 调度线程没有任务要启动时做一小段清理;没有要清理的返回 false。
     bool cleanup_old_sessions_step();
+    // 把跑完一阵、没人在用的会话移出内存。同样一次做一小段,返回 true 表示还没做完。
+    bool release_finished_sessions_step();
     bool model_exists(const std::string& name);
     // 账号模型在启动等待期内反复核对,出现就返回 true;等不到或调度器停止返回 false。
     bool wait_for_account_model(const std::string& name);
@@ -131,6 +136,12 @@ private:
     std::deque<ClaimResult> pending_runs_; // owned snapshots, guarded by wait_mu_
     std::deque<std::string> cleanup_queue_;             // 任务 id;只在调度线程上用
     std::unique_ptr<LoopSessionCleanupJob> cleanup_job_; // 同上
+    struct FinishedSession {
+        std::string id;
+        std::int64_t check_at_ms = 0;
+        std::uint64_t last_seq = 0; // 上次查看时的事件序号,没变说明这段时间没人动过它
+    };
+    std::deque<FinishedSession> finished_sessions_; // 按查看时间排;只在调度线程上用
     std::shared_ptr<CallbackState> callbacks_; // Shared with session listeners until stop unsubscribes.
     acecode::JoiningThread worker_;
 };

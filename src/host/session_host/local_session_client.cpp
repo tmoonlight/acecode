@@ -41,7 +41,7 @@ LocalSessionClient::SubscriptionId LocalSessionClient::subscribe_replay(
 LocalSessionClient::SubscriptionId LocalSessionClient::subscribe_impl(
     const std::string& session_id, EventListener on_event,
     std::uint64_t since_seq, bool replay_from_start) {
-    auto entry = registry_.acquire(session_id);
+    auto entry = registry_.acquire_or_restore(session_id);
     if (!entry || !entry->loop) return 0;
     const auto dispatcher_id = entry->loop->events().subscribe(std::move(on_event), since_seq, replay_from_start);
     if (!dispatcher_id) return 0;
@@ -112,7 +112,7 @@ void refresh_model_profile_before_turn(SessionRegistry& registry, SessionEntry& 
 bool LocalSessionClient::send_input(const std::string& session_id, const UserInput& input) {
     std::shared_lock<std::shared_mutex> migration_lock(environment::data_dir_write_mutex());
     if (environment::data_dir_writes_blocked()) return false;
-    auto entry = registry_.acquire(session_id);
+    auto entry = registry_.acquire_or_restore(session_id);
     if (!entry || !entry->loop) {
         LOG_WARN("[client] send_input on unknown session " + session_id);
         return false;

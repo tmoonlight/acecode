@@ -734,9 +734,9 @@ std::string SessionManager::last_error() const {
     return last_error_;
 }
 
-void SessionManager::end_current_session() {
+void SessionManager::end_current_session(bool flush_meta) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (created_ && !finalized_) {
+    if (flush_meta && created_ && !finalized_) {
         update_meta();
     }
     release_writer_lease_locked();

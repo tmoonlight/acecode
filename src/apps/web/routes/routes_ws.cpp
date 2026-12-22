@@ -174,7 +174,8 @@ void WebServer::Impl::handle_ws_message(crow::websocket::connection& conn, const
         std::string session_cwd;
         std::string parent_session_id;
         if (deps.session_registry) {
-            if (auto entry = deps.session_registry->acquire(sid)) {
+            // 页面手里的列表可能比会话释放早几秒:以为它还在内存里,直接来订阅。
+            if (auto entry = deps.session_registry->acquire_or_restore(sid)) {
                 workspace_hash = entry->workspace_hash;
                 session_cwd = entry->cwd;
                 parent_session_id = entry->parent_session_id;

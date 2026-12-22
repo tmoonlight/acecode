@@ -7320,7 +7320,7 @@ Routes (all use the normal daemon auth and CORS rules):
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/api/loops` | List LOOP definitions |
+| `GET` | `/api/loops?summary=1&limit=N&if_revision=R` | List LOOP definitions, newest first |
 | `POST` | `/api/loops` | Create a LOOP (`201`) |
 | `GET` | `/api/loops/:id` | Read one LOOP |
 | `PUT` | `/api/loops/:id` | Replace one LOOP |
@@ -7341,6 +7341,15 @@ When present, it is the newest run-history object for that LOOP, including its
 current `status` and timestamps. Clients may poll this route to refresh running,
 waiting, completed, missed, and failed states without keeping the details panel
 open.
+
+The response is `{"loops":[...],"total":N,"revision":"..."}`. Without parameters it
+carries every LOOP in full. A client that polls should ask for less: `limit=N`
+returns only the newest N (`total` still counts all of them), `summary=1` leaves
+out `prompt` (read it with `GET /api/loops/:id` before editing), and
+`if_revision=<revision of the last response>` answers
+`{"unchanged":true,"revision":"..."}` when nothing the client would see changed.
+The Web scheduled-tasks page uses all three and shows 50 tasks at a time; with
+1000 tasks the full list is 2.4 MB per poll.
 
 Run objects from `GET /api/loops`, `GET /api/loops/:id/runs` and
 `POST /api/loops/:id/run` also carry:
@@ -7408,10 +7417,14 @@ databases upgraded from the pre-option schema preserve existing definitions as
 sessions earlier runs left behind. Both switches on is `400
 CONFLICTING_SESSION_CLEANUP`; an out-of-range count is `400
 INVALID_KEEP_RECENT_SESSIONS`. With either switch on, every launched run (due
-or manual) afterwards walks this LOOP's run history newest first and keeps the
-first `keep_recent_sessions` sessions that are still visible in the sidebar
-(the new run's session included). Older visible sessions are archived, or
-permanently deleted together with their sub-agent sessions. Pinned and already
+or manual) schedules a pass that walks this LOOP's run history newest first and
+keeps the first `keep_recent_sessions` sessions that are still visible in the
+sidebar (the new run's session included). Older visible sessions are archived, or
+permanently deleted together with their sub-agent sessions. The pass runs in
+slices of at most 200 ms while no LOOP is due, so a long history never delays the
+next launch. A finished run whose session is already archived or gone is marked
+in the database and never looked up again; therefore a session the user takes out
+of the archive afterwards is not archived a second time. Pinned and already
 archived sessions are excluded from the count. A visible running session counts
 toward the limit. Pending work or a live external writer defers cleanup until
 a later run. Deletion also checks the descendants. After a LOOP changes
@@ -7462,6 +7475,16 @@ same minute in one workspace. `workspace_busy` appears only in history written
 by older daemons, which skipped such occurrences.
 
 Execution creates an ordinary visible session with `loop_execution` provenance.
+About two minutes after the run ends the session leaves the daemon's memory (its
+thread, buffers and writer lease are given back) and appears as an ordinary
+inactive session; nothing on disk changes. It stays loaded while a client is
+subscribed to it, a request is using it, it has background work or an active
+goal, it waits for the user, or it belongs to a mesh swarm. Resuming it works as
+for any inactive session and brings back the write boundary described below; a
+`hello` / `subscribe` frame or `POST /api/sessions/:id/messages` that still
+assumes it is loaded restores it first. What only lives in memory is lost, as
+after a daemon restart: "allow for this session" answers and the list of finished
+background tasks.
 When `use_worktree` is `false`, the task runs directly in the selected workspace.
 When it is `true` and the workspace is a Git repository, the daemon creates an
 isolated worktree; creation failure fails the run and never falls back to direct

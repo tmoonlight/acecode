@@ -1141,6 +1141,13 @@ bool SessionRegistry::resume(const std::string& id, const SessionOptions& opts) 
         if (entries_.find(id) != entries_.end()) {
             return true;
         }
+        // 本进程释放过的会话:恢复时带回定时任务的执行身份,写入范围限制才不会丢。
+        if (const auto* released = find_released_locked(id)) {
+            resolved.loop_execution = released->loop_execution;
+            resolved.loop_id = released->loop_id;
+            resolved.loop_run_id = released->loop_run_id;
+            resolved.loop_system_context = released->loop_system_context;
+        }
     }
 
     SessionManager meta_reader;
@@ -1169,6 +1176,10 @@ bool SessionRegistry::resume(const std::string& id, const SessionOptions& opts) 
     entry_opts.sampling = resolved.sampling;
 
     entry_opts.inherit_dangerous_mode = resolved.inherit_dangerous_mode;
+    entry_opts.loop_execution = resolved.loop_execution;
+    entry_opts.loop_id = resolved.loop_id;
+    entry_opts.loop_run_id = resolved.loop_run_id;
+    entry_opts.loop_system_context = resolved.loop_system_context;
     entry_opts.expert_id = meta.expert_id;
     entry_opts.expert_member_id = meta.expert_member_id;
     auto entry = make_entry_locked(id, entry_opts, &meta);
@@ -1214,6 +1225,7 @@ bool SessionRegistry::resume(const std::string& id, const SessionOptions& opts) 
     {
         std::lock_guard<std::mutex> lk(mu_);
         entries_.emplace(id, std::move(entry));
+        forget_released_locked(id);
     }
     LOG_INFO("[registry] resumed session " + id);
     return true;
@@ -2143,37 +2155,6 @@ bool SessionRegistry::enqueue_lifecycle_task(std::function<void()> task) {
                   e.what());
         return false;
     }
-}
-
-bool SessionRegistry::destroy(const std::string& id, const SessionEntry* expected) {
-    std::shared_ptr<SessionEntry> moved;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        auto it = entries_.find(id);
-        if (it == entries_.end() || (expected && it->second.get() != expected)) return false;
-        moved = std::move(it->second);
-        entries_.erase(it);
-    }
-    if (deps_.power_guard) deps_.power_guard->release_session(id);
-    // 析构走出锁外: AgentLoop::shutdown 会 join worker,可能耗时(等当前
-    // tool 跑完)。在锁内会阻塞所有别的 create/lookup/destroy。
-    if (moved && moved->loop) {
-        moved->loop->abort();
-        // Do not rely on the last shared_ptr to run AgentLoop's destructor.
-        // A lifecycle caller may still hold an entry snapshot, but persistent
-        // cleanup is safe as soon as this explicit external shutdown returns.
-        moved->loop->shutdown();
-    }
-    if (moved && moved->sm) {
-        // Finalize and invalidate the active writer even when another
-        // subsystem (for example auto-title generation) still holds the
-        // SessionEntry. Any late per-session update then observes an empty
-        // active id instead of recreating files after a purge.
-        moved->sm->end_current_session();
-    }
-    moved.reset();
-    LOG_INFO("[registry] destroyed session " + id);
-    return true;
 }
 
 std::vector<SessionInfo> SessionRegistry::list_active() const {

@@ -56,6 +56,7 @@ struct LoopScheduler::CallbackState {
     LoopScheduler::Clock clock;
     std::unordered_map<std::string, SessionClient::SubscriptionId> subscriptions;
     std::unordered_map<std::string, LoopEventState> events;
+    std::vector<std::string> finished_sessions; // 刚跑完、还没排进释放队列的会话。
 };
 
 std::string build_loop_system_context(const LoopDefinition& loop,
@@ -227,6 +228,7 @@ void LoopScheduler::stop() {
     if (worker_.joinable()) worker_.join();
     cleanup_queue_.clear();
     cleanup_job_.reset();
+    finished_sessions_.clear();
     {
         std::lock_guard<std::mutex> lock(wait_mu_);
         pending_runs_.clear();
@@ -239,6 +241,7 @@ void LoopScheduler::stop() {
         for (const auto& item : callbacks_->subscriptions) subscriptions.push_back(item);
         callbacks_->subscriptions.clear();
         callbacks_->events.clear();
+        callbacks_->finished_sessions.clear();
     }
     for (const auto& [session_id, id] : subscriptions) {
         client_.unsubscribe(session_id, id);
@@ -307,6 +310,9 @@ void LoopScheduler::fail_run(const LoopDefinition& loop,
                             {}, {}, &error);
     if (disable_loop) store_.set_loop_enabled(loop.id, false, clock_(), &error);
     LOG_WARN("[loop] run " + run.id + " failed: " + reason);
+    if (session_id.empty()) return;
+    std::lock_guard<std::mutex> lock(callbacks_->mu);
+    callbacks_->finished_sessions.push_back(session_id);
 }
 
 void LoopScheduler::launch(const LoopDefinition& loop, const LoopRun& run, bool manual) {
@@ -435,6 +441,7 @@ void LoopScheduler::launch(const LoopDefinition& loop, const LoopRun& run, bool 
                             state->subscriptions.erase(it);
                         }
                         state->events.erase(session_id);
+                        state->finished_sessions.push_back(session_id);
                     }
                 }
             }
@@ -521,6 +528,31 @@ bool LoopScheduler::cleanup_old_sessions_step() {
     return true;
 }
 
+bool LoopScheduler::release_finished_sessions_step() {
+    // 一段的长短:到点的任务最多为它多等这么久。
+    constexpr auto kReleaseSlice = std::chrono::milliseconds(200);
+    const auto now = clock_();
+    {
+        std::lock_guard<std::mutex> lock(callbacks_->mu);
+        for (auto& id : callbacks_->finished_sessions) {
+            finished_sessions_.push_back({std::move(id), now + kFinishedSessionCheckMs});
+        }
+        callbacks_->finished_sessions.clear();
+    }
+    const auto deadline = std::chrono::steady_clock::now() + kReleaseSlice;
+    while (!finished_sessions_.empty() && finished_sessions_.front().check_at_ms <= now) {
+        auto session = std::move(finished_sessions_.front());
+        finished_sessions_.pop_front();
+        if (registry_.release_idle_session(session.id, session.last_seq) ==
+            SessionRegistry::IdleRelease::InUse) {
+            session.check_at_ms = now + kFinishedSessionCheckMs;
+            finished_sessions_.push_back(std::move(session));
+        }
+        if (std::chrono::steady_clock::now() >= deadline) return true;
+    }
+    return false;
+}
+
 void LoopScheduler::run() {
     // 启动是在这条线程上同步做的(建会话、建 worktree),一次可能几十秒,
     // 同一批到点的任务排在后面等。从这批开始领(backlog_since)起到点的都照常运行,不算
@@ -568,7 +600,7 @@ void LoopScheduler::run() {
         backlog_since.reset();
         // 清理旧会话放在这里而不是启动任务时:要读的文件可能有几千个,同一时刻到点的其它
         // 任务都在这条线程上排队。每做一小段就回到开头,先看有没有任务要启动。
-        if (cleanup_old_sessions_step()) continue;
+        if (cleanup_old_sessions_step() || release_finished_sessions_step()) continue;
 
         auto next = store_.earliest_next_run_at(&next_error);
         const StoreError* failed = !claim_error.code.empty() ? &claim_error

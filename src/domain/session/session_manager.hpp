@@ -123,7 +123,8 @@ public:
     std::string current_model_preset() const;
 
     // End current session (mark it done) so next on_message starts a new one.
-    void end_current_session();
+    // flush_meta=false:手里的 meta 已经过时(别处刚归档或删除了会话),不要写回去。
+    void end_current_session(bool flush_meta = true);
 
     // Fork the active session into a fresh session id containing retained_prefix
     // plus retained checkpoint metadata. The previous full transcript remains

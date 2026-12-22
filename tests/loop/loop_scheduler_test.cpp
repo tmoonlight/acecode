@@ -14,8 +14,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace acecode::loop {
@@ -37,7 +40,7 @@ LoopRun sample_run() {
     return run;
 }
 
-class FakeLoopSessionClient final : public SessionClient {
+class FakeLoopSessionClient : public SessionClient {
 public:
     std::string create_session(const SessionOptions& opts) override {
         ++create_count;
@@ -320,6 +323,123 @@ TEST(LoopScheduler, SessionEventsRefreshActivityThroughSubscription) {
     const auto finished = store.list_runs(created->id)[0];
     EXPECT_EQ(finished.status, RunStatus::Failed);
     EXPECT_EQ(finished.reason, "HTTP 400 from openai model stub");
+    scheduler.stop();
+}
+
+// 场景:两次运行开出两个真实的会话,第一次跑完,第二次在等用户答复;之后没人碰它们,时间往前走。
+// 期望:跑完的那个过两次查看(两分钟)后移出内存,运行记录和会话文件原样还在;等用户的一直留着,
+// 用户答复完、跑完以后才轮到它。
+// 回归表现:跑完的会话永远留在内存里,每分钟跑一次的任务一天攒下上千个线程,整个程序越来越卡。
+TEST(LoopScheduler, FinishedSessionsLeaveMemoryAfterStayingIdle) {
+    const auto root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
+        ("acecode-loop-release-" + generate_uuid());
+    std::filesystem::create_directories(root);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    } cleanup{root};
+    AppConfig config;
+    ModelProfile model;
+    model.name = "model-a";
+    model.provider = "openai";
+    model.model = "stub";
+    config.saved_models.push_back(model);
+    ToolExecutor tools;
+    PermissionManager permissions;
+    SessionRegistryDeps deps;
+    deps.tools = &tools;
+    deps.cwd = path_to_utf8(root);
+    deps.no_workspace_cache_root = path_to_utf8(root / "no-workspace");
+    deps.template_permissions = &permissions;
+    SessionRegistry registry(std::move(deps));
+
+    // 会话由真正的登记表建;模型那一步由测试直接投事件代替。
+    class RegistryClient final : public FakeLoopSessionClient {
+    public:
+        explicit RegistryClient(SessionRegistry& registry) : registry_(registry) { finish_on_send = false; }
+        std::string create_session(const SessionOptions& opts) override {
+            auto real = opts;
+            real.model_name.clear();
+            const auto id = registry_.create(real);
+            ++create_count;
+            return id;
+        }
+        SubscriptionId subscribe(const std::string& session_id, EventListener listener, std::uint64_t) override {
+            std::lock_guard<std::mutex> lock(mu_);
+            listeners_[session_id] = std::move(listener);
+            return 7;
+        }
+        bool send_input(const std::string& session_id, const std::string&) override {
+            std::lock_guard<std::mutex> lock(mu_);
+            sent_.push_back(session_id);
+            return true;
+        }
+        std::vector<std::string> sent() { std::lock_guard<std::mutex> lock(mu_); return sent_; }
+        void deliver(const std::string& session_id, const SessionEvent& event) {
+            EventListener listener;
+            { std::lock_guard<std::mutex> lock(mu_); listener = listeners_.at(session_id); }
+            listener(event);
+        }
+    private:
+        SessionRegistry& registry_;
+        std::mutex mu_;
+        std::unordered_map<std::string, EventListener> listeners_;
+        std::vector<std::string> sent_;
+    } client(registry);
+
+    LoopStore store(root / "loops.sqlite3");
+    StoreError error;
+    ASSERT_TRUE(store.initialize(&error)) << error.message;
+    auto loop = sample_loop();
+    loop.model_name = "model-a";
+    loop.workspace_hash = "workspace";
+    loop.workspace_cwd = path_to_utf8(root);
+    loop.use_worktree = false;
+    loop.enabled = false;
+    loop.schedule.kind = ScheduleKind::Once;
+    loop.schedule.once_at_ms = 1'000'000'000;
+    const auto created = store.create_loop(loop, 1, &error);
+    ASSERT_TRUE(created) << error.message;
+
+    auto clock = std::make_shared<std::atomic<std::int64_t>>(2'000'000);
+    LoopScheduler scheduler(store, registry, client, config, [clock] { return clock->load(); }, 5);
+    ASSERT_TRUE(scheduler.start(&error)) << error.message;
+    ASSERT_TRUE(scheduler.run_now(created->id, &error)) << error.message;
+    ASSERT_TRUE(scheduler.run_now(created->id, &error)) << error.message;
+    const auto eventually = [](const std::function<bool()>& ready) {
+        for (int i = 0; i < 1000 && !ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return ready();
+    };
+    ASSERT_TRUE(eventually([&] { return client.sent().size() == 2; }));
+    const auto finished = client.sent()[0];
+    const auto waiting = client.sent()[1];
+
+    client.deliver(finished, SessionEvent{SessionEventKind::Done});
+    SessionEvent question{SessionEventKind::QuestionRequest};
+    question.payload = {{"request_id", "q1"}};
+    client.deliver(waiting, question);
+    // 一分钟一分钟地走;每走一步给调度线程(5 毫秒一轮)留出查看的时间。
+    const auto pass_minutes = [&](int minutes) {
+        for (int i = 0; i < minutes; ++i) {
+            clock->fetch_add(kFinishedSessionCheckMs);
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        }
+    };
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    EXPECT_NE(registry.acquire(finished), nullptr) << "刚跑完时还留着,用户多半会马上点开";
+    pass_minutes(4);
+    EXPECT_TRUE(eventually([&] { return registry.acquire(finished) == nullptr; }));
+    EXPECT_NE(registry.acquire(waiting), nullptr) << "还在等用户答复的会话不能放";
+    const auto runs = store.list_runs(created->id);
+    ASSERT_EQ(runs.size(), 2u);
+    for (const auto& run : runs) {
+        EXPECT_EQ(run.status, run.session_id == finished ? RunStatus::Completed : RunStatus::WaitingUser);
+    }
+
+    client.deliver(waiting, SessionEvent{SessionEventKind::Done});
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    pass_minutes(4);
+    EXPECT_TRUE(eventually([&] { return registry.size() == 0; }));
     scheduler.stop();
 }
 

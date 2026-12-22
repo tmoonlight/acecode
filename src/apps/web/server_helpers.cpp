@@ -2836,6 +2836,7 @@ void WebServer::Impl::track_subagent(const std::string& child_id) {
         deps.session_client->unsubscribe(child_id, sub);
         return;
     }
+    if (auto entry = deps.session_registry->acquire(child_id)) entry->status_listeners.store(1);
     LOG_INFO("[web] track_subagent " + child_id + " ws=" + ws_hash);
 }
 
