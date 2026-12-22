@@ -16,7 +16,9 @@ struct CellChange {
     std::optional<int> style;
     std::optional<std::string> formula;  // 整个 <f> 元素换成这个(共享公式换首格)
     std::optional<CellValue> result;     // 公式的新结果;Blank 是去掉旧结果,等打开时重算
-    bool empty() const { return !value && !style && !formula && !result; }
+    std::optional<std::string> raw;      // 整个 <c> 元素换成这个(撤销),空串是去掉;有它时别的都不看
+    bool empty() const { return !value && !style && !formula && !result && !raw; }
+    bool new_content() const { return value || raw; }
 };
 
 using CellChanges = std::map<CellAt, CellChange>;

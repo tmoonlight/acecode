@@ -121,6 +121,18 @@ std::optional<WordPreviewCopy> word_preview_copy(const Package& package, const W
         const auto at = properties < 0 ? node.open_end : doc.node(properties).end;
         edits.push_back({at, at, std::move(mark)});
     }
+    // 脚注、尾注的序号是预览库画上去的,原文里没有。在引用前也放一个标记,页面好把它们认出来。
+    int references = 0;
+    for (const auto* kind : {"footnoteReference", "endnoteReference"}) {
+        for (const int index : doc.descendants(doc.root(), kind)) {
+            const int run = doc.node(index).parent;
+            if (doc.node(run).local != "r") continue;
+            const auto id = std::to_string(9500000 + references);
+            const auto at = doc.node(run).begin;
+            edits.push_back({at, at, "<" + w + "bookmarkStart " + w + "id=\"" + id + "\" " + w + "name=\"" + out.prefix + "r" + std::to_string(references++) +
+                                         "\"/><" + w + "bookmarkEnd " + w + "id=\"" + id + "\"/>"});
+        }
+    }
     // 预览库不认表格、行、单元格里的内容控件,里面的内容整块不画(模板里很常见)。副本里去掉这层壳。
     for (std::size_t i = 0; i < doc.nodes().size(); ++i) {
         const auto& node = doc.nodes()[i];

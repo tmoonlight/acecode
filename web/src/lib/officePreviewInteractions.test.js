@@ -37,7 +37,7 @@ run('Word preview keeps browser zoom centered on the visible viewport', () => {
   assert.match(wordPreview, /ref=\{viewportRef\}[\s\S]*className="ace-side-docx-preview"/);
   // 只在第一次打开时自动适配,之后(自动更新、切回来)用 store 上记着的缩放。
   assert.match(wordPreview, /if \(view\.zoom\) setZoom\(view\.zoom\);[\s\S]*if \(view\.zoom\) return undefined;[\s\S]*applyInitialWordPreviewFit\(/);
-  assert.match(wordPreview, /renderMenu\(content \? officeZoomActions\(zoom, zoomIn, zoomOut\) : \[\]\)/);
+  assert.match(wordPreview, /renderMenu\(content \? \[\.\.\.editing\.menu, \.\.\.officeZoomActions\(zoom, zoomIn, zoomOut\)\] : \[\]\)/);
 });
 
 run('Spreadsheet resize and zoom reload canvas plus native scrollbar geometry', () => {

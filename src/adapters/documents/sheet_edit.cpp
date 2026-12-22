@@ -3,6 +3,9 @@
 #include "formula_links.hpp"
 #include "ooxml/edit_params.hpp"
 #include "ooxml/package_parts.hpp"
+#include "ooxml/xml_elements.hpp"
+#include "ooxml/xml_scan.hpp"
+#include "sheet_comments.hpp"
 #include "sheet_read.hpp"
 #include "sheet_write.hpp"
 
@@ -45,10 +48,11 @@ void check_tables(const Workbook& workbook, const FormulaNode& node, SheetCellAt
 
 class SheetEditor {
 public:
-    explicit SheetEditor(Package& package) : package_(package) {
+    SheetEditor(Package& package, const std::string& author) : package_(package) {
         std::string error;
         workbook_ = Workbook::load(package, &error);
         if (!workbook_) fail(error);
+        comments_.emplace(package_, *workbook_, author);
     }
 
     Done run(const json& edit) {
@@ -57,7 +61,44 @@ public:
         if (action == "set_cells") return set_cells(edit);
         if (action == "clear") return clear(edit);
         if (action == "format") return format(edit);
+        if (action.size() > 8 && action.compare(action.size() - 8, 8, "_comment") == 0) return comment(action, edit);
+        if (action == "set_note") return comment(action, edit);
         fail("unknown action \"" + action + "\"");
+    }
+
+    // 撤销用,见 restore_sheet_edits。
+    std::vector<std::string> restore(const Package& before, const Package& after) {
+        std::string error;
+        const auto was = Workbook::load(before, &error);
+        const auto now = was ? Workbook::load(after, &error) : nullptr;
+        if (!now) fail(error);
+        const auto named = [](const Workbook& book, const std::string& part) {
+            const auto& sheets = book.sheets();
+            const auto found = std::find_if(sheets.begin(), sheets.end(), [&part](const WorkbookSheet& item) { return item.part == part; });
+            return found == sheets.end() ? -1 : static_cast<int>(found - sheets.begin());
+        };
+        std::vector<std::string> parts{workbook_->part(), related_part(package_, workbook_->part(), "styles"), related_part(package_, workbook_->part(), "person")};
+        bool cells_changed = false;
+        for (std::size_t i = 0; i < was->sheets().size(); ++i) {
+            const auto& part = was->sheets()[i].part;
+            if (!was->sheets()[i].worksheet) continue;
+            const int there = named(*now, part);
+            const int here = named(*workbook_, part);
+            if (there < 0) fail(kChangedAgain);
+            const auto notes = sheet_notes(before, *was, static_cast<int>(i));
+            const auto notes_after = sheet_notes(after, *now, there);
+            if (here < 0) {
+                if (before.read(part) != after.read(part)) fail(kChangedAgain);
+                continue;
+            }
+            parts.insert(parts.end(), {part, related_part(package_, part, "comments"), related_part(package_, part, "threadedComment")});
+            if (before.read(part) != after.read(part)) cells_changed = restore_cells(*was, static_cast<int>(i), *now, there, here) || cells_changed;
+            comments_->restore(here, notes, notes_after);
+        }
+        if (cells_changed) require_same_tables(before, *was);
+        DocumentEditResult ignored;
+        finish(ignored);
+        return parts;
     }
 
     void finish(DocumentEditResult& result) {
@@ -80,6 +121,7 @@ public:
         if (formulas_changed) remove_calculation_chain();
         rename_table_columns();
         write_styles();
+        comments_->finish();
         result.after = report();
     }
 
@@ -112,6 +154,76 @@ private:
     }
 
     std::string address(int index, CellAt at) const { return sheet_info(index).name + "!" + cell_name(at); }
+
+    // ---- 撤销 ----
+
+    // 填进去的东西一样不一样:公式不比结果,别处改了它依赖的格子时结果自然会变。
+    static bool same_input(const Sheet& a, const SheetCell* x, const Sheet& b, const SheetCell* y) {
+        const auto absent = [](const SheetCell* cell) { return !cell || (cell->empty() && !cell->style); };
+        if (absent(x) || absent(y)) return absent(x) == absent(y);
+        const auto slice = [](const Sheet& sheet, std::size_t begin, std::size_t end) { return std::string_view(sheet.text()).substr(begin, end - begin); };
+        if (x->style != y->style || !x->formula_end != !y->formula_end) return false;
+        if (x->formula_end) return slice(a, x->formula_begin, x->formula_end) == slice(b, y->formula_begin, y->formula_end);
+        return x->type == y->type && slice(a, x->open_end, x->end) == slice(b, y->open_end, y->end);
+    }
+
+    bool restore_cells(const Workbook& was, int was_index, const Workbook& now, int now_index, int here) {
+        std::string error;
+        const auto* before = was.sheet(was_index, &error);
+        const auto* after = now.sheet(now_index, &error);
+        if (!before || !after) fail(error);
+        const auto& current = sheet(here);
+        std::set<CellAt> places;
+        for (const auto& cell : before->cells()) if (!same_input(*before, &cell, *after, after->find(cell.at))) places.insert(cell.at);
+        for (const auto& cell : after->cells()) if (!same_input(*before, before->find(cell.at), *after, &cell)) places.insert(cell.at);
+        for (const auto at : places) {
+            if (!same_input(*after, after->find(at), current, current.find(at))) fail(kChangedAgain);
+            const auto* cell = before->find(at);
+            changes_[here][at].raw = cell ? original_cell(was, *before, *cell) : std::string{};
+        }
+        return !places.empty();
+    }
+
+    // 一格原来的整个元素。公式不带结果,要按现在的内容重算。
+    std::string original_cell(const Workbook& book, const Sheet& source, const SheetCell& cell) const {
+        XmlTag tag;
+        XmlScanner(source.text(), cell.begin).next(tag);
+        const auto name = source.prefix() + "c";
+        std::string out = "<" + name + " r=\"" + cell_name(cell.at) + "\"";
+        for (const auto* key : {"s", "cm", "ph", "t", "vm"}) {
+            const bool of_result = *key == 't' || *key == 'v';
+            if (tag.has(key) && !(cell.formula_end && of_result)) out += " " + std::string(key) + "=\"" + std::string(tag.raw(key)) + "\"";
+        }
+        if (!cell.formula_end) return cell.open_end == cell.end ? out + "/>" : out + ">" + source.text().substr(cell.open_end, cell.end - cell.open_end);
+        auto formula = source.text().substr(cell.formula_begin, cell.formula_end - cell.formula_begin);
+        if (cell.formula == SheetCell::Formula::Shared && source.raw_formula(cell).empty()) { // 首格可能已经换过,写成自己的公式
+            const auto* master = book.shared_master(source, cell);
+            const auto text = master ? moved_formula(xml_unescape(source.raw_formula(*master)), cell.at.row - master->at.row, cell.at.column - master->at.column)
+                                     : std::nullopt;
+            if (!text) fail(kChangedAgain);
+            formula = "<" + source.prefix() + "f>" + xml_escape_text(*text) + "</" + source.prefix() + "f>";
+        }
+        return out + ">" + formula + "</" + name + ">";
+    }
+
+    // 单元格里写的是格式和共享文字的序号。那两张表之后只在末尾加过东西,序号才还指着原来的内容。
+    void require_same_tables(const Package& before, const Workbook& was) const {
+        const auto part = [](const Package& package, const Workbook& book, const char* kind) { return parsed_part(package, related_part(package, book.part(), kind)); };
+        const auto starts_with = [](const std::optional<XmlDocument>& old, const std::optional<XmlDocument>& now, const char* list) {
+            const int from = old ? (*list ? old->child(0, list) : 0) : -1;
+            if (from < 0) return true;
+            const int to = now ? (*list ? now->child(0, list) : 0) : -1;
+            const auto& known = old->node(from).children;
+            if (known.empty()) return true;
+            if (to < 0 || now->node(to).children.size() < known.size()) return false;
+            for (std::size_t i = 0; i < known.size(); ++i) if (node_xml(*old, known[i]) != node_xml(*now, now->node(to).children[i])) return false;
+            return true;
+        };
+        const auto old_styles = part(before, was, "styles");
+        const auto styles = part(package_, *workbook_, "styles");
+        for (const auto* list : {"numFmts", "fonts", "fills", "borders", "cellXfs"}) if (!starts_with(old_styles, styles, list)) fail(kChangedAgain);
+        if (!starts_with(part(before, was, "sharedStrings"), part(package_, *workbook_, "sharedStrings"), "")) fail(kChangedAgain);
+    }
 
     // ---- 能不能改 ----
 
@@ -371,6 +483,40 @@ private:
         return sheet_info(index).name + "!" + range_name(range) + ": formatted";
     }
 
+    Done comment(const std::string& action, const json& edit) {
+        const int index = sheet_param(edit);
+        const auto text = text_param(edit, "cell");
+        const auto at = parse_cell(text);
+        if (!at) fail("\"" + text + "\" is not a cell such as B2");
+        const auto name = address(index, *at) + ": ";
+        if (action == "add_comment") {
+            comments_->add(index, *at, plain_text(edit));
+            return name + "comment added";
+        }
+        if (action == "reply_comment") {
+            comments_->reply(index, *at, plain_text(edit));
+            return name + "reply added";
+        }
+        if (action == "resolve_comment") {
+            const bool resolved = flag_param(edit, "resolved").value_or(true);
+            comments_->resolve(index, *at, resolved);
+            return name + (resolved ? "comment resolved" : "comment reopened");
+        }
+        if (action == "delete_comment") {
+            comments_->remove(index, *at);
+            return name + "comment deleted";
+        }
+        if (action != "set_note") fail("unknown action \"" + action + "\"");
+        comments_->set_note(index, *at, plain_text(edit));
+        return name + "note changed";
+    }
+
+    static std::string plain_text(const json& edit) {
+        std::string out;
+        for (const char c : text_param(edit, "text")) if (c != '\r') out += c;
+        return out;
+    }
+
     int style_of(int index, CellAt at) const {
         const auto changes = changes_.find(index);
         if (changes != changes_.end()) {
@@ -400,6 +546,10 @@ private:
             const auto& source = sheet(index);
             for (auto it = changes.begin(); it != changes.end();) {
                 auto& change = it->second;
+                if (change.raw) {
+                    ++it;
+                    continue;
+                }
                 const auto* cell = source.find(it->first);
                 if (change.value) {
                     const auto& value = *change.value;
@@ -420,7 +570,7 @@ private:
     std::vector<SheetCellAt> changed_cells() const {
         std::vector<SheetCellAt> out;
         for (const auto& [index, changes] : changes_) {
-            for (const auto& [at, change] : changes) if (change.value) out.push_back({index, at});
+            for (const auto& [at, change] : changes) if (change.new_content()) out.push_back({index, at});
         }
         return out;
     }
@@ -432,8 +582,12 @@ private:
             const auto& source = sheet(index);
             std::set<const SheetCell*> orphaned;
             for (const auto& [at, change] : changes) {
-                if (!change.value) continue;
                 const auto* cell = source.find(at);
+                if (change.raw) { // 撤销:同一组里换过首格的也在一起换回来
+                    if ((cell && cell->formula_end) || change.raw->find("<" + source.prefix() + "f") != std::string::npos) out = true;
+                    continue;
+                }
+                if (!change.value) continue;
                 if (change.value->kind == CellValue::Kind::Formula || (cell && cell->formula_end)) out = true;
                 if (cell && cell->formula == SheetCell::Formula::Shared && !source.raw_formula(*cell).empty()) orphaned.insert(cell);
             }
@@ -442,7 +596,7 @@ private:
             for (const auto& cell : source.cells()) {
                 if (cell.formula != SheetCell::Formula::Shared) continue;
                 const auto change = changes.find(cell.at);
-                if (change != changes.end() && change->second.value) continue;
+                if (change != changes.end() && change->second.new_content()) continue;
                 const auto* master = workbook_->shared_master(source, cell);
                 if (master && master != &cell && orphaned.count(master)) left[master].push_back(&cell);
             }
@@ -471,7 +625,7 @@ private:
         for (const auto* item : source.within(area)) {
             if (!item->value_end) continue;
             auto& change = changes_[at.sheet][item->at];
-            if (!change.value) change.result = CellValue{};
+            if (!change.new_content()) change.result = CellValue{};
         }
     }
 
@@ -572,11 +726,12 @@ private:
     std::map<int, Guard> guards_;
     std::map<std::string, std::vector<std::string>> columns_; // 表格部件 → 改过之后的列名
     std::vector<SheetRange> touched_;
+    std::optional<SheetCommentEditor> comments_;
 };
 
 } // namespace
 
-DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits, const DocumentEditOptions&) {
+DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits, const DocumentEditOptions& options) {
     DocumentEditResult result;
     if (!edits.is_array() || edits.empty()) {
         result.error = "edits must be a non-empty list";
@@ -584,7 +739,7 @@ DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits,
     }
     std::size_t at = edits.size();
     try {
-        SheetEditor editor(package);
+        SheetEditor editor(package, options.author);
         for (at = 0; at < edits.size(); ++at) result.done.push_back(editor.run(edits[at]));
         editor.finish(result);
     } catch (const EditError& problem) {
@@ -595,13 +750,19 @@ DocumentEditResult apply_sheet_edits(ooxml::Package& package, const json& edits,
     return result;
 }
 
+std::vector<std::string> restore_sheet_edits(ooxml::Package& package, const ooxml::Package& before, const ooxml::Package& after) {
+    return SheetEditor(package, {}).restore(before, after);
+}
+
 json sheet_edit_schema() {
     const auto field = [](const char* type, const char* description) { return json{{"type", type}, {"description", description}}; };
     const auto plain = [](const char* type) { return json{{"type", type}}; };
     json properties = json::object();
-    properties["action"] = {{"type", "string"}, {"enum", {"set_cells", "clear", "format"}}};
+    properties["action"] = {{"type", "string"}, {"enum", {"set_cells", "clear", "format", "add_comment", "reply_comment", "resolve_comment", "delete_comment", "set_note"}}};
     properties["sheet"] = field("string", "Sheet name.");
-    properties["cell"] = field("string", "set_cells: top-left cell, such as B2.");
+    properties["cell"] = field("string", "Such as B2: the top-left cell for set_cells, the commented cell for comments and notes.");
+    properties["text"] = field("string", "What the comment, reply or note says. set_note changes an old-style note, which cannot be answered or resolved.");
+    properties["resolved"] = field("boolean", "resolve_comment: false reopens it.");
     properties["values"] = {{"type", "array"}, {"items", plain("array")}, {"description", "set_cells: rows of values. Numbers, true and false keep their type, null empties "
         "a cell, \"=SUM(B2:B9)\" is a formula, \"2026-12-22\" or \"2026-12-22 13:45\" a date. Other text is stored as text; start it with ' when it looks like a formula or date."}};
     properties["range"] = field("string", "clear, format: such as B2:D9 or C:C.");

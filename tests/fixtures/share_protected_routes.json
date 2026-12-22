@@ -381,6 +381,18 @@
   },
   {
     "method": "GET",
+    "path": "/api/documents/comments"
+  },
+  {
+    "method": "POST",
+    "path": "/api/documents/edit"
+  },
+  {
+    "method": "POST",
+    "path": "/api/documents/undo"
+  },
+  {
+    "method": "GET",
     "path": "/api/slides/document"
   },
   {

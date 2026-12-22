@@ -2,11 +2,13 @@
 // 写成函数:文案按当前界面语言取,常量会停在模块加载那一刻的语言。
 export const requestLabel = () => '向 AI 提要求';
 
-export function documentSelectionMenu(run, { sessionId = '' } = {}) {
+// onComment 不给时没有「批注」(只读、选中的地方没有编号)。
+export function documentSelectionMenu(run, { sessionId = '', onComment = null } = {}) {
   const item = (id, label, action) => ({ id: `document_${id}`, label, group: 'document-selection', onSelect: () => run(action) });
   return [
     item('quote', '引用到聊天', 'quote'),
     item('request', requestLabel(), 'annotation'),
+    ...(onComment ? [{ ...item('comment', '批注'), onSelect: onComment }] : []),
     ...(sessionId ? [item('side', '发到侧边对话', 'side')] : []),
   ];
 }

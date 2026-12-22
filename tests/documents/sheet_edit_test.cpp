@@ -228,7 +228,7 @@ TEST(DocumentsSheetEdit, UnderstandsTypedValues) {
 }
 
 // 场景:样例之外的真实工作簿,由环境变量 ACE_DOCUMENTS_SAMPLES 指定目录,平时跳过。
-// 期望:每份都能读;在每张表里改一个数字、写一条公式、改一处格式之后没有新问题。
+// 期望:每份都能读;在每张表里改一个数字、写一条公式、改一处格式、加一条带回复的批注之后没有新问题。
 TEST(DocumentsSheetSamples, EditsEveryWorkbookInAFolder) {
     const char* folder = std::getenv("ACE_DOCUMENTS_SAMPLES");
     if (!folder) GTEST_SKIP() << "set ACE_DOCUMENTS_SAMPLES to a folder of .xlsx files";
@@ -250,7 +250,9 @@ TEST(DocumentsSheetSamples, EditsEveryWorkbookInAFolder) {
             const auto used = sheet->used();
             const auto free = cell_name({used ? used->last.row + 2 : 1, used ? used->last.column + 2 : 1});
             std::vector<json> tries{{{"action", "set_cells"}, {"sheet", name}, {"cell", free}, {"values", {{"=1+1", "2026-12-22", "文字"}}}},
-                                    {{"action", "format"}, {"sheet", name}, {"range", free}, {"bold", true}, {"fill", "#FFFF00"}}};
+                                    {{"action", "format"}, {"sheet", name}, {"range", free}, {"bold", true}, {"fill", "#FFFF00"}},
+                                    {{"action", "add_comment"}, {"sheet", name}, {"cell", free}, {"text", "核对一下"}},
+                                    {{"action", "reply_comment"}, {"sheet", name}, {"cell", free}, {"text", "好的"}}};
             int numbers = 0;
             for (const auto& item : sheet->cells()) {
                 if (item.type == SheetCell::Type::Number && item.value_end && ++numbers <= 3) {

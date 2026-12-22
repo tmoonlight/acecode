@@ -1,7 +1,7 @@
 // 打开着的 Word 和 Excel:怎样把读到的文件变成能画的内容,以及全应用共用的那一份仓库。
 import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore } from './documentStore.js';
-import { markParagraphs } from './wordParagraphs.js';
+import { markParagraphs, relocateWordDraft } from './wordParagraphs.js';
 
 const WORD_OPTIONS = Object.freeze({
   className: 'ace-docx-preview-doc',
@@ -30,10 +30,13 @@ export async function prepareSheets({ blob }) {
   return { sheets: office.parseWorkbookArrayBuffer(buffer) };
 }
 
-const PREPARE = { word: prepareWord, spreadsheet: prepareSheets };
+const KINDS = {
+  word: { prepare: prepareWord, relocate: ({ host }, draft) => relocateWordDraft(host, draft) },
+  spreadsheet: { prepare: prepareSheets, relocate: ({ sheets }, draft) => (sheets.some((sheet) => sheet.name === draft.edit.sheet) ? draft : null) },
+};
 
-const documents = Object.fromEntries(Object.entries(PREPARE).map(([kind, prepare]) => [
-  kind, createOpenDocuments({ create: (api, cwd, path) => new DocumentStore(api, cwd, path, { prepare }) }),
+const documents = Object.fromEntries(Object.entries(KINDS).map(([kind, options]) => [
+  kind, createOpenDocuments({ create: (api, cwd, path) => new DocumentStore(api, cwd, path, options) }),
 ]));
 
 export const openedDocuments = (kind) => documents[kind];

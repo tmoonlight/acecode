@@ -5,20 +5,42 @@ import {
   contextPresentation, createSelectionAnnotation, createSelectionContext, groupSelectionAnnotationContexts, normalizeComposerContext,
   selectionAnnotationPresentationMap, upsertSelectionContext,
 } from '../selectionChatContext.js';
+import { commentTarget, commentTime, editProblemMessage } from './documentComments.js';
 import { describeSheetCells, sheetContext } from './documentContext.js';
-import { DocumentStore } from './documentStore.js';
+import { DocumentStore, NEW_COMMENT } from './documentStore.js';
 import { cellName, parseSheetPlace, rangeName } from './sheetAddress.js';
-import { parseWordPlace, sameParagraphText, wordPlace } from './wordParagraphs.js';
+import { parseWordPlace, quotedSpan, sameParagraphText, wordPlace } from './wordParagraphs.js';
 
 // 磁盘上的一份文件:改 revision 就是被别的程序改了;broken 时读到的内容解析不了。
-function disk(revision = 'r1') {
-  const file = { revision, broken: false, reads: 0, asked: 0 };
+// 后台的修改接口照真的做:版本号对不上就 409,每改一次版本号加一撇。
+function disk(revision = 'r1', { relocate } = {}) {
+  const file = { revision, broken: false, reads: 0, asked: 0, comments: [], refuse: null, steps: 0 };
+  const refused = (status, body) => Object.assign(new Error(String(status)), { status, body });
+  const saved = (commentsOnly) => {
+    const base = file.revision;
+    file.revision += "'";
+    return { revision: file.revision, base, comments_only: commentsOnly, undo: file.steps > 0, redo: false };
+  };
   const api = {
+    documentComments: async () => ({ revision: file.revision, comments: [...file.comments], undo: file.steps > 0, redo: false }),
+    editDocument: async (cwd, path, expected, edits) => {
+      if (file.refuse) throw refused(...file.refuse);
+      if (expected !== file.revision) throw refused(409, { error: 'file changed', revision: file.revision });
+      file.steps += 1;
+      file.comments.push(...edits.map((edit) => ({ id: String(file.steps), messages: [{ text: edit.text }] })));
+      return saved(edits.every((edit) => edit.action.endsWith('_comment')));
+    },
+    undoDocument: async () => {
+      if (file.refuse) throw refused(...file.refuse);
+      file.steps -= 1;
+      file.comments.pop();
+      return saved(true);
+    },
     readDocument: async () => { file.reads += 1; return { revision: file.revision, blob: file.broken ? null : file.revision, editable: true, prefix: '' }; },
     documentRevision: async () => { file.asked += 1; return { revision: file.revision }; },
   };
   const prepare = async ({ blob }) => { if (!blob) throw new Error('half written'); return { text: blob }; };
-  return { file, api, store: new DocumentStore(api, 'C:/w', 'a.xlsx', { prepare }) };
+  return { file, api, store: new DocumentStore(api, 'C:/w', 'a.xlsx', { prepare, relocate }) };
 }
 
 test('a file changed elsewhere replaces the shown content', async () => {
@@ -36,12 +58,12 @@ test('a file changed elsewhere replaces the shown content', async () => {
 test('unsaved input holds the update back until it is saved or given up', async () => {
   const { file, store } = disk();
   await store.load();
-  store.setDrafting(true);
+  store.setTyping(true);
   file.revision = 'r2';
   await store.checkRevision();
   await store.checkRevision();
   assert.deepEqual([store.content.text, store.outdated, file.reads], ['r1', true, 1]);
-  store.setDrafting(false);
+  store.setTyping(false);
   await new Promise((resolve) => { setTimeout(resolve, 0); });
   assert.deepEqual([store.content.text, store.outdated], ['r2', false]);
 });
@@ -51,9 +73,128 @@ test('input started while the new content is being read is kept too', async () =
   await store.load();
   file.revision = 'r2';
   const reading = store.checkRevision();
-  store.setDrafting(true);
+  store.setTyping(true);
   await reading;
   assert.deepEqual([store.content.text, store.outdated], ['r1', true]);
+});
+
+const newComment = (paragraph = 3) => ({ edit: { action: 'add_comment', paragraph } });
+
+// 正文没变时不能整份重读:那样每写一条批注预览都要闪一下。
+test('saving a comment keeps the shown content and its earlier version numbers', async () => {
+  const { file, store } = disk();
+  await store.load();
+  store.startDraft(NEW_COMMENT, newComment());
+  assert.equal(store.drafting, false, '还没写字不挡自动更新');
+  store.typeDraft(NEW_COMMENT, ' 请核对 ');
+  assert.deepEqual([store.drafting, store.dirty], [true, true]);
+  await store.submitDraft(NEW_COMMENT);
+  assert.deepEqual([file.reads, store.generation, store.drafts.size, store.canUndo], [1, 1, 0, true]);
+  assert.deepEqual(store.comments.map((comment) => comment.messages[0].text), ['请核对']);
+  assert.deepEqual([...store.revisions], ['r1', "r1'"], '之前向 AI 提的要求还标在原处');
+  assert.equal(await store.undo(), null);
+  assert.deepEqual([store.comments.length, store.canUndo, file.reads], [0, false, 1]);
+});
+
+// 用户写到一半,文件在别处改了:先不换;存的时候换成新内容,字还在,看过位置再存一次。
+test('a comment written against an older file is kept and saved after a second look', async () => {
+  const moved = [];
+  const { file, store } = disk('r1', { relocate: (content, draft) => { moved.push(content.text); return { ...draft, edit: { ...draft.edit, paragraph: 4 } }; } });
+  await store.load();
+  store.startDraft(NEW_COMMENT, newComment());
+  store.typeDraft(NEW_COMMENT, '请核对');
+  file.revision = 'r2';
+  await store.checkRevision();
+  assert.deepEqual([store.outdated, store.content.text], [true, 'r1']);
+  await store.submitDraft(NEW_COMMENT);
+  const draft = store.drafts.get(NEW_COMMENT);
+  assert.deepEqual([store.content.text, draft.text, draft.problem.code, draft.edit.paragraph], ['r2', '请核对', 'changed', 4]);
+  assert.deepEqual([moved, file.comments.length, store.outdated], [['r2'], 0, false]);
+  await store.submitDraft(NEW_COMMENT);
+  assert.deepEqual([file.comments.length, store.drafts.size], [1, 0]);
+});
+
+test('a comment whose text is gone waits for a new selection and keeps the words', async () => {
+  const { file, store } = disk('r1', { relocate: () => null });
+  await store.load();
+  store.startDraft(NEW_COMMENT, newComment());
+  store.typeDraft(NEW_COMMENT, '请核对');
+  file.revision = 'r2';
+  await store.submitDraft(NEW_COMMENT);
+  assert.equal(store.drafts.get(NEW_COMMENT).problem.code, 'lost');
+  await store.submitDraft(NEW_COMMENT);
+  assert.equal(file.comments.length, 0, '位置没定下来不能存');
+  store.startDraft(NEW_COMMENT, newComment(7));
+  assert.deepEqual([store.drafts.get(NEW_COMMENT).text, store.drafts.get(NEW_COMMENT).problem], ['请核对', null]);
+  await store.submitDraft(NEW_COMMENT);
+  assert.equal(file.comments.length, 1);
+});
+
+test('a refused change says why and leaves everything in place', async () => {
+  const { file, store } = disk();
+  await store.load();
+  store.startDraft(NEW_COMMENT, newComment());
+  store.typeDraft(NEW_COMMENT, '请核对');
+  file.refuse = [422, { error: 'cannot be done', detail: '"甲" was not found in paragraph 3' }];
+  await store.submitDraft(NEW_COMMENT);
+  assert.equal(editProblemMessage(store.drafts.get(NEW_COMMENT).problem), '在文件里找不到选中的文字，请换一处选择');
+  file.refuse = [409, { error: 'changed since' }];
+  assert.equal(editProblemMessage(await store.undo()), '同一处之后又被改过，无法撤销');
+  file.refuse = [423, { error: 'file is in use' }];
+  assert.equal(editProblemMessage(await store.edit([])), '文件正被其他程序占用，请关闭后再试');
+  assert.deepEqual([file.reads, store.saving, store.drafts.get(NEW_COMMENT).text], [1, false, '请核对']);
+});
+
+// 回归:上一步还在存的时候按下的撤销曾被丢掉,连按两下只退一步。
+test('undo pressed twice in a row steps back twice', async () => {
+  const { file, store } = disk();
+  await store.load();
+  await store.edit([{ action: 'add_comment', text: '一' }]);
+  await store.edit([{ action: 'add_comment', text: '二' }]);
+  await Promise.all([store.undo(), store.undo()]);
+  assert.deepEqual([file.steps, store.comments.length, store.saving], [0, 0, false]);
+});
+
+// 改到一半去问版本号,会把自己刚存的内容当成别处的修改,整份重画一遍。
+test('checking for changes waits while a save is running', async () => {
+  const { file, api, store } = disk();
+  await store.load();
+  let finish;
+  const { editDocument } = api;
+  api.editDocument = async (...args) => { await new Promise((resolve) => { finish = resolve; }); return editDocument(...args); };
+  const saving = store.edit([{ action: 'delete_comment', comment: '1', text: '' }]);
+  await Promise.resolve();
+  await store.checkRevision();
+  assert.equal(file.asked, 0);
+  finish();
+  await saving;
+  await store.checkRevision();
+  assert.deepEqual([file.asked, file.reads], [1, 1]);
+});
+
+// 场景:批注部件坏了,或后台比网页旧。期望:文件照样能看,没有批注。
+test('a file stays readable when its comments are not', async () => {
+  for (const documentComments of [async () => ({}), async () => { throw new Error('404'); }]) {
+    const { api, store } = disk();
+    api.documentComments = documentComments;
+    await store.load();
+    assert.deepEqual([store.status, store.content.text, store.comments], ['ready', 'r1', []]);
+  }
+});
+
+test('comment positions follow the quoted words when the drawn text differs', () => {
+  assert.deepEqual(quotedSpan('本季度收入1200万元', 5, 11, '1200 万元'), [5, 11]);
+  assert.deepEqual(quotedSpan('多两字本季度收入1200万元', 5, 11, '1200 万元'), [8, 14]);
+  assert.deepEqual(quotedSpan('甲乙甲乙', 1, 2, '甲'), [0, 4], '有两处分不清时标整段');
+  assert.deepEqual(quotedSpan('很长的一段文字后面还有', 0, 9, '很长的一段…'), [0, 9], '引文只留了开头');
+});
+
+test('comments are addressed by number in Word and by cell in Excel', () => {
+  assert.deepEqual(commentTarget({ id: '7', place: 'paragraph 3' }), { comment: '7' });
+  assert.deepEqual(commentTarget({ id: '甲!乙!B4', place: '甲!乙!B4' }), { sheet: '甲!乙', cell: 'B4' });
+  assert.match(commentTime('2026-03-04T09:05:00', new Date(2026, 5, 1)), /^3.4.*09:05$/);
+  assert.match(commentTime('2025-03-04T09:05:00', new Date(2026, 5, 1)), /^2025/);
+  assert.equal(commentTime(''), '');
 });
 
 test('a half-written file keeps the old content and is picked up once complete', async () => {

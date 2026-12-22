@@ -135,6 +135,22 @@ export async function createSheetGrid(host, { tabs, zoom, onChange = () => {}, c
       const scale = zoom();
       return { left: (table.left + x) * scale, top: (table.top + y) * scale, width: (right - x) * scale, height: (bottom - y) * scale };
     },
+    // 一格在 host 里的位置,合并的格子算整块。
+    cellRect(row, column) {
+      return grid.rectOf(sheet.data.merges.getFirstIncludes(row, column) ?? { sri: row, sci: column, eri: row, eci: column });
+    },
+    // 切到某张表并选中一格,看不见时滚过去。
+    goTo(index, row, column) {
+      if (control.datas[index] !== sheet.data && bottombar) bottombar.clickSwap2(bottombar.items[index]);
+      const { data } = sheet;
+      if (row >= data.rows.len || column >= data.cols.len) return;
+      sheet.selector.set(row, column);
+      const { left, top, width, height } = data.getRect({ sri: row, sci: column, eri: row, eci: column });
+      const table = sheet.getTableOffset();
+      if (left < 0 || left + width > table.width) data.scrollx(beforeEdge(Math.max(0, data.cols.sumWidth(0, column) - table.width / 3)), () => {});
+      if (top < 0 || top + height > table.height) data.scrolly(beforeEdge(Math.max(0, data.rows.sumHeight(0, row) - table.height / 3)), () => {});
+      grid.resize();
+    },
     // 屏幕上这一点是不是已经选中的单元格:右键点在选区外面时先改选那一格。
     selectAt(clientX, clientY) {
       const box = host.getBoundingClientRect();

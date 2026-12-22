@@ -2,6 +2,7 @@
 
 #include "ooxml/edit_params.hpp"
 #include "ooxml/xml_elements.hpp"
+#include "word_comments.hpp"
 #include "word_read.hpp"
 #include "word_styles.hpp"
 #include "word_text.hpp"
@@ -30,7 +31,8 @@ struct Slot {
 
 class WordEditor {
 public:
-    WordEditor(Package& package, WordDocument document) : package_(package), document_(std::move(document)) {}
+    WordEditor(Package& package, WordDocument document, const std::string& author)
+        : package_(package), document_(std::move(document)), comments_(package, document_, author) {}
 
     Done run(const json& edit) {
         if (!edit.is_object()) fail("each edit must be an object");
@@ -41,6 +43,23 @@ public:
         if (action == "delete_paragraphs") return delete_paragraphs(edit);
         if (action == "format") return format(edit);
         if (action == "set_style") return set_style(edit);
+        if (action == "add_comment") return add_comment(edit);
+        if (action == "reply_comment") {
+            const auto id = comment_param(edit);
+            comments_.reply(id, normalized(text_param(edit, "text")));
+            return "comment " + id + ": reply added";
+        }
+        if (action == "resolve_comment") {
+            const auto id = comment_param(edit);
+            const bool resolved = flag_param(edit, "resolved").value_or(true);
+            comments_.resolve(id, resolved);
+            return "comment " + id + (resolved ? ": resolved" : ": reopened");
+        }
+        if (action == "delete_comment") {
+            const auto id = comment_param(edit);
+            comments_.remove(id);
+            return "comment " + id + ": deleted";
+        }
         fail("unknown action \"" + action + "\"");
     }
 
@@ -67,10 +86,9 @@ public:
             edits.push_back({node.begin, node.end, std::move(out)});
             touched.emplace_back(start, number);
         }
-        if (edits.empty()) return {};
         auto next = apply_xml_edits(document_.doc->text(), std::move(edits));
         if (!next) fail("the change does not fit the document's structure");
-        package_.write(document_.part, std::move(*next));
+        package_.write(document_.part, comments_.finish(std::move(*next)));
         return report(touched);
     }
 
@@ -236,6 +254,73 @@ private:
         return names(first, last) + ": style " + document_.style_by_id(style)->name;
     }
 
+    static std::string comment_param(const json& edit) {
+        if (present(edit, "comment") && edit["comment"].is_number_integer()) return std::to_string(whole_param(edit, "comment"));
+        return text_param(edit, "comment");
+    }
+
+    // match 不给时批整段。给了就要在这几段里只找得到一处:空白不比,可以跨段落。
+    // start 是网页给的:选中的文字从第一段的第几个看得见的字开始,相同的文字有几处时靠它认出是哪一处。
+    Done add_comment(const json& edit) {
+        const auto [first, last] = range_param(edit);
+        struct Piece {
+            std::size_t number = 0;
+            std::string* xml = nullptr;
+        };
+        struct Character {
+            char32_t code = 0;
+            std::size_t piece = 0;
+            std::size_t begin = 0;
+            std::size_t end = 0;
+        };
+        std::vector<Piece> pieces;
+        std::vector<Character> characters;
+        for (auto number = first; number <= last; ++number) {
+            for (auto& xml : live_slot(number).xml) {
+                const auto doc = XmlDocument::parse(xml);
+                if (!doc) fail(name(number) + " cannot be read");
+                for (const auto& atom : read_line(*doc, 0, info(number).fields).atoms) {
+                    if (atom.kind == WordAtom::Kind::Object) continue;
+                    for (const auto& item : visible_characters(atom.text)) {
+                        characters.push_back({item.code, pieces.size(), atom.begin + item.begin, atom.begin + item.end});
+                    }
+                }
+                pieces.push_back({number, &xml});
+            }
+        }
+        const auto match = optional_text(edit, "match");
+        const auto wanted = visible_characters(match);
+        auto from = Character{0, 0, 0, 0};
+        auto to = Character{0, pieces.size() - 1, 0, std::string::npos};
+        if (!match.empty()) {
+            if (wanted.empty()) fail("match must contain visible text");
+            std::vector<std::size_t> hits;
+            for (std::size_t at = 0; at + wanted.size() <= characters.size(); ++at) {
+                if (std::equal(wanted.begin(), wanted.end(), characters.begin() + static_cast<std::ptrdiff_t>(at),
+                               [](const VisibleCharacter& a, const Character& b) { return a.code == b.code; })) hits.push_back(at);
+            }
+            if (hits.empty()) fail("\"" + match + "\" was not found in " + names(first, last));
+            if (hits.size() > 1 && present(edit, "start")) {
+                const auto start = whole_param(edit, "start");
+                int units = 0;
+                std::size_t counted = 0;
+                hits.erase(std::remove_if(hits.begin(), hits.end(), [&](std::size_t hit) {
+                    for (; counted < hit; ++counted) units += characters[counted].code > 0xFFFF ? 2 : 1;
+                    return units != start;
+                }), hits.end());
+            }
+            if (hits.size() != 1) fail("\"" + match + "\" appears more than once in " + names(first, last) + "; give a longer match");
+            from = characters[hits.front()];
+            to = characters[hits.front() + wanted.size() - 1];
+        }
+        const auto added = comments_.add(normalized(text_param(edit, "text")));
+        auto& end = pieces[to.piece];
+        *end.xml = with_marker(*end.xml, info(end.number).fields, to.end, false, added.end);
+        auto& start = pieces[from.piece];
+        *start.xml = with_marker(*start.xml, info(start.number).fields, from.begin, true, added.start);
+        return names(first, last) + ": comment " + added.id + " added";
+    }
+
     std::string style_param(const std::string& name) {
         auto id = ensure_style(package_, document_, name);
         if (!id.empty()) return id;
@@ -337,11 +422,12 @@ private:
     Package& package_;
     WordDocument document_;
     std::map<std::size_t, Slot> slots_;
+    WordCommentEditor comments_;
 };
 
 } // namespace
 
-DocumentEditResult apply_word_edits(Package& package, const json& edits, const DocumentEditOptions&) {
+DocumentEditResult apply_word_edits(Package& package, const json& edits, const DocumentEditOptions& options) {
     DocumentEditResult result;
     if (!edits.is_array() || edits.empty()) {
         result.error = "edits must be a non-empty list";
@@ -350,12 +436,16 @@ DocumentEditResult apply_word_edits(Package& package, const json& edits, const D
     auto document = load_word(package, &result.error);
     if (!document) return result;
     const auto settings = word_settings(package, *document);
-    if (!settings.protection.empty()) {
+    const bool comments_only = std::all_of(edits.begin(), edits.end(), [](const json& edit) {
+        const auto action = edit.is_object() && edit.contains("action") && edit["action"].is_string() ? edit["action"].get<std::string>() : "";
+        return action.size() > 8 && action.compare(action.size() - 8, 8, "_comment") == 0;
+    });
+    if (!settings.protection.empty() && !(comments_only && settings.protection == "comments")) {
         result.error = "editing of this document is restricted; turn off Restrict Editing in Word first";
         return result;
     }
-    if (settings.track_changes) result.warnings.push_back("Track Changes is on in this document, but these edits are not marked as tracked changes");
-    WordEditor editor(package, std::move(*document));
+    if (settings.track_changes && !comments_only) result.warnings.push_back("Track Changes is on in this document, but these edits are not marked as tracked changes");
+    WordEditor editor(package, std::move(*document), options.author);
     std::size_t at = 0;
     try {
         for (; at < edits.size(); ++at) result.done.push_back(editor.run(edits[at]));
@@ -372,16 +462,19 @@ json word_edit_schema() {
     const auto field = [](const char* type, const char* description) { return json{{"type", type}, {"description", description}}; };
     const auto plain = [](const char* type) { return json{{"type", type}}; };
     json properties = json::object();
-    properties["action"] = {{"type", "string"}, {"enum", {"set_text", "replace_text", "insert_paragraphs", "delete_paragraphs", "format", "set_style"}}};
+    properties["action"] = {{"type", "string"}, {"enum", {"set_text", "replace_text", "insert_paragraphs", "delete_paragraphs", "format", "set_style",
+                                                       "add_comment", "reply_comment", "resolve_comment", "delete_comment"}}};
     properties["paragraph"] = field("integer", "Paragraph number from docx_read. replace_text covers the whole document without it.");
     properties["to"] = field("integer", "Last paragraph when an edit covers several.");
     properties["after"] = field("integer", "insert_paragraphs: the paragraph to insert after; or use before.");
     properties["before"] = plain("integer");
     properties["text"] = field("string", "set_text: the whole new text of the paragraph; unchanged words keep their formatting, keep marks like "
-                                         "[[picture]] in place. Each line becomes a paragraph; U+000B is a line break inside one.");
+                                         "[[picture]] in place. Each line becomes a paragraph; U+000B is a line break inside one. For comments: what the comment says.");
     properties["find"] = plain("string");
     properties["replace"] = plain("string");
-    properties["match"] = field("string", "format: only this text inside the paragraph.");
+    properties["match"] = field("string", "format, add_comment: only this text inside the paragraph.");
+    properties["comment"] = field("string", "Comment number from docx_read.");
+    properties["resolved"] = field("boolean", "resolve_comment: false reopens it.");
     properties["style"] = field("string", "Paragraph style name such as \"heading 1\".");
     for (const auto* name : {"bold", "italic", "underline", "strike"}) properties[name] = plain("boolean");
     properties["size"] = field("number", "Points.");

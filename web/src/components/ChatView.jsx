@@ -82,7 +82,7 @@ import { customHomeTitle } from '../lib/homeAppearance.js';
 import { MessageEditContext, MessageEditDialog } from './MessageEditor.jsx';
 import { SelectionActionPopover } from './SelectionActionPopover.jsx';
 import { requestLabel } from './documents/documentMenu.js';
-import { DOCUMENT_SELECTION_EVENT, isDocumentKind } from '../lib/documents/documentContext.js';
+import { DOCUMENT_SELECTION_EVENT, canCommentOnDocument, isDocumentKind, startDocumentComment } from '../lib/documents/documentContext.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { ExpertPickerDialog } from './ExpertCatalog.jsx';
 import { QueueCardList } from './QueueCardList.jsx';
@@ -8236,6 +8236,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           }
         }}
         annotationLabel={isDocumentKind(selectionAction?.context?.source?.kind) ? requestLabel() : undefined}
+        onComment={isDocumentKind(selectionAction?.context?.source?.kind) && selectionAction.context.source.place && canCommentOnDocument() ? () => {
+          startDocumentComment();
+          dismissSelectionAction();
+        } : undefined}
         onSendToSideChat={sid ? () => sendSelectionToSideChat() : undefined}
         onStartAnnotation={() => {
           setSelectionAction((prev) => (prev ? { ...prev, mode: 'annotation' } : prev));

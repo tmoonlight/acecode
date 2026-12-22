@@ -184,25 +184,6 @@ private:
 
 // ---- 写 ----
 
-// 一截文字写成 run 里的内容。
-std::string content_xml(const std::string& prefix, const std::string& text) {
-    std::string out;
-    for (std::size_t at = 0; at < text.size();) {
-        const char c = text[at];
-        if (c == '\t') out += "<" + prefix + "tab/>";
-        else if (c == kLineBreak) out += "<" + prefix + "br/>";
-        else if (c == '\n') out += kSplit;
-        else {
-            const auto stop = std::min(text.find_first_of("\t\v\n", at), text.size());
-            out += "<" + prefix + "t xml:space=\"preserve\">" + xml_escape_text(text.substr(at, stop - at)) + "</" + prefix + "t>";
-            at = stop;
-            continue;
-        }
-        ++at;
-    }
-    return out;
-}
-
 // 段落标记的格式用作文字格式:去掉只属于标记的修订记录。
 std::string run_properties_from_mark(const XmlDocument& doc, int paragraph) {
     const int mark = doc.child(doc.child(paragraph, "pPr"), "rPr");
@@ -275,7 +256,7 @@ bool insertion_edit(const Parsed& in, std::size_t at, const std::string& insert,
             }
             const auto text = atom.text.substr(0, at - atom.begin) + insert + atom.text.substr(at - atom.begin);
             const auto& node = in.doc.node(atom.node);
-            edits.push_back({node.begin, node.end, content_xml(in.prefix, text)});
+            edits.push_back({node.begin, node.end, run_content(in.prefix, text)});
             return true;
         }
         if (atom.end() == at && !atom.text.empty()) previous = &atom;
@@ -288,18 +269,18 @@ bool insertion_edit(const Parsed& in, std::size_t at, const std::string& insert,
     if (usable(previous, next)) {
         const auto& node = in.doc.node(previous->node);
         if (previous->kind == WordAtom::Kind::Text) {
-            edits.push_back({node.begin, node.end, content_xml(in.prefix, previous->text + insert)});
+            edits.push_back({node.begin, node.end, run_content(in.prefix, previous->text + insert)});
         } else {
-            edits.push_back({node.end, node.end, content_xml(in.prefix, insert)});
+            edits.push_back({node.end, node.end, run_content(in.prefix, insert)});
         }
         return true;
     }
     if (usable(next, previous)) {
         const auto& node = in.doc.node(next->node);
         if (next->kind == WordAtom::Kind::Text) {
-            edits.push_back({node.begin, node.end, content_xml(in.prefix, insert + next->text)});
+            edits.push_back({node.begin, node.end, run_content(in.prefix, insert + next->text)});
         } else {
-            edits.push_back({node.begin, node.begin, content_xml(in.prefix, insert)});
+            edits.push_back({node.begin, node.begin, run_content(in.prefix, insert)});
         }
         return true;
     }
@@ -309,7 +290,7 @@ bool insertion_edit(const Parsed& in, std::size_t at, const std::string& insert,
         return false;
     }
     edits.push_back({place, place, "<" + in.prefix + "r>" + plain_run_properties(in.doc, in.line, 0, false) +
-                                       content_xml(in.prefix, insert) + "</" + in.prefix + "r>"});
+                                       run_content(in.prefix, insert) + "</" + in.prefix + "r>"});
     return true;
 }
 
@@ -344,7 +325,7 @@ std::optional<std::string> replace_range(const std::string& xml, const FieldStac
             placed = true;
             if (end < atom.end()) text += atom.text.substr(end - atom.begin);
             const auto& node = in->doc.node(atom.node);
-            edits.push_back({node.begin, node.end, content_xml(in->prefix, text)});
+            edits.push_back({node.begin, node.end, run_content(in->prefix, text)});
             if (text.empty()) emptied.insert(atom.node);
         }
         // 内容全没了的 run 连壳一起去掉。
@@ -546,9 +527,9 @@ std::string format_range(const std::string& xml, const FieldStack& fields, std::
             }
             const auto from = begin > atom.begin ? begin - atom.begin : 0;
             const auto to = std::min(atom.text.size(), end - atom.begin);
-            put(content_xml(in->prefix, atom.text.substr(0, from)), false);
-            put(content_xml(in->prefix, atom.text.substr(from, to - from)), true);
-            put(content_xml(in->prefix, atom.text.substr(to)), false);
+            put(run_content(in->prefix, atom.text.substr(0, from)), false);
+            put(run_content(in->prefix, atom.text.substr(from, to - from)), true);
+            put(run_content(in->prefix, atom.text.substr(to)), false);
         }
         flush();
         edits.push_back({node.begin, node.end, std::move(out)});
@@ -572,6 +553,24 @@ std::string with_property(const std::string& paragraph, std::string_view name, c
 }
 
 } // namespace
+
+std::string run_content(const std::string& prefix, const std::string& text) {
+    std::string out;
+    for (std::size_t at = 0; at < text.size();) {
+        const char c = text[at];
+        if (c == '\t') out += "<" + prefix + "tab/>";
+        else if (c == kLineBreak) out += "<" + prefix + "br/>";
+        else if (c == '\n') out += kSplit;
+        else {
+            const auto stop = std::min(text.find_first_of("\t\v\n", at), text.size());
+            out += "<" + prefix + "t xml:space=\"preserve\">" + xml_escape_text(text.substr(at, stop - at)) + "</" + prefix + "t>";
+            at = stop;
+            continue;
+        }
+        ++at;
+    }
+    return out;
+}
 
 const char* const kRevisedParagraph = "it has tracked changes; accept or reject them in Word first";
 
@@ -660,6 +659,48 @@ std::string with_style(const std::string& paragraph, const std::string& style_id
     return with_property(paragraph, "pStyle", "<" + prefix + "pStyle " + prefix + "val=\"" + xml_escape_attribute(style_id) + "\"/>");
 }
 
+std::string with_marker(const std::string& paragraph, const FieldStack& fields, std::size_t at, bool opening, const std::string& marker) {
+    const auto source = opened(paragraph);
+    const auto in = parse_paragraph(source, fields);
+    if (!in) return paragraph;
+    const auto& doc = in->doc;
+    const auto put = [&source](std::size_t place, const std::string& text) { return apply_xml_edits(source, {{place, place, text}}).value_or(source); };
+    const WordAtom* target = nullptr;
+    for (const auto& atom : in->line.atoms) {
+        if (atom.text.empty() || (opening ? atom.end() <= at : atom.begin >= at)) continue;
+        target = &atom;
+        if (opening) break;
+    }
+    if (!target) {
+        const int properties = doc.child(0, "pPr");
+        return put(!opening ? doc.node(0).close_begin : properties < 0 ? doc.node(0).open_end : doc.node(properties).end, marker);
+    }
+    int holder = target->run >= 0 ? target->run : target->node;
+    const int parent = doc.node(holder).parent;
+    const bool in_link = parent > 0 && doc.node(parent).local == "hyperlink" && doc.node(parent).parent == 0;
+    if (parent != 0 && !in_link) {
+        // 在内容控件、修订这类包起来的内容里:标记放在它外面,不去拆它。
+        while (doc.node(holder).parent != 0) holder = doc.node(holder).parent;
+        return put(opening ? doc.node(holder).begin : doc.node(holder).end, marker);
+    }
+    if (target->run < 0) return put(opening ? doc.node(holder).begin : doc.node(holder).end, marker);
+    const int properties = doc.child(target->run, "rPr");
+    const auto reopen = "</" + std::string(doc.node(target->run).name) + ">" + marker + "<" + std::string(doc.node(target->run).name) + ">" +
+                        (properties < 0 ? std::string{} : node_xml(doc, properties));
+    const auto& node = doc.node(target->node);
+    if (target->begin < at && at < target->end()) {
+        const auto cut = at - target->begin;
+        return apply_xml_edits(source, {{node.begin, node.end, run_content(in->prefix, target->text.substr(0, cut)) + reopen +
+                                                                   run_content(in->prefix, target->text.substr(cut))}}).value_or(source);
+    }
+    // 正好在 run 的头上或末尾就放在它外面,不留下空的 run。
+    const auto& items = doc.node(target->run).children;
+    const auto place = std::find(items.begin(), items.end(), target->node);
+    const bool edge = opening ? std::all_of(items.begin(), place, [&doc](int item) { return doc.node(item).local == "rPr"; }) : place + 1 == items.end();
+    if (edge) return put(opening ? doc.node(target->run).begin : doc.node(target->run).end, marker);
+    return put(opening ? node.begin : node.end, reopen);
+}
+
 std::string new_paragraph(const std::string& model, const std::string& style_id, const std::string& text) {
     const auto in = parse_paragraph(model, {});
     if (!in) return {};
@@ -670,7 +711,7 @@ std::string new_paragraph(const std::string& model, const std::string& style_id,
     std::string run;
     if (!text.empty()) {
         run = "<" + in->prefix + "r>" + (style_id.empty() ? plain_run_properties(in->doc, in->line, 0, false) : std::string{}) +
-              content_xml(in->prefix, text) + "</" + in->prefix + "r>";
+              run_content(in->prefix, text) + "</" + in->prefix + "r>";
     }
     return "<" + std::string(name) + ">" + properties + run + "</" + std::string(name) + ">";
 }

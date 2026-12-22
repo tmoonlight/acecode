@@ -95,4 +95,7 @@ bool same_name(std::string_view a, std::string_view b);
 // 不是工作簿时返回空指针,error 写原因。
 std::unique_ptr<Package> open_workbook(std::string bytes, std::string* error);
 
+// 一条带格式的文字(<si>、<is>、备注的 <text>)里显示的内容:拼起各段 <t>,注音不算。
+std::string rich_text(std::string_view xml);
+
 } // namespace acecode::documents

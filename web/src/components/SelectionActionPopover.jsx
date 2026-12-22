@@ -13,6 +13,7 @@ export function SelectionActionPopover({
   onSendToSideChat,
   onStartAnnotation,
   onSubmitAnnotation,
+  onComment,
   onCancel,
 }) {
   const rootRef = useRef(null);
@@ -145,6 +146,12 @@ export function SelectionActionPopover({
             <VsIcon name="edit" size={13} />
             <span>{annotationLabel}</span>
           </button>
+          {onComment && (
+            <button type="button" onClick={onComment}>
+              <VsIcon name="Comment" size={13} />
+              <span>批注</span>
+            </button>
+          )}
           {onSendToSideChat && (
             <button type="button" onClick={onSendToSideChat}>
               <VsIcon name="ChatBubble" size={13} />

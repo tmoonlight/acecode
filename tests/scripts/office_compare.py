@@ -50,18 +50,46 @@ def excel(app, p):
                     if not ok: report(p, s.Name, a, 'value', got[1], v)
                 elif isinstance(v, bool): pass
                 elif got[1].replace('\r\n', '\n') != str(v).replace('\r\n', '\n'): report(p, s.Name, a, 'text', repr(got[1]), repr(v))
+        if mine is not None: threads(p, mine.get('', []), sheet_threads(b))
     finally: b.Close(False)
+def sheet_threads(b):
+    out = []
+    for s in b.Worksheets:
+        modern = set()
+        for c in s.CommentsThreaded:
+            said = [c] + [c.Replies(i + 1) for i in range(c.Replies.Count)]
+            where = s.Name + '!' + c.Parent.Address.replace('$', '')
+            modern.add(where)
+            out.append((plain(where), bool(c.Resolved), [(m.Author.Name, plain(m.Text())) for m in said]))
+        for c in s.Comments:
+            where = s.Name + '!' + c.Parent.Address.replace('$', '').split(':')[0]
+            if where not in modern: out.append((plain(where), False, [(c.Author, plain(c.Text()))]))
+    return out
+def plain(t): return re.sub(r'[\s\x00-\x1f]', '', t or '')
+def word_thread(c):
+    said = [c] + [c.Replies(i + 1) for i in range(c.Replies.Count)]
+    return (plain(c.Scope.Text), bool(c.Done), [(m.Author, plain(m.Range.Text)) for m in said])
+def threads(p, mine, real):
+    # 批注按内容排好再比:哪一处、是否已解决、每条的作者和文字
+    a = sorted((plain(c.get('quote', c['place'])), c['resolved'], [(m['author'], plain(m['text'])) for m in c['messages']]) for c in mine)
+    b = sorted(real)
+    if len(a) != len(b): report(p, 'comments', len(a), len(b), a, b); return
+    for x, y in zip(a, b):
+        if x[1:] != y[1:] or not (x[0] == y[0] or x[0].endswith('…') and y[0].startswith(x[0][:-1])): report(p, 'comment', x, y)
 def word(app, p):
     d = app.Documents.Open(p, False, True, False)
     try:
         mine = ours(p)
         if mine is None: return
-        real = [x for x in re.split('[\r\x07]', d.Content.Text)]
+        # 公式在 Word 报告的文字里拆成一行一个符号,先整个去掉
+        body = re.sub(r'(?:\r?(?:[\U0001d400-\U0001d7ff]|(?<=\r)[0-9+=]+(?=\r)))+\r?', '', d.Content.Text)
+        real = [x for x in re.split('[\r\x07]', body)]
         def flat(t): return re.sub(r'[\U0001d400-\U0001d7ff][\U0001d400-\U0001d7ff0-9+=]*|\[\[[^\]]*\]\]|[\s\x00-\x1f\u200b/]', '', t)
         a = [t for t in (flat(x) for x in mine['paragraphs']) if t]; b = [t for t in (flat(x) for x in real) if t]
         if a != b:
             i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
             report(p, 'text differs at', i, a[i:i+2], b[i:i+2])
+        threads(p, mine.get('comments', []), [word_thread(c) for c in d.Comments if c.Ancestor is None])
     finally: d.Close(0)
 app = w.DispatchEx('Word.Application' if kind == 'word' else 'Excel.Application')
 app.Visible = False; app.DisplayAlerts = 0 if kind == 'word' else False

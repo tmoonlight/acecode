@@ -391,6 +391,9 @@ download when nothing changed.
 | GET | `/api/documents/document` | content for the Word / Excel preview |
 | GET | `/api/documents/revision` | has the file changed |
 | GET | `/api/documents/outline` | numbers and text of a Word file's paragraphs |
+| GET | `/api/documents/comments` | comments stored in a Word / Excel file |
+| POST | `/api/documents/edit` | change a Word / Excel file (Desktop) |
+| POST | `/api/documents/undo` | take back or repeat a change made through `edit` (Desktop) |
 | GET / PUT | `/api/slides/document` | open or safely replace a whole `.pptx` |
 | GET | `/api/slides/revision` | has the file changed |
 | POST | `/api/slides/fonts` | measurements of installed fonts for slide layout |
@@ -3564,6 +3567,31 @@ to poll: the hash is only recomputed when size or modification time changed.
 `GET /api/documents/outline?cwd=&path=` (Word only) returns
 `{"revision","paragraphs":[{"n","text","style"?,"cell"?,"locked"?}],"styles":[{"id","name","default"?}]}`.
 `cell` is `[table, row, column]`; `locked` says why the text cannot be edited.
+
+`GET /api/documents/comments?cwd=&path=` returns
+`{"revision","comments":[{"id","place","quote"?,"resolved","note","messages":[{"author","date","text"}]}],"undo","redo"}`.
+The first message is the comment, the rest are replies. `place` reads like the
+tools write it (`paragraph 5`, `销售!B4`). `date` is local time without a zone.
+`note` marks an old-style Excel note, which has no replies and cannot be resolved.
+`undo` and `redo` say whether `POST /api/documents/undo` has anything to do.
+
+`POST /api/documents/edit` with `{"cwd","path","revision","edits":[...]}` applies
+the same instructions as `docx_edit` and `xlsx_edit`, all or none, and signs
+comments with the user's own name. It answers
+`{"revision","base","comments_only","undo","redo"}`: `base` is the revision the
+change was made on, and `comments_only` means the drawn content did not change.
+`POST /api/documents/undo` with `{"cwd","path","redo"?}` answers the same. When
+the file was changed elsewhere since, it only reverts the places this change
+touched, and only if they are still as this change left them.
+
+Both need a Desktop-managed daemon and a file inside a registered root:
+
+- `403 {"error":"document is read-only here"}`;
+- `409 {"error":"file changed","revision"}`: `revision` is not the file's current
+  one. Nothing was written;
+- `409 {"error":"nothing to undo"}`, `409 {"error":"changed since","detail"}`;
+- `422 {"error":"cannot be done","detail"}`: which instruction, and why;
+- `423 {"error":"file is in use"}`: another program has the file open.
 
 ### `GET /api/fs/roots`
 

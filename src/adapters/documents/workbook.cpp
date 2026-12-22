@@ -45,8 +45,23 @@ WorkbookTable read_table(const XmlDocument& doc, const std::string& part, int sh
     return out;
 }
 
-// 一条文字(<si> 或 <is>)里显示的内容:拼起各段 <t>,注音不算。
-std::string string_text(std::string_view xml) {
+std::vector<std::string> read_strings(const std::string& xml) {
+    std::vector<std::string> out;
+    XmlScanner scanner(xml);
+    XmlTag tag;
+    while (scanner.next(tag)) {
+        if (tag.closing || tag.local != "si") continue;
+        const auto begin = tag.end;
+        const auto close = scanner.skip(tag);
+        if (close == std::string_view::npos) break;
+        out.push_back(close > begin ? rich_text(std::string_view(xml).substr(begin, close - begin)) : std::string{});
+    }
+    return out;
+}
+
+} // namespace
+
+std::string rich_text(std::string_view xml) {
     XmlScanner scanner(xml);
     XmlTag tag;
     std::string out;
@@ -62,22 +77,6 @@ std::string string_text(std::string_view xml) {
     }
     return decode_cell_text(out);
 }
-
-std::vector<std::string> read_strings(const std::string& xml) {
-    std::vector<std::string> out;
-    XmlScanner scanner(xml);
-    XmlTag tag;
-    while (scanner.next(tag)) {
-        if (tag.closing || tag.local != "si") continue;
-        const auto begin = tag.end;
-        const auto close = scanner.skip(tag);
-        if (close == std::string_view::npos) break;
-        out.push_back(close > begin ? string_text(std::string_view(xml).substr(begin, close - begin)) : std::string{});
-    }
-    return out;
-}
-
-} // namespace
 
 bool same_name(std::string_view a, std::string_view b) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
@@ -201,7 +200,7 @@ CellValue Workbook::value(const Sheet& sheet, const SheetCell& cell) const {
     const auto raw = sheet.raw_value(cell);
     switch (cell.type) {
     case SheetCell::Type::Shared: return CellValue::of_text(shared_text(std::atoi(std::string(raw).c_str())));
-    case SheetCell::Type::Inline: return CellValue::of_text(string_text(raw));
+    case SheetCell::Type::Inline: return CellValue::of_text(rich_text(raw));
     case SheetCell::Type::Text: return CellValue::of_text(decode_cell_text(xml_unescape(raw)));
     case SheetCell::Type::Bool: return CellValue::of_bool(raw == "1" || raw == "true");
     case SheetCell::Type::Error: return CellValue::of_error(xml_unescape(raw));

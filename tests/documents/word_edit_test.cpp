@@ -95,6 +95,10 @@ TEST(DocumentsWordRead, PreviewCopyUnwrapsControlsInTables) {
     EXPECT_EQ(count(drawn, "<w:sdt>"), count(body, "<w:sdt>") - 2);
     EXPECT_NE(drawn.find("name=\"" + copy->prefix + "10\""), std::string::npos);
     EXPECT_NE(drawn.find("地区"), std::string::npos);
+    // 脚注的序号是预览库画的,引用前的标记让页面知道那个数字不是原文。
+    const auto mark = drawn.find("name=\"" + copy->prefix + "r0\"");
+    ASSERT_NE(mark, std::string::npos);
+    EXPECT_LT(drawn.find("footnoteReference", mark), drawn.find("</w:r>", mark));
     EXPECT_TRUE(acecode::ooxml::XmlDocument::parse(drawn));
 }
 
@@ -265,7 +269,7 @@ TEST(DocumentsWordRead, OutlineNamesParagraphsThatCannotBeEdited) {
 }
 
 // 场景:样例之外的真实文档,由环境变量 ACE_DOCUMENTS_SAMPLES 指定目录,平时跳过。
-// 期望:每份都能读;改第一处能改的文字、插一段、改格式之后没有新问题。
+// 期望:每份都能读;改第一处能改的文字、插一段、改格式、加批注之后没有新问题。
 TEST(DocumentsWordSamples, EditsEveryDocumentInAFolder) {
     const char* folder = std::getenv("ACE_DOCUMENTS_SAMPLES");
     if (!folder) GTEST_SKIP() << "set ACE_DOCUMENTS_SAMPLES to a folder of .docx files";
@@ -287,7 +291,9 @@ TEST(DocumentsWordSamples, EditsEveryDocumentInAFolder) {
             const auto edited = edit_word(bytes, {{{"action", "set_text"}, {"paragraph", number}, {"text", text + "(改过)"}},
                                                   {{"action", "insert_paragraphs"}, {"after", number}, {"text", "新的一段"}},
                                                   {{"action", "format"}, {"paragraph", number}, {"bold", true}, {"size", 15}, {"align", "center"}},
-                                                  {{"action", "set_style"}, {"paragraph", number}, {"style", "heading 2"}}});
+                                                  {{"action", "set_style"}, {"paragraph", number}, {"style", "heading 2"}},
+                                                  {{"action", "add_comment"}, {"paragraph", number}, {"text", "核对一下"}},
+                                                  {{"action", "add_comment"}, {"paragraph", number}, {"match", "改过"}, {"text", "只批这两个字"}}});
             EXPECT_TRUE(edited.result.ok) << number << ": " << edited.result.error;
             if (edited.bytes.empty()) continue;
             EXPECT_EQ(line(edited.bytes, number).substr(line(edited.bytes, number).find(": ") + 2), text + "(改过)");

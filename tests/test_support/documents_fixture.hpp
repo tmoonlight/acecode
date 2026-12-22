@@ -5,7 +5,9 @@
 // 设了环境变量 ACE_DOCUMENTS_OUT(目录)时,每个用例把存出的文件留在那里,拿去用真 Word / Excel 打开。
 #include "documents/document_check.hpp"
 #include "documents/office_edits.hpp"
+#include "documents/sheet_comments.hpp"
 #include "documents/sheet_read.hpp"
+#include "documents/word_comments.hpp"
 #include "documents/word_read.hpp"
 #include "documents/workbook.hpp"
 
@@ -69,9 +71,11 @@ inline json contents(DocumentKind kind, const std::string& bytes) {
         const auto document = load_word(*package, nullptr);
         const auto outline = word_outline(*document);
         for (const auto& item : outline.at("paragraphs")) out["paragraphs"].push_back(item.at("text"));
+        out["comments"] = comments_json(word_comments(*package, *document));
         return out;
     }
     const auto workbook = Workbook::load(*package, nullptr);
+    out[""] = comments_json(sheet_comments(*package, *workbook)); // 工作表名不会是空的
     for (std::size_t i = 0; i < workbook->sheets().size(); ++i) {
         const auto* sheet = workbook->sheet(static_cast<int>(i));
         if (!sheet) continue;
@@ -83,6 +87,19 @@ inline json contents(DocumentKind kind, const std::string& bytes) {
         }
     }
     return out;
+}
+
+// 设了 ACE_DOCUMENTS_OUT 时留一份存出的文件,连同我们读到的内容。
+inline void keep_output(DocumentKind kind, const std::string& bytes) {
+    const auto* test = testing::UnitTest::GetInstance()->current_test_info();
+    // 批量样本的用例只留每份文件的最后结果,由它自己存。
+    const bool samples = std::string(test->name()).rfind("EditsEvery", 0) == 0;
+    if (const char* folder = std::getenv("ACE_DOCUMENTS_OUT"); folder && !samples && !bytes.empty()) {
+        static int number = 0;
+        const auto name = std::string(test->name()) + "-" + std::to_string(++number) + (kind == DocumentKind::Word ? ".docx" : ".xlsx");
+        std::ofstream(std::filesystem::path(folder) / name, std::ios::binary) << bytes;
+        std::ofstream(std::filesystem::path(folder) / (name + ".json"), std::ios::binary) << contents(kind, bytes).dump();
+    }
 }
 
 struct Edited {
@@ -102,15 +119,7 @@ inline Edited edit(DocumentKind kind, const std::string& source, const json& edi
     EXPECT_EQ(checked.error, "");
     EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
     out.bytes = std::move(checked.bytes);
-    const auto* test = testing::UnitTest::GetInstance()->current_test_info();
-    // 批量样本的用例只留每份文件的最后结果,由它自己存。
-    const bool samples = std::string(test->name()).rfind("EditsEvery", 0) == 0;
-    if (const char* folder = std::getenv("ACE_DOCUMENTS_OUT"); folder && !samples && !out.bytes.empty()) {
-        static int number = 0;
-        const auto name = std::string(test->name()) + "-" + std::to_string(++number) + (kind == DocumentKind::Word ? ".docx" : ".xlsx");
-        std::ofstream(std::filesystem::path(folder) / name, std::ios::binary) << out.bytes;
-        std::ofstream(std::filesystem::path(folder) / (name + ".json"), std::ios::binary) << contents(kind, out.bytes).dump();
-    }
+    keep_output(kind, out.bytes);
     return out;
 }
 

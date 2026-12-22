@@ -47,7 +47,8 @@ public:
             if (auto range = parse_range(doc.node(dimension).value("ref"))) {
                 bool grown = false;
                 for (const auto& [at, change] : changes_) {
-                    if (!change.value || change.value->kind == CellValue::Kind::Blank || range->contains(at)) continue;
+                    const bool filled = change.raw ? !change.raw->empty() : change.value && change.value->kind != CellValue::Kind::Blank;
+                    if (!filled || range->contains(at)) continue;
                     grown = true;
                     range->first.row = std::min(range->first.row, at.row);
                     range->first.column = std::min(range->first.column, at.column);
@@ -149,6 +150,7 @@ private:
     }
 
     std::string new_cell(CellAt at, const CellChange& change, int row_style) const {
+        if (change.raw) return *change.raw;
         const auto body = change.value ? value_body(prefix_, *change.value, false) : CellBody{};
         const int style = change.style.value_or(row_style ? row_style : sheet_.column_style(at.column));
         if (body.content.empty() && !change.style) return {};
@@ -156,6 +158,7 @@ private:
     }
 
     std::string changed_cell(const SheetCell& cell, const CellChange& change) const {
+        if (change.raw) return *change.raw;
         const int style = change.style.value_or(cell.style);
         if (change.value) {
             const auto body = value_body(prefix_, *change.value, false);

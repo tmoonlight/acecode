@@ -19,4 +19,10 @@ DocumentKind document_kind(const std::string& extension);
 std::optional<std::string> apply_document_edits(DocumentKind kind, const std::string& bytes, const nlohmann::json& edits,
                                                 const DocumentEditOptions& options, DocumentEditResult& applied, std::string& error);
 
+// 把一次修改退回去:那次修改把 before 变成了 after,文件现在是 current。
+// 之后没人动过(current 就是 after)时整份换回 before;又被别处改过时只把那次动过的段落、单元格、批注换回去,
+// 而且要求它们现在仍是那次改完的样子。对不上返回 nullopt,error 写原因。重做就是把 before 和 after 对调。
+std::optional<std::string> revert_document_edits(DocumentKind kind, const std::string& before, const std::string& after,
+                                                 const std::string& current, std::string& error);
+
 } // namespace acecode::documents
