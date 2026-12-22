@@ -12,8 +12,10 @@ import { officeZoomActions, useOfficePreviewZoom } from '../OfficePreviewControl
 import { DocumentCommentMarks, DocumentComments } from './DocumentComments.jsx';
 import { DocumentRequestMarks } from './DocumentRequestMarks.jsx';
 import { DocumentStatus } from './DocumentStatus.jsx';
+import { WordFormatBar } from './WordFormatBar.jsx';
 import { documentSelectionMenu } from './documentMenu.js';
 import { useDocumentEditing } from './useDocumentEditing.js';
+import { useWordEditing } from './useWordEditing.js';
 
 const CONTEXT_MENU_DELEGATE = 'word-preview';
 const MAX_MARKED_PARAGRAPHS = 60;
@@ -49,15 +51,28 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
   const viewportRef = useRef(null);
   const hostRef = useRef(null);
   const { zoom, setZoom, zoomIn, zoomOut } = useOfficePreviewZoom(path, shellRef);
-  const [layout, setLayout] = useState(0); // 滚动、缩放、换内容后加一,编号跟着重画
+  const [layout, setLayout] = useState(0); // 滚动、缩放、换内容、打字后加一,编号跟着重画
+  const relayout = useCallback(() => setLayout((value) => value + 1), []);
   const content = store?.status === 'ready' ? store.content : null;
+
+  const startComment = useCallback(() => {
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const draft = range && hostRef.current.contains(range.commonAncestorContainer) ? wordCommentDraft(range) : null;
+    if (draft) store.startDraft(NEW_COMMENT, draft);
+  }, [store]);
+  const editing = useDocumentEditing({ store, shellRef, startComment });
+  const { editable, run } = editing;
+  const canType = editable && !!content?.paragraphs;
+  const words = useWordEditing({ store, hostRef, frameRef, shellRef, editable: canType, run, layout, onLayout: relayout });
+  const { swap } = words;
 
   // 换上新内容。滚动位置和缩放记在 store 上:自动更新、切走页签再回来都接着看原来的地方。
   useLayoutEffect(() => {
     if (!content) return undefined;
     const viewport = viewportRef.current;
     const view = store.view ??= { top: 0, left: 0, zoom: 0 };
-    hostRef.current.replaceChildren(content.host);
+    swap(() => hostRef.current.replaceChildren(content.host));
     if (view.zoom) setZoom(view.zoom);
     viewport.scrollTo(view.left, view.top);
     setLayout((value) => value + 1);
@@ -75,7 +90,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [content, setZoom, store]);
+  }, [content, setZoom, store, swap]);
 
   useLayoutEffect(() => {
     if (store?.view?.zoom) {
@@ -104,15 +119,6 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
       observer.disconnect();
     };
   }, [content, store]);
-
-  const startComment = useCallback(() => {
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const draft = range && hostRef.current.contains(range.commonAncestorContainer) ? wordCommentDraft(range) : null;
-    if (draft) store.startDraft(NEW_COMMENT, draft);
-  }, [store]);
-  const editing = useDocumentEditing({ store, shellRef, startComment });
-  const { editable } = editing;
 
   useEffect(() => {
     const onDelegate = ({ detail }) => {
@@ -156,8 +162,8 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
     if (!content) return [];
     const all = spot ? [{ id: NEW_COMMENT, ...draftSpot(draft) }, ...comments] : comments;
     return all.map((comment) => ({ ...comment, ranges: commentRanges(content.host, comment) }));
-    // draft 每打一个字都换,位置只看 spot。
-  }, [comments, content, spot]);
+    // draft 每打一个字都换,位置只看 spot。改过字之后(patches)重新找。
+  }, [comments, content, spot, store?.patches]);
   const locateComment = useCallback(({ ranges }) => {
     const frame = frameRef.current.getBoundingClientRect();
     return ranges.flatMap((range) => [...range.getClientRects()]).filter((rect) => rect.width && rect.height)
@@ -184,31 +190,38 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
   return (
     <div ref={shellRef} className="ace-office-preview-shell ace-document-preview" data-document-preview="word" tabIndex={-1}
       data-document-revision={content ? shortRevision(store.revision) : undefined}
-      data-document-editable={editable ? 'true' : undefined} onKeyDown={editing.onKeyDown}
+      data-document-editable={editable ? 'true' : undefined} data-document-typing={canType ? 'true' : undefined}
+      onKeyDown={(event) => { words.onKeyDown(event); editing.onKeyDown(event); }}
       data-desktop-context-menu-delegate={CONTEXT_MENU_DELEGATE}>
       <div className="ace-document-body">
-        <div ref={frameRef} className="ace-document-main">
-          <div ref={viewportRef} className="ace-side-docx-preview" onClick={onPageClick}>
-            <div
-              ref={hostRef}
-              className="ace-side-docx-renderer"
-              style={{
-                zoom,
-              }}
-            />
+        <div className="ace-document-main is-column">
+          {canType && <WordFormatBar content={content} editing={words} />}
+          <div ref={frameRef} className="ace-document-frame">
+            <div ref={viewportRef} className="ace-side-docx-preview" onClick={onPageClick}>
+              <div
+                ref={hostRef}
+                className="ace-side-docx-renderer"
+                data-desktop-context-menu-editable
+                style={{
+                  zoom,
+                }}
+              />
+            </div>
+            {content && (
+              <>
+                <DocumentCommentMarks comments={marked} activeId={spot ? NEW_COMMENT : activeComment} frameRef={frameRef} locate={locateComment} layout={layout} />
+                <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={frameRef} locate={locate} layout={layout} />
+              </>
+            )}
+            {words.hint && <div role="status" className="ace-document-hint" style={{ left: words.hint.left, top: words.hint.top }}>{words.hint.text}</div>}
+            {words.problem && <div role="alert" className="ace-sheet-problem" style={{ left: words.problem.left, top: words.problem.top }}>{words.problem.text}</div>}
+            <DocumentStatus store={store} path={path} />
           </div>
-          {content && (
-            <>
-              <DocumentCommentMarks comments={marked} activeId={spot ? NEW_COMMENT : activeComment} frameRef={frameRef} locate={locateComment} layout={layout} />
-              <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={frameRef} locate={locate} layout={layout} />
-            </>
-          )}
         </div>
         {content && (
           <DocumentComments store={store} editable={editable} activeId={activeComment} placeOf={noPlace} onSelect={selectComment} run={editing.run} />
         )}
       </div>
-      <DocumentStatus store={store} path={path} />
       {renderMenu(content ? [...editing.menu, ...officeZoomActions(zoom, zoomIn, zoomOut)] : [])}
     </div>
   );

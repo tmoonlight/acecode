@@ -3581,8 +3581,11 @@ Rows and columns count from 1.
 to poll: the hash is only recomputed when size or modification time changed.
 
 `GET /api/documents/outline?cwd=&path=` (Word only) returns
-`{"revision","paragraphs":[{"n","text","style"?,"cell"?,"locked"?}],"styles":[{"id","name","default"?}]}`.
+`{"revision","paragraphs":[{"n","text","style"?,"cell"?,"locked"?}],"styles":[{"id","name","default"?,"next"?}],"restricted"?}`.
 `cell` is `[table, row, column]`; `locked` says why the text cannot be edited.
+`next` is the style Word gives a new paragraph after one of this style.
+`restricted: true` means the file has editing restrictions, so
+every instruction is refused.
 
 `GET /api/documents/comments?cwd=&path=` returns
 `{"revision","comments":[{"id","place","quote"?,"resolved","note","messages":[{"author","date","text"}]}],"undo","redo"}`.
@@ -3593,7 +3596,12 @@ tools write it (`paragraph 5`, `销售!B4`). `date` is local time without a zone
 
 `POST /api/documents/edit` with `{"cwd","path","revision","edits":[...]}` applies
 the same instructions as `docx_edit` and `xlsx_edit`, all or none, and signs
-comments with the user's own name. It answers
+comments with the user's own name. Two forms exist for editing in place:
+`{"action":"join_paragraph","paragraph":n}` joins a paragraph to the end of the
+one before it, and `format` with `match` plus `start` formats exactly that
+occurrence, also across paragraphs up to `to`. Blanks do not count in either:
+`start` is the number of UTF-16 units before it from the start of `paragraph`,
+and is only looked at when `match` occurs more than once. It answers
 `{"revision","base","comments_only","undo","redo"}`: `base` is the revision the
 change was made on, and `comments_only` means the drawn content did not change.
 For an Excel file `changes` holds the cells that differ, including formulas that

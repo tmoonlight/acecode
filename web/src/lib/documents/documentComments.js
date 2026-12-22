@@ -42,11 +42,21 @@ const cellProblems = () => [
   [/formula|there is no table|has no column|argument/, '公式有误'],
 ];
 
+// 段落存不了的原因(word_edit.cpp、word_text.cpp、document_check.cpp 里的英文说明)。
+const wordProblems = () => [
+  [/Restrict Editing/, '这个文件限制了编辑，请先在 Word 里停止保护'],
+  [/tracked changes|revision/, '这一段有修订，请先在 Word 里接受或拒绝'],
+  [/ends a section/, '这一段后面是分节符，请在 Word 里修改'],
+  [/is the last one in its table cell|nothing else follows/, '这里至少要留一段'],
+  [/Word generates|fills in automatically|end of a field|content control or field/, '这一段有 Word 自动填写或锁定的内容'],
+];
+
 export function editProblemMessage({ code, detail = '' }) {
   if (code === 'changed') return '文件在别处改过，确认位置后再保存一次';
   if (code === 'lost') return '原来选中的内容已经变了，请重新选择';
   if (code === 'gone') return '这条批注已经不在文件里';
   if (code === 'superseded') return '同一处之后又被改过，无法撤销';
+  for (const [reason, message] of wordProblems()) if (reason.test(detail)) return message;
   if (detail.includes('is protected') || detail.includes('is locked because')) return '工作表受保护，请先在 Excel 里取消保护';
   for (const [reason, message] of cellProblems()) if (reason.test(detail)) return message;
   if (/was not found in|appears more than once/.test(detail)) return '在文件里找不到选中的文字，请换一处选择';

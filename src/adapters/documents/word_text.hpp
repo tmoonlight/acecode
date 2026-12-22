@@ -69,6 +69,12 @@ std::optional<std::string> with_replacement(const std::string& paragraph, const 
 std::string with_format(const std::string& paragraph, const FieldStack& fields, const WordFormat& format,
                         const std::string& match, int& count);
 
+// 只作用于第 begin 到 end 个字节;盖住整段文字时与上面 match 为空相同。
+std::string with_format_at(const std::string& paragraph, const FieldStack& fields, const WordFormat& format, std::size_t begin, std::size_t end);
+
+// second 的内容接到 first 末尾,段落格式照 first。
+std::string joined(const std::string& first, const std::string& second);
+
 std::string with_style(const std::string& paragraph, const std::string& style_id);
 
 // 在整段文字的第 at 个字节处放一个不占位置的标记(批注的起止)。opening 时紧挨着后面的字放,否则紧跟着前面的字放。

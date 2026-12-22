@@ -92,6 +92,7 @@ json word_outline(const WordDocument& document) {
     for (const auto& style : document.styles) {
         json item{{"id", style.id}, {"name", style.name}};
         if (style.is_default) item["default"] = true;
+        if (!style.next.empty()) item["next"] = style.next;
         styles.push_back(std::move(item));
     }
     return {{"paragraphs", std::move(paragraphs)}, {"styles", std::move(styles)}};

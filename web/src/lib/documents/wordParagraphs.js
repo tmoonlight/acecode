@@ -1,7 +1,7 @@
 // Word 预览里的段落编号。后台在每段开头放了名字带编号的书签,预览库把它画成带 id 的空 span;
 // 这里把编号记到段落元素上再去掉那些 span。编号规则只有后台一份,这里不数。
 export const PARAGRAPH_ATTRIBUTE = 'data-document-paragraph';
-const GENERATED_ATTRIBUTE = 'data-document-generated'; // 预览库自己加的字(脚注、尾注的序号),原文里没有
+export const GENERATED_ATTRIBUTE = 'data-document-generated'; // 预览库自己加的字(脚注、尾注的序号),原文里没有
 
 export function markParagraphs(host, prefix) {
   if (!prefix) return;
@@ -19,7 +19,7 @@ export function markParagraphs(host, prefix) {
 
 export const paragraphElement = (host, number) => host?.querySelector?.(`[${PARAGRAPH_ATTRIBUTE}="${Number(number)}"]`) || null;
 
-const numberOf = (paragraph) => Number(paragraph?.getAttribute(PARAGRAPH_ATTRIBUTE)) || 0;
+export const numberOf = (paragraph) => Number(paragraph?.getAttribute(PARAGRAPH_ATTRIBUTE)) || 0;
 
 // 一段画出来的文字。
 export const paragraphText = (paragraph) => paragraph.textContent;
@@ -36,7 +36,7 @@ export function parseWordPlace(place) {
 }
 
 const elementOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement);
-const paragraphAt = (node) => elementOf(node)?.closest?.(`[${PARAGRAPH_ATTRIBUTE}]`) || null;
+export const paragraphAt = (node) => elementOf(node)?.closest?.(`[${PARAGRAPH_ATTRIBUTE}]`) || null;
 
 function textLength(paragraph, node, offset) {
   const range = paragraph.ownerDocument.createRange();

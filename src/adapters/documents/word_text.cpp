@@ -594,9 +594,10 @@ std::vector<std::string> with_text(const std::string& paragraph, const FieldStac
         if (!next) return {};
         out = std::move(*next);
     }
-    // 原来的文字都在第一段里,后面全是新写的。
+    // 原来的文字都在第一段里,后面全是新写的。空段落里只按了回车的不算。
     const auto& last = changes.back();
-    const bool appended = last.insert.find('\n') == 0 && last.begin == in->line.text.size() && !in->line.text.empty() &&
+    const auto split = last.insert.find('\n');
+    const bool appended = split != std::string::npos && last.end == in->line.text.size() && last.begin + split > 0 &&
         std::none_of(changes.begin(), changes.end() - 1, [](const auto& change) { return change.insert.find('\n') != std::string::npos; });
     return split_at_marks(std::move(out), appended ? tail_style : std::string{}, error);
 }
@@ -624,32 +625,42 @@ std::string with_format(const std::string& paragraph, const FieldStack& fields, 
     auto out = paragraph;
     const auto in = parse_paragraph(paragraph, fields);
     if (!in) return out;
-    std::vector<std::pair<std::size_t, std::size_t>> ranges;
     const auto& text = in->line.text;
     if (match.empty()) {
-        ranges.emplace_back(0, text.size());
-    } else {
-        for (auto at = text.find(match); at != std::string::npos; at = text.find(match, at + match.size())) {
-            ranges.emplace_back(at, at + match.size());
-        }
+        ++count;
+        return with_format_at(out, fields, format, 0, text.size());
     }
-    if (ranges.empty()) return out;
-    count += static_cast<int>(ranges.size());
+    for (auto at = text.find(match); at != std::string::npos; at = text.find(match, at + match.size())) {
+        ++count;
+        out = with_format_at(out, fields, format, at, at + match.size());
+    }
+    return out;
+}
+
+std::string with_format_at(const std::string& paragraph, const FieldStack& fields, const WordFormat& format, std::size_t begin, std::size_t end) {
+    auto out = paragraph;
+    const auto in = parse_paragraph(paragraph, fields);
+    if (!in) return out;
     if (format.changes_runs()) {
-        for (const auto& [begin, end] : ranges) if (end > begin) out = format_range(out, fields, begin, end, format);
-        if (match.empty()) {
+        if (end > begin) out = format_range(out, fields, begin, end, format);
+        if (begin == 0 && end >= in->line.text.size()) {
             // 整段都改时段落标记也跟着改,接着往下打的字才是新格式。
             const auto doc = XmlDocument::parse(out);
             const int mark = doc->child(doc->child(0, "pPr"), "rPr");
-            const auto prefix = name_prefix(doc->node(0));
-            out = with_property(out, "rPr", formatted(mark < 0 ? std::string{} : node_xml(*doc, mark), prefix, format));
+            out = with_property(out, "rPr", formatted(mark < 0 ? std::string{} : node_xml(*doc, mark), in->prefix, format));
         }
     }
-    if (format.align) {
-        const auto prefix = in->prefix;
-        out = with_property(out, "jc", "<" + prefix + "jc " + prefix + "val=\"" + *format.align + "\"/>");
-    }
+    if (format.align) out = with_property(out, "jc", "<" + in->prefix + "jc " + in->prefix + "val=\"" + *format.align + "\"/>");
     return out;
+}
+
+std::string joined(const std::string& first, const std::string& second) {
+    const auto doc = XmlDocument::parse(second);
+    if (!doc || doc->node(0).self_closing) return first;
+    const int properties = doc->child(0, "pPr");
+    const auto from = properties < 0 ? doc->node(0).open_end : doc->node(properties).end;
+    auto out = opened(first);
+    return out.insert(out.rfind("</"), second.substr(from, doc->node(0).close_begin - from));
 }
 
 std::string with_style(const std::string& paragraph, const std::string& style_id) {

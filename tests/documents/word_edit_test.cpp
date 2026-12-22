@@ -144,6 +144,14 @@ TEST(DocumentsWordEdit, ContinuesAHeadingWithBodyText) {
     const auto edited = edit_word(docx(), {{{"action", "set_text"}, {"paragraph", 4}, {"text", "一、经营情况\n接着写正文"}}});
     ASSERT_TRUE(edited.result.ok) << edited.result.error;
     EXPECT_EQ(line(edited.bytes, 5), "5: 接着写正文");
+    // 网页里先在标题后面打了几个字、再回车,是一次存的:标题仍是标题,新段落仍是正文。
+    const auto typed = edit_word(docx(), {{{"action", "set_text"}, {"paragraph", 4}, {"text", "一、经营情况综述\n"}}});
+    ASSERT_TRUE(typed.result.ok) << typed.result.error;
+    EXPECT_EQ(line(typed.bytes, 4), "4 {heading 1}: 一、经营情况综述");
+    EXPECT_EQ(line(typed.bytes, 5), "5: ");
+    // 在标题中间回车,两半都还是标题。
+    const auto middle = edit_word(docx(), {{{"action", "set_text"}, {"paragraph", 4}, {"text", "一、\n经营情况"}}});
+    EXPECT_EQ(line(middle.bytes, 5), "5 {heading 1}: 经营情况");
 }
 
 // 场景:一批里先插入、再删除、再改后面的段落,编号都按修改之前的文件写。
@@ -182,6 +190,50 @@ TEST(DocumentsWordEdit, FormatsPartOfAParagraph) {
     const auto heading = raw(edited.bytes, 4);
     EXPECT_NE(heading.find("<w:pStyle w:val=\"1\"/><w:jc w:val=\"center\"/><w:rPr><w:i/><w:iCs/><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/></w:rPr></w:pPr>"),
               std::string::npos) << heading;
+}
+
+// 场景:网页里选中的字用 match 加 start 指明是第几个看得见的字;同样的字前面还有一处;选区也可以从一段中间到下一段中间。
+// 期望:只有选中的那一处变粗。只按文字找会把前面那处也改掉。
+TEST(DocumentsWordEdit, FormatsExactlyTheSelectedText) {
+    const auto base = edit_word(docx(), {{{"action", "set_text"}, {"paragraph", 27}, {"text", "甲乙 甲乙 丙"}},
+                                         {{"action", "insert_paragraphs"}, {"after", 27}, {"text", "丁戊"}}}).bytes;
+    const auto second = edit_word(base, {{{"action", "format"}, {"paragraph", 27}, {"match", "甲乙"}, {"start", 2}, {"bold", true}}});
+    ASSERT_TRUE(second.result.ok) << second.result.error;
+    const auto xml = raw(second.bytes, 27);
+    EXPECT_NE(xml.find("甲乙 </w:t></w:r><w:r><w:rPr><w:b/><w:bCs/></w:rPr><w:t xml:space=\"preserve\">甲乙</w:t></w:r>"), std::string::npos) << xml;
+    const auto across = edit_word(base, {{{"action", "format"}, {"paragraph", 27}, {"to", 28}, {"match", "丙丁"}, {"start", 4}, {"italic", true}}});
+    ASSERT_TRUE(across.result.ok) << across.result.error;
+    EXPECT_NE(raw(across.bytes, 27).find("<w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">丙</w:t>"), std::string::npos) << raw(across.bytes, 27);
+    EXPECT_NE(raw(across.bytes, 28).find("<w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">丁</w:t>"), std::string::npos) << raw(across.bytes, 28);
+    EXPECT_EQ(raw(across.bytes, 28).find("<w:i/><w:iCs/></w:rPr><w:t xml:space=\"preserve\">丁戊"), std::string::npos);
+}
+
+// 场景:光标在段首按退格,把一段接到前一段末尾;前一段是空的;选中几段中间的文字删掉(改两头、删中间、再接起来)。
+// 期望:接过来的字保留自己的粗体和颜色,段落样式照前一段;前一段是空的就只去掉空段;隔着表格、分节处、有修订的不接。
+TEST(DocumentsWordEdit, JoinsAParagraphToTheOneBefore) {
+    const auto joined = edit_word(docx(), {{{"action", "join_paragraph"}, {"paragraph", 5}}});
+    ASSERT_TRUE(joined.result.ok) << joined.result.error;
+    EXPECT_EQ(line(joined.bytes, 4), "4 {heading 1}: 一、经营情况本季度收入 1200 万元,同比增长 15%,详见 完整报告 一文。");
+    EXPECT_NE(raw(joined.bytes, 4).find("<w:color w:val=\"FF0000\"/></w:rPr><w:t>15%</w:t>"), std::string::npos) << raw(joined.bytes, 4);
+    EXPECT_EQ(raw(joined.bytes, 5), raw(docx(), 6));
+
+    const auto empty = edit_word(docx(), {{{"action", "join_paragraph"}, {"paragraph", 7}}});
+    ASSERT_TRUE(empty.result.ok) << empty.result.error;
+    EXPECT_EQ(raw(empty.bytes, 6), raw(docx(), 7)); // 列表项没有变成空段落的样式
+
+    const auto across = edit_word(docx(), {{{"action", "set_text"}, {"paragraph", 4}, {"text", "一、"}},
+                                           {{"action", "set_text"}, {"paragraph", 7}, {"text", "最快"}},
+                                           {{"action", "delete_paragraphs"}, {"paragraph", 5}, {"to", 6}},
+                                           {{"action", "join_paragraph"}, {"paragraph", 7}}});
+    ASSERT_TRUE(across.result.ok) << across.result.error;
+    EXPECT_EQ(line(across.bytes, 4), "4 {heading 1}: 一、最快");
+    EXPECT_NE(line(across.bytes, 5).find("华南区持平"), std::string::npos);
+
+    const auto refused = [](std::size_t number) { return edit_word(docx(), {{{"action", "join_paragraph"}, {"paragraph", number}}}).result.error; };
+    EXPECT_NE(refused(1).find("has no paragraph right before it"), std::string::npos) << refused(1);
+    EXPECT_NE(refused(8).find("tracked changes"), std::string::npos) << refused(8);
+    const auto after_table = find_line(docx(), "[[equation]]");
+    EXPECT_FALSE(refused(after_table).empty());
 }
 
 // 场景:换成文档里已有的样式、换成还没加进来的内置标题样式、写一个不存在的样式名。
@@ -266,6 +318,10 @@ TEST(DocumentsWordRead, OutlineNamesParagraphsThatCannotBeEdited) {
     EXPECT_EQ(list[1].value("locked", ""), "generated");
     EXPECT_FALSE(list[4].contains("locked"));
     EXPECT_EQ(list[17].at("cell"), json({2, 1, 1}));
+    const auto styles = word_outline(*document).at("styles");
+    const auto heading = std::find_if(styles.begin(), styles.end(), [](const json& style) { return style.at("name") == "heading 1"; });
+    ASSERT_NE(heading, styles.end());
+    EXPECT_EQ(heading->value("next", ""), "a"); // 标题后面接正文,网页分段时照这个来
 }
 
 // 场景:样例之外的真实文档,由环境变量 ACE_DOCUMENTS_SAMPLES 指定目录,平时跳过。
@@ -283,11 +339,12 @@ TEST(DocumentsWordSamples, EditsEveryDocumentInAFolder) {
         const auto list = word_outline(*document).at("paragraphs");
         auto bytes = source;
         int done = 0;
+        int added = 0;
         for (const auto& item : list) {
             if (done >= 10) break;
             const auto text = item.at("text").get<std::string>();
             if (item.contains("locked") || text.empty() || text.find("[[") != std::string::npos) continue;
-            const auto number = item.at("n").get<int>() + done; // 前面每改一处多出一段
+            const auto number = item.at("n").get<int>() + added;
             const auto edited = edit_word(bytes, {{{"action", "set_text"}, {"paragraph", number}, {"text", text + "(改过)"}},
                                                   {{"action", "insert_paragraphs"}, {"after", number}, {"text", "新的一段"}},
                                                   {{"action", "format"}, {"paragraph", number}, {"bold", true}, {"size", 15}, {"align", "center"}},
@@ -298,7 +355,15 @@ TEST(DocumentsWordSamples, EditsEveryDocumentInAFolder) {
             if (edited.bytes.empty()) continue;
             EXPECT_EQ(line(edited.bytes, number).substr(line(edited.bytes, number).find(": ") + 2), text + "(改过)");
             bytes = edited.bytes;
-            ++done;
+            ++added;
+            if (++done % 2) continue;
+            const auto joined = edit_word(bytes, {{{"action", "join_paragraph"}, {"paragraph", number + 1}}});
+            const bool section_end = joined.result.error.find("ends a section") != std::string::npos; // 后面是分节符的本来就不能合并
+            EXPECT_TRUE(joined.result.ok || section_end) << number << ": " << joined.result.error;
+            if (joined.bytes.empty()) continue;
+            EXPECT_EQ(line(joined.bytes, number).substr(line(joined.bytes, number).find(": ") + 2), text + "(改过)新的一段");
+            bytes = joined.bytes;
+            --added;
         }
         if (const char* out = std::getenv("ACE_DOCUMENTS_OUT"); out && done) {
             const auto name = "sample-" + entry.path().filename().string();

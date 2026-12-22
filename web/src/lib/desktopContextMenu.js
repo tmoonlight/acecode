@@ -124,9 +124,10 @@ export function closeDesktopContextMenu() {
 
 // 右键委托:区域根节点标 data-desktop-context-menu-delegate="<name>",右键时
 // DesktopContextMenu 先把点位广播给认领方,认领了就不再走通用菜单。输入框内右键
-// 仍是复制 / 粘贴菜单,不委托。
+// 仍是复制 / 粘贴菜单,不委托;在 data-desktop-context-menu-editable 里面的输入区(Word 预览的段落)照样委托。
 export function contextMenuDelegateFromElement(target) {
-  if (editableTargetFromElement(target)) return null;
+  const editable = editableTargetFromElement(target);
+  if (editable && !closest(editable, '[data-desktop-context-menu-editable]')) return null;
   const element = closest(target, CONTEXT_MENU_DELEGATE_SELECTOR);
   const name = getAttr(element, 'data-desktop-context-menu-delegate', 'desktopContextMenuDelegate');
   return name ? { name, element } : null;

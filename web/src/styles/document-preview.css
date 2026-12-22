@@ -54,6 +54,10 @@
   min-width: 0;
   min-height: 0;
 }
+.ace-document-main.is-column {
+  display: flex;
+  flex-direction: column;
+}
 
 /* 文件自带的批注。 */
 .ace-document-comments {
@@ -216,6 +220,13 @@ article.ace-document-comment:focus-visible { box-shadow: inset 0 0 0 1px rgba(va
   font-size: 12px;
 }
 .ace-document-format-gap { width: 8px; }
+.ace-document-format-style {
+  width: 72px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ace-document-fill-icon {
   width: 14px;
   height: 14px;
@@ -281,6 +292,27 @@ textarea.ace-sheet-content {
   field-sizing: content;
 }
 .ace-sheet-field[data-open] { opacity: 1; pointer-events: auto; }
+/* 正在改的一段。空白照原样显示,打几个空格就看得见几个。 */
+.ace-document-preview [data-document-paragraph][contenteditable] {
+  outline: none;
+  white-space: pre-wrap;
+}
+/* 列表的项目符号后面跟着一个制表符,也跟着变的话整段会往右跳。 */
+.ace-document-preview [data-document-paragraph][contenteditable]::before,
+.ace-document-preview [data-document-paragraph][contenteditable]::after { white-space: normal; }
+.ace-document-preview[data-document-typing] .docx { cursor: text; }
+.ace-document-hint {
+  position: absolute;
+  z-index: 3;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border: 1px solid var(--ace-border);
+  border-radius: 6px;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  font-size: 12px;
+  pointer-events: none;
+}
 .ace-sheet-problem {
   position: absolute;
   z-index: 3;
@@ -305,7 +337,8 @@ textarea.ace-sheet-content {
   background: var(--ace-surface-hi);
   color: var(--ace-fg);
 }
-.ace-sheet-area {
+.ace-sheet-area,
+.ace-document-frame {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;

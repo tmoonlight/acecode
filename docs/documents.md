@@ -27,6 +27,7 @@
 | AI 读写工具(7ae6dcbe) | 18,938,997 | 9,527,484 | 28,466,481(+218,758) | 未变 |
 | 向 AI 提要求(8d65d137) | 18,949,753 | 9,527,484 | 28,477,237(+229,514) | 未量 |
 | 文件自带批注(9cf58665) | 未分别记 | 未分别记 | +349,535(另有并入的定时任务改动 18,161,单独量过,不算在内) | 未量 |
+| Excel 手动编辑(0222cbdd) | 未分别记 | 未分别记 | +370,909(同上) | 未量 |
 
 ## 对话工具的规则
 
@@ -98,6 +99,19 @@
 
 性能:5 万个非空单元格的工作簿(2026-12-22,开发机),第一次打开约 1.4 秒(大部分是后台读文件),再打开约 0.3 秒;改一格到存好并显示结果 0.54 到 0.59 秒。
 
+## 在预览里改 Word
+
+条件同单元格。点一下段落就能打字,不分「查看」和「编辑」([useWordEditing.js](../web/src/components/documents/useWordEditing.js)、[wordText.js](../web/src/lib/documents/wordText.js)、[wordEdits.js](../web/src/lib/documents/wordEdits.js))。
+
+- **一次只有一段可以输入**(`contenteditable` 加在这一段上,不是整页)。Enter 分段,Shift+Enter 换行,段首 Backspace、段尾 Delete 与相邻段落合并,方向键走到头换到相邻段落,点别处就是改完了。粘贴只取文字,每行一段。
+- **先核对再让改**(`matchParagraph`):画出来的内容要能与后台给的原文逐字对上,否则那一段点开只说明原因。对得上时图片、脚注、制表位这些记号标在画出来的元素上,读回来的就是带记号的原文,后台再按「只换不同的那几处」存,旁边的格式不动。
+- 不能改的点开就写明原因:有修订、公式、自动填写或锁定的内容、页眉页脚和文本框、设了限制编辑、预览里显示不全。含图片或脚注的删除退回去,它们删掉就找不回来。
+- **打字时不重画,停下来 0.3 秒后照文件重画一遍**(`REDRAW_MS`):编号、分页、目录这些只有整份重画才对。重画前后光标、选区、滚动位置、缩放和批注都留在原处;输入法组字、按着鼠标时先等着。
+- **选中的文字按位置改格式**(`format` 带 `match` 和 `start`),同样的字在一段里出现两次也不会改错。没有选中时改整段。
+- 保存时文件已在别处改过:用段落原来的文字找新的编号,这一段没变就在新内容上重做;变了就停下来问保留哪个。改格式不会盖掉文字,不问。
+- 撤销分两层:正在打字时退的是这一段里的步骤,点到别处以后退的是整次修改(见「撤销」)。
+- 右键菜单:段落能输入时本来会走输入框的菜单,`data-desktop-context-menu-editable` 让它照样委托给预览,「向 AI 提要求」才在;点菜单时焦点留在段落上,否则「粘贴」「剪切」会落空。
+
 ## 预览
 
 - **自动更新**:看得见的时候每两秒问一次 `/api/documents/revision`,变了就换成新内容,滚动位置、缩放、工作表和选中的单元格不变。新内容先在页面外画好再整块换上;别的程序正写到一半时读不出来,旧内容留着,同一份内容连续三次读不了才报损坏。
@@ -113,7 +127,7 @@
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
-- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;批注和撤销是 `test-document-comments.mjs`,改单元格是 `test-sheet-editing.mjs`。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单。
+- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;批注和撤销是 `test-document-comments.mjs`,改单元格是 `test-sheet-editing.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
 - **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。单元格的格式用 `tests/scripts/office_looks.py` 与 Excel 逐格比对(先用 `ACE_DOCUMENTS_VIEWS=<目录>` 让 `DocumentsSheetViewSamples` 写出预览内容)。
 
 | 日期 | 内容 | 结果 |
@@ -124,5 +138,7 @@
 | 2026-12-22 | 预览的段落编号:Office、WPS 模板和 python-docx 生成的 62 份,2432 段 | 编号没有落错的,全部画得出来;20 段文字与清单不同(17 段带文本框,2 段带符号,1 段题注编号) |
 | 2026-12-22 | 单元格的样子:Office、WPS 模板和 features.xlsx 里 361 种格式,主题色乘深浅 290 种 | 字体、颜色、底色、边线、对齐、行列隐藏全部一致(颜色差 4 级以内) |
 | 2026-12-22 | 显示出来的字:同一批工作簿,加上 54 种常用数字格式 × 18 个值、Excel 的内置格式编号 | 除了超过 21 位的数、中文大写数字、`[>=100]` 这类条件遇到负数,全部一致 |
+| 2026-12-22 | 就地改段落:同一批 Word 文件 61 份,没有锁住且有文字的 1955 段 | 1954 段对得上原文,可以改;1 段(开头是分页符)点开会说明原因 |
+| 2026-12-22 | 每份 Word 样例改十来处、合并段落、按位置改格式之后,以及浏览器里改完的文件 | 50 份全部能打开,没有修复提示 |
 
 没有验证过:LibreOffice 存出的 Word 文件、WPS 打开改过的文件(含批注怎样显示)、macOS 版 Office。

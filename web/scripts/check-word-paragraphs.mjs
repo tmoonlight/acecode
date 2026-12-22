@@ -2,6 +2,7 @@
 // 与后台给对话工具用的那份清单(/api/documents/outline)比文字。不在 pnpm test 里,改段落编号或升级 docx-preview 后跑。
 //   ACE_DAEMON_BINARY=<acecode(.exe)> ACE_PLAYWRIGHT_MODULE=<playwright/index.mjs> node scripts/check-word-paragraphs.mjs <文件夹> [显示几处]
 // 编号落错段一定要修;「画不出来」和「文字不同」的段落在预览里只能看,不能就地改,数目用来判断影响有多大。
+// editable / closed 是没有锁住、有文字的段落里,逐字对得上(能就地改)和对不上的数目。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -35,7 +36,7 @@ const daemon = spawn(binary, ['daemon', '--foreground', `--port=${port}`, '--tok
     ACECODE_MODELS_DEV_DIR: path.resolve(web, '../assets/models_dev') } });
 const vite = await createServer({ root: web, configFile: path.join(web, 'vite.config.js'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, open: false, hmr: false } });
 let browser;
-const totals = { files: 0, paragraphs: 0, wrong: 0, missing: 0, different: 0, locked: 0, unreadable: 0 };
+const totals = { files: 0, paragraphs: 0, wrong: 0, missing: 0, different: 0, locked: 0, unreadable: 0, editable: 0, closed: 0 };
 try {
   await vite.listen();
   for (let wait = 0; wait < 200 && !await fetch(`${url}/health`).then((r) => r.ok, () => false); wait += 1) await new Promise((resolve) => { setTimeout(resolve, 100); });
@@ -53,24 +54,38 @@ try {
       const prefix = file.headers.get('x-document-paragraph-prefix');
       if (!file.ok || !prefix) { totals.unreadable += 1; console.log(`${name}: not numbered (${file.status})`); continue; }
       const outline = await (await fetch(`${url}/documents/outline${query}`)).json();
-      const drawn = await page.evaluate(async ([base64, mark]) => {
+      const drawn = await page.evaluate(async ([base64, mark, texts]) => {
         const { prepareWord } = await import('/src/lib/documents/openedDocuments.js');
         const { paragraphText } = await import('/src/lib/documents/wordParagraphs.js');
+        const { matchParagraph, readParagraph } = await import('/src/lib/documents/wordText.js');
         const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
         try {
           const { host } = await prepareWord({ blob: new Blob([bytes]), prefix: mark });
-          return [...host.querySelectorAll('[data-document-paragraph]')].map((node) => [Number(node.dataset.documentParagraph), paragraphText(node)]);
+          return [...host.querySelectorAll('[data-document-paragraph]')].map((node) => {
+            const number = Number(node.dataset.documentParagraph);
+            const shown = paragraphText(node);
+            const text = texts[number - 1];
+            return [number, shown, matchParagraph(node, text) && readParagraph(node) === text];
+          });
         } catch (error) { return String(error); }
-      }, [Buffer.from(await file.arrayBuffer()).toString('base64'), prefix]);
+      }, [Buffer.from(await file.arrayBuffer()).toString('base64'), prefix, outline.paragraphs.map((item) => item.text)]);
       if (!Array.isArray(drawn)) { totals.unreadable += 1; console.log(`${name}: ${drawn}`); continue; }
       totals.files += 1;
       const texts = new Map();
-      for (const [number, text] of drawn) texts.set(number, [...(texts.get(number) || []), text]);
+      const matched = new Set();
+      for (const [number, text, same] of drawn) {
+        texts.set(number, [...(texts.get(number) || []), text]);
+        if (same) matched.add(number);
+      }
       const report = [];
       for (const { n, text, locked } of outline.paragraphs) {
         totals.paragraphs += 1;
         if (locked) totals.locked += 1;
         const rendered = texts.get(n);
+        if (!locked && text) {
+          totals[matched.has(n) ? 'editable' : 'closed'] += 1;
+          if (!matched.has(n)) report.push(`  ${n} cannot be edited: ${JSON.stringify(text.slice(0, 90))} / ${JSON.stringify((rendered || []).map((item) => item.slice(0, 90)))}`);
+        }
         if (rendered?.length === 1 && sameParagraphText(rendered[0], text)) continue;
         if (!rendered) totals.missing += 1; else totals.different += 1;
         // 文字与别的段落一致,说明编号落错了地方。

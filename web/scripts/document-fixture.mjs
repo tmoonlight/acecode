@@ -248,6 +248,7 @@ export async function runDocumentTest(test) {
     await sleep(800);
     fs.closeSync(log);
     if (failed && keep) fs.copyFileSync(path.join(root, 'daemon.log'), path.join(keep, 'daemon.log'));
+    if (keep) for (const file of [word, book]) fs.copyFileSync(file, path.join(keep, path.basename(file))); // 用真 Office 打开核对
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
   }
   process.exitCode = failed ? 1 : 0;

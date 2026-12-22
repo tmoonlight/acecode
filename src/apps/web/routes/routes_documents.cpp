@@ -173,6 +173,7 @@ void WebServer::Impl::register_documents() {
         if (!document) return respond(req, 422, {{"error", "unreadable document"}, {"detail", problem}});
         auto body = documents::word_outline(*document);
         body["revision"] = revision;
+        if (!documents::word_settings(*package, *document).protection.empty()) body["restricted"] = true;
         return respond(req, 200, body);
     });
 

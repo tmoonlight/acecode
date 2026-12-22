@@ -41,6 +41,7 @@ public:
         if (action == "replace_text") return replace_text(edit);
         if (action == "insert_paragraphs") return insert_paragraphs(edit);
         if (action == "delete_paragraphs") return delete_paragraphs(edit);
+        if (action == "join_paragraph") return join_paragraph(edit);
         if (action == "format") return format(edit);
         if (action == "set_style") return set_style(edit);
         if (action == "add_comment") return add_comment(edit);
@@ -216,6 +217,42 @@ private:
         return names(first, last) + ": deleted";
     }
 
+    // 接到前一段末尾,各自的文字格式不变。前一段是空的就去掉那一段,留下这一段的样式。
+    Done join_paragraph(const json& edit) {
+        const auto number = paragraph_param(edit, "paragraph");
+        auto& target = live_slot(number);
+        auto previous = number - 1;
+        while (previous && slot(previous).deleted) --previous;
+        const auto& doc = *document_.doc;
+        const int node = info(number).node;
+        if (!previous || doc.node(info(previous).node).parent != doc.node(node).parent || blocks_between(info(previous).node, node)) {
+            fail(name(number) + " has no paragraph right before it to join");
+        }
+        auto& into = slot(previous);
+        if (!into.after.empty() || !target.before.empty()) fail(name(number) + " cannot be joined after inserting text in front of it");
+        for (const auto each : {previous, number}) {
+            if (doc.child(doc.child(info(each).node, "pPr"), "sectPr") >= 0) fail(name(each) + " ends a section and cannot be joined");
+        }
+        const auto line = read_line(doc, info(previous).node, info(previous).fields);
+        if (line.revised || read_line(doc, node, info(number).fields).revised) fail(name(number) + " cannot be joined: " + kRevisedParagraph);
+        const auto last = XmlDocument::parse(into.xml.back());
+        if (last && read_line(*last, 0, {}).atoms.empty() && line.fields_after.size() == info(previous).fields.size()) {
+            if (into.xml.size() == 1) {
+                into.deleted = true;
+                into.kept = crossing_markers(info(previous).node);
+            } else {
+                into.xml.pop_back();
+            }
+        } else {
+            into.xml.back() = joined(into.xml.back(), target.xml.front());
+            into.xml.insert(into.xml.end(), target.xml.begin() + 1, target.xml.end());
+            into.after = std::move(target.after);
+            target.after.clear();
+            target.deleted = true;
+        }
+        return name(number) + ": joined to " + name(previous);
+    }
+
     Done format(const json& edit) {
         const auto [first, last] = range_param(edit);
         WordFormat style;
@@ -237,6 +274,16 @@ private:
         }
         if (style.empty()) fail("format needs at least one of bold, italic, underline, strike, size, color, font, align");
         const auto match = optional_text(edit, "match");
+        if (!match.empty() && present(edit, "start")) {
+            // 网页选中的那一处,可以跨段落。
+            const auto place = find_text(edit, first, last);
+            for (auto at = place.from; at <= place.to; ++at) {
+                const auto& piece = place.pieces[at];
+                *piece.xml = with_format_at(*piece.xml, info(piece.number).fields, style, at == place.from ? place.begin : 0,
+                                            at == place.to ? place.end : std::string::npos);
+            }
+            return names(first, last) + ": formatted";
+        }
         int count = 0;
         for (auto number = first; number <= last; ++number) {
             for (auto& xml : live_slot(number).xml) xml = with_format(xml, info(number).fields, style, match, count);
@@ -259,21 +306,29 @@ private:
         return text_param(edit, "comment");
     }
 
-    // match 不给时批整段。给了就要在这几段里只找得到一处:空白不比,可以跨段落。
-    // start 是网页给的:选中的文字从第一段的第几个看得见的字开始,相同的文字有几处时靠它认出是哪一处。
-    Done add_comment(const json& edit) {
-        const auto [first, last] = range_param(edit);
+    // 几段里的一处文字:从第 from 截的第 begin 个字节到第 to 截的第 end 个字节。没有拆开的段落就是一截。
+    struct Place {
         struct Piece {
             std::size_t number = 0;
             std::string* xml = nullptr;
         };
+        std::vector<Piece> pieces;
+        std::size_t from = 0;
+        std::size_t begin = 0;
+        std::size_t to = 0;
+        std::size_t end = std::string::npos;
+    };
+
+    // match 不给时是全部。给了就要在这几段里只找得到一处:空白不比,可以跨段落。
+    // start 是网页给的:选中的文字从第一段的第几个看得见的字开始,相同的文字有几处时靠它认出是哪一处。
+    Place find_text(const json& edit, std::size_t first, std::size_t last) {
         struct Character {
             char32_t code = 0;
             std::size_t piece = 0;
             std::size_t begin = 0;
             std::size_t end = 0;
         };
-        std::vector<Piece> pieces;
+        Place out;
         std::vector<Character> characters;
         for (auto number = first; number <= last; ++number) {
             for (auto& xml : live_slot(number).xml) {
@@ -282,16 +337,15 @@ private:
                 for (const auto& atom : read_line(*doc, 0, info(number).fields).atoms) {
                     if (atom.kind == WordAtom::Kind::Object) continue;
                     for (const auto& item : visible_characters(atom.text)) {
-                        characters.push_back({item.code, pieces.size(), atom.begin + item.begin, atom.begin + item.end});
+                        characters.push_back({item.code, out.pieces.size(), atom.begin + item.begin, atom.begin + item.end});
                     }
                 }
-                pieces.push_back({number, &xml});
+                out.pieces.push_back({number, &xml});
             }
         }
         const auto match = optional_text(edit, "match");
         const auto wanted = visible_characters(match);
-        auto from = Character{0, 0, 0, 0};
-        auto to = Character{0, pieces.size() - 1, 0, std::string::npos};
+        out.to = out.pieces.size() - 1;
         if (!match.empty()) {
             if (wanted.empty()) fail("match must contain visible text");
             std::vector<std::size_t> hits;
@@ -310,14 +364,24 @@ private:
                 }), hits.end());
             }
             if (hits.size() != 1) fail("\"" + match + "\" appears more than once in " + names(first, last) + "; give a longer match");
-            from = characters[hits.front()];
-            to = characters[hits.front() + wanted.size() - 1];
+            const auto& from = characters[hits.front()];
+            const auto& to = characters[hits.front() + wanted.size() - 1];
+            out.from = from.piece;
+            out.begin = from.begin;
+            out.to = to.piece;
+            out.end = to.end;
         }
+        return out;
+    }
+
+    Done add_comment(const json& edit) {
+        const auto [first, last] = range_param(edit);
+        const auto place = find_text(edit, first, last);
         const auto added = comments_.add(normalized(text_param(edit, "text")));
-        auto& end = pieces[to.piece];
-        *end.xml = with_marker(*end.xml, info(end.number).fields, to.end, false, added.end);
-        auto& start = pieces[from.piece];
-        *start.xml = with_marker(*start.xml, info(start.number).fields, from.begin, true, added.start);
+        const auto& end = place.pieces[place.to];
+        *end.xml = with_marker(*end.xml, info(end.number).fields, place.end, false, added.end);
+        const auto& start = place.pieces[place.from];
+        *start.xml = with_marker(*start.xml, info(start.number).fields, place.begin, true, added.start);
         return names(first, last) + ": comment " + added.id + " added";
     }
 
@@ -355,6 +419,16 @@ private:
             for (const auto& [id, nodes] : seen) if (nodes.size() == 1) out += node_xml(doc, nodes.front());
         }
         return out;
+    }
+
+    // 两个同级段落之间隔着表格或别的整块内容。
+    bool blocks_between(int first, int second) const {
+        const auto& doc = *document_.doc;
+        const auto& siblings = doc.node(doc.node(first).parent).children;
+        const auto from = std::find(siblings.begin(), siblings.end(), first);
+        return std::any_of(from, std::find(from, siblings.end(), second), [&doc](int node) {
+            return doc.node(node).local == "tbl" || doc.node(node).local == "sdt";
+        });
     }
 
     void check_deletable(std::size_t number) const {
@@ -462,9 +536,10 @@ json word_edit_schema() {
     const auto field = [](const char* type, const char* description) { return json{{"type", type}, {"description", description}}; };
     const auto plain = [](const char* type) { return json{{"type", type}}; };
     json properties = json::object();
-    properties["action"] = {{"type", "string"}, {"enum", {"set_text", "replace_text", "insert_paragraphs", "delete_paragraphs", "format", "set_style",
-                                                       "add_comment", "reply_comment", "resolve_comment", "delete_comment"}}};
-    properties["paragraph"] = field("integer", "Paragraph number from docx_read. replace_text covers the whole document without it.");
+    properties["action"] = {{"type", "string"}, {"enum", {"set_text", "replace_text", "insert_paragraphs", "delete_paragraphs", "join_paragraph", "format",
+                                                       "set_style", "add_comment", "reply_comment", "resolve_comment", "delete_comment"}}};
+    properties["paragraph"] = field("integer", "Paragraph number from docx_read. replace_text covers the whole document without it; "
+                                               "join_paragraph moves it to the end of the one before.");
     properties["to"] = field("integer", "Last paragraph when an edit covers several.");
     properties["after"] = field("integer", "insert_paragraphs: the paragraph to insert after; or use before.");
     properties["before"] = plain("integer");

@@ -207,6 +207,10 @@ function insertTextIntoEditable(editable, text, richComposerSelection = null) {
   if (insertRichComposerContextText(editable, text, richComposerSelection)) return;
   if (richComposerRootFromTarget(editable)) return;
   editable.focus();
+  // 自己处理粘贴的输入区(Word 预览的段落)收到的与按 Ctrl+V 一样。
+  const clipboardData = new DataTransfer();
+  clipboardData.setData('text/plain', text);
+  if (!editable.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))) return;
   document.execCommand('insertText', false, text);
 }
 
@@ -899,7 +903,11 @@ export function DesktopContextMenu() {
           data-ace-native-overlay="overlap"
           style={{ left: menu.left, top: menu.top, width: menu.width }}
           role="menu"
-          onMouseDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            // 正在 Word 预览的段落里打字:焦点一走就算改完了,粘贴和剪切会落空。
+            if (document.activeElement?.closest('[data-desktop-context-menu-editable]')) event.preventDefault();
+          }}
           onClick={(event) => event.stopPropagation()}
         >
           {menu.items.map((action) => renderMenuItem(action))}

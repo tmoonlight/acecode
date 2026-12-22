@@ -75,9 +75,13 @@ export const SLIDE_ACTIONS = {
 // 与后台的指令一一对应(documentActions.test.js 守着)。
 export const DOCUMENT_ACTIONS = {
   docx_edit: {
-    set_text: '改文字', replace_text: '替换文字', insert_paragraphs: '插入段落', delete_paragraphs: '删除段落', format: '改样式', set_style: '换段落样式',
+    set_text: '改文字', replace_text: '替换文字', insert_paragraphs: '插入段落', delete_paragraphs: '删除段落', join_paragraph: '并入上一段',
+    format: '改样式', set_style: '换段落样式', add_comment: '加批注', reply_comment: '回复', resolve_comment: '标为已解决', delete_comment: '删除',
   },
-  xlsx_edit: { set_cells: '写入', clear: '清空', format: '改样式' },
+  xlsx_edit: {
+    set_cells: '写入', clear: '清空', format: '改样式', add_comment: '加批注', reply_comment: '回复批注', resolve_comment: '标为已解决', delete_comment: '删除批注',
+    set_note: '改批注',
+  },
 };
 const MAX_EDIT_LINES = 8;
 
@@ -106,6 +110,7 @@ function slideEditLines(edits) {
 function paragraphPlace(edit) {
   if (Number.isInteger(edit?.after)) return `第 ${edit.after} 段后`;
   if (Number.isInteger(edit?.before)) return `第 ${edit.before} 段前`;
+  if (edit?.comment) return `批注 ${edit.comment}`;
   if (!Number.isInteger(edit?.paragraph)) return '全文';
   return Number.isInteger(edit.to) && edit.to !== edit.paragraph ? `第 ${edit.paragraph}–${edit.to} 段` : `第 ${edit.paragraph} 段`;
 }
@@ -131,7 +136,8 @@ function documentEditLines(tool, edits) {
         : edit?.values !== undefined ? [edit.values].flat(2).map((value) => value ?? '').join(' / ')
           : edit?.text ?? edit?.style ?? '';
     const text = oneLine(content);
-    return `${place} ${names[edit?.action] || String(edit?.action || '')}${text ? `：${text}` : ''}`.trim();
+    const name = edit?.action === 'resolve_comment' && edit.resolved === false ? '重新打开' : names[edit?.action] || String(edit?.action || '');
+    return `${place} ${name}${text ? `：${text}` : ''}`.trim();
   }), edits.length);
 }
 

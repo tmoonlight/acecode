@@ -50,8 +50,8 @@ function disk(revision = 'r1', { relocate, options } = {}) {
   return { file, api, store };
 }
 const CELL = {
-  relocateInput: (content, input) => ({ ...input, text: content.cell, original: content.cell }),
-  patch: (content, { cell }) => { content.cell = cell; return true; },
+  relocateInput: (content, input, typing) => (typing ? input : { ...input, text: content.cell, original: content.cell }),
+  patch: (content, { changes }) => { content.cell = changes.cell; return true; },
   commit: (content, { text, original }) => ({
     edits: [{ action: 'put', text }],
     show: (shown) => { shown.cell = `${text}(未保存)`; },
