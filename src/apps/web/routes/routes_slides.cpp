@@ -1,5 +1,6 @@
 #include "web/server_impl.hpp"
 
+#include "session_host/session_model_resolution.hpp"
 #include "session_host/slide_edit_suggestion.hpp"
 #include "slides/chart_parts.hpp"
 #include "slides/deck_edit.hpp"
@@ -422,22 +423,28 @@ void WebServer::Impl::register_slides() {
             return respond(req, 400, {{"error", "slide and request required"}});
         }
         if (!deps.app_config) return respond(req, 503, {{"error", "configuration unavailable"}});
-        std::string model;
-        if (body.contains("session_id") && body["session_id"].is_string() && deps.session_registry) {
-            const auto entry = deps.session_registry->acquire(body["session_id"].get<std::string>());
-            if (entry && entry->model_binding) model = entry->model_binding->state_snapshot().name;
-        }
-        AppConfig config;
-        {
-            std::shared_lock<std::shared_mutex> lock(app_config_mu);
-            config = *deps.app_config;
+        const std::string session = body.contains("session_id") && body["session_id"].is_string()
+            ? body["session_id"].get<std::string>() : std::string{};
+        std::shared_ptr<LlmProvider> provider;
+        if (!session.empty() && deps.session_registry) {
+            const auto entry = deps.session_registry->acquire_or_restore(session);
+            if (!entry || !entry->model_binding) return respond(req, 404, {{"error", "session not found"}});
+            deps.session_registry->reload_model_profile(session, false); // 手改过的模型设置先生效,与发消息一致
+            provider = entry->model_binding->provider_snapshot();
+        } else {
+            std::shared_ptr<const AppConfig> config;
+            {
+                std::shared_lock<std::shared_mutex> lock(app_config_mu);
+                config = session_model_detail::config_with_account_models(*deps.app_config);
+            }
+            provider = default_slide_edit_provider(*config);
         }
         const json input{{"slide", body["slide"]},
                          {"selected", body.contains("selected") ? body["selected"] : json::array()},
                          {"request", body["request"]}};
         SlideEditSuggestion result;
         try {
-            result = suggest_slide_edit(config, model, input);
+            result = suggest_slide_edit(std::move(provider), input);
         } catch (const std::exception& e) {
             LOG_WARN(std::string("[slides] edit suggestion threw: ") + e.what());
             result.error = "the model request failed";

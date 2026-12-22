@@ -87,7 +87,7 @@
 
 ## 让 AI 改
 
-`POST /api/slides/edit-suggestion` 把当前页的内容和要求交给会话正在用的模型(没有会话用默认模型),不带工具。模型只回一段指令,页面解析成引擎的提议,用户看过前后对比点「保留」才生效,一次撤销就能退回。指令格式写在 [slide_edit_suggestion.cpp](../src/host/session_host/slide_edit_suggestion.cpp),页面的解析在 [aiEdit.js](../web/src/lib/slides/aiEdit.js),两处要一起改(`slidesArchitecture.test.js` 守着)。等待期间这一页增删过对象时整次作废,不按错位的编号去改。一次改了几处时可以逐条取舍,画面跟着变。
+`POST /api/slides/edit-suggestion` 把当前页的内容和要求交给会话正在用的模型(没有会话用默认模型),不带工具。模型直接取会话当前的那个,**不要**再按名字去 `config.json` 里找:登录账号的模型不在那个列表里,曾因此悄悄换成列表里的第一个模型,那家没余额就报 403,同一会话里聊天却正常;会话找不到时回 404,不拿别的模型顶替。模型只回一段指令,页面解析成引擎的提议,用户看过前后对比点「保留」才生效,一次撤销就能退回。指令格式写在 [slide_edit_suggestion.cpp](../src/host/session_host/slide_edit_suggestion.cpp),页面的解析在 [aiEdit.js](../web/src/lib/slides/aiEdit.js),两处要一起改(`slidesArchitecture.test.js` 守着)。等待期间这一页增删过对象时整次作废,不按错位的编号去改。一次改了几处时可以逐条取舍,画面跟着变。
 
 右键「加入对话」把选中的对象(页码、文件里的形状编号、位置、文字)放进对话输入框。「批注」是加上一句要求再放进去,画布上留一个编号;可以连着批好几处一起发,AI 改过文件后编号自动收起。
 

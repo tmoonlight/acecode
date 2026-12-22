@@ -7,7 +7,6 @@
 #include "utils/joining_thread.hpp"
 #include "utils/logger.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -52,32 +51,23 @@ std::vector<ChatMessage> slide_edit_messages(const nlohmann::json& input) {
     return {std::move(system), std::move(user)};
 }
 
-SlideEditSuggestion suggest_slide_edit(const AppConfig& config, const std::string& model_name,
-                                       const nlohmann::json& input) {
-    auto profile = resolve_effective_model(config, std::nullopt, std::nullopt);
-    for (const auto& candidate : config.saved_models) {
-        if (!model_name.empty() && candidate.name == model_name) profile = candidate;
-    }
-    if (profile.name.empty() && profile.model.empty()) return {{}, "no model is configured"};
+std::shared_ptr<LlmProvider> default_slide_edit_provider(const AppConfig& config) {
+    const auto profile = resolve_effective_model(config, std::nullopt, std::nullopt);
+    if (profile.model.empty()) return nullptr;
+    auto provider = create_provider_from_entry(profile, &config);
+    if (auto copilot = std::dynamic_pointer_cast<CopilotProvider>(provider)) copilot->try_silent_auth();
+    return provider;
+}
+
+SlideEditSuggestion suggest_slide_edit(std::shared_ptr<LlmProvider> provider, const nlohmann::json& input) {
+    if (!provider) return {{}, "no model is configured"};
 
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     JoiningThread deadline([cancelled](StopToken token) {
         if (!token.wait_for(std::chrono::milliseconds(kBudgetMs))) cancelled->store(true);
     });
     const auto response = run_abandonable<ChatResponse>(
-        [config, profile, messages = slide_edit_messages(input), cancelled]() mutable {
-            if (profile.provider == "openai") {
-                profile.stream_timeout_ms = (std::min)(profile.stream_timeout_ms.value_or(kBudgetMs), kBudgetMs);
-            }
-            auto provider = create_provider_from_entry(profile, &config);
-            if (!provider) {
-                ChatResponse failed;
-                failed.finish_reason = "error";
-                failed.provider_error.kind = ProviderErrorKind::Unknown;
-                failed.provider_error.display_message = "this model cannot be used here";
-                return failed;
-            }
-            if (auto copilot = std::dynamic_pointer_cast<CopilotProvider>(provider)) copilot->try_silent_auth();
+        [provider = std::move(provider), messages = slide_edit_messages(input), cancelled] {
             return provider->chat_with_options(messages, {}, ChatRequestOptions{}, cancelled.get());
         }, cancelled.get());
     deadline.request_stop();

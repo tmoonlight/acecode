@@ -13,6 +13,8 @@ struct ModelConfigSnapshot {
     SavedModelsRevision revision = 0;
 };
 
+// 登录账号的模型不在 config.json 的列表里;按名字找模型、取默认模型之前先用它合并。调用方持配置读锁。
+std::shared_ptr<const AppConfig> config_with_account_models(const AppConfig& live);
 ModelConfigSnapshot snapshot_model_config(const SessionRegistryDeps& deps);
 std::optional<std::string> apply_session_reasoning_effort(
     ModelProfile& profile, const std::optional<std::string>& effort,

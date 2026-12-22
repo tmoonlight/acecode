@@ -3571,9 +3571,11 @@ the browser cannot find by name.
 font. It only looks fonts up by name and never accepts a path.
 
 `POST /api/slides/edit-suggestion` with `{"session_id"?,"slide":{...},"selected":[...],"request":"..."}`
-asks the session's model (the default model without a session) and returns
-`{"text":"..."}`, the raw reply. No tools are offered and no file is touched.
-The call can take up to three minutes; a failed model request is `502`.
+asks the model the session is using, including signed-in account models (the
+default model without a `session_id`), and returns `{"text":"..."}`, the raw
+reply. No tools are offered and no file is touched. An unknown `session_id` is
+`404`; another model is never used in its place. The call can take up to three
+minutes; a failed model request is `502`.
 
 ### `/api/documents/*`
 
