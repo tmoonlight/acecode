@@ -7,13 +7,13 @@
 //   6. 没有批注的文件不出现列表;不能编辑时(普通浏览器)批注照样列出,没有修改的入口。
 import fs from 'node:fs';
 import path from 'node:path';
-import { book, check, repo, runDocumentTest, until, word, workspace } from './document-fixture.mjs';
+import { book, check, readBytes, repo, runDocumentTest, until, word, workspace } from './document-fixture.mjs';
 
 const fixture = (name) => path.join(repo, 'tests/fixtures/documents', name);
 fs.copyFileSync(fixture('features.docx'), path.join(workspace, 'plain.docx'));
 fs.copyFileSync(fixture('features.docx'), path.join(workspace, 'viewed.docx'));
 
-await runDocumentTest(async ({ page, api, shot, wordView, sheetView, paragraph, popover, open, selectWords, clickCell }) => {
+await runDocumentTest(async ({ page, api, shot, changeElsewhere, wordView, sheetView, paragraph, popover, open, selectWords, clickCell }) => {
   const list = page.locator('.ace-document-comments');
   const cards = () => list.locator('article');
   const card = (text) => list.locator('article').filter({ hasText: text });
@@ -21,17 +21,6 @@ await runDocumentTest(async ({ page, api, shot, wordView, sheetView, paragraph, 
   const field = (scope) => scope.locator('textarea');
   const markOf = (text) => card(text).getAttribute('data-document-comment').then((id) => page.locator(`[data-comment-mark="${id}"]`).first());
   const stored = async (file) => (await api('GET', `/api/documents/comments?${new URLSearchParams({ cwd: workspace, path: path.basename(file) })}`))[1].comments;
-  // 别的程序改了文件:在副本上改好再盖过去,不进这份文件的撤销历史。
-  const changeElsewhere = async (file, edits) => {
-    const copy = path.join(workspace, `copy-${Date.now()}${path.extname(file)}`);
-    fs.copyFileSync(file, copy);
-    const name = path.basename(copy);
-    const [, now] = await api('GET', `/api/documents/revision?${new URLSearchParams({ cwd: workspace, path: name })}`);
-    const [status, body] = await api('POST', '/api/documents/edit', { cwd: workspace, path: name, revision: now.revision, edits });
-    if (status !== 200) throw new Error(JSON.stringify(body));
-    fs.copyFileSync(copy, file);
-    fs.rmSync(copy);
-  };
   const startWord = async (n, words) => {
     await selectWords(n, words);
     await popover.waitFor();
@@ -108,7 +97,7 @@ await runDocumentTest(async ({ page, api, shot, wordView, sheetView, paragraph, 
   await press('Control+z');
   check('undo steps back one change at a time', await until(async () => await mine.count() === 1 && !(await mine.innerText()).includes('增长 20%') && !(await mine.innerText()).includes('已解决')), await list.innerText());
   await press('Control+z');
-  check('all the way back is the original file', await until(async () => fs.readFileSync(word).equals(fs.readFileSync(fixture('features.docx')))));
+  check('all the way back is the original file', await until(async () => readBytes(word).equals(fs.readFileSync(fixture('features.docx')))));
   await until(async () => await mine.count() === 0);
   await press('Control+y');
   await until(async () => await mine.count() === 1);
@@ -200,7 +189,7 @@ await runDocumentTest(async ({ page, api, shot, wordView, sheetView, paragraph, 
   await clickCell('B4');
   await press('Control+z');
   await press('Control+z');
-  check('undo works from the grid', await until(async () => fs.readFileSync(book).equals(fs.readFileSync(fixture('features.xlsx')))), await stored(book));
+  check('undo works from the grid', await until(async () => readBytes(book).equals(fs.readFileSync(fixture('features.xlsx')))), await stored(book));
   await page.setViewportSize({ width: 1000, height: 760 });
   await page.waitForTimeout(500);
   await shot('5-narrow');

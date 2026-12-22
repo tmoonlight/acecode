@@ -389,6 +389,7 @@ download when nothing changed.
 | POST | `/api/files/html-site` | register the resource site for an HTML file preview |
 | GET | `/api/html-site/<id>/<path>` | serve a page resource for the HTML preview iframe |
 | GET | `/api/documents/document` | content for the Word / Excel preview |
+| GET | `/api/documents/workbook` | cells, looks and sizes for the Excel preview |
 | GET | `/api/documents/revision` | has the file changed |
 | GET | `/api/documents/outline` | numbers and text of a Word file's paragraphs |
 | GET | `/api/documents/comments` | comments stored in a Word / Excel file |
@@ -3561,6 +3562,21 @@ never written to disk. Headers:
 
 Password-protected Word files are `415 {"error":"unreadable document","detail":"encrypted or legacy file"}`.
 
+`GET /api/documents/workbook?cwd=&path=` (Excel only) returns what the grid shows:
+`{"revision","editable","date1904","styles":[...],"sheets":[{"name","cells","rows","columns","merges","row_height"}]}`.
+Rows and columns count from 1.
+
+- a cell is `[row, column, style, kind, value, formula?]`. `kind` is `n`, `s`, `b`,
+  `e`, `?` (a formula without a stored result) or `""` (only a look);
+- `rows` holds `[row, height in points or null, hidden]`, `columns`
+  `[first, last, width in characters or null, hidden]`;
+- `styles[style]` only lists what differs from the default: `format`, `bold`,
+  `italic`, `underline`, `strike`, `size`, `font`, `color`, `fill`, `align`,
+  `vertical`, `wrap`, `border: {side: [line, color]}`. Theme colors are resolved;
+- a chart sheet has no `cells`.
+
+`422 {"error":"unreadable document"}` when the workbook cannot be read.
+
 `GET /api/documents/revision?cwd=&path=` returns `{"revision":"..."}`. It is cheap
 to poll: the hash is only recomputed when size or modification time changed.
 
@@ -3580,6 +3596,10 @@ the same instructions as `docx_edit` and `xlsx_edit`, all or none, and signs
 comments with the user's own name. It answers
 `{"revision","base","comments_only","undo","redo"}`: `base` is the revision the
 change was made on, and `comments_only` means the drawn content did not change.
+For an Excel file `changes` holds the cells that differ, including formulas that
+lost their result: `{"styles"?,"sheets":[{"name","cells"}]}` in the form of
+`/api/documents/workbook`; a cell that is gone is `[row, column, 0, "", null]`.
+It is missing when the file has to be read again (more than 20,000 cells).
 `POST /api/documents/undo` with `{"cwd","path","redo"?}` answers the same. When
 the file was changed elsewhere since, it only reverts the places this change
 touched, and only if they are still as this change left them.

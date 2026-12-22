@@ -381,6 +381,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/documents/workbook"
+  },
+  {
+    "method": "GET",
     "path": "/api/documents/comments"
   },
   {

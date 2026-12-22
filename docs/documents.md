@@ -26,6 +26,7 @@
 | 改动前(c69b709a) | 18,720,239 | 9,527,484 | 28,247,723 | 3,412,266 |
 | AI 读写工具(7ae6dcbe) | 18,938,997 | 9,527,484 | 28,466,481(+218,758) | 未变 |
 | 向 AI 提要求(8d65d137) | 18,949,753 | 9,527,484 | 28,477,237(+229,514) | 未量 |
+| 文件自带批注(9cf58665) | 未分别记 | 未分别记 | +349,535(另有并入的定时任务改动 18,161,单独量过,不算在内) | 未量 |
 
 ## 对话工具的规则
 
@@ -77,10 +78,30 @@
 - 别处改过:只把那次修改动过的几处换回去([document_revert.cpp](../src/adapters/documents/document_revert.cpp)),而且要求它们仍是改完的样子,否则说明不能撤销。**不要**改成整份写回,会把 AI 或别的程序的修改一起冲掉。
 - 只动批注的修改不重画正文(`comments_only`),否则写一条批注整页就闪一下。
 
+## 在预览里改单元格
+
+只有桌面版、工作区内、没有别的原因只读的文件能改(`editable`)。图表工作表和浏览器里解析出来的内容(后台读不了的工作簿)只能看。
+
+- **选中格子时焦点一直在一个看不见的输入框里**(`SheetField`),打字就是改这一格,中文输入法照常组字。直接打字是替换,方向键换格子;双击或 F2 是编辑,方向键移动光标。Enter / Tab 保存并移动,Alt+Enter 换行,Esc 放弃,点别处就是改完了。
+- **先显示后保存**([documentStore.js](../web/src/lib/documents/documentStore.js) 的 `apply`):存好以后后台只把动过的格子(含受影响的公式)随 `changes` 还回来,就地换上,不整份重读。对不上或太多时才重读。
+- **保存时文件已在别处改过**:要改的格子没变,就在新内容上重做,两边的修改都在;变了就停下来问保留哪个。改格式不会盖掉内容,不问。
+- **文件被 Office 占着**:每两秒再试,直到存上或用户放弃,改的内容一直看得见。
+- 编辑时看到的字必须能原样读回来:日期给 `2026-12-22`,百分比给 `12.5%`,看起来像数字的文字前面加 `'`。没改过就不存。
+- 从 Excel 粘贴来的一块是一次修改,撤销一次全部退回。只复制一格、选中好几格时每格都填。没有剪切。
+- 选中整列、整行时格式和清空写成 `C:C`、`3:3`,不只是眼前这些行。
+
+**值和格式由后台给**([sheet_view.cpp](../src/adapters/documents/sheet_view.cpp)、[cell_looks.cpp](../src/adapters/documents/cell_looks.cpp)),页面按数字格式写成字([sheetView.js](../web/src/lib/documents/sheetView.js),用 SheetJS 的格式库)。与 Excel 不同的地方:
+
+- Excel 里放不下的字会盖到右边的空格子上,控件不会,这样的列放宽到能看见(最多 300 像素)。
+- 「套用表格格式」的底色、条件格式不画;中文大写数字的格式显示成阿拉伯数字。
+- 数字格式的四舍五入按 Excel 的十五位有效数字来,格式库照二进制的值算会差一。
+
+性能:5 万个非空单元格的工作簿(2026-12-22,开发机),第一次打开约 1.4 秒(大部分是后台读文件),再打开约 0.3 秒;改一格到存好并显示结果 0.54 到 0.59 秒。
+
 ## 预览
 
 - **自动更新**:看得见的时候每两秒问一次 `/api/documents/revision`,变了就换成新内容,滚动位置、缩放、工作表和选中的单元格不变。新内容先在页面外画好再整块换上;别的程序正写到一半时读不出来,旧内容留着,同一份内容连续三次读不了才报损坏。
-- **有输入了还没保存的内容时不自动更新**,只显示「文件在别处改过」(`DocumentStore.drafting`)。正在给 AI 写要求、正在写批注时都先等着。
+- **有输入了还没保存的内容时不自动更新**,只显示「文件在别处改过」(`DocumentStore.drafting`)。正在给 AI 写要求、正在写批注、单元格里打了字时都先等着;只是打开输入框、还没改,照样更新。
 - **写到一半的批注碰上文件变了**:保存时先换成新内容,批注跟着原来那段文字移到新的段号,让用户看过位置再存一次;原来那段文字没了就要求重新选,写好的字都留着。
 - 预览库会画出原文里没有的字(脚注序号)。后台给的副本在这些地方插了标记,数字数时跳过,批注和要求的位置才对得上。
 - 打开着的文件存在组件之外([openDocuments.js](../web/src/lib/openDocuments.js),幻灯片也用它),切走页签十分钟内回来不重读,停在原处。
@@ -92,8 +113,8 @@
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
-- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;批注和撤销是 `test-document-comments.mjs`。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单。
-- **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。
+- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;批注和撤销是 `test-document-comments.mjs`,改单元格是 `test-sheet-editing.mjs`。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单。
+- **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。单元格的格式用 `tests/scripts/office_looks.py` 与 Excel 逐格比对(先用 `ACE_DOCUMENTS_VIEWS=<目录>` 让 `DocumentsSheetViewSamples` 写出预览内容)。
 
 | 日期 | 内容 | 结果 |
 | --- | --- | --- |
@@ -101,5 +122,7 @@
 | 2026-12-22 | 微软 Office 与 WPS 自带模板 117 份(其中 1 份工作表受保护),另有 python-docx、openpyxl、Open XML SDK 生成的 4 份,每份改十来处 | 能改的全部能打开,没有修复提示,内容一致 |
 | 2026-12-22 | 批注:新建、回复、解决、删除之后存出的文件,连同上面各种指令 | Word 40、Excel 41 全部能打开,批注的位置、作者、讨论串和解决状态与我们读到的一致 |
 | 2026-12-22 | 预览的段落编号:Office、WPS 模板和 python-docx 生成的 62 份,2432 段 | 编号没有落错的,全部画得出来;20 段文字与清单不同(17 段带文本框,2 段带符号,1 段题注编号) |
+| 2026-12-22 | 单元格的样子:Office、WPS 模板和 features.xlsx 里 361 种格式,主题色乘深浅 290 种 | 字体、颜色、底色、边线、对齐、行列隐藏全部一致(颜色差 4 级以内) |
+| 2026-12-22 | 显示出来的字:同一批工作簿,加上 54 种常用数字格式 × 18 个值、Excel 的内置格式编号 | 除了超过 21 位的数、中文大写数字、`[>=100]` 这类条件遇到负数,全部一致 |
 
 没有验证过:LibreOffice 存出的 Word 文件、WPS 打开改过的文件(含批注怎样显示)、macOS 版 Office。

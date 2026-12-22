@@ -150,6 +150,8 @@ try {
       const name = path.basename(searchParams.get('path'));
       await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: documents[name],
         headers: { 'X-Document-Revision': `${name}-1`.padEnd(64, '0'), 'X-Document-Editable': '1', 'X-Document-Paragraph-Prefix': name.endsWith('.docx') ? '_ace_p' : '' } }); return;
+    } else if (pathname === '/api/documents/workbook') { // 后台读不了的工作簿:改用浏览器里的解析,只能看
+      await route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"unreadable document"}' }); return;
     } else if (pathname === '/api/documents/revision') {
       data = { revision: `${path.basename(searchParams.get('path'))}-1`.padEnd(64, '0') };
     } else if (pathname.includes('/files/content')) {
@@ -376,6 +378,7 @@ try {
   assert.deepEqual(await numbers.allInnerTexts(), ['1']);
   await panelFile('book.xlsx').click();
   await panel.locator('[data-sheet-address]').waitFor();
+  assert.equal(await panel.locator('.ace-document-format, .ace-sheet-field').count(), 0);
   await panel.locator('.ace-sheet-bar').getByRole('button', { name: '向 AI 提要求' }).click();
   await ask('改成城市');
   await composerCard('book.xlsx 销售!A1').waitFor();

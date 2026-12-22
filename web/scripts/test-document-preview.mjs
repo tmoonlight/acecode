@@ -10,12 +10,12 @@
 //   5. 切到别的文件再回来,停在原来的工作表和滚动位置;删掉的文件、设了密码的文件说明原因。
 import fs from 'node:fs';
 import path from 'node:path';
-import { book, check, contentText, repo, requests, shortHash, until, word, workspace, runDocumentTest } from './document-fixture.mjs';
+import { book, check, contentText, readBytes, repo, requests, shortHash, until, word, workspace, runDocumentTest } from './document-fixture.mjs';
 
 fs.writeFileSync(path.join(workspace, 'locked.docx'), Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600)]));
 
 await runDocumentTest(async ({
-  page, idle, shot, composer, wordView, sheetView, paragraph, popover, marks, open, request, selectWords, clickCell,
+  page, idle, shot, composer, wordView, sheetView, paragraph, popover, marks, open, request, selectWords, clickCell, formula,
 }) => {
   // 1
   await open('report.docx');
@@ -52,7 +52,7 @@ await runDocumentTest(async ({
   await sheetView.locator('.x-spreadsheet-overlayer').waitFor({ timeout: 30000 });
   await sheetView.locator('[data-sheet-address]').waitFor();
   await clickCell('D2');
-  check('the bar shows the formula of the selected cell', (await sheetView.locator('[data-sheet-content]').innerText()).startsWith('='), await sheetView.locator('[data-sheet-content]').innerText());
+  check('the bar shows the formula of the selected cell', (await formula()).startsWith('='), await formula());
   check('one selected cell does not cover its neighbours with buttons', await popover.count() === 0);
   await sheetView.getByRole('button', { name: '向 AI 提要求' }).click();
   await request('金额保留两位小数');
@@ -96,11 +96,10 @@ await runDocumentTest(async ({
   check('both files are changed without reading them first', shortHash(word) !== revisions[0] && shortHash(book) !== revisions[1], results);
   check('the open sheet shows the new value', await until(async () => {
     await clickCell('B2');
-    return await sheetView.locator('[data-sheet-content]').innerText() === '99';
-  }), await sheetView.locator('[data-sheet-content]').innerText());
+    return await formula() === '99';
+  }), await formula());
   await clickCell('B8');
-  check('a formula waiting to be recalculated is still there', await sheetView.locator('[data-sheet-content]').innerText() === '=SUM(B2:B5)',
-    await sheetView.locator('[data-sheet-content]').innerText());
+  check('a formula waiting to be recalculated is still there', await formula() === '=SUM(B2:B5)', await formula());
   check('numbers are put away once the file has changed', await until(async () => (await marks()).length === 0), await marks());
   await shot('3-sheet-after');
   await open('report.docx');
@@ -111,7 +110,7 @@ await runDocumentTest(async ({
   // 4
   const scroller = wordView.locator('.ace-side-docx-preview');
   const top = await scroller.evaluate((node) => { node.scrollTo(0, 240); return new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(node.scrollTop))); }); });
-  const edited = fs.readFileSync(word);
+  const edited = readBytes(word);
   fs.writeFileSync(word, edited.subarray(0, 4000));
   await page.waitForTimeout(2600);
   check('a half-written file leaves the preview as it was', await paragraph(5).innerText().then((text) => text.includes('1300'), () => false));
@@ -133,14 +132,14 @@ await runDocumentTest(async ({
   await sheetView.locator('[data-sheet-address]').waitFor();
   await sheetView.locator('.x-spreadsheet-bottombar li').filter({ hasText: /^汇总 表$/ }).click();
   await clickCell('B2');
-  check('the bar follows the sheet', await sheetView.locator('[data-sheet-content]').innerText() === '=总数+1', await sheetView.locator('[data-sheet-content]').innerText());
+  check('the bar follows the sheet', await formula() === '=总数+1', await formula());
   await open('report.docx');
   await paragraph(5).waitFor();
   check('a reopened document stays where it was', Math.abs(await scroller.evaluate((node) => node.scrollTop) - kept) < 2, [kept, await scroller.evaluate((node) => node.scrollTop)]);
   await open('book.xlsx');
   await sheetView.locator('[data-sheet-address]').waitFor();
   check('a reopened workbook keeps its sheet and cell', await sheetView.locator('[data-sheet-address]').innerText() === 'B2'
-    && await sheetView.locator('[data-sheet-content]').innerText() === '=总数+1', await sheetView.innerText());
+    && await formula() === '=总数+1', await sheetView.innerText());
   await shot('5-reopened');
   await open('locked.docx');
   await page.getByText('这个文件设了密码，无法打开').waitFor();

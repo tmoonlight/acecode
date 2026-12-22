@@ -15,13 +15,14 @@ import { officeZoomActions, useOfficePreviewZoom } from '../OfficePreviewControl
 import { DocumentCommentMarks, DocumentComments } from './DocumentComments.jsx';
 import { DocumentRequestMarks } from './DocumentRequestMarks.jsx';
 import { DocumentStatus } from './DocumentStatus.jsx';
+import { SheetField, SheetFormatBar, SheetFormula, useSheetEditing } from './SheetEditing.jsx';
 import { requestLabel, documentSelectionMenu } from './documentMenu.js';
 import { useDocumentEditing } from './useDocumentEditing.js';
 
 const CONTEXT_MENU_DELEGATE = 'sheet-preview';
 
 // 表格控件本身:创建、换内容、跟着大小和缩放重画。view 是上次看到的位置。
-function useSheetGrid({ hostRef, sheets, zoom, viewOwner }) {
+function useSheetGrid({ hostRef, sheets, patches = 0, zoom, viewOwner }) {
   const gridRef = useRef(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -70,6 +71,9 @@ function useSheetGrid({ hostRef, sheets, zoom, viewOwner }) {
     grid.load(sheets, latest.current.viewOwner.view);
   }, [sheets]);
 
+  // 自己改过几格:就地换上。
+  useLayoutEffect(() => { if (patches > 0) gridRef.current?.refresh(latest.current.sheets); }, [patches]);
+
   useLayoutEffect(() => { gridRef.current?.resize(); }, [zoom]);
   return { gridRef, layout, error };
 }
@@ -109,7 +113,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
   const hostRef = useRef(null);
   const { zoom, zoomIn, zoomOut } = useOfficePreviewZoom(path, shellRef);
   const sheets = store?.status === 'ready' ? store.content.sheets : null;
-  const { gridRef, layout, error } = useSheetGrid({ hostRef, sheets, zoom, viewOwner: store ?? NO_VIEW });
+  const { gridRef, layout, error } = useSheetGrid({ hostRef, sheets, patches: store?.patches, zoom, viewOwner: store ?? NO_VIEW });
   const grid = layout ? gridRef.current : null;
   const sheet = grid && sheets?.[grid.index];
   const selection = sheet ? grid.selection : null;
@@ -136,13 +140,26 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
     else store.startDraft(known.id, known.note ? noteDraft(known) : replyDraft(known));
   }, [gridRef, store]);
   const editing = useDocumentEditing({ store, shellRef, startComment });
-  const { editable } = editing;
+  const { editable, run } = editing;
+  const cells = useSheetEditing({ store, gridRef, editable, run });
+  const { start, finish, focusField } = cells;
+  const canType = editable && !!sheet && !sheet.locked;
+  useEffect(() => { gridRef.current?.keepFocus(canType); }, [canType, gridRef]);
+
+  const onDoubleClick = (event) => {
+    if (!canType || !event.target.closest?.('.x-spreadsheet-overlayer')) return;
+    const { ri, ci } = gridRef.current.cellAtPoint(event.clientX, event.clientY);
+    if (ri >= 0 && ci >= 0) start('edit');
+  };
 
   // 拖选了几格才弹操作条。只点一格不弹:它会盖住下面的格子,连着看几格很碍事。
   useEffect(() => {
     const host = hostRef.current;
     let dragging = false;
-    const onDown = (event) => { dragging = event.button === 0 && !!event.target.closest?.('.x-spreadsheet-overlayer'); };
+    const onDown = (event) => {
+      if (store?.input) finish(); // 点别的格子就是改完了这一格
+      dragging = event.button === 0 && !!event.target.closest?.('.x-spreadsheet-overlayer');
+    };
     const onUp = (event) => {
       if (!dragging) return;
       dragging = false;
@@ -154,7 +171,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
       host.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [gridRef, send]);
+  }, [finish, gridRef, send, store]);
 
   useEffect(() => {
     const onDelegate = ({ detail }) => {
@@ -196,13 +213,17 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
   return (
     <div ref={shellRef} className="ace-office-preview-shell ace-document-preview" data-document-preview="spreadsheet" tabIndex={-1}
       data-document-editable={editable ? 'true' : undefined} onKeyDown={editing.onKeyDown}
+      onFocus={(event) => { if (canType && event.target === shellRef.current) focusField(); }}
       data-desktop-context-menu-delegate={CONTEXT_MENU_DELEGATE}>
       <div className="ace-document-body">
         <div className="ace-document-main ace-sheet-preview">
+          {canType && <SheetFormatBar look={store.content.looks[cell?.look]} editing={cells} />}
           {sheet && (
             <div className="ace-sheet-bar">
               <span className="ace-sheet-address" data-sheet-address>{rangeName(selection)}</span>
-              <span className="ace-sheet-content" data-sheet-content>{cell ? (cell.formula ? `=${cell.formula}` : cell.text) : ''}</span>
+              {canType
+                ? <SheetFormula store={store} sheet={sheet} cell={cell} editing={cells} />
+                : <span className="ace-sheet-content" data-sheet-content>{cell?.formula ? `=${cell.formula}` : cell?.text}</span>}
               <button type="button" className="ace-sheet-action" title={requestLabel()} aria-label={requestLabel()} onClick={() => send('annotation')}>
                 <VsIcon name="edit" size={14} />
               </button>
@@ -213,21 +234,23 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
               )}
             </div>
           )}
-          <div ref={areaRef} className="ace-sheet-area" data-ace-own-selection>
+          <div ref={areaRef} className="ace-sheet-area" data-ace-own-selection onDoubleClick={onDoubleClick}>
             <div ref={hostRef} className="ace-side-spreadsheet-preview" />
             {sheet && (
               <>
                 <DocumentCommentMarks comments={store.comments} frameRef={areaRef} locate={locateComment} layout={layout} corner />
                 <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={areaRef} locate={locate} layout={layout} />
+                {canType && <SheetField store={store} grid={grid} sheet={sheet} editing={cells} zoom={zoom} />}
               </>
             )}
+            {!error && <DocumentStatus store={store} path={path} />}
           </div>
         </div>
         {sheet && (
           <DocumentComments store={store} editable={editable} activeId={cellPlace(sheet, selection)} placeOf={placeOf} onSelect={selectComment} run={editing.run} />
         )}
       </div>
-      {error ? <div role="alert" className="ace-empty-state ace-document-cover text-danger">{error}</div> : <DocumentStatus store={store} path={path} />}
+      {error && <div role="alert" className="ace-empty-state ace-document-cover text-danger">{error}</div>}
       {renderMenu(sheets && !error ? [...editing.menu, ...officeZoomActions(zoom, zoomIn, zoomOut)] : [])}
     </div>
   );

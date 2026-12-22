@@ -1229,6 +1229,8 @@ export function createApi(base = null) {
         prefix: resp.headers.get('X-Document-Paragraph-Prefix') || '',
       };
     },
+    // 表格的值、公式、格式和行列大小(sheet_view.hpp)。
+    documentWorkbook: (cwd, path) => request('GET', `/api/documents/workbook?${fileQuery(cwd, path)}`, undefined, base, { timeoutMs: 60000 }),
     documentRevision: (cwd, path) => request('GET', `/api/documents/revision?${fileQuery(cwd, path)}`, undefined, base),
     // Word 每一段的编号、原文和不能改的原因。
     documentOutline: (cwd, path) => request('GET', `/api/documents/outline?${fileQuery(cwd, path)}`, undefined, base),

@@ -12,6 +12,24 @@ function loadErrorMessage(error) {
 }
 
 export function DocumentStatus({ store, path }) {
+  if (store?.status === 'ready' && store.conflict) {
+    const { place, theirs, choose } = store.conflict;
+    return (
+      <div className="ace-document-outdated" role="alert">
+        <span>{theirs ? `${place} 在别处改成了「${theirs}」` : `${place} 在别处改过`}</span>
+        <button type="button" onClick={() => choose(true)}>保留我的</button>
+        <button type="button" onClick={() => choose(false)}>用新内容</button>
+      </div>
+    );
+  }
+  if (store?.status === 'ready' && store.blocked) {
+    return (
+      <div className="ace-document-outdated" role="status">
+        <span>文件正被其他程序占用，关闭后自动保存</span>
+        <button type="button" onClick={() => store.giveUp?.()}>放弃修改</button>
+      </div>
+    );
+  }
   if (store?.status === 'ready') {
     return store.outdated ? <div className="ace-document-outdated" role="status">文件在别处改过</div> : null;
   }

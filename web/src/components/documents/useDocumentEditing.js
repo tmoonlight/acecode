@@ -24,7 +24,9 @@ export function useDocumentEditing({ store, shellRef, startComment }) {
   }, [editable, startComment]);
 
   const onKeyDown = (event) => {
-    if (!editable || event.defaultPrevented || event.target.closest('input, textarea, [contenteditable="true"]')) return;
+    if (!editable || event.defaultPrevented) return;
+    // 正在输入时撤销的是打的字。只是停在输入框里、还没开始改的(data-document-idle)撤销的是文件。
+    if (event.target.closest('input, textarea, [contenteditable="true"]') && !event.target.hasAttribute('data-document-idle')) return;
     const history = editingHistoryAction(event.nativeEvent);
     if (!history && !isWindowsRedoKey(event.nativeEvent, isMacShortcutHost())) return;
     event.preventDefault();

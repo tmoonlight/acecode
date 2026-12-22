@@ -3,6 +3,7 @@
 #include "documents/document_check.hpp"
 #include "documents/office_edits.hpp"
 #include "documents/sheet_comments.hpp"
+#include "documents/sheet_view.hpp"
 #include "documents/word_comments.hpp"
 #include "documents/word_model.hpp"
 #include "documents/word_read.hpp"
@@ -13,7 +14,10 @@
 #include "web/document_revision.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 #include <system_error>
+#include <thread>
 
 // Word 和 Excel 预览的接口(docs/documents.md、docs/daemon-api.md 的 /api/documents)。
 
@@ -34,6 +38,21 @@ bool only_comments(const json& edits) {
     });
 }
 
+// 存盘是整份替换,换上去的那一瞬间读不到,稍等再试。
+template <typename Attempt>
+auto settled(const Attempt& attempt) {
+    auto done = attempt();
+    for (int left = 4; !done && left > 0; --left) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        done = attempt();
+    }
+    return done;
+}
+
+std::optional<std::string> read_settled(const std::string& path) {
+    return settled([&path] { return read_document_file(path); });
+}
+
 } // namespace
 
 void WebServer::Impl::register_documents() {
@@ -42,6 +61,8 @@ void WebServer::Impl::register_documents() {
     CROW_ROUTE(app, "/api/documents/revision").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/documents/outline").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/documents/workbook").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/documents/comments").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
@@ -73,7 +94,8 @@ void WebServer::Impl::register_documents() {
         Target target;
         target.path = std::get<std::filesystem::path>(resolved);
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(target.path, ec) || ec) return refused(404, {{"error", "not found"}});
+        const auto exists = [&target, &ec] { return std::filesystem::is_regular_file(target.path, ec) && !ec; };
+        if (!settled(exists)) return refused(404, {{"error", "not found"}});
         target.kind = documents::document_kind(lowercase_extension(path_to_utf8(target.path)));
         if (target.kind == DocumentKind::None) return refused(415, {{"error", "unsupported file type"}});
         const auto size = std::filesystem::file_size(target.path, ec);
@@ -95,7 +117,7 @@ void WebServer::Impl::register_documents() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
-        auto bytes = read_document_file(path_to_utf8(target.path));
+        auto bytes = read_settled(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string prefix;
@@ -142,7 +164,7 @@ void WebServer::Impl::register_documents() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
         if (target.kind != DocumentKind::Word) return respond(req, 415, {{"error", "unsupported file type"}});
-        auto bytes = read_document_file(path_to_utf8(target.path));
+        auto bytes = read_settled(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string problem;
@@ -151,6 +173,26 @@ void WebServer::Impl::register_documents() {
         if (!document) return respond(req, 422, {{"error", "unreadable document"}, {"detail", problem}});
         auto body = documents::word_outline(*document);
         body["revision"] = revision;
+        return respond(req, 200, body);
+    });
+
+    // 表格预览的内容:单元格的值、公式、格式和行列大小(sheet_view.hpp)。读不了的工作簿 422,页面改读原文件。
+    CROW_ROUTE(app, "/api/documents/workbook").methods(crow::HTTPMethod::GET)
+    ([this, respond, locate, editable](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        const auto target = locate(req);
+        if (target.status) return respond(req, target.status, target.body);
+        if (target.kind != DocumentKind::Sheet) return respond(req, 415, {{"error", "unsupported file type"}});
+        auto bytes = read_settled(path_to_utf8(target.path));
+        if (!bytes) return respond(req, 500, {{"error", "io error"}});
+        const auto revision = sha256_hex(*bytes);
+        std::string problem;
+        const auto package = documents::open_workbook(std::move(*bytes), &problem);
+        const auto workbook = package ? documents::Workbook::load(*package, &problem) : nullptr;
+        if (!workbook) return respond(req, 422, {{"error", "unreadable document"}, {"detail", problem}});
+        auto body = documents::workbook_view(*package, *workbook);
+        body["revision"] = revision;
+        body["editable"] = editable(req);
         return respond(req, 200, body);
     });
 
@@ -163,7 +205,7 @@ void WebServer::Impl::register_documents() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
         const auto path = path_to_utf8(target.path);
-        auto bytes = read_document_file(path);
+        auto bytes = read_settled(path);
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string problem;
@@ -228,9 +270,14 @@ void WebServer::Impl::register_documents() {
         const auto& update = saved.update;
         const auto steps = history->available(target.path);
         switch (update.status) {
-        case DocumentUpdate::Status::Saved:
-            return respond(req, 200, {{"revision", update.revision}, {"base", saved.before.empty() ? update.revision : sha256_hex(saved.before)},
-                                      {"comments_only", comments_only}, {"undo", steps.undo}, {"redo", steps.redo}});
+        case DocumentUpdate::Status::Saved: {
+            json body{{"revision", update.revision}, {"base", saved.before.empty() ? update.revision : sha256_hex(saved.before)},
+                      {"comments_only", comments_only}, {"undo", steps.undo}, {"redo", steps.redo}};
+            if (target.kind == DocumentKind::Sheet && !comments_only && !saved.before.empty()) {
+                if (auto changes = documents::workbook_changes(saved.before, saved.after)) body["changes"] = std::move(*changes);
+            }
+            return respond(req, 200, body);
+        }
         case DocumentUpdate::Status::Conflict: return respond(req, 409, {{"error", "file changed"}, {"revision", update.revision}});
         case DocumentUpdate::Status::Declined: return respond(req, 422, {{"error", "cannot be done"}, {"detail", update.detail}});
         case DocumentUpdate::Status::Rejected: return respond(req, 422, {{"error", "Office could not open the result"}, {"detail", update.detail}});

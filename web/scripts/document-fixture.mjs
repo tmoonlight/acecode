@@ -38,6 +38,20 @@ export async function until(read, timeoutMs = 12000) {
   }
 }
 
+// 压缩包里每个部件的校验和与大小,用来看保存动了哪些部件。
+export function zipParts(file) {
+  const bytes = readBytes(file);
+  let at = bytes.readUInt32LE(bytes.lastIndexOf(Buffer.from('504b0506', 'hex')) + 16);
+  const parts = new Map();
+  while (bytes.readUInt32LE(at) === 0x02014b50) {
+    const [name, extra, comment] = [28, 30, 32].map((offset) => bytes.readUInt16LE(at + offset));
+    parts.set(bytes.toString('utf8', at + 46, at + 46 + name), `${bytes.readUInt32LE(at + 16)}/${bytes.readUInt32LE(at + 24)}`);
+    at += 46 + name + extra + comment;
+  }
+  return parts;
+}
+export const changedParts = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name)).sort();
+
 const TOKEN = 'document-fixture';
 const root = fs.mkdtempSync(path.join(process.platform === 'win32' ? path.parse(path.resolve(binary)).root : fs.realpathSync(os.tmpdir()), 'ace-documents-'));
 export const workspace = path.join(root, 'workspace');
@@ -47,7 +61,18 @@ export const word = path.join(workspace, 'report.docx');
 export const book = path.join(workspace, 'book.xlsx');
 fs.copyFileSync(path.join(repo, 'tests/fixtures/documents/features.docx'), word);
 fs.copyFileSync(path.join(repo, 'tests/fixtures/documents/features.xlsx'), book);
-export const shortHash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 12);
+// 正在存盘的那一瞬间读不了,等一下再读。
+export function readBytes(file) {
+  for (let left = 40; ; left -= 1) {
+    try {
+      return fs.readFileSync(file);
+    } catch (error) {
+      if (!left || !['EBUSY', 'EPERM', 'ENOENT'].includes(error.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+}
+export const shortHash = (file) => crypto.createHash('sha256').update(readBytes(file)).digest('hex').slice(0, 12);
 
 // 假模型:用户消息里 CALL 后面的 JSON 是要依次调用的工具;调完回一句话。REVISION(<文件>) 换成那条消息里引用带来的版本号。
 export const requests = [];
@@ -121,6 +146,17 @@ export async function runDocumentTest(test) {
       const response = await fetch(url + route, { method, headers, body: body ? JSON.stringify(body) : undefined });
       return [response.status, await response.json().catch(() => null)];
     };
+    // 别的程序改了文件:在副本上改好再盖过去,不进这份文件的撤销历史。
+    const changeElsewhere = async (file, edits) => {
+      const copy = path.join(workspace, `copy-${Date.now()}${path.extname(file)}`);
+      fs.copyFileSync(file, copy);
+      const name = path.basename(copy);
+      const [, now] = await api('GET', `/api/documents/revision?${new URLSearchParams({ cwd: workspace, path: name })}`);
+      const [status, body] = await api('POST', '/api/documents/edit', { cwd: workspace, path: name, revision: now.revision, edits });
+      if (status !== 200) throw new Error(JSON.stringify(body));
+      fs.copyFileSync(copy, file);
+      fs.rmSync(copy);
+    };
     const [, created] = await api('POST', '/api/sessions', { permission_mode: 'yolo', model: 'main' });
     const sid = created.session_id || created.id;
     const idle = () => until(async () => (await api('GET', `/api/sessions/${sid}/messages`))[1]?.busy === false, 60000);
@@ -141,6 +177,7 @@ export async function runDocumentTest(test) {
     const wordView = page.locator('[data-document-preview="word"]');
     const sheetView = page.locator('[data-document-preview="spreadsheet"]');
     const paragraph = (n) => wordView.locator(`[data-document-paragraph="${n}"]`);
+    const formula = () => sheetView.locator('[data-sheet-content]').inputValue();
     const popover = page.locator('.ace-selection-action-popover');
     const marks = () => page.locator('.ace-document-requests .ace-selection-annotation-bubble-number').allInnerTexts();
     const open = (name) => page.locator(`button[data-desktop-file-preview][data-desktop-file-path$="${name}"]`).click();
@@ -172,29 +209,30 @@ export async function runDocumentTest(test) {
       await page.mouse.move(box.right - 0.5, box.y, { steps: 4 });
       await page.mouse.up();
     };
-    const cellPoint = (address) => sheetView.evaluate((node, name) => {
-      const [, letters, row] = name.match(/^([A-Z]+)(\d+)$/);
-      const grid = node.querySelector('.x-spreadsheet-overlayer').getBoundingClientRect();
-      const hooks = node.querySelector('canvas');
-      return { grid: [grid.left, grid.top], column: letters.charCodeAt(0) - 65, row: Number(row) - 1, scale: grid.width / node.querySelector('.x-spreadsheet-overlayer').offsetWidth, canvas: !!hooks };
-    }, address);
-    // 逐格点过去,直到地址栏显示要的那一格;列宽来自文件,这里不去算。
+    // 选中一格:先点左上角那块,再用方向键走过去(行高列宽来自文件,目标也可能在眼前之外)。返回它在屏幕上的位置。
     const clickCell = async (address) => {
-      const { grid, column, row, scale } = await cellPoint(address);
-      let x = grid[0] + 70 * scale;
-      for (let guard = 0; guard < 60; guard += 1) {
-        await page.mouse.click(x, grid[1] + (28 + row * 25) * scale);
-        const shown = await sheetView.locator('[data-sheet-address]').innerText();
-        const [first] = shown.split(':');
-        if (first === address) return [x, grid[1] + (28 + row * 25) * scale];
-        x += (first.charCodeAt(0) - 65 < column ? 30 : -30) * scale;
+      const grid = await sheetView.locator('.x-spreadsheet-overlayer').boundingBox();
+      await page.mouse.click(grid.x + 20, grid.y + 12);
+      const place = async () => {
+        const [, letter, row] = (await sheetView.locator('[data-sheet-address]').innerText()).match(/^([A-Z])(\d+)/);
+        return [letter.charCodeAt(0) - 65, Number(row)];
+      };
+      const target = [address.charCodeAt(0) - 65, Number(address.slice(1))];
+      for (let guard = 0; guard < 80; guard += 1) {
+        const now = await place();
+        if (now[0] === target[0] && now[1] === target[1]) {
+          const box = await sheetView.locator('.x-spreadsheet-selector-area:visible').first().boundingBox();
+          return [box.x + box.width / 2, box.y + box.height / 2];
+        }
+        if (now[1] !== target[1]) await page.keyboard.press(now[1] < target[1] ? 'ArrowDown' : 'ArrowUp');
+        else await page.keyboard.press(now[0] < target[0] ? 'ArrowRight' : 'ArrowLeft');
       }
       throw new Error(`cell ${address} not reached`);
     };
 
     await page.locator('button[aria-label^="展开整个右侧面板"]').first().click();
     await page.getByRole('button', { name: /^文件/ }).first().click();
-    await test({ page, api, idle, shot, composer, wordView, sheetView, paragraph, popover, marks, open, request, selectWords, clickCell });
+    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, marks, open, request, selectWords, clickCell });
     check('no page errors', errors.length === 0, errors);
     check('no requests leave this machine', outside.length === 0, outside);
   } catch (error) {

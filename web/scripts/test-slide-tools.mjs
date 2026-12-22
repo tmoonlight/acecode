@@ -270,7 +270,9 @@ try {
   const empty = fs.readFileSync(blank);
   await page.mouse.click(sheet.x + sheet.width / 2, sheet.y + sheet.height * 0.42);
   await page.keyboard.insertText('第一页标题');
-  check('it opens ready for typing and saves', await until(() => !fs.readFileSync(blank).equals(empty), 8000));
+  check('it opens ready for typing and saves', await until(() => {
+    try { return !fs.readFileSync(blank).equals(empty); } catch { return false; } // 正在存盘的那一瞬间读不了
+  }, 8000));
   await page.waitForTimeout(600);
   await shot('7-typed');
   if (keep) fs.copyFileSync(blank, path.join(keep, 'card-new.pptx'));

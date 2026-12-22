@@ -13,8 +13,9 @@ import { parseWordPlace, quotedSpan, sameParagraphText, wordPlace } from './word
 
 // 磁盘上的一份文件:改 revision 就是被别的程序改了;broken 时读到的内容解析不了。
 // 后台的修改接口照真的做:版本号对不上就 409,每改一次版本号加一撇。
-function disk(revision = 'r1', { relocate } = {}) {
-  const file = { revision, broken: false, reads: 0, asked: 0, comments: [], refuse: null, steps: 0 };
+// 内容就是一格文字:把它写成 x 的指令是 { action: 'put', text: x }。
+function disk(revision = 'r1', { relocate, options } = {}) {
+  const file = { revision, broken: false, reads: 0, asked: 0, comments: [], refuse: null, steps: 0, cell: '原文' };
   const refused = (status, body) => Object.assign(new Error(String(status)), { status, body });
   const saved = (commentsOnly) => {
     const base = file.revision;
@@ -27,6 +28,10 @@ function disk(revision = 'r1', { relocate } = {}) {
       if (file.refuse) throw refused(...file.refuse);
       if (expected !== file.revision) throw refused(409, { error: 'file changed', revision: file.revision });
       file.steps += 1;
+      if (edits[0]?.action === 'put') {
+        file.cell = edits[0].text;
+        return { ...saved(false), changes: { cell: file.cell } };
+      }
       file.comments.push(...edits.map((edit) => ({ id: String(file.steps), messages: [{ text: edit.text }] })));
       return saved(edits.every((edit) => edit.action.endsWith('_comment')));
     },
@@ -36,12 +41,28 @@ function disk(revision = 'r1', { relocate } = {}) {
       file.comments.pop();
       return saved(true);
     },
-    readDocument: async () => { file.reads += 1; return { revision: file.revision, blob: file.broken ? null : file.revision, editable: true, prefix: '' }; },
+    readDocument: async () => { file.reads += 1; return { revision: file.revision, blob: file.broken ? null : file.revision, cell: file.cell, editable: true, prefix: '' }; },
     documentRevision: async () => { file.asked += 1; return { revision: file.revision }; },
   };
-  const prepare = async ({ blob }) => { if (!blob) throw new Error('half written'); return { text: blob }; };
-  return { file, api, store: new DocumentStore(api, 'C:/w', 'a.xlsx', { prepare, relocate }) };
+  const prepare = async ({ blob, cell }) => { if (!blob) throw new Error('half written'); return { text: blob, cell }; };
+  const store = new DocumentStore(api, 'C:/w', 'a.xlsx', { prepare, relocate, ...CELL, ...options });
+  store.retryMs = 5;
+  return { file, api, store };
 }
+const CELL = {
+  relocateInput: (content, input) => ({ ...input, text: content.cell, original: content.cell }),
+  patch: (content, { cell }) => { content.cell = cell; return true; },
+  commit: (content, { text, original }) => ({
+    edits: [{ action: 'put', text }],
+    show: (shown) => { shown.cell = `${text}(未保存)`; },
+    unchanged: (now) => now.cell === original,
+    place: 'A1',
+    theirs: (now) => now.cell,
+  }),
+};
+const tick = (ms = 0) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const until = async (done) => { for (let left = 200; left > 0 && !done(); left -= 1) await tick(5); assert.ok(done()); };
+const typeInto = (store, text) => { store.openInput({ text: store.content.cell, original: store.content.cell }); store.type(text); };
 
 test('a file changed elsewhere replaces the shown content', async () => {
   const { file, store } = disk();
@@ -58,13 +79,13 @@ test('a file changed elsewhere replaces the shown content', async () => {
 test('unsaved input holds the update back until it is saved or given up', async () => {
   const { file, store } = disk();
   await store.load();
-  store.setTyping(true);
+  typeInto(store, '我的');
   file.revision = 'r2';
   await store.checkRevision();
   await store.checkRevision();
-  assert.deepEqual([store.content.text, store.outdated, file.reads], ['r1', true, 1]);
-  store.setTyping(false);
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.deepEqual([store.content.text, store.outdated, file.reads, store.input.text], ['r1', true, 1, '我的']);
+  store.dropInput();
+  await tick();
   assert.deepEqual([store.content.text, store.outdated], ['r2', false]);
 });
 
@@ -73,9 +94,104 @@ test('input started while the new content is being read is kept too', async () =
   await store.load();
   file.revision = 'r2';
   const reading = store.checkRevision();
-  store.setTyping(true);
+  typeInto(store, '我的');
   await reading;
   assert.deepEqual([store.content.text, store.outdated], ['r1', true]);
+});
+
+test('an opened but untouched input does not hold the update back', async () => {
+  const { file, store } = disk();
+  await store.load();
+  store.openInput({ text: '原文', original: '原文' });
+  Object.assign(file, { revision: 'r2', cell: '新的' });
+  await store.checkRevision();
+  assert.deepEqual([store.content.text, store.input.text, store.typing], ['r2', '新的', false]);
+  assert.equal(await store.save(), null);
+  assert.deepEqual([store.input, file.steps], [null, 0], '没改过就只是关掉');
+});
+
+// 先显示后保存;存好以后就地换上,不整份重读(大表格会闪、会跳)。
+test('typed input shows at once and is stored without reading the file again', async () => {
+  const { file, store } = disk();
+  await store.load();
+  typeInto(store, '新值');
+  const saving = store.save();
+  assert.deepEqual([store.input, store.content.cell, store.patches, store.saving], [null, '新值(未保存)', 1, true]);
+  assert.equal(await saving, null);
+  assert.deepEqual([file.cell, store.content.cell, store.patches, file.reads, store.generation, store.saving], ['新值', '新值', 2, 1, 1, false]);
+});
+
+test('a refused input opens again with the reason', async () => {
+  const { file, store } = disk();
+  await store.load();
+  typeInto(store, '=SUM(');
+  file.refuse = [422, { error: 'cannot be done', detail: 'A1: the formula cannot be read (…)' }];
+  assert.equal(await store.save(), null, '原因写在输入框旁边,不再另外弹提示');
+  assert.deepEqual([store.input.text, editProblemMessage(store.input.problem), store.content.cell], ['=SUM(', '公式有误', '原文']);
+  store.type('=SUM(B1)');
+  assert.equal(store.input.problem, null, '接着改就不再显示原因');
+});
+
+test('input survives a change made elsewhere in another place', async () => {
+  const { file, store } = disk();
+  await store.load();
+  typeInto(store, '我的');
+  file.revision = 'r2'; // 这一格没变
+  assert.equal(await store.save(), null);
+  assert.deepEqual([file.cell, store.content.cell, store.conflict, file.reads], ['我的', '我的', null, 2]);
+});
+
+// 同一格两边都改了:绝不自己决定盖掉谁的。
+test('the same place changed elsewhere asks whose content to keep', async () => {
+  for (const [keepMine, kept] of [[true, '我的'], [false, '别人的']]) {
+    const { file, store } = disk();
+    await store.load();
+    typeInto(store, '我的');
+    Object.assign(file, { revision: 'r2', cell: '别人的' });
+    const saving = store.save();
+    await until(() => store.conflict);
+    assert.deepEqual([store.conflict.place, store.conflict.theirs, file.cell, store.content.cell], ['A1', '别人的', '别人的', '别人的']);
+    store.conflict.choose(keepMine);
+    assert.equal(await saving, null);
+    assert.deepEqual([file.cell, store.content.cell, store.conflict, store.saving], [kept, kept, null, false]);
+  }
+});
+
+test('a file held by Office is retried until it is free', async () => {
+  const { file, store } = disk();
+  await store.load();
+  file.refuse = [423, { error: 'file is in use' }];
+  typeInto(store, '我的');
+  const saving = store.save();
+  await until(() => store.blocked);
+  assert.equal(store.content.cell, '我的(未保存)', '等的时候照样看得见自己改的');
+  file.refuse = null;
+  assert.equal(await saving, null);
+  assert.deepEqual([file.cell, store.blocked, store.saving], ['我的', false, false]);
+
+  file.refuse = [423, { error: 'file is in use' }];
+  typeInto(store, '不要了');
+  const given = store.save();
+  await until(() => store.blocked && store.giveUp);
+  store.giveUp();
+  assert.equal(await given, null);
+  assert.deepEqual([file.cell, store.content.cell, store.blocked, store.saving], ['我的', '我的', false, false]);
+});
+
+// 场景:改完马上切走页签。期望:存上;被占用时内容留着,不会跟着文档一起丢掉。
+test('leaving a preview saves the input and keeps the file until it is stored', async () => {
+  const { file, store } = disk();
+  const documents = createOpenDocuments({ create: () => store, keepMs: 10 });
+  const opened = documents.acquire({}, 'C:/w', 'a.xlsx');
+  await tick();
+  file.refuse = [423, { error: 'file is in use' }];
+  typeInto(store, '我的');
+  opened.release();
+  await tick(60);
+  assert.deepEqual([documents.size(), store.blocked], [1, true]);
+  file.refuse = null;
+  await until(() => documents.size() === 0);
+  assert.equal(file.cell, '我的');
 });
 
 const newComment = (paragraph = 3) => ({ edit: { action: 'add_comment', paragraph } });
@@ -140,8 +256,6 @@ test('a refused change says why and leaves everything in place', async () => {
   assert.equal(editProblemMessage(store.drafts.get(NEW_COMMENT).problem), '在文件里找不到选中的文字，请换一处选择');
   file.refuse = [409, { error: 'changed since' }];
   assert.equal(editProblemMessage(await store.undo()), '同一处之后又被改过，无法撤销');
-  file.refuse = [423, { error: 'file is in use' }];
-  assert.equal(editProblemMessage(await store.edit([])), '文件正被其他程序占用，请关闭后再试');
   assert.deepEqual([file.reads, store.saving, store.drafts.get(NEW_COMMENT).text], [1, false, '请核对']);
 });
 

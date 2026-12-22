@@ -10,6 +10,11 @@
   top: 8px;
   left: 50%;
   z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 16px);
   padding: 4px 10px;
   border: 1px solid var(--ace-border);
   border-radius: 999px;
@@ -19,6 +24,9 @@
   font-size: 12px;
   transform: translateX(-50%);
 }
+.ace-document-outdated > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ace-document-outdated button { flex: none; color: var(--ace-accent); }
+.ace-document-outdated button:hover { text-decoration: underline; }
 .ace-document-requests {
   overflow: hidden;
 }
@@ -195,6 +203,40 @@ article.ace-document-comment:focus-visible { box-shadow: inset 0 0 0 1px rgba(va
   color: var(--ace-fg);
   font-size: 12px;
 }
+.ace-document-format {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--ace-border-soft);
+  background: var(--ace-surface);
+  color: var(--ace-fg-2);
+  font-size: 12px;
+}
+.ace-document-format-gap { width: 8px; }
+.ace-document-fill-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.6);
+}
+.ace-document-fill-icon[data-empty] {
+  background: linear-gradient(to top right, transparent 45%, var(--ace-danger) 45% 55%, transparent 55%) !important;
+}
+.ace-document-format-choice {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ace-document-format-choice > :last-child { color: var(--ace-fg-mute); font-variant-numeric: tabular-nums; }
+.ace-document-format-choice:hover { background: var(--ace-surface-hi); }
+.ace-document-format-choice[aria-pressed="true"] { color: var(--ace-accent); }
 .ace-sheet-address {
   flex: 0 0 auto;
   min-width: 56px;
@@ -210,6 +252,44 @@ article.ace-document-comment:focus-visible { box-shadow: inset 0 0 0 1px rgba(va
   text-overflow: ellipsis;
   white-space: pre;
   user-select: text;
+}
+textarea.ace-sheet-content {
+  height: 18px;
+  max-height: 96px;
+  resize: none;
+  line-height: 18px;
+  outline: none;
+  field-sizing: content;
+}
+.ace-sheet-bar:has(textarea.ace-sheet-content) { height: auto; min-height: 32px; }
+/* 一直贴在选中的格子上接收按键,开始输入才看得见。 */
+.ace-sheet-field {
+  position: absolute;
+  z-index: 2;
+  width: 0;
+  padding: 1px 4px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: #fff;
+  color: #000;
+  line-height: 1.4;
+  outline: 2px solid var(--ace-accent);
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
+  white-space: pre;
+  field-sizing: content;
+}
+.ace-sheet-field[data-open] { opacity: 1; pointer-events: auto; }
+.ace-sheet-problem {
+  position: absolute;
+  z-index: 3;
+  padding: 4px 8px;
+  border: 1px solid var(--ace-danger);
+  border-radius: 6px;
+  background: var(--ace-surface);
+  color: var(--ace-danger);
+  font-size: 12px;
 }
 .ace-sheet-action {
   display: inline-flex;
@@ -230,6 +310,8 @@ article.ace-document-comment:focus-visible { box-shadow: inset 0 0 0 1px rgba(va
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 控件里选区的层级很高,圈在它自己里面,才盖不住输入框。 */
+.ace-sheet-area > .ace-side-spreadsheet-preview { isolation: isolate; }
 /* 控件自带的「新建工作表」和选区角上的填充柄都会改动内容,预览里不放。 */
 .ace-side-spreadsheet-preview .x-spreadsheet-bottombar .x-spreadsheet-menu > li:first-child > .x-spreadsheet-icon,
 .ace-side-spreadsheet-preview .x-spreadsheet-selector-corner {

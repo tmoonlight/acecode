@@ -1,5 +1,6 @@
 // 幻灯片编辑器的小控件:图标按钮、贴着按钮的弹层、颜色、字号。
 import { useEffect, useRef, useState } from 'react';
+import '../../styles/slide-controls.css';
 import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { AnchoredMenu } from '../AnchoredMenu.jsx';
 import { VsIcon } from '../Icon.jsx';

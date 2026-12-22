@@ -9,9 +9,12 @@ export function columnName(column) {
 
 export const cellName = (row, column) => `${columnName(column)}${row + 1}`;
 
-export const rangeName = ({ sri, sci, eri, eci }) => (
-  sri === eri && sci === eci ? cellName(sri, sci) : `${cellName(sri, sci)}:${cellName(eri, eci)}`
-);
+// wholeColumns、wholeRows:点表头选中的整列、整行(sheetGrid.js 的 area)。
+export function rangeName({ sri, sci, eri, eci, wholeColumns = false, wholeRows = false }) {
+  if (wholeColumns) return wholeRows ? 'A:XFD' : `${columnName(sci)}:${columnName(eci)}`;
+  if (wholeRows) return `${sri + 1}:${eri + 1}`;
+  return sri === eri && sci === eci ? cellName(sri, sci) : `${cellName(sri, sci)}:${cellName(eri, eci)}`;
+}
 
 const columnIndex = (name) => [...name].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1;
 
