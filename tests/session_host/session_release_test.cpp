@@ -325,3 +325,34 @@ TEST_F(SessionReleaseTest, ReleaseRacingWithRequestsNeverHandsOutAClosedSession)
     }
     EXPECT_EQ(pings, sent.load());
 }
+
+// 场景:后台不停地放同一个会话,四个请求同时不停地来取它(不发消息,放和恢复的次数比上一条多得多)。
+// 期望:会话一直存在,每次都取得到。
+// 回归表现:先查「在不在内存里」、再查「是不是刚放掉的」,两步之间会话正好被别的请求恢复好,两边都查
+// 不到就当成会话不存在;刚恢复好又立刻被放掉时同样取空。表现为偶尔一条消息发不出去,CI 上时过时不过。
+TEST_F(SessionReleaseTest, RequestsAlwaysFindASessionThatIsBeingReleasedAndRestored) {
+    // 每放一次都有一个空窗,放够这么多次才压得到;机器很忙时按时间收尾,不强求次数。
+    constexpr int kReleases = 60;
+    const auto id = finished_session(loop_options());
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    std::atomic<int> released{0};
+    std::atomic<int> missing{0};
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> requests;
+    for (int worker = 0; worker < 4; ++worker) {
+        requests.emplace_back([&] {
+            while (!stop.load()) {
+                if (!registry->acquire_or_restore(id)) ++missing;
+                std::this_thread::yield();
+            }
+        });
+    }
+    while (released.load() < kReleases && std::chrono::steady_clock::now() < deadline) {
+        if (release(id) == IdleRelease::Released) ++released;
+    }
+    stop.store(true);
+    for (auto& request : requests) request.join();
+
+    EXPECT_GT(released.load(), 0);
+    EXPECT_EQ(missing.load(), 0) << "放了 " << released.load() << " 次";
+}

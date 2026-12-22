@@ -194,23 +194,28 @@ SessionRegistry::IdleRelease SessionRegistry::release_idle_session(const std::st
 }
 
 std::shared_ptr<SessionEntry> SessionRegistry::acquire_or_restore(const std::string& id) {
-    if (auto entry = acquire(id)) return entry;
-    SessionOptions options;
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        const auto* released = find_released_locked(id);
-        if (!released) return nullptr;
-        options.cwd = released->cwd;
-        options.workspace_hash = released->workspace_hash;
-        options.no_workspace = released->no_workspace;
+    // 恢复好到取出来之间会话可能又被放掉,那就再恢复一次。会话被删掉时两边都查不到,进程要
+    // 退出时恢复会失败,所以这个循环总会结束。
+    while (true) {
+        SessionOptions options;
+        {
+            // 两处必须在同一次持锁里查:放和恢复都在 mu_ 里把会话从一处挪到另一处,分两次查的话,
+            // 中间正好挪完,就会两边都查不到,把还在的会话当成不存在。
+            std::lock_guard<std::mutex> lock(mu_);
+            if (const auto found = entries_.find(id); found != entries_.end()) return found->second;
+            const auto* released = find_released_locked(id);
+            if (!released) return nullptr;
+            options.cwd = released->cwd;
+            options.workspace_hash = released->workspace_hash;
+            options.no_workspace = released->no_workspace;
+        }
+        try {
+            if (!resume(id, options)) return nullptr;
+        } catch (const std::exception& error) {
+            LOG_WARN("[registry] failed to restore released session " + id + ": " + error.what());
+            return nullptr;
+        }
     }
-    try {
-        if (!resume(id, options)) return nullptr;
-    } catch (const std::exception& error) {
-        LOG_WARN("[registry] failed to restore released session " + id + ": " + error.what());
-        return nullptr;
-    }
-    return acquire(id);
 }
 
 const SessionOptions* SessionRegistry::find_released_locked(const std::string& id) const {
