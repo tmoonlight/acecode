@@ -204,6 +204,7 @@ private:
         auto inner = comparison(depth + 1);
         while (take(',')) inner = binary(",", std::move(inner), comparison(depth + 1)); // 引用的并集
         if (!take(')')) fail("a closing parenthesis is missing");
+        inner.grouped = true;
         return inner;
     }
 

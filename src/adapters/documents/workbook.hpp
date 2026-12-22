@@ -55,6 +55,7 @@ public:
     const std::vector<WorkbookTable>& tables() const { return tables_; }
     const std::vector<WorkbookPivot>& pivots() const { return pivots_; }
     bool date1904() const { return date1904_; }
+    bool uses_shown_precision() const { return shown_precision_; }   // 以显示的精度计算
     int external_count() const { return external_count_; }
 
     int find_sheet(const std::string& name) const;      // 不分大小写,没有返回 -1
@@ -82,6 +83,7 @@ private:
     std::vector<WorkbookTable> tables_;
     std::vector<WorkbookPivot> pivots_;
     bool date1904_ = false;
+    bool shown_precision_ = false;
     int external_count_ = 0;
     mutable std::vector<std::unique_ptr<Sheet>> parsed_;
     mutable std::optional<std::vector<std::string>> strings_;

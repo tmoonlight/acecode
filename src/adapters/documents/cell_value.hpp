@@ -37,6 +37,14 @@ CellValue value_from_typing(std::string text, bool date1904);
 
 // 序号写成 2026-12-22 / 2026-12-22 13:45 / 13:45:30。超出能表示的范围返回 nullopt。
 std::optional<std::string> serial_text(double serial, bool date1904, const std::string& number_format);
+// 公历日期与天数互换(1970-01-01 是 0)。
+struct CivilDate {
+    long long year;
+    int month;
+    int day;
+};
+long long days_from_civil(long long year, int month, int day);
+CivilDate civil_from_days(long long days);
 bool is_date_format(const std::string& number_format);
 
 // 给模型看的一格:文字容易被看成别的类型时前面加单引号,有换行等特殊内容时写成带引号的 JSON 字符串。

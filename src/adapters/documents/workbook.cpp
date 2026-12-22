@@ -103,6 +103,10 @@ std::unique_ptr<Workbook> Workbook::load(const Package& package, std::string* er
     }
     const auto date = doc->child(doc->root(), "workbookPr");
     out->date1904_ = date >= 0 && is_true(doc->node(date).value("date1904"));
+    if (const int calc = doc->child(doc->root(), "calcPr"); calc >= 0) {
+        const auto full = doc->node(calc).value("fullPrecision");
+        out->shown_precision_ = full == "0" || full == "false";
+    }
     out->external_count_ = static_cast<int>(doc->children(doc->child(doc->root(), "externalReferences"), "externalReference").size());
 
     std::map<std::string, Relationship> links;

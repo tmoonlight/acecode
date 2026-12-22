@@ -256,8 +256,8 @@ ToolImpl create_xlsx_read_tool() {
 ToolImpl create_xlsx_edit_tool() {
     auto tool = make_tool("xlsx_edit",
         "Change cells and comments of an Excel .xlsx or .xlsm file in place. Everything that is not edited stays exactly as it was, including charts, pivot "
-        "tables and macros, so prefer this over a script. If one edit fails, nothing is saved. Formulas that depend on a change lose their old "
-        "result until the file is opened in Excel.",
+        "tables and macros, so prefer this over a script. If one edit fails, nothing is saved. Formulas that depend on a change are "
+        "recalculated; the few that cannot be are named in the result and stay without a value until the file is opened in Excel.",
         {{"file_path", text_property(kSheet.file_path)}, {"revision", text_property("From xlsx_read or the last xlsx_edit.")},
          {"edits", documents::sheet_edit_schema()}}, {"file_path", "revision", "edits"});
     tool.execute = [](const std::string& arguments, const ToolContext& ctx) { return edit_document(kSheet, arguments, ctx); };

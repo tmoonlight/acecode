@@ -44,6 +44,7 @@ public:
         case Kind::Table: table(node); break;
         case Kind::Function:
             if (changes_every_time(node.text)) out_.anywhere = true;
+            if ((node.text == "SUMIF" || node.text == "AVERAGEIF") && node.children.size() == 3) resized(node, sheet, depth);
             break;
         case Kind::Binary:
             // A1:INDEX(…) 这种范围的另一头要算了才知道。
@@ -76,14 +77,31 @@ private:
         for (int i = first; i <= last; ++i) out_.ranges.push_back({i, *range});
     }
 
-    void name(const FormulaNode& node, int sheet, int depth) {
-        int scope = sheet;
-        if (!node.sheet.empty()) scope = workbook_.find_sheet(node.sheet);
-        const WorkbookName* found = nullptr;
-        for (const auto& item : workbook_.names()) {
-            if (!same_name(item.name, node.text) || (item.sheet >= 0 && item.sheet != scope)) continue;
-            if (!found || item.sheet >= 0) found = &item;
+    // SUMIF(A1:A9,…,B1) 加的是 B1:B9:第三个参数只看左上角,大小照第一个。
+    void resized(const FormulaNode& node, int sheet, int depth) {
+        const auto range_of = [&](const FormulaNode& item) -> std::optional<SheetRange> {
+            if (item.kind != Kind::Reference && item.kind != Kind::Name && item.kind != Kind::Table) return std::nullopt;
+            InputReader inner(workbook_, at_, rows_, columns_);
+            inner.read(item, sheet, depth);
+            const auto found = inner.take();
+            return found.ranges.size() == 1 && !found.anywhere ? std::optional<SheetRange>(found.ranges[0]) : std::nullopt;
+        };
+        const auto tested = range_of(node.children[0]);
+        auto summed = range_of(node.children[2]);
+        if (!tested || !summed) {
+            out_.anywhere = true;
+            return;
         }
+        auto& last = summed->range.last;
+        const auto& first = summed->range.first;
+        // 表格的列连标题行也算在里面,所以往下多算一行。
+        last.row = std::min(kMaxRow, std::max(last.row, first.row + tested->range.last.row - tested->range.first.row + 1));
+        last.column = std::min(kMaxColumn, std::max(last.column, first.column + tested->range.last.column - tested->range.first.column));
+        out_.ranges.push_back(*summed);
+    }
+
+    void name(const FormulaNode& node, int sheet, int depth) {
+        const auto* found = find_name(workbook_, node, sheet);
         if (!found) {
             // 整张表也可以直接写名字。
             if (const auto* table = workbook_.find_table(node.text)) out_.ranges.push_back({table->sheet, table->range});
@@ -147,6 +165,16 @@ private:
 };
 
 } // namespace
+
+const WorkbookName* find_name(const Workbook& workbook, const FormulaNode& node, int sheet) {
+    const int scope = node.sheet.empty() ? sheet : workbook.find_sheet(node.sheet);
+    const WorkbookName* found = nullptr;
+    for (const auto& item : workbook.names()) {
+        if (!same_name(item.name, node.text) || (item.sheet >= 0 && item.sheet != scope)) continue;
+        if (!found || item.sheet >= 0) found = &item;
+    }
+    return found;
+}
 
 FormulaInputs formula_inputs(const Workbook& workbook, const Formula& formula, SheetCellAt at, int rows, int columns) {
     InputReader reader(workbook, at, rows, columns);

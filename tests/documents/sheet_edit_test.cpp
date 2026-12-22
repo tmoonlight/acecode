@@ -62,20 +62,34 @@ TEST(DocumentsSheetRead, SaysWhereItStopped) {
 }
 
 // 场景:改一个被公式引用的数。期望:只动这张表、有受影响公式的另一张表和 workbook.xml;图表、透视表、批注、共享文字等逐字节不变;
-// 受影响的公式没有旧结果了,没受影响的结果还在;workbook.xml 写上打开时全部重算。
-TEST(DocumentsSheetEdit, ChangesOneCellAndDropsStaleResults) {
+// 受影响的公式换成新结果,算不了的(INDIRECT、动态数组)去掉旧结果并说明;没受影响的不动;workbook.xml 写上打开时全部重算。
+TEST(DocumentsSheetEdit, ChangesOneCellAndUpdatesTheFormulas) {
     const auto edited = edit_sheet(xlsx(), {set("销售", "B2", 100)});
     ASSERT_TRUE(edited.result.ok) << edited.result.error;
     EXPECT_EQ(changed_parts(xlsx(), edited.bytes), (std::set<std::string>{"xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"}));
     EXPECT_NE(part_of(edited.bytes, "xl/workbook.xml").find("fullCalcOnLoad=\"1\""), std::string::npos);
     EXPECT_EQ(cell(edited.bytes, "销售", "B2"), "100");
-    for (const auto* address : {"D2", "B8", "D8", "B9", "B12"}) EXPECT_NE(cell(edited.bytes, "销售", address).find("not calculated yet"), std::string::npos) << address;
-    for (const auto* address : {"B1", "B2", "B3", "B4", "H1"}) EXPECT_NE(cell(edited.bytes, "汇总 表", address).find("not calculated yet"), std::string::npos) << address;
+    const auto result = [&edited](const char* sheet, const char* address) {
+        const auto text = cell(edited.bytes, sheet, address);
+        const auto at = text.find(" → ");
+        return at == std::string::npos ? text : text.substr(at + std::string(" → ").size());
+    };
+    EXPECT_EQ(result("销售", "D2"), "350") << "表格的本行公式";
+    EXPECT_EQ(result("销售", "B8"), "133");
+    EXPECT_EQ(result("销售", "D8"), "474");
+    EXPECT_EQ(result("销售", "B9"), "0.75187969924812") << "共享公式";
+    EXPECT_EQ(result("销售", "B12"), "0.037593984962406");
+    EXPECT_EQ(result("汇总 表", "B1"), "266") << "别的工作表";
+    EXPECT_EQ(result("汇总 表", "B2"), "134") << "经过名称";
+    EXPECT_EQ(result("汇总 表", "B3"), "400") << "下游的下游";
+    for (const auto* address : {"B4", "H1"}) EXPECT_EQ(result("汇总 表", address), "not calculated yet") << address;
     EXPECT_NE(cell(edited.bytes, "销售", "D3").find("→ 34"), std::string::npos) << "别的行的公式没受影响";
     EXPECT_EQ(cell(edited.bytes, "汇总 表", "B5"), "=SUM(D1:D3) → 6");
     EXPECT_EQ(cell(edited.bytes, "汇总 表", "H3"), "") << "动态数组铺开的旧结果也要去掉";
     ASSERT_EQ(edited.result.warnings.size(), 1u);
-    EXPECT_NE(edited.result.warnings.front().find("销售!B8"), std::string::npos) << edited.result.warnings.front();
+    EXPECT_NE(edited.result.warnings.front().find("2 formulas depend"), std::string::npos) << edited.result.warnings.front();
+    EXPECT_NE(edited.result.warnings.front().find("汇总 表!B4, H1"), std::string::npos) << edited.result.warnings.front();
+    EXPECT_NE(edited.result.after.find("10 formulas were recalculated: 销售!D2 = 350; 销售!B8 = 133;"), std::string::npos) << edited.result.after;
     // 条件格式、数据验证、图表引用都在。
     const auto sheet = part_of(edited.bytes, "xl/worksheets/sheet1.xml");
     const auto before = part_of(xlsx(), "xl/worksheets/sheet1.xml");
@@ -95,7 +109,7 @@ TEST(DocumentsSheetEdit, KeepsValueTypes) {
     const auto edited = edit_sheet(xlsx(), {set("隐藏页", "B2", {{"00123", 7, "2026-12-22", true}, {"=SUM(C2,1)", nullptr, "两行\n文字", "'=不是公式"}, {"2026-12-22 13:45", -0.25, "", "a&b<c>"}})});
     ASSERT_TRUE(edited.result.ok) << edited.result.error;
     EXPECT_EQ(cell(edited.bytes, "隐藏页", "B2:E2"), "'00123 | C2: 7 | D2: 2026-12-22 | E2: TRUE");
-    EXPECT_EQ(cell(edited.bytes, "隐藏页", "B3:E3"), "=SUM(C2,1) → not calculated yet | D3: \"两行\\n文字\" | E3: '=不是公式");
+    EXPECT_EQ(cell(edited.bytes, "隐藏页", "B3:E3"), "=SUM(C2,1) → 8 | D3: \"两行\\n文字\" | E3: '=不是公式");
     EXPECT_EQ(cell(edited.bytes, "隐藏页", "B4:E4"), "2026-12-22 13:45 | C4: -0.25 | E4: a&b<c>");
     EXPECT_EQ(changed_parts(xlsx(), edited.bytes).count("xl/sharedStrings.xml"), 0u);
     const auto xml = part_of(edited.bytes, "xl/worksheets/sheet4.xml");
@@ -224,7 +238,7 @@ TEST(DocumentsSheetEdit, UnderstandsTypedValues) {
     json edit{{"action", "set_cells"}, {"cell", "A1"}, {"typed", true}, {"values", {{"1,234.5", "15%", "2026/12/22", "true", "'007", "=1+1", "普通文字", "3-4"}}}};
     const auto edited = edit_sheet(source, json::array({edit}));
     ASSERT_TRUE(edited.result.ok) << edited.result.error;
-    EXPECT_EQ(cell(edited.bytes, "表", "A1:G1"), "1234.5 | B1: 0.15 | C1: 2026-12-22 | D1: TRUE | E1: '007 | F1: =1+1 → not calculated yet | G1: 普通文字");
+    EXPECT_EQ(cell(edited.bytes, "表", "A1:G1"), "1234.5 | B1: 0.15 | C1: 2026-12-22 | D1: TRUE | E1: '007 | F1: =1+1 → 2 | G1: 普通文字");
 }
 
 // 场景:样例之外的真实工作簿,由环境变量 ACE_DOCUMENTS_SAMPLES 指定目录,平时跳过。

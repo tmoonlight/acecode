@@ -3604,8 +3604,8 @@ occurrence, also across paragraphs up to `to`. Blanks do not count in either:
 and is only looked at when `match` occurs more than once. It answers
 `{"revision","base","comments_only","undo","redo"}`: `base` is the revision the
 change was made on, and `comments_only` means the drawn content did not change.
-For an Excel file `changes` holds the cells that differ, including formulas that
-lost their result: `{"styles"?,"sheets":[{"name","cells"}]}` in the form of
+For an Excel file `changes` holds the cells that differ, including formulas with
+a new result and those that lost theirs because only Excel can calculate them: `{"styles"?,"sheets":[{"name","cells"}]}` in the form of
 `/api/documents/workbook`; a cell that is gone is `[row, column, 0, "", null]`.
 It is missing when the file has to be read again (more than 20,000 cells).
 `POST /api/documents/undo` with `{"cwd","path","redo"?}` answers the same. When

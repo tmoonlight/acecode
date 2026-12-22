@@ -7,7 +7,7 @@
 | 部分 | 位置 | 负责 |
 | --- | --- | --- |
 | 包读写 | [src/adapters/ooxml/](../src/adapters/ooxml) | zip 包、按原文位置改 XML、整份替换、新旧文字对齐;PPT 也用它 |
-| Word、Excel | [src/adapters/documents/](../src/adapters/documents) | `word_*` 读写段落,`sheet_*` 读写单元格,`formula*` 解析公式、找受影响的公式,`document_check` 存盘前检查 |
+| Word、Excel | [src/adapters/documents/](../src/adapters/documents) | `word_*` 读写段落,`sheet_*` 读写单元格,`formula*`、`calc_cells` 解析公式、找受影响的公式、计算结果,`document_check` 存盘前检查 |
 | 入口 | [office_edits.hpp](../src/adapters/documents/office_edits.hpp) | `apply_document_edits`:页面和对话工具执行的是同一套指令 |
 | 工具 | [documents_tool.cpp](../src/adapters/tool/documents_tool.cpp) | `docx_read` / `docx_edit` / `xlsx_read` / `xlsx_edit`,三个入口都有 |
 | 存盘 | [office_document.cpp](../src/adapters/tool/office_document.cpp) | 文件锁、版本比对、检查点、整份替换;各格式只提供自己的检查 |
@@ -28,6 +28,8 @@
 | 向 AI 提要求(8d65d137) | 18,949,753 | 9,527,484 | 28,477,237(+229,514) | 未量 |
 | 文件自带批注(9cf58665) | 未分别记 | 未分别记 | +349,535(另有并入的定时任务改动 18,161,单独量过,不算在内) | 未量 |
 | Excel 手动编辑(0222cbdd) | 未分别记 | 未分别记 | +370,909(同上) | 未量 |
+| Word 手动编辑(dfca4a3a) | 未分别记 | 未分别记 | +373,040(同上) | 3,453,650(+41,384) |
+@@SIZE@@
 
 ## 对话工具的规则
 
@@ -48,12 +50,34 @@
 ### Excel
 
 - 值的类型由 JSON 决定:`"00123"` 是文字,`123` 是数字,`"2026-12-22"` 是日期,`=` 开头是公式。页面里人打的字走 `typed`,照 Excel 的习惯认。
-- **改了一格,受影响的公式结果都去掉**([formula_links.cpp](../src/adapters/documents/formula_links.cpp)),读出来是 `not calculated yet`,工作簿写上打开时全部重算。引用位置要算了才知道的(`INDIRECT`、`OFFSET`、外部工作簿、不认识的名称)一律算受影响:多算一条没有坏处,留一个过期的数字有。
+- **改了一格,受影响的公式要么换成新结果,要么去掉结果**([formula_links.cpp](../src/adapters/documents/formula_links.cpp) 找出来,「公式计算」一节算),去掉的读出来是 `not calculated yet`,工作簿写上打开时全部重算。引用位置要算了才知道的(`INDIRECT`、`OFFSET`、外部工作簿、不认识的名称)一律算受影响:多算一条没有坏处,留一个过期的数字有。
 - **共享公式只有第一格存着原文**,改掉那一格要把原文移交给下一格,否则 Excel 打开时这一串全部丢失。
 - 表格的标题行和表格部件里的列名要同时改,对不上时 Excel 报文件损坏。
 - 公式写进去之前先解析并核对工作表名、表格列名、参数个数:有语法错误的公式会让 Excel 打不开整个文件,不是只坏一格。新函数在文件里要带 `_xlfn.` 前缀,读写时自动换算。
 - 拒绝写入的位置:合并区域里面的格子、数组公式的一部分、透视表、受保护的工作表。结果会铺开到多格的函数(`UNIQUE`、`SORT`、`FILTER`)暂不支持写入。
 - 没写地址的行和单元格(有的导出程序省掉 `r`)按先后数位置,改动时补上。
+
+### 公式计算
+
+[formula_eval.cpp](../src/adapters/documents/formula_eval.cpp)(运算和函数)、[formula_rules.cpp](../src/adapters/documents/formula_rules.cpp)(Excel 的取舍规则)、[calc_cells.cpp](../src/adapters/documents/calc_cells.cpp)(按列读单元格)。
+
+**原则:要么与 Excel 一样,要么不算。** 拿不准就抛 `Unsupported`,这一格和用到它的格子都显示「待重算」,由 Excel 打开时算。显示错的数字比不显示更糟,加函数或放宽规则之前先用 `office_formulas.py` 与真 Excel 逐条比。
+
+- 支持:四则、乘方、百分号、比较、`&`,跨工作表引用、名称、表格列,以及 SUM、AVERAGE、COUNT、COUNTA、MIN、MAX、IF、IFERROR、AND、OR、NOT、ROUND、ROUNDUP、ROUNDDOWN、ABS、INT、MOD、SUMIF(S)、COUNTIF(S)、AVERAGEIF(S)、VLOOKUP、INDEX、MATCH、LEFT、RIGHT、MID、LEN、TRIM、CONCATENATE、DATE、YEAR、MONTH、DAY。
+- 不算:别的函数、数组公式、内容本身是公式的名称、循环引用、每次都变的(TODAY、NOW、RAND)、用 1904 日期或「以显示的精度计算」的工作簿、打开了 Lotus 1-2-3 计算规则的工作表。
+- 没走到的分支不影响结果:`IF(A1>0,B1,SUMPRODUCT(…))` 条件成立时照样算得出来。
+- 与上次的结果一样的格子不动,一个字节都不改。
+- 一次最多看约六千万个格子,到了就停,剩下的「待重算」。
+
+照 Excel 实测(16.0,中国区域)写进去、容易想当然改错的规则:
+
+- 比较大小先按十五位有效数字。公式**最后一步**是加减、外面没有括号,而结果小到只剩误差时归零:`=0.1+0.2-0.3` 是 0,`=(0.1+0.2-0.3)` 不是。SUM 的最后一个数同样处理,SUMIF 不处理。
+- ROUND 系列和 INT 先取十五位再舍入。`0^0` 是 `#NUM!`。MOD 的商太大时是 `#NUM!`,上限附近不算。
+- 文字当数字用时,只认普通的写法(`"12.5"`、`" 3 "`)。`"5%"`、`"1,234"`、`"1/2"`、`"12月22日"`、`"5 A"`(上午五点)Excel 也认,但随系统区域变,一律不算。
+- COUNTIF、SUMIF 的条件 `5` 也匹配写成文字的 5;`"="` 只算真的空格子,`""` 连空文字也算。求和区域**只看左上角,大小照条件区域**,找受影响的公式时也要按这个大小找。
+- VLOOKUP、MATCH 精确查找按完整的二进制值比,不按十五位;近似查找遇到没排好序的不算,结果取决于 Excel 从哪里开始找。
+- 一个区域里有两种不同的错误时,先报哪个说不准,不算。
+- 写 `=DATE(…)` 进常规格式的格子,显示的是日期序号,Excel 里手输时会顺带换成日期格式,这里不换。
 
 ### 存盘前的检查
 
@@ -97,7 +121,7 @@
 - 「套用表格格式」的底色、条件格式不画;中文大写数字的格式显示成阿拉伯数字。
 - 数字格式的四舍五入按 Excel 的十五位有效数字来,格式库照二进制的值算会差一。
 
-性能:5 万个非空单元格的工作簿(2026-12-22,开发机),第一次打开约 1.4 秒(大部分是后台读文件),再打开约 0.3 秒;改一格到存好并显示结果 0.54 到 0.59 秒。
+性能:5 万个非空单元格的工作簿(2026-12-22,开发机),第一次打开约 1.4 秒(大部分是后台读文件),再打开约 0.3 秒;改一格到存好并显示结果 0.54 到 0.59 秒。同一份里 15,000 条公式全部重算 0.04 秒。
 
 ## 在预览里改 Word
 
@@ -122,13 +146,14 @@
 - **Word 的段落编号只有后台一份**。后台给的是每段开头带编号书签的副本,预览库把书签画成带 id 的 span,页面照着记到段落上,自己不数。**不要**改成在页面上按先后数:文本框、页眉、脚注里也有段落,数着数着就错开。副本同时去掉表格里的内容控件外壳,预览库不认,里面的字会整格不见。
 - 选中的内容带上位置和版本号发给 AI(`source.place`、`content_revision` 前 12 位),写法与 `docx_read` / `xlsx_read` 相同,AI 不用重读就能改。单元格引用写地址、公式和结果,不是只有文字。
 - 编号只画当前版本的:文件变过以后原来的位置不可靠,编号收起。
-- 表格控件(x-data-spreadsheet)自带的算式引擎一律关掉:它认得的函数很少,算出来的不可信。没有结果的公式显示「待重算」。它挂在 window 上的监听从不解绑,`sheetGrid.js` 创建时记下来、销毁时摘掉。
+- 表格控件(x-data-spreadsheet)自带的算式引擎一律关掉:它认得的函数很少,算出来的不可信。文件里没有结果的公式显示「待重算」,结果由后台算。它挂在 window 上的监听从不解绑,`sheetGrid.js` 创建时记下来、销毁时摘掉。
 
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
 - 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(提要求 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;批注和撤销是 `test-document-comments.mjs`,改单元格是 `test-sheet-editing.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
 - **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。单元格的格式用 `tests/scripts/office_looks.py` 与 Excel 逐格比对(先用 `ACE_DOCUMENTS_VIEWS=<目录>` 让 `DocumentsSheetViewSamples` 写出预览内容)。
+- **改公式计算**:在 `tests/scripts/office_formulas.txt` 里加公式,用 `office_formulas.py` 让 Excel 算好存进 `formulas.xlsx`,单测 `DocumentsFormulaResults.MatchExcel` 逐条比。行首的 `?` 表示有意留给 Excel,没标的必须算出来。同一组的 `MatchStoredResultsInSampleWorkbooks` 用 `ACE_DOCUMENTS_SAMPLES=<目录>` 比一批工作簿里存着的结果,并列出算不了的是哪些函数。
 
 | 日期 | 内容 | 结果 |
 | --- | --- | --- |
@@ -140,5 +165,7 @@
 | 2026-12-22 | 显示出来的字:同一批工作簿,加上 54 种常用数字格式 × 18 个值、Excel 的内置格式编号 | 除了超过 21 位的数、中文大写数字、`[>=100]` 这类条件遇到负数,全部一致 |
 | 2026-12-22 | 就地改段落:同一批 Word 文件 61 份,没有锁住且有文字的 1955 段 | 1954 段对得上原文,可以改;1 段(开头是分页符)点开会说明原因 |
 | 2026-12-22 | 每份 Word 样例改十来处、合并段落、按位置改格式之后,以及浏览器里改完的文件 | 50 份全部能打开,没有修复提示 |
+| 2026-12-22 | 公式计算:挑选的 754 条,随机生成的 4516 条,Office 模板里的 9916 条 | 算出来的 635、3947、194 条与 Excel 全部一致,其余留给 Excel。模板里算不了的多数来自两份贷款表,它们的名称里写的又是公式 |
+| 2026-12-22 | 单测、模板和随机公式的工作簿改完存出后,存进去的公式结果与 Excel 重算的比 | 65 份,没有不一致的 |
 
 没有验证过:LibreOffice 存出的 Word 文件、WPS 打开改过的文件(含批注怎样显示)、macOS 版 Office。

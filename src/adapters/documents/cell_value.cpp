@@ -24,31 +24,6 @@ std::string trimmed(const std::string& text) {
     return text.substr(begin, text.find_last_not_of(" \t\r\n") - begin + 1);
 }
 
-// 公历日期与天数互换(1970-01-01 是 0)。
-long long days_from_civil(long long year, int month, int day) {
-    year -= month <= 2;
-    const long long era = (year >= 0 ? year : year - 399) / 400;
-    const auto of_era = static_cast<long long>(year - era * 400);
-    const long long of_year = (153LL * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-    return era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468;
-}
-
-struct Civil {
-    long long year;
-    int month;
-    int day;
-};
-Civil civil_from_days(long long days) {
-    days += 719468;
-    const long long era = (days >= 0 ? days : days - 146096) / 146097;
-    const long long of_era = days - era * 146097;
-    const long long year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365;
-    const long long of_year = of_era - (365 * year + year / 4 - year / 100);
-    const long long m = (5 * of_year + 2) / 153;
-    const int month = static_cast<int>(m < 10 ? m + 3 : m - 9);
-    return {year + era * 400 + (month <= 2), month, static_cast<int>(of_year - (153 * m + 2) / 5 + 1)};
-}
-
 int month_days(long long year, int month) {
     static constexpr std::array<int, 12> kDays{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -203,6 +178,25 @@ int escaped_code(const std::string& text, std::size_t at) {
 
 } // namespace
 
+long long days_from_civil(long long year, int month, int day) {
+    year -= month <= 2;
+    const long long era = (year >= 0 ? year : year - 399) / 400;
+    const long long of_era = year - era * 400;
+    const long long of_year = (153LL * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    return era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468;
+}
+
+CivilDate civil_from_days(long long days) {
+    days += 719468;
+    const long long era = (days >= 0 ? days : days - 146096) / 146097;
+    const long long of_era = days - era * 146097;
+    const long long year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365;
+    const long long of_year = of_era - (365 * year + year / 4 - year / 100);
+    const long long m = (5 * of_year + 2) / 153;
+    const int month = static_cast<int>(m < 10 ? m + 3 : m - 9);
+    return {year + era * 400 + (month <= 2), month, static_cast<int>(of_year - (153 * m + 2) / 5 + 1)};
+}
+
 CellValue CellValue::of_number(double value, Shape shape) {
     CellValue out;
     out.kind = Kind::Number;
@@ -318,7 +312,7 @@ std::optional<std::string> serial_text(double serial, bool date1904, const std::
                       seconds / 60 % 60, seconds % 60);
         return std::string(buffer);
     }
-    Civil date{};
+    CivilDate date{};
     if (date1904) date = civil_from_days(day + days_from_civil(1904, 1, 1));
     else if (day == 60) date = {1900, 2, 29};
     else date = civil_from_days(day + days_from_civil(1899, 12, 30) + (day < 60 ? 1 : 0));

@@ -31,6 +31,9 @@ struct FormulaInputs {
 };
 FormulaInputs formula_inputs(const Workbook& workbook, const Formula& formula, SheetCellAt at, int rows = 0, int columns = 0);
 
+// 公式里写的名称指的是哪一个:只在这张工作表里有效的优先。没有返回空指针。
+const WorkbookName* find_name(const Workbook& workbook, const FormulaNode& node, int sheet);
+
 class FormulaLinks {
 public:
     // 读出全部公式。有工作表读不了时 error 写原因。

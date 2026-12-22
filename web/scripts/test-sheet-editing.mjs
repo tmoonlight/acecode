@@ -54,10 +54,11 @@ await runDocumentTest(async ({ page, api, shot, changeElsewhere, sheetView, form
   const parts = changedParts(before, zipParts(book));
   check('only the worksheet and what recalculation needs changed', parts.every((name) => /^(\[Content_Types\]\.xml|xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|calcChain\.xml|worksheets\/sheet\d\.xml))$/.test(name)), parts);
   // 2
-  check('formulas that used it have no old result', (await inFile('D2')).kind === '?' && (await inFile('B8')).kind === '?' && (await inFile('D3')).kind === 'n', [await inFile('D2'), await inFile('B8'), await inFile('D3')]);
+  const results = [await inFile('D2'), await inFile('B8'), await inFile('D3')];
+  check('formulas that used it have their new results', results.map((cell) => cell.value).join() === '47.25,46.5,34', results);
   await clickCell('B8');
-  check('the preview keeps the formula of a stale cell', await formula() === '=SUM(B2:B5)', await formula());
-  await shot('sheet-2-stale');
+  check('the preview keeps the formula of a recalculated cell', await formula() === '=SUM(B2:B5)', await formula());
+  await shot('sheet-2-recalculated');
 
   // 直接打字替换;Tab 往右。
   await clickCell('B3');

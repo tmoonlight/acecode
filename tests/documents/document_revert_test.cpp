@@ -100,7 +100,7 @@ TEST(DocumentsRevert, BringsBackWordComments) {
 }
 
 // 场景:用户改了一个数字(有公式依赖它)并把一格标成黄色,AI 又改了别的格子和格式,然后用户撤销。
-// 期望:自己改的两格回到原来的值和格式,AI 改的还在;依赖它们的公式不留旧结果。
+// 期望:自己改的两格回到原来的值和格式,AI 改的还在;依赖它们的公式按现在的数字重新算。
 // 回归:公式的旧结果是按修改之前的数字算的,AI 改过别的数字之后再放回去就是错的。
 TEST(DocumentsRevert, KeepsWhatWasChangedElsewhereInExcel) {
     const auto source = fixture("features.xlsx");
@@ -114,10 +114,7 @@ TEST(DocumentsRevert, KeepsWhatWasChangedElsewhereInExcel) {
     const auto after = part_of(undone, "xl/worksheets/sheet1.xml");
     const auto a3 = before.substr(before.find("<c r=\"A3\""), 30);
     EXPECT_NE(after.find(a3), std::string::npos) << a3;
-    std::size_t waiting = 0;
-    const auto now = contents(DocumentKind::Sheet, undone);
-    for (const auto& [at, item] : now.at("销售").items()) if (item[0] != "" && item[1] == "") ++waiting;
-    EXPECT_GT(waiting, 0u);
+    EXPECT_EQ(cell(undone, "销售", "B8"), "=SUM(B2:B5) → 42");
 }
 
 // 场景:覆盖了一组共享公式的首格,AI 又改了别处,然后撤销。期望:整组公式都和原来一样。

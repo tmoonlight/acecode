@@ -9,6 +9,13 @@ bad = 0
 def report(p, *what):
     global bad; bad += 1
     if bad < 60: print(os.path.basename(p), *what)
+ERRORS = {-2146826281: '#DIV/0!', -2146826246: '#N/A', -2146826259: '#NAME?', -2146826288: '#NULL!', -2146826252: '#NUM!', -2146826265: '#REF!', -2146826273: '#VALUE!'}
+def same_result(mine, v):
+    if isinstance(v, bool): return mine == str(int(v))
+    if isinstance(v, int) and v in ERRORS: return mine == ERRORS[v]
+    if not isinstance(v, (int, float)): return mine.replace('\r\n', '\n') == str(v or '').replace('\r\n', '\n')
+    try: return abs(float(mine) - v) <= abs(v) * 1e-14
+    except ValueError: return False
 def norm(f): return f.replace(' ', '').replace('\r\n', '\n').upper()
 def ours(p):
     try: return json.load(open(p + '.json', encoding='utf-8'))
@@ -43,8 +50,11 @@ def excel(app, p):
                     short = lambda t: re.sub(r'(?:[^\W\d][\w.]*)?\[\[#THISROW\],\[([^\]]*)\]\]', r'[@\1]', norm(t)).replace('[@[', '[@').replace(']]', ']')
                     if short('=' + got[0]) != re.sub(r'@(?=[A-Z])', '', short(f)): report(p, s.Name, a, 'formula', got[0], '|', f)
                     if v == -2146826259: report(p, s.Name, a, '#NAME?', f)
+                    # 我们写进去的结果(没有结果的是待重算),与 Excel 自己算的比
+                    if got[1] and not re.search(r'TODAY|NOW|RAND', f) and not same_result(got[1], v): report(p, s.Name, a, 'result', got[1], v, f)
                 elif isinstance(v, (int, float)) and not isinstance(v, bool):
                     if v < 0 and int(v) in range(-2146826300, -2146826200): continue
+                    if got[1] == '' and s.Range(a).HasArray: continue # 数组公式铺开的旧结果,去掉了等 Excel 算
                     try: ok = abs(float(got[1]) - v) <= abs(v) * 1e-14
                     except ValueError: ok = got[1].startswith('#')
                     if not ok: report(p, s.Name, a, 'value', got[1], v)

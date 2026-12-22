@@ -1,5 +1,6 @@
 #include "sheet_edit.hpp"
 
+#include "formula_eval.hpp"
 #include "formula_links.hpp"
 #include "ooxml/edit_params.hpp"
 #include "ooxml/package_parts.hpp"
@@ -21,6 +22,7 @@ using Done = std::string; // 做了什么,一句英文
 
 constexpr long long kMaxCells = 200000;
 constexpr std::size_t kMaxReportBytes = 6 * 1024;
+constexpr std::size_t kMaxListedResults = 12;
 constexpr std::size_t kMaxTextLength = 32767;
 constexpr std::size_t kMaxFormulaLength = 8192;
 
@@ -110,8 +112,7 @@ public:
             FormulaLinks links(*workbook_, &error);
             if (!error.empty()) fail(error);
             formulas_changed = hand_over_shared_formulas();
-            const auto stale = links.affected(changed);
-            for (const auto& cell : stale) drop_result(cell);
+            const auto stale = recalculate(changed, links.affected(changed));
             if (links.count() || formulas_changed) recalculate_on_load();
             report_stale(stale, result);
         }
@@ -618,6 +619,31 @@ private:
         return out;
     }
 
+    // 能算的写上新结果,算不了的去掉旧结果。返回受影响而又没算出来的。
+    std::vector<SheetCellAt> recalculate(const std::vector<SheetCellAt>& changed, const std::vector<SheetCellAt>& stale) {
+        std::vector<std::pair<SheetCellAt, CellValue>> results;
+        std::vector<SheetCellAt> left;
+        {
+            FormulaCalculator calculator(*workbook_, changes_, stale); // 算的时候 changes_ 不能动
+            for (const auto& cell : changed) if (auto value = calculator.result(cell)) results.push_back({cell, std::move(*value)});
+            for (const auto& cell : stale) {
+                if (auto value = calculator.result(cell)) results.push_back({cell, std::move(*value)});
+                else left.push_back(cell);
+            }
+        }
+        for (const auto& cell : left) drop_result(cell);
+        for (auto& [at, value] : results) {
+            const auto& source = sheet(at.sheet);
+            const auto* cell = source.find(at.at);
+            const auto known = changes_[at.sheet].find(at.at);
+            const bool own = known != changes_[at.sheet].end() && known->second.new_content();
+            if (!own && cell && workbook_->value(source, *cell) == value) continue; // 与原来的结果一样
+            if (!own) recalculated_.push_back(at);
+            changes_[at.sheet][at.at].result = std::move(value);
+        }
+        return left;
+    }
+
     void drop_result(const SheetCellAt& at) {
         const auto& source = sheet(at.sheet);
         const auto* cell = source.find(at.at);
@@ -717,7 +743,23 @@ private:
             if (!now->sheet(area.sheet, &error)) fail(error);
             out += "Sheet \"" + sheet_info(area.sheet).name + "\"\n" + describe_cells(*now, area.sheet, area.range, kMaxReportBytes);
         }
-        return out;
+        return out + recalculated(*now);
+    }
+
+    // 别处跟着变了的公式,带上新结果。
+    std::string recalculated(const Workbook& now) const {
+        if (recalculated_.empty()) return {};
+        const auto count = recalculated_.size();
+        std::string out = std::to_string(count) + (count == 1 ? " formula was" : " formulas were") + " recalculated:";
+        for (std::size_t i = 0; i < count; ++i) {
+            if (i == kMaxListedResults) return out + "; and " + std::to_string(count - i) + " more\n";
+            const auto& at = recalculated_[i];
+            const auto* source = now.sheet(at.sheet);
+            const auto* cell = source ? source->find(at.at) : nullptr;
+            if (!cell) continue;
+            out += (i ? "; " : " ") + address(at.sheet, at.at) + " = " + described_value(now.value(*source, *cell), now.date1904(), now.styles().number_format(cell->style));
+        }
+        return out + "\n";
     }
 
     Package& package_;
@@ -726,6 +768,7 @@ private:
     std::map<int, Guard> guards_;
     std::map<std::string, std::vector<std::string>> columns_; // 表格部件 → 改过之后的列名
     std::vector<SheetRange> touched_;
+    std::vector<SheetCellAt> recalculated_;                   // 结果变了的别处的公式
     std::optional<SheetCommentEditor> comments_;
 };
 

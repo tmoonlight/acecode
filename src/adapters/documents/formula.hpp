@@ -36,6 +36,7 @@ struct FormulaNode {
     std::string text;                   // 文字、错误值、名称、函数名(大写,去掉 _xlfn. 前缀)、运算符
     std::string sheet;                  // Name:前面写的工作表名
     std::vector<std::string> columns;   // Table:方括号里的各项,原样
+    bool grouped = false;               // 外面有括号
     std::size_t begin = 0;              // Table:在公式里的位置(连同表名)
     std::size_t end = 0;
     FormulaRef ref;

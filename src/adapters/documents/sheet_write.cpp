@@ -34,6 +34,24 @@ CellBody value_body(const std::string& prefix, const CellValue& value, bool resu
     return {"inlineStr", "<" + prefix + "is><" + prefix + "t xml:space=\"preserve\">" + text + "</" + prefix + "t></" + prefix + "is>"};
 }
 
+// 新填的内容;是公式时后面跟着算好的结果。
+CellBody new_body(const std::string& prefix, const CellChange& change) {
+    auto out = value_body(prefix, *change.value, false);
+    if (change.value->kind != CellValue::Kind::Formula || !change.result) return out;
+    const auto result = value_body(prefix, *change.result, true);
+    return {result.type, out.content + result.content};
+}
+
+// 撤销换回来的公式不带结果,补上重新算的。
+std::string with_result(const std::string& prefix, const std::string& raw, const std::optional<CellValue>& result) {
+    const auto open = raw.find('>');
+    const auto close = raw.rfind("</");
+    if (!result || result->kind == CellValue::Kind::Blank || open == std::string::npos || close == std::string::npos || close < open) return raw;
+    const auto body = value_body(prefix, *result, true);
+    const auto type = body.type.empty() ? std::string{} : " t=\"" + body.type + "\"";
+    return raw.substr(0, open) + type + raw.substr(open, close - open) + body.content + raw.substr(close);
+}
+
 class CellWriter {
 public:
     CellWriter(const Sheet& sheet, const CellChanges& changes) : sheet_(sheet), changes_(changes), text_(sheet.text()), prefix_(sheet.prefix()) {}
@@ -150,18 +168,18 @@ private:
     }
 
     std::string new_cell(CellAt at, const CellChange& change, int row_style) const {
-        if (change.raw) return *change.raw;
-        const auto body = change.value ? value_body(prefix_, *change.value, false) : CellBody{};
+        if (change.raw) return with_result(prefix_, *change.raw, change.result);
+        const auto body = change.value ? new_body(prefix_, change) : CellBody{};
         const int style = change.style.value_or(row_style ? row_style : sheet_.column_style(at.column));
         if (body.content.empty() && !change.style) return {};
         return element(at, style, body.type, {}, body.content);
     }
 
     std::string changed_cell(const SheetCell& cell, const CellChange& change) const {
-        if (change.raw) return *change.raw;
+        if (change.raw) return with_result(prefix_, *change.raw, change.result);
         const int style = change.style.value_or(cell.style);
         if (change.value) {
-            const auto body = value_body(prefix_, *change.value, false);
+            const auto body = new_body(prefix_, change);
             return element(cell.at, style, body.type, {}, body.content);
         }
         XmlTag tag;
