@@ -129,8 +129,12 @@ target_include_directories(acecode_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/tests
     ${CMAKE_SOURCE_DIR}/external/cpp-mcp/common)
 target_link_libraries(acecode_unit_tests PRIVATE acecode_include_roots)
-if(WIN32 OR APPLE)
+if(TARGET acecode_computer_use_native)
     target_link_libraries(acecode_unit_tests PRIVATE acecode_computer_use_native)
+    if(ACECODE_COMPUTER_USE_LINUX_AVAILABLE)
+        set_source_files_properties(computer_use/native_linux_test.cpp computer_use/linux_keyboard_test.cpp
+            PROPERTIES COMPILE_DEFINITIONS ACECODE_HAS_COMPUTER_USE_LINUX=1)
+    endif()
     add_dependencies(acecode_unit_tests acecode-computer-use)
     # Runtime tests resolve their sidecar beside the test executable as the
     # production daemon does, including multi-configuration generators.
@@ -149,6 +153,9 @@ if(WIN32 OR APPLE)
         OUTPUT_NAME acecode-computer-use RUNTIME_OUTPUT_DIRECTORY "${_computer_broker_dir}")
     add_executable(computer_use_broker_smoke EXCLUDE_FROM_ALL
         ${ACECODE_COMPUTER_USE_BROKER_SMOKE_SOURCES})
+    if(ACECODE_COMPUTER_USE_LINUX_AVAILABLE)
+        target_compile_definitions(computer_use_broker_smoke PRIVATE ACECODE_HAS_COMPUTER_USE_LINUX=1)
+    endif()
     target_link_libraries(computer_use_broker_smoke PRIVATE acecode_include_roots)
     if(WIN32)
         target_link_libraries(computer_use_broker_smoke PRIVATE advapi32)
@@ -157,6 +164,30 @@ if(WIN32 OR APPLE)
     set_target_properties(computer_use_broker_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${_computer_broker_dir}")
     add_dependencies(computer_use_broker_smoke computer_use_broker_fixture)
+endif()
+if(UNIX AND NOT APPLE AND ACECODE_COMPUTER_USE_LINUX_AVAILABLE)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME computer_use_linux_helper_lifecycle
+            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/computer_use/linux_helper_test.py
+                $<TARGET_FILE:acecode-computer-use>)
+        set_tests_properties(computer_use_linux_helper_lifecycle PROPERTIES
+            LABELS "unit" TIMEOUT 30 RUN_SERIAL TRUE)
+    endif()
+    add_executable(computer_use_native_linux_smoke EXCLUDE_FROM_ALL
+        ${CMAKE_CURRENT_SOURCE_DIR}/computer_use/helpers/native_linux_smoke.cpp
+        ${ACECODE_COMPUTER_USE_RUNTIME_SOURCE}
+        ${ACECODE_COMPUTER_USE_AVAILABILITY_SOURCE}
+        ${ACECODE_COMPUTER_USE_PROCESS_SOURCE})
+    target_compile_definitions(computer_use_native_linux_smoke PRIVATE ACECODE_HAS_COMPUTER_USE_LINUX=1)
+    target_link_libraries(computer_use_native_linux_smoke PRIVATE
+        acecode_computer_use_native nlohmann_json::nlohmann_json PkgConfig::ACECODE_X11_COMPUTER_USE)
+    target_include_directories(computer_use_native_linux_smoke PRIVATE ${CMAKE_SOURCE_DIR}/src/adapters)
+    add_dependencies(computer_use_native_linux_smoke acecode-computer-use)
+    add_custom_command(TARGET computer_use_native_linux_smoke POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:acecode-computer-use>
+            $<TARGET_FILE_DIR:computer_use_native_linux_smoke>/acecode-computer-use
+        VERBATIM)
 endif()
 if(WIN32)
     # Opt-in native fixture: operates only on its own disposable test window.

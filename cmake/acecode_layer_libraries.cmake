@@ -110,12 +110,15 @@ target_link_libraries(acecode_domain PUBLIC acecode_base_core
 
 acecode_collect_group_sources(_adapters adapters)
 list(REMOVE_ITEM _adapters ${ACECODE_COMPUTER_USE_MAIN_SOURCE}
-    ${ACECODE_COMPUTER_USE_WINDOWS_SOURCES})
+    ${ACECODE_COMPUTER_USE_WINDOWS_SOURCES} ${ACECODE_COMPUTER_USE_LINUX_ALL_SOURCES})
 if(NOT WIN32)
     list(APPEND ACECODE_INACTIVE_SOURCES ${ACECODE_COMPUTER_USE_WINDOWS_SOURCES})
 endif()
 if(NOT WIN32 AND NOT APPLE)
     list(APPEND ACECODE_INACTIVE_SOURCES ${ACECODE_COMPUTER_USE_MAIN_SOURCE})
+endif()
+if(NOT ACECODE_COMPUTER_USE_LINUX_AVAILABLE)
+    list(APPEND ACECODE_INACTIVE_SOURCES ${ACECODE_COMPUTER_USE_LINUX_ALL_SOURCES})
 endif()
 acecode_add_layer_library(acecode_adapters adapters ${_adapters})
 target_link_libraries(acecode_adapters PUBLIC acecode_domain acecode_base_host

@@ -5561,8 +5561,8 @@ models.
 ### Computer use settings
 
 `GET /api/config/computer-use` returns `enabled` (default `false`),
-`supported` (Windows or macOS 14+), `platform` (`windows`, `macos`,
-or `linux`), `pointer_style` (`ace` by default, or `plain`), and `pointer_color`
+`supported` (Windows, macOS 14+, or Linux X11/XWayland/KDE KWin Wayland builds), `platform`
+(`windows`, `macos`, or `linux`), `pointer_style` (`ace` by default, or `plain`), and `pointer_color`
 (default `#2563eb`). `PUT` accepts any subset of boolean `enabled`,
 `pointer_style`, and `pointer_color`; omitted fields keep their current values.
 Colors must be six-digit `#RRGGBB` and are normalized to lowercase. Both
@@ -5580,8 +5580,14 @@ On macOS, `availability` contains `supported`, `minimum_macos` (`14.0`),
 Each permission is `granted`, `required`, or `unknown`; both must be granted for
 `ready: true`. Missing helpers, unsupported systems, failed probes and timeouts
 include an `error` code. Non-macOS permission states are `not_required`.
-`enabled` remains the saved user intent and does not imply system authorization.
-GET, PUT and readiness refreshes never request system permission.
+On Linux, `availability` additionally reports `display_server` (`wayland`, `x11` or
+`none`), `session_type` (`wayland`, `x11` or `xwayland`), optional `backend`
+(`kwin_wayland` when the KDE KWin Wayland backend is active), `extensions`
+readiness and `atspi` (`available` or `unavailable`); KDE Plasma 6 Wayland
+sessions with the required KWin protocols are supported, while other native
+Wayland-only sessions report `COMPUTER_USE_WAYLAND_UNSUPPORTED`. `enabled`
+remains the saved user intent and does not imply system authorization. GET, PUT
+and readiness refreshes never request system permission.
 
 Authenticated `POST /api/config/computer-use/permissions` accepts exactly one
 field: `{"permission":"accessibility"}` or `{"permission":"screen_recording"}`.

@@ -260,7 +260,7 @@ def print_dry_run(repo: Path, build_dir: Path, staging: Path, platform: str,
     print("Would stage package files and run structural/runtime checks.")
     if "tui" in targets or platform != "darwin":
         components = ["models_dev_registry", "default_seed_bundle"]
-        if platform in ("windows", "darwin"):
+        if platform in ("windows", "darwin", "linux"):
             components.append("computer_use_runtime")
         if platform == "darwin":
             components.append("ios_simulator_runtime")
@@ -347,7 +347,7 @@ def stage(report: Report, repo: Path, build_dir: Path, staging: Path,
 
     if "tui" in targets or platform != "darwin":
         components = ["models_dev_registry", "default_seed_bundle"]
-        if platform in ("windows", "darwin"):
+        if platform in ("windows", "darwin", "linux"):
             components.append("computer_use_runtime")
         if platform == "darwin":
             components.append("ios_simulator_runtime")
@@ -362,7 +362,7 @@ def stage(report: Report, repo: Path, build_dir: Path, staging: Path,
 
 def structural_checks(report: Report, repo: Path, staging: Path,
                       platform: str, targets: list[str]) -> None:
-    if platform == "windows" or (platform == "darwin" and "tui" in targets):
+    if platform in ("windows", "linux") or (platform == "darwin" and "tui" in targets):
         helper = staging / ("acecode-computer-use.exe" if platform == "windows" else "acecode-computer-use")
         if helper.is_file() and helper.stat().st_size > 0 and (platform == "windows" or os.access(helper, os.X_OK)):
             report.add("computer use runtime adjacency", "pass")

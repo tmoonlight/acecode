@@ -270,7 +270,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libx11-dev libxtst-dev libxfixes-dev libxcomposite-dev libxext-dev libxrandr-dev libxkbcommon-dev libatspi2.0-dev libwayland-dev libdbus-1-dev
 
       - name: Download web UI
         uses: actions/download-artifact@v4
@@ -639,6 +639,9 @@ jobs:
             test -x "$package_dir/acecode-ios-sim"
             test -x "build/ACECode.app/Contents/MacOS/acecode-computer-use"
             test -x "build/ACECode.app/Contents/MacOS/acecode-ios-sim"
+          elif [ "$RUNNER_OS" = "Linux" ] && [ "${{ matrix.id }}" != "linux-armv7" ]; then
+            cmake --install build --config MinSizeRel --prefix "$PWD/$package_dir" --component computer_use_runtime
+            test -x "$package_dir/acecode-computer-use"
           fi
           validate_models_dev_registry "$package_dir/share/acecode/models_dev"
           python3 scripts/verify_seed_bundle.py \
@@ -675,6 +678,9 @@ jobs:
           python3 scripts/verify_seed_bundle.py \
             --source assets/seed \
             --packaged "$extracted_package/share/acecode/seed"
+          if [ "$RUNNER_OS" = "Linux" ] && [ "${{ matrix.id }}" != "linux-armv7" ]; then
+            test -x "$extracted_package/acecode-computer-use"
+          fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             test -x "$extracted_package/acecode-computer-use"
             test -x "$extracted_package/acecode-ios-sim"

@@ -20,7 +20,8 @@ for target in linux-x64 linux-arm64; do
     printf '%s\n' \
         '#!/usr/bin/env bash' \
         'exit 0' > "$package_dir/acecode-desktop"
-    chmod 0755 "$package_dir/acecode" "$package_dir/acecode-desktop"
+    printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$package_dir/acecode-computer-use"
+    chmod 0755 "$package_dir/acecode" "$package_dir/acecode-desktop" "$package_dir/acecode-computer-use"
 
     output_zip="$temporary_root/acecode-9.8.7-$target-update.zip"
     bash "$create_script" \
@@ -33,6 +34,7 @@ for target in linux-x64 linux-arm64; do
     unzip -q "$output_zip" -d "$extracted_root"
     test -x "$extracted_root/acecode-$target/acecode"
     test -x "$extracted_root/acecode-$target/acecode-desktop"
+    test -x "$extracted_root/acecode-$target/acecode-computer-use"
 done
 
 chmod 0644 "$temporary_root/acecode-linux-arm64/acecode"

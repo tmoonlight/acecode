@@ -56,7 +56,7 @@ bool apply_computer_use_settings(AppConfig& config,
         }
     }
     if (patch.contains("enabled") && next.enabled && !computer_use_supported()) {
-        error = "Computer Use requires Windows or macOS 14 or later";
+        error = "Computer Use is not supported on this platform or build";
         return false;
     }
     config.computer_use = next;

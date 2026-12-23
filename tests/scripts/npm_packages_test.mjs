@@ -33,6 +33,7 @@ function fixture(t) {
     resources(dir);
     write(dir, platform.startsWith('windows') ? 'acecode.exe' : 'acecode');
     if (platform.startsWith('windows')) write(dir, 'acecode-computer-use.exe', 'computer-use-runtime');
+    if (platform.startsWith('linux')) write(dir, 'acecode-computer-use', 'computer-use-runtime');
     if (platform.startsWith('macos')) {
       write(dir, 'acecode-computer-use', 'computer-use-runtime');
       write(dir, 'acecode-ios-sim', 'ios-simulator-runtime');
@@ -62,6 +63,10 @@ test('all six npm platforms preserve bridge assets and exclude runtime state', (
     const helper = path.join(output, 'platform', npmPlatform, 'acecode-computer-use.exe');
     if (platform.startsWith('windows')) {
       assert.equal(fs.readFileSync(helper, 'utf8'), 'computer-use-runtime');
+    } else if (platform.startsWith('linux')) {
+      const linuxHelper = path.join(output, 'platform', npmPlatform, 'acecode-computer-use');
+      assert.equal(fs.readFileSync(linuxHelper, 'utf8'), 'computer-use-runtime');
+      assert.notEqual(fs.statSync(linuxHelper).mode & 0o111, 0);
     } else {
       assert.equal(fs.existsSync(helper), false);
     }
@@ -108,6 +113,17 @@ test('empty Windows Computer Use runtime rejects npm packaging', (t) => {
   const result = run();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /windows-x64.*Computer Use runtime/);
+});
+
+test('missing or empty Linux Computer Use runtime rejects npm packaging', (t) => {
+  for (const state of ['missing', 'empty']) {
+    const { input, run } = fixture(t);
+    if (state === 'missing') fs.unlinkSync(path.join(input, 'acecode-linux-arm64/acecode-computer-use'));
+    else write(input, 'acecode-linux-x64/acecode-computer-use', '');
+    const result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /linux-(arm64|armv7|x64).*acecode-computer-use|acecode-linux-(x64|arm64).*Computer Use runtime/);
+  }
 });
 
 test('missing macOS Computer Use runtime rejects npm packaging', (t) => {
