@@ -77,3 +77,4 @@
 - [x] 9.5 「让 AI 改」「引用」「批注」合并成一个「添加批注」,文字选填,不写就是单纯引用;`/api/documents/edit-suggestion` 与 `/api/slides/edit-suggestion` 一起删除
 - [x] 9.6 批注气泡改成一条整体轮廓,只转角度指向内容;表格栏的数字格式显示图标和类型名,字号带单位
 - [x] 9.7 不写文字的引用也有编号、气泡和高亮,所有预览(含幻灯片、网页)走同一套;`test-html-annotations.mjs` 等浏览器脚本覆盖
+- [x] 9.8 Word 预览按分页符、段前分页和分节换页,页数和每段的页码与真 Word 一致;`wordPages.test.js` 与 `test-document-preview.mjs` 覆盖

@@ -1,0 +1,89 @@
+// Word 预览的分页。预览库只认得一种写法:正文段落里直接放着的第一个分页符。其余的(段前分页、一段里的第二个分页符、
+// 修订和链接里的分页符)都会漏掉,后面的内容接着上一页画;「连续」的分节反而会被拆成两页。
+// 这里在画之前把文档整理成它认得的样子:凡是要换页的地方,都是上一段末尾的一个分页符。
+const SPLIT_INSIDE = new Set(['run', 'hyperlink', 'smartTag', 'inserted']);
+const MARKS = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd']);
+const MAX_STYLE_DEPTH = 20;
+
+const pageBreakRun = () => ({ type: 'run', children: [{ type: 'break', break: 'page' }] });
+const visible = (node) => !MARKS.has(node.type) && !node.fieldRun && (node.type === 'text' ? !!node.text
+  : SPLIT_INSIDE.has(node.type) ? node.children.some(visible) : true);
+
+// 按分页符切开。Word 上次排版留下的自动换页记号去掉:改过文件以后它就不准了。
+function splitAtPageBreaks(children) {
+  const pieces = [[]];
+  for (const child of children) {
+    if (child.type === 'break' && child.break === 'lastRenderedPageBreak') continue;
+    if (child.type === 'break' && child.break === 'page') pieces.push([]);
+    else if (SPLIT_INSIDE.has(child.type)) {
+      const parts = splitAtPageBreaks(child.children);
+      parts.forEach((part, index) => {
+        if (index) pieces.push([]);
+        if (part.length || parts.length === 1) pieces.at(-1).push({ ...child, children: part });
+      });
+    } else pieces.at(-1).push(child);
+  }
+  return pieces;
+}
+
+// 样式里的「段前分页」,自己没写的看上级样式。
+function pageStartingStyles(styles) {
+  const byId = new Map(styles.filter(({ id }) => id != null).map((style) => [style.id, style]));
+  const resolve = (style) => {
+    for (let depth = 0; style && depth < MAX_STYLE_DEPTH; depth += 1) {
+      const own = style.paragraphProps?.pageBreakBefore;
+      if (own != null) return own;
+      style = byId.get(style.basedOn);
+    }
+    return false;
+  };
+  return new Set([...byId.values()].filter(resolve).map(({ id }) => id));
+}
+
+export function arrangePages({ documentPart: { body }, stylesPart }) {
+  const styles = stylesPart?.styles ?? [];
+  const starting = pageStartingStyles(styles);
+  // 换页由这里统一安排,不让库再按样式拆一次。
+  for (const { paragraphProps } of styles) if (paragraphProps) paragraphProps.pageBreakBefore = false;
+  // 一节从哪里开始,写在它自己末尾的分节设置里。
+  const sections = [...body.children.map(({ sectionProps }) => sectionProps).filter(Boolean), body.props];
+  let section = 0;
+  let fresh = true; // 正在一页的开头
+  const blocks = [];
+  const breakPage = () => {
+    if (blocks.at(-1)?.type === 'paragraph') blocks.at(-1).children.push(pageBreakRun());
+    else blocks.push({ type: 'paragraph', cssStyle: { display: 'none' }, children: [pageBreakRun()] });
+    fresh = true;
+  };
+  const add = (block) => { blocks.push(block); fresh = false; };
+
+  for (const block of body.children) {
+    // 表格第一格里的段前分页,整张表换到下一页。
+    const first = block.type === 'table' ? block.children[0]?.children[0]?.children[0] : block;
+    if (first?.type === 'paragraph' && (first.pageBreakBefore ?? starting.has(first.styleName)) && !fresh) breakPage();
+    if (block.type !== 'paragraph') {
+      add(block);
+      continue;
+    }
+    const pieces = splitAtPageBreaks(block.children);
+    const main = Math.max(0, pieces.findIndex((piece) => piece.some(visible)));
+    // 段落编号的书签和列表序号跟着有字的那一截走。
+    if (main) pieces[main].unshift(...pieces[0].filter(({ type }) => MARKS.has(type)));
+    const ends = pieces.length > 1 && !pieces.at(-1).some(visible); // 分页符就在段尾:下一页从下一段开始
+    const count = pieces.length - (ends ? 1 : 0);
+    for (let index = 0; index < count; index += 1) {
+      add({
+        ...block,
+        children: main && !index ? pieces[0].filter(({ type }) => !MARKS.has(type)) : pieces[index],
+        sectionProps: index === count - 1 ? block.sectionProps : undefined,
+        ...(index !== main && { numbering: { id: 'none', level: 0 } }),
+      });
+      if (index < count - 1 || ends) breakPage();
+    }
+    if (block.sectionProps) {
+      section += 1;
+      if (sections[section]?.type !== 'continuous' && !fresh) breakPage();
+    }
+  }
+  body.children = blocks;
+}

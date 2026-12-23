@@ -8,14 +8,29 @@
 //   3. 一起发送后模型拿到位置和版本号,按它直接改得动;改完两个预览自己换成新内容,编号收起,看到的位置不变;
 //   4. 别的程序改了文件:预览跟着变;写到一半的文件不会把预览弄坏;正在写批注时先不换;
 //   5. 切到别的文件再回来,停在原来的工作表和滚动位置;删掉的文件、设了密码的文件说明原因;
-//   6. 代码和 Markdown 的批注也有编号气泡,指着选中的字。
+//   6. 代码和 Markdown 的批注也有编号气泡,指着选中的字;
+//   7. 各种写法的分页都换页,换页后的段落照样能改。
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { book, check, contentText, readBytes, repo, requests, shortHash, until, word, workspace, runDocumentTest } from './document-fixture.mjs';
 
 fs.writeFileSync(path.join(workspace, 'locked.docx'), Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600)]));
 fs.writeFileSync(path.join(workspace, 'demo.js'), 'const total = 12;\n\nfunction add(left, right) {\n  return left + right;\n}\n');
 fs.writeFileSync(path.join(workspace, 'notes.md'), '# 说明\n\n这一段写着为什么要改。\n\n- 第一条\n- 第二条\n');
+
+// 样例的正文换成几种分页写法:Ctrl+Enter、句子前面的分页符、段前分页、一段里两个、连续分节。
+const JSZip = createRequire(createRequire(import.meta.url).resolve('docx-preview'))('jszip');
+const zip = await JSZip.loadAsync(readBytes(word));
+const paged = (await zip.file('word/document.xml').async('string')).replace(/(<w:body>)[^]*(<\/w:body>)/, (_, open, close) => {
+  const p = (body, properties = '') => `<w:p>${properties && `<w:pPr>${properties}</w:pPr>`}<w:r>${body}</w:r></w:p>`;
+  const t = (text) => `<w:t>${text}</w:t>`;
+  const page = '<w:br w:type="page"/>';
+  const size = '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>';
+  return `${open}${p(t('第一页'))}${p(page)}${p(t('第二页'))}${p(page + t('第三页'))}${p(t('第四页'), '<w:pageBreakBefore/>')}`
+    + `${p(t('四') + page + t('五') + page + t('六'))}${p(t('同一页'), `<w:sectPr>${size}</w:sectPr>`)}${p(t('还是这页'))}<w:sectPr><w:type w:val="continuous"/>${size}</w:sectPr>${close}`;
+});
+fs.writeFileSync(path.join(workspace, 'pages.docx'), await zip.file('word/document.xml', paged).generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 
 await runDocumentTest(async ({
   page, idle, shot, composer, wordView, sheetView, paragraph, popover, float, annotate, marks, tips, open, request, selectWords, selectIn, clickCell, formula,
@@ -172,4 +187,19 @@ await runDocumentTest(async ({
       && (await numbers()).join() === '1,2,3') && (await tips(mark)).every((away) => away <= 2), [before, await numbers(), await tips(mark)]);
     await shot(`6-${file}-quote`);
   }
+
+  // 7
+  await open('pages.docx');
+  await paragraph(1).waitFor();
+  const shown = () => wordView.locator('section.ace-docx-preview-doc').evaluateAll((list) => list.map((node) => [...node.querySelectorAll('article p')].map((item) => item.textContent).filter(Boolean).join()));
+  const pagesWanted = ['第一页', '第二页', '第三页', '第四页,四', '五', '六,同一页,还是这页'];
+  check('every kind of page break starts a new page', await until(async () => (await shown()).join('|') === pagesWanted.join('|')), await shown());
+  await shot('7-pages');
+  await page.waitForTimeout(700); // 第一次打开会按面板大小缩放一次
+  await paragraph(5).click();
+  await wordView.locator('[contenteditable="true"]').first().waitFor();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('改过');
+  await page.keyboard.press('Control+s');
+  check('a paragraph set to start a page can still be edited', await until(async () => (await shown())[3] === '第四页改过,四') && (await shown()).length === 6, await shown());
 });

@@ -2,6 +2,7 @@
 import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore, readFile } from './documentStore.js';
 import { relocateInput, setText } from './wordEdits.js';
+import { arrangePages } from './wordPages.js';
 import { markParagraphs } from './wordParagraphs.js';
 
 const WORD_OPTIONS = Object.freeze({
@@ -10,6 +11,7 @@ const WORD_OPTIONS = Object.freeze({
   ignoreWidth: false,
   ignoreHeight: false,
   breakPages: true,
+  ignoreLastRenderedPageBreak: false, // 打开时库会把每一节都拆成一页;那种记号由 arrangePages 去掉
   renderHeaders: true,
   renderFooters: true,
   renderFootnotes: true,
@@ -21,10 +23,12 @@ let sheetTools = null;
 
 // 先画在页面外面,画好了整块换上去:自动更新时不闪、滚动位置不跳,画到一半失败时旧内容还在。
 export async function prepareWord({ blob, prefix, outline }) {
-  const { renderAsync } = await import('docx-preview');
+  const { parseAsync, renderDocument } = await import('docx-preview');
+  const parsed = await parseAsync(blob, WORD_OPTIONS);
+  arrangePages(parsed);
   const host = document.createElement('div');
   host.className = 'ace-side-docx-renderer';
-  await renderAsync(blob, host, host, WORD_OPTIONS);
+  await renderDocument(parsed, host, host, WORD_OPTIONS);
   markParagraphs(host, prefix);
   return { host, paragraphs: outline?.paragraphs, styles: outline?.styles, restricted: outline?.restricted };
 }
