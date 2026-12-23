@@ -1,12 +1,12 @@
 // Word 和 Excel 里选中内容后的浮动条。不在 pnpm test 里,用法同 test-document-preview.mjs。
 //   1. Word:条上有哪些按钮;改字号只动选中的字,选区和浮动条留着;
-//   2. 添加批注:写了文字的进输入框并编号,不写文字的是单纯引用、不编号;写的时候选中的字还标着;Esc 退出;
+//   2. 添加批注:写不写文字都进输入框,都有编号和高亮;写的时候选中的字还标着;Esc 退出;
 //   3. Excel:拖选几格出现同一条,填底色;点一格不出现;
 //   4. 别处也在改同一个文件:撤销只退自己的那一处,同一处被改过时说明原因;
 //   5. 右键菜单里也只有「添加批注」。
 import { check, runDocumentTest, until, word, workspace } from './document-fixture.mjs';
 
-await runDocumentTest(async ({ page, api, shot, changeElsewhere, composer, wordView, sheetView, paragraph, popover, float, marks, open, request, selectWords, clickCell }) => {
+await runDocumentTest(async ({ page, api, shot, changeElsewhere, composer, wordView, sheetView, paragraph, popover, float, marks, tips, open, request, selectWords, clickCell }) => {
   const query = (name) => new URLSearchParams({ cwd: workspace, path: name });
   const text = async (n) => (await api('GET', `/api/documents/outline?${query('report.docx')}`))[1].paragraphs[n - 1].text;
   const inFile = async (cell) => {
@@ -44,16 +44,18 @@ await runDocumentTest(async ({ page, api, shot, changeElsewhere, composer, wordV
   check('the words stay marked while the note is written', await until(async () => await popover.locator('textarea').evaluate((node) => node === document.activeElement)) && await marked() === '华东区', await marked());
   await shot('float-2-note');
   await request('');
-  check('an empty note is a plain quote', await until(async () => await cards('report.docx 第 7 段') === 1) && (await marks()).length === 0 && await marked() === '', await composer.innerText());
-  await selectWords(7, '华东区');
+  check('a quote without a note is numbered and highlighted', await until(async () => await cards('report.docx 第 7 段') === 1 && (await marks()).join() === '1')
+    && await page.locator('.ace-annotation-area').count() === 1 && (await tips()).every((away) => away <= 2) && await marked() === '', [await composer.innerText(), await marks()]);
+  await shot('float-2-quote');
+  await selectWords(7, '增长最快');
   await button('添加批注').click();
   await request('写全名');
-  check('a written note is numbered', await until(async () => (await marks()).join() === '1'), await marks());
+  check('a written note gets the next number', await until(async () => (await marks()).join() === '1,2'), await marks());
   await shot('float-2-done');
   await selectWords(7, '华东区');
   await button('添加批注').click();
   await popover.locator('textarea').press('Escape');
-  check('escape adds nothing', await until(async () => await popover.count() === 0) && (await marks()).join() === '1');
+  check('escape adds nothing', await until(async () => await popover.count() === 0) && (await marks()).join() === '1,2');
   check('annotating does not change the file', await text(7) === original, await text(7));
 
   // 3

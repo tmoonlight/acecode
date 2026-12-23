@@ -238,6 +238,24 @@ await run('the context sent to the chat names shapes by their id in the file', a
   store.dispose();
 });
 
+// 场景:把一个对象放进对话(连点两次),之后自己拖动它、翻到别的页。
+// 期望:只记一处,标记跟着对象走,别的页上没有。文件在别处改过后收起由 test-slide-design.mjs 测。
+await run('a quoted object stays marked while it is moved', async () => {
+  const api = fakeApi();
+  const { store } = await openStore(api);
+  const [shape] = store.slide.shapes;
+  store.select([shape.id]);
+  store.pin('k');
+  store.pin('k');
+  const [{ key, rects }] = store.pinnedPlaces();
+  assert.deepEqual([store.pins.length, key, rects.length], [1, 'k', 1]);
+  store.setRects([[shape.id, { ...rects[0], x: rects[0].x + 40 }]]);
+  assert.equal(Math.round(store.pinnedPlaces()[0].rects[0].x), Math.round(rects[0].x + 40));
+  store.goTo(1);
+  assert.deepEqual(store.pinnedPlaces(), []);
+  store.dispose();
+});
+
 await run('clicking in text finds the character, and selections cover whole lines', async () => {
   const { store } = await openStore();
   store.goTo(1);

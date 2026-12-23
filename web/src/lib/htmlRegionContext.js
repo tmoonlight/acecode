@@ -2,15 +2,14 @@
 //
 // - 框里报来的选区是不可信输入(页面脚本能伪造任何消息):只留已知字段,数字取有限值,字符串截短,
 //   元素最多 30 个。它只决定引用里写什么,不会改文件。
-// - 引用走「浏览器上下文」那条通道(type: 'browser', kind: 'region'),正文给模型看:文件路径、选区在
+// - 和选中文字是同一种引用(kind: 'region',位置写成 `region 左,上 宽x高`),编号、批注都一样。正文给模型看:文件路径、选区在
 //   页面里的位置,以及选区里每个元素的源码行号与源码片段;脚本运行时生成、源码里没有的元素带选择器
 //   和运行时的 HTML。模型用普通文件工具去改文件。
 import { lineRangeForOffsets, outerSourceText } from './htmlSourceMap.js';
-import { basenameForPath } from './selectionChatContext.js';
+import { MAX_SELECTION_CONTEXT_CHARS, createSelectionContext } from './selectionChatContext.js';
 
 export const HTML_REGION_ELEMENT_LIMIT = 30;
 const MAX_SNIPPET_CHARS = 4000;
-const MAX_CONTENT_CHARS = 60000;
 // 元素和选区的关系:整个在选区里 / 只有一部分在选区里 / 选区落在它里面。
 const RELATIONS = new Set(['inside', 'partial', 'container']);
 const RELATION_NOTES = {
@@ -18,7 +17,6 @@ const RELATION_NOTES = {
   partial: ' (only partly inside the region)',
   container: ' (the region lies inside this element)',
 };
-let regionSequence = 0;
 
 function finite(value) {
   const number = Number(value);
@@ -101,7 +99,6 @@ export function createHtmlRegionContext({
   region = null,
   source = '',
   index = null,
-  now = Date.now(),
 } = {}) {
   const normalized = normalizeHtmlRegion(region);
   if (!normalized || !path) return null;
@@ -120,19 +117,8 @@ export function createHtmlRegionContext({
   } else {
     sections.push('No element lies in the region; it covers empty page space.');
   }
-  let content = sections.join('\n\n');
-  if (content.length > MAX_CONTENT_CHARS) content = `${content.slice(0, MAX_CONTENT_CHARS)}\n[truncated]`;
-  regionSequence = (regionSequence + 1) % 0x100000;
-  const id = `html-region-${now}-${regionSequence.toString(36)}`;
-  const name = basenameForPath(path);
-  return {
-    type: 'browser',
-    kind: 'region',
-    id,
-    local_id: id,
-    label: '选区',
-    note: name,
-    content,
-    source: { page_id: '', url: '', title: name },
-  };
+  const place = `region ${page.x},${page.y} ${page.w}x${page.h}`;
+  return createSelectionContext({
+    text: sections.join('\n\n').slice(0, MAX_SELECTION_CONTEXT_CHARS), selectedText: place, path, kind: 'region', place,
+  });
 }

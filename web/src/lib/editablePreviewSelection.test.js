@@ -46,7 +46,6 @@ run('persisted rendered selections become Slate leaf ranges with annotation meta
     anchor: { path: [1, 1], offset: 0 },
     focus: { path: [1, 1], offset: 4 },
     selectionDecorationId: 'selection-1',
-    selectionAnnotated: true,
   }]);
 });
 

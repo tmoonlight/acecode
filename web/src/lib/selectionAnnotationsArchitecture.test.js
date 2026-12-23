@@ -100,20 +100,22 @@ run('composer and sent selection cards share passage numbers and grouped annotat
   assert.match(styles, /\.ace-selection-annotation-tooltip\s*\{[^}]*position:\s*fixed;/s);
 });
 
-run('plain references get source marks while only annotated groups get bubbles', () => {
+// 用户 2026-12-23 的要求:没写文字的引用也有气泡和高亮,和写了文字的走同一套。
+run('every reference gets the same marks and bubbles', () => {
   const overlay = source('components/SelectionAnnotationOverlay.jsx');
   const decorations = source('lib/selectionSourceDecorations.js');
   const contexts = source('lib/selectionChatContext.js');
   const styles = source('styles/globals.css');
   assert.match(decorations, /SELECTION_REFERENCE_MARK_CLASS/);
-  assert.match(decorations, /dataset\.selectionAnnotated = annotated/);
-  assert.match(decorations, /selectionContextsForContentRevision\(contexts, contentRevision\)/);
-  assert.match(decorations, /storedRevision === currentRevision/);
+  assert.doesNotMatch(decorations + overlay + styles, /annotated/i);
   assert.match(overlay, /contentRevision/);
   assert.match(contexts, /group\.annotationNumber = annotationNumber/);
-  assert.match(overlay, /if \(!group\.annotations\?\.length \|\| !group\.annotationNumber\) continue/);
-  // 场景:代码、Markdown、Word、Excel。期望:落点按同一套规则算。
-  for (const text of [overlay, source('components/documents/DocumentRequestMarks.jsx')]) assert.match(text, /placeAnnotationBubble\(/);
+  // 场景:Word、Excel、PPT、网页。期望:落点和画法是同一份。
+  for (const file of ['documents/DocumentRequestMarks', 'slides/SlideStage', 'HtmlPagePreview']) {
+    const text = source(`components/${file}.jsx`);
+    assert.match(text, /placeAnnotationMarks\(/, file);
+    assert.match(text, /<AnnotationMarks /, file);
+  }
   // 场景:气泡指向原文。期望:圆和尖角是同一条轮廓,只有图形跟着转,编号是正的。
   // 回归:尖角曾是另贴上去的小方块,换个方向或缩放就和圆错开。
   assert.match(overlay, /<path d=\{ANNOTATION_BUBBLE_PATH\} transform=\{`rotate\(\$\{place\.angle\}\)`\} \/>\s*<\/svg>\s*<span className="ace-selection-annotation-bubble-number">/);
@@ -121,8 +123,6 @@ run('plain references get source marks while only annotated groups get bubbles',
   // 场景:代码和 Markdown 预览。期望:气泡按预览的外框定位。回归:外框换了名字,气泡整个不出现。
   const frame = /host\?\.closest\?\.\('\.([\w-]+)'\)/.exec(overlay)[1];
   assert.match(source('components/FilePreviewContent.jsx'), new RegExp(`'relative flex-1 min-h-0 ${frame}'`));
-  assert.match(styles, /\.ace-selection-reference-mark\[data-selection-annotated="true"\]/);
-  assert.match(styles, /\[data-theme="dark"\] \.ace-selection-reference-mark\[data-selection-annotated="true"\]/);
   assert.match(styles, /\.ace-selection-annotation-bubble-tooltip\s*\{[^}]*left: calc\(100% \+ 9px\)/s);
 });
 

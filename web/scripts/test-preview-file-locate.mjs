@@ -126,7 +126,7 @@ try {
     await action.waitFor();
     assert.equal(await referenceTag.count(), 0, 'the menu alone does not add a reference');
     await action.click();
-    await page.locator('.ace-selection-action-popover textarea').press('Enter'); // 不写文字就是单纯引用
+    await page.locator('.ace-selection-action-popover textarea').press('Enter');
     await referenceTag.waitFor();
     await composer.getByRole('button', { name: '移除引用上下文', exact: true }).click();
     await referenceTag.waitFor({ state: 'detached' });

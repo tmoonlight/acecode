@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ANNOTATION_BUBBLE_PATH, annotationBubbleAngle, firstLineArea, placeAnnotationBubble } from './annotationBubble.js';
+import { ANNOTATION_BUBBLE_PATH, annotationBubbleAngle, firstLineArea, placeAnnotationBubble, placeAnnotationMarks } from './annotationBubble.js';
 
 const FRAME = { width: 600, height: 400 };
 // 尖角实际落在哪里:圆心往 angle 的方向走 17,角度 0 是正下方,顺时针为正。
@@ -54,6 +54,15 @@ test('content reaching past the frame is pointed at where it is visible', () => 
     const [x, y] = tip(placeAnnotationBubble(area, FRAME));
     assert.ok(x >= area.left - 1 && x <= FRAME.width && y >= -1 && y <= area.top + area.height + 1, JSON.stringify([x, y]));
   }
+});
+
+// 场景:三处批注,一处滚出去了,另两处是同一块。期望:滚出去的不画,同一块的两个气泡错开。
+test('marks out of view are left out and bubbles do not overlap', () => {
+  const area = { left: 100, top: 100, width: 80, height: 20 };
+  const marks = placeAnnotationMarks([{ id: 'a', areas: [area] }, { id: 'gone', areas: [{ ...area, top: 500 }] }, { id: 'b', areas: [area] }], FRAME);
+  assert.deepEqual(marks.map(({ id }) => id), ['a', 'b']);
+  const [a, b] = marks.map(({ place }) => place);
+  assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 24);
 });
 
 // 场景:Word 里选中的一句折成两行,第一行有两种字体。期望:指向第一行整行,不是第二行也不是半行。

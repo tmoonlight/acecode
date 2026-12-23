@@ -39,6 +39,18 @@ export function placeAnnotationBubble(whole, frame, taken = []) {
   return { ...center, angle: annotationBubbleAngle(center, area) };
 }
 
+// items 里每一项的 areas 是它在 frame 里的几块。看不见的去掉,其余各配一个气泡。
+export function placeAnnotationMarks(items, frame) {
+  const placed = [];
+  return items.flatMap((item) => {
+    const areas = item.areas.filter(({ left, top, width, height }) => top < frame.height && top + height > 0 && left < frame.width && left + width > 0);
+    if (!areas.length) return [];
+    const place = placeAnnotationBubble(firstLineArea(areas), frame, placed);
+    placed.push(place);
+    return [{ ...item, areas, place }];
+  });
+}
+
 // 选中的内容折成几行时,气泡指向第一行。同一行里字体不同的几段合成一块。
 export function firstLineArea(areas) {
   const [first] = areas;

@@ -7,7 +7,7 @@ import {
   normalizeHtmlRegion,
 } from './htmlRegionContext.js';
 import { indexHtmlSource } from './htmlSourceMap.js';
-import { contextPresentation, normalizeComposerContext } from './selectionChatContext.js';
+import { contextPresentation, groupSelectionAnnotationContexts, normalizeComposerContext, selectionAnnotationPresentationMap } from './selectionChatContext.js';
 
 const PAGE = [
   '<!DOCTYPE html>',
@@ -45,8 +45,8 @@ function sidOf(index, tag) {
   console.log('[pass] HTML region messages from the frame are sanitized');
 }
 
-// 场景:用户在页面上拖出一块选区,里面有一个源码里的标题、一个脚本生成的表格行,点「引用」。
-// 期望行为:引用的标签是「选区」、图标是取景框;正文写文件路径与选区位置,源码里的元素带行号与源码片段,
+// 场景:用户在页面上拖出一块选区,里面有一个源码里的标题、一个脚本生成的表格行,点「添加批注」。
+// 期望行为:引用的标签是文件名加「选区」;正文写文件路径与选区位置,源码里的元素带行号与源码片段,
 // 脚本生成的元素注明源码里没有并带选择器与运行时 HTML;经输入框的规范化后正文仍在。
 {
   const index = indexHtmlSource(PAGE, parse);
@@ -54,7 +54,6 @@ function sidOf(index, tag) {
     path: 'N:\\work\\report\\index.html',
     source: PAGE,
     index,
-    now: 1,
     region: {
       rect: { x: 80, y: 210, w: 430, h: 355, vw: 1000, vh: 800 },
       page: { x: 80, y: 1310, w: 430, h: 355 },
@@ -66,26 +65,21 @@ function sidOf(index, tag) {
       ],
     },
   });
-  assert.equal(context.type, 'browser');
-  assert.equal(context.kind, 'region');
-  assert.equal(context.label, '选区');
-  assert.equal(context.note, 'index.html');
-  assert.ok(context.content.includes('File: N:\\work\\report\\index.html'));
-  assert.ok(context.content.includes('left 80, top 1310, width 430, height 355'));
-  assert.ok(context.content.includes('1. <h2> at line 3'));
-  assert.ok(context.content.includes('<h2 class="title">季度对比</h2>'));
-  assert.ok(context.content.includes('2. <tr> rendered at runtime'));
-  assert.ok(context.content.includes('Selector: div#rows > tr:nth-of-type(4)'));
-  assert.ok(context.content.includes('Nearest element in the source: <div> at line 5'));
-  assert.ok(context.content.includes('only partly inside the region'));
-  assert.ok(context.content.includes("3. <div> rendered at runtime by the page's script, not present in the source (the region lies inside this element)"));
-  const composer = normalizeComposerContext(context);
-  assert.equal(composer.kind, 'region');
-  assert.equal(composer.content, context.content);
-  const presentation = contextPresentation(context);
-  assert.equal(presentation.icon, 'RegionSelect');
-  assert.equal(presentation.label, '选区');
-  assert.equal(presentation.title, '选区\nindex.html');
+  assert.deepEqual([context.type, context.source.kind, context.source.place], ['selection', 'region', 'region 80,1310 430x355']);
+  assert.ok(context.text.includes('File: N:\\work\\report\\index.html'));
+  assert.ok(context.text.includes('left 80, top 1310, width 430, height 355'));
+  assert.ok(context.text.includes('1. <h2> at line 3'));
+  assert.ok(context.text.includes('<h2 class="title">季度对比</h2>'));
+  assert.ok(context.text.includes('2. <tr> rendered at runtime'));
+  assert.ok(context.text.includes('Selector: div#rows > tr:nth-of-type(4)'));
+  assert.ok(context.text.includes('Nearest element in the source: <div> at line 5'));
+  assert.ok(context.text.includes('only partly inside the region'));
+  assert.ok(context.text.includes("3. <div> rendered at runtime by the page's script, not present in the source (the region lies inside this element)"));
+  assert.equal(normalizeComposerContext(context).text, context.text);
+  // 和选中文字一样编号;源码视图里没有它对应的一段,不画。
+  const presentation = contextPresentation(context, selectionAnnotationPresentationMap([context]));
+  assert.deepEqual([presentation.label, presentation.annotationNumber], ['index.html 选区', 1]);
+  assert.deepEqual(groupSelectionAnnotationContexts([context], { view: 'source' }), []);
   console.log('[pass] HTML region becomes a region reference with source lines');
 }
 
@@ -98,14 +92,14 @@ function sidOf(index, tag) {
     path: '/w/index.html', source: PAGE, index,
     region: { rect, elements: [{ sid: sidOf(index, 'h2'), tag: 'h2', duplicate: true, selector: 'h2' }] },
   });
-  assert.ok(duplicate.content.includes('rendered at runtime'));
+  assert.ok(duplicate.text.includes('rendered at runtime'));
   const wrongTag = createHtmlRegionContext({
     path: '/w/index.html', source: PAGE, index,
     region: { rect, elements: [{ sid: sidOf(index, 'h2'), tag: 'p', selector: 'p' }] },
   });
-  assert.ok(wrongTag.content.includes('rendered at runtime'));
+  assert.ok(wrongTag.text.includes('rendered at runtime'));
   const empty = createHtmlRegionContext({ path: '/w/index.html', source: PAGE, index, region: { rect, elements: [] } });
-  assert.ok(empty.content.includes('No element lies in the region'));
+  assert.ok(empty.text.includes('No element lies in the region'));
   assert.equal(createHtmlRegionContext({ path: '', source: PAGE, index, region: { rect } }), null);
   console.log('[pass] HTML region falls back to runtime descriptions when ids do not match the source');
 }

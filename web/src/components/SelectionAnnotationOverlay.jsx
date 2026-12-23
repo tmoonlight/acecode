@@ -23,7 +23,6 @@ function measuredMarkers(frame, host, groups) {
   const stale = [];
   const markers = [];
   for (const group of groups) {
-    if (!group.annotations?.length || !group.annotationNumber) continue;
     const marker = { id: group.id, number: group.annotationNumber, annotations: group.annotations };
     // 编辑器里的标记比这里晚一步画出来,所以量的时候才去找。
     const marks = group.anchor?.status === 'resolved'
@@ -49,7 +48,7 @@ function measuredMarkers(frame, host, groups) {
   return markers;
 }
 
-// place 是圆心和尖角的方向,见 lib/annotationBubble.js。
+// place 是圆心和尖角的方向,见 lib/annotationBubble.js。没写文字的没有悬停说明。
 export function AnnotationBubble({ number, annotations, place, label, title = label, stale = false }) {
   return (
     <button
@@ -63,23 +62,40 @@ export function AnnotationBubble({ number, annotations, place, label, title = la
         <path d={ANNOTATION_BUBBLE_PATH} transform={`rotate(${place.angle})`} />
       </svg>
       <span className="ace-selection-annotation-bubble-number">{number}</span>
-      <span
-        className="ace-selection-annotation-bubble-tooltip"
-        data-ace-native-overlay="overlap"
-        role="tooltip"
-      >
-        <span className="ace-selection-annotation-bubble-title">{title}</span>
-        {annotations.map((annotation, index) => (
-          <span
-            className="ace-selection-annotation-bubble-item"
-            key={annotation.id || index}
-          >
-            <span>{index + 1}</span>
-            <span>{annotation.text}</span>
-          </span>
-        ))}
-      </span>
+      {(annotations.length > 0 || stale) && (
+        <span
+          className="ace-selection-annotation-bubble-tooltip"
+          data-ace-native-overlay="overlap"
+          role="tooltip"
+        >
+          <span className="ace-selection-annotation-bubble-title">{title}</span>
+          {annotations.map((annotation, index) => (
+            <span
+              className="ace-selection-annotation-bubble-item"
+              key={annotation.id || index}
+            >
+              <span>{index + 1}</span>
+              <span>{annotation.text}</span>
+            </span>
+          ))}
+        </span>
+      )}
     </button>
+  );
+}
+
+// 编号气泡和高亮。marks 来自 lib/annotationBubble.js::placeAnnotationMarks;高亮自己画的不用 highlight。
+export function AnnotationMarks({ marks, highlight = true, className = '' }) {
+  if (!marks.length) return null;
+  return (
+    <div className={`ace-selection-annotation-layer ${className}`}>
+      {highlight && marks.map(({ id, areas }) => areas.map((area, index) => (
+        <i key={`${id}-${index}`} className="ace-annotation-area" style={area} />
+      )))}
+      {marks.map(({ id, annotationNumber, annotations, place }) => (
+        <AnnotationBubble key={id} number={annotationNumber} annotations={annotations} place={place} label={`批注 ${annotationNumber}`} />
+      ))}
+    </div>
   );
 }
 

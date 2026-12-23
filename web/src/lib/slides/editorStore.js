@@ -75,6 +75,7 @@ export class SlideEditorStore {
     this.busy = false; // 正在整份换内容:期间不接受修改
     this.hold = false; // 正在拖动或组字:这时不换内容,等下一次检查
     this.presenting = false; // 正在放映:别处改了文件也等放完再换
+    this.pins = []; // 放进对话输入框的几处在哪儿:{ key, part, shapes, ids, generation },文件在别处改过后清掉
     this.outside = null; // 别处刚改过,可以对比前后:{ deck, slides, showBefore }
   }
 
@@ -111,6 +112,7 @@ export class SlideEditorStore {
       this.adopt(deck, file, keepPlace);
       if (before && foreign) {
         const slides = changedSlides(before, this.snapshot);
+        if (slides.length) this.pins = [];
         this.outside = slides.length ? { deck: this.earlier.at(-1)?.deck, slides, showBefore: false } : null;
       }
     } catch (error) {
@@ -173,6 +175,23 @@ export class SlideEditorStore {
         focus: this.editing.focus,
       },
     };
+  }
+
+  // 记下选中的对象在哪儿,画编号和高亮用;编号和文字在输入框的引用里(key 相同)。
+  pin(key) {
+    const { part, shapes } = this.describePlace();
+    this.pins = [...this.pins.filter((item) => item.key !== key), { key, part, shapes, ids: this.selection, generation: this.generation }];
+  }
+
+  // 当前页上还找得到的几处。整份重新读过之后对象的 id 会变,改按文件里的编号找。
+  pinnedPlaces() {
+    const { slide } = this;
+    return this.pins.flatMap(({ key, part, shapes, ids, generation }) => {
+      const same = generation === this.generation;
+      if (!same && part !== slide.sourcePartPath) return [];
+      const rects = allShapes(slide).filter((shape) => (same ? ids.includes(shape.id) : shapes.includes(shape.sourceId))).map(shapeRect);
+      return rects.length ? [{ key, rects }] : [];
+    });
   }
 
   restorePlace({ part, index, shapes, text }) {

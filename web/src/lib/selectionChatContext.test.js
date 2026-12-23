@@ -10,6 +10,7 @@ import {
   normalizeComposerContext,
   normalizeSelectionAnnotations,
   resolveSelectionSourcePath,
+  selectionAnnotationGroupKey,
   selectionAnnotationPresentationMap,
   selectionContextLocationKey,
   selectionContextsFromTranscriptItems,
@@ -366,8 +367,21 @@ run('chat annotation presentations match per-file passage numbers and grouped co
   assert.match(cards[1].annotationText, /Second note/);
   assert.match(cards[1].annotationText, /Second follow-up/);
   const plainPresentation = contextPresentation(plain, presentations);
-  assert.equal(plainPresentation.annotationNumber, 0);
+  assert.deepEqual([plainPresentation.annotationNumber, plainPresentation.annotationLabel], [4, '批注 4']);
   assert.deepEqual(plainPresentation.annotations, []);
+  // 同一个文件的两种视图里各引一处:编号不重复。没有文件的(列表里也没有它)不编号。
+  const rendered = createSelectionContext({ id: 'rendered', text: 'page text', path: 'C:/repo/a.js', view: 'rendered' });
+  assert.equal(selectionAnnotationPresentationMap([...annotated, rendered]).get(selectionAnnotationGroupKey(rendered)).annotationNumber, 4);
+  assert.equal(contextPresentation(createSelectionContext({ text: 'loose' }), presentations).annotationNumber, 0);
+});
+
+// 场景:引用 PPT 里的对象,发出去以后服务端只留下它认识的字段(没有正文,只有原文)。
+// 期望:卡片写明第几页;发出前后算同一处,编号不变。
+run('slide objects are named after their page and keep their number once sent', () => {
+  const context = createSelectionContext({ id: 's', text: 'Slide 2\n- shape id 5', path: 'C:/w/a.pptx', kind: 'presentation', place: 'slide 2' });
+  const { text, ...sent } = normalizeComposerContext(context);
+  const presentation = contextPresentation(context, selectionAnnotationPresentationMap([sent]));
+  assert.deepEqual([presentation.label, presentation.note, presentation.annotationNumber], ['a.pptx 第 2 页', '', 1]);
 });
 
 run('upsert merges annotations into one pending card and keeps plain duplicates deduplicated', () => {

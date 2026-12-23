@@ -183,7 +183,7 @@ export async function runDocumentTest(test) {
     const annotate = () => float.getByRole('button', { name: '添加批注', exact: true }).click();
     const marks = () => page.locator('.ace-document-requests .ace-selection-annotation-bubble-number').allInnerTexts();
     // 每个气泡的尖角落在哪儿(屏幕坐标),离它标的那一块有多远。
-    const tips = (target = '.ace-document-request-area') => page.locator('.ace-selection-annotation-layer').evaluate((layer, selector) => {
+    const tips = (target = '.ace-annotation-area') => page.locator('.ace-selection-annotation-layer').evaluate((layer, selector) => {
       const areas = [...document.querySelectorAll(selector)].map((node) => node.getBoundingClientRect());
       return [...layer.querySelectorAll('.ace-selection-annotation-bubble-shape path')].map((path) => {
         const tip = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());

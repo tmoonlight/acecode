@@ -100,8 +100,8 @@
 
 Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套的浮动条([DocumentFloatBar.jsx](../web/src/components/documents/DocumentFloatBar.jsx),壳是 `SlideFloat.jsx`):添加批注、字号、粗斜下划线、颜色、对齐,Excel 多一个填充颜色。只点一格不出现,会盖住旁边的格子。不能改的文件只有「添加批注」。
 
-- **各种预览里发给 AI 的操作只有一个「添加批注」**(文字、网页、幻灯片、Word、Excel 的浮动条和右键菜单,2026-12-23 用户要求):文字选填,写了就编号、画在内容旁边,不写就是单纯引用。都只随消息发出,不写进文件。**不要**再拆成「引用」和「批注」两个按钮,也不要加「让 AI 改」「发到侧边对话」(`selectionAnnotationsArchitecture.test.js` 守着)。
-- **批注气泡是一个整体**([annotationBubble.js](../web/src/lib/annotationBubble.js)):圆和尖角是同一条轮廓,指向哪里只靠转角度,编号另放、始终正着。落点由 `placeAnnotationBubble` 算,代码、Markdown、Word、Excel 都用它。**不要**改回圆加另外贴上去的尖角,换个方向就画歪。
+- **各种预览里发给 AI 的操作只有一个「添加批注」**(文字、网页、幻灯片、Word、Excel 的浮动条和右键菜单,2026-12-23 用户要求):文字选填,**写不写都一样编号**:输入框的卡片带编号,预览里是同一个编号的气泡加高亮,去掉卡片一起收起(用户 2026-12-23:「无内容的引用也要有箭头+内容高亮,逻辑一致」)。编号按文件排,同一个文件的源码、页面两种视图不重号。都只随消息发出,不写进文件。**不要**再拆成「引用」和「批注」两个按钮,也不要加「让 AI 改」「发到侧边对话」(`selectionAnnotationsArchitecture.test.js` 守着)。
+- **批注气泡是一个整体**([annotationBubble.js](../web/src/lib/annotationBubble.js)):圆和尖角是同一条轮廓,指向哪里只靠转角度,编号另放、始终正着。落点由 `placeAnnotationBubble` 算,所有预览都用它;Word、Excel、PPT、网页的气泡和高亮由 `AnnotationMarks` 画。**不要**改回圆加另外贴上去的尖角,换个方向就画歪。
 - 文件里原有的批注(Word、Excel 自己的那种)不显示、不能改,改别的内容时原样保留。做过一版读写,用户不需要,已删除。选中内容后直接交给模型改的「让 AI 改」也做过,已并入「添加批注」,前后台都删掉了。
 
 ## 在预览里改单元格

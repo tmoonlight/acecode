@@ -64,7 +64,6 @@ function appendPersistedRanges(rangesByPath, entries, groups, documentText) {
         anchor: { path: entry.path, offset: start },
         focus: { path: entry.path, offset: end },
         selectionDecorationId: group.id,
-        selectionAnnotated: group.annotations.length > 0,
       });
     }
     return { ...group, anchor };

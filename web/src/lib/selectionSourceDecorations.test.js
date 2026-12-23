@@ -7,7 +7,7 @@ import {
   selectionSourceContentRevision,
   sourceLineStartOffset,
 } from './selectionSourceDecorations.js';
-import { createSelectionContext } from './selectionChatContext.js';
+import { contextPresentation, createSelectionContext, selectionAnnotationPresentationMap } from './selectionChatContext.js';
 
 function run(name, fn) {
   try {
@@ -176,7 +176,8 @@ run('source and rendered Markdown anchors stay isolated to their captured view',
   assert.deepEqual(renderedGroups.map((group) => group.id), ['rendered']);
 });
 
-run('plain references create a decoration group without an annotation bubble number', () => {
+// 场景:只引用、没写文字。期望:和写了文字的一样有编号(预览里因此有气泡和高亮)。用户 2026-12-23 的要求。
+run('plain references are numbered like annotated ones', () => {
   const groups = groupSelectionDecorations([
     createSelectionContext({
       id: 'plain-only',
@@ -189,7 +190,19 @@ run('plain references create a decoration group without an annotation bubble num
   ], 'C:/repo/a.txt', 'source');
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0].annotations, []);
-  assert.equal(groups[0].annotationNumber, 0);
+  assert.equal(groups[0].annotationNumber, 1);
+});
+
+// 场景:同一个文件先批注一处,文件改过以后再批注一处。期望:旧的不画,新的编号仍是 2,与输入框卡片一致。
+// 回归:先挑后编,预览里写 1、卡片上写 2。
+run('numbers in the preview match the cards after the file changed', () => {
+  const at = (id, contentRevision) => createSelectionContext({
+    id, text: id, path: 'C:/repo/a.txt', view: 'source', startOffset: 0, endOffset: id.length, contentRevision,
+  });
+  const contexts = [at('before', 'r1'), at('after', 'r2')];
+  const groups = groupSelectionDecorations(contexts, 'C:/repo/a.txt', 'source', 'r2');
+  assert.deepEqual(groups.map((group) => [group.id, group.annotationNumber]), [['after', 2]]);
+  assert.equal(contextPresentation(contexts[1], selectionAnnotationPresentationMap(contexts)).annotationNumber, 2);
 });
 
 run('unchanged document revisions keep existing annotations visible', () => {

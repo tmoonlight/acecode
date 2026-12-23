@@ -3,6 +3,7 @@
 // 页面内容由引擎画在 canvas 上,选框、参考线、光标画在上面一层 svg 里。改字时字也由引擎画,
 // 一个看不见的输入框跟着光标走,只负责接键盘和输入法;这样换行和存盘后的样子一致。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { placeAnnotationMarks } from '../../lib/annotationBubble.js';
 import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { rectBounds, rectContains, resizeRect, scaleRectInBox, shapeRect, unionRects } from '../../lib/slides/geometry.js';
 import {
@@ -11,6 +12,7 @@ import {
 import { canRotate, rotate, selectedMember } from '../../lib/slides/actions.js';
 import { snapMove, snapResize } from '../../lib/slides/snapping.js';
 import { stepCharacter, stepWord, wordAt } from '../../lib/slides/text.js';
+import { AnnotationMarks } from '../SelectionAnnotationOverlay.jsx';
 import { useLatest } from './SlideControls.jsx';
 import { SlideCrop } from './SlideCrop.jsx';
 import { SlideToolbar } from './SlideToolbar.jsx';
@@ -377,6 +379,11 @@ export function SlideStage({ store, zoom, onZoomChange, noting, onNotingChange, 
   const selectionBox = selected.length > 1 ? { ...unionRects(selected.map(rectBounds)), rot: 0 } : selected[0] ?? null;
   const hovered = !live && !locked && hoverId && !store.selection.includes(hoverId)
     ? store.slide.shapes.find((shape) => shape.id === hoverId) : null;
+  // 高亮画在 svg 里,跟着对象旋转;气泡指向几个对象合起来的那一块。
+  const bubbles = placeAnnotationMarks(pins.map((pin) => {
+    const { x, y, w, h } = unionRects(pin.rects.map(rectBounds));
+    return { ...pin, areas: [{ left: px(x), top: px(y), width: px(w), height: px(h) }] };
+  }), { width: px(frame.width), height: px(frame.height) });
   const composingLine = composingRef.current && box ? lineForPosition(box, composingRef.current.at) : null;
   const anchorBounds = selectionBox && rectBounds(selectionBox);
   const visibleHandles = selectionBox ? HANDLES.filter(([name]) => name.length === 2
@@ -400,6 +407,7 @@ export function SlideStage({ store, zoom, onZoomChange, noting, onNotingChange, 
             {prompts.filter((item) => !editing || !store.selection.includes(item.shape.id)).map((item) => (
               <text key={item.shape.id} className="is-prompt" x={px(item.x)} y={px(item.y)} fontSize={px(item.size)} textAnchor={item.anchor}>{item.text}</text>
             ))}
+            {pins.map((pin) => pin.rects.map((rect, i) => outline(rect, 'is-annotated', `${pin.id}-${i}`)))}
             {hovered && outline(shapeRect(hovered), 'is-hover')}
             {selected.length > 1 && selected.map((rect, i) => outline(rect, 'is-member', i))}
             {selectionBox && !cropping && outline(ghost?.rect ?? selectionBox, editing ? 'is-selected is-editing' : 'is-selected')}
@@ -452,9 +460,7 @@ export function SlideStage({ store, zoom, onZoomChange, noting, onNotingChange, 
           {cropRef.current && (
             <SlideCrop store={store} {...cropRef.current} scale={scale} onClose={(done) => settle(done, () => onCroppingChange(false))} />
           )}
-          {pins.map((pin) => (
-            <span key={pin.number} className="ace-slide-pin" title={pin.note} style={{ left: px(pin.rect.x + pin.rect.w), top: px(pin.rect.y) }}>{pin.number}</span>
-          ))}
+          <AnnotationMarks marks={bubbles} highlight={false} />
           {live?.size && (
             <div className="ace-slide-size" style={{ left: px(live.size.x + live.size.w / 2), top: px(live.size.y + live.size.h) + 8 }}>
               {Math.round(live.size.w)} × {Math.round(live.size.h)}

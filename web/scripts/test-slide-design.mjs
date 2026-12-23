@@ -186,13 +186,13 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   await note(300, 300, '只留三条');
   const contexts = await page.evaluate(() => window.chatContexts.map((item) => JSON.stringify(item)));
   check('each comment reaches the chat with what it points at', contexts.length === 2 && contexts[0].includes('Slide 2') && contexts[0].includes('标题再短一点') && contexts[1].includes('只留三条'), contexts);
-  check('commented objects are marked', await page.locator('.ace-slide-pin').count() === 2);
+  check('commented objects are marked', await page.locator('.ace-selection-annotation-bubble').count() === 2);
   await shot('comments');
   await idle();
   const { revision } = await call(`/api/slides/revision?${place}`);
   await call('/api/slides/edit', { cwd: workspace, path: '演示.pptx', revision, edits: [{ action: 'set_text', slide: 2, shape: 2, text: '三件事' }, { action: 'add_slide', slide: 2, texts: ['AI 加的一页'] }] });
   await page.getByRole('region', { name: '刚被修改' }).waitFor({ timeout: 8000 });
-  check('the marks go away once the file was answered', await page.locator('.ace-slide-pin').count() === 0);
+  check('the marks go away once the file was answered', await page.locator('.ace-selection-annotation-bubble').count() === 0);
   check('the changed slides are named', (await page.getByRole('region', { name: '刚被修改' }).innerText()).includes('第 2、3 页刚被修改'));
   await button('修改前').click();
   await page.waitForTimeout(300);

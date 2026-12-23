@@ -36,12 +36,6 @@
 }
 /* 纸面和表格在深色界面里也是白的,气泡的边跟着用白色。 */
 .ace-document-requests .ace-selection-annotation-bubble-shape { stroke: #fff; }
-.ace-document-request-area {
-  position: absolute;
-  border-radius: 2px;
-  background: rgba(var(--ace-accent-rgb), 0.16);
-}
-
 .ace-document-preview {
   display: flex;
   flex-direction: column;

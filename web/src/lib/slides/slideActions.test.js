@@ -145,7 +145,7 @@ await run('an object added a moment ago is addressed by the number it gets in th
   store.goTo(3);
   store.insertShape('rect');
   assert.equal(store.selectedShapes[0].sourceId, 0);
-  assert.match(describeSlideSelection(3, store.selectedShapes, '', (shape) => store.sourceOf(shape.id)), /shape id 10 /);
+  assert.match(describeSlideSelection(3, store.selectedShapes, (shape) => store.sourceOf(shape.id)), /shape id 10 /);
   await actions.rotate(store, 15);
   assert.equal(api.edits[0].shape, 10);
   assert.equal(store.selectedShapes[0].sourceId, 10);

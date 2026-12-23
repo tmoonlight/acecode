@@ -17,6 +17,8 @@ import {
   isBoldWeight,
   isWindowsRedoKey,
   normalizeTextCaret,
+  normalizePinAreas,
+  normalizeTextPlace,
   normalizeTextRange,
   splitRangeStyles,
   toggledDecoration,
@@ -214,7 +216,22 @@ function withoutComments(text) {
   assert.equal(normalizeTextRange(null), null);
   assert.equal(normalizeTextRange({ text: 'x' }), null);
   assert.equal(htmlPageMessage({ ace_html: HTML_PAGE_PROTOCOL, nonce: 'n', type: 'textSelection' }, 'n').type, 'textSelection');
+  assert.deepEqual(normalizeTextRange({ text: 'brave', styles: {}, start: 3, end: 8 }), { text: 'brave', href: '', styles: {}, start: 3, end: 8 });
   console.log('[pass] HTML text-edit selection formats only the selected text');
+}
+
+// 场景:批注过的地方由框里报位置,页面脚本能伪造这条消息。
+// 期望:只留数字、宽高为正的矩形,同一编号的几处合在一起,条数有上限;原文位置缺选择器或起点时不记。
+{
+  const rect = { x: 1, y: 2, w: 30, h: 4 };
+  const areas = normalizePinAreas([{ id: 'a', rects: [rect, { ...rect, w: 0 }, { x: 'evil' }, null] }, { id: 'a', rects: [rect] }, { id: 7, rects: [rect] }, null]);
+  assert.deepEqual([...areas], [['a', [{ left: 1, top: 2, width: 30, height: 4 }, { left: 1, top: 2, width: 30, height: 4 }]]]);
+  assert.equal(normalizePinAreas([{ id: 'a', rects: Array(500).fill(rect) }]).get('a').length, 100);
+  assert.equal(normalizePinAreas('x').size, 0);
+  assert.deepEqual(normalizeTextPlace({ selector: 'body > p', start: 2, end: 5, extra: 1 }), { selector: 'body > p', start: 2, end: 5 });
+  for (const bad of [null, { start: 1, end: 2 }, { selector: 'p' }]) assert.equal(normalizeTextPlace(bad), null);
+  assert.equal(htmlPageMessage({ ace_html: HTML_PAGE_PROTOCOL, nonce: 'n', type: 'pins' }, 'n').type, 'pins');
+  console.log('[pass] HTML annotation places from the frame are sanitized');
 }
 
 // 触发场景:双击进入改字后选中框多了一圈光晕、浏览器又画了一圈焦点框,工具栏也消失了。

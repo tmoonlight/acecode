@@ -151,7 +151,7 @@ await runDocumentTest(async ({
   await shot('5-locked');
 
   // 6
-  const mark = '.ace-selection-reference-mark[data-selection-annotated="true"]';
+  const mark = '.ace-selection-reference-mark';
   for (const [file, scope, texts] of [['demo.js', '.ace-line-table', ['total', 'left + right']], ['notes.md', '.ace-side-markdown-preview', ['说明', '为什么要改']]]) {
     await open(file);
     for (const text of texts) {
@@ -163,12 +163,13 @@ await runDocumentTest(async ({
     check(`annotations on ${file} are numbered`, await until(async () => (await numbers()).join() === '1,2'), await numbers());
     check(`every bubble points at its words in ${file}`, (await tips(mark)).every((away) => away <= 2), await tips(mark));
     await shot(`6-${file}`);
-    // 不写文字就是单纯引用:卡片进输入框,没有编号。
+    // 不写文字的引用也有编号、气泡和高亮。
     const before = await composer.getByRole('button', { name: '移除引用上下文' }).count();
     await selectIn(page.locator(scope), file === 'demo.js' ? 'return' : '一段');
     await popover.getByRole('button', { name: '添加批注', exact: true }).click();
     await request('');
-    check(`an empty note is a plain quote in ${file}`, await until(async () => await composer.getByRole('button', { name: '移除引用上下文' }).count() === before + 1)
-      && (await numbers()).join() === '1,2', [before, await numbers()]);
+    check(`a quote without a note is marked the same way in ${file}`, await until(async () => await composer.getByRole('button', { name: '移除引用上下文' }).count() === before + 1
+      && (await numbers()).join() === '1,2,3') && (await tips(mark)).every((away) => away <= 2), [before, await numbers(), await tips(mark)]);
+    await shot(`6-${file}-quote`);
   }
 });

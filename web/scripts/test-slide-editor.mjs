@@ -157,15 +157,20 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, urlOf
   snapshot('everything');
   check('notes are stored', (await store('s=>s.slide.notes')) === '讲三分钟');
 
-  // ---- 添加批注:不写文字就是单纯引用,不编号 ----
+  // ---- 添加批注:不写文字也有编号、气泡和高亮,去掉引用就一起收起 ----
   await thumb(0).click();
   await page.mouse.click(...await at(640, 300));
   await page.mouse.click(...await at(640, 300), { button: 'right' });
   await page.getByRole('menuitem', { name: '添加批注', exact: true }).click();
   await page.locator('.ace-slide-ask input').press('Enter');
   const added = await page.evaluate(() => window.chatContexts.map((item) => item.text));
-  check('a selection can be added to the chat without a note', added.length === 1 && /^Slide 1\n- shape id \d+/.test(added[0]) && !added[0].includes('Comment from'), added);
-  check('and is not numbered', await page.locator('.ace-slide-pin').count() === 0);
+  check('a selection can be added to the chat without a note', added.length === 1 && /^Slide 1\n- shape id \d+/.test(added[0]), added);
+  const bubbles = page.locator('.ace-selection-annotation-bubble-number');
+  check('it is numbered and highlighted like one with a note', (await bubbles.allInnerTexts()).join() === '1' && await page.locator('.ace-slide-overlay .is-annotated').count() === 1);
+  await shot('quoted');
+  await page.evaluate(() => { window.chatContexts.length = 0; window.fixture.setContexts([]); });
+  check('taking the quote out removes the number', await bubbles.count() === 0 && await page.locator('.ace-slide-overlay .is-annotated').count() === 0);
+  await page.mouse.click(...await at(640, 300));
   await page.locator('.ace-slide-float').getByRole('button', { name: '添加批注' }).click();
   await shot('note');
   await page.keyboard.press('Escape');

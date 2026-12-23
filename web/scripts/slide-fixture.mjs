@@ -71,17 +71,18 @@ import {useAppShortcuts} from '/src/lib/useAppShortcuts.js';
 import '/src/styles/globals.css';
 window.__ACECODE_DESKTOP_SHELL__=true;
 window.searchOpened=0;window.chatContexts=[];
-window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT,e=>{if(e.detail.selectionContext){window.chatContexts.push(e.detail.selectionContext);e.detail.handled=true;}});
+window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT,e=>{if(e.detail.selectionContext){window.chatContexts.push(e.detail.selectionContext);window.fixture.setContexts([...window.chatContexts]);e.detail.handled=true;}});
 const params=new URLSearchParams(location.search);
 const api=createApi({origin:'',token:params.get('token')});
 const acquire=slideDocuments.acquire;slideDocuments.acquire=(...args)=>{const lease=acquire(...args);window.store=lease.store;return lease;};
 function Fixture(){
  const [visible,setVisible]=useState(true);
- window.fixture={setVisible};
+ const [contexts,setContexts]=useState([]); // 输入框里的引用
+ window.fixture={setVisible,setContexts};
  useAppShortcuts({search:()=>{window.searchOpened++;}});
  const tab={key:'deck',type:PREVIEW_TAB_TYPES.FILE,path:params.get('path')};
  return <><main style={{display:'flex',height:'100vh'}}><textarea id="composer" style={{width:120}}/>
-  {visible&&<section style={{display:'flex',flex:1,minWidth:0}}><PreviewDetailsPanel owner="slides" api={api} sessionId="" cwd={params.get('cwd')} tabs={[tab]} activeTab={tab} onCloseTab={()=>{}} onEditFileTab={()=>{}}/></section>}
+  {visible&&<section style={{display:'flex',flex:1,minWidth:0}}><PreviewDetailsPanel owner="slides" api={api} sessionId="" cwd={params.get('cwd')} tabs={[tab]} activeTab={tab} selectionContexts={contexts} onCloseTab={()=>{}} onEditFileTab={()=>{}}/></section>}
  </main><DesktopContextMenu/></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);

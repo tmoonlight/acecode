@@ -29,12 +29,11 @@ function tooltipPosition(anchor) {
 export function SelectionAnnotationBadge({
   number = 0,
   annotations = [],
-  label: givenLabel = '',
+  label = '',
   compact = false,
 }) {
   const items = normalizeSelectionAnnotations(annotations);
-  const annotationNumber = Math.max(1, Math.floor(Number(number) || 0));
-  const label = givenLabel || `${annotationNumber} 号批注位置，共 ${items.length} 条批注`;
+  const annotationNumber = Math.floor(Number(number) || 0);
   const tooltipId = useId();
   const anchorRef = useRef(null);
   const [position, setPosition] = useState(null);
@@ -53,7 +52,7 @@ export function SelectionAnnotationBadge({
     };
   }, [position, showTooltip]);
 
-  if (items.length === 0) return null;
+  if (annotationNumber < 1) return null;
 
   return (
     <span
@@ -63,14 +62,14 @@ export function SelectionAnnotationBadge({
       data-annotation-number={annotationNumber}
       tabIndex={0}
       aria-label={label}
-      aria-describedby={position ? tooltipId : undefined}
+      aria-describedby={position && items.length > 0 ? tooltipId : undefined}
       onMouseEnter={showTooltip}
       onMouseLeave={hideTooltip}
       onFocus={showTooltip}
       onBlur={hideTooltip}
     >
       <span className="ace-selection-annotation-badge-count">{annotationNumber}</span>
-      {position && typeof document !== 'undefined'
+      {position && items.length > 0 && typeof document !== 'undefined'
         ? createPortal(
             <span
               id={tooltipId}

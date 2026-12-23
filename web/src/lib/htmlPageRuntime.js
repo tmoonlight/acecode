@@ -16,7 +16,9 @@
 //               (临时切成富文本模式跑浏览器自带的格式命令);边打边交回外层写进源码,和改样式进同一条
 //               撤销栈,改字里的 Ctrl+Z / Ctrl+Y 也转给外层,撤到改字里的一步时原地换回内容、继续改字。
 //   选区     —— 在页面任意位置按下拖动画出一块矩形选区(按页面坐标记,跟着滚动),把选区和里面的元素
-//               报给外层,外层的「引用」把它作为「选区」加进会话。
+//               报给外层,外层的「添加批注」把它作为「选区」加进会话。
+//   批注过的几处 —— 外层给出各处在哪儿(元素、元素里的第几到第几个字、页面坐标),这里报它们现在的位置,
+//               编号和高亮由外层画。
 export function htmlPageRuntime(config) {
   'use strict';
   var SID = 'data-ace-sid';
@@ -156,7 +158,7 @@ export function htmlPageRuntime(config) {
       if (editing && !textEditing) select(pick(event.target));
       var selection = '';
       try { selection = String(window.getSelection() || ''); } catch (error) { selection = ''; }
-      post({ type: 'contextmenu', x: event.clientX, y: event.clientY, selection: selection.slice(0, 40000) });
+      post({ type: 'contextmenu', x: event.clientX, y: event.clientY, selection: selection.slice(0, 40000), place: selection ? selectionPlace() : null });
     }, true);
   }
 
@@ -251,9 +253,10 @@ export function htmlPageRuntime(config) {
 
   var boxFrame = 0;
   function refreshBoxes() {
-    if (!editing || boxFrame) return;
+    if ((!editing && !pins.length) || boxFrame) return;
     boxFrame = requestAnimationFrame(function () {
       boxFrame = 0;
+      reportPins();
       if (selected && !selected.isConnected) {
         selected = null;
         post({ type: 'select', info: null });
@@ -266,6 +269,74 @@ export function htmlPageRuntime(config) {
     });
   }
   window.addEventListener('resize', refreshBoxes);
+
+  // ---- 批注过的几处 ------------------------------------------------------------
+  var pins = [];
+  var reportedPins = '';
+
+  // 选中的文字在哪个元素里、是其中第几到第几个字。
+  function selectionPlace() {
+    try {
+      var range = window.getSelection().getRangeAt(0);
+      var node = range.commonAncestorContainer;
+      var element = node.nodeType === 1 ? node : node.parentElement;
+      var selector = element ? cssPath(element) : '';
+      return selector ? {
+        selector: selector,
+        start: textOffsetIn(element, range.startContainer, range.startOffset),
+        end: textOffsetIn(element, range.endContainer, range.endOffset),
+      } : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // 找到过的元素一直记着:用户在页面上增删别的元素后,选择器会指到隔壁去。
+  function setPins(next) {
+    pins = next.map(function (pin) {
+      var key = JSON.stringify(pin);
+      var known = pins.filter(function (item) { return item.key === key; })[0];
+      return known || { key: key, id: pin.id, page: pin.page, selector: pin.selector, start: pin.start, end: pin.end, element: null };
+    });
+    reportPins();
+  }
+
+  function pinRects(pin) {
+    var x = 0;
+    var y = 0;
+    var rects = [];
+    if (pin.page) {
+      x = -window.scrollX;
+      y = -window.scrollY;
+      rects = [{ left: pin.page.x, top: pin.page.y, width: pin.page.w, height: pin.page.h }];
+    } else {
+      try {
+        var element = pin.element || (pin.element = document.querySelector(pin.selector));
+        if (element && !element.isConnected) element = null;
+        if (element && pin.end > pin.start) {
+          var from = pointAt(element, pin.start);
+          var to = pointAt(element, pin.end);
+          var range = document.createRange();
+          range.setStart(from.node, from.offset);
+          range.setEnd(to.node, to.offset);
+          rects = Array.prototype.slice.call(range.getClientRects(), 0, 100);
+        } else if (element) {
+          rects = [element.getBoundingClientRect()];
+        }
+      } catch (error) { rects = []; }
+    }
+    return rects.filter(function (rect) { return rect.width > 0 && rect.height > 0; }).map(function (rect) {
+      return { x: rect.left + x, y: rect.top + y, w: rect.width, h: rect.height };
+    });
+  }
+
+  function reportPins() {
+    var list = pins.map(function (pin) { return { id: pin.id, rects: pinRects(pin) }; });
+    var text = JSON.stringify(list);
+    if (text === reportedPins) return;
+    reportedPins = text;
+    post({ type: 'pins', pins: list });
+  }
 
   function pick(node) {
     var element = node && node.nodeType === 1 ? node : node && node.parentElement;
@@ -918,6 +989,8 @@ export function htmlPageRuntime(config) {
     if (anchor && anchor !== textEditing && !textEditing.contains(anchor)) anchor = null;
     return {
       text: range.toString().slice(0, 400),
+      start: textOffsetIn(textEditing, range.startContainer, range.startOffset),
+      end: textOffsetIn(textEditing, range.endContainer, range.endOffset),
       href: anchor ? anchor.getAttribute('href') || '' : '',
       styles: {
         fontSize: computed.fontSize,
@@ -1071,6 +1144,9 @@ export function htmlPageRuntime(config) {
         place(hoverBox, null);
         place(selectBox, selected);
         placeRegion();
+        break;
+      case 'pins':
+        setPins(Array.isArray(data.pins) ? data.pins : []);
         break;
       case 'clearRegion':
         clearRegion(true);

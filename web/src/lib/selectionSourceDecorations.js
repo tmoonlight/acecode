@@ -2,7 +2,6 @@ import { unwrapMarks, wrapTextNodeRange } from './domTextMarks.js';
 import {
   groupSelectionAnnotationContexts,
   normalizeSelectionSourcePath,
-  normalizeSelectionAnnotations,
   sameSelectionSourcePath,
   selectionAnchorText,
 } from './selectionChatContext.js';
@@ -57,20 +56,6 @@ function contextContentRevision(context = {}) {
     ? context.source
     : {};
   return asString(source.content_revision ?? source.contentRevision);
-}
-
-export function selectionContextsForContentRevision(contexts = [], contentRevision = '') {
-  const currentRevision = asString(contentRevision);
-  const list = Array.isArray(contexts) ? contexts : [];
-  if (!currentRevision) return list;
-  return list.filter((context) => {
-    const annotations = normalizeSelectionAnnotations(
-      context?.annotations ?? context?.annotation,
-    );
-    if (annotations.length === 0) return true;
-    const storedRevision = contextContentRevision(context);
-    return !storedRevision || storedRevision === currentRevision;
-  });
 }
 
 export function sourceLineStartOffset(text, lineNumber) {
@@ -156,10 +141,11 @@ export function groupSelectionDecorations(
   view = '',
   contentRevision = '',
 ) {
-  return groupSelectionAnnotationContexts(
-    selectionContextsForContentRevision(contexts, contentRevision),
-    { sourcePath, view },
-  );
+  // 先编号再挑:编号要与输入框卡片上的一致。文件改过以后,旧内容上的不再画。
+  return groupSelectionAnnotationContexts(contexts, { sourcePath, view }).filter((group) => {
+    const storedRevision = contextContentRevision(group.context);
+    return !contentRevision || !storedRevision || storedRevision === asString(contentRevision);
+  });
 }
 
 function textNodeParts(root, start, end) {
@@ -188,7 +174,7 @@ function textNodeParts(root, start, end) {
   return parts;
 }
 
-function wrapElementTextRange(root, start, end, groupId, annotated = false) {
+function wrapElementTextRange(root, start, end, groupId) {
   const parts = textNodeParts(root, start, end);
   const marks = [];
   for (const part of parts.reverse()) {
@@ -200,13 +186,12 @@ function wrapElementTextRange(root, start, end, groupId, annotated = false) {
     );
     if (!mark) continue;
     mark.dataset.selectionDecorationId = groupId;
-    mark.dataset.selectionAnnotated = annotated ? 'true' : 'false';
     marks.push(mark);
   }
   return marks.reverse();
 }
 
-function sourceRangeMarks(root, anchor, groupId, annotated = false) {
+function sourceRangeMarks(root, anchor, groupId) {
   const marks = [];
   const cells = Array.from(root?.querySelectorAll?.('.ace-line-code[data-source-start]') || []);
   for (const cell of cells) {
@@ -220,7 +205,6 @@ function sourceRangeMarks(root, anchor, groupId, annotated = false) {
       Math.max(0, anchor.start - cellStart),
       Math.min(cellLength, anchor.end - cellStart),
       groupId,
-      annotated,
     ));
   }
   return marks;
@@ -306,7 +290,7 @@ export function renderedPreviewTextIndex(root) {
   return { text, nodes };
 }
 
-function renderedRangeMarks(index, anchor, groupId, annotated = false) {
+function renderedRangeMarks(index, anchor, groupId) {
   const marks = [];
   const parts = [];
   for (const entry of index.nodes) {
@@ -326,7 +310,6 @@ function renderedRangeMarks(index, anchor, groupId, annotated = false) {
     );
     if (!mark) continue;
     mark.dataset.selectionDecorationId = groupId;
-    mark.dataset.selectionAnnotated = annotated ? 'true' : 'false';
     marks.push(mark);
   }
   return marks.reverse();
@@ -368,8 +351,8 @@ export function applySelectionSourceDecorations(root, {
       continue;
     }
     const marks = rendered
-      ? renderedRangeMarks(renderedIndex, anchor, group.id, group.annotations.length > 0)
-      : sourceRangeMarks(root, anchor, group.id, group.annotations.length > 0);
+      ? renderedRangeMarks(renderedIndex, anchor, group.id)
+      : sourceRangeMarks(root, anchor, group.id);
     if (marks.length === 0) {
       applied.push({
         ...group,

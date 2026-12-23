@@ -145,12 +145,17 @@ export function formatSelectionLineRange(source = {}) {
   return `${start}-${end}`;
 }
 
-const isDocumentSource = (source = {}) => source.kind === 'word' || source.kind === 'spreadsheet';
+// 位置不按行号记的几种:Word、Excel、PPT,网页里拖出的选区。
+const PLACED_KINDS = new Set(['word', 'spreadsheet', 'presentation', 'region']);
+const isDocumentSource = (source = {}) => PLACED_KINDS.has(source.kind);
 
-// Word 的位置记作 paragraphs 3-4(给模型看的写法),Excel 是「工作表!地址」。
+// Word 的位置记作 paragraphs 3-4、PPT 记作 slide 2、网页选区记作 region 10,20 300x200(给模型看的写法),Excel 是「工作表!地址」。
 function formatSelectionPlace(place) {
   const paragraphs = /^paragraphs? (\d+(?:-\d+)?)$/.exec(asString(place));
-  return paragraphs ? `第 ${paragraphs[1]} 段` : asString(place);
+  if (paragraphs) return `第 ${paragraphs[1]} 段`;
+  const slide = /^slide (\d+)$/.exec(asString(place));
+  if (slide) return `第 ${slide[1]} 页`;
+  return /^region \d/.test(asString(place)) ? '选区' : asString(place);
 }
 
 export function formatSelectionContextLabel(ctx = {}) {
@@ -252,6 +257,7 @@ export function selectionAnnotationGroupKey(context = {}) {
   ].join('\u001f');
 }
 
+// 同一处的引用归成一组,按先后编号。写没写文字都一样:一组一个编号,预览里一个气泡加高亮。
 export function groupSelectionAnnotationContexts(contexts = [], {
   sourcePath = '',
   view = '',
@@ -264,7 +270,8 @@ export function groupSelectionAnnotationContexts(contexts = [], {
     if (!normalized) continue;
     const path = normalized.source?.path || '';
     if (sourcePath && !sameSelectionSourcePath(path, sourcePath)) continue;
-    const contextView = normalized.source?.view || 'source';
+    // 拖出的选区不在源码的哪一段里,源码视图不画它。
+    const contextView = normalized.source?.kind === 'region' ? 'region' : normalized.source?.view || 'source';
     if (view && contextView !== view) continue;
     const key = selectionAnnotationGroupKey(normalized);
     if (!key) continue;
@@ -273,10 +280,7 @@ export function groupSelectionAnnotationContexts(contexts = [], {
       group = {
         id: normalized.id || `selection-decoration-${stableStringHash(key)}`,
         key,
-        sourceKey: [
-          normalizeSelectionSourcePath(path),
-          contextView,
-        ].join('\u001f'),
+        sourceKey: normalizeSelectionSourcePath(path),
         context: normalized,
         annotations: [],
         annotationNumber: 0,
@@ -294,7 +298,6 @@ export function groupSelectionAnnotationContexts(contexts = [], {
 
   const numberBySource = new Map();
   for (const group of groups) {
-    if (group.annotations.length === 0) continue;
     const annotationNumber = (numberBySource.get(group.sourceKey) || 0) + 1;
     numberBySource.set(group.sourceKey, annotationNumber);
     group.annotationNumber = annotationNumber;
@@ -305,7 +308,6 @@ export function groupSelectionAnnotationContexts(contexts = [], {
 export function selectionAnnotationPresentationMap(contexts = []) {
   return new Map(
     groupSelectionAnnotationContexts(contexts)
-      .filter((group) => group.annotationNumber > 0 && group.annotations.length > 0)
       .map((group) => [
         group.key,
         {
@@ -507,15 +509,11 @@ export function contextPresentation(ctx = {}, annotationPresentations = null) {
     const label = formatSelectionContextLabel(ctx);
     const note = formatSelectionContextNote(ctx);
     const localAnnotations = normalizeSelectionAnnotations(ctx.annotations ?? ctx.annotation);
-    const grouped = localAnnotations.length > 0
-      ? annotationPresentations?.get?.(selectionAnnotationGroupKey(ctx))
-      : null;
+    const grouped = annotationPresentations?.get?.(selectionAnnotationGroupKey(ctx));
     const annotations = normalizeSelectionAnnotations(
       grouped?.annotations?.length ? grouped.annotations : localAnnotations,
     );
-    const annotationNumber = annotations.length > 0
-      ? positiveInt(grouped?.annotationNumber) || 1
-      : 0;
+    const annotationNumber = positiveInt(grouped?.annotationNumber) || (annotations.length > 0 ? 1 : 0);
     const annotationText = annotations
       .map((annotation, index) => `${index + 1}. ${annotation.text}`)
       .join('\n');
@@ -523,9 +521,7 @@ export function contextPresentation(ctx = {}, annotationPresentations = null) {
       icon: 'info',
       label,
       note,
-      annotationLabel: isDocumentSource(ctx.source)
-        ? `批注 ${annotationNumber}`
-        : `${annotationNumber} 号批注位置，共 ${annotations.length} 条批注`,
+      annotationLabel: `批注 ${annotationNumber}`,
       title: [label, note, annotationText].filter(Boolean).join('\n'),
       annotations,
       annotationNumber,

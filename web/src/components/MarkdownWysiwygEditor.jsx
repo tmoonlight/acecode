@@ -276,7 +276,6 @@ function MarkdownLeaf({ attributes, children, leaf }) {
       {...attributes}
       className={className}
       data-selection-decoration-id={decorationId || undefined}
-      data-selection-annotated={decorationId ? (leaf.selectionAnnotated ? 'true' : 'false') : undefined}
       onMouseEnter={(event) => setGroupHovered(event.currentTarget, true)}
       onMouseLeave={(event) => setGroupHovered(event.currentTarget, false)}
     >

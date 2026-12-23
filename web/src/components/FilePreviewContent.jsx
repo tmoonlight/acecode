@@ -657,7 +657,7 @@ export function FilePreviewContent({
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
         <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
           <SlideEditor api={api} cwd={cwd} path={path} sourcePath={sourcePath} owner={owner}
-            reloadRevision={reloadRevision} renderMenu={renderMenu} />
+            contexts={selectionContexts} reloadRevision={reloadRevision} renderMenu={renderMenu} />
         </Suspense>
       </div>
     );
@@ -737,6 +737,8 @@ export function FilePreviewContent({
             cwd={cwd}
             path={path}
             sourcePath={sourcePath}
+            owner={owner}
+            contexts={selectionContexts}
             text={previewText}
             contentRevision={sourceContentRevision}
             editable={htmlEditable}

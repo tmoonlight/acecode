@@ -347,9 +347,11 @@ try {
   await panel.mouse.move(bounds.right - 1, y, { steps: 10 });
   await panel.mouse.up();
   await panel.getByRole('button', { name: '添加批注', exact: true }).click();
-  await panel.locator('.ace-selection-action-popover textarea').press('Enter'); // 不写文字就是单纯引用
+  await panel.locator('.ace-selection-action-popover textarea').press('Enter');
   await main.locator('[data-main-composer="true"]').getByText(/^target\.js(?::1)?$/).waitFor();
-  console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框');
+  await panel.locator('.ace-selection-annotation-bubble-number').waitFor();
+  assert.deepEqual(await panel.locator('.ace-selection-annotation-bubble-number').allInnerTexts(), ['1']);
+  console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框,预览里有编号');
 
   // ── 面板窗口里对 Word、Excel 写批注 → 卡片进主窗口的输入框,编号画在面板窗口的预览里 ──
   const panelFile = (name) => panel.locator(`.ace-file-tree [data-desktop-file-path="${name}"]`);

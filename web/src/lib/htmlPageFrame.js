@@ -17,7 +17,7 @@ export const HTML_PAGE_SANDBOX = 'allow-scripts allow-modals';
 const INBOUND_TYPES = new Set([
   'ready', 'scroll', 'link', 'openFile', 'contextmenu', 'key', 'select', 'rect',
   'textEditRequest', 'textEditRejected', 'textEditStarted', 'textEditEnded', 'textCommit', 'textSelection',
-  'region', 'regionRect', 'marquee',
+  'region', 'regionRect', 'marquee', 'pins',
 ]);
 
 export function htmlPageMessage(data, nonce) {
@@ -215,7 +215,29 @@ export function normalizeTextRange(value) {
     text: typeof value.text === 'string' ? value.text.slice(0, 400) : '',
     href: typeof value.href === 'string' ? value.href.slice(0, 4000) : '',
     styles,
+    ...normalizeTextCaret(value),
   };
+}
+
+// 选中的文字在页面的哪里(框里报来的不可信输入,只会原样发回框里去找位置)。
+export function normalizeTextPlace(value) {
+  const range = normalizeTextCaret(value);
+  return range && typeof value.selector === 'string' && value.selector ? { selector: value.selector.slice(0, 2000), ...range } : null;
+}
+
+// 框里报来的批注位置(不可信输入,只决定气泡和高亮画在哪儿):{ 编号: [{ left, top, width, height }] }。
+const MAX_PINS = 200;
+const MAX_PIN_RECTS = 100;
+export function normalizePinAreas(value) {
+  const areas = new Map();
+  for (const pin of (Array.isArray(value) ? value : []).slice(0, MAX_PINS)) {
+    if (typeof pin?.id !== 'string' || !Array.isArray(pin.rects)) continue;
+    const list = pin.rects.slice(0, MAX_PIN_RECTS)
+      .map((rect) => ({ left: Number(rect?.x), top: Number(rect?.y), width: Number(rect?.w), height: Number(rect?.h) }))
+      .filter((area) => Object.values(area).every(Number.isFinite) && area.width > 0 && area.height > 0);
+    areas.set(pin.id, [...(areas.get(pin.id) ?? []), ...list]);
+  }
+  return areas;
 }
 
 // 改字交回时带的光标(按字符数算的起止位置,框里报来的不可信输入):只认非负整数,结束不早于开始。

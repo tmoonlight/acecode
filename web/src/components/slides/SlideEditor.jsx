@@ -1,5 +1,5 @@
 // 文件详情里的幻灯片编辑器(docs/slides.md)。桌面版里工作区内的 .pptx 可以直接改,其它情况只读显示。
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import '../../styles/slide-editor.css';
 import { CONTEXT_MENU_DELEGATE_EVENT, openDesktopContextMenu } from '../../lib/desktopContextMenu.js';
 import { getToken } from '../../lib/auth.js';
@@ -8,8 +8,7 @@ import { isWindowsRedoKey } from '../../lib/htmlPageFrame.js';
 import {
   canGroup, canPaste, canUngroup, copySelection, cutSelection, duplicate, group, isSlideClipboard, paste, replacePicture, selectedMember, ungroup,
 } from '../../lib/slides/actions.js';
-import { rectBounds, shapeRect, unionRects } from '../../lib/slides/geometry.js';
-import { allShapes } from '../../lib/slides/versions.js';
+import { selectionAnnotationPresentationMap } from '../../lib/selectionChatContext.js';
 import { pinSlideSelection } from '../../lib/slides/selectionContext.js';
 import { showSource } from '../../lib/slides/showSource.js';
 import { slideDocuments } from '../../lib/slides/slideDocuments.js';
@@ -61,7 +60,7 @@ async function readPicture(file) {
   return { name: file.name, contentType: file.type, base64: url.slice(url.indexOf(',') + 1), width, height };
 }
 
-export default function SlideEditor({ api, cwd, path, sourcePath, owner, reloadRevision = 0, renderMenu }) {
+export default function SlideEditor({ api, cwd, path, sourcePath, owner, contexts, reloadRevision = 0, renderMenu }) {
   const [lease, setLease] = useState(null);
   useEffect(() => {
     const next = slideDocuments.acquire(api, cwd, path);
@@ -72,12 +71,12 @@ export default function SlideEditor({ api, cwd, path, sourcePath, owner, reloadR
     return <div className="ace-empty-state">{renderMenu()}加载中...</div>;
   }
   return (
-    <SlideEditorView store={lease.store} sourcePath={sourcePath} owner={owner}
+    <SlideEditorView store={lease.store} sourcePath={sourcePath} owner={owner} contexts={contexts}
       reloadRevision={reloadRevision} renderMenu={renderMenu} />
   );
 }
 
-function SlideEditorView({ store, sourcePath, owner, reloadRevision, renderMenu }) {
+function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, renderMenu }) {
   useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
   const rootRef = useRef(null);
   const replaceRef = useRef(null);
@@ -90,7 +89,7 @@ function SlideEditorView({ store, sourcePath, owner, reloadRevision, renderMenu 
   const [cropping, setCropping] = useState(false);
   const [chart, setChart] = useState(null); // 正在改数据的图表
   const [show, setShow] = useState(null); // 正在放映:{ source, start, welcome }
-  const [pins, setPins] = useState([]); // 写过的批注:{ number, note, part, shapes, ids, generation },AI 改过文件后清掉
+  const notes = useMemo(() => selectionAnnotationPresentationMap(contexts), [contexts]);
   const ready = store.status === 'ready';
   const generation = ready ? store.generation : 0;
 
@@ -111,20 +110,11 @@ function SlideEditorView({ store, sourcePath, owner, reloadRevision, renderMenu 
 
   const selectionKey = store.selection.join();
   useEffect(() => { setNoting(false); setCropping(false); }, [selectionKey, slideIndex]);
-  const answered = ready && !!store.outside;
-  useEffect(() => { if (answered) setPins([]); }, [answered]);
 
-  // 批注连同所指的内容放进对话输入框;可以连着批好几处,一起发。没写文字就是单纯引用,不编号。
+  // 选中的内容连同批注放进对话输入框,批注可以不写;可以连着批好几处,一起发。
   const annotate = (note) => {
-    const place = store.describePlace();
-    const ids = store.selection;
-    if (!pinSlideSelection(store, sourcePath || store.path, note)) {
-      toast({ kind: 'err', text: '输入框当前不可用' });
-      return;
-    }
-    if (!note) return;
-    setPins((list) => [...list, { ...place, ids, generation: store.generation, number: (list.at(-1)?.number ?? 0) + 1, note }]);
-    store.select([]);
+    if (pinSlideSelection(store, sourcePath || store.path, note)) store.select([]);
+    else toast({ kind: 'err', text: '输入框当前不可用' });
   };
 
   // 先存好再放:动画从文件里读,观众窗口打开的也是文件。没存上也照样放,只是刚改的那点动画不准。
@@ -294,13 +284,8 @@ function SlideEditorView({ store, sourcePath, owner, reloadRevision, renderMenu 
       toast({ kind: 'err', text: '这张图片无法插入' });
     }
   };
-  // 整份重新读过之后页面上的 id 会变,改按文件里的编号找。
-  const shownPins = pins.flatMap((pin) => {
-    const same = pin.generation === store.generation;
-    if (!same && pin.part !== store.slide.sourcePartPath) return [];
-    const rects = allShapes(store.slide).filter((shape) => (same ? pin.ids.includes(shape.id) : pin.shapes.includes(shape.sourceId))).map((shape) => rectBounds(shapeRect(shape)));
-    return rects.length ? [{ ...pin, rect: unionRects(rects) }] : [];
-  });
+  // 编号与输入框里的引用卡片相同;卡片去掉了就不再画。
+  const pins = store.pinnedPlaces().flatMap(({ key, rects }) => (notes.has(key) ? [{ id: key, rects, ...notes.get(key) }] : []));
   const menuActions = [
     { label: '缩小', icon: 'ZoomOut', disabled: zoom <= MIN_ZOOM, onSelect: () => setZoom((value) => Math.max(MIN_ZOOM, value / ZOOM_STEP)) },
     { label: '放大', icon: 'ZoomIn', disabled: zoom >= MAX_ZOOM, onSelect: () => setZoom((value) => Math.min(MAX_ZOOM, value * ZOOM_STEP)) },
@@ -341,7 +326,7 @@ function SlideEditorView({ store, sourcePath, owner, reloadRevision, renderMenu 
           <div className="ace-slide-canvas">
             <SlideStage store={store} zoom={zoom} onZoomChange={setZoom} noting={noting} onNotingChange={setNoting}
               onAnnotate={annotate} cropping={cropping} onCroppingChange={setCropping} onEditChart={setChart} onReplacePicture={() => replaceRef.current.click()}
-              pins={shownPins} />
+              pins={pins} />
             {store.outside && (
               <div className="ace-slide-notice is-bottom" role="region" aria-label="刚被修改">
                 <p>{outsideLabel(store.outside.slides)}</p>

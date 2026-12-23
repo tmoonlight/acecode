@@ -2215,16 +2215,9 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   const pinSelectionAnnotation = useCallback((context, text) => {
     const annotation = createSelectionAnnotation({ text }); // 没写文字就是单纯引用
-    // 网页里框出来的一块不是文字选区:批注写进它的说明里。
-    if (context?.type === 'browser') {
-      const added = addBrowserContext(annotation
-        ? { ...context, note: annotation.text, content: `${context.content}\n\nComment from the user: ${annotation.text}` } : context);
-      if (added) setSelectionAction(null);
-      return added;
-    }
     return pinSelectionContext(annotation
       ? { ...context, annotations: mergeSelectionAnnotations(context?.annotations, annotation) } : context);
-  }, [addBrowserContext, pinSelectionContext]);
+  }, [pinSelectionContext]);
 
   const dismissSelectionAction = useCallback(({ preserveSelection = false } = {}) => {
     setSelectionAction(null);
@@ -2323,11 +2316,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     [rawItems],
   );
 
-  // 输入框在主窗口里。面板拉出去后,由主窗口把还没发出的批注交给面板窗口画编号,原文只用来归组,不带整段引用。
+  // 输入框在主窗口里。面板拉出去后,由主窗口把还没发出的引用交给面板窗口画编号,原文只用来归组,不带整段引用。
   const [pinnedSelections, setPinnedSelections] = useWorkbenchState(workbenchOwner, 'pinnedSelections', NO_PINNED_SELECTIONS);
   useEffect(() => {
     if (panelWindowRole === 'panel') return;
-    const pinned = panelWindowRole === 'host' ? composerContexts.filter((context) => context.annotations?.length) : [];
+    const pinned = panelWindowRole === 'host' ? composerContexts.filter((context) => context.type === 'selection') : [];
     setPinnedSelections((current) => (pinned.length || current.length
       ? pinned.map(({ type, id, selected_text: text, source, annotations }) => ({ type, id, selected_text: text, source, annotations })) : current));
   }, [composerContexts, panelWindowRole, setPinnedSelections]);

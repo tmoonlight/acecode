@@ -138,6 +138,7 @@
 .ace-slide-overlay[data-cursor="move"] { cursor: move; }
 .ace-slide-overlay[data-cursor="text"] { cursor: text; }
 .ace-slide-overlay :is(.is-hover, .is-selected, .is-member) { fill: none; stroke: #2563eb; pointer-events: none; }
+.ace-slide-overlay .is-annotated { fill: rgba(37, 99, 235, 0.16); pointer-events: none; }
 .ace-slide-overlay .is-hover { stroke-width: 1; opacity: 0.65; }
 .ace-slide-overlay .is-selected { stroke-width: 1.5; }
 .ace-slide-overlay .is-selected.is-editing { opacity: 0.55; }
@@ -356,19 +357,6 @@
 .ace-slide-crop-box [data-edge="s"] { top: 100%; left: 50%; cursor: ns-resize; }
 .ace-slide-crop-box [data-edge="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
 .ace-slide-crop-box [data-edge="w"] { top: 50%; left: 0; cursor: ew-resize; }
-.ace-slide-pin {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin: -10px;
-  border-radius: 10px 10px 10px 2px;
-  background: var(--ace-accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-}
 .ace-slide-editor[data-busy="true"] .ace-slide-overlay { cursor: progress; }
 
 /* 图表数据 */
