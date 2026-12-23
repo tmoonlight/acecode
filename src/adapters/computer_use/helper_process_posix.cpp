@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fcntl.h>
 #ifdef __APPLE__
@@ -84,9 +85,14 @@ bool PosixHelperProcess::start(const std::string& executable, const std::vector<
     if (!result) result = posix_spawn_file_actions_addclose(&actions, sockets[1]);
 #ifndef __APPLE__
     // glibc has no POSIX_SPAWN_CLOEXEC_DEFAULT; close inherited descriptors
-    // after the private socket has been duplicated to stdio.
-    for (int descriptor = 3; descriptor < 1024 && !result; ++descriptor)
-        result = posix_spawn_file_actions_addclose(&actions, descriptor);
+    // after the private socket has been duplicated to stdio. List the open ones:
+    // a fixed range fails to spawn under a lower `ulimit -n` and leaks above it.
+    std::error_code listing_error;
+    std::filesystem::directory_iterator open_files("/proc/self/fd", listing_error), end;
+    for (; !result && !listing_error && open_files != end; open_files.increment(listing_error)) {
+        const int descriptor = std::atoi(open_files->path().filename().c_str());
+        if (descriptor > STDERR_FILENO) result = posix_spawn_file_actions_addclose(&actions, descriptor);
+    }
 #endif
     std::vector<std::string> storage{executable};
     storage.insert(storage.end(), arguments.begin(), arguments.end());

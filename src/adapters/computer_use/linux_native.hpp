@@ -237,6 +237,15 @@ void input_action(const std::string& action, const json& request, X11State& stat
                   Observation& observation, PointerOverlay& overlay);
 void revoke_input(X11State& state);
 
+// request_cancel() is async-signal-safe. Long input sequences poll it so held
+// keys, the keyboard map and the input method are restored before the helper exits.
+void request_cancel() noexcept;
+void throw_if_cancelled();
+// The broker kills the helper after 20 s and loses the observation, so typing
+// stops earlier and reports how much of the text was delivered.
+constexpr auto kTypingBudget = std::chrono::seconds(14);
+void check_typing_budget(Clock::time_point deadline, std::size_t typed, std::size_t total);
+
 // Accessibility.
 bool atspi_available();
 json accessibility_for_surface(X11State& state, const Surface& surface, std::size_t surface_index,

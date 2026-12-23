@@ -88,6 +88,24 @@ class LinuxHelperProtocol(unittest.TestCase):
         third = self.worker()
         self.assertTrue(send(third, {"protocol_version": 1, "action": "release"})["success"])
 
+    def test_lease_without_runtime_directory(self):
+        # 触发场景:su / cron / 精简容器里没有 XDG_RUNTIME_DIR。
+        # 期望行为:改用 /tmp 下本用户私有的目录,照样能用、照样互斥。
+        # 回归:旧实现没有创建这个目录,每次都误报「被另一个 ACECode 占用」。
+        self.env.pop("XDG_RUNTIME_DIR")
+        self.env["DISPLAY"] = f":{900000 + os.getpid() % 90000}"
+        first = self.worker()
+        self.assertTrue(send(first, {"protocol_version": 1, "action": "release"})["success"])
+        busy = send(self.worker(), {"protocol_version": 1, "action": "release"})
+        self.assertEqual(busy["output"]["error"], "COMPUTER_USE_BUSY")
+
+    def test_unusable_lease_directory_is_not_reported_as_busy(self):
+        # 触发场景:XDG_RUNTIME_DIR 指向不存在的目录,租约文件建不出来。
+        # 期望行为:报启动失败并指出原因;报「被占用」会让人白等一个不存在的会话。
+        self.env["XDG_RUNTIME_DIR"] = os.path.join(self.runtime.name, "missing")
+        reply = send(self.worker(), {"protocol_version": 1, "action": "release"})
+        self.assertEqual(reply["output"]["error"], "COMPUTER_USE_START_ERROR")
+
     def test_parent_death_terminates_idle_worker_and_releases_lease(self):
         code = '''import subprocess, sys, json, os, tempfile
 runtime = tempfile.mkdtemp(prefix="acecode-cu-parent-")

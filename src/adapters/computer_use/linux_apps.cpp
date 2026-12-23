@@ -30,14 +30,22 @@ bool ends_with(std::string_view value, std::string_view suffix) {
     return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-std::string resolve_executable(const std::string& name) {
+// `path` is what gets launched, `canonical` is what /proc/<pid>/exe reports.
+// They must stay apart: /snap/bin/firefox is a link to /usr/bin/snap, which
+// picks the application from the name it was started with.
+struct Executable {
+    std::string path;
+    std::string canonical;
+};
+
+Executable resolve_executable(const std::string& name) {
     if (name.empty() || name.find('\0') != std::string::npos) return {};
     std::error_code error;
     if (name.find('/') != std::string::npos) {
         if (name.front() != '/') return {};
         const auto canonical = fs::canonical(name, error);
         if (error || !fs::is_regular_file(canonical, error) || access(canonical.c_str(), X_OK) != 0) return {};
-        return canonical.string();
+        return {name, canonical.string()};
     }
     const char* path_env = std::getenv("PATH");
     if (!path_env || !*path_env) return {};
@@ -48,7 +56,7 @@ std::string resolve_executable(const std::string& name) {
         const auto candidate = fs::path(directory) / name;
         const auto canonical = fs::canonical(candidate, error);
         if (!error && fs::is_regular_file(canonical, error) && access(canonical.c_str(), X_OK) == 0)
-            return canonical.string();
+            return {candidate.string(), canonical.string()};
         error.clear();
     }
     return {};
@@ -95,9 +103,11 @@ std::vector<std::string> split_exec(const std::string& value) {
 }
 
 struct DesktopEntry {
+    std::string app;         // Identity returned to the model and accepted by launch_app.
     std::string id;
     std::string name;
     std::string executable;
+    std::vector<std::string> command;
 };
 
 std::vector<DesktopEntry> discover_desktop_entries(Clock::time_point deadline) {
@@ -157,21 +167,41 @@ std::vector<DesktopEntry> discover_desktop_entries(Clock::time_point deadline) {
         if (values["Type"] != "Application") continue;
         if (values["NoDisplay"] == "true" || values["Hidden"] == "true" || values["Terminal"] == "true") continue;
         if (values["Exec"].empty() || values["Name"].empty()) continue;
-        if (!values["TryExec"].empty() && resolve_executable(values["TryExec"]).empty()) continue;
-        const auto tokens = split_exec(values["Exec"]);
-        if (tokens.empty()) continue;
-        auto executable = resolve_executable(tokens.front());
-        if (executable.empty()) continue;
+        if (!values["TryExec"].empty() && resolve_executable(values["TryExec"]).path.empty()) continue;
+        auto command = split_exec(values["Exec"]);
+        if (command.empty()) continue;
+        const auto executable = resolve_executable(command.front());
+        if (executable.path.empty()) continue;
+        command.front() = executable.path;
         auto generic = file.generic_string();
         std::string id = file.filename().string();
         const auto marker = generic.rfind("/applications/");
         if (marker != std::string::npos) id = generic.substr(marker + std::strlen("/applications/"));
-        entries.emplace(executable, DesktopEntry{std::move(id), clean_utf8(values["Name"]), executable});
+        // A plain executable identifies its application. Entries with fixed
+        // arguments (`env X=1 app`, `flatpak run id`, `soffice --writer`) and
+        // multi-call launchers share one executable, so only the desktop id does.
+        const bool plain = command.size() == 1 &&
+            fs::path(executable.path).filename() == fs::path(executable.canonical).filename();
+        auto app = plain ? executable.canonical : id;
+        entries.emplace(app, DesktopEntry{app, std::move(id), clean_utf8(values["Name"]),
+            executable.canonical, std::move(command)});
     }
     std::vector<DesktopEntry> result;
     result.reserve(entries.size());
     for (auto& item : entries) result.push_back(std::move(item.second));
     return result;
+}
+
+// Arguments only ever come from an installed desktop entry, never the caller.
+std::vector<std::string> launch_command(const std::string& application) {
+    if (application.front() == '/' && application.find_first_of("\r\n") == std::string::npos) {
+        const auto executable = resolve_executable(application);
+        if (!executable.path.empty()) return {executable.path};
+    } else if (ends_with(application, ".desktop")) {
+        for (auto& entry : discover_desktop_entries(Clock::now() + std::chrono::seconds(2)))
+            if (entry.app == application || entry.id == application) return std::move(entry.command);
+    }
+    throw Error("invalid_application", "Use an exact app id from list_apps or an existing absolute executable path. Arguments and URL schemes are not accepted.");
 }
 } // namespace
 
@@ -212,27 +242,35 @@ json list_apps_from_windows(const std::vector<WindowInfo>& windows) {
     struct App {
         std::string name;
         std::string desktop_id;
+        std::string executable;
         bool running = false;
         json windows = json::array();
     };
     std::map<std::string, App> apps;
-    for (const auto& entry : discovered)
-        apps.emplace(entry.executable, App{entry.name, entry.id, false, json::array()});
+    std::map<std::string, std::vector<std::string>> by_executable;
+    for (const auto& entry : discovered) {
+        apps.emplace(entry.app, App{entry.name, entry.id, entry.executable, false, json::array()});
+        by_executable[entry.executable].push_back(entry.app);
+    }
     for (const auto& window : windows) {
         if (window.executable.empty()) continue;
         auto it = apps.find(window.executable);
         if (it == apps.end()) {
-            std::error_code error;
+            // Attribute the window to a desktop entry only when that is unambiguous.
+            const auto owners = by_executable.find(window.executable);
+            if (owners != by_executable.end() && owners->second.size() == 1) it = apps.find(owners->second.front());
+        }
+        if (it == apps.end()) {
             auto name = fs::path(window.executable).filename().string();
             if (name.empty()) name = window.executable;
-            it = apps.emplace(window.executable, App{name, {}, false, json::array()}).first;
+            it = apps.emplace(window.executable, App{name, {}, window.executable, false, json::array()}).first;
         }
         it->second.running = true;
         it->second.windows.push_back(describe_json(window));
     }
     json output = json::array();
     for (auto& item : apps) {
-        json entry{{"id", item.first}, {"executable_path", item.first},
+        json entry{{"id", item.first}, {"executable_path", item.second.executable},
             {"displayName", item.second.name}, {"isRunning", item.second.running},
             {"windows", std::move(item.second.windows)}};
         if (!item.second.desktop_id.empty()) entry["desktop_id"] = item.second.desktop_id;
@@ -250,12 +288,7 @@ json launch_app_desktop(const std::string& application, bool force_x11) {
     if (application.empty() || application.size() > 32768 ||
         application.find('\0') != std::string::npos)
         throw Error("invalid_application", "Specify an app id returned by computer_list_apps or an absolute executable path.");
-    if (application.front() != '/' || application.find_first_of("\r\n") != std::string::npos)
-        throw Error("invalid_application", "Use an exact app id from list_apps or an existing absolute executable path. Arguments and URL schemes are not accepted.");
-    std::error_code error;
-    const auto canonical = fs::canonical(application, error);
-    if (error || !fs::is_regular_file(canonical, error) || access(canonical.c_str(), X_OK) != 0)
-        throw Error("invalid_application", "Use an exact app id from list_apps or an existing absolute executable path.");
+    auto command = launch_command(application);
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
     if (posix_spawn_file_actions_init(&actions) != 0) throw Error("launch_failed", "Could not prepare application launch.");
@@ -283,8 +316,10 @@ json launch_app_desktop(const std::string& application, bool force_x11) {
     flags |= POSIX_SPAWN_SETSID;
 #endif
     if (!result) result = posix_spawnattr_setflags(&attributes, flags);
-    std::string executable = canonical.string();
-    char* const argv[] = {executable.data(), nullptr};
+    std::vector<char*> argv;
+    argv.reserve(command.size() + 1);
+    for (auto& argument : command) argv.push_back(argument.data());
+    argv.push_back(nullptr);
     std::map<std::string, std::string> environment;
     for (char** entry = environ; entry && *entry; ++entry) {
         const auto* equals = std::strchr(*entry, '=');
@@ -315,7 +350,7 @@ json launch_app_desktop(const std::string& application, bool force_x11) {
     for (auto& entry : environment_storage) envp.push_back(entry.data());
     envp.push_back(nullptr);
     pid_t pid = -1;
-    if (!result) result = posix_spawn(&pid, executable.c_str(), &actions, &attributes, argv, envp.data());
+    if (!result) result = posix_spawn(&pid, command.front().c_str(), &actions, &attributes, argv.data(), envp.data());
     if (result != 0)
         throw Error("launch_failed", "Linux could not launch this application (" + std::string(std::strerror(result)) + ").");
     return {{"app", application}, {"pid", pid}, {"requires_observation", true}};

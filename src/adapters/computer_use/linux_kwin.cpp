@@ -350,8 +350,12 @@ struct KWinBackend::Impl {
 
     void type_text(const std::string& text) {
         const auto codes = decode_utf8(text);
+        // Reject unsupported characters before any of the text is delivered.
+        for (const auto code : codes) (void)keysym_for_codepoint(code);
         ImeGuard ime_guard;
+        const auto deadline = Clock::now() + kTypingBudget;
         for (std::size_t i = 0; i < codes.size(); ++i) {
+            check_typing_budget(deadline, i, codes.size());
             if (codes[i] == '\r' && i + 1 < codes.size() && codes[i + 1] == '\n') continue;
             const auto keysym = keysym_for_codepoint(codes[i]);
             send_key(keysym, true);
@@ -458,6 +462,7 @@ struct KWinBackend::Impl {
             if (dy != 0) {
                 const int detents = std::min(200, std::max(1, static_cast<int>(std::lround(std::abs(dy) / 50.0))));
                 for (int i = 0; i < detents; ++i) {
+                    throw_if_cancelled();
                     bridge.mouse_axis(0, dy > 0 ? axis_units_per_detent : -axis_units_per_detent);
                     sleep_ms(20);
                 }
@@ -465,6 +470,7 @@ struct KWinBackend::Impl {
             if (dx != 0) {
                 const int detents = std::min(200, std::max(1, static_cast<int>(std::lround(std::abs(dx) / 50.0))));
                 for (int i = 0; i < detents; ++i) {
+                    throw_if_cancelled();
                     bridge.mouse_axis(1, dx > 0 ? axis_units_per_detent : -axis_units_per_detent);
                     sleep_ms(20);
                 }
@@ -484,6 +490,7 @@ struct KWinBackend::Impl {
             for (int step = 1; step <= 24; ++step) {
                 const int x = from.first + (to.first - from.first) * step / 24;
                 const int y = from.second + (to.second - from.second) * step / 24;
+                throw_if_cancelled();
                 bridge.mouse_move(x, y);
                 sleep_ms(5);
             }

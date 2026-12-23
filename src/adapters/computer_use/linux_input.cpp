@@ -10,6 +10,7 @@
 #include <X11/XKBlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -27,6 +28,8 @@ constexpr int kTypeDelayMs = 8;
 constexpr int kUnicodeMapSettleMs = 35;
 constexpr int kUnicodeKeyDelayMs = 6;
 constexpr int kUnicodeProcessSettleMs = 60;
+std::atomic<bool> g_cancelled{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "request_cancel() runs in a signal handler");
 
 struct InputState {
     std::set<unsigned int> keys;
@@ -202,33 +205,37 @@ struct DirectKey {
 
 using DirectKeyMap = std::unordered_map<KeySym, DirectKey>;
 
+// Symbols the active layout types with at most Shift. AltGr levels and other
+// layout groups are deliberately absent: XTest sends bare keycodes, so using
+// their key would type another character (AltGr+Q is "@" on a German layout).
+// Those symbols go through a temporary keycode instead.
 DirectKeyMap build_direct_keymap(X11State& state) {
     DirectKeyMap result;
-    int min_code = 0, max_code = 0;
-    XDisplayKeycodes(state.display, &min_code, &max_code);
-    for (int code = std::max(8, min_code); code <= max_code; ++code) {
-        int per_keycode = 0;
-        KeySym* mapping = XGetKeyboardMapping(state.display, static_cast<KeyCode>(code), 1, &per_keycode);
-        if (!mapping) continue;
-        for (int level = 0; level < std::min(per_keycode, 2); ++level) {
-            const auto keysym = mapping[level];
+    XkbStateRec active{};
+    if (!state.has_xkb || XkbGetState(state.display, XkbUseCoreKbd, &active) != Success) return result;
+    XkbDescPtr map = XkbGetMap(state.display, XkbAllClientInfoMask, XkbUseCoreKbd);
+    if (!map) return result;
+    for (int code = map->min_key_code; code <= map->max_key_code; ++code) {
+        const int groups = XkbKeyNumGroups(map, code);
+        if (groups <= 0) continue;
+        // Keys such as Return define a single group whatever layout is active.
+        const int group = active.group < groups ? active.group : 0;
+        const int levels = std::min<int>(XkbKeyGroupWidth(map, code, group), 2);
+        for (int level = 0; level < levels; ++level) {
+            const KeySym keysym = XkbKeySymEntry(map, code, level, group);
             if (keysym == NoSymbol) continue;
-            // Group 0 level 0 wins over shifted level 1 for duplicate symbols.
+            // The first key wins when several produce the same symbol.
             result.emplace(keysym, DirectKey{static_cast<unsigned int>(code), level == 1});
         }
-        XFree(mapping);
     }
+    XkbFreeKeyboard(map, 0, True);
     return result;
 }
 
-bool find_direct_key(X11State& state, const DirectKeyMap& direct, KeySym keysym, DirectKey& result) {
-    if (const auto found = direct.find(keysym); found != direct.end()) {
-        result = found->second;
-        return true;
-    }
-    const auto keycode = XKeysymToKeycode(state.display, keysym);
-    if (!keycode) return false;
-    result = DirectKey{static_cast<unsigned int>(keycode), false};
+bool find_direct_key(const DirectKeyMap& direct, KeySym keysym, DirectKey& result) {
+    const auto found = direct.find(keysym);
+    if (found == direct.end()) return false;
+    result = found->second;
     return true;
 }
 
@@ -271,12 +278,47 @@ std::vector<KeyMapSlot> reserve_spare_keycodes(X11State& state, std::size_t limi
     return result;
 }
 
-void restore_keymap(X11State& state, const std::vector<KeyMapSlot>& slots) {
-    for (const auto& slot : slots)
-        XChangeKeyboardMapping(state.display, static_cast<int>(slot.keycode), slot.per_keycode,
-                               const_cast<KeySym*>(slot.original.data()), 1);
-    XSync(state.display, False);
-}
+// The keyboard map belongs to the whole desktop: put borrowed keycodes back
+// even when typing fails or is cancelled halfway.
+struct BorrowedKeycodes {
+    X11State& state;
+    std::vector<KeyMapSlot> slots;
+    std::size_t mapped = 0;
+
+    void restore() {
+        if (!mapped) return;
+        for (std::size_t i = 0; i < mapped; ++i)
+            XChangeKeyboardMapping(state.display, static_cast<int>(slots[i].keycode), slots[i].per_keycode,
+                                   slots[i].original.data(), 1);
+        mapped = 0;
+        XSync(state.display, False);
+    }
+    ~BorrowedKeycodes() {
+        if (!mapped) return;
+        // Typing stopped halfway: let clients translate the last keys first.
+        std::this_thread::sleep_for(std::chrono::milliseconds(kUnicodeProcessSettleMs));
+        restore();
+    }
+};
+
+// Caps Lock would swap the case of everything typed; put it back afterwards.
+struct CapsLockPause {
+    X11State& state;
+    bool paused = false;
+
+    explicit CapsLockPause(X11State& value) : state(value) {
+        XkbStateRec active{};
+        if (!state.has_xkb || XkbGetState(state.display, XkbUseCoreKbd, &active) != Success ||
+            !(active.locked_mods & LockMask)) return;
+        paused = XkbLockModifiers(state.display, XkbUseCoreKbd, LockMask, 0) != 0;
+        XSync(state.display, False);
+    }
+    ~CapsLockPause() {
+        if (!paused) return;
+        XkbLockModifiers(state.display, XkbUseCoreKbd, LockMask, LockMask);
+        XSync(state.display, False);
+    }
+};
 
 void type_unicode(X11State& state, const std::string& text) {
     if (!state.display || !state.has_xtest)
@@ -293,15 +335,19 @@ void type_unicode(X11State& state, const std::string& text) {
     if (codes.empty()) return;
 
     ImeGuard ime_guard;
+    CapsLockPause caps_lock(state);
     const auto direct = build_direct_keymap(state);
     const auto shift_code = static_cast<unsigned int>(XKeysymToKeycode(state.display, XK_Shift_L));
-    std::vector<KeyMapSlot> slots;
+    const auto deadline = Clock::now() + kTypingBudget;
+    BorrowedKeycodes borrowed{state, {}, 0};
+    auto& slots = borrowed.slots;
 
     std::size_t index = 0;
     while (index < codes.size()) {
+        check_typing_budget(deadline, index, codes.size());
         const auto keysym = unicode_keysym(codes[index]);
         DirectKey direct_key;
-        if (find_direct_key(state, direct, keysym, direct_key)) {
+        if (find_direct_key(direct, keysym, direct_key)) {
             send_direct_key(state, direct_key, shift_code);
             ++index;
             continue;
@@ -317,7 +363,7 @@ void type_unicode(X11State& state, const std::string& text) {
         while (index + chunk_codepoints < codes.size()) {
             const auto chunk_keysym = unicode_keysym(codes[index + chunk_codepoints]);
             DirectKey ignored;
-            if (find_direct_key(state, direct, chunk_keysym, ignored)) break;
+            if (find_direct_key(direct, chunk_keysym, ignored)) break;
             std::size_t slot_index = chunk_keysyms.size();
             for (std::size_t i = 0; i < chunk_keysyms.size(); ++i)
                 if (chunk_keysyms[i] == chunk_keysym) { slot_index = i; break; }
@@ -333,12 +379,15 @@ void type_unicode(X11State& state, const std::string& text) {
         for (std::size_t slot_index = 0; slot_index < chunk_keysyms.size(); ++slot_index) {
             auto& slot = slots[slot_index];
             std::vector<KeySym> mapping(slot.original.size(), chunk_keysyms[slot_index]);
+            borrowed.mapped = slot_index + 1;
             XChangeKeyboardMapping(state.display, static_cast<int>(slot.keycode), slot.per_keycode,
                                    mapping.data(), 1);
         }
         XSync(state.display, False);
         std::this_thread::sleep_for(std::chrono::milliseconds(kUnicodeMapSettleMs));
-        for (const auto keycode : chunk_keycodes) {
+        for (std::size_t sent = 0; sent < chunk_keycodes.size(); ++sent) {
+            check_typing_budget(deadline, index + sent, codes.size());
+            const auto keycode = chunk_keycodes[sent];
             send_key(state, keycode, true);
             send_key(state, keycode, false);
             XSync(state.display, False);
@@ -347,7 +396,7 @@ void type_unicode(X11State& state, const std::string& text) {
         // Clients translate the delivered keycode using the current keymap, so
         // keep the temporary mapping in place until they have processed input.
         std::this_thread::sleep_for(std::chrono::milliseconds(kUnicodeProcessSettleMs));
-        restore_keymap(state, slots);
+        borrowed.restore();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         index += chunk_codepoints;
     }
@@ -356,6 +405,20 @@ void type_unicode(X11State& state, const std::string& text) {
 } // namespace
 
 void revoke_input(X11State& state) { release_held(state); }
+
+void request_cancel() noexcept { g_cancelled.store(true, std::memory_order_relaxed); }
+
+void throw_if_cancelled() {
+    if (g_cancelled.load(std::memory_order_relaxed))
+        throw Error("cancelled", "Desktop control was revoked while sending input.");
+}
+
+void check_typing_budget(Clock::time_point deadline, std::size_t typed, std::size_t total) {
+    throw_if_cancelled();
+    if (Clock::now() < deadline) return;
+    throw Error("input_incomplete", "Typed the first " + std::to_string(typed) + " of " + std::to_string(total) +
+        " characters before the time limit. Observe again, then type only the remaining text.");
+}
 
 void input_action(const std::string& action, const json& request, X11State& state,
                   Observation& observation, PointerOverlay& overlay) {
@@ -486,6 +549,7 @@ void input_action(const std::string& action, const json& request, X11State& stat
         for (int step = 1; step <= 24; ++step) {
             const int x = from.first + (to.first - from.first) * step / 24;
             const int y = from.second + (to.second - from.second) * step / 24;
+            throw_if_cancelled();
             send_motion(state, x, y);
             XSync(state.display, False);
             overlay.show(x, y, true);

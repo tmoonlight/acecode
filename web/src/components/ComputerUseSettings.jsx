@@ -48,10 +48,10 @@ export function ComputerUseSettings({ onCheckUpdates }) {
   }, [macos, linux, store]);
   const linuxError = availability?.error;
   const linuxStatus = linuxError === 'COMPUTER_USE_HELPER_MISSING' ? '电脑操控组件缺失，请重新安装完整的 ACECode 安装包' :
-    linuxError === 'COMPUTER_USE_WAYLAND_UNSUPPORTED' ? '当前为原生 Wayland 会话，电脑操控仅支持 X11/XWayland 窗口' :
-    linuxError === 'COMPUTER_USE_DESKTOP_UNAVAILABLE' ? '无法连接 X11 桌面，请确认当前处于图形会话' :
+    linuxError === 'COMPUTER_USE_WAYLAND_UNSUPPORTED' ? '当前 Wayland 桌面不支持电脑操控，请改用 X11 会话或 KDE Plasma' :
+    linuxError === 'COMPUTER_USE_DESKTOP_UNAVAILABLE' ? '无法连接桌面，请确认当前处于图形会话' :
     linuxError === 'COMPUTER_USE_CAPABILITY_MISSING' ? '当前 X11 桌面缺少 XTest 扩展，无法发送输入' :
-    linuxError ? '桌面会话尚未就绪，请确认 X11/XWayland 环境' : '桌面会话尚未就绪';
+    '桌面会话尚未就绪';
   const errorMessage = error ? lookupErrorMessage(error.code,
     error.action === 'load' ? '加载电脑操控配置失败' : error.action === 'permission' ?
       '暂时无法确认系统授权，请完成授权后刷新状态；必要时重新启动 ACECode' : '保存电脑操控配置失败，请重试确认状态') : '';

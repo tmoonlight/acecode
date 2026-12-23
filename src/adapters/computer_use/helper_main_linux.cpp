@@ -20,6 +20,7 @@ namespace {
 int g_signal_write_fd = -1;
 
 void handle_termination(int) {
+    acecode::computer_use::linux_x11::request_cancel();
     if (g_signal_write_fd >= 0) {
         const char byte = 1;
         const auto ignored = ::write(g_signal_write_fd, &byte, 1);
@@ -36,20 +37,36 @@ std::string lease_path() {
             ch = '_';
     if (key.size() > 64) key.resize(64);
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    std::string directory = runtime && *runtime ? runtime : "/tmp";
-    if (!runtime || !*runtime) directory += "/acecode-" + std::to_string(static_cast<unsigned>(getuid()));
+    std::string directory = runtime && *runtime ? runtime : "";
+    if (directory.empty()) {
+        // Sessions without a runtime directory (su, cron, minimal containers).
+        // /tmp is shared, so only a private directory we own may hold the lease.
+        directory = "/tmp/acecode-" + std::to_string(static_cast<unsigned>(getuid()));
+        struct stat status {};
+        if ((::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) ||
+            ::lstat(directory.c_str(), &status) != 0 || !S_ISDIR(status.st_mode) ||
+            status.st_uid != getuid() || (status.st_mode & 0022) != 0) return {};
+    }
     return directory + "/acecode-computer-use-x11-" + key + ".lock";
 }
 
 int acquire_lease(std::string& error_code, std::string& error_message) {
     const auto path = lease_path();
-    const int lease = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int lease = path.empty() ? -1
+        : ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     struct stat status {};
     if (lease < 0 || ::fstat(lease, &status) != 0 || !S_ISREG(status.st_mode) ||
-        status.st_uid != getuid() || status.st_nlink != 1 || ::flock(lease, LOCK_EX | LOCK_NB) != 0) {
+        status.st_uid != getuid() || status.st_nlink != 1) {
+        // Not a competing owner: waiting for "its turn" would never help.
+        error_code = "COMPUTER_USE_START_ERROR";
+        error_message = "Could not create the desktop control lease. Check XDG_RUNTIME_DIR permissions.";
+        if (lease >= 0) ::close(lease);
+        return -1;
+    }
+    if (::flock(lease, LOCK_EX | LOCK_NB) != 0) {
         error_code = "COMPUTER_USE_BUSY";
         error_message = "Another ACECode instance owns this X11 display.";
-        if (lease >= 0) ::close(lease);
+        ::close(lease);
         return -1;
     }
     return lease;

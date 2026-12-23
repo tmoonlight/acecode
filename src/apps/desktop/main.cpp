@@ -2288,8 +2288,8 @@ int main(int argc, char** argv) {
           requestAnimationFrame(function () {
             requestAnimationFrame(function () { setTimeout(send, 40); });
           });
-          // Hidden startup windows (GTK/Linux) do not produce animation frames.
-          setTimeout(send, 120);
+          // Hidden GTK windows produce no animation frames; elsewhere wait for the paint.
+          if (window.__ACECODE_OS__ === 'linux') setTimeout(send, 120);
         } catch (e) {}
       };
       if (document.readyState === 'complete' || document.readyState === 'interactive') {

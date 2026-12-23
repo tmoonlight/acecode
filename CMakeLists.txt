@@ -229,8 +229,18 @@ target_include_directories(acecode_include_roots INTERFACE ${ACECODE_INCLUDE_ROO
 configure_file(cmake/acecode_tui_input_trace_config.hpp.in
     "${CMAKE_BINARY_DIR}/generated/acecode_tui_input_trace_config.hpp" @ONLY)
 
+# Deepin/UOS packages (GLIBC 2.28 baseline) do not ship the helper, so building
+# it there would only advertise a component that is never installed.
+if(ACECODE_DEEPIN)
+    set(_acecode_computer_use_linux_default OFF)
+else()
+    set(_acecode_computer_use_linux_default ON)
+endif()
+option(ACECODE_COMPUTER_USE_LINUX
+    "Build the Linux Computer Use helper when its X11 development packages are available."
+    ${_acecode_computer_use_linux_default})
 set(ACECODE_COMPUTER_USE_LINUX_AVAILABLE OFF)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING
+if(ACECODE_COMPUTER_USE_LINUX AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING
    AND CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
@@ -238,7 +248,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING
             x11 xtst xfixes xcomposite xext xrandr)
         pkg_check_modules(ACECODE_ATSPI QUIET IMPORTED_TARGET atspi-2 gobject-2.0)
         pkg_check_modules(ACECODE_DBUS QUIET IMPORTED_TARGET dbus-1)
-        pkg_check_modules(ACECODE_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+        # wl_proxy_marshal_flags() first appeared in libwayland 1.20.
+        pkg_check_modules(ACECODE_WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client>=1.20)
         if(TARGET PkgConfig::ACECODE_X11_COMPUTER_USE)
             set(ACECODE_COMPUTER_USE_LINUX_AVAILABLE ON)
         endif()
