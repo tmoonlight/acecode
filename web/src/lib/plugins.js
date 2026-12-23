@@ -51,6 +51,8 @@ export function normalizePlugin(raw) {
     version: String(p.version || ''),
     description: String(p.description || ''),
     author: String(p.author || ''),
+    // 自带图标的版本,没有图标时是空串(旧版 daemon 没有这个字段)。
+    icon: String(p.icon || ''),
     enabled: p.enabled !== false,
     // 分层启用:全局(安装记录)< 项目 .acecode/settings.json < 本机 .acecode/settings.local.json。
     // 只有带工作区读取时服务端才给后两层,没写的层是 null。

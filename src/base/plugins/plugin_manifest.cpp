@@ -546,6 +546,10 @@ ManifestLoadResult parse_plugin_manifest_json(const json& value,
     } else if (format == ManifestFormat::Codex && value.contains("interface") &&
                value["interface"].is_object()) {
         manifest.display_name = string_field(value["interface"], "displayName");
+        for (const char* field : {"logo", "composerIcon"}) {
+            const std::string icon = string_field(value["interface"], field);
+            if (!icon.empty()) manifest.icon_paths.push_back(icon);
+        }
     }
 
     auto& diags = result.diagnostics;

@@ -2,8 +2,10 @@
 // 行与卡片的结构照 Claude 桌面版插件页:行尾的启停按钮悬停 / 聚焦时才出现,
 // 已停用的插件直接露出「启用」;卡片右侧一个「+」,装好后变成对勾。
 
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api.js';
 import { clsx } from '../lib/format.js';
+import { createPluginIconCache } from '../lib/pluginIcon.js';
 import { catalogSubtitle, isOfficialPlugin, pluginHooksPending, pluginNeedsAttention, pluginSubtitle } from '../lib/pluginsPage.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
 import { VsIcon } from './Icon.jsx';
@@ -22,14 +24,35 @@ export const PLUGIN_SETTINGS_LAYERS = Object.freeze({ dialog: 'z-[310]', menu: '
 export const PluginLayerContext = createContext(PLUGIN_PAGE_LAYERS);
 export const usePluginLayers = () => useContext(PluginLayerContext);
 
+const pluginIcons = createPluginIconCache({ read: (name) => api.readPluginIcon(name) });
+
+function usePluginIconUrl(name, version) {
+  const [loaded, setLoaded] = useState({ name, version, url: pluginIcons.peek(name, version) });
+  useEffect(() => {
+    let active = true;
+    pluginIcons.load(name, version).then((url) => { if (active) setLoaded({ name, version, url }); });
+    return () => { active = false; };
+  }, [name, version]);
+  return loaded.name === name && loaded.version === version ? loaded.url : '';
+}
+
+// 插件自带图标时画它自己的,没有、还没取到或图坏了时画插头。
 // isNew:官方目录里新上架、用户这次进页面才看到的插件,右上角画红点。
-export function PluginIcon({ large = false, isNew = false }) {
+export function PluginIcon({ plugin, large = false, isNew = false }) {
+  const url = usePluginIconUrl(plugin?.name || '', plugin?.icon || '');
+  const [brokenUrl, setBrokenUrl] = useState('');
+  const own = !!url && url !== brokenUrl;
+  const corner = large ? 'rounded-xl' : 'rounded-lg';
   return (
     <span className={clsx(
-      'pointer-events-none relative flex shrink-0 items-center justify-center border border-border bg-surface text-fg-mute',
-      large ? 'h-11 w-11 rounded-xl' : 'h-7 w-7 rounded-lg',
+      'pointer-events-none relative flex shrink-0 items-center justify-center',
+      large ? 'h-11 w-11' : 'h-7 w-7', corner,
+      !own && 'border border-border bg-surface text-fg-mute',
     )}>
-      <VsIcon name="plug" size={large ? 22 : 16} />
+      {own
+        ? <img src={url} alt="" draggable="false" data-plugin-icon={plugin.name} onError={() => setBrokenUrl(url)}
+            className={clsx('h-full w-full object-contain', corner)} />
+        : <VsIcon name="plug" size={large ? 22 : 16} />}
       {isNew && <NewDot label="新插件" className="-top-1 -right-1" />}
     </span>
   );
@@ -119,7 +142,7 @@ export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, on
       className="group/plugin-row relative flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-hi transition focus-within:bg-surface-hi after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-border last:after:hidden">
       <button type="button" aria-label={`查看 ${plugin.displayName}`} onClick={() => onOpen(plugin)}
         className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent" />
-      <PluginIcon />
+      <PluginIcon plugin={plugin} />
       <div className="relative min-w-0 flex-1 pointer-events-none">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[13px] font-medium text-fg">{plugin.displayName}</span>

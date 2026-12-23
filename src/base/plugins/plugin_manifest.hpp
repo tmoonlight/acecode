@@ -89,6 +89,8 @@ struct PluginManifest {
     std::vector<std::string> keywords;
     ManifestFormat format = ManifestFormat::Convention;
     std::string manifest_path; // 相对插件根目录,Convention 时为空
+    // Codex 说明文件里写的图标(interface.logo、interface.composerIcon),按先后试,见 plugin_icon.hpp。
+    std::vector<std::string> icon_paths;
 
     // 在约定目录之外追加的组件路径(相对插件根目录)。
     std::vector<std::string> skill_paths;

@@ -245,7 +245,7 @@ export function PluginDetailView({
         插件
       </button>
       <div className="flex flex-wrap items-start gap-3">
-        <PluginIcon large />
+        <PluginIcon plugin={plugin} large />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="m-0 truncate text-[20px] font-semibold text-fg">{name}</h2>

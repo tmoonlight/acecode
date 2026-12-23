@@ -12,9 +12,12 @@ const output = await mkdtemp(path.join(os.tmpdir(), 'ace-plugin-management-'));
 const server = await createServer({ root: web, cacheDir: path.join(output, 'vite-cache'),
   logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 const workspace = { name: 'Demo', hash: 'demo', cwd: 'C:/demo' };
-const local = { name: 'local', displayName: 'Local plugin', version: '1', enabled: true };
-const official = { name: 'official', displayName: 'Official plugin', key: 'official-key', components: { hooks: ['Stop'] } };
-const imported = { name: 'imported', displayName: 'Imported plugin' };
+const local = { name: 'local', displayName: 'Local plugin', version: '1', enabled: true, icon: 'v1' };
+const official = { name: 'official', displayName: 'Official plugin', key: 'official-key', components: { hooks: ['Stop'], mcp: ['demo'] } };
+// 图标文件坏了:接口照常返回,内容不是图片。页面要退回插头。
+const imported = { name: 'imported', displayName: 'Imported plugin', icon: 'v1' };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+let iconReads = 0;
 const installed = new Map();
 const errors = [];
 let browser;
@@ -27,6 +30,15 @@ try {
   await page.routeWebSocket('**/*', () => {});
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/plugins/local/icon') {
+      iconReads += 1;
+      await route.fulfill({ contentType: 'image/png', body: PNG });
+      return;
+    }
+    if (url.pathname === '/api/plugins/imported/icon') {
+      await route.fulfill({ contentType: 'image/png', body: 'not an image' });
+      return;
+    }
     let data = {};
     switch (url.pathname) {
       case '/api/health': data = { status: 'ok', version: 'fixture', cwd: workspace.cwd }; break;
@@ -124,6 +136,13 @@ try {
   await row(main, local.name).waitFor();
   assert.equal(await row(main, local.name).getByText('已停用').count(), 0);
   await row(main, imported.name).waitFor();
+  // 自带图标:设置页里取过一次,主页面直接用同一张;坏图和没有图标的都画插头。
+  const own = row(main, local.name).locator('img[data-plugin-icon="local"]');
+  await own.waitFor();
+  assert.ok(await own.evaluate((img) => img.complete && img.naturalWidth === 1));
+  assert.equal(iconReads, 1);
+  await row(main, imported.name).locator('img[data-plugin-icon]').waitFor({ state: 'detached' });
+  assert.equal(await row(main, official.name).locator('img[data-plugin-icon]').count(), 0);
   await main.getByRole('img', { name: '已添加 Official plugin' }).waitFor();
 
   await page.keyboard.press('Control+,');
@@ -133,7 +152,7 @@ try {
   await settings.waitFor({ state: 'detached' });
   await page.locator('[data-main-composer] [contenteditable="true"]').filter({ hasText: '帮我创建一个新插件' }).waitFor();
   assert.deepEqual(errors, []);
-  console.log('Plugin management passed: both menus, ZIP picker, scoped install, import, catalog confirmation, synchronized views and chat draft.');
+  console.log('Plugin management passed: both menus, ZIP picker, scoped install, import, catalog confirmation, synchronized views, plugin icons and chat draft.');
 } finally {
   await browser?.close();
   await server.close();

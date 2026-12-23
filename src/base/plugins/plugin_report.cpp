@@ -1,5 +1,6 @@
 #include "plugins/plugin_report.hpp"
 
+#include "plugins/plugin_icon.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -115,6 +116,9 @@ json build_plugin_report(const LoadedPlugin& plugin) {
         {"root", path_to_utf8_generic(plugin.root)},
         {"dev", plugin.dev},
     };
+    // 图标的版本,没有自带图标时是空串;图片本体走 /api/plugins/<名字>/icon。
+    const auto icon = find_plugin_icon(plugin.root, manifest);
+    report["icon"] = icon ? icon->version : std::string{};
 
     json skills = json::array();
     for (const auto& skill : components.skills) {

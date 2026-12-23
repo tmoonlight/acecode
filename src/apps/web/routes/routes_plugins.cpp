@@ -6,6 +6,7 @@
 #include "hooks/hook_registry.hpp"
 #include "plugin_install/claude_import.hpp"
 #include "plugin_install/official_plugins.hpp"
+#include "plugin_install/plugin_icon_image.hpp"
 #include "plugin_install/plugin_install.hpp"
 #include "plugins/plugin_catalog.hpp"
 #include "plugins/plugin_options.hpp"
@@ -181,6 +182,19 @@ void WebServer::Impl::register_plugins() {
             return with_cors(req, std::move(response));
         }
         return with_cors(req, plugins_error(404, "EFFECT_NOT_FOUND", "effect not found"));
+    });
+
+    // 插件自带的图标(位图)。页面按报告里的 icon 版本缓存,这里不让浏览器再存一份。
+    CROW_ROUTE(app, "/api/plugins/<string>/icon").methods(crow::HTTPMethod::GET)
+    ([this](const crow::request& req, const std::string& name) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        auto image = plugins::read_installed_plugin_icon(data_dir(), name);
+        if (!image) return with_cors(req, plugins_error(404, "ICON_NOT_FOUND", "plugin has no icon"));
+        crow::response response(200, std::move(image->bytes));
+        response.add_header("Content-Type", image->mime);
+        response.add_header("X-Content-Type-Options", "nosniff");
+        response.add_header("Cache-Control", "private, no-store");
+        return with_cors(req, std::move(response));
     });
 
     CROW_ROUTE(app, "/api/plugins/inspect").methods(crow::HTTPMethod::POST)

@@ -54,6 +54,8 @@ fireworks/
 | `effects` | ACECode 扩展：特效，见下 |
 | `settingsActions` | ACECode 扩展：设置页按钮，见下 |
 
+**图标**：在插件根目录放一张 `icon.png`（或 `icon.webp`、`icon.jpg`），插件页就用它代替统一的插头图标，说明文件不用写。Codex 插件先用 `interface.logo`，再用 `interface.composerIcon`。建议 256×256 以上的方图，自带圆角和透明底；上限 1 MB。只认 PNG / JPEG / GIF / WebP，不支持 SVG：浏览器直接打开 SVG 时能执行里面的脚本。没有图标、图坏了时显示插头。查找在 [plugin_icon.cpp](../src/base/plugins/plugin_icon.cpp)，读取在 [plugin_icon_image.cpp](../src/adapters/plugin_install/plugin_icon_image.cpp)，页面按版本缓存（`web/src/lib/pluginIcon.js`）。
+
 `displayName`、`effects` 和 `settingsActions` 只在 `.acecode-plugin/plugin.json` 里生效。`lspServers`、`outputStyles`、`channels`、`apps`、`dependencies` 会被忽略，并在兼容性报告里列出。
 
 ## 组件
