@@ -200,6 +200,6 @@ await runDocumentTest(async ({
   await wordView.locator('[contenteditable="true"]').first().waitFor();
   await page.keyboard.press('End');
   await page.keyboard.insertText('改过');
-  await page.keyboard.press('Control+s');
+  await paragraph(1).click(); // 点到别的段落就存上
   check('a paragraph set to start a page can still be edited', await until(async () => (await shown())[3] === '第四页改过,四') && (await shown()).length === 6, await shown());
 });

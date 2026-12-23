@@ -35,8 +35,9 @@ run('Word preview keeps browser zoom centered on the visible viewport', () => {
   assert.doesNotMatch(wordPreview, /100\s*\/\s*zoom/);
   assert.match(styles, /\.ace-side-docx-renderer\s*\{[\s\S]*width:\s*100%;/);
   assert.match(wordPreview, /ref=\{viewportRef\}[\s\S]*className="ace-side-docx-preview"/);
-  // 只在第一次打开时自动适配,之后(自动更新、切回来)用 store 上记着的缩放。
-  assert.match(wordPreview, /if \(view\.zoom\) setZoom\(view\.zoom\);[\s\S]*if \(view\.zoom\) return undefined;[\s\S]*applyInitialWordPreviewFit\(/);
+  // 只在第一次打开时自动适配,之后(自动更新、切回来)用 store 上记着的缩放。窗口改了大小时停下来以后才调整一次。
+  assert.match(wordPreview, /timer = setTimeout\(settle, RESIZE_SETTLE_MS\)/);
+  assert.match(wordPreview, /if \(view\.zoom\) setZoom\(view\.zoom\);[\s\S]*if \(view\.zoom\) return undefined;[\s\S]*wordFitZoom\(/);
   assert.match(wordPreview, /renderMenu\(content \? \[\.\.\.editing\.menu, \.\.\.officeZoomActions\(zoom, zoomIn, zoomOut\)\] : \[\]\)/);
 });
 

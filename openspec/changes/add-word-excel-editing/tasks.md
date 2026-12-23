@@ -78,3 +78,5 @@
 - [x] 9.6 批注气泡改成一条整体轮廓,只转角度指向内容;表格栏的数字格式显示图标和类型名,字号带单位
 - [x] 9.7 不写文字的引用也有编号、气泡和高亮,所有预览(含幻灯片、网页)走同一套;`test-html-annotations.mjs` 等浏览器脚本覆盖
 - [x] 9.8 Word 预览按分页符、段前分页和分节换页,页数和每段的页码与真 Word 一致;`wordPages.test.js` 与 `test-document-preview.mjs` 覆盖
+- [x] 9.9 Word 自然排满的内容按页断开,行高照 Word 计算,每张纸有自己的页眉页脚和页码;`compare-word-pages.mjs` 与真 Word 对照,`test-word-pages.mjs` 覆盖
+- [x] 9.10 窗口或面板改了大小,停下来以后按新的大小调整一次;`test-word-pages.mjs` 覆盖

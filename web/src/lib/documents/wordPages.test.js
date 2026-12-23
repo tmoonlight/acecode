@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { arrangePages } from './wordPages.js';
+import { arrangePages, nameDefaultStyle } from './wordPages.js';
+import { wordLineHeight } from './wordLines.js';
+import { arrangeRunning, pageNumberText } from './wordRunning.js';
 
 // 预览库读出来的文档树,只写用得到的字段。
 const text = (value) => ({ type: 'run', children: [{ type: 'text', text: value }] });
@@ -70,4 +72,47 @@ test('the paragraph number and the list number stay with the text', () => {
   const list = arrange([paragraph([mark(1), run('列三', PAGE, '续')], { numbering, sectionProps: { type: 'nextPage' } }), paragraph(['后'])]);
   assert.deepEqual(list.result, [['列三'], ['续'], ['后']]);
   assert.deepEqual(list.blocks.map((block) => [block.numbering?.id, !!block.sectionProps]), [['3', false], ['none', true], [undefined, false]]);
+});
+
+// 场景:标题样式「与下段同页」,子样式继承;表格标题行。期望:都带到页面上,自动断页时用;没写样式的段落算「正文」样式。
+// 回归:改过「正文」样式字体的文档(脚本生成的基本都是),预览里仍是文档默认字体。
+test('what automatic paging and the default style need is carried to the page', () => {
+  const styles = [
+    { id: 'Normal', target: 'p', isDefault: true, paragraphProps: {} }, { id: 'Title', target: 'p', paragraphProps: { keepNext: true } }, { id: 'Sub', target: 'p', basedOn: 'Title', paragraphProps: { keepLines: true } },
+  ];
+  const table = { type: 'table', children: [{ type: 'row', isHeader: null, children: [] }, { type: 'row', children: [] }] };
+  const footer = { type: 'footer', children: [paragraph(['脚'])] };
+  const body = { children: [paragraph(['题'], { styleName: 'Sub' }), paragraph(['文']), table], props: {} };
+  const parsed = { documentPart: { body }, stylesPart: { styles }, parts: [{ rootElement: footer }, {}] };
+  nameDefaultStyle(parsed);
+  arrangePages(parsed);
+  assert.deepEqual(body.children.map(({ className, styleName }) => [className, styleName]), [['ace-word-keep-next ace-word-keep-lines', 'Sub'], [undefined, 'Normal'], [undefined, undefined]]);
+  assert.deepEqual(table.children.map(({ className }) => className), ['ace-word-head-row', undefined]);
+  assert.equal(footer.children[0].styleName, 'Normal');
+});
+
+// 数值是拿真 Word 量的:宋体 16 磅的一倍行高是 20.8 磅,网格每行 15.6 磅。
+// 场景:多倍、最小值、固定值,有没有文档网格。期望:与 Word 相同(像素)。
+test('line heights follow Word', () => {
+  const pt = 96 / 72;
+  const height = (rule, natural, pitch) => Math.round(wordLineHeight(rule, natural * pt, pitch * pt) / pt * 10) / 10;
+  assert.deepEqual([height(['auto', 1.5], 20.8, 0), height(['least', 12], 20.8, 0), height(['least', 30], 20.8, 0), height(['exact', 20], 20.8, 0)], [31.2, 20.8, 30, 20]);
+  assert.deepEqual([height(['auto', 1], 13.65, 15.6), height(['auto', 1.25], 13.65, 15.6), height(['auto', 1], 20.8, 15.6), height(['auto', 1.5], 20.8, 15.6)], [15.6, 19.5, 31.2, 31.2]);
+  assert.deepEqual([height(['least', 20], 13.65, 15.6), height(['exact', 20], 20.8, 15.6)], [20, 20]);
+});
+
+// 场景:第二节没写页脚,第一节有偶数页页脚但没打开「奇偶页不同」;页脚里的页码域,有的存着旧数字,有的什么都没存。
+// 期望:沿用上一节的页脚、不用偶数页那份;旧数字换成可以填的位置,没有的补一个。
+test('running heads carry over and page fields become places to fill', () => {
+  const field = (charType) => ({ type: 'run', fieldRun: true, children: [{ type: 'complexField', charType }] });
+  const code = (value) => ({ type: 'run', fieldRun: true, children: [{ type: 'instruction', text: value }] });
+  const stored = paragraph([text('第'), field('begin'), code(' PAGE '), field('separate'), text('9'), field('end'), text('页')]);
+  const empty = paragraph([{ type: 'run', fieldRun: true, children: [{ type: 'complexField', charType: 'begin' }, { type: 'instruction', text: 'NUMPAGES' }, { type: 'complexField', charType: 'separate' }, { type: 'complexField', charType: 'end' }] }]);
+  const refs = [{ type: 'default', id: 'a' }, { type: 'even', id: 'b' }];
+  const body = { children: [paragraph(['甲'], { sectionProps: { footerRefs: refs } })], props: {} };
+  const sections = arrangeRunning({ documentPart: { body }, parts: [{ rootElement: { type: 'footer', children: [stored, empty] } }] });
+  assert.deepEqual(sections.map(({ footerRefs }) => footerRefs.map(({ id }) => id)), [['a'], ['a']]);
+  assert.deepEqual(stored.children.filter(({ className }) => className).map(({ className, children }) => [className, children[0].text]), [['ace-word-page-number', '1']]);
+  assert.deepEqual(empty.children.map(({ className }) => className), [undefined, 'ace-word-page-count']);
+  assert.deepEqual([pageNumberText(4, 'upperRoman'), pageNumberText(9, 'lowerRoman'), pageNumberText(3, 'numberInDash'), pageNumberText(12)], ['IV', 'ix', '- 3 -', '12']);
 });

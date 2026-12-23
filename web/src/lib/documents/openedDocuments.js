@@ -2,12 +2,15 @@
 import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore, readFile } from './documentStore.js';
 import { relocateInput, setText } from './wordEdits.js';
-import { arrangePages } from './wordPages.js';
+import { paragraphMarks, recordLines } from './wordLines.js';
+import { arrangePages, nameDefaultStyle } from './wordPages.js';
+import { arrangeRunning, renderRunning } from './wordRunning.js';
 import { markParagraphs } from './wordParagraphs.js';
 
 const WORD_OPTIONS = Object.freeze({
   className: 'ace-docx-preview-doc',
   inWrapper: true,
+  keepOrigin: true, // 库不读的几样(文档网格、段落标记的字号)要从原文里取
   ignoreWidth: false,
   ignoreHeight: false,
   breakPages: true,
@@ -25,12 +28,16 @@ let sheetTools = null;
 export async function prepareWord({ blob, prefix, outline }) {
   const { parseAsync, renderDocument } = await import('docx-preview');
   const parsed = await parseAsync(blob, WORD_OPTIONS);
-  arrangePages(parsed);
+  nameDefaultStyle(parsed);
+  const sections = arrangeRunning(parsed);
+  const { placed, pageSections } = arrangePages(parsed);
+  recordLines(parsed, placed);
   const host = document.createElement('div');
   host.className = 'ace-side-docx-renderer';
   await renderDocument(parsed, host, host, WORD_OPTIONS);
+  const running = await renderRunning(parsed, sections, (document, target) => renderDocument(document, target, target, WORD_OPTIONS));
   markParagraphs(host, prefix);
-  return { host, paragraphs: outline?.paragraphs, styles: outline?.styles, restricted: outline?.restricted };
+  return { host, sections, pageSections, running, marks: paragraphMarks(parsed, prefix), paragraphs: outline?.paragraphs, styles: outline?.styles, restricted: outline?.restricted };
 }
 
 // 能改的文件连每段的原文一起读。两次读到的不是同一版(正好有程序在写)就再读一遍。

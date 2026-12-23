@@ -8,6 +8,7 @@ import { isWindowsRedoKey } from '../../lib/htmlPageFrame.js';
 import { isDismissShortcut, isMacShortcutHost } from '../../lib/shortcutBindings.js';
 import { editProblemMessage } from '../../lib/documents/editProblems.js';
 import { formatText, inputFor, joinParagraph, lockedReason, removeText } from '../../lib/documents/wordEdits.js';
+import { textRects } from '../../lib/documents/wordFlow.js';
 import { numberOf, paragraphAt, paragraphElement, wordSelection, wordTarget } from '../../lib/documents/wordParagraphs.js';
 import { matchedParagraph, objectCount, offsetAt, paragraphLength, pointAt, readParagraph, replaceText, writeParagraph } from '../../lib/documents/wordText.js';
 import { documentWriting } from '../../lib/documents/useOpenedDocument.js';
@@ -282,7 +283,7 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     const range = editable && look && !live.pressed ? pickedRange() : null;
     const frame = frameRef.current?.getBoundingClientRect();
     const rects = range && !range.collapsed
-      ? [...range.getClientRects()].filter(({ width, height, top, bottom }) => width && height && bottom > frame.top && top < frame.bottom) : [];
+      ? textRects(range).filter(({ width, height, top, bottom }) => width && height && bottom > frame.top && top < frame.bottom) : [];
     if (!rects.length) {
       setPicked(null);
       return;

@@ -36,6 +36,33 @@
 }
 /* 纸面和表格在深色界面里也是白的,气泡的边跟着用白色。 */
 .ace-document-requests .ace-selection-annotation-bubble-shape { stroke: #fff; }
+/* Word 自然排满的内容按页断开(lib/documents/wordFlow.js):一张张白纸垫在内容后面。 */
+.ace-docx-preview-doc-wrapper > section.ace-docx-preview-doc[data-word-flow] {
+  isolation: isolate;
+  overflow: visible;
+  background: none !important; /* 文档自己的底色写在元素上 */
+  box-shadow: none;
+}
+.ace-word-sheet {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  left: 0;
+  background: #fff;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+}
+.ace-word-gap {
+  float: left;
+  width: 100%;
+  user-select: none;
+}
+/* 一行单元格从中间断开时,盖住穿过两页之间的竖线。 */
+.ace-word-strip {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  pointer-events: none;
+}
 .ace-document-preview {
   display: flex;
   flex-direction: column;
