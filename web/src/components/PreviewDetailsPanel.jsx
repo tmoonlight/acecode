@@ -536,7 +536,6 @@ export function PreviewDetailsPanel({
         key={active.key}
         owner={owner}
         api={api}
-        sessionId={sessionId}
         cwd={activeCwd}
         path={active.path}
         focusLine={active.line || null}
@@ -549,7 +548,6 @@ export function PreviewDetailsPanel({
         onToggleWrapPreview={() => setWrapPreview((prev) => !prev)}
         onOpenBrowser={onOpenBrowser}
         onOpenFile={onOpenFilePreview}
-        onAddContext={onAddBrowserContext}
         onRefresh={() => onRefreshTab?.(active.key)}
       />
     );

@@ -173,7 +173,6 @@ export function FilePreviewContent({
   textZoom = 1,
   owner,
   api,
-  sessionId = '',
   cwd,
   path,
   focusLine = null,
@@ -187,7 +186,6 @@ export function FilePreviewContent({
   onRefresh,
   onOpenBrowser,
   onOpenFile,
-  onAddContext,
 }) {
   const [state, setState] = useState({
     status: 'idle',
@@ -639,7 +637,7 @@ export function FilePreviewContent({
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
         <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
-          <Preview key={`${cwd}:${path}`} api={api} cwd={cwd} path={path} sourcePath={sourcePath} sessionId={sessionId}
+          <Preview key={`${cwd}:${path}`} api={api} cwd={cwd} path={path} sourcePath={sourcePath}
             contexts={selectionContexts} reloadRevision={reloadRevision} renderMenu={renderMenu} />
         </Suspense>
       </div>
@@ -658,7 +656,7 @@ export function FilePreviewContent({
     return (
       <div className="flex-1 flex flex-col overflow-hidden" {...previewAttrs}>
         <Suspense fallback={<div className="ace-empty-state">{renderMenu()}加载中...</div>}>
-          <SlideEditor api={api} cwd={cwd} path={path} sourcePath={sourcePath} owner={owner} sessionId={sessionId}
+          <SlideEditor api={api} cwd={cwd} path={path} sourcePath={sourcePath} owner={owner}
             reloadRevision={reloadRevision} renderMenu={renderMenu} />
         </Suspense>
       </div>
@@ -751,7 +749,6 @@ export function FilePreviewContent({
             }}
             onSave={saveEditing}
             onOpenFile={onOpenFile}
-            onAddContext={onAddContext}
           />
         </Suspense>
       </div>

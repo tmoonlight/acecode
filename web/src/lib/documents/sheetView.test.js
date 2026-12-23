@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sheetRequest, wordRequest } from './documentAi.js';
 import { clearCells, commitCell, draggedLines, formatCells, pasteCells, relocateCell, resizeLines } from './sheetEdits.js';
 import { buildWorkbook, cellAt, cellInput, parseClipboardTable, patchWorkbook } from './sheetView.js';
 
@@ -144,22 +143,3 @@ test('undo knows which cells changed', () => {
   assert.deepEqual(content.touched, { sheet: 'S', range: undefined });
 });
 
-test('the AI can fill empty cells but not overwrite ones outside the selection', () => {
-  // 场景:选中 A1:B1 让 AI 改,它写到右边和下面。期望:空格子可以填,已有内容的格子不许碰,整次不执行。
-  const content = workbook([[1, 1, 0, 'n', 1], [1, 2, 0, 'n', 2], [2, 1, 0, 'n', 3]]);
-  const { build } = sheetRequest(content.sheets[0], { sri: 0, sci: 0, eri: 0, eci: 1 });
-  assert.deepEqual(build([{ action: 'set_cells', cell: 'B1', values: [[4, '=A1']] }]).edits, [{ action: 'set_cells', sheet: 'S', cell: 'B1', values: [[4, '=A1']] }]);
-  assert.throws(() => build([{ action: 'set_cells', cell: 'A1', values: [[1], [2]] }]), /选区外面/);
-  assert.throws(() => build([{ action: 'clear', range: 'A1:A2' }]), /选区外面/);
-  assert.throws(() => build([{ action: 'delete_rows', range: '1:1' }]), /格式不对/);
-  assert.throws(() => build([{ action: 'format', range: 'A1' }]), /格式不对/);
-});
-
-test('the AI changes only the selected words of a paragraph', () => {
-  // 场景:选中第 2 段里的「二」两个字中的一个。期望:只换这一处;指向别的段落的指令不执行。
-  const content = { paragraphs: [{ text: '第一段' }, { text: '第二段,第二次' }, { text: '第三段' }], styles: [] };
-  const request = wordRequest(content, { first: 2, last: 2, selected: [4, 6], target: { paragraph: 2, match: '第二', start: 4 } });
-  assert.deepEqual([request.content.selected, request.content.before, request.content.after], ['第二', '第一段', '第三段']);
-  assert.deepEqual(request.build([{ action: 'replace_selection', text: '第 2 ' }]).edits, [{ action: 'set_text', paragraph: 2, text: '第二段,第 2 次' }]);
-  assert.throws(() => request.build([{ action: 'set_text', paragraph: 3, text: '改别处' }]), /格式不对/);
-});

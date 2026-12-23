@@ -524,7 +524,7 @@ export function contextPresentation(ctx = {}, annotationPresentations = null) {
       label,
       note,
       annotationLabel: isDocumentSource(ctx.source)
-        ? `要求 ${annotationNumber}`
+        ? `批注 ${annotationNumber}`
         : `${annotationNumber} 号批注位置，共 ${annotations.length} 条批注`,
       title: [label, note, annotationText].filter(Boolean).join('\n'),
       annotations,

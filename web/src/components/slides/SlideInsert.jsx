@@ -37,11 +37,10 @@ function TablePicker({ onPick }) {
 
 export function SlideInsert({ store, onPicture }) {
   const pictureRef = useRef(null);
-  const blocked = !!store.review;
   return (
     <>
-      <SlideButton icon="TextBox" label="插入文本框" disabled={blocked} onClick={() => store.insertTextBox('文字')} />
-      <SlidePopover label="插入形状" width={156} disabled={blocked} trigger={<VsIcon name="Shapes" size={16} />}>
+      <SlideButton icon="TextBox" label="插入文本框" onClick={() => store.insertTextBox('文字')} />
+      <SlidePopover label="插入形状" width={156} trigger={<VsIcon name="Shapes" size={16} />}>
         {(close) => (
           <div className="ace-slide-shapes">
             {SHAPES.map(([geometry, icon, label]) => (
@@ -50,16 +49,16 @@ export function SlideInsert({ store, onPicture }) {
           </div>
         )}
       </SlidePopover>
-      <SlideButton icon="Image" label="插入图片" disabled={blocked} onClick={() => pictureRef.current.click()} />
+      <SlideButton icon="Image" label="插入图片" onClick={() => pictureRef.current.click()} />
       <input ref={pictureRef} type="file" accept="image/png,image/jpeg,image/gif" hidden onChange={(event) => {
         const [file] = event.target.files;
         event.target.value = '';
         onPicture(file);
       }} />
-      <SlidePopover label="插入表格" width={196} disabled={blocked} trigger={<VsIcon name="Table" size={16} />}>
+      <SlidePopover label="插入表格" width={196} trigger={<VsIcon name="Table" size={16} />}>
         {(close) => <TablePicker onPick={(rows, columns) => { close(); void insertTable(store, rows, columns); }} />}
       </SlidePopover>
-      <SlidePopover label="插入图表" width={124} disabled={blocked} trigger={<VsIcon name="ChartColumn" size={16} />}>
+      <SlidePopover label="插入图表" width={124} trigger={<VsIcon name="ChartColumn" size={16} />}>
         {(close) => (
           <div className="ace-slide-shapes is-charts">
             {CHARTS.map(([kind, icon, label]) => (

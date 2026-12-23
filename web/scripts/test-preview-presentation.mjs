@@ -180,7 +180,7 @@ try {
  console.log('[pass] both zoom bounds prevent global zoom; ordinary and outside-detail wheel remain independent');
  await page.evaluate(()=>window.fixture.zoom(1));await editor.evaluate(e=>{e.focus();e.setSelectionRange(0,5);});
  await editor.click({button:'right'});const menu=page.getByRole('menu');await menu.waitFor();
- let labels=await menu.getByRole('menuitem').allTextContents();assert.match(labels[0],/引用/);assert.match(labels[1],/批注/);assert.match(labels[2],/全屏演示.*Ctrl\+F11/);
+ let labels=await menu.getByRole('menuitem').allTextContents();assert.match(labels[0],/添加批注/);assert.match(labels[1],/全屏演示.*Ctrl\+F11/);
  await menu.getByRole('menuitem',{name:/全屏演示/}).click();await settle();assert.equal((await state()).active,true);
  await editor.click({button:'right'});await menu.getByRole('menuitem',{name:/退出全屏演示/}).click();await settle();assert.equal((await state()).active,false);
  console.log('[pass] editable selection menu order, displayed shortcut and enter/exit actions');

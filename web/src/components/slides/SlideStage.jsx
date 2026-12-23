@@ -45,7 +45,7 @@ function DragGhost({ store, frame, shapeId, rect, from, scale }) {
   return <canvas ref={ref} width={1} height={1} aria-hidden="true" className="ace-slide-ghost" style={{ transform, transformOrigin: origin }} />;
 }
 
-export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, onAsk, onQuote, cropping, onCroppingChange, onEditChart, onReplacePicture, pins = [] }) {
+export function SlideStage({ store, zoom, onZoomChange, noting, onNotingChange, onAnnotate, cropping, onCroppingChange, onEditChart, onReplacePicture, pins = [] }) {
   const hostRef = useRef(null);
   const pageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -57,12 +57,11 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
   const [live, setLive] = useState(null); // 拖动中的参考线、框选框、尺寸
   const [hoverId, setHoverId] = useState('');
 
-  const review = store.review?.slideId === store.slide.id ? store.review : null;
   // 看「修改前」时画的是换内容之前的那一份,只能看不能改;那时还没有这一页就是空白。
   const view = store.view();
   const viewingOld = view.deck !== store.deck;
   const frame = view.frame ?? store.frame();
-  const locked = !!review || viewingOld || !!cropping;
+  const locked = viewingOld || !!cropping;
   const fit = size.w ? Math.max(0.05, Math.min((size.w - 48) / frame.width, (size.h - 96) / frame.height)) : 0;
   const scale = fit * zoom;
   const { editing } = store;
@@ -141,7 +140,7 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     });
     return near ? { shapeId: near.id } : null;
   };
-  const prompts = store.editable && !review && !viewingOld && !cropping ? emptyPlaceholders(store.slide, frame) : [];
+  const prompts = store.editable && !viewingOld && !cropping ? emptyPlaceholders(store.slide, frame) : [];
   const otherBounds = (ids) => store.slide.shapes.filter((shape) => !ids.includes(shape.id)).map((shape) => rectBounds(shapeRect(shape)));
 
   const onPointerDown = (event) => {
@@ -151,7 +150,7 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
     const hit = handle ? null : hitAt(point);
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (asking) onAskingChange('');
+    if (noting) onNotingChange(false);
     if (box && hit?.storyId === editing.storyId) {
       goalXRef.current = null;
       store.moveCaret(positionAtPoint(box, point), event.shiftKey);
@@ -374,17 +373,10 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
   const outline = (rect, className, key) => (
     <rect key={key} className={className} x={px(rect.x)} y={px(rect.y)} width={px(rect.w)} height={px(rect.h)} transform={rotation(rect)} />
   );
-  const selected = review || viewingOld ? [] : store.selectedRects().map(([, rect]) => rect);
+  const selected = viewingOld ? [] : store.selectedRects().map(([, rect]) => rect);
   const selectionBox = selected.length > 1 ? { ...unionRects(selected.map(rectBounds)), rot: 0 } : selected[0] ?? null;
   const hovered = !live && !locked && hoverId && !store.selection.includes(hoverId)
     ? store.slide.shapes.find((shape) => shape.id === hoverId) : null;
-  const working = store.aiJob?.slideId === store.slide.id
-    ? store.slide.shapes.filter((shape) => store.aiJob.shapeIds.includes(shape.id)).map(shapeRect) : [];
-  const changed = review?.showAfter
-    ? (review.diff.shapeChanges ?? []).map((change) => review.diff.snapshot.slides
-      .find((slide) => slide.id === review.slideId)?.shapes.find((shape) => shape.id === change.shapeId))
-      .filter(Boolean).map(shapeRect)
-    : [];
   const composingLine = composingRef.current && box ? lineForPosition(box, composingRef.current.at) : null;
   const anchorBounds = selectionBox && rectBounds(selectionBox);
   const visibleHandles = selectionBox ? HANDLES.filter(([name]) => name.length === 2
@@ -409,8 +401,6 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
               <text key={item.shape.id} className="is-prompt" x={px(item.x)} y={px(item.y)} fontSize={px(item.size)} textAnchor={item.anchor}>{item.text}</text>
             ))}
             {hovered && outline(shapeRect(hovered), 'is-hover')}
-            {working.map((rect, i) => outline(rect, 'is-working', i))}
-            {changed.map((rect, i) => outline(rect, 'is-changed', i))}
             {selected.length > 1 && selected.map((rect, i) => outline(rect, 'is-member', i))}
             {selectionBox && !cropping && outline(ghost?.rect ?? selectionBox, editing ? 'is-selected is-editing' : 'is-selected')}
             {selectionBox && single && canRotate(single) && !selectedMember(store) && !live && !editing && !cropping && (
@@ -500,7 +490,7 @@ export function SlideStage({ store, zoom, onZoomChange, asking, onAskingChange, 
               }} />
           )}
           {anchorBounds && !live && !cropping && store.editable && (
-            <SlideToolbar store={store} onCrop={() => onCroppingChange(true)} onEditChart={onEditChart} onReplacePicture={onReplacePicture} hostRef={hostRef} pageRef={pageRef} asking={asking} onAskingChange={onAskingChange} onAsk={onAsk} onQuote={onQuote}
+            <SlideToolbar store={store} onCrop={() => onCroppingChange(true)} onEditChart={onEditChart} onReplacePicture={onReplacePicture} hostRef={hostRef} pageRef={pageRef} noting={noting} onNotingChange={onNotingChange} onAnnotate={onAnnotate}
               anchor={{ center: px(anchorBounds.x + anchorBounds.w / 2), top: px(anchorBounds.y), bottom: px(anchorBounds.y + anchorBounds.h) }} />
           )}
         </div>

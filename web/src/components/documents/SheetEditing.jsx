@@ -3,24 +3,16 @@
 // 选中格子时焦点一直在那个看不见的输入框里,打字就是改这一格,中文输入法也照常组字。
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { editProblemMessage } from '../../lib/documents/editProblems.js';
+import { numberFormatOf, numberFormats } from '../../lib/documents/numberFormats.js';
 import { cellInput, parseClipboardTable } from '../../lib/documents/sheetView.js';
 import { clearCells, formatCells, pasteCells } from '../../lib/documents/sheetEdits.js';
+import { VsIcon } from '../Icon.jsx';
 import { SlidePopover } from '../slides/SlideControls.jsx';
 import { DocumentFormatBar } from './DocumentFormatBar.jsx';
 import { historyKey } from './useDocumentEditing.js';
 
 const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
 const FORMAT_KEYS = { b: 'bold', i: 'italic', u: 'underline' };
-const numberFormats = () => [
-  { code: 'General', label: '常规', sample: '1234.5' },
-  { code: '0.00', label: '数字', sample: '1234.50' },
-  { code: '#,##0.00', label: '千分位', sample: '1,234.50' },
-  { code: '¥#,##0.00', label: '货币', sample: '¥1,234.50' },
-  { code: '0.00%', label: '百分比', sample: '12.50%' },
-  { code: 'yyyy/m/d', label: '日期', sample: '2026/3/1' },
-  { code: 'h:mm:ss', label: '时间', sample: '13:30:00' },
-  { code: '@', label: '文本', sample: '00123' },
-];
 
 export function useSheetEditing({ store, gridRef, editable, run }) {
   const fieldRef = useRef(null);
@@ -174,13 +166,19 @@ export function SheetFormula({ store, sheet, cell, editing }) {
 }
 
 export function SheetFormatBar({ look, editing }) {
+  const current = numberFormatOf(look?.format);
   return (
     <DocumentFormatBar look={{ size: 11, ...look }} withFill onChange={editing.format}>
-      <SlidePopover label="数字格式" width={190} trigger={<span className="ace-document-format-number">{'123'}</span>}>
-        {(close) => numberFormats().map(({ code, label, sample }) => (
-          <button key={code} type="button" className="ace-document-format-choice" aria-pressed={(look?.format || 'General') === code}
+      <SlidePopover label="数字格式" width={210} trigger={(
+        <>
+          <VsIcon name={current.icon} size={16} />
+          <span className="ace-document-format-number">{current.label}</span>
+        </>
+      )}>
+        {(close) => numberFormats().map(({ code, label, icon, sample }) => (
+          <button key={code} type="button" className="ace-document-format-choice" aria-pressed={current.code === code}
             onClick={() => { editing.format({ number_format: code }); close(); }}>
-            <span>{label}</span>
+            <span className="ace-document-format-type"><VsIcon name={icon} size={16} />{label}</span>
             <span>{sample}</span>
           </button>
         ))}

@@ -2214,18 +2214,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   }, []);
 
   const pinSelectionAnnotation = useCallback((context, text) => {
-    const annotation = createSelectionAnnotation({ text });
-    if (!annotation) return false;
+    const annotation = createSelectionAnnotation({ text }); // 没写文字就是单纯引用
     // 网页里框出来的一块不是文字选区:批注写进它的说明里。
     if (context?.type === 'browser') {
-      const added = addBrowserContext({ ...context, note: annotation.text, content: `${context.content}\n\nComment from the user: ${annotation.text}` });
+      const added = addBrowserContext(annotation
+        ? { ...context, note: annotation.text, content: `${context.content}\n\nComment from the user: ${annotation.text}` } : context);
       if (added) setSelectionAction(null);
       return added;
     }
-    return pinSelectionContext({
-      ...context,
-      annotations: mergeSelectionAnnotations(context?.annotations, annotation),
-    });
+    return pinSelectionContext(annotation
+      ? { ...context, annotations: mergeSelectionAnnotations(context?.annotations, annotation) } : context);
   }, [addBrowserContext, pinSelectionContext]);
 
   const dismissSelectionAction = useCallback(({ preserveSelection = false } = {}) => {
@@ -3710,17 +3708,14 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   // Word / Excel 预览里选中内容后的操作(lib/documents/documentContext.js)。
   const handleDocumentSelection = useStableCallback(({ action, context, rect }) => {
-    if (action === 'quote') pinSelectionContext(context);
-    else {
-      setSelectionAction({
-        key: selectionContextFingerprint(context),
-        context,
-        rect,
-        anchor: action === 'actions' ? 'pointer' : 'selection',
-        mode: action,
-        cells: context.source.kind === 'spreadsheet',
-      });
-    }
+    setSelectionAction({
+      key: selectionContextFingerprint(context),
+      context,
+      rect,
+      anchor: action === 'actions' ? 'pointer' : 'selection',
+      mode: action,
+      cells: context.source.kind === 'spreadsheet',
+    });
   });
   useEffect(() => {
     const handler = (event) => handleDocumentSelection(event.detail);
@@ -8217,11 +8212,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       <SelectionActionPopover
         snapshot={selectionAction}
         mode={selectionAction?.mode || 'actions'}
-        onQuote={() => {
-          if (!pinSelectionContext(selectionAction?.context)) {
-            toast({ kind: 'err', text: '没有可引用的选中文本' });
-          }
-        }}
         onStartAnnotation={() => {
           setSelectionAction((prev) => (prev ? { ...prev, mode: 'annotation' } : prev));
         }}

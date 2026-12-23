@@ -88,10 +88,10 @@ function safeExternalUrl(value) {
   }
 }
 
-// 给了 rect 是在它旁边写批注,没给是直接引用。
-function pinSelectionContext(selectionContext, rect = null) {
+// 在 rect 旁边写批注。
+function annotateContext(selectionContext, rect) {
   const detail = {
-    action: rect ? DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION : DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT,
+    action: DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION,
     target: null,
     handled: false,
     selectionContext,
@@ -116,7 +116,6 @@ export default function HtmlPagePreview({
   onChange,
   onSave,
   onOpenFile,
-  onAddContext,
 }) {
   const iframeRef = useRef(null);
   const hostRef = useRef(null);
@@ -470,7 +469,7 @@ export default function HtmlPagePreview({
     return { left: left + x, top: top + y, right: left + x + w, bottom: top + y + h, width: w, height: h };
   };
 
-  const pickElement = useCallback((annotate) => {
+  const annotateElement = useCallback(() => {
     const { info, record, caps } = selectedRecord();
     if (!info) return;
     const source = textRef.current;
@@ -501,26 +500,19 @@ export default function HtmlPagePreview({
         kind: 'text',
       });
     }
-    pinSelectionContext(context, annotate ? frameRect(info.rect) : null);
+    annotateContext(context, frameRect(info.rect));
   }, [activeTextRange, contentRevision, selectedRecord, sourcePath]);
 
-  // 拖出的选区:作为「选区」引用加进输入框,正文带选区里元素的源码行号与片段。
-  const pickRegion = useCallback((annotate) => {
+  // 拖出的选区:正文带选区里元素的源码行号与片段。
+  const annotateRegion = useCallback(() => {
     const context = createHtmlRegionContext({
       path: sourcePath, region: regionRef.current, source: textRef.current, index: indexRef.current,
     });
-    if (!context) return;
-    if (annotate) {
-      pinSelectionContext(context, frameRect(regionRef.current.rect));
-    } else if (typeof onAddContext === 'function' && onAddContext(context) !== false) {
-      toast({ kind: 'ok', text: '已引用' });
-    } else {
-      toast({ kind: 'err', text: '输入框当前不可用' });
-    }
-  }, [onAddContext, sourcePath]);
+    if (context) annotateContext(context, frameRect(regionRef.current.rect));
+  }, [sourcePath]);
 
-  const quoteText = useCallback((selected, rect = null) => {
-    pinSelectionContext(createSelectionContext({
+  const annotateText = useCallback((selected, rect) => {
+    annotateContext(createSelectionContext({
       text: selected,
       selectedText: selected,
       path: sourcePath,
@@ -579,17 +571,11 @@ export default function HtmlPagePreview({
       leadingItems.push(
         { id: 'html_page_copy', label: '复制', group: 'html-page',
           onSelect: () => copyTextToSystemClipboard(selected, window, { allowEmpty: false }) },
-        { id: 'html_page_quote', label: '引用', group: 'html-page', onSelect: () => quoteText(selected) },
-        { id: 'html_page_annotate', label: '批注', group: 'html-page', onSelect: () => quoteText(selected, frameRect(message)) },
+        { id: 'html_page_annotate', label: '添加批注', group: 'html-page', onSelect: () => annotateText(selected, frameRect(message)) },
       );
     }
-    const pick = editingRef.current && !selected.trim() && (regionRef.current ? pickRegion : selectionRef.current && pickElement);
-    if (pick) {
-      leadingItems.push(
-        { id: 'html_page_quote', label: '引用', group: 'html-page', onSelect: () => pick(false) },
-        { id: 'html_page_annotate', label: '批注', group: 'html-page', onSelect: () => pick(true) },
-      );
-    }
+    const annotate = editingRef.current && !selected.trim() && (regionRef.current ? annotateRegion : selectionRef.current && annotateElement);
+    if (annotate) leadingItems.push({ id: 'html_page_annotate', label: '添加批注', group: 'html-page', onSelect: annotate });
     openDesktopContextMenu({
       target: element,
       x: rect.left + Number(message.x || 0),
@@ -763,7 +749,7 @@ export default function HtmlPagePreview({
       )}
       {editActive && region && !selection && (
         <HtmlEditToolbar info={{ kind: 'region', rect: region.rect }} caps={REGION_CAPS} bounds={bounds}
-          onQuote={() => pickRegion(false)} onAnnotate={() => pickRegion(true)} />
+          onAnnotate={annotateRegion} />
       )}
       {editActive && selection && caps && (
         <HtmlEditToolbar
@@ -772,8 +758,7 @@ export default function HtmlPagePreview({
           bounds={bounds}
           textEditing={textEditing}
           range={textEditing && textRange?.sid === selection.sid ? textRange : null}
-          onQuote={() => pickElement(false)}
-          onAnnotate={() => pickElement(true)}
+          onAnnotate={annotateElement}
           onStyle={applyStyle}
           onEditText={() => (textEditing ? endTextEdit() : beginTextEdit(selection.sid))}
           onLink={applyLink}

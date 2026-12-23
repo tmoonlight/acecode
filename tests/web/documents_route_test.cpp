@@ -347,19 +347,6 @@ TEST_F(DocumentsHttp, RefusesEditsItCannotMake) {
     EXPECT_EQ(send(revision, filled).status_code, 200);
 }
 
-// 场景:「让 AI 改」少了要求、少了选中的内容、种类不认识,以及一个模型都没配置。
-// 期望:前三种说缺东西,不去问模型;没有模型时说清原因。
-TEST_F(DocumentsHttp, SuggestionNeedsContentAndAModel) {
-    start(true);
-    const json content{{"paragraphs", {{{"paragraph", 1}, {"text", "第一段"}}}}};
-    EXPECT_EQ(post("edit-suggestion", {{"kind", "word"}, {"content", content}}).status_code, 400);
-    EXPECT_EQ(post("edit-suggestion", {{"kind", "word"}, {"request", "改短一点"}}).status_code, 400);
-    EXPECT_EQ(post("edit-suggestion", {{"kind", "slides"}, {"content", content}, {"request", "改短一点"}}).status_code, 400);
-    const auto refused = post("edit-suggestion", {{"kind", "word"}, {"content", content}, {"request", "改短一点"}});
-    EXPECT_EQ(refused.status_code, 502) << refused.text;
-    EXPECT_FALSE(json::parse(refused.text)["error"].get<std::string>().empty());
-}
-
 // 场景:普通浏览器用的 daemon。期望:内容能看,不能改。
 TEST_F(DocumentsHttp, BrowserDaemonCannotEdit) {
     start(false);

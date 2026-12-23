@@ -138,9 +138,13 @@ await runDocumentTest(async ({ page, api, shot, changeElsewhere, sheetView, form
   await button('居中').click();
   check('fill and alignment are stored', await until(async () => { const { look } = await inFile('A4'); return look.fill === '#F59E0B' && look.align === 'center' && look.bold; }), await inFile('A4'));
   await clickCell('C3');
+  const typeName = async () => (await button('数字格式').innerText()).trim();
+  check('the bar names the type of the cell and the unit of the font size', await typeName() === '常规' && /^\s*磅\s*$/.test(await sheetView.locator('.ace-slide-number').innerText()), [await typeName(), await sheetView.locator('.ace-slide-number').innerText()]);
   await button('数字格式').click();
+  await shot('sheet-5-types');
   await page.getByRole('button', { name: /^百分比/ }).click();
   check('a number format changes the look, not the value', await until(async () => { const now = await inFile('C3'); return now.look.format === '0.00%' && now.value === 4.25; }), await inFile('C3'));
+  check('the new type is shown', await until(async () => await typeName() === '百分比'), await typeName());
   check('a percentage is edited as a percentage', await until(async () => await formula() === '425%'), await formula());
   await shot('sheet-5-formats');
 

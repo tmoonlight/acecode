@@ -69,6 +69,7 @@ await runDocumentTest(async ({ page, api, shot, sheetView, formula, open, clickC
   check('and goes to the cell that changed', await until(async () => await address() === 'B2'), await address());
   await press('Control+y');
   await stored('B2', 31);
+  await until(async () => await address() === 'B2'); // 存好以后选区才跳过去,等它跳完再点别处
   await clickCell('B3');
   await sheetView.locator('[data-sheet-content]').click();
   await press('End');
@@ -122,6 +123,7 @@ await runDocumentTest(async ({ page, api, shot, sheetView, formula, open, clickC
   await press('Control+z');
   await until(async () => await widthOf('D') === null);
   await page.mouse.click(first.x + 20, first.y + 10);
+  await until(async () => near((await box('C4').catch(() => first)).width, first.width) && await address() === 'C4'); // 画面也换回原来的宽度,下面才量得准
 
   // 4
   const cell = await box('C5');

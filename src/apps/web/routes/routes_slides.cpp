@@ -17,7 +17,7 @@
 #include <system_error>
 
 // 幻灯片编辑器的接口(docs/slides.md、docs/daemon-api.md 的 /api/slides)。
-// 多数编辑发生在网页里的引擎;这里读写文件、给字体,并做引擎做不了的修改。「让 AI 改」在 routes_edit_suggestions.cpp。
+// 多数编辑发生在网页里的引擎;这里读写文件、给字体,并做引擎做不了的修改。
 
 namespace acecode::web {
 using nlohmann::json;

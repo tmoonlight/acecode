@@ -63,8 +63,8 @@ export function SlideColors({ value, allowNone = false, onPick }) {
   );
 }
 
-// 输入时先记草稿,回车或离开才生效;Esc 放弃。
-export function SlideNumber({ label, value, min = -100000, max = 100000, onChange, className = '', children }) {
+// 输入时先记草稿,回车或离开才生效;Esc 放弃。给了 unit 时框的宽度跟着数字走,单位紧跟在后面。
+export function SlideNumber({ label, value, min = -100000, max = 100000, onChange, unit, children }) {
   const [draft, setDraft] = useState(null);
   const draftRef = useRef(null);
   const write = (text) => { draftRef.current = text; setDraft(text); };
@@ -75,16 +75,18 @@ export function SlideNumber({ label, value, min = -100000, max = 100000, onChang
     if (text === null || text.trim() === '' || !Number.isFinite(number)) return;
     onChange(Math.min(max, Math.max(min, number)));
   };
+  const shown = draft ?? value ?? '';
   return (
-    <label className={`ace-slide-number ${className}`}>
+    <label className="ace-slide-number" data-unit={unit}>
       {children && <span>{children}</span>}
-      <input aria-label={label} inputMode="decimal" value={draft ?? value ?? ''} placeholder="—"
+      <input aria-label={label} inputMode="decimal" value={shown} placeholder="—" style={unit && { width: `${Math.max(2, String(shown).length)}ch` }}
         onFocus={(event) => event.target.select()} onChange={(event) => write(event.target.value)} onBlur={commit}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === 'Enter') event.currentTarget.blur();
           else if (isDismissShortcut(event)) { write(null); event.currentTarget.blur(); }
         }} />
+      {unit && <span>{unit}</span>}
     </label>
   );
 }

@@ -29,16 +29,12 @@ for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile,
 fs.copyFileSync(sample, deck);
 
 const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
-const replies = { text: '{}' }; // 假模型下一次回什么
-export const modelRequests = [];
 const model = http.createServer((req, res) => {
-  let body = '';
-  req.on('data', (chunk) => { body += chunk; });
+  req.resume();
   req.on('end', () => {
-    modelRequests.push(body);
     const payload = {
       id: 'x', object: 'chat.completion', model: 'main-model', usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: replies.text } }],
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
     };
     setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(payload)); }, 400);
   });
@@ -118,7 +114,6 @@ const vite = await createServer({
 });
 
 
-export { replies as modelReplies };
 
 // pptx 里每一页的 XML(只认不压缩和 deflate 两种,够读我们和 PowerPoint 存的文件)。
 export function slideParts(bytes) {

@@ -13,7 +13,7 @@ export function DocumentFormatBar({ look, disabled = false, withFill = false, on
   return (
     <div className="ace-document-format" role="toolbar" aria-label="格式">
       {children}
-      <SlideNumber label="字号" className="is-compact" value={look.size} min={1} max={409} onChange={(size) => onChange({ size })} />
+      <SlideNumber label="字号" unit="磅" value={look.size} min={1} max={409} onChange={(size) => onChange({ size })} />
       <SlideButton icon="TextBold" label="粗体" {...toggle('bold')} />
       <SlideButton icon="TextItalic" label="斜体" {...toggle('italic')} />
       <SlideButton icon="TextUnderline" label="下划线" {...toggle('underline')} />

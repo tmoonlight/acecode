@@ -163,7 +163,6 @@ void WebServer::Impl::register_routes() {
     register_html_site();
     register_slides();
     register_documents();
-    register_edit_suggestions();
     register_speech_recognition();
     register_computer_use();
     register_ios_simulator();

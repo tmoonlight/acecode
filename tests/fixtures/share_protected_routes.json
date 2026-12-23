@@ -389,10 +389,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/documents/edit-suggestion"
-  },
-  {
-    "method": "POST",
     "path": "/api/documents/undo"
   },
   {
@@ -442,10 +438,6 @@
   {
     "method": "GET",
     "path": "/api/slides/font-file"
-  },
-  {
-    "method": "POST",
-    "path": "/api/slides/edit-suggestion"
   },
   {
     "method": "GET",

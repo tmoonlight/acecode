@@ -15,7 +15,6 @@ export {
 
 export const SELECTION_REFERENCE_MARK_CLASS = 'ace-selection-reference-mark';
 export const INACTIVE_SOURCE_SELECTION_MARK_CLASS = 'ace-inactive-selection-mark';
-export const SELECTION_ANNOTATION_BUBBLE_WIDTH = 23;
 
 function asString(value) {
   return value == null ? '' : String(value);
@@ -24,48 +23,6 @@ function asString(value) {
 function offsetInt(value) {
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? Math.floor(number) : -1;
-}
-
-function finiteNumber(value, fallback = 0) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : fallback;
-}
-
-function nonEmptyClientRect(rect) {
-  if (!rect) return false;
-  const left = finiteNumber(rect.left);
-  const top = finiteNumber(rect.top);
-  const width = finiteNumber(rect.width, finiteNumber(rect.right) - left);
-  const height = finiteNumber(rect.height, finiteNumber(rect.bottom) - top);
-  return width > 0 && height > 0;
-}
-
-export function selectionAnnotationAnchorRect(mark) {
-  try {
-    const fragment = Array.from(mark?.getClientRects?.() || [])
-      .find(nonEmptyClientRect);
-    if (fragment) return fragment;
-  } catch { /* Fall through to the union rectangle. */ }
-  try {
-    return mark?.getBoundingClientRect?.() || null;
-  } catch {
-    return null;
-  }
-}
-
-export function selectionAnnotationBubbleLeft(markRect = {}, frameRect = {}, {
-  bubbleWidth = SELECTION_ANNOTATION_BUBBLE_WIDTH,
-  gap = 8,
-  margin = 6,
-} = {}) {
-  const frameLeft = finiteNumber(frameRect.left);
-  const frameWidth = Math.max(
-    0,
-    finiteNumber(frameRect.width, finiteNumber(frameRect.right) - frameLeft),
-  );
-  const rawLeft = finiteNumber(markRect.left) - frameLeft - bubbleWidth - gap;
-  const maxLeft = Math.max(margin, frameWidth - bubbleWidth - margin);
-  return Math.round(Math.min(Math.max(rawLeft, margin), maxLeft));
 }
 
 function positiveInt(value) {

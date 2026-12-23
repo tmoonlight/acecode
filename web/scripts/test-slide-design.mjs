@@ -1,8 +1,8 @@
-// 幻灯片编辑器里表格、图表、裁剪、旋转、组合、复制、外观、批注、逐条取舍的真浏览器验收。
+// 幻灯片编辑器里表格、图表、裁剪、旋转、组合、复制、外观、批注的真浏览器验收。
 // 启动方式和环境变量见 test-slide-editor.mjs 开头;不在 pnpm test 里。
 import fs from 'node:fs';
 import path from 'node:path';
-import { deck, keep, modelReplies, runSlideChecks, web, workspace } from './slide-fixture.mjs';
+import { deck, keep, runSlideChecks, web, workspace } from './slide-fixture.mjs';
 
 await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   await open('演示.pptx');
@@ -178,8 +178,8 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   // ---- 批注、别处改动的前后对比 ----
   const note = async (x, y, text) => {
     await page.mouse.click(...await at(x, y));
-    await button('批注').click();
-    await page.getByLabel('写批注').fill(text);
+    await button('添加批注').click();
+    await page.getByLabel('批注', { exact: true }).fill(text);
     await page.keyboard.press('Enter');
   };
   await note(300, 100, '标题再短一点');
@@ -205,19 +205,11 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   await idle();
   check('the outside change can be taken back', await store("s=>s.snapshot.slides.length===9&&!JSON.stringify(s.snapshot.slides[1].shapes[0]).includes('\"三件事\"')"));
 
-  // ---- AI 的修改逐条取舍 ----
-  modelReplies.text = JSON.stringify({ note: '改好了', edits: [
-    { op: 'text', story: 's1.t1', paragraphs: ['AI 标题'] }, { op: 'text', story: 's2.t1', paragraphs: ['AI 正文'] }] });
+  // Ctrl+K 直接写批注。
   await page.mouse.click(...await at(300, 100));
   await page.keyboard.press('Control+k');
-  await page.getByLabel('描述要怎么改').fill('改短');
-  await page.keyboard.press('Enter');
-  await button('逐条取舍').click();
-  await page.getByRole('checkbox').nth(1).uncheck();
-  await shot('review-items');
+  check('the shortcut opens the note', await page.getByLabel('批注', { exact: true }).count() === 1);
   await page.keyboard.press('Escape');
-  await button('保留').click();
-  check('only the chosen edits are kept', await store("s=>{const t=JSON.stringify(s.slide.shapes);return t.includes('AI 标题')&&!t.includes('AI 正文')}"));
   await keepFile('design-final');
 
   // ---- 一路撤销 ----

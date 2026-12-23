@@ -7,15 +7,18 @@
 //   2. Excel:点格子看到地址和公式,拖选几格、点按钮、右键都能批注;
 //   3. 一起发送后模型拿到位置和版本号,按它直接改得动;改完两个预览自己换成新内容,编号收起,看到的位置不变;
 //   4. 别的程序改了文件:预览跟着变;写到一半的文件不会把预览弄坏;正在写批注时先不换;
-//   5. 切到别的文件再回来,停在原来的工作表和滚动位置;删掉的文件、设了密码的文件说明原因。
+//   5. 切到别的文件再回来,停在原来的工作表和滚动位置;删掉的文件、设了密码的文件说明原因;
+//   6. 代码和 Markdown 的批注也有编号气泡,指着选中的字。
 import fs from 'node:fs';
 import path from 'node:path';
 import { book, check, contentText, readBytes, repo, requests, shortHash, until, word, workspace, runDocumentTest } from './document-fixture.mjs';
 
 fs.writeFileSync(path.join(workspace, 'locked.docx'), Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(600)]));
+fs.writeFileSync(path.join(workspace, 'demo.js'), 'const total = 12;\n\nfunction add(left, right) {\n  return left + right;\n}\n');
+fs.writeFileSync(path.join(workspace, 'notes.md'), '# 说明\n\n这一段写着为什么要改。\n\n- 第一条\n- 第二条\n');
 
 await runDocumentTest(async ({
-  page, idle, shot, composer, wordView, sheetView, paragraph, popover, float, annotate, marks, open, request, selectWords, clickCell, formula,
+  page, idle, shot, composer, wordView, sheetView, paragraph, popover, float, annotate, marks, tips, open, request, selectWords, selectIn, clickCell, formula,
 }) => {
   // 1
   await open('report.docx');
@@ -27,7 +30,7 @@ await runDocumentTest(async ({
   await selectWords(5, '1200 万元');
   await float.waitFor();
   const buttons = await float.locator('button').evaluateAll((list) => list.map((node) => node.getAttribute('aria-label')));
-  check('selected text can be rewritten, quoted and annotated', buttons.join('|').startsWith('让 AI 改|引用|批注'), buttons);
+  check('selected text can be annotated', buttons.join('|').startsWith('添加批注|减小字号'), buttons);
   await shot('1-actions');
   await annotate();
   await request('改成 1300 万元');
@@ -35,6 +38,7 @@ await runDocumentTest(async ({
   await annotate();
   await request('写明是第四季度');
   check('two requests in one paragraph are numbered separately', (await marks()).join() === '1,2', await marks());
+  check('every bubble points at its words', (await tips()).every((away) => away <= 2), await tips());
   check('the quote names the paragraph', await composer.getByText('report.docx 第 5 段').count() === 2, await composer.innerText());
   await shot('1-requests');
 
@@ -43,7 +47,7 @@ await runDocumentTest(async ({
   await float.waitFor();
   const at = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
   await page.mouse.click(...at, { button: 'right' });
-  await page.getByRole('menuitem', { name: '批注', exact: true }).click();
+  await page.getByRole('menuitem', { name: '添加批注', exact: true }).click();
   await popover.locator('textarea').press('Escape');
   await popover.waitFor({ state: 'detached' });
 
@@ -54,7 +58,7 @@ await runDocumentTest(async ({
   await clickCell('D2');
   check('the bar shows the formula of the selected cell', (await formula()).startsWith('='), await formula());
   check('one selected cell does not cover its neighbours with buttons', await float.count() === 0);
-  await sheetView.locator('.ace-sheet-bar').getByRole('button', { name: '批注' }).click();
+  await sheetView.locator('.ace-sheet-bar').getByRole('button', { name: '添加批注' }).click();
   await request('金额保留两位小数');
   const from = await clickCell('A2');
   const to = await clickCell('B3');
@@ -67,13 +71,13 @@ await runDocumentTest(async ({
   await annotate();
   await request('数量改成 99');
   check('cells carry their own numbers', (await marks()).join() === '1,2', await marks());
+  check('every bubble points at its cells', (await tips()).length === 2 && (await tips()).every((away) => away <= 2), await tips());
   check('the quote names sheet and cells', await composer.getByText('book.xlsx 销售!A2:B3').count() === 1, await composer.innerText());
   await shot('2-sheet');
   const right = await clickCell('B4');
   await page.mouse.click(...right, { button: 'right' });
-  await page.getByRole('menuitem', { name: '批注', exact: true }).waitFor();
-  check('the cell menu offers the same actions', await sheetView.locator('[data-sheet-address]').innerText() === 'B4'
-    && await page.getByRole('menuitem', { name: '引用', exact: true }).count() === 1);
+  await page.getByRole('menuitem', { name: '添加批注', exact: true }).waitFor();
+  check('the cell menu offers the same action', await sheetView.locator('[data-sheet-address]').innerText() === 'B4');
   await page.keyboard.press('Escape');
 
   // 3
@@ -145,4 +149,26 @@ await runDocumentTest(async ({
   await page.getByText('这个文件设了密码，无法打开').waitFor();
   check('a protected file says why it cannot be shown', true);
   await shot('5-locked');
+
+  // 6
+  const mark = '.ace-selection-reference-mark[data-selection-annotated="true"]';
+  for (const [file, scope, texts] of [['demo.js', '.ace-line-table', ['total', 'left + right']], ['notes.md', '.ace-side-markdown-preview', ['说明', '为什么要改']]]) {
+    await open(file);
+    for (const text of texts) {
+      await selectIn(page.locator(scope), text);
+      await popover.getByRole('button', { name: '添加批注', exact: true }).click();
+      await request(`改 ${text}`);
+    }
+    const numbers = () => page.locator('.ace-selection-annotation-bubble-number').allInnerTexts();
+    check(`annotations on ${file} are numbered`, await until(async () => (await numbers()).join() === '1,2'), await numbers());
+    check(`every bubble points at its words in ${file}`, (await tips(mark)).every((away) => away <= 2), await tips(mark));
+    await shot(`6-${file}`);
+    // 不写文字就是单纯引用:卡片进输入框,没有编号。
+    const before = await composer.getByRole('button', { name: '移除引用上下文' }).count();
+    await selectIn(page.locator(scope), file === 'demo.js' ? 'return' : '一段');
+    await popover.getByRole('button', { name: '添加批注', exact: true }).click();
+    await request('');
+    check(`an empty note is a plain quote in ${file}`, await until(async () => await composer.getByRole('button', { name: '移除引用上下文' }).count() === before + 1)
+      && (await numbers()).join() === '1,2', [before, await numbers()]);
+  }
 });

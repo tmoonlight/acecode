@@ -1,10 +1,10 @@
-// 选中内容旁边的浮动工具栏:让 AI 改、引用、批注、填充、文字格式,以及图片、表格、图表各自的操作。
-// 点「让 AI 改」或「批注」后整条变成输入框。
-import { useRef } from 'react';
+// 选中内容旁边的浮动工具栏:添加批注、填充、文字格式,以及图片、表格、图表各自的操作。点「添加批注」后整条变成输入框。
+import { useRef, useState } from 'react';
 import { currentCell, editTable, isChart, isTable } from '../../lib/slides/actions.js';
+import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { VsIcon } from '../Icon.jsx';
 import { SlideButton, SlidePopover } from './SlideControls.jsx';
-import { FloatAsk, FloatFill, FloatTextFormat, useFloatPlace } from './SlideFloat.jsx';
+import { FloatFill, FloatTextFormat, useFloatPlace } from './SlideFloat.jsx';
 
 const ALIGN_CODES = Object.freeze({ left: 'l', center: 'ctr', right: 'r', justify: 'just' });
 const TABLE_ACTIONS = Object.freeze([
@@ -12,19 +12,35 @@ const TABLE_ACTIONS = Object.freeze([
   ['deleteRow', '删除行'], ['deleteColumn', '删除列'],
 ]);
 
-// asking:'' 平时,'ai' 在写给 AI 的要求,'note' 在写批注。
-export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAskingChange, onAsk, onQuote, onCrop, onReplacePicture, onEditChart }) {
+// 文字可以不写,不写就是单纯引用。
+function NoteField({ barRef, style, onSubmit, onClose }) {
+  const [text, setText] = useState('');
+  return (
+    <form ref={barRef} className="ace-slide-float ace-slide-ask" style={style} onPointerDown={(event) => event.stopPropagation()}
+      onPaste={(event) => event.stopPropagation()}
+      onSubmit={(event) => { event.preventDefault(); onSubmit(text.trim()); }}>
+      <VsIcon name="CommentAdd" size={16} />
+      <input autoFocus aria-label="批注" placeholder="批注（选填）" value={text} onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (isDismissShortcut(event)) { event.preventDefault(); onClose(); }
+        }} />
+      <button type="submit" className="ace-slide-primary">添加</button>
+    </form>
+  );
+}
+
+// noting:正在写批注。
+export function SlideToolbar({ store, anchor, hostRef, pageRef, noting, onNotingChange, onAnnotate, onCrop, onReplacePicture, onEditChart }) {
   const barRef = useRef(null);
   const shapes = store.selectedShapes;
   const format = store.textFormat();
   const canFill = !store.editing && shapes.every((shape) => shape.kind === 'shape' && !isTable(shape));
-  const busy = !!store.aiJob;
   const one = shapes.length === 1 ? shapes[0] : null;
   const style = useFloatPlace(barRef, anchor, hostRef, pageRef);
 
-  if (asking) {
-    const words = asking === 'note' ? { icon: 'edit', label: '写批注', sendLabel: '添加批注' } : { busy };
-    return <FloatAsk {...words} barRef={barRef} style={style} onClose={() => onAskingChange('')} onSubmit={(text) => { onAskingChange(''); onAsk(text, asking); }} />;
+  if (noting) {
+    return <NoteField barRef={barRef} style={style} onClose={() => onNotingChange(false)} onSubmit={(text) => { onNotingChange(false); onAnnotate(text); }} />;
   }
   const onFormat = ({ size, align, underline, ...rest }) => {
     if (align) store.alignText(ALIGN_CODES[align]);
@@ -33,11 +49,7 @@ export function SlideToolbar({ store, anchor, hostRef, pageRef, asking, onAsking
   return (
     <div ref={barRef} className="ace-slide-float" style={style} role="toolbar" aria-label="所选内容"
       onPointerDown={(event) => event.stopPropagation()}>
-      <SlideButton icon="AiEdit" label="让 AI 改" disabled={busy} onClick={() => onAskingChange('ai')}>
-        <span>让 AI 改</span>
-      </SlideButton>
-      <SlideButton icon="pin" label="引用" onClick={onQuote} />
-      <SlideButton icon="edit" label="批注" onClick={() => onAskingChange('note')} />
+      <SlideButton icon="CommentAdd" label="添加批注" onClick={() => onNotingChange(true)}><span>添加批注</span></SlideButton>
       {one?.kind === 'picture' && (
         <>
           <i className="ace-slide-sep" />

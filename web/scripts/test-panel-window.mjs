@@ -346,7 +346,8 @@ try {
   await panel.mouse.down();
   await panel.mouse.move(bounds.right - 1, y, { steps: 10 });
   await panel.mouse.up();
-  await panel.getByRole('button', { name: '引用', exact: true }).click();
+  await panel.getByRole('button', { name: '添加批注', exact: true }).click();
+  await panel.locator('.ace-selection-action-popover textarea').press('Enter'); // 不写文字就是单纯引用
   await main.locator('[data-main-composer="true"]').getByText(/^target\.js(?::1)?$/).waitFor();
   console.log('[pass] 面板窗口里引用的代码进了主窗口的输入框');
 
@@ -371,7 +372,7 @@ try {
   await panel.mouse.down();
   await panel.mouse.move(words.right - 1, words.top + words.height / 2, { steps: 10 });
   await panel.mouse.up();
-  await panel.locator('.ace-selection-action-popover').getByRole('button', { name: '批注', exact: true }).click();
+  await panel.locator('.ace-selection-action-popover').getByRole('button', { name: '添加批注', exact: true }).click();
   await ask('写短一点');
   await composerCard('report.docx 第 2 段').waitFor();
   await numbers.waitFor();
@@ -379,7 +380,7 @@ try {
   await panelFile('book.xlsx').click();
   await panel.locator('[data-sheet-address]').waitFor();
   assert.equal(await panel.locator('.ace-document-format, .ace-sheet-field').count(), 0);
-  await panel.locator('.ace-sheet-bar').getByRole('button', { name: '批注' }).click();
+  await panel.locator('.ace-sheet-bar').getByRole('button', { name: '添加批注' }).click();
   await ask('改成城市');
   await composerCard('book.xlsx 销售!A1').waitFor();
   await numbers.waitFor();

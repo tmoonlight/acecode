@@ -395,7 +395,6 @@ download when nothing changed.
 | GET | `/api/documents/outline` | numbers and text of a Word file's paragraphs |
 | POST | `/api/documents/edit` | change a Word / Excel file (Desktop) |
 | POST | `/api/documents/undo` | take back or repeat a change made through `edit` (Desktop) |
-| POST | `/api/documents/edit-suggestion` | ask the model how to change selected text or cells |
 | GET / PUT | `/api/slides/document` | open or safely replace a whole `.pptx` |
 | GET | `/api/slides/revision` | has the file changed |
 | POST | `/api/slides/fonts` | measurements of installed fonts for slide layout |
@@ -407,7 +406,6 @@ download when nothing changed.
 | GET | `/api/slides/chart` | the data of one chart |
 | GET | `/api/slides/layouts` | where each layout puts its placeholders |
 | GET | `/api/slides/playback` | transitions and animations for a slide show |
-| POST | `/api/slides/edit-suggestion` | ask the model how to change one slide |
 | GET | `/api/fs/roots` | browsable roots for the Web path picker |
 | GET | `/api/fs/list` | list any absolute directory for the Web path picker |
 | POST | `/api/fs/mkdir` | create one folder from the Web path picker |
@@ -3570,13 +3568,6 @@ the browser cannot find by name.
 `GET /api/slides/font-file?family=&bold=0|1&italic=0|1` returns one complete
 font. It only looks fonts up by name and never accepts a path.
 
-`POST /api/slides/edit-suggestion` with `{"session_id"?,"slide":{...},"selected":[...],"request":"..."}`
-asks the model the session is using, including signed-in account models (the
-default model without a `session_id`), and returns `{"text":"..."}`, the raw
-reply. No tools are offered and no file is touched. An unknown `session_id` is
-`404`; another model is never used in its place. The call can take up to three
-minutes; a failed model request is `502`.
-
 ### `/api/documents/*`
 
 The Word and Excel previews in file details ([documents.md](documents.md)). All
@@ -3655,12 +3646,6 @@ Both need a Desktop-managed daemon and a file inside a registered root:
 - `409 {"error":"nothing to undo"}`, `409 {"error":"changed since","detail"}`;
 - `422 {"error":"cannot be done","detail"}`: which instruction, and why;
 - `423 {"error":"file is in use"}`: another program has the file open.
-
-`POST /api/documents/edit-suggestion` with
-`{"session_id"?,"kind":"word"|"spreadsheet","content":{...},"request":"..."}` asks
-the model the same way as `/api/slides/edit-suggestion` and returns
-`{"text":"..."}`. `content` is the selection and its surroundings as the page
-describes them; no file is read or changed.
 
 ### `GET /api/fs/roots`
 

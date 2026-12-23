@@ -19,14 +19,12 @@ function run(name, fn) {
   }
 }
 
-run('selection toolbar keeps the exact quote and annotation contract', () => {
+run('a selection has one action, and its note may be left empty', () => {
   const popover = source('components/SelectionActionPopover.jsx');
-  const quoteIndex = popover.indexOf('<span>引用</span>');
-  const annotationIndex = popover.lastIndexOf('<span>批注</span>');
-  assert.ok(quoteIndex >= 0);
-  assert.ok(annotationIndex > quoteIndex);
-  // 用户 2026-12-22 的要求:选中内容之后只有这两种操作,到处都叫这两个名字。
-  assert.equal((popover.slice(quoteIndex).match(/<span>[^<{]+<\/span>/g) || []).length, 2);
+  // 用户 2026-12-23 的要求:选中内容之后只有「添加批注」,不写文字就是单纯引用。
+  const toolbar = popover.slice(popover.indexOf('role="toolbar"'));
+  assert.deepEqual(toolbar.match(/<span>[^<{]+<\/span>/g), ['<span>添加批注</span>']);
+  assert.match(popover, /const submit = \(\) => onSubmitAnnotation\?\.\(draft\.trim\(\)\)/);
   assert.match(popover, /role="toolbar" aria-label="选中文本操作"/);
   assert.match(popover, /event\.key === 'Enter' && !event\.shiftKey/);
   assert.match(popover, /isDismissShortcut\(event\)/);
@@ -35,12 +33,20 @@ run('selection toolbar keeps the exact quote and annotation contract', () => {
 });
 
 // 场景:文字、网页、幻灯片、Word、Excel、内嵌浏览器的浮动条和右键菜单。
-// 期望:放进输入框叫「引用」,写要求叫「批注」;没有「发到侧边对话」。回归:同一件事曾有五种叫法。
-run('every preview names quoting and annotating the same way', () => {
+// 期望:只有一个「添加批注」,没有「引用」「让 AI 改」和「发到侧边对话」。回归:同一件事曾有五种叫法,后来是三个按钮。
+run('every preview offers the same single action', () => {
   for (const file of fs.readdirSync(srcRoot, { recursive: true })) {
     if (!/\.jsx?$/.test(file) || /\.test\.js$|i18n/.test(file)) continue;
     assert.doesNotMatch(source(file),
-      /引用到聊天|添加到聊天|添加到会话|加入对话|发到侧边|向 AI 提要求|'AI 编辑'|>AI 编辑</, file);
+      /引用到聊天|添加到聊天|添加到会话|加入对话|发到侧边|向 AI 提要求|让 AI 改|'AI 编辑'|>AI 编辑</, file);
+  }
+  const places = ['components/SelectionActionPopover.jsx', 'components/HtmlEditToolbar.jsx', 'components/HtmlPagePreview.jsx',
+    'components/DesktopContextMenu.jsx', 'components/documents/DocumentFloatBar.jsx', 'components/documents/documentMenu.js',
+    'components/documents/SheetPreview.jsx', 'components/slides/SlideToolbar.jsx', 'components/slides/SlideEditor.jsx'];
+  for (const file of places) {
+    const text = source(file);
+    assert.match(text, /添加批注/, file);
+    assert.doesNotMatch(text, /((?<![-\w])label[:=] ?|>)['"]?(引用|批注)(['"]|<)/, file);
   }
 });
 
@@ -106,8 +112,15 @@ run('plain references get source marks while only annotated groups get bubbles',
   assert.match(overlay, /contentRevision/);
   assert.match(contexts, /group\.annotationNumber = annotationNumber/);
   assert.match(overlay, /if \(!group\.annotations\?\.length \|\| !group\.annotationNumber\) continue/);
-  assert.match(overlay, /selectionAnnotationBubbleLeft\(rect, frameRect\)/);
-  assert.match(overlay, /const staleStart = Math\.max\(STALE_TOP, previousTop \+ BUBBLE_GAP\)/);
+  // 场景:代码、Markdown、Word、Excel。期望:落点按同一套规则算。
+  for (const text of [overlay, source('components/documents/DocumentRequestMarks.jsx')]) assert.match(text, /placeAnnotationBubble\(/);
+  // 场景:气泡指向原文。期望:圆和尖角是同一条轮廓,只有图形跟着转,编号是正的。
+  // 回归:尖角曾是另贴上去的小方块,换个方向或缩放就和圆错开。
+  assert.match(overlay, /<path d=\{ANNOTATION_BUBBLE_PATH\} transform=\{`rotate\(\$\{place\.angle\}\)`\} \/>\s*<\/svg>\s*<span className="ace-selection-annotation-bubble-number">/);
+  assert.doesNotMatch(overlay + styles, /annotation-bubble-tail/);
+  // 场景:代码和 Markdown 预览。期望:气泡按预览的外框定位。回归:外框换了名字,气泡整个不出现。
+  const frame = /host\?\.closest\?\.\('\.([\w-]+)'\)/.exec(overlay)[1];
+  assert.match(source('components/FilePreviewContent.jsx'), new RegExp(`'relative flex-1 min-h-0 ${frame}'`));
   assert.match(styles, /\.ace-selection-reference-mark\[data-selection-annotated="true"\]/);
   assert.match(styles, /\[data-theme="dark"\] \.ace-selection-reference-mark\[data-selection-annotated="true"\]/);
   assert.match(styles, /\.ace-selection-annotation-bubble-tooltip\s*\{[^}]*left: calc\(100% \+ 9px\)/s);

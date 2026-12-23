@@ -6,7 +6,7 @@
 // --measure=<pptx> 另外打开这份文件,打印打开耗时、拖动一步的耗时和页面内存。
 import fs from 'node:fs';
 import path from 'node:path';
-import { deck, keep, modelReplies, modelRequests, runProperties, runSlideChecks, sample, slideParts, temporary, web, workspace } from './slide-fixture.mjs';
+import { deck, keep, runProperties, runSlideChecks, sample, slideParts, temporary, web, workspace } from './slide-fixture.mjs';
 
 const measure = process.argv.find((arg) => arg.startsWith('--measure='))?.slice(10) || '';
 
@@ -157,28 +157,26 @@ await runSlideChecks(async ({ page, browser, check, errors, outside, open, urlOf
   snapshot('everything');
   check('notes are stored', (await store('s=>s.slide.notes')) === '讲三分钟');
 
-  // ---- 引用、让 AI 改 ----
+  // ---- 添加批注:不写文字就是单纯引用,不编号 ----
   await thumb(0).click();
   await page.mouse.click(...await at(640, 300));
   await page.mouse.click(...await at(640, 300), { button: 'right' });
-  await page.getByRole('menuitem', { name: '引用', exact: true }).click();
-  check('a selection can be added to the chat', /^Slide 1\n- shape id \d+/.test(await page.evaluate(() => window.chatContexts[0]?.text || '')), await page.evaluate(() => window.chatContexts));
-  modelReplies.text = '{"note":"已缩短标题","edits":[{"op":"text","story":"s1.t1","paragraphs":["四季度回顾"]}]}';
-  await page.locator('.ace-slide-float').getByRole('button', { name: '让 AI 改' }).click();
-  await page.locator('.ace-slide-ask input').fill('短一点');
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(150);
-  await thumb(1).click();
-  check('other slides stay usable while AI works', (await store('s=>s.slideIndex===1&&!!s.aiJob')));
-  await page.getByRole('button', { name: '保留' }).waitFor({ timeout: 15000 });
-  await shot('review');
+  await page.getByRole('menuitem', { name: '添加批注', exact: true }).click();
+  await page.locator('.ace-slide-ask input').press('Enter');
+  const added = await page.evaluate(() => window.chatContexts.map((item) => item.text));
+  check('a selection can be added to the chat without a note', added.length === 1 && /^Slide 1\n- shape id \d+/.test(added[0]) && !added[0].includes('Comment from'), added);
+  check('and is not numbered', await page.locator('.ace-slide-pin').count() === 0);
+  await page.locator('.ace-slide-float').getByRole('button', { name: '添加批注' }).click();
+  await shot('note');
+  await page.keyboard.press('Escape');
   const first = 's=>s.textOf(s.snapshot.slides[0].shapes[0].textStories[0].id)';
-  check('nothing changes before it is kept', !(await store(first)).startsWith('四季度'));
-  check('the model sees the slide and the request', modelRequests.at(-1).includes('短一点') && modelRequests.at(-1).includes('s1.t1'));
-  await page.getByRole('button', { name: '保留' }).click();
-  check('keeping applies the edit', (await store(first)) === '四季度回顾');
+  await store("s=>s.select([s.slide.shapes[0].id])");
+  await page.locator('[data-slide-stage]').focus();
+  await page.keyboard.press('F2');
+  await page.keyboard.insertText('四季度回顾');
+  await page.keyboard.press('Escape');
+  check('typing replaces the selected title', (await store(first)) === '四季度回顾', await store(first));
   await saved();
-  snapshot('ai-edit');
 
   // ---- 切走再回来、别处修改、冲突 ----
   await page.evaluate(() => window.fixture.setVisible(false));

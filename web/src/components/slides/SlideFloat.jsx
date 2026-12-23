@@ -1,6 +1,5 @@
-// 选中内容旁边的浮动条里共用的部分:摆在哪里、写给 AI 的输入框、文字格式。幻灯片、Word 和 Excel 都用它。
+// 选中内容旁边的浮动条里共用的部分:摆在哪里、文字格式。幻灯片、Word 和 Excel 都用它。
 import { useLayoutEffect, useState } from 'react';
-import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { VsIcon } from '../Icon.jsx';
 import { SlideButton, SlideColors, SlideNumber, SlidePopover } from './SlideControls.jsx';
 
@@ -29,30 +28,6 @@ export function useFloatPlace(barRef, anchor, hostRef, originRef = hostRef) {
   return place;
 }
 
-// 点「让 AI 改」之后整条变成输入框。
-export function FloatAsk({ barRef, style, icon = 'AiEdit', label = '描述要怎么改', sendLabel = '发送', busy = false, onSubmit, onClose }) {
-  const [text, setText] = useState('');
-  const ready = !!text.trim() && !busy;
-  return (
-    <form ref={barRef} className="ace-slide-float ace-slide-ask" style={style} onPointerDown={(event) => event.stopPropagation()}
-      onPaste={(event) => event.stopPropagation()}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready) onSubmit(text.trim());
-      }}>
-      <VsIcon name={icon} size={16} />
-      <input autoFocus aria-label={label} placeholder={label} value={text} onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (isDismissShortcut(event)) { event.preventDefault(); onClose(); }
-        }} />
-      <button type="submit" className="ace-slide-send" aria-label={sendLabel} disabled={!ready}>
-        <VsIcon name="send" size={16} />
-      </button>
-    </form>
-  );
-}
-
 const alignments = () => [
   ['left', 'AlignLeft', '左对齐'], ['center', 'AlignCenter', '居中'], ['right', 'AlignRight', '右对齐'], ['justify', 'AlignJustify', '两端对齐'],
 ];
@@ -66,7 +41,7 @@ export function FloatTextFormat({ format, maxSize = 400, defaultSize = 18, justi
     <>
       <i className="ace-slide-sep" />
       <SlideButton icon="Minus" label="减小字号" onClick={() => resize(-2)} />
-      <SlideNumber label="字号" className="is-compact" value={format.size} min={1} max={maxSize} onChange={(size) => onChange({ size })} />
+      <SlideNumber label="字号" unit="磅" value={format.size} min={1} max={maxSize} onChange={(size) => onChange({ size })} />
       <SlideButton icon="Add" label="增大字号" onClick={() => resize(2)} />
       <SlideButton icon="TextBold" label="粗体" pressed={!!format.bold} onClick={() => onChange({ bold: !format.bold })} />
       <SlideButton icon="TextItalic" label="斜体" pressed={!!format.italic} onClick={() => onChange({ italic: !format.italic })} />

@@ -100,7 +100,6 @@ export function SlideRail({ store }) {
             <span>{index + 1}</span>
             <div className="ace-slide-thumb-page" style={{ width: THUMB_WIDTH, height }}>
               <Thumbnail store={store} slideId={slide.id} version={store.slideVersion(slide.id)} />
-              {store.aiJob?.slideId === slide.id && <em><VsIcon name="AiEdit" size={12} /></em>}
             </div>
           </div>
         ))}

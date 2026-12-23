@@ -404,7 +404,6 @@ export function buildDesktopContextMenuItems({
 
   if (hasSelection && previewTarget &&
       (previewTarget.kind === 'text' || previewTarget.kind === 'markdown')) {
-    addAction(items, DESKTOP_CONTEXT_ACTIONS.ADD_SELECTION_CONTEXT, previewTarget, { group: GROUPS.SELECTION });
     addAction(items, DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION, previewTarget, { group: GROUPS.SELECTION });
   }
   if (previewPresentationTarget) {

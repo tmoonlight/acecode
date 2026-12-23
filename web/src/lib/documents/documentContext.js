@@ -42,7 +42,7 @@ export function sheetContext({ path, revision, sheet, range }) {
   });
 }
 
-// action:'actions' 在 rect 旁弹出操作条,'annotation' 直接写批注,'quote' 引用。
+// action:'actions' 在 rect 旁弹出操作条,'annotation' 直接写批注。
 export function sendDocumentSelection(action, context, rect, target = window) {
   target.dispatchEvent(new CustomEvent(DOCUMENT_SELECTION_EVENT, { detail: { action, context, rect } }));
 }

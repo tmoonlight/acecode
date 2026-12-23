@@ -7,7 +7,6 @@ import { selectionPointerViewportRect } from '../../lib/selectionActionPopover.j
 import { selectionContextFromWindowSelection } from '../../lib/selectionChatContext.js';
 import { sendDocumentSelection, shortRevision } from '../../lib/documents/documentContext.js';
 import { useOpenedDocument } from '../../lib/documents/useOpenedDocument.js';
-import { wordRequest } from '../../lib/documents/documentAi.js';
 import { paragraphElement, parseWordPlace, rangeInParagraph } from '../../lib/documents/wordParagraphs.js';
 import { officeZoomActions, useOfficePreviewZoom } from '../OfficePreviewControls.jsx';
 import { DocumentFloatBar } from './DocumentFloatBar.jsx';
@@ -44,7 +43,7 @@ function applyInitialWordPreviewFit(viewport, host, setZoom) {
   return true;
 }
 
-export default function WordPreview({ api, cwd, path, sourcePath, sessionId, contexts, reloadRevision, renderMenu }) {
+export default function WordPreview({ api, cwd, path, sourcePath, contexts, reloadRevision, renderMenu }) {
   const store = useOpenedDocument('word', api, cwd, path, reloadRevision);
   const shellRef = useRef(null);
   const frameRef = useRef(null);
@@ -63,20 +62,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
     if (context) sendDocumentSelection(action, context, rect ?? window.getSelection().getRangeAt(0).getBoundingClientRect());
   };
   const words = useWordEditing({ store, hostRef, frameRef, shellRef, editable: canType, run, layout, onLayout: relayout, onUnplaced: (event) => send('actions', selectionPointerViewportRect(event)) });
-  const { swap, picked, reselect, markPicked } = words;
-
-  // 选中文字后的浮动条。asking 是正在里面写给 AI 的要求。
-  const [asking, setAsking] = useState(false);
-  const changeAsking = (value) => {
-    setAsking(value);
-    if (!value) reselect();
-  };
-  useEffect(() => (asking ? markPicked() : undefined), [asking, content, markPicked]);
-  useEffect(() => { if (!picked) setAsking(false); }, [picked]);
-  const askedFor = () => {
-    const place = words.pickedPlace();
-    return place && wordRequest(store.content, place);
-  };
+  const { swap, picked } = words;
 
   // 换上新内容。滚动位置和缩放记在 store 上:自动更新、切走页签再回来都接着看原来的地方。
   useLayoutEffect(() => {
@@ -140,7 +126,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
       detail.handled = true;
       openDesktopContextMenu({
         x: detail.x, y: detail.y, target: detail.target, placement: 'pointer', showIcons: false,
-        leadingItems: documentSelectionMenu((action) => sendDocumentSelection(action, context, rect)),
+        leadingItems: documentSelectionMenu(() => sendDocumentSelection('annotation', context, rect)),
       });
     };
     window.addEventListener(CONTEXT_MENU_DELEGATE_EVENT, onDelegate);
@@ -176,12 +162,11 @@ export default function WordPreview({ api, cwd, path, sourcePath, sessionId, con
         </div>
         {content && <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={frameRef} locate={locate} layout={layout} />}
         {canType && picked && (
-          <DocumentFloatBar store={store} sessionId={sessionId} anchor={picked} frameRef={frameRef} look={words.look} asking={asking} onAskingChange={changeAsking}
-            request={askedFor} onFormat={words.format} send={send} />
+          <DocumentFloatBar anchor={picked} frameRef={frameRef} look={words.look} onFormat={words.format} onAnnotate={() => send('annotation')} />
         )}
         {words.hint && <div role="status" className="ace-document-hint" style={{ left: words.hint.left, top: words.hint.top }}>{words.hint.text}</div>}
         {words.problem && <div role="alert" className="ace-sheet-problem" style={{ left: words.problem.left, top: words.problem.top }}>{words.problem.text}</div>}
-        <DocumentStatus store={store} path={path} onUndo={() => { void run(() => store.undo()); }} />
+        <DocumentStatus store={store} path={path} />
       </div>
       {renderMenu(content ? [...editing.menu, ...officeZoomActions(zoom, zoomIn, zoomOut)] : [])}
     </div>

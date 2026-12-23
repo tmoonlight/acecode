@@ -119,13 +119,14 @@ try {
   const transcript = page.locator('[data-conversation-find-root]');
   await transcript.getByText('target.js', { exact: true }).click();
   await page.locator('[data-desktop-preview-path="src/deep/target.js"]').waitFor();
-  const quote = page.getByRole('button', { name: '引用', exact: true });
+  const quote = page.getByRole('button', { name: '添加批注', exact: true });
   const composer = page.locator('[data-main-composer="true"]');
   const referenceTag = composer.getByText(/^target\.js(?::1)?$/);
   const confirmQuote = async action => {
     await action.waitFor();
     assert.equal(await referenceTag.count(), 0, 'the menu alone does not add a reference');
     await action.click();
+    await page.locator('.ace-selection-action-popover textarea').press('Enter'); // 不写文字就是单纯引用
     await referenceTag.waitFor();
     await composer.getByRole('button', { name: '移除引用上下文', exact: true }).click();
     await referenceTag.waitFor({ state: 'detached' });
@@ -205,7 +206,7 @@ try {
     await page.mouse.up();
     await quote.waitFor();
     await page.mouse.click(bounds.left + bounds.width / 2, y, { button: 'right' });
-    await confirmQuote(page.getByRole('menuitem', { name: '引用', exact: true }));
+    await confirmQuote(page.getByRole('menuitem', { name: '添加批注', exact: true }));
   }
   // Start from a collapsed list (the file tree lives inside the file tab), with no loaded parents.
   await page.locator('.ace-preview-details-actions').getByRole('button', { name: '收起列表', exact: true }).click();

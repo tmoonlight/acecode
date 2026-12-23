@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { initWasm, openPresentation } from '@betteroffice/pptx';
-import { parseAiEdit, describeSlideForAi, textReplacementEdits } from './aiEdit.js';
 import { SlideDeck } from './deck.js';
 import { SlideEditorStore } from './editorStore.js';
 import { loadDeckFonts } from './fonts.js';
@@ -31,7 +30,7 @@ async function run(name, fn) {
 // daemon 的替身:记着磁盘上的内容和版本,版本对不上就回 409。
 function fakeApi() {
   const api = {
-    bytes: fixture, revision: 'r0', saves: 0, suggestion: null, editable: true,
+    bytes: fixture, revision: 'r0', saves: 0, editable: true,
     readSlides: async () => ({ bytes: api.bytes, revision: api.revision, editable: api.editable, eastAsianFont: '' }),
     slidesRevision: async () => ({ revision: api.revision }),
     saveSlides: async (_cwd, _path, revision, bytes) => {
@@ -41,7 +40,6 @@ function fakeApi() {
       api.revision = `r${api.saves}`;
       return { revision: api.revision };
     },
-    suggestSlideEdit: async (payload) => ({ text: api.suggestion(payload) }),
   };
   return api;
 }
@@ -229,65 +227,6 @@ await run('a read-only deck refuses every change', async () => {
   assert.equal(store.snapshot.slides.length, 6);
   assert.equal(store.startTextEdit(store.slide.shapes[0].id), false);
   store.dispose();
-});
-
-await run('an AI edit is only applied after it is kept, and undone in one step', async () => {
-  const { api, store } = await openStore();
-  const original = store.textOf(store.slide.shapes[0].textStories[0].id);
-  store.select([store.slide.shapes[0].id]);
-  api.suggestion = (payload) => {
-    assert.deepEqual(payload.selected, ['s1']);
-    assert.equal(payload.session_id, 'session-1');
-    return '```json\n{"note":"缩短标题","edits":[{"op":"text","story":"s1.t1","paragraphs":["四季度回顾"]}]}\n```';
-  };
-  await store.askAi('短一点', 'session-1');
-  assert.equal(store.review.note, '缩短标题');
-  assert.equal(store.textOf(store.slide.shapes[0].textStories[0].id), original);
-  store.settleReview(true);
-  assert.equal(store.textOf(store.slide.shapes[0].textStories[0].id), '四季度回顾');
-  store.undo();
-  assert.equal(store.textOf(store.slide.shapes[0].textStories[0].id), original);
-  // 等待期间这一页增删过对象:编号对不上,宁可让用户重来,也不改错对象。
-  api.suggestion = () => { store.insertShape('rect'); return '{"note":"","edits":[{"op":"remove","shape":"s1"}]}'; };
-  await store.askAi('删掉', '');
-  assert.equal(store.review, null);
-  assert.match(store.error, /再试一次/);
-  api.suggestion = () => '抱歉,我做不到';
-  await store.askAi('随便', '');
-  assert.match(store.error, /格式不对/);
-  store.dispose();
-});
-
-await run('AI instructions that point nowhere are dropped', async () => {
-  const { store } = await openStore();
-  const answer = parseAiEdit(JSON.stringify({
-    note: 'x',
-    edits: [
-      { op: 'rect', shape: 's99', x: 0, y: 0, w: 10, h: 10 }, { op: 'fill', shape: 's1', color: 'red' }, null,
-      { op: 'format', story: 's1.t1', find: '不存在的字', bold: true }, { op: 'add_shape', geometry: '../x', x: 0, y: 0, w: 5, h: 5 },
-      { op: 'rect', shape: 's1', x: 10, y: 20, w: 30, h: 40 },
-    ],
-  }), store.slide);
-  assert.deepEqual(answer.edits.map((edit) => edit.type), ['setShapeFill', 'setShapeRect']);
-  assert.equal(answer.edits[0].color, null);
-  assert.equal(parseAiEdit('no json', store.slide), null);
-  const described = describeSlideForAi(store.slide, store.frame());
-  assert.equal(described.shapes[0].ref, 's1');
-  assert.equal(described.shapes[0].text[0].story, 's1.t1');
-  store.dispose();
-});
-
-await run('rewording a paragraph only replaces the characters that differ', () => {
-  const story = {
-    id: 'a',
-    paragraphs: [{ alignment: null, runs: [{ text: '续费率', style: { bold: true } }, { text: '提升到 88%', style: {} }] }, { alignment: null, runs: [{ text: '第二段', style: {} }] }],
-  };
-  assert.deepEqual(textReplacementEdits(story, ['续费率提升到 90%', '第二段']), [
-    { type: 'replaceText', storyId: 'a', start: 7, end: 9, text: '90' },
-  ]);
-  const [rewrite] = textReplacementEdits(story, ['一', '二', '三']);
-  assert.equal(rewrite.type, 'setStoryParagraphs');
-  assert.deepEqual(rewrite.paragraphs[0].runs, [{ text: '一', style: { bold: true } }]);
 });
 
 await run('the context sent to the chat names shapes by their id in the file', async () => {

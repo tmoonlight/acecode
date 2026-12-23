@@ -1,11 +1,10 @@
 // 向 AI 提过要求的地方在预览里的编号和底色,编号与输入框里的引用卡片相同。
 // 只画属于当前内容的:文件被改过之后位置不再可靠,编号收起。
 import { useLayoutEffect, useMemo, useState } from 'react';
+import { firstLineArea, placeAnnotationBubble } from '../../lib/annotationBubble.js';
 import { groupSelectionAnnotationContexts } from '../../lib/selectionChatContext.js';
 import { shortRevision } from '../../lib/documents/documentContext.js';
 import { AnnotationBubble } from '../SelectionAnnotationOverlay.jsx';
-
-const BUBBLE = 23;
 
 export function DocumentRequestMarks({ contexts, sourcePath, store, frameRef, locate, layout }) {
   const generation = store.generation;
@@ -23,15 +22,13 @@ export function DocumentRequestMarks({ contexts, sourcePath, store, frameRef, lo
       setMarks((current) => (current.length ? [] : current));
       return;
     }
+    const placed = [];
     setMarks(groups.flatMap((group) => {
       const areas = locate(group.context.source).filter((area) => area.top < frame.height && area.top + area.height > 0);
       if (!areas.length) return [];
-      const clamp = (value, size) => Math.min(Math.max(2, value), Math.max(2, size - BUBBLE - 2));
-      return [{
-        group, areas,
-        left: clamp(Math.max(...areas.map((area) => area.left + area.width)) - 6, frame.width),
-        top: clamp(areas[0].top - BUBBLE + 6, frame.height),
-      }];
+      const place = placeAnnotationBubble(firstLineArea(areas), frame, placed);
+      placed.push(place);
+      return [{ group, areas, place }];
     }));
   }, [groups, layout, frameRef]);
 
@@ -41,9 +38,9 @@ export function DocumentRequestMarks({ contexts, sourcePath, store, frameRef, lo
       {marks.map(({ group, areas }) => areas.map((area, index) => (
         <i key={`${group.id}-${index}`} className="ace-document-request-area" style={area} />
       )))}
-      {marks.map(({ group, left, top }) => (
+      {marks.map(({ group, place }) => (
         <AnnotationBubble key={group.id} number={group.annotationNumber} annotations={group.annotations}
-          left={left} top={top} label={`要求 ${group.annotationNumber}`} />
+          place={place} label={`批注 ${group.annotationNumber}`} />
       ))}
     </div>
   );

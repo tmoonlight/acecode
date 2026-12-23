@@ -70,7 +70,9 @@
 
 ## 9. 试用反馈
 
-- [x] 9.1 Word 选中文字、Excel 拖选几格时出现与幻灯片相同的浮动条,含「让 AI 改」;`test-document-float.mjs` 覆盖改格式、让 AI 改、取消和格式不对的回复
+- [x] 9.1 Word 选中文字、Excel 拖选几格时出现与幻灯片相同的浮动条;`test-document-float.mjs` 覆盖改格式和添加批注
 - [x] 9.2 所有预览统一叫「引用」和「批注」,去掉「发到侧边对话」;`selectionAnnotationsArchitecture.test.js` 守住叫法
 - [x] 9.3 Excel 正在输入时 Ctrl+Z 一次丢掉打的字、Ctrl+Y 找回,撤销后跳到变了的格子;`test-sheet-lines.mjs` 覆盖
 - [x] 9.4 Excel 任意一格的边线都能拖,行高列宽存进文件并能撤销;`test-sheet-lines.mjs` 覆盖,存出的文件用 Excel 打开核对
+- [x] 9.5 「让 AI 改」「引用」「批注」合并成一个「添加批注」,文字选填,不写就是单纯引用;`/api/documents/edit-suggestion` 与 `/api/slides/edit-suggestion` 一起删除
+- [x] 9.6 批注气泡改成一条整体轮廓,只转角度指向内容;表格栏的数字格式显示图标和类型名,字号带单位

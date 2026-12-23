@@ -1,12 +1,11 @@
-// 一份打开着的 PPT:内容、选中、改字、撤销、自动保存、AI 修改。界面只读它的状态,所有修改都走这里。
+// 一份打开着的 PPT:内容、选中、改字、撤销、自动保存。界面只读它的状态,所有修改都走这里。
 //
-// - 撤销栈用引擎自己的那一条:拖动、打字、AI 修改都在里面。
+// - 撤销栈用引擎自己的那一条:拖动、打字都在里面。
 // - 自动保存:停手 600 毫秒后整份交给 daemon;磁盘上的文件在别处被改过就停下来问,绝不覆盖。
 // - 页签切走时界面会卸载,这个对象不跟着销毁(见 slideDocuments.js),回来时撤销历史还在。
 import { alignRects, shapeRect, toEmuRect, unionRects } from './geometry.js';
-import { correctGradients, describeText, textBoxesOf } from './frame.js';
+import { describeText, textBoxesOf } from './frame.js';
 import { planDelete, stepCharacter, stepWord, storyText } from './text.js';
-import { describeSlideForAi, parseAiEdit, selectedRefs } from './aiEdit.js';
 import { editMember, selectedMember } from './actions.js';
 import { allShapes, changedSlides } from './versions.js';
 
@@ -66,8 +65,6 @@ export class SlideEditorStore {
     this.saveState = 'saved'; // saved | saving | failed | busy
     this.conflict = '';
     this.error = '';
-    this.aiJob = null;
-    this.review = null;
     this.slideVersions = new Map();
     this.generation = 0;
     // 整份换过内容(别处改了文件、交给后台做的修改)时,换之前的那一份,连同它自己的撤销历史。
@@ -137,7 +134,7 @@ export class SlideEditorStore {
     this.generation += 1;
     this.slideVersions.clear();
     Object.assign(this, {
-      slideIndex: 0, selection: [], editing: null, pendingStyle: null, review: null, aiJob: null, outside: null,
+      slideIndex: 0, selection: [], editing: null, pendingStyle: null, outside: null,
       conflict: '', error: '', saveState: 'saved', dirty: false,
     });
     if (place) this.restorePlace(place);
@@ -268,11 +265,11 @@ export class SlideEditorStore {
 
   // 按钮不随 busy 变灰:变灰的按钮会丢掉键盘焦点,接下来的快捷键就到不了编辑器。
   get canUndo() {
-    return this.editable && !this.review && (this.deck.handle.canUndo() || this.earlier.length > 0);
+    return this.editable && (this.deck.handle.canUndo() || this.earlier.length > 0);
   }
 
   get canRedo() {
-    return this.editable && !this.review && (this.deck.handle.canRedo() || this.later.length > 0);
+    return this.editable && (this.deck.handle.canRedo() || this.later.length > 0);
   }
 
   rememberVersion() {
@@ -321,7 +318,7 @@ export class SlideEditorStore {
 
   // 先把手上的改动存好,再独占着做一件会整份换内容的事。做成返回 true。
   async exclusively(work) {
-    if (this.busy || !this.editable || this.review) return false;
+    if (this.busy || !this.editable) return false;
     this.busy = true;
     this.finishTextEdit();
     this.emit();
@@ -465,7 +462,7 @@ export class SlideEditorStore {
 
   // 文件在别处变了:没有自己的修改就直接读新的,有就合并;合不了才停下来让用户选。
   noticeRevision(revision) {
-    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.busy || this.review || this.hold || this.presenting) return;
+    if (!revision || revision === this.revision || this.status !== 'ready' || this.saving || this.busy || this.hold || this.presenting) return;
     if (this.dirty) void this.save(); // 存的时候发现变了,就走合并
     else void this.load({ keepPlace: true, foreign: true });
   }
@@ -519,7 +516,6 @@ export class SlideEditorStore {
 
   // 画布该画哪一份:平时是当前内容,看「修改前」时是换之前的那份里对应的一页(原来没有这一页就是空)。
   view() {
-    if (this.review?.slideId === this.slide.id && this.review.showAfter) return { deck: this.deck, frame: this.review.frame };
     if (this.outside?.showBefore) {
       const item = this.outside.slides.find((slide) => slide.index === this.slideIndex);
       if (item) return { deck: this.outside.deck, frame: item.before < 0 ? null : this.outside.deck.frame(item.before) };
@@ -832,100 +828,6 @@ export class SlideEditorStore {
   alignText(alignment) {
     const ranges = this.textRanges();
     this.change((h) => ranges.forEach(([id, from, to]) => h.setParagraphAlignment(id, from, to, alignment)));
-  }
-
-  // ---- 让 AI 改 --------------------------------------------------------------------
-
-  async askAi(request, sessionId) {
-    this.finishTextEdit();
-    const { slide } = this;
-    const job = this.aiJob = { slideId: slide.id, shapeIds: [...this.selection], request };
-    this.error = '';
-    this.emit();
-    try {
-      const { text } = await this.api.suggestSlideEdit({
-        session_id: sessionId || undefined,
-        slide: describeSlideForAi(slide, this.frame()),
-        selected: selectedRefs(slide, job.shapeIds),
-        request,
-      });
-      if (this.aiJob !== job || this.disposed) return;
-      const index = this.snapshot.slides.findIndex((item) => item.id === slide.id);
-      if (index < 0) throw new Error('这一页已经删掉了');
-      // 指令按发出时的内容编号;等待期间这一页又增删过对象,编号就对不上了。
-      const now = this.snapshot.slides[index];
-      if (now.shapes.map((s) => s.id).join() !== slide.shapes.map((s) => s.id).join()) {
-        throw new Error('这一页刚刚又改过,请再试一次');
-      }
-      const answer = parseAiEdit(text, now);
-      if (!answer) throw new Error('AI 的回复格式不对,请再试一次');
-      if (!answer.edits.length) throw new Error(answer.note || 'AI 没有给出修改');
-      this.deck.handle.addUndoBoundary();
-      this.aiJob = null;
-      this.slideIndex = index;
-      this.selection = [];
-      this.propose({ slideId: slide.id, note: answer.note, items: answer.items.map((item) => ({ ...item, on: true })) });
-    } catch (error) {
-      if (this.aiJob !== job) return;
-      this.aiJob = null;
-      this.error = error?.body?.error || slideErrorMessage(error);
-    }
-    this.emit();
-  }
-
-  cancelAi() {
-    this.aiJob = null;
-    this.emit();
-  }
-
-  // 把勾上的几条放进引擎的提议里,算出改完的样子。一条都不勾时改完和改前一样。
-  propose(review) {
-    const { handle } = this.deck;
-    const index = this.snapshot.slides.findIndex((slide) => slide.id === review.slideId);
-    const edits = review.items.filter((item) => item.on).flatMap((item) => item.edits);
-    const proposal = edits.length ? handle.propose('acecode', review.note, edits) : null;
-    this.review = {
-      ...review,
-      proposalId: proposal?.id ?? null,
-      showAfter: true,
-      frame: proposal ? correctGradients(handle.layoutProposalSlide(proposal.id, index)) : this.frame(index),
-      diff: proposal ? handle.layoutProposalDiffSlide(proposal.id, index) : { shapeChanges: [] },
-    };
-  }
-
-  // 单独取舍某一条修改。几条之间有牵连、单独去掉会出错时保持原样。
-  toggleReviewItem(position) {
-    const { review } = this;
-    const items = review.items.map((item, i) => (i === position ? { ...item, on: !item.on } : item));
-    try {
-      this.propose({ ...review, items });
-      if (review.proposalId) this.deck.handle.rejectProposal(review.proposalId);
-    } catch {
-      this.review = review;
-    }
-    this.emit();
-  }
-
-  showReview(after) {
-    this.review = { ...this.review, showAfter: after };
-    this.emit();
-  }
-
-  settleReview(accept) {
-    const { proposalId } = this.review;
-    const { handle } = this.deck;
-    this.review = null;
-    if (!accept || !proposalId) {
-      if (proposalId) handle.rejectProposal(proposalId);
-      this.emit();
-      return;
-    }
-    const done = this.change((h) => h.acceptProposal(proposalId), { allSlides: true });
-    if (!done) {
-      handle.rejectProposal(proposalId);
-      this.error = '这处内容刚刚又改过,请让 AI 重新改一次';
-      this.emit();
-    }
   }
 
   selectionBounds() {

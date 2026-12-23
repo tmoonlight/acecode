@@ -58,13 +58,12 @@ export class DocumentStore {
     this.queue = Promise.resolve();
     this.input = null; // 打开着的单元格或段落输入框:{ text, original, problem, … }
     this.discarded = null; // 刚用撤销丢掉的输入,紧接着重做时找回来
-    this.undone = 0; // 每撤销、重做成功一次加一
+    this.undone = 0; // 每撤销、重做成功一次加一,表格跟着跳到变了的格子
+    this.clicks = 0; // 在表格里点过几次
     this.saving = false;
     this.blocked = false; // 文件被占用,正在等
     this.conflict = null; // 同一处被别处改过,等用户选:{ place, theirs, choose(keepMine) }
     this.asking = Promise.resolve();
-    this.ai = null; // 正在等 AI 的修改:{ request }(documentAi.js)
-    this.aiNote = ''; // AI 刚改好的说明,再改别的就收起
     this.held = null; // 界面给的 (own) => boolean:用户正按着鼠标、正在组字时返回 true,这会儿不换内容
     this.outdated = false; // 文件在别处变了,因为 typing 没有换上
     this.brokenReads = 0;
@@ -252,8 +251,9 @@ export class DocumentStore {
 
   // 成功返回 null,否则返回原因,文件一个字节不变。
   async undo(redo = false) {
+    const { clicks } = this;
     const problem = await this.change(() => this.api.undoDocument(this.cwd, this.path, redo), { redo });
-    if (!problem) {
+    if (!problem && this.clicks === clicks) { // 等结果的时候点了别处,就不再把选区拽回去
       this.undone += 1;
       this.emit();
     }
@@ -274,7 +274,6 @@ export class DocumentStore {
     this.pending = (this.pending || 0) + 1;
     this.saving = true;
     this.discarded = null;
-    this.aiNote = '';
     const done = this.queue.then(() => this.perform(request, options));
     this.queue = done;
     this.emit();

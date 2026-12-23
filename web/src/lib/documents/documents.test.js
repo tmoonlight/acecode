@@ -9,6 +9,7 @@ import { describeSheetCells, sheetContext } from './documentContext.js';
 import { DocumentStore } from './documentStore.js';
 import { editProblemMessage } from './editProblems.js';
 import { cellName, parseSheetPlace, rangeName } from './sheetAddress.js';
+import { numberFormatOf, numberFormats } from './numberFormats.js';
 import { parseWordPlace, sameParagraphText, wordPlace } from './wordParagraphs.js';
 
 // 磁盘上的一份文件:改 revision 就是被别的程序改了;broken 时读到的内容解析不了。
@@ -212,6 +213,18 @@ test('undo pressed twice in a row steps back twice', async () => {
   assert.deepEqual([file.steps, store.content.cell, store.canUndo, store.saving, store.undone], [0, '原文', false, false, 2]);
 });
 
+// 场景:按了撤销,结果还没回来就去点别的格子。期望:内容照样退回,选区留在刚点的格子(undone 不加,表格不跳)。
+// 回归:电脑忙的时候选区被晚到的结果拽回去,接着打的字进了别的格子。
+test('an undo that comes back late leaves a newer selection alone', async () => {
+  const { file, store } = disk();
+  await store.load();
+  await store.apply(put('一'));
+  const undoing = store.undo();
+  store.clicks += 1;
+  await undoing;
+  assert.deepEqual([file.steps, store.content.cell, store.undone], [0, '原文', 0]);
+});
+
 // 场景:在格子里打了几个字按 Ctrl+Z。期望:一次全丢掉、格子还是原来的内容,重做找得回来;没打过字时退的是上一步修改。
 // 回归:以前按字符退,退成空的输入框后再按回车,格子里原来的内容就没了。
 test('undo inside an input drops the typing first and the last change after that', async () => {
@@ -386,5 +399,26 @@ test('two requests in one paragraph stay separate, repeated ones on one passage 
   assert.deepEqual(items.map((item) => item.annotations.map((entry) => entry.text)), [['改短', '再短些'], ['加粗']]);
   assert.deepEqual(groupSelectionAnnotationContexts(items).map((group) => group.annotationNumber), [1, 2]);
   const presentation = contextPresentation(items[1], selectionAnnotationPresentationMap(items));
-  assert.deepEqual([presentation.annotationNumber, presentation.annotationLabel], [2, '要求 2']);
+  assert.deepEqual([presentation.annotationNumber, presentation.annotationLabel], [2, '批注 2']);
+});
+
+// 场景:选中一格,格式条要说出它是什么类型。期望:菜单里的几种原样认出;Excel、WPS 写的同类格式归到同一种;
+// 认不出的显示「自定义」而不是冒充别的。回归:以前不管选中哪一格都只显示 123。
+test('the number format of a cell is named after what the cell holds', () => {
+  for (const { code, label } of numberFormats()) assert.equal(numberFormatOf(code).label, label);
+  assert.equal(numberFormatOf(undefined).label, '常规');
+  const named = {
+    常规: ['General;[Red]-General'],
+    数字: ['0', '0.0_);[Red]\\(0.0\\)', '0.00E+00', '# ?/?'],
+    千分位: ['#,##0', '#,##0_);(#,##0)'],
+    货币: ['"¥"#,##0.00', '[$¥-804]#,##0', '_ ¥* #,##0.00_ ;_ ¥* -#,##0.00_ ', '$#,##0', '[$EUR] #,##0.00'],
+    百分比: ['0%', '0.0%'],
+    日期: ['yyyy"年"m"月"d"日"', '[$-804]yyyy/m/d;@', 'mm-dd-yy', 'yyyy/m/d h:mm', 'aaaa', 'm"月"'],
+    时间: ['h:mm', '[h]:mm:ss', '[$-804]上午/下午h"时"mm"分"', 'mm:ss.0'],
+    文本: ['@', '@_ '],
+    自定义: [';;;'],
+  };
+  for (const [label, codes] of Object.entries(named)) {
+    for (const code of codes) assert.equal(numberFormatOf(code).label, label, code);
+  }
 });

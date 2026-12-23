@@ -16,7 +16,6 @@ const SAME_WORD_MS = 600;
 const MAX_STEPS = 200;
 const FORMAT_KEYS = { b: 'bold', i: 'italic', u: 'underline' };
 const TOOLBAR = '.ace-document-format, .ace-slide-popover, .ace-slide-float';
-const PICKED = 'ace-document-picked'; // 选中的文字自己标着时用的名字(::highlight)
 const BUSY_FIELD = `input, textarea, ${TOOLBAR}`;
 const EDGE = 4; // 光标离段落上下边多近算第一行、最后一行
 
@@ -279,13 +278,6 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     return range;
   }, [live]);
 
-  const reselect = useCallback(() => {
-    const range = pickedRange();
-    if (!range) return;
-    (live.element ?? shellRef.current)?.focus({ preventScroll: true });
-    window.getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
-  }, [live, pickedRange, shellRef]);
-
   useLayoutEffect(() => {
     const range = editable && look && !live.pressed ? pickedRange() : null;
     const frame = frameRef.current?.getBoundingClientRect();
@@ -301,32 +293,6 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
       bottom: Math.min(frame.height, Math.max(...rects.map(({ bottom }) => bottom)) - frame.top),
     });
   }, [editable, frameRef, layout, live, look, pickedRange, store?.generation, store?.patches]);
-
-  // 光标去了别的输入框之后,选中的文字自己标着。返回取消的办法。
-  const markPicked = useCallback(() => {
-    const range = pickedRange();
-    if (!range || !window.CSS?.highlights) return undefined;
-    CSS.highlights.set(PICKED, new Highlight(range));
-    return () => CSS.highlights.delete(PICKED);
-  }, [pickedRange]);
-
-  // 选中的地方,交给 documentAi.js。不能改时在旁边说明原因,返回 null。
-  const pickedPlace = useCallback(() => {
-    const place = target();
-    if (!place || !live.spots) return null;
-    const { content } = store;
-    const { paragraph: first, to: last = first } = place;
-    for (let number = first; number <= last; number += 1) {
-      const reason = lockedReason(content, number);
-      if (reason) {
-        showHint(reason, paragraphElement(content.host, number) ?? shellRef.current);
-        return null;
-      }
-    }
-    const [from, to] = live.spots;
-    const part = place.match && from.number === first && to.number === first && to.offset > from.offset;
-    return { first, last, target: place, selected: part ? [from.offset, to.offset] : null };
-  }, [live, shellRef, showHint, store, target]);
 
   // ---- 换内容前后 ------------------------------------------------------------------
 
@@ -607,7 +573,7 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     event.stopPropagation();
   };
 
-  return { hint, problem, look, picked, format, setStyle, swap, onKeyDown, reselect, markPicked, pickedPlace };
+  return { hint, problem, look, picked, format, setStyle, swap, onKeyDown };
 }
 
 const inputHas = (element, target) => !!element && element.contains(target);

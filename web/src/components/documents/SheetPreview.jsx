@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import '../../styles/document-preview.css';
 import { CONTEXT_MENU_DELEGATE_EVENT, openDesktopContextMenu } from '../../lib/desktopContextMenu.js';
 import { sendDocumentSelection, sheetContext } from '../../lib/documents/documentContext.js';
-import { sheetRequest } from '../../lib/documents/documentAi.js';
 import { parseSheetPlace, rangeName } from '../../lib/documents/sheetAddress.js';
 import { draggedLines, resizeLines } from '../../lib/documents/sheetEdits.js';
 import { createSheetGrid } from '../../lib/documents/sheetGrid.js';
@@ -120,7 +119,7 @@ export function CsvPreview({ text, path, renderMenu }) {
 
 const NO_VIEW = {};
 
-export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, contexts, reloadRevision, renderMenu }) {
+export default function SheetPreview({ api, cwd, path, sourcePath, contexts, reloadRevision, renderMenu }) {
   const store = useOpenedDocument('spreadsheet', api, cwd, path, reloadRevision);
   const shellRef = useRef(null);
   const areaRef = useRef(null);
@@ -174,13 +173,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
 
   // 拖选了几格才放浮动条(不能改的文件是对话页的操作条)。只点一格不放:它会盖住旁边的格子,连着看几格很碍事。
   const [dragged, setDragged] = useState(false);
-  const [asking, setAsking] = useState(false);
   const area = dragged && canType && !store.input && !grid.single ? grid.rectOf(selection) : null;
-  useEffect(() => { if (!area) setAsking(false); }, [!area]);
-  const askedFor = () => {
-    const { index, area: chosen } = gridRef.current;
-    return sheetRequest(store.content.sheets[index], chosen);
-  };
   useEffect(() => {
     const host = hostRef.current;
     let dragging = false;
@@ -212,7 +205,7 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
       detail.handled = true;
       openDesktopContextMenu({
         x: detail.x, y: detail.y, target: detail.target, placement: 'pointer', showIcons: false,
-        leadingItems: documentSelectionMenu((action) => send(action)),
+        leadingItems: documentSelectionMenu(() => send('annotation')),
       });
     };
     window.addEventListener(CONTEXT_MENU_DELEGATE_EVENT, onDelegate);
@@ -239,13 +232,13 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
           {canType
             ? <SheetFormula store={store} sheet={sheet} cell={cell} editing={cells} />
             : <span className="ace-sheet-content" data-sheet-content>{cell?.formula ? `=${cell.formula}` : cell?.text}</span>}
-          <button type="button" className="ace-sheet-action" title="批注" aria-label="批注" onClick={() => send('annotation')}>
-            <VsIcon name="edit" size={14} />
+          <button type="button" className="ace-sheet-action" title="添加批注" aria-label="添加批注" onClick={() => send('annotation')}>
+            <VsIcon name="CommentAdd" size={16} />
           </button>
         </div>
       )}
       <div ref={areaRef} className="ace-sheet-area" data-ace-own-selection onDoubleClick={onDoubleClick}>
-        <div ref={hostRef} className="ace-side-spreadsheet-preview" />
+        <div ref={hostRef} className="ace-side-spreadsheet-preview" onPointerDownCapture={() => { if (store) store.clicks += 1; }} />
         {sheet && (
           <>
             <DocumentRequestMarks contexts={contexts} sourcePath={sourcePath} store={store} frameRef={areaRef} locate={locate} layout={layout} />
@@ -253,12 +246,11 @@ export default function SheetPreview({ api, cwd, path, sourcePath, sessionId, co
           </>
         )}
         {area && (
-          <DocumentFloatBar store={store} sessionId={sessionId} frameRef={areaRef} look={{ size: 11, ...store.content.looks[cell?.look] }} justify={false}
+          <DocumentFloatBar frameRef={areaRef} look={{ size: 11, ...store.content.looks[cell?.look] }} justify={false}
             anchor={{ center: area.left + area.width / 2, top: area.top, bottom: area.top + area.height }}
-            asking={asking} onAskingChange={(value) => { setAsking(value); if (!value) focusField(); }}
-            request={askedFor} onFormat={cells.format} onFill={(fill) => cells.format({ fill: fill || 'none' })} send={(action) => send(action)} />
+            onFormat={cells.format} onFill={(fill) => cells.format({ fill: fill || 'none' })} onAnnotate={() => send('annotation')} />
         )}
-        {!error && <DocumentStatus store={store} path={path} onUndo={() => { void run(() => store.undo()); }} />}
+        {!error && <DocumentStatus store={store} path={path} />}
       </div>
       {error && <div role="alert" className="ace-empty-state ace-document-cover text-danger">{error}</div>}
       {renderMenu(sheets && !error ? [...editing.menu, ...officeZoomActions(zoom, zoomIn, zoomOut)] : [])}

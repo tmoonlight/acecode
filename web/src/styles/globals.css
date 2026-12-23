@@ -697,6 +697,8 @@ body {
   color: var(--ace-accent);
   background: rgba(var(--ace-accent-rgb), 0.1);
 }
+/* 正在写批注的那段文字(SelectionActionPopover.jsx)。 */
+::highlight(ace-annotating) { background: rgba(var(--ace-accent-rgb), 0.24); }
 .ace-selection-annotation-editor {
   width: min(360px, calc(100vw - 16px));
   padding: 8px;
@@ -737,9 +739,6 @@ body {
   gap: 10px;
   color: var(--ace-fg-mute);
   font-size: 10px;
-}
-.ace-selection-annotation-footer > span.is-error {
-  color: var(--ace-danger);
 }
 .ace-selection-annotation-actions {
   display: flex;
@@ -908,50 +907,43 @@ body {
 .ace-selection-annotation-bubble {
   appearance: none;
   position: absolute;
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
   padding: 0;
-  border: 2px solid var(--ace-surface);
+  border: 0;
   border-radius: 999px;
-  background: var(--ace-accent);
+  background: transparent;
   color: #fff;
-  box-shadow: 0 1px 5px rgba(var(--ace-accent-rgb), 0.32);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   font-family: var(--font-sans);
   cursor: help;
   pointer-events: auto;
   outline: none;
 }
-.ace-selection-annotation-bubble:hover,
-.ace-selection-annotation-bubble:focus-visible {
-  box-shadow:
-    0 0 0 2px rgba(var(--ace-accent-rgb), 0.2),
-    0 2px 8px rgba(var(--ace-accent-rgb), 0.42);
+/* 圆和尖角是同一条轮廓(lib/annotationBubble.js),只转图形,编号一直是正的。 */
+.ace-selection-annotation-bubble-shape {
+  position: absolute;
+  inset: -10px;
+  overflow: visible;
+  fill: var(--ace-accent);
+  stroke: var(--ace-surface);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
+  pointer-events: none;
 }
-.ace-selection-annotation-bubble[data-stale="true"] {
-  background: var(--ace-warn);
-  box-shadow: 0 1px 5px rgba(var(--ace-warn-rgb), 0.32);
+.ace-selection-annotation-bubble:hover .ace-selection-annotation-bubble-shape,
+.ace-selection-annotation-bubble:focus-visible .ace-selection-annotation-bubble-shape {
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.4));
 }
+.ace-selection-annotation-bubble[data-stale="true"] .ace-selection-annotation-bubble-shape { fill: var(--ace-warn); }
 .ace-selection-annotation-bubble-number {
   position: relative;
-  z-index: 1;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   font-weight: 700;
-}
-.ace-selection-annotation-bubble-tail {
-  position: absolute;
-  right: -3px;
-  top: 8px;
-  width: 6px;
-  height: 6px;
-  border-top: 1px solid var(--ace-surface);
-  border-right: 1px solid var(--ace-surface);
-  border-radius: 0 2px 0 0;
-  background: inherit;
-  transform: rotate(45deg);
 }
 .ace-selection-annotation-bubble-tooltip {
   top: -1px;

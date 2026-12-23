@@ -1227,7 +1227,6 @@ export function createApi(base = null) {
       const query = `family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`;
       return (await binaryRequest('GET', `/api/slides/font-file?${query}`, undefined, base)).arrayBuffer();
     },
-    suggestSlideEdit: (payload) => request('POST', '/api/slides/edit-suggestion', payload, base, { timeoutMs: 200000 }),
 
     // Word 和 Excel 预览(docs/documents.md)。Word 给的是每段开头带编号书签的副本,书签名的前缀在 prefix 里。
     readDocument: async (cwd, path) => {
@@ -1246,7 +1245,6 @@ export function createApi(base = null) {
     documentOutline: (cwd, path) => request('GET', `/api/documents/outline?${fileQuery(cwd, path)}`, undefined, base),
     // edits 与对话工具 docx_edit / xlsx_edit 的指令相同。
     editDocument: (cwd, path, revision, edits) => request('POST', '/api/documents/edit', { cwd, path, revision, edits }, base, { timeoutMs: 60000 }),
-    suggestDocumentEdit: (payload) => request('POST', '/api/documents/edit-suggestion', payload, base, { timeoutMs: 200000 }),
     undoDocument: (cwd, path, redo = false) => request('POST', '/api/documents/undo', { cwd, path, redo }, base, { timeoutMs: 60000 }),
 
     // SidePanel browser-native previews use an authenticated binary fetch. A

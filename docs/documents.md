@@ -98,11 +98,11 @@
 
 ## 选中之后的浮动条
 
-Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套的浮动条([DocumentFloatBar.jsx](../web/src/components/documents/DocumentFloatBar.jsx),壳是 `SlideFloat.jsx`):让 AI 改、引用、批注、字号、粗斜下划线、颜色、对齐,Excel 多一个填充颜色。只点一格不出现,会盖住旁边的格子。不能改的文件只有「引用」和「批注」。
+Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套的浮动条([DocumentFloatBar.jsx](../web/src/components/documents/DocumentFloatBar.jsx),壳是 `SlideFloat.jsx`):添加批注、字号、粗斜下划线、颜色、对齐,Excel 多一个填充颜色。只点一格不出现,会盖住旁边的格子。不能改的文件只有「添加批注」。
 
-- **各种预览里发给 AI 的操作只有两种,叫法统一**:「引用」把选中的内容放进输入框,「批注」是加一句要求再放进去。两种都只随消息发出,不写进文件。**不要**再起别的名字,也不要加「发到侧边对话」(`selectionAnnotationsArchitecture.test.js` 守着)。
-- 文件里原有的批注(Word、Excel 自己的那种)不显示、不能改,改别的内容时原样保留。做过一版读写,用户不需要,已删除。
-- **让 AI 改**([documentAi.js](../web/src/lib/documents/documentAi.js) → `POST /api/documents/edit-suggestion` → [document_edit_suggestion.cpp](../src/host/session_host/document_edit_suggestion.cpp)):模型只看到选中的内容和前后几段(Excel 是选中的格子和第一行),不带工具,回一段指令,直接改好,旁边写明改了什么,一次撤销退回。不碰选区外面已有的内容,空格子可以填;等待时改动过选中的地方就作废。指令名要两边一起改(`documentActions.test.js` 守着)。
+- **各种预览里发给 AI 的操作只有一个「添加批注」**(文字、网页、幻灯片、Word、Excel 的浮动条和右键菜单,2026-12-23 用户要求):文字选填,写了就编号、画在内容旁边,不写就是单纯引用。都只随消息发出,不写进文件。**不要**再拆成「引用」和「批注」两个按钮,也不要加「让 AI 改」「发到侧边对话」(`selectionAnnotationsArchitecture.test.js` 守着)。
+- **批注气泡是一个整体**([annotationBubble.js](../web/src/lib/annotationBubble.js)):圆和尖角是同一条轮廓,指向哪里只靠转角度,编号另放、始终正着。落点由 `placeAnnotationBubble` 算,代码、Markdown、Word、Excel 都用它。**不要**改回圆加另外贴上去的尖角,换个方向就画歪。
+- 文件里原有的批注(Word、Excel 自己的那种)不显示、不能改,改别的内容时原样保留。做过一版读写,用户不需要,已删除。选中内容后直接交给模型改的「让 AI 改」也做过,已并入「添加批注」,前后台都删掉了。
 
 ## 在预览里改单元格
 
@@ -138,13 +138,13 @@ Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套�
 - **选中的文字按位置改格式**(`format` 带 `match` 和 `start`),同样的字在一段里出现两次也不会改错。没有选中时改整段。
 - 保存时文件已在别处改过:用段落原来的文字找新的编号,这一段没变就在新内容上重做;变了就停下来问保留哪个。改格式不会盖掉文字,不问。
 - 撤销分两层:正在打字时退的是这一段里的步骤,点到别处以后退的是整次修改(见「撤销」)。
-- 右键菜单:段落能输入时本来会走输入框的菜单,`data-desktop-context-menu-editable` 让它照样委托给预览,「引用」「批注」才在;点菜单时焦点留在段落上,否则「粘贴」「剪切」会落空。
+- 右键菜单:段落能输入时本来会走输入框的菜单,`data-desktop-context-menu-editable` 让它照样委托给预览,「添加批注」才在;点菜单时焦点留在段落上,否则「粘贴」「剪切」会落空。
 
 ## 预览
 
 - **同时读和写**:存盘是整份替换。读的一方碰上替换的那一瞬间会从头再找一遍文件(路径可能解析成 `book.xlsx~RF….TMP`);存盘碰上文件被占住,等 25 毫秒再试,最多 8 次,仍占着才报「被别的程序占用」。两秒一次的查版本号自己就会占住文件几毫秒,**不要**去掉这个重试。
 - **自动更新**:看得见的时候每两秒问一次 `/api/documents/revision`,变了就换成新内容,滚动位置、缩放、工作表和选中的单元格不变。新内容先在页面外画好再整块换上;别的程序正写到一半时读不出来,旧内容留着,同一份内容连续三次读不了才报损坏。
-- **有输入了还没保存的内容时不自动更新**,只显示「文件在别处改过」(`DocumentStore.drafting`)。正在写批注或给 AI 的要求、单元格里打了字时都先等着;只是打开输入框、还没改,照样更新。
+- **有输入了还没保存的内容时不自动更新**,只显示「文件在别处改过」(`DocumentStore.drafting`)。正在写批注、单元格里打了字时都先等着;只是打开输入框、还没改,照样更新。
 - 预览库会画出原文里没有的字(脚注序号)。后台给的副本在这些地方插了标记,数字数时跳过,批注的位置才对得上。
 - 打开着的文件存在组件之外([openDocuments.js](../web/src/lib/openDocuments.js),幻灯片也用它),切走页签十分钟内回来不重读,停在原处。
 - **Word 的段落编号只有后台一份**。后台给的是每段开头带编号书签的副本,预览库把书签画成带 id 的 span,页面照着记到段落上,自己不数。**不要**改成在页面上按先后数:文本框、页眉、脚注里也有段落,数着数着就错开。副本同时去掉表格里的内容控件外壳,预览库不认,里面的字会整格不见。
@@ -155,7 +155,7 @@ Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套�
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
-- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(批注 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;浮动条和「让 AI 改」是 `test-document-float.mjs`,改单元格是 `test-sheet-editing.mjs`,撤销和拖边线是 `test-sheet-lines.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
+- 预览:`pnpm test` 里的 `documents.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(批注 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;浮动条和不写文字的批注是 `test-document-float.mjs`,改单元格是 `test-sheet-editing.mjs`,撤销和拖边线是 `test-sheet-lines.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
 - **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。单元格的格式用 `tests/scripts/office_looks.py` 与 Excel 逐格比对(先用 `ACE_DOCUMENTS_VIEWS=<目录>` 让 `DocumentsSheetViewSamples` 写出预览内容)。
 - **改公式计算**:在 `tests/scripts/office_formulas.txt` 里加公式,用 `office_formulas.py` 让 Excel 算好存进 `formulas.xlsx`,单测 `DocumentsFormulaResults.MatchExcel` 逐条比。行首的 `?` 表示有意留给 Excel,没标的必须算出来。同一组的 `MatchStoredResultsInSampleWorkbooks` 用 `ACE_DOCUMENTS_SAMPLES=<目录>` 比一批工作簿里存着的结果,并列出算不了的是哪些函数。
 

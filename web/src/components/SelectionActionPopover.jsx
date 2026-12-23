@@ -5,10 +5,11 @@ import { MAX_SELECTION_ANNOTATION_CHARS } from '../lib/selectionChatContext.js';
 import { selectionActionPopoverPosition } from '../lib/selectionActionPopover.js';
 import { VsIcon } from './Icon.jsx';
 
+const ANNOTATING = 'ace-annotating'; // globals.css 里 ::highlight 的名字
+
 export function SelectionActionPopover({
   snapshot,
   mode = 'actions',
-  onQuote,
   onStartAnnotation,
   onSubmitAnnotation,
   onCancel,
@@ -16,14 +17,12 @@ export function SelectionActionPopover({
   const rootRef = useRef(null);
   const textareaRef = useRef(null);
   const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
   const [position, setPosition] = useState(null);
 
   const snapshotKey = snapshot?.key || '';
 
   useEffect(() => {
     setDraft('');
-    setError('');
   }, [snapshotKey]);
 
   useLayoutEffect(() => {
@@ -39,10 +38,18 @@ export function SelectionActionPopover({
 
   useEffect(() => {
     if (mode !== 'annotation') return;
+    // 光标去了输入框之后,浏览器不再标出选中的文字,自己标着。
+    const selection = window.getSelection();
+    if (selection.rangeCount && !selection.isCollapsed) {
+      window.CSS?.highlights?.set(ANNOTATING, new Highlight(selection.getRangeAt(0).cloneRange()));
+    }
     const frame = window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.CSS?.highlights?.delete(ANNOTATING);
+    };
   }, [mode, snapshotKey]);
 
   useEffect(() => {
@@ -69,15 +76,8 @@ export function SelectionActionPopover({
 
   if (!snapshot || typeof document === 'undefined') return null;
 
-  const submit = () => {
-    const text = draft.trim();
-    if (!text) {
-      setError('请输入内容');
-      textareaRef.current?.focus();
-      return;
-    }
-    onSubmitAnnotation?.(text);
-  };
+  // 不写文字就是单纯引用。
+  const submit = () => onSubmitAnnotation?.(draft.trim());
 
   const popover = (
     <div
@@ -103,13 +103,9 @@ export function SelectionActionPopover({
             value={draft}
             rows={2}
             maxLength={MAX_SELECTION_ANNOTATION_CHARS}
-            placeholder="写批注"
+            placeholder="批注（选填）"
             aria-label="批注"
-            aria-invalid={error ? 'true' : 'false'}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              if (error) setError('');
-            }}
+            onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (isDismissShortcut(event)) {
                 event.preventDefault();
@@ -121,13 +117,11 @@ export function SelectionActionPopover({
             }}
           />
           <div className="ace-selection-annotation-footer">
-            <span className={error ? 'is-error' : ''}>
-              {error || 'Shift+Enter 换行'}
-            </span>
+            <span>Shift+Enter 换行</span>
             <div className="ace-selection-annotation-actions">
               <button type="button" onClick={onCancel}>取消</button>
               <button type="button" className="is-primary" onClick={submit}>
-                <span>批注</span>
+                <span>添加</span>
                 <span className="ace-action-shortcut-hint">Enter</span>
               </button>
             </div>
@@ -135,13 +129,9 @@ export function SelectionActionPopover({
         </div>
       ) : (
         <div className="ace-selection-action-buttons" role="toolbar" aria-label="选中文本操作">
-          <button type="button" onClick={onQuote}>
-            <VsIcon name="pin" size={13} />
-            <span>引用</span>
-          </button>
           <button type="button" onClick={onStartAnnotation}>
-            <VsIcon name="edit" size={13} />
-            <span>批注</span>
+            <VsIcon name="CommentAdd" size={16} />
+            <span>添加批注</span>
           </button>
         </div>
       )}

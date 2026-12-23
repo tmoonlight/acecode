@@ -76,26 +76,18 @@ export const shortHash = (file) => crypto.createHash('sha256').update(readBytes(
 
 // 假模型:用户消息里 CALL 后面的 JSON 是要依次调用的工具;调完回一句话。REVISION(<文件>) 换成那条消息里引用带来的版本号。
 export const requests = [];
-// 「让 AI 改」的请求不是流式的:记在 asked 里,回 answer.text。answer.wait 是回答前要等的承诺。
-export const asked = [];
-export const answer = { text: '', wait: null };
 export const contentText = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.map((part) => part?.text || '').join('') : '');
 const model = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (chunk) => { raw += chunk; });
-  req.on('end', async () => {
+  req.on('end', () => {
     const body = JSON.parse(raw || '{}');
     const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
     if (!body.stream) {
-      const editing = /^You edit (part of a Word|cells of an Excel)/.test(contentText(body.messages?.[0]?.content));
-      if (editing) {
-        asked.push(contentText(body.messages.at(-1).content));
-        await answer.wait;
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id: 'x', object: 'chat.completion', model: 'main-model', usage,
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: editing ? answer.text : 'ok' } }] }));
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }));
       return;
     }
     requests.push(body);
@@ -188,8 +180,17 @@ export async function runDocumentTest(test) {
     const formula = () => sheetView.locator('[data-sheet-content]').inputValue();
     const popover = page.locator('.ace-selection-action-popover');
     const float = page.locator('.ace-slide-float');
-    const annotate = () => float.getByRole('button', { name: '批注', exact: true }).click();
+    const annotate = () => float.getByRole('button', { name: '添加批注', exact: true }).click();
     const marks = () => page.locator('.ace-document-requests .ace-selection-annotation-bubble-number').allInnerTexts();
+    // 每个气泡的尖角落在哪儿(屏幕坐标),离它标的那一块有多远。
+    const tips = (target = '.ace-document-request-area') => page.locator('.ace-selection-annotation-layer').evaluate((layer, selector) => {
+      const areas = [...document.querySelectorAll(selector)].map((node) => node.getBoundingClientRect());
+      return [...layer.querySelectorAll('.ace-selection-annotation-bubble-shape path')].map((path) => {
+        const tip = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+        const away = areas.map((area) => Math.hypot(Math.max(area.left - tip.x, 0, tip.x - area.right), Math.max(area.top - tip.y, 0, tip.y - area.bottom)));
+        return Math.round(Math.min(...away) * 10) / 10;
+      });
+    }, target);
     const open = (name) => page.locator(`button[data-desktop-file-preview][data-desktop-file-path$="${name}"]`).click();
     const request = async (text) => {
       await popover.locator('textarea').fill(text);
@@ -197,9 +198,10 @@ export async function runDocumentTest(test) {
       await popover.waitFor({ state: 'detached' });
     };
     // 用鼠标在一段里拖选某几个字。
-    const selectWords = async (n, words) => {
-      await paragraph(n).evaluate((node) => node.scrollIntoView({ block: 'nearest' })); // 刚改完时整篇会换一遍
-      const box = await paragraph(n).evaluate((node, text) => {
+    const selectWords = (n, words) => selectIn(paragraph(n), words);
+    const selectIn = async (scope, words) => {
+      await scope.evaluate((node) => node.scrollIntoView({ block: 'nearest' })); // 刚改完时整篇会换一遍
+      const box = await scope.evaluate((node, text) => {
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         for (let current = walker.nextNode(); current; current = walker.nextNode()) {
           const at = current.data.indexOf(text);
@@ -212,7 +214,7 @@ export async function runDocumentTest(test) {
         }
         return null;
       }, words);
-      if (!box) throw new Error(`no text ${words} in paragraph ${n}`);
+      if (!box) throw new Error(`no text ${words}`);
       await page.mouse.move(box.left + 1, box.y);
       await page.mouse.down();
       await page.mouse.move((box.left + box.right) / 2, box.y, { steps: 4 });
@@ -246,7 +248,7 @@ export async function runDocumentTest(test) {
 
     await page.locator('button[aria-label^="展开整个右侧面板"]').first().click();
     await page.getByRole('button', { name: /^文件/ }).first().click();
-    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, float, annotate, marks, open, request, selectWords, clickCell });
+    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, float, annotate, marks, tips, open, request, selectWords, selectIn, clickCell });
     check('no page errors', errors.length === 0, errors);
     check('no requests leave this machine', outside.length === 0, outside);
   } catch (error) {

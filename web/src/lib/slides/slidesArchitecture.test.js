@@ -33,14 +33,6 @@ run('the engine is only loaded when a presentation is opened', () => {
   assert.doesNotMatch(read('./editorStore.js'), /from '\.\/engine\.js'/);
 });
 
-run('the instructions given to the model match what the page understands', () => {
-  const daemon = read('../../../../src/host/session_host/slide_edit_suggestion.cpp');
-  const page = read('./aiEdit.js');
-  const offered = [...daemon.matchAll(/\\"op\\":\\"(\w+)\\"/g)].map((match) => match[1]).sort();
-  const understood = [...new Set([...page.matchAll(/item\.op === '(\w+)'/g)].map((match) => match[1]))].sort();
-  assert.deepEqual(offered, understood);
-});
-
 run('every edit the model can ask for is named in the confirmation', () => {
   const schema = read('../../../../src/adapters/slides/deck_edit.cpp').match(/properties\["action"\] = choice\(\{([^}]*)\}/)[1];
   assert.deepEqual(Object.keys(SLIDE_ACTIONS).sort(), [...schema.matchAll(/"(\w+)"/g)].map((match) => match[1]).sort());

@@ -77,18 +77,6 @@
 .ace-slide-thumb-page canvas { display: block; }
 .ace-slide-thumb:hover .ace-slide-thumb-page { box-shadow: 0 0 0 1px var(--ace-fg-mute); }
 .ace-slide-thumb[aria-selected="true"] .ace-slide-thumb-page { box-shadow: 0 0 0 2px var(--ace-accent); }
-.ace-slide-thumb-page em {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: var(--ace-accent);
-  color: #fff;
-}
 .ace-slide-thumb[data-drop]::before {
   position: absolute;
   right: 10px;
@@ -149,20 +137,17 @@
 .ace-slide-overlay { position: absolute; inset: 0; overflow: visible; touch-action: none; user-select: none; }
 .ace-slide-overlay[data-cursor="move"] { cursor: move; }
 .ace-slide-overlay[data-cursor="text"] { cursor: text; }
-.ace-slide-overlay :is(.is-hover, .is-selected, .is-member, .is-working, .is-changed) { fill: none; stroke: #2563eb; pointer-events: none; }
+.ace-slide-overlay :is(.is-hover, .is-selected, .is-member) { fill: none; stroke: #2563eb; pointer-events: none; }
 .ace-slide-overlay .is-hover { stroke-width: 1; opacity: 0.65; }
 .ace-slide-overlay .is-selected { stroke-width: 1.5; }
 .ace-slide-overlay .is-selected.is-editing { opacity: 0.55; }
 .ace-slide-overlay .is-member { stroke-width: 1; opacity: 0.5; }
-.ace-slide-overlay .is-changed { stroke: #16a34a; stroke-width: 1.5; stroke-dasharray: 5 4; }
-.ace-slide-overlay .is-working { stroke-width: 2; stroke-dasharray: 8 6; animation: ace-slide-march 1s linear infinite; }
 .ace-slide-overlay .is-handle { fill: #fff; stroke: #2563eb; stroke-width: 1.25; }
 .ace-slide-overlay .is-guide { fill: none; stroke: #e11d48; stroke-width: 1; pointer-events: none; }
 .ace-slide-overlay .is-marquee { fill: rgba(37, 99, 235, 0.08); stroke: #2563eb; stroke-width: 1; }
 .ace-slide-overlay .is-text-selection { fill: rgba(37, 99, 235, 0.26); }
 .ace-slide-overlay .is-caret { stroke: #2563eb; stroke-width: 1.5; animation: ace-slide-blink 1.06s steps(1) infinite; }
 .ace-slide-overlay .is-composing { stroke: #2563eb; stroke-width: 1; }
-@keyframes ace-slide-march { to { stroke-dashoffset: -14; } }
 @keyframes ace-slide-blink { 50% { opacity: 0; } }
 .ace-slide-size {
   position: absolute;
@@ -261,7 +246,7 @@
 .ace-slide-plain { background: transparent; color: inherit; }
 .ace-slide-plain:hover { background: var(--ace-surface-hi); }
 .ace-slide-primary { background: var(--ace-accent); color: #fff; }
-/* 弹层里的菜单、勾选、表格大小 */
+/* 弹层里的菜单、表格大小 */
 .ace-slide-shapes.is-charts { grid-template-columns: repeat(3, 1fr); }
 .ace-slide-menu { display: flex; flex-direction: column; max-height: 320px; overflow: auto; }
 .ace-slide-menu button {
@@ -275,11 +260,6 @@
   cursor: pointer;
 }
 .ace-slide-menu button:hover { background: var(--ace-surface-hi); }
-.ace-slide-checks { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow: auto; }
-.ace-slide-checks label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
-.ace-slide-checks label:hover { background: var(--ace-surface-hi); }
-.ace-slide-checks span { flex: none; }
-.ace-slide-checks em { min-width: 0; overflow: hidden; color: var(--ace-fg-mute); font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
 .ace-slide-table-picker > div { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 .ace-slide-table-picker button {
   aspect-ratio: 1;

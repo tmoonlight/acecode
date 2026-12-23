@@ -25,6 +25,7 @@ import './htmlPreview.test.js';
 import './htmlSourceMap.test.js';
 import './htmlPageFrame.test.js';
 import './htmlRegionContext.test.js';
+import './annotationBubble.test.js';
 import './documents/documents.test.js';
 import './documents/sheetView.test.js';
 import './documents/wordEdits.test.js';

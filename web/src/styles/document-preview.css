@@ -34,6 +34,8 @@
 .ace-document-requests .ace-selection-annotation-bubble:focus-visible {
   z-index: 1;
 }
+/* 纸面和表格在深色界面里也是白的,气泡的边跟着用白色。 */
+.ace-document-requests .ace-selection-annotation-bubble-shape { stroke: #fff; }
 .ace-document-request-area {
   position: absolute;
   border-radius: 2px;
@@ -78,6 +80,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ace-document-format-number { min-width: 3em; text-align: left; }
+.ace-document-format-type { display: flex; align-items: center; gap: 8px; }
 .ace-document-fill-icon {
   width: 14px;
   height: 14px;
@@ -201,8 +205,6 @@ textarea.ace-sheet-content {
   height: auto;
   min-height: 40px;
 }
-/* 去写要求的时候浏览器不再标出选中的文字,自己标着。 */
-::highlight(ace-document-picked) { background: rgba(var(--ace-accent-rgb), 0.24); }
 /* 控件里选区的层级很高,圈在它自己里面,才盖不住输入框。 */
 .ace-sheet-area > .ace-side-spreadsheet-preview { isolation: isolate; }
 /* 控件自带的「新建工作表」和选区角上的填充柄都会改动内容,预览里不放。 */
