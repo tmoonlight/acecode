@@ -237,6 +237,18 @@ WindowRect center_linux_window(void* native_window, WindowRect work_area) {
     return rect;
 }
 
+void conceal_linux_startup_window(void* window) {
+    auto* widget = GTK_WIDGET(window);
+    // X11 上保持映射、只设成全透明:网页加载时被取消映射的话,重新显示后不再重绘
+    // (实测永久停在加载遮罩),窗口也不居中。Wayland 的 GDK 忽略顶层窗口透明度,
+    // 只能真正隐藏;网页这时没有动画帧,由页面里的定时器报就绪。
+    if (linux_display_supports_window_position(gtk_widget_get_display(widget))) {
+        gtk_widget_set_opacity(widget, 0.0);
+    } else {
+        gtk_widget_hide(widget);
+    }
+}
+
 void place_linux_window_on_first_show(void* native_window,
                                       const std::optional<SavedDesktopWindowBounds>& saved) {
     auto* window = GTK_WINDOW(native_window);

@@ -79,18 +79,23 @@ run('native bridge injects snapshots and keeps pageReady as the visibility gate'
   );
 });
 
-// 场景:Linux 主窗口启动时是隐藏的,WebKitGTK 不出动画帧,只等 requestAnimationFrame 会一直不显示窗口。
-// 期望:只有 Linux 多一个 120 毫秒的兜底定时器;Windows / macOS 仍要等到画完再显示,不能提前露出白窗口。
+// 场景:Wayland 忽略窗口透明度,主窗口启动时只能真正隐藏,WebKitGTK 因此不出动画帧,只等 requestAnimationFrame 会一直不显示窗口。
+// 期望:只有 Linux 上页面确实隐藏时才多一个 120 毫秒的兜底定时器;其余情况(Windows / macOS / X11)要等画完再显示。
+// X11 必须保持映射、只设成全透明:实测取消映射后再显示,网页不再重绘,永久停在加载遮罩,窗口也不居中。
 run('hidden Linux startup windows still report readiness without animation frames', () => {
   const nativeMain = readCppSource('desktop/main.cpp');
   assert.match(
     nativeMain,
-    /var readySent = false;[\s\S]*?requestAnimationFrame\(function \(\) \{[\s\S]*?setTimeout\(send, 40\);[\s\S]*?if \(window\.__ACECODE_OS__ === 'linux'\) setTimeout\(send, 120\);/,
+    /var readySent = false;[\s\S]*?requestAnimationFrame\(function \(\) \{[\s\S]*?setTimeout\(send, 40\);[\s\S]*?if \(window\.__ACECODE_OS__ === 'linux' && document\.hidden\) setTimeout\(send, 120\);/,
   );
   assert.equal(nativeMain.split('setTimeout(send, 120)').length, 2);
   const host = readCppSource('desktop/web_host.cpp');
-  assert.match(host, /startup_mode == StartupWindowMode::OffscreenUntilReady[\s\S]*?gtk_widget_hide\(widget\);/);
-  assert.doesNotMatch(host, /gtk_widget_set_opacity/);
+  assert.match(host, /startup_mode == StartupWindowMode::OffscreenUntilReady[\s\S]*?conceal_linux_startup_window\(widget\);/);
+  assert.match(
+    readCppSource('desktop/linux_desktop.cpp'),
+    /void conceal_linux_startup_window[\s\S]*?if \(linux_display_supports_window_position\([^\n]*\) \{\s*gtk_widget_set_opacity\(widget, 0\.0\);\s*\} else \{\s*gtk_widget_hide\(widget\);/,
+  );
+  assert.match(host, /gtk_widget_set_opacity\(GTK_WIDGET\(window\.value\(\)\), 1\.0\);[\s\S]*?api\.widget_show/);
 });
 
 run('Linux splash hides Wayland server-side decorations', () => {

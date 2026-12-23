@@ -2288,8 +2288,8 @@ int main(int argc, char** argv) {
           requestAnimationFrame(function () {
             requestAnimationFrame(function () { setTimeout(send, 40); });
           });
-          // Hidden GTK windows produce no animation frames; elsewhere wait for the paint.
-          if (window.__ACECODE_OS__ === 'linux') setTimeout(send, 120);
+          // An unmapped Wayland window gets no animation frames; otherwise wait for the paint.
+          if (window.__ACECODE_OS__ === 'linux' && document.hidden) setTimeout(send, 120);
         } catch (e) {}
       };
       if (document.readyState === 'complete' || document.readyState === 'interactive') {

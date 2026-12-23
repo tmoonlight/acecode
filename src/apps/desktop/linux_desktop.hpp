@@ -26,6 +26,8 @@ WindowRect center_linux_window(void* window, WindowRect work_area);
 // 尺寸并居中),否则照旧居中;之后开始记录普通状态的位置和尺寸。
 void place_linux_window_on_first_show(void* window,
                                       const std::optional<SavedDesktopWindowBounds>& saved);
+// 启动期间藏住主窗口,直到首次显示(首次显示时要把透明度设回 1)。
+void conceal_linux_startup_window(void* window);
 // 最后一次记下的主窗口;首次显示之前为空。
 std::optional<SavedDesktopWindowBounds> linux_window_bounds();
 FolderPickOutcome pick_linux_folder(void* parent);
