@@ -1,6 +1,6 @@
 {
     "name":  "acecode",
-    "version-semver":  "1.0.58",
+    "version-semver":  "1.0.59",
     "dependencies":  [
                          "cpr",
                          {
