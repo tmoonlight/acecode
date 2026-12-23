@@ -154,7 +154,7 @@ struct Binding {
                 }
             } else {
                 const auto output = rc::classify_session_event(event.kind, p);
-                if (output.kind == rc::OutboundEventAction::Kind::AssistantText) text(output.text);
+                if (output.kind != rc::OutboundEventAction::Kind::None) text(output.text);
                 Json files = Json::array();
                 if (event.kind == SessionEventKind::Message && p.value("role", "") == "assistant")
                     files = output_attachments_from_content_parts(p.value("content_parts", Json::array()));

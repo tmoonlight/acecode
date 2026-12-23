@@ -24,6 +24,7 @@ OpenAiModelsProbeResult probe_openai_models(
     while (!base.empty() && base.back() == '/') base.pop_back();
     const std::string url = base + "/models";
     cpr::Header headers = {{"Content-Type", "application/json"}};
+    add_acemodel_client_marker(headers, base);
     if (!request.api_key.empty()) headers["Authorization"] = "Bearer " + request.api_key;
     std::string header_error;
     const auto resolved = resolve_request_headers(request.request_headers, header_error);
@@ -65,6 +66,7 @@ OpenAiModelsProbeResult probe_anthropic_models(
         {"Content-Type", "application/json"},
         {"anthropic-version", "2023-06-01"},
     };
+    add_acemodel_client_marker(headers, base);
     if (!request.api_key.empty()) headers["x-api-key"] = request.api_key;
     std::string header_error;
     const auto resolved = resolve_request_headers(request.request_headers, header_error);

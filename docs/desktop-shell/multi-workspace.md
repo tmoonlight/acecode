@@ -84,6 +84,8 @@ daemon slot 已启动,并向 daemon `POST /api/workspaces` 注册 cwd,返回同�
 
 ## 打开文件夹 / 在资源管理器中显示
 
+桌面版及兼容模式点击对话中的文件链接时，能预览的文件在详情中打开，目录仍在文件树定位。压缩包、安装包等不支持的文件以及超过预览大小限制的文件会在系统文件管理器中选中，当前详情页签和草稿保持不变。普通浏览器不调用本机文件管理器。
+
 `aceDesktop_openInExplorer([path])` 是异步 bridge(`WebHost::bind_async`):[open_in_explorer_bridge.cpp](../../src/apps/desktop/open_in_explorer_bridge.cpp) 把调用放到后台线程,窗口出来后才回复,WebView UI 线程不被占用。Windows 实现在 [open_in_explorer.cpp](../../src/base/platform/native_ui/open_in_explorer.cpp):
 
 - 文件走 `SHOpenFolderAndSelectItems`(Chromium / Electron 的 showItemInFolder 同款),直接交给正在运行的资源管理器,文件夹已开着就复用那个窗口。**不要改回 `explorer.exe /select`**:它会让 COM 另起一个 `explorer.exe /factory,{75dff2b7…} -Embedding` 宿主进程来放窗口,实测约 1 秒,窗口关掉后宿主进程也不退出;现在只在 Shell 接口失败时兜底用它。

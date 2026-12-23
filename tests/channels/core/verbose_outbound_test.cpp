@@ -117,6 +117,24 @@ TEST_F(VerboseOutbound, OffSendsOnlyTheAnswerAsSoonAsItIsWritten) {
     EXPECT_EQ(all_texts(), Texts{"修好了,测试全过。"});
 }
 
+TEST_F(VerboseOutbound, TranscriptErrorFollowsHeldTextAndKeepsTheOriginalReplyContext) {
+    im::Capabilities caps;
+    caps.batch_turn_output = true;
+    start(caps);
+    sessions.emit("s-1", SessionEventKind::Message,
+                  {{"role", "user"}, {"metadata", {{"channel", {{"reply_context", {{"msg_id", "m1"}}}}}}}});
+    tool_step("已读取文件");
+    step_start();
+    sessions.emit("s-1", SessionEventKind::Message,
+                  {{"role", "error"}, {"content", "[Error] HTTP 451 quota exhausted"}});
+    step_finish("error");
+    turn_end("error");
+    EXPECT_EQ(all_texts(), Texts{"已读取文件\n\n[Error] HTTP 451 quota exhausted"});
+    const auto sent = transport->sent();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent.front().context.value("msg_id", ""), "m1");
+}
+
 // 场景:同样的一轮,设置为每一步都发。
 // 期望:三条都按顺序收到。
 TEST_F(VerboseOutbound, OnSendsEveryStep) {

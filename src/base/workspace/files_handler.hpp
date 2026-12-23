@@ -101,7 +101,7 @@ list_directory(const std::filesystem::path& abs_dir,
                bool show_hidden,
                bool show_noise = false);
 
-// 读 abs_file 原文。abs_file 必须先经 validate_path_within。
+// 读 abs_file 原文。调用方先解析预览目标。check_only 在嗅探通过后返回空串。
 //
 // 行为:
 //   - abs_file 不存在或为目录 → FileError{NotFound}
@@ -109,6 +109,6 @@ list_directory(const std::filesystem::path& abs_dir,
 //   - 前 512 字节(或文件尾,取小)中出现 \0 → FileError{Binary}
 //   - 否则一次性 read 完整文件,返回 std::string(原始字节,不强转编码)
 std::variant<std::string, FileError>
-read_file_content(const std::filesystem::path& abs_file);
+read_file_content(const std::filesystem::path& abs_file, bool check_only = false);
 
 } // namespace acecode::web

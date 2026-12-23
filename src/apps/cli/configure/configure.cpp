@@ -464,6 +464,7 @@ static void configure_openai(AppConfig& cfg) {
         std::cout << "Testing connection to " << cfg.openai.base_url << "/models ..." << std::endl;
 
         cpr::Header headers;
+        add_acemodel_client_marker(headers, cfg.openai.base_url);
         if (!cfg.openai.api_key.empty()) {
             headers["Authorization"] = "Bearer " + cfg.openai.api_key;
         }

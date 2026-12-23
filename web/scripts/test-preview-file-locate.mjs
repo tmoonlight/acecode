@@ -18,7 +18,8 @@ const session = { id: 'locate-session', session_id: 'locate-session', title: 'Lo
 const messages = [
   { id: 'user-1', role: 'user', content: '定位测试' },
   { id: 'assistant-1', role: 'assistant', content: '[target.js](src/deep/target.js)\n\n[other.js](other.js)\n\n[outside.js](D:/outside/outside.js)'
-    + '\n\n[check.py](.acecode/tmp/run/check.py)\n\n[out.txt](src/build/out.txt)\n\n[created.js](src/later/inner/created.js)' },
+    + '\n\n[check.py](.acecode/tmp/run/check.py)\n\n[out.txt](src/build/out.txt)\n\n[created.js](src/later/inner/created.js)'
+    + '\n\n[package](out/安装包.ZIP) [raw](D:/outside/data.unknown)' },
 ];
 // 目录夹具按服务端规则过滤:`.` 开头的项要 show_hidden,build 这类目录要 show_noise。
 const NOISE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '__pycache__', '.venv', 'venv', 'target', '.next', '.cache']);
@@ -31,7 +32,8 @@ const fixtureDirs = new Map([
   ['.acecode/tmp', [['run', 'dir']]],
   ['.acecode/tmp/run', [['check.py', 'file']]],
 ]);
-const errors = [], directories = [];
+const errors = [], directories = [], explorerRequests = [];
+const webapp = process.argv.includes('--webapp');
 let browser;
 try {
   await server.listen();
@@ -46,7 +48,14 @@ try {
       send() {} close() { this.readyState = 3; }
     }
     window.WebSocket = FixtureWebSocket;
-    if (location.search.includes('desktop')) window.__ACECODE_DESKTOP_SHELL__ = true;
+    if (location.search.includes('desktop')) {
+      window.__ACECODE_DESKTOP_SHELL__ = true;
+      window.revealed = [];
+      window.aceDesktop_openInExplorer = async path => {
+        window.revealed.push(path);
+        return JSON.stringify({ ok: true });
+      };
+    }
     localStorage.setItem('acecode.uiPrefs.v1', JSON.stringify({ view: 'single', sidebarCollapsed: false,
       sidePanelCollapsed: false, sidePanelListCollapsed: false, fontSize: 'medium' }));
     window.locateAnimations = [];
@@ -58,6 +67,17 @@ try {
   await page.route('**/api/**', async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     let data = {};
+    if (pathname === '/api/open-in-explorer') {
+      explorerRequests.push(route.request().postDataJSON().path);
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (searchParams.get('check_only') === '1') {
+      if (searchParams.get('path') === 'data.unknown') {
+        const error = pathname.endsWith('/editable') ? 'unknown workspace' : 'binary';
+        return route.fulfill({ status: error === 'binary' ? 415 : 400, json: { error } });
+      }
+      return route.fulfill({ status: 204 });
+    }
     if (pathname === '/api/health') data = { status: 'ok', version: '1.0.0', cwd: session.cwd };
     else if (pathname.includes('onboarding')) data = { dismissed: true };
     else if (pathname === '/api/config/ui-preferences') data = { theme: 'light', color_theme: 'blue', font_size: 'medium' };
@@ -114,9 +134,18 @@ try {
     await target.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /在文件列表展示/ }).click();
   };
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/${process.argv.includes('--desktop') ? '?desktop' : ''}`, { waitUntil: 'commit' });
+  const query = webapp ? '?ace_webapp=1' : process.argv.includes('--desktop') ? '?desktop' : '';
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/${query}`, { waitUntil: 'commit' });
   await page.locator('.ace-sidebar-session-title-button').filter({ hasText: session.title }).first().click();
   const transcript = page.locator('[data-conversation-find-root]');
+  if (webapp) {
+    const revealed = page.waitForResponse(response => response.url().endsWith('/api/open-in-explorer'));
+    await transcript.locator('a[data-file-path$=".unknown"]').press('Space');
+    await revealed;
+    assert.deepEqual(explorerRequests, ['D:\\outside\\data.unknown']);
+    assert.equal(await page.locator('.ace-preview-details-tab').count(), 0);
+    console.log('[pass] compatibility mode reveals through the daemon without opening Details');
+  }
   await transcript.getByText('target.js', { exact: true }).click();
   await page.locator('[data-desktop-preview-path="src/deep/target.js"]').waitFor();
   const quote = page.getByRole('button', { name: '添加批注', exact: true });
@@ -134,6 +163,18 @@ try {
   if (process.argv.includes('--desktop')) {
     const editor = page.locator('[data-ace-editable-preview-text]');
     await editor.fill('export const draft = 99;\n');
+    await transcript.locator('a[data-file-path$=".ZIP"]').click();
+    await page.waitForFunction(() => window.revealed.length >= 1);
+    await transcript.locator('a[data-file-path$=".unknown"]').press('Enter');
+    await page.waitForFunction(() => window.revealed.length >= 2);
+    assert.deepEqual(await page.evaluate(() => window.revealed),
+      ['C:\\fixture\\out\\安装包.ZIP', 'D:\\outside\\data.unknown']);
+    assert.deepEqual(explorerRequests, []);
+    assert.equal(await activePath(), 'src/deep/target.js');
+    assert.equal(await page.locator('.ace-preview-details-tab').count(), 1);
+    assert.equal(await page.getByRole('dialog').filter({ hasText: '有未保存的修改' }).count(), 0);
+    assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
+    console.log('[pass] transcript click and Enter reveal each binary once without displacing the draft');
     await editor.press('Control+Home');
     await editor.press('Shift+ArrowRight');
     await confirmQuote(quote);

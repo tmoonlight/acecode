@@ -44,13 +44,18 @@ std::optional<RequestHeaders> ProviderRequestOptions::resolve_headers(
     const ChatRequestOptions* call, std::string& error) const {
     auto headers = resolve_request_headers(configured, error);
     if (!headers) return headers;
+    const bool acemodel_chat = is_acemodel_service_url(url);
+    if ((acemodel_chat || is_acemodel_request_url(url, "/messages")) &&
+        !has_header(*headers, "x-ace-client")) {
+        headers->emplace(kAceClientHeader, kAceClientName);
+    }
     // The ACEModel relay keeps a conversation on one upstream cache identity
     // only when a request says which conversation it belongs to. The body's
     // prompt_cache_key does that on some of its routes, but its key-based
     // Chat Completions route rebuilds the request and drops the field, so the
     // same identity also travels in a header every route reads.
     // X-Session-Id takes precedence over an explicit affinity on the relay.
-    if (call && !call->prompt_cache_key.empty() && is_acemodel_service_url(url) &&
+    if (call && !call->prompt_cache_key.empty() && acemodel_chat &&
         !has_header(*headers, "x-session-id") &&
         !has_header(*headers, "x-session-affinity")) {
         (*headers)["X-Session-Id"] = session_header_value(call->prompt_cache_key);

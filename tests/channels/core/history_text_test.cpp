@@ -78,6 +78,18 @@ TEST(ChannelHistoryText, KeepsOnlyReadableText) {
     EXPECT_NE(text.find("调用了 3 次工具"), std::string::npos);
 }
 
+TEST(ChannelHistoryText, FailedTurnShowsOnlyTheSafeErrorSummary) {
+    const std::string details = "{\n  \"error\": \"private diagnostics\"\n}";
+    auto error = msg("error", "[Error] HTTP 401 from stub\n" + details);
+    error.metadata = {{"transcript_only", true},
+                      {"provider_error", {{"status_code", 401}, {"pretty_json", details}}}};
+    const auto text = all_pages(render_recent_turns({msg("user", "提问"), error}, 1, 0, false));
+    EXPECT_NE(text.find("HTTP 401 from stub"), std::string::npos);
+    EXPECT_NE(text.find("认证失败"), std::string::npos);
+    EXPECT_EQ(text.find("private diagnostics"), std::string::npos);
+    EXPECT_EQ(text.find("没有文字回复"), std::string::npos);
+}
+
 // 场景:读到的消息从某一轮中间开始(第一条是助手消息),且会话正在执行最新一轮、还没有文字回复。
 // 期望:开头那段不完整的消息丢弃;最新一轮标「执行中」并说明还没有文字回复;
 // 没有任何轮次时给出「还没有对话内容」且没有正文页。

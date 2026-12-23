@@ -212,20 +212,20 @@ bool Projection::assistant_event_locked(const SessionEvent& event) {
         }
     }
     const auto output = rc::classify_session_event(event.kind, p);
-    const bool has_text = output.kind == rc::OutboundEventAction::Kind::AssistantText && !output.text.empty();
-    if (event.kind == SessionEventKind::Error) release_held_locked();
-    if (event.kind == SessionEventKind::Error && caps.supports_card("notice")) {
-        // 插件能画提示卡片:出错说明不冒充助手正文。
+    if (output.kind == rc::OutboundEventAction::Kind::ErrorText) {
+        release_held_locked();
         discard_stream_locked("ended");
-        if (has_text) {
+        if (caps.supports_card("notice")) {
             flush_locked();
             enqueue_text_locked(output.text, reply_context_, TextKind::Notice, true);
+        } else {
+            send_plain_locked(output.text);
         }
         return true;
     }
     const bool assistant_message = event.kind == SessionEventKind::Message &&
                                    p.value("role", std::string{}) == "assistant" && !p.value("is_tool", false);
-    if (!has_text) {
+    if (output.kind == rc::OutboundEventAction::Kind::None || output.text.empty()) {
         if (assistant_message) discard_stream_locked("ended");  // 这一步只有工具调用,草稿作废
         return false;
     }

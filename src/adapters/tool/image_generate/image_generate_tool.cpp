@@ -9,12 +9,15 @@
 #include "session/session_storage.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
+#include "utils/scope_exit.hpp"
 #include "tool/tool_errors.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 #include <system_error>
+#include <unordered_map>
 
 namespace acecode {
 
@@ -39,7 +42,9 @@ const char* const kToolDescription =
     "them; the instruction goes in `prompt`.\n"
     "\n"
     "Guidelines:\n"
-    "- Generation takes 20-60 seconds. Do not retry while a call is running.\n"
+    "- A call can take up to 10 minutes. Do not resubmit on a timeout or "
+    "download error, even with different references or a revised prompt. "
+    "Delivery retries are handled automatically.\n"
     "- The generated image is already shown to the user as an attachment. Do "
     "NOT re-render it in your final reply as a Markdown image or file link.\n"
     "- The image is saved with the session; if the user wants to keep it "
@@ -214,10 +219,26 @@ std::string downgrade_note(DowngradeReason reason) {
     }
 }
 
+// A model can change its prompt or remove references after a lost response.
+// Only the user's next turn may authorize a new charge after such a failure.
+struct PendingDelivery {
+    int turn = 0;
+    bool active = false;
+    std::string id;
+    Quality quality = Quality::Standard;
+    bool editing = false;
+};
+
+struct DeliveryState {
+    std::mutex mutex;
+    std::unordered_map<std::string, PendingDelivery> sessions;
+};
+
 ToolResult execute_image_generate(const std::string& arguments_json,
                                   const ToolContext& ctx,
                                   const ImageGenerationConfig& cfg,
-                                  const ResolvedEndpoint& endpoint) {
+                                  const ResolvedEndpoint& endpoint,
+                                  DeliveryState& deliveries) {
     nlohmann::json args;
     try {
         args = arguments_json.empty() ? nlohmann::json::object()
@@ -239,7 +260,36 @@ ToolResult execute_image_generate(const std::string& arguments_json,
         return ToolResult{ToolErrors::missing_parameter("prompt"), false};
     }
 
-    ReferenceResolution refs = resolve_reference_images(args, ctx.cwd);
+    const std::string session_id = ctx.session_manager
+        ? ctx.session_manager->ensure_active_session_id() : ctx.session_id;
+    const int turn = ctx.session_manager ? ctx.session_manager->current_turn_count() : 0;
+    std::optional<PendingDelivery> pending;
+    if (!session_id.empty()) {
+        std::lock_guard<std::mutex> lock(deliveries.mutex);
+        auto [it, inserted] = deliveries.sessions.try_emplace(session_id);
+        auto& entry = it->second;
+        if (entry.active) {
+            return ToolResult{"[Error] An image transfer is already running in this session.", false};
+        }
+        if (!inserted && entry.turn == turn) {
+            if (entry.id.empty()) {
+                return ToolResult{"[Error] Previous image delivery is uncertain. Do not regenerate "
+                                  "or change the prompt. Ask the user before a new charge.", false};
+            }
+            pending = entry;
+        }
+        entry.turn = turn;
+        entry.active = true;
+    }
+    std::optional<PendingDelivery> keep = pending;
+    ScopeExit release([&] {
+        if (session_id.empty()) return;
+        std::lock_guard<std::mutex> lock(deliveries.mutex);
+        if (keep) deliveries.sessions.at(session_id) = std::move(*keep);
+        else deliveries.sessions.erase(session_id);
+    });
+
+    ReferenceResolution refs = pending ? ReferenceResolution{} : resolve_reference_images(args, ctx.cwd);
     if (!refs.ok) return ToolResult{refs.error, false};
 
     const std::string requested_quality =
@@ -254,7 +304,10 @@ ToolResult execute_image_generate(const std::string& arguments_json,
         effective_policy(ctx).policy,
         static_cast<bool>(ctx.ask_user_questions));
 
-    if (decision.needs_confirmation) {
+    if (pending) {
+        decision.quality = pending->quality;
+        decision.downgrade = DowngradeReason::None;
+    } else if (decision.needs_confirmation) {
         nlohmann::json response =
             ctx.ask_user_questions(build_cost_confirmation_payload(cfg, decision.requested));
         if (!confirmation_kept_high_quality(response, cfg, decision.requested)) {
@@ -271,10 +324,12 @@ ToolResult execute_image_generate(const std::string& arguments_json,
     ImageRequest request;
     request.base_url = endpoint.base_url;
     request.api_key = endpoint.api_key;
+    const bool editing = pending ? pending->editing : !refs.paths.empty();
+    if (pending) request.download_id = pending->id;
     request.model = model_for_quality(cfg, decision.quality);
     if (endpoint.account) {
         const auto& images = endpoint.account->images;
-        std::string key = refs.paths.empty() ? "acemodel-image" : "acemodel-image-edit";
+        std::string key = editing ? "acemodel-image-edit" : "acemodel-image";
         if (decision.quality == Quality::High) key += "-2k";
         if (decision.quality == Quality::Ultra) key += "-4k";
         auto model = images.find(key);
@@ -292,17 +347,25 @@ ToolResult execute_image_generate(const std::string& arguments_json,
     request.reference_image_paths = refs.paths;
     request.timeout_ms = cfg.timeout_ms;
 
-    const bool editing = !refs.paths.empty();
-    LOG_INFO(std::string("[image_generate] ") + (editing ? "edit" : "generate") +
+    LOG_INFO(std::string("[image_generate] ") + (pending ? "download" : editing ? "edit" : "generate") +
              " model=" + request.model +
              " refs=" + std::to_string(refs.paths.size()));
 
     ImageResponse response = execute_image_request(request, ctx.abort_flag);
 
+    if (response.delivery_uncertain || response.aborted) {
+        keep = PendingDelivery{turn, false, response.download_id, decision.quality, editing};
+        if (pending && keep->id.empty()) keep->id = pending->id;
+    }
     if (response.aborted) {
         return ToolResult{"[Aborted] " + response.error, false};
     }
     if (!response.ok) {
+        if (response.delivery_uncertain) {
+            return ToolResult{"[Error] Image delivery failed: " + response.error +
+                              ". A charge may already have settled. Do not regenerate or "
+                              "change the prompt. Tell the user about the download failure.", false};
+        }
         std::string message = response.quota_error
                                   ? "[Error] Image generation was refused for "
                                     "quota or rate-limit reasons: "
@@ -315,6 +378,10 @@ ToolResult execute_image_generate(const std::string& arguments_json,
     // 历史里的图仍会被发出去。
     StoredImage stored = store_generated_image(ctx, response, response.revised_prompt);
 
+    keep.reset();
+    if (!stored.ok) {
+        keep = PendingDelivery{turn, false, response.download_id, decision.quality, editing};
+    }
     std::string text = editing ? "已编辑图像" : "已生成图像";
     text += ",档位 ";
     text += quality_name(decision.quality);
@@ -436,9 +503,11 @@ std::optional<ToolImpl> create_image_generate_tool(const AppConfig& config) {
 
     ToolImpl impl;
     impl.definition = std::move(definition);
-    impl.execute = [cfg, endpoint](const std::string& arguments_json,
+    // Tool copies held by concurrent sessions share this registration's delivery guards.
+    auto deliveries = std::make_shared<DeliveryState>();
+    impl.execute = [cfg, endpoint, deliveries](const std::string& arguments_json,
                                    const ToolContext& ctx) {
-        return execute_image_generate(arguments_json, ctx, cfg, endpoint);
+        return execute_image_generate(arguments_json, ctx, cfg, endpoint, *deliveries);
     };
     // 生成图片是写操作(落盘 + 花钱),但成本把关由高档位的确认承担;
     // 再加一道权限确认是重复打扰(design.md 决策 11)。

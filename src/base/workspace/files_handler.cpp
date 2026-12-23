@@ -314,7 +314,7 @@ list_directory(const fs::path& abs_dir,
 }
 
 std::variant<std::string, FileError>
-read_file_content(const fs::path& abs_path) {
+read_file_content(const fs::path& abs_path, bool check_only) {
     const fs::path abs_file = io_path(abs_path);
     std::error_code ec;
     if (!fs::exists(abs_file, ec) || ec) {
@@ -346,6 +346,8 @@ read_file_content(const fs::path& abs_path) {
             return FileError{FileErrorKind::Binary, 0, "binary content detected"};
         }
     }
+
+    if (check_only) return std::string{};
 
     // 嗅探通过,继续读完剩余内容
     std::string rest;

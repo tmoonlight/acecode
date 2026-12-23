@@ -12,6 +12,7 @@
 #include "utils/base64.hpp"
 #include "utils/sha256.hpp"
 #include "web/document_revision.hpp"
+#include "web/preview_check.hpp"
 
 #include <cstdlib>
 #include <system_error>
@@ -118,6 +119,7 @@ void WebServer::Impl::register_slides() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, {{"error", target.error}});
+        if (preview_check_only(req)) return with_cors(req, preview_check_passed());
         auto bytes = read_document_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         std::string problem;

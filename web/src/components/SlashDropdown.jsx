@@ -148,7 +148,7 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
     const total = ranked.length;
     if (isDismissShortcut(event)) {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       onClose?.();
       return;
     }
@@ -173,10 +173,23 @@ export function SlashDropdown({ items, query, onSelect, onClose }) {
     setSelectedIndex(next);
   }, [ranked, selectedIndex, onSelect, onClose]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onKey]);
+
+  useLayoutEffect(() => {
+    // 工具栏等控件会保留编辑器焦点，不能只依赖 blur。让外部点击继续到达原目标。
+    const onPointerDown = (event) => {
+      if (!popupRef.current?.contains(event.target)) onClose();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('blur', onClose);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [onClose]);
 
   useLayoutEffect(() => {
     measureLayout();

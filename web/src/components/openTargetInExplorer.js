@@ -9,7 +9,7 @@ function parseDesktopResult(value) {
   return JSON.parse(text);
 }
 
-export async function openTargetInExplorer(openTarget) {
+export async function openTargetInExplorer(openTarget, client = api) {
   if (!openTarget?.path) {
     toast({ kind: 'err', text: '无法打开:路径为空' });
     return;
@@ -20,7 +20,7 @@ export async function openTargetInExplorer(openTarget) {
       result = parseDesktopResult(await window.aceDesktop_openInExplorer(openTarget.path));
     } else {
       // webapp 兼容模式没有 webview bridge,daemon 就在本机,改走 REST 端点。
-      result = await api.openInExplorer(openTarget.path);
+      result = await client.openInExplorer(openTarget.path);
     }
     if (!result?.ok) {
       toast({ kind: 'err', text: '打开失败:' + (result?.error || '') });

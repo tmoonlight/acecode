@@ -6,6 +6,10 @@
 
 namespace acecode {
 
+// Static application label for first-party usage reporting. Never a credential.
+inline constexpr char kAceClientHeader[] = "X-ACE-Client";
+inline constexpr char kAceClientName[] = "ACECode";
+
 // Canonical first-party ACEModel catalog entry shared by every UI surface.
 // Model context values are local fallbacks; valid `/models` metadata wins.
 // The returned object has process lifetime so callers may safely retain its
@@ -24,6 +28,12 @@ const ModelEntry* find_acemodel_catalog_model(const std::string& model_id);
 // catalog address and on the signed-in account address (DesktopCatalog::endpoint).
 // Both are the same relay, so a policy keyed on "is this ACEModel" covers both.
 bool is_acemodel_base_url(const std::string& base_url);
+
+// The HTTP header map compares names case-insensitively. Keep overrides intact.
+template<class Headers>
+void add_acemodel_client_marker(Headers& headers, const std::string& base_url) {
+    if (is_acemodel_base_url(base_url)) headers.emplace(kAceClientHeader, kAceClientName);
+}
 
 // True when `url` is the given API route (for example "/responses") directly
 // under an ACEModel service address: HTTPS only, default port, query and

@@ -185,7 +185,7 @@ run('轮次文件入口把稳定 user message UUID 贯穿列表、页签和详�
   assert.match(chatView, /turnFileListPlacement\.tail\.map\(renderTurnEndRows\)/);
   for (const [list] of lists) {
     assert.match(list, /onOpenChanges=\{openSessionChangePreview\}/);
-    assert.match(list, /onOpenFile=\{openFilePreview\}/);
+    assert.match(list, /onOpenFile=\{openTranscriptFile\}/);
   }
   assert.equal(
     [...chatView.matchAll(/turnUserMessageId=\{set\.userMessageId\}/g)].length,

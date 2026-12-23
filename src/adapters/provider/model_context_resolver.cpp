@@ -143,6 +143,7 @@ int fetch_models_endpoint_context(const std::string& base_url,
 
     const std::string url = trim_trailing_slash(base_url) + "/models";
     cpr::Header headers = {{"Content-Type", "application/json"}};
+    add_acemodel_client_marker(headers, base_url);
     if (!api_key.empty()) {
         headers["Authorization"] = "Bearer " + api_key;
     }

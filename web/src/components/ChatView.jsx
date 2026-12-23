@@ -8,12 +8,15 @@
 // 没有 sessionId 时显示 Codex 风格新任务主页(首条消息提交时才创建 session)。
 
 import { previewFileLocatePlan } from '../lib/fileTreeLocate.js';
+import { navigateTranscriptFile } from '../lib/transcriptFileNavigation.js';
+import { openTargetInExplorer } from './openTargetInExplorer.js';
 import {
   Component,
   Fragment,
   Suspense,
   lazy,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -268,6 +271,7 @@ import {
 } from '../lib/sessionModel.js';
 import { composerReasoningOptions, nextReasoningEffort } from '../lib/modelReasoning.js';
 import { useAppShortcuts } from '../lib/useAppShortcuts.js';
+import { DesktopAccountContext } from '../lib/useDesktopAccount.js';
 import { requestSavedModelReasoningSync } from '../lib/modelReasoningSync.js';
 import { normalizePermissionMode, permissionModeOption } from '../lib/permissionMode.js';
 import { VsIcon } from './Icon.jsx';
@@ -956,6 +960,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const projectAnchorRef = useRef(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [modelOptions, setModelOptions] = useState([]);
+  const desktopAccount = useContext(DesktopAccountContext);
+  const modelReadRevision = useRef(0);
   const [advisorSid, setAdvisorSid] = useState('');
   useEffect(() => { setAdvisorSid((target) => target === sid ? target : ''); }, [sid]);
   const [modelListLoaded, setModelListLoaded] = useState(false);
@@ -2547,6 +2553,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   useEffect(() => {
     let cancelled = false;
+    modelReadRevision.current += 1;
     setPendingModelName('');
     setModelSwitching(false);
     setReasoningSwitching(false);
@@ -2554,58 +2561,49 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     setModelRefreshing(false);
     setModelListLoaded(false);
 
-    if (!sid) {
-      setModelState(null);
-      Promise.allSettled([
-        api.listModels(true),
-        api.getDefaultModel(),
-      ]).then(([modelsResult, defaultResult]) => {
+    // Account changes advance modelProfileRevision. Capture that login's
+    // completion callback, without re-fetching on every status/balance poll.
+    const modelsLoaded = desktopAccount?.modelsLoaded;
+    const list = api.listModels(true)
+      .then(raw => Array.isArray(raw) ? normalizeModelOptions(raw) : null)
+      .catch(() => null);
+    const fallback = sid ? {
+      name: ref?.model_name || ref?.model_preset || '',
+      provider: ref?.provider || '',
+      model: ref?.model || '',
+      context_window: ref?.context_window || 0,
+      deleted: ref?.deleted || ref?.model_deleted || ref?.modelDeleted || false,
+    } : null;
+    // A read-only or removed session may only have its saved model metadata.
+    // Its 404 must not lock the whole desktop out of a valid account.
+    const selection = (sid ? api.getSessionModel(sid, ref?.workspaceHash || '') : api.getDefaultModel())
+      .catch(error => error?.status === 404 ? fallback : null);
+    const applyOptions = options => {
+      if (cancelled) return;
+      setModelOptions(options || []);
+      setModelListLoaded(true);
+    };
+    if (sid) {
+      // An existing conversation can display its model independently of the list.
+      list.then(applyOptions);
+      selection.then(selected => {
         if (cancelled) return;
-        const options = modelsResult.status === 'fulfilled'
-          ? normalizeModelOptions(modelsResult.value)
-          : [];
-        setModelOptions(options);
-        setModelListLoaded(true);
-        const defaultName = defaultResult.status === 'fulfilled'
-          ? (defaultResult.value?.name || defaultResult.value?.default_model_name || '')
-          : '';
-        const rememberedName = defaultResult.status === 'fulfilled'
-          ? (defaultResult.value?.last_selected_model || '')
-          : '';
-        setHomeModelName(previous => resolveHomeModelName(options, defaultName, previous, rememberedName));
+        setModelState(normalizeModelState(selected || fallback));
       });
-      return () => { cancelled = true; };
+    } else {
+      setModelState(null);
     }
 
-    api.listModels(true)
-      .then((list) => {
-        if (!cancelled) {
-          setModelOptions(normalizeModelOptions(list));
-          setModelListLoaded(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setModelOptions([]);
-          setModelListLoaded(true);
-        }
-      });
-
-    api.getSessionModel(sid, ref?.workspaceHash || '')
-      .then((state) => {
-        if (!cancelled) setModelState(normalizeModelState(state));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setModelState(normalizeModelState({
-            name: ref?.model_name || ref?.model_preset || '',
-            provider: ref?.provider || '',
-            model: ref?.model || '',
-            context_window: ref?.context_window || 0,
-            deleted: ref?.deleted || ref?.model_deleted || ref?.modelDeleted || false,
-          }));
-        }
-      });
+    Promise.all([list, selection]).then(([options, selected]) => {
+      if (cancelled) return;
+      if (!sid) {
+        applyOptions(options);
+        const defaultName = selected?.name || selected?.default_model_name || '';
+        const rememberedName = selected?.last_selected_model || '';
+        setHomeModelName(previous => resolveHomeModelName(options || [], defaultName, previous, rememberedName));
+      }
+      modelsLoaded?.(selected && typeof selected === 'object' && !Array.isArray(selected) ? options : null);
+    });
 
     return () => { cancelled = true; };
   }, [api, modelProfileRevision, ref?.context_window, ref?.deleted, ref?.model, ref?.modelDeleted, ref?.model_deleted, ref?.model_name, ref?.model_preset, ref?.provider, ref?.workspaceHash, sid]);
@@ -2613,6 +2611,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const refreshSessionModels = useStableCallback(async () => {
     if (modelRefreshing || reasoningSwitching) return;
     const targetSid = sid;
+    const revision = modelReadRevision.current;
     setModelRefreshing(true);
     void requestSavedModelReasoningSync(api);
     try {
@@ -2620,6 +2619,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         ? [api.listModels(true), api.reloadSessionModel(targetSid)]
         : [api.listModels(true), api.getDefaultModel(), api.getDefaultPermissionMode()];
       const [modelsResult, stateResult, permissionResult] = await Promise.allSettled(requests);
+      if (revision !== modelReadRevision.current) return;
       if (targetSid && sidRef.current !== targetSid) return;
       const nextOptions = modelsResult.status === 'fulfilled'
         ? normalizeModelOptions(modelsResult.value)
@@ -2655,7 +2655,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         toast({ kind: 'err', text: '模型列表刷新失败:' + (modelsResult.reason?.message || '') });
       }
     } finally {
-      setModelRefreshing(false);
+      if (revision === modelReadRevision.current) setModelRefreshing(false);
     }
   });
 
@@ -3881,6 +3881,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       settleAnnotations('failed');
       return { ok: false, error };
     };
+    if (desktopAccount?.phase) return fail();
     if (sessionRuntimeUnavailable) return fail();
     // 这个会话还在创建 / 建 worktree:遮罩出现之前也不接受第二次发送。
     if (sessionStartMask.isBlocking()) return fail();
@@ -5299,7 +5300,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     return () => window.removeEventListener(CONTEXT_MENU_DELEGATE_EVENT, handler);
   }, [openSessionMenu, sid]);
 
-  const modelListEmptyLoaded = modelListLoaded && modelOptions.length === 0;
+  const modelListEmptyLoaded = !desktopAccount?.phase && modelListLoaded && modelOptions.length === 0;
   const noModelLabel = '未配置模型';
   const currentModelFallback = isEmptyModelState(modelState)
     ? noModelLabel
@@ -6215,7 +6216,15 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     return requestPreviewApproval(() => visiblePreviewTabs(getPreviewTabState(), previewContext)
       .filter((tab) => tab.key === key));
   });
+  const transcriptFileRequestRef = useRef(null);
+  const cancelTranscriptFileRequest = useStableCallback(() => {
+    transcriptFileRequestRef.current?.abort();
+    transcriptFileRequestRef.current = null;
+  });
+  useLayoutEffect(() => cancelTranscriptFileRequest, [api, previewContext, sidePanelCwd, cancelTranscriptFileRequest]);
+
   const selectPreview = useStableCallback((producer, afterSelect) => {
+    cancelTranscriptFileRequest();
     if (previewFileGuardRef.current.isPending()) return false;
     const state = getPreviewTabState();
     // 页签之间切换保留草稿。在同一位置换文件会移除旧键,需要先确认旧草稿。
@@ -6389,6 +6398,17 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     });
   }, [previewContext, previewScope, selectPreview, sidePanelCwd, sidePanelCollapsed, onToggleSidePanel, responsiveSidebars?.requestRightPopup]);
 
+  // 只在对话点击时分流，文件树和显式的预览动作仍直接走 openFilePreview。
+  const openTranscriptFile = useStableCallback((path, line = null) => {
+    cancelTranscriptFileRequest();
+    const controller = new AbortController();
+    transcriptFileRequestRef.current = controller;
+    return navigateTranscriptFile({
+      api, cwd: sidePanelCwd, path, line, tabs: allPreviewTabs, signal: controller.signal,
+      openPreview: openFilePreview, reveal: target => openTargetInExplorer(target, api),
+    });
+  });
+
   // 变更行 / 文件行的右键动作:预览文件、在文件树中定位。文件树自己处理过的(行上的预览、
   // 刷新)不重复处理。
   useEffect(() => {
@@ -6424,7 +6444,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           data-chat-row="true"
           data-chat-kind="turn_outputs"
         >
-          <TurnOutputCards files={set.outputs.files} onOpenFile={openFilePreview} />
+          <TurnOutputCards files={set.outputs.files} onOpenFile={openTranscriptFile} />
         </div>
       )}
       {set.changes && (
@@ -6439,7 +6459,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             cwd={sidePanelCwd}
             turnUserMessageId={set.userMessageId}
             onOpenChanges={openSessionChangePreview}
-            onOpenFile={openFilePreview}
+            onOpenFile={openTranscriptFile}
           />
         </div>
       )}
@@ -6450,7 +6470,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   // 拦截,但同一片区域还有别的 markdown 渲染位置没有各自的拦截器
   // (ToolBlock 的 task_complete 完成总结、会话摘要),那里的文件链接以前点了
   // 没有任何反应。链接本身已经没有 href(markdown.js 里删掉了),不会跳走,
-  // 这里只负责把它们接回预览/文件树。
+  // 这里只负责把它们接回与气泡相同的文件/目录动作。
   const handleTranscriptFileLink = useStableCallback((event) => {
     if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
     const anchor = event.target?.closest?.('a[data-file-path]');
@@ -6461,7 +6481,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const kind = anchor.getAttribute('data-file-kind') || 'file';
     const lineAttr = anchor.getAttribute('data-file-line');
     if (kind === 'directory') locateInFileTree(path);
-    else openFilePreview(path, lineAttr ? Number(lineAttr) : null);
+    else openTranscriptFile(path, lineAttr ? Number(lineAttr) : null);
   });
 
   // 加号右边箭头菜单里的「打开外部文件」:调出文件选择器(工作区以外的文件也能开),选中的文件在
@@ -7758,7 +7778,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             onReviewToggle={pauseTailFollowForReview}
             onFork={forkAndSwitch}
             forkingMessageId={forkingMessageId}
-            onOpenFilePreview={openFilePreview}
+            onOpenFilePreview={openTranscriptFile}
             onLocateInFileTree={locateInFileTree}
             showAceCodeAvatar={showAceCodeAvatar}
             annotationPresentations={selectionAnnotationPresentations}

@@ -161,6 +161,17 @@ TEST_F(ChannelGatewayTest, RepliesUseNativeQuoteAndDoNotLeakOtherSessions) {
     EXPECT_EQ(outputs[0]["chat"], dm.chat); EXPECT_EQ(outputs[0]["quote_id"], "m1");
     EXPECT_EQ(outputs[0]["text"], "reply");
 }
+TEST_F(ChannelGatewayTest, TranscriptErrorQuotesOnlyTheBoundChat) {
+    const auto id = first();
+    client.emit("unbound", SessionEventKind::Message, {{"role", "error"}, {"content", "unrelated"}});
+    client.emit(id, SessionEventKind::Message, {{"role", "error"}, {"content", "HTTP 401 Unauthorized"}});
+    wait_outputs(1);
+    std::lock_guard<std::mutex> lock(output_mu);
+    ASSERT_EQ(outputs.size(), 1u);
+    EXPECT_EQ(outputs[0]["chat"], dm.chat);
+    EXPECT_EQ(outputs[0]["quote_id"], "m1");
+    EXPECT_EQ(outputs[0]["text"], "HTTP 401 Unauthorized");
+}
 TEST_F(ChannelGatewayTest, FilesUseExistingAttachmentStoreAndRejectCacheEscape) {
     std::filesystem::create_directories(state.directory() / "media");
     const auto file = state.directory() / "media" / "file";

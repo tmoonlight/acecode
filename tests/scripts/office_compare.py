@@ -42,7 +42,7 @@ def excel(app, p):
             if mine is None: continue
             for a, (f, v) in seen.items():
                 got = mine.get(s.Name, {}).get(a)
-                if got is None: 
+                if got is None:
                     if not (isinstance(f, str) and f.startswith('=')): report(p, s.Name, a, 'missing here', f)
                     continue
                 if got[0]:

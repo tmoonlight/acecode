@@ -1727,6 +1727,34 @@ await run('Hook management API methods use encoded hook ids and expected endpoin
   }
 });
 
+await run('file checks use the authenticated route and size limit of each viewer', async () => {
+  const originalFetch = globalThis.fetch;
+  const client = createApi({ origin: 'http://preview.test', token: 'test-only' });
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: new URL(url), options });
+    return new Response(null, { status: 204 });
+  };
+  try {
+    for (const [kind, route] of Object.entries({
+      text: 'files/content', markdown: 'files/content', editable: 'files/editable',
+      image: 'files/blob', pdf: 'files/blob', presentation: 'slides/document',
+      word: 'documents/document', spreadsheet: 'documents/document',
+    })) {
+      await client.checkFilePreview('C:/work tree', '资料/a #1', kind);
+      const { url, options } = calls.pop();
+      assert.equal(options.method, 'GET');
+      assert.equal(options.headers['X-ACECode-Token'], 'test-only');
+      assert.equal(url.pathname, '/api/' + route);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        cwd: 'C:/work tree', path: '资料/a #1', check_only: '1',
+      });
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 await run('readFileBlob fetches authenticated binary file content', async () => {
   const previousFetch = globalThis.fetch;
   const calls = [];

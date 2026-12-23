@@ -507,7 +507,7 @@ function AssistantBubble({
   );
   const chrome = assistantChromeState({ showAceCodeAvatar, continuation });
   const handleMarkdownClick = useCallback(async (event) => {
-    // 1) 本地文件链接 → 在中间详情页开预览。必须拦下默认导航,否则相对 href 会跳到
+    // 1) 本地文件链接交给对话的文件导航。必须拦下默认导航,否则相对 href 会跳到
     //    http://<host>/<path> 命中 SPA 兜底(白屏/错误页),外链形态的还会开新标签页。
     const fileAnchor = event.target?.closest?.('a[data-file-path]');
     if (fileAnchor) {

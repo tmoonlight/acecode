@@ -312,6 +312,23 @@ TEST_F(RichOutbound, ErrorsBecomeErrorNotices) {
     EXPECT_TRUE(transport->texts().empty());
 }
 
+TEST_F(RichOutbound, TranscriptErrorDiscardsDraftAndSendsOneErrorCard) {
+    start();
+    token("未完成");
+    ASSERT_TRUE(wait_until([&] { return !transport->deltas().empty(); }));
+    sessions.emit("s-1", SessionEventKind::Message,
+                  {{"role", "error"}, {"content", "[Error] HTTP 401 Unauthorized"}});
+    sessions.emit("s-1", SessionEventKind::Done, {{"outcome", "error"}});
+    projection->stop();
+    ASSERT_EQ(transport->cards().size(), 1u);
+    const auto card = transport->card_of("notice");
+    ASSERT_TRUE(card.is_object());
+    EXPECT_EQ(card.value("level", ""), "error");
+    EXPECT_EQ(card.value("body", ""), "[Error] HTTP 401 Unauthorized");
+    EXPECT_EQ(transport->discards().size(), 1u);
+    EXPECT_TRUE(transport->texts().empty());
+}
+
 // 场景:草稿写到一半,用户在 IM 里切到别的会话(旧投影转到后台)。
 // 期望:插件收到 stream_discard,草稿不会一直挂在聊天里。
 TEST_F(RichOutbound, MovingToBackgroundDiscardsTheDraft) {

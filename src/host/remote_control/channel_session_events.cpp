@@ -1,6 +1,7 @@
 #include "channel_session_events.hpp"
 
 #include "llm/inline_visual_blocks.hpp"
+#include "memory/secret_redaction.hpp"
 #include "tool/task_complete_tool.hpp"
 
 #include <cctype>
@@ -17,9 +18,7 @@ bool is_blank(const std::string& s) {
     return true;
 }
 
-// 按 Unicode 码点(而非字节)截断到 max_cp;不足则原样返回,不加任何后缀
-//(需求:错误"原样"回传、"不超过 300 字")。UTF-8 续字节 0b10xxxxxx 不计入
-// 码点数,故中文按"字"计。
+// 按 Unicode 码点截断,UTF-8 续字节不单独计数。
 std::string truncate_codepoints(const std::string& src, std::size_t max_cp) {
     std::size_t cp = 0;
     for (std::size_t i = 0; i < src.size();) {
@@ -44,14 +43,63 @@ bool resume_session_target_exact(SessionClient& client,
     return client.resume_session(target.session_id, opts);
 }
 
+std::string channel_error_text(std::string text, const nlohmann::json& metadata) {
+    if (is_blank(text)) return {};
+    constexpr std::size_t limit = 300;
+    int status_code = 0;
+    const auto provider = metadata.find("provider_error");
+    if (provider != metadata.end() && provider->is_object()) {
+        // 只移除适配器拼入的响应,保留 Agent 在响应后追加的恢复建议。
+        for (const auto* key : {"pretty_json", "raw_body"}) {
+            const auto body = provider->find(key);
+            if (body == provider->end() || !body->is_string()) continue;
+            const auto& value = body->get_ref<const std::string&>();
+            if (value.empty()) continue;
+            const auto pos = text.rfind(value);
+            if (pos == std::string::npos) continue;
+            const auto begin = pos == 0 ? 0 : text.find_last_not_of(" \t\r\n:", pos - 1) + 1;
+            text.erase(begin, pos + value.size() - begin);
+            break;
+        }
+        const auto status = provider->find("status_code");
+        if (status != provider->end() && status->is_number_integer() && *status >= 400 && *status <= 599) {
+            status_code = status->get<int>();
+        }
+        if (text.empty() || text == "[Error]") {
+            text = status_code ? "HTTP " + std::to_string(status_code) : "模型请求失败，请在桌面端查看详情。";
+        }
+    }
+    auto summary = truncate_codepoints(redact_secrets(text).text, limit);
+    if (!status_code) return summary;
+    // 展示文案可能没有状态码,或状态码在截断范围外。
+    const auto code = "HTTP " + std::to_string(status_code);
+    if (summary.find(code) == std::string::npos) {
+        const std::string prefix = "[Error] ";
+        summary.insert(summary.compare(0, prefix.size(), prefix) == 0 ? prefix.size() : 0, code + " ");
+    }
+    if (status_code == 401) summary += "\n认证失败，请检查模型服务的登录状态或 API Key。";
+    return truncate_codepoints(summary, limit);
+}
+
 OutboundEventAction classify_session_event(SessionEventKind kind,
                                            const nlohmann::json& payload) {
     OutboundEventAction action;
     if (!payload.is_object()) return action;
 
-    if (kind == SessionEventKind::Message) {
-        if (payload.value("role", std::string{}) != "assistant") return action;
-        if (payload.value("is_tool", false)) return action;
+    const bool message = kind == SessionEventKind::Message;
+    if (message && payload.value("is_tool", false)) return action;
+    const auto role = message ? payload.value("role", std::string{}) : std::string{};
+    if (kind == SessionEventKind::Error || role == "error") {
+        const auto value = payload.find(message ? "content" : "reason");
+        if (value == payload.end() || !value->is_string()) return action;
+        const auto metadata = payload.find("metadata");
+        const nlohmann::json empty;
+        action.text = channel_error_text(value->get<std::string>(), metadata == payload.end() ? empty : *metadata);
+        if (!action.text.empty()) action.kind = OutboundEventAction::Kind::ErrorText;
+        return action;
+    }
+
+    if (role == "assistant") {
         if (!payload.contains("content") || !payload["content"].is_string()) return action;
         std::string content = payload["content"].get<std::string>();
         if (content.empty() || is_blank(content)) return action;
@@ -72,16 +120,6 @@ OutboundEventAction classify_session_event(SessionEventKind kind,
         if (text.empty()) return action;
         action.kind = OutboundEventAction::Kind::AssistantText;
         action.text = std::move(text);
-        return action;
-    }
-
-    if (kind == SessionEventKind::Error) {
-        // 一轮出错:把 reason 原样回传,按字符(码点)截断到 300。
-        if (!payload.contains("reason") || !payload["reason"].is_string()) return action;
-        std::string reason = payload["reason"].get<std::string>();
-        if (reason.empty() || is_blank(reason)) return action;
-        action.kind = OutboundEventAction::Kind::AssistantText;
-        action.text = truncate_codepoints(reason, 300);
         return action;
     }
 

@@ -1,5 +1,6 @@
 // routes_files.cpp — Route registrations extracted from server.cpp
 #include "web/server_impl.hpp"
+#include "web/preview_check.hpp"
 #include "skills/skill_init.hpp"
 #include "config/config.hpp"
 #include "tool/mtime_tracker.hpp"
@@ -154,10 +155,12 @@ void WebServer::Impl::register_files() {
             }
             auto abs_file = std::get<std::filesystem::path>(validated);
 
-            auto content = read_file_content(abs_file);
+            const bool check_only = preview_check_only(req);
+            auto content = read_file_content(abs_file, check_only);
             if (std::holds_alternative<FileError>(content)) {
                 return error_response(req, std::get<FileError>(content));
             }
+            if (check_only) return with_cors(req, preview_check_passed());
             crow::response r(std::get<std::string>(content));
             r.add_header("Content-Type", "text/plain; charset=utf-8");
             r.add_header("Cache-Control", "no-cache");
@@ -246,6 +249,7 @@ void WebServer::Impl::register_files() {
             if (!decoded.success) {
                 return editable_error_response(req, 415, "unsafe text", decoded.error);
             }
+            if (preview_check_only(req)) return with_cors(req, preview_check_passed());
 
             crow::response r(editable_text_payload(decoded.buffer).dump());
             r.add_header("Content-Type", "application/json");
@@ -467,6 +471,7 @@ void WebServer::Impl::register_files() {
             if (!in) {
                 return error_response(req, FileError{FileErrorKind::IoError, 0, "failed to open file"});
             }
+            if (preview_check_only(req)) return with_cors(req, preview_check_passed());
             std::string body((std::istreambuf_iterator<char>(in)),
                              std::istreambuf_iterator<char>());
             if (!in.good() && !in.eof()) {

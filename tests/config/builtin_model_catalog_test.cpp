@@ -1,3 +1,4 @@
+#include <cpr/cprtypes.h>
 #include <gtest/gtest.h>
 
 #include "config/builtin_model_catalog.hpp"
@@ -8,6 +9,21 @@
 #include <cctype>
 
 namespace acecode {
+
+TEST(BuiltinModelCatalog, ClientMarkerOnlyDefaultsOnFirstPartyRequests) {
+    for (const auto* base : {constants::ACEMODEL_API_BASE_URL, DesktopCatalog::endpoint}) {
+        cpr::Header headers;
+        add_acemodel_client_marker(headers, base);
+        EXPECT_EQ(headers.at("X-ACE-Client"), "ACECode");
+        cpr::Header configured{{"x-Ace-client", "custom"}};
+        add_acemodel_client_marker(configured, base);
+        ASSERT_EQ(configured.size(), 1u);
+        EXPECT_EQ(configured.at("X-ACE-Client"), "custom");
+    }
+    cpr::Header external;
+    add_acemodel_client_marker(external, "https://acecode.cc.example.org/aceapi/v1");
+    EXPECT_TRUE(external.empty());
+}
 
 // 场景:所有界面共享的 ACEModel 定义包含固定端点、凭据来源和内置模型。
 TEST(BuiltinModelCatalog, AceModelCanonicalMetadata) {

@@ -1,15 +1,17 @@
 #include "utils/abandonable_call.hpp"
 #include "image_generation_client.hpp"
 
+#include "config/builtin_model_catalog.hpp"
+#include "config/config.hpp"
 #include "network/proxy_resolver.hpp"
-#include "utils/logger.hpp"
+#include "utils/uuid.hpp"
 
 #include <cpr/cpr.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
-#include <condition_variable>
-#include <mutex>
+#include <optional>
 #include <thread>
 
 namespace acecode::image_generation {
@@ -60,7 +62,7 @@ ImageResponse parse_image_response(int status_code,
                                    const std::string& transport_error) {
     ImageResponse out;
 
-    if (status_code == 0) {
+    if (status_code == 0 || !transport_error.empty()) {
         out.error = transport_error.empty()
                         ? "image request failed before receiving a response"
                         : transport_error;
@@ -153,95 +155,167 @@ ImageResponse parse_image_response(int status_code,
 
 namespace {
 
-struct RawHttpResult {
-    int status_code = 0;
-    std::string body;
-    std::string transport_error;
-};
+using Clock = std::chrono::steady_clock;
 
-RawHttpResult post_generations(const ImageRequest& request, const network::ProxyOptions& proxy_opts) {
-    const std::string url = request.base_url + "/images/generations";
-
-    nlohmann::json payload = {
-        {"model", request.model},
-        {"prompt", request.prompt},
-    };
-
-    cpr::Response resp = cpr::Post(
-        cpr::Url{url},
-        cpr::Header{
-            {"Authorization", "Bearer " + request.api_key},
-            {"Content-Type", "application/json"},
-        },
-        cpr::Body{payload.dump()},
-        network::build_ssl_options(proxy_opts),
-        proxy_opts.proxies,
-        proxy_opts.auth,
-        cpr::Timeout{request.timeout_ms});
-
-    RawHttpResult out;
-    out.status_code = static_cast<int>(resp.status_code);
-    out.body = resp.text;
-    if (resp.status_code == 0) out.transport_error = resp.error.message;
+ImageResponse cancelled() {
+    ImageResponse out;
+    out.aborted = true;
+    out.error = "image transfer cancelled";
     return out;
 }
 
-RawHttpResult post_edits(const ImageRequest& request, const network::ProxyOptions& proxy_opts) {
-    const std::string url = request.base_url + "/images/edits";
+std::string transport_error(const cpr::Response& response) {
+    if (response.error.code == cpr::ErrorCode::OK) return {};
+    return response.error.message.empty() ? "image transfer interrupted" : response.error.message;
+}
 
-    cpr::Multipart form{
-        {"model", request.model},
-        {"prompt", request.prompt},
-    };
+cpr::Response submit(const ImageRequest& request, const std::string& operation,
+                     const network::ProxyOptions& proxy) {
+    const bool edit = !request.reference_image_paths.empty();
+    const cpr::Url url{request.base_url + (edit ? "/images/edits" : "/images/generations")};
+    cpr::Header headers{{"Authorization", "Bearer " + request.api_key},
+                        {"Idempotency-Key", operation}, {"X-Ace-Image-Recovery", "1"}};
+    add_acemodel_client_marker(headers, request.base_url);
+    // A 307/308 must not replay a billable upload.
+    if (!edit) {
+        headers["Content-Type"] = "application/json";
+        const nlohmann::json payload{{"model", request.model}, {"prompt", request.prompt}};
+        return cpr::Post(url, headers, cpr::Body{payload.dump()}, cpr::Redirect{false},
+                         network::build_ssl_options(proxy), proxy.proxies, proxy.auth,
+                         cpr::Timeout{request.timeout_ms});
+    }
+    cpr::Multipart form{{"model", request.model}, {"prompt", request.prompt}};
     for (const auto& path : request.reference_image_paths) {
         form.parts.emplace_back("image", cpr::File{path});
     }
-
-    cpr::Response resp = cpr::Post(
-        cpr::Url{url},
-        cpr::Header{{"Authorization", "Bearer " + request.api_key}},
-        form,
-        network::build_ssl_options(proxy_opts),
-        proxy_opts.proxies,
-        proxy_opts.auth,
-        cpr::Timeout{request.timeout_ms});
-
-    RawHttpResult out;
-    out.status_code = static_cast<int>(resp.status_code);
-    out.body = resp.text;
-    if (resp.status_code == 0) out.transport_error = resp.error.message;
-    return out;
+    return cpr::Post(url, headers, form, cpr::Redirect{false},
+                     network::build_ssl_options(proxy), proxy.proxies, proxy.auth,
+                     cpr::Timeout{request.timeout_ms});
 }
 
-ImageResponse run_blocking(const ImageRequest& request, const network::ProxyOptions& proxy_opts) {
-    RawHttpResult raw = request.reference_image_paths.empty()
-                            ? post_generations(request, proxy_opts)
-                            : post_edits(request, proxy_opts);
-    // 尺寸由上游报(实测 data[0] 带 width/height)。报不报都不影响成败 ——
-    // 拿不到就在输出里省略尺寸,不为此多解一遍 base64。
-    return parse_image_response(raw.status_code, raw.body, raw.transport_error);
+bool is_cancelled(const std::atomic<bool>* flag) {
+    return flag && flag->load();
+}
+
+bool wait_before_retry(int attempt, const std::atomic<bool>* flag) {
+    for (int i = 0; i < 10 * attempt; ++i) {
+        if (is_cancelled(flag)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    return !is_cancelled(flag);
+}
+
+// The response may stop after the headers. Keep only contiguous bytes for the
+// same operation. A server ignoring Range returns 200 and replaces the prefix.
+ImageResponse download(const ImageRequest& request, const std::string& operation,
+                       const std::atomic<bool>* flag, Clock::time_point deadline) {
+    ImageResponse out;
+    if (operation.size() != 36 ||
+        operation.find_first_not_of("0123456789abcdef-") != std::string::npos) {
+        out.error = "invalid image operation ID";
+        out.delivery_uncertain = true;
+        return out;
+    }
+    const auto url = request.base_url + "/images/results/" + operation;
+    const auto proxy = network::proxy_options_for(url);
+    std::string bytes;
+    constexpr int attempts = 3;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (!wait_before_retry(attempt, flag)) return cancelled();
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - Clock::now());
+        if (remaining.count() <= 0) {
+            out.error = "image download timed out";
+            break;
+        }
+        cpr::Header headers{{"Authorization", "Bearer " + request.api_key},
+                            {"Accept-Encoding", "identity"}};
+        add_acemodel_client_marker(headers, request.base_url);
+        if (!bytes.empty()) headers["Range"] = "bytes=" + std::to_string(bytes.size()) + "-";
+        // Leave time for a resume even if the first connection never finishes.
+        const auto timeout = (std::max)(1, static_cast<int>(remaining.count()) /
+                                              (attempt + 1 == attempts ? 1 : 2));
+        auto response = run_abandonable<cpr::Response>([url, headers, proxy, timeout] {
+            return cpr::Get(cpr::Url{url}, headers, cpr::Redirect{false},
+                            network::build_ssl_options(proxy), proxy.proxies, proxy.auth,
+                            cpr::LowSpeed{1, std::chrono::seconds(60)}, cpr::Timeout{timeout});
+        }, flag);
+        if (!response) return cancelled();
+        const auto status = static_cast<int>(response->status_code);
+        const auto error = transport_error(*response);
+        if (status == 200) {
+            bytes = std::move(response->text);
+        } else if (status == 206 && !bytes.empty() &&
+                   response->header["Content-Range"].rfind(
+                       "bytes " + std::to_string(bytes.size()) + "-", 0) == 0) {
+            bytes += response->text;
+        } else {
+            out.error = !error.empty() ? error : "image download HTTP " + std::to_string(status);
+            out.quota_error = status == 402 || status == 429;
+            if (status == 0 || status == 408 || status >= 500) continue;
+            break;
+        }
+        if (!error.empty()) {
+            out.error = error;
+            continue;
+        }
+        out = parse_image_response(200, bytes, {});
+        if (out.ok || out.quota_error) break;
+        bytes.clear();
+    }
+    out.download_id = operation;
+    out.delivery_uncertain = !out.ok;
+    return out;
 }
 
 } // namespace
 
 ImageResponse execute_image_request(const ImageRequest& request,
                                     const std::atomic<bool>* abort_flag) {
-    // Resolve process-level proxy configuration before work can outlive this call.
-    std::optional<ImageResponse> result;
-    if (!abort_flag || !abort_flag->load()) {
-        const auto url = request.base_url +
-            (request.reference_image_paths.empty() ? "/images/generations" : "/images/edits");
-        auto proxy_opts = network::proxy_options_for(url);
-        result = run_abandonable<ImageResponse>(
-            [request, proxy_opts = std::move(proxy_opts)] { return run_blocking(request, proxy_opts); },
-            abort_flag);
+    if (is_cancelled(abort_flag)) return cancelled();
+    const auto deadline = Clock::now() + std::chrono::milliseconds(request.timeout_ms);
+    if (!request.download_id.empty()) {
+        return download(request, request.download_id, abort_flag, deadline);
     }
-    if (result) return std::move(*result);
-    LOG_INFO("[image_generate] request abandoned by user abort");
-    ImageResponse aborted;
-    aborted.aborted = true;
-    aborted.error = "image generation abandoned because the user aborted the turn";
-    return aborted;
+
+    const std::string operation = generate_uuid_v7();
+    const auto url = request.base_url +
+        (request.reference_image_paths.empty() ? "/images/generations" : "/images/edits");
+    auto proxy = network::proxy_options_for(url);
+    auto response = run_abandonable<cpr::Response>(
+        [request, operation, proxy = std::move(proxy)] { return submit(request, operation, proxy); },
+        abort_flag);
+    if (!response || is_cancelled(abort_flag)) return cancelled();
+
+    const auto status = static_cast<int>(response->status_code);
+    const auto error = transport_error(*response);
+    const bool accepted = status >= 200 && status < 300;
+    // The only permitted recovery target is our own operation under the
+    // configured endpoint. Never follow an upstream-supplied download URL.
+    if (accepted && response->text.size() <= 1024) {
+        const auto body = nlohmann::json::parse(response->text, nullptr, false);
+        if (body.is_object() && body.contains("image_result_id")) {
+            if (body["image_result_id"] == operation) {
+                return download(request, operation, abort_flag, deadline);
+            }
+            ImageResponse mismatch;
+            mismatch.delivery_uncertain = true;
+            mismatch.error = "image receipt does not match this request";
+            return mismatch;
+        }
+    }
+
+    auto out = parse_image_response(status, response->text, error);
+    if (out.ok || out.quota_error) return out;
+    out.delivery_uncertain = accepted || status == 0 || status == 408 || status >= 500;
+    const bool first_party = request.base_url == constants::ACEMODEL_API_BASE_URL ||
+                             request.base_url == DesktopCatalog::endpoint;
+    if (first_party && out.delivery_uncertain) {
+        auto recovered = download(request, operation, abort_flag, deadline);
+        if (recovered.ok || recovered.aborted || recovered.quota_error) return recovered;
+        out.download_id = operation;
+    }
+    return out;
 }
 
 } // namespace acecode::image_generation

@@ -1142,6 +1142,16 @@ export function createApi(base = null) {
       return request('GET', '/api/files' + qs, undefined, base);
     },
 
+    // 走实际查看器的读取路径，尤其是 PPTX 的大小上限与普通 blob 不同。
+    checkFilePreview: (cwd, path, kind, signal) => {
+      const route = {
+        image: 'files/blob', pdf: 'files/blob',
+        word: 'documents/document', spreadsheet: 'documents/document',
+        presentation: 'slides/document', editable: 'files/editable',
+      }[kind] || 'files/content';
+      return request('GET', `/api/${route}?${fileQuery(cwd, path)}&check_only=1`, undefined, base, { signal });
+    },
+
     // SidePanel "预览" tab — 读单文件原文。返回 string(text body),不是 JSON,
     // 所以走自己的 fetch + r.text() 而非通用 request()。失败抛 ApiError(同 request 风格)。
     // 415 body 形如 {error:"file too large", size:N},供前端提示用户。

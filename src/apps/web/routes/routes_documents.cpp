@@ -9,6 +9,7 @@
 #include "utils/sha256.hpp"
 #include "web/document_history.hpp"
 #include "web/document_revision.hpp"
+#include "web/preview_check.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -113,6 +114,7 @@ void WebServer::Impl::register_documents() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
+        if (preview_check_only(req)) return with_cors(req, preview_check_passed());
         auto bytes = read_settled(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);

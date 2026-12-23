@@ -7,6 +7,7 @@
 #include "settings_center.hpp"
 #include "memory_settings_section.hpp"
 #include "permissions/permissions.hpp"
+#include "config/builtin_model_catalog.hpp"
 #include "config/request_headers.hpp"
 #include "config/settings_mutations.hpp"
 #include "workspace/workspace_registry.hpp"
@@ -1027,6 +1028,7 @@ struct SettingsCenter::Impl {
                     for (const auto& [name, value] : draft.request_headers) {
                         headers[name] = value;
                     }
+                    add_acemodel_client_marker(headers, draft.base_url);
                     const auto proxy = network::proxy_options_for(url);
                     const auto response = cpr::Get(
                         cpr::Url{url},

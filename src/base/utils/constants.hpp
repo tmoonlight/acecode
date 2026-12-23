@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 namespace acecode {
 namespace constants {
 
@@ -12,6 +14,7 @@ constexpr size_t MAX_GLOB_RESULTS = 500;
 constexpr size_t MAX_GREP_RESULTS = 200;
 
 // Timeouts
+constexpr int DEFAULT_IMAGE_TIMEOUT_MS = 600000;
 constexpr int DEFAULT_BASH_TIMEOUT_MS = 120000; // 2 minutes
 
 // Shared by the first-party model catalog and image generation defaults.

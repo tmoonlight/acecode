@@ -161,7 +161,7 @@ spellings behave the same.
 | `/new` (`/n`) `[workspace number\|name]` | Start a session in the selected workspace (owner only for explicit selection). With no argument, keep the current workspace or start without one |
 | `/sessions` (`/s`) `[keyword\|page]` | Numbered, paged list of sessions to switch to; a keyword searches (`search <text>` and `more` still work) |
 | `/resume` (`/r`) `<number or session id>` | Switch the binding; numbers refer to the latest list and continue across pages |
-| `/history` (`/hi`) `[turns]` | Read back the bound session's latest turns (default 1, at most 20), newest first: your messages and ACECode's text replies, with tool calls only counted |
+| `/history` (`/hi`) `[turns]` | Read the latest turns in the bound session (default 1, at most 20), newest first. Includes your messages, replies, saved errors and tool call counts |
 | `@ref` (`@r`) `[keyword\|page]` | Numbered, paged list of sessions that can be referenced; then write `@<number>` in a message (up to 5) to attach that session's recent conversation, as with `@` in Desktop |
 | `/more` (`/mr`) `[page]` | Next (or given) page of the latest paged reply |
 | `/turn` (`/t`) `<text>` | Add guidance to the running turn without interrupting it |
@@ -258,7 +258,12 @@ shows and changes the same value, an open page follows `/verbose` immediately,
 and a running turn follows the change from its next step. A value edited by hand
 is read before the next message, by `/verbose` and when the page opens.
 
-Turn errors, files, approvals and questions are always sent; tool progress never is.
+Turn errors, files, approvals and questions are sent in both modes. Tool progress stays hidden.
+The active chat receives the same errors shown in red in Desktop, including
+HTTP 401 authentication failures. Plugins that support notice cards show an
+error card. Other channels receive text. Error summaries omit attached provider
+response bodies, mask recognized credentials and stop at 300 characters.
+
 Long text is split below each platform's limit. QQ merges one turn's text into as
 few messages as possible and uses Markdown with a plain-text fallback. Telegram
 converts Markdown to Telegram HTML and shows "typing" while the session is busy.

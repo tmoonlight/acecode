@@ -183,6 +183,7 @@ import {
 import { createLastSessionRecorder, restoreLastSession } from './lib/lastSessionMemory.js';
 import { threadSessionTargetFromClickEvent } from './lib/fileLink.js';
 import { DesktopAccountContext, useDesktopAccount } from './lib/useDesktopAccount.js';
+import { DesktopLoginDialog } from './components/DesktopLoginDialog.jsx';
 import { desktopUiMode } from './lib/desktopShellMode.js';
 import {
   initialDesktopStartupProgress,
@@ -641,6 +642,7 @@ export function App() {
   const desktopModeRef = useRef(desktopUiMode());
   const desktopAccount = useDesktopAccount(authState === 'ok' && desktopModeRef.current !== 'browser',
     setModelProfileRevision);
+  const loginBlocking = !!desktopAccount?.phase;
   // 登录账号时首页建议固定用账号里的 luna,所以等第一次账号同步有了结果再请求。
   const homeIntentState = useHomeIntentPrompts(api, authState === 'ok' && homeIntentPrompts
     && (!desktopAccount || desktopAccount.available !== undefined));
@@ -696,6 +698,7 @@ export function App() {
     authState === 'ok' && !configRecoveryNoticeChecked
   ) || recoveryNoticeBlocksStartup(configRecoveryNotice, configRecoveryDialogOpen);
   const guidedTourBlocked = showSettings || showFeedback || searchOpen || updateDialogOpen
+    || loginBlocking
     || desktopCloseDialogOpen
     || configRecoveryBlocking
     || questionReqs.length > 0;
@@ -2010,6 +2013,7 @@ export function App() {
   }, [abortGuidedTour, guidedTourHasActiveSession, guidedTourPreparing, guidedTourRun]);
 
   const createDesktopTraySession = useStableCallback(async () => {
+    if (loginBlocking) return;
     if (!await requestPreviewLeave()) return;
     cancelLastSessionRestore();
     try {
@@ -2090,7 +2094,7 @@ export function App() {
   }, [createDesktopTraySession]);
 
   const shortcutNewSessionPending = useRef(false);
-  useAppShortcuts(authState === 'ok' && !configRecoveryBlocking ? {
+  useAppShortcuts(authState === 'ok' && !configRecoveryBlocking && !loginBlocking ? {
     search: () => setSearchOpen((open) => !open),
     console: () => { if (!consoleAvailable) return false; toggleConsoleDock(); },
     settings: () => { if (!showSettings) openSettingsSection('general'); },
@@ -2333,6 +2337,7 @@ export function App() {
     : singleLayout.sidebar;
 
   const nativeSurfacesVisible = !showSettings
+    && !loginBlocking
     && !showFeedback
     && !searchOpen
     && !updateDialogOpen
@@ -2351,6 +2356,7 @@ export function App() {
     desktopMode: desktopModeRef.current,
     chatVisible: view === 'single' && !activeRef?.loop && !activeRef?.expertComponents && !activeRef?.plugins && !activeRef?.peer,
     blockingSurfaceOpen: showSettings || showFeedback || searchOpen || updateDialogOpen
+      || loginBlocking
       || desktopCloseDialogOpen || configRecoveryBlocking
       || !!visibleQuestionReq || guidedTourPreparing || guidedTourRun,
   });
@@ -2360,7 +2366,7 @@ export function App() {
     loop: !!activeRef?.loop,
     showSettings: showSettings || showFeedback,
     searchOpen,
-    updateDialogOpen: updateDialogOpen || desktopCloseDialogOpen || configRecoveryBlocking,
+    updateDialogOpen: updateDialogOpen || desktopCloseDialogOpen || configRecoveryBlocking || loginBlocking,
     permissionOpen: false,
     questionOpen: !!visibleQuestionReq,
     guidedTourPreparing,
@@ -2752,6 +2758,9 @@ export function App() {
         onCancel={cancelSessionNavigation}
       />
       <PluginEffectsLayer />
+      {loginBlocking && (
+        <DesktopLoginDialog account={desktopAccount} onConfigureModels={() => openSettingsSection('models')} />
+      )}
       <Toaster />
     </div>
     </WeatherPlacementProvider>

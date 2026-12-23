@@ -5556,6 +5556,46 @@ TEST(WebServerHttp, FilePreviewEndpointsAllowExternalFilesButNotDirectoryListing
     EXPECT_EQ(json::parse(listing.text)["error"], "unknown workspace");
 }
 
+TEST(WebServerHttp, FilePreviewChecksReuseEachReadersLimitsWithoutSendingBytes) {
+    WebServerFixture fx(WebServerFixture::DesktopManagedTag{});
+    const auto check = [&fx](const std::string& route, const std::string& path) {
+        return cpr::Get(cpr::Url{fx.url(route)},
+            cpr::Parameters{{"cwd", fx.cwd}, {"path", path}, {"check_only", "1"}});
+    };
+    write_text(fx.cwd_dir / "README", "text without an extension");
+    write_text(fx.cwd_dir / "data.unknown", std::string("abc\0xyz", 7));
+    write_text(fx.cwd_dir / "wide.txt", std::string("\xff\xfe" "a\0b\0", 6));
+    write_text(fx.cwd_dir / "report.pdf", "%PDF-1.7");
+    write_text(fx.cwd_dir / "report.docx", "skip parsing");
+    write_text(fx.cwd_dir / "deck.pptx", "skip parsing");
+    const auto expect_pass = [&check](const std::string& route, const std::string& path) {
+        auto result = check(route, path);
+        EXPECT_EQ(result.status_code, 204) << path << result.text;
+        EXPECT_TRUE(result.text.empty());
+        EXPECT_EQ(result.header["Cache-Control"], "no-store");
+    };
+    expect_pass("/api/files/content", "README");
+    expect_pass("/api/files/blob", "report.pdf");
+    expect_pass("/api/documents/document", "report.docx");
+    expect_pass("/api/slides/document", "deck.pptx");
+    expect_pass("/api/files/editable", "wide.txt");
+    for (const auto* path : {"data.unknown", "wide.txt"}) {
+        const auto result = check("/api/files/content", path);
+        ASSERT_EQ(result.status_code, 415) << result.text;
+        EXPECT_EQ(json::parse(result.text)["error"], "binary");
+    }
+    EXPECT_EQ(check("/api/files/content", "missing").status_code, 404);
+    EXPECT_EQ(check("/api/files/blob", "data.unknown").status_code, 415);
+    std::filesystem::resize_file(fx.cwd_dir / "README", 6 * 1024 * 1024);
+    const auto large = check("/api/files/content", "README");
+    ASSERT_EQ(large.status_code, 415) << large.text;
+    EXPECT_EQ(json::parse(large.text)["error"], "file too large");
+    // A slide deck can exceed the generic blob limit.
+    std::filesystem::resize_file(fx.cwd_dir / "deck.pptx", 21 * 1024 * 1024);
+    EXPECT_EQ(check("/api/files/blob", "deck.pptx").status_code, 415);
+    expect_pass("/api/slides/document", "deck.pptx");
+}
+
 TEST(WebServerHttp, EditableFilesEndpointRequiresDesktopManagedDaemon) {
     WebServerFixture fx;
     write_text(fx.cwd_dir / "readme.txt", "hello\n");

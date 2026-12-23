@@ -3304,6 +3304,19 @@ uses both flags so a bare `@` reflects the complete direct contents of the
 current cwd. Enumeration remains non-recursive and all returned paths are still
 canonicalized within the allowed cwd.
 
+### Preview availability checks
+
+The GET routes `/api/files/content`, `/api/files/editable`, `/api/files/blob`,
+`/api/documents/document` and `/api/slides/document` accept `check_only=1`.
+They require the same authentication and path access as normal reads. A
+successful check returns 204 with no body and `Cache-Control: no-store`.
+Preliminary errors retain the route's usual HTTP status and JSON error code.
+
+Text checks inspect the size and first 512 bytes. The desktop client can
+check editable decoding separately for text such as UTF-16 that contains
+zero bytes. Binary preview routes check the type and size before sending
+bytes. A successful check does not guarantee a valid or unencrypted document.
+
 ### `GET /api/files/content?cwd=<abs>&path=<rel-or-abs>`
 
 Returns `text/plain; charset=utf-8` file content. Error status examples:
@@ -5669,12 +5682,27 @@ config, so later default changes apply together; custom URLs remain explicit.
 fields. Omit `api_key` to preserve it, provide a nonempty value to replace it,
 or send `"api_key":""` to clear it. URLs must use HTTPS, or loopback HTTP,
 without embedded credentials, query parameters or fragments. Timeout is clamped
-to 30,000–600,000 ms. Invalid input returns 400; persistence failure returns 500
+to 30,000–600,000 ms and defaults to 600,000 ms. Explicit overrides are preserved.
+Invalid input returns 400. Persistence failure returns 500
 without altering live settings. The write reloads and merges the on-disk config
 before persisting, preserving unrelated changes. Success returns the same
 settings snapshot and refreshes the shared image tool immediately. Existing
 requests retain their configuration snapshot; subsequent calls use the saved
 configuration. Editing/deleting a reused model connection also refreshes the tool.
+
+The tool and settings test send one generation or edit POST with a fresh
+`Idempotency-Key` and `X-Ace-Image-Recovery: 1`. Existing providers can still
+return an inline image. ACEProxy can return a small `image_result_id` matching
+that operation. The client then reads `GET /images/results/{id}` under the same
+API base URL with the same credential. It never follows redirects or resubmits
+the POST. The initial download and up to two read retries share the remaining
+timeout. Partial transfers resume by byte range when supported.
+
+ACEProxy holds opted-in results in memory for up to one hour. A restart clears
+them. At capacity it falls back to inline delivery. The registered tool guards
+against another charge in the same session turn after uncertain delivery, even
+if the model rewrites the prompt. A new user turn can authorize a new generation.
+An earlier inline-only transaction cannot be recovered by this protocol.
 
 The settings UI saves edited fields on blur, saves toggles/selects immediately,
 and flushes remaining changes when collapsing or leaving settings. Writes are

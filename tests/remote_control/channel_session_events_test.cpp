@@ -221,11 +221,54 @@ TEST(ClassifySessionEvent, TaskCompleteForwardsNextStepQuestion) {
     EXPECT_EQ(action.text, "修好了,还没提交。\n\n现在提交吗? (提交 / 先不提交)");
 }
 
-// 需求①:Error → reason 原样回传,按字符(码点)截断到 300。
+TEST(ClassifySessionEvent, ForwardsTranscriptErrorsWithoutProviderBodiesOrSecrets) {
+    const std::string body = R"({"error":"private diagnostic"})";
+    const auto auth = classify_session_event(SessionEventKind::Message,
+        {{"role", "error"}, {"id", "error-1"}, {"content", "[Error] Login expired\n" + body},
+         {"metadata", {{"transcript_only", true},
+                       {"provider_error", {{"status_code", 401}, {"raw_body", body}}}}}});
+    ASSERT_EQ(auth.kind, OutboundEventAction::Kind::ErrorText);
+    EXPECT_NE(auth.text.find("HTTP 401"), std::string::npos);
+    EXPECT_NE(auth.text.find("Login expired"), std::string::npos);
+    EXPECT_EQ(auth.text.find("private diagnostic"), std::string::npos);
+
+    const auto failure = classify_session_event(SessionEventKind::Message,
+        {{"role", "error"}, {"content", "Failed with Bearer synthetic-token-value"}});
+    EXPECT_EQ(failure.text, "Failed with Bearer [REDACTED]");
+
+    // 在截断前脱敏,即使密钥横跨第 300 个码点也不能留下前缀。
+    std::string prefix;
+    for (int i = 0; i < 290; ++i) prefix += "错";
+    const auto long_error = classify_session_event(SessionEventKind::Message,
+        {{"role", "error"}, {"content", prefix + "sk-synthetic-key-123456789 trailing details"}});
+    EXPECT_EQ(long_error.text, prefix + "[REDACTED]");
+}
+
+TEST(ClassifySessionEvent, KeepsRecoveryAdviceAndStatusInTheVisibleSummary) {
+    const nlohmann::json metadata = {{"provider_error", {{"status_code", 400}, {"raw_body", "private body"}}}};
+    const auto advice = acecode::rc::channel_error_text("[Error] HTTP 400: private body 请缩短输入。", metadata);
+    EXPECT_EQ(advice, "[Error] HTTP 400 请缩短输入。");
+    const auto long_text = acecode::rc::channel_error_text(std::string(320, 'x') + " HTTP 400", metadata);
+    EXPECT_EQ(long_text.size(), 300u);
+    EXPECT_EQ(long_text.find("HTTP 400"), 0u);
+}
+
+TEST(ClassifySessionEvent, IgnoresBlankMalformedAndToolErrors) {
+    for (const auto& content : nlohmann::json::array({nullptr, 401, " \n\t"})) {
+        const auto action = classify_session_event(SessionEventKind::Message,
+            {{"role", "error"}, {"content", content}});
+        EXPECT_EQ(action.kind, OutboundEventAction::Kind::None);
+    }
+    const auto tool = classify_session_event(SessionEventKind::Message,
+        {{"role", "error"}, {"content", "tool output"}, {"is_tool", true}});
+    EXPECT_EQ(tool.kind, OutboundEventAction::Kind::None);
+}
+
+// 独立错误事件的 reason 按字符(码点)截断到 300。
 TEST(ClassifySessionEvent, ErrorForwardsReasonTruncatedTo300Codepoints) {
     const auto short_err = classify_session_event(
         SessionEventKind::Error, {{"reason", "模型返回 400:鉴权失效"}});
-    EXPECT_EQ(short_err.kind, OutboundEventAction::Kind::AssistantText);
+    EXPECT_EQ(short_err.kind, OutboundEventAction::Kind::ErrorText);
     EXPECT_EQ(short_err.text, "模型返回 400:鉴权失效");
 
     // 350 个中文字符 → 截到 300 字符(码点),不加省略号。
@@ -233,7 +276,7 @@ TEST(ClassifySessionEvent, ErrorForwardsReasonTruncatedTo300Codepoints) {
     for (int i = 0; i < 350; ++i) long_reason += "错";
     const auto truncated = classify_session_event(
         SessionEventKind::Error, {{"reason", long_reason}});
-    ASSERT_EQ(truncated.kind, OutboundEventAction::Kind::AssistantText);
+    ASSERT_EQ(truncated.kind, OutboundEventAction::Kind::ErrorText);
     // 每个"错"是 3 字节;300 码点 = 900 字节。
     EXPECT_EQ(truncated.text.size(), 900u);
     std::string expected300;

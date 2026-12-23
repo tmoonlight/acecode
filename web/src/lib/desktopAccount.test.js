@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { topBarQuickActionsForShell } from './topBarQuickActions.js';
 import { buildStatusBarModelMenu, normalizeModelOptions, inputMultiplier, resolveHomeModelName, sessionPickerOptions } from './sessionModel.js';
 import { imageGenerationCanTest } from './imageGenerationSettings.js';
+import { desktopLoginPhase, desktopPickerPhase } from './desktopLogin.js';
 
 const desktop = signedIn => topBarQuickActionsForShell({ desktop: true, signedIn }).map(a => a.id);
 assert.deepEqual(desktop(false), ['settings', 'virtual-office', 'appearance', 'about', 'check-updates', 'existing-links']);
@@ -36,3 +37,42 @@ assert.equal(resolveHomeModelName([], '', options[1].name), '');
 assert.equal(imageGenerationCanTest({ source:'account' }, { account_available:true }), true);
 assert.equal(imageGenerationCanTest({ source:'account' }, { account_available:false }), false);
 console.log('[pass] Desktop account menu, managed models and images');
+
+const signedOut = { account: null, revision: 0 };
+const pending = { ...signedOut, pending: true };
+const signedIn = { account: { id: 12 }, revision: 2 };
+const switching = { ...signedIn, pending: true };
+const other = { account: { id: 42 }, revision: 4 };
+assert.equal(desktopLoginPhase({}, 'restore', signedOut), '');
+assert.equal(desktopLoginPhase({}, 'restore', { ...signedOut, error: 'offline' }), '');
+assert.equal(desktopLoginPhase({}, 'restore', signedIn), 'loading');
+assert.equal(desktopLoginPhase(signedOut, 'login', pending), 'pending');
+assert.equal(desktopLoginPhase(pending, 'status', pending), 'pending');
+assert.equal(desktopLoginPhase(pending, 'cancel', signedOut), '');
+assert.equal(desktopLoginPhase(pending, 'status', signedIn), 'loading');
+assert.equal(desktopLoginPhase(switching, 'cancel', signedIn), '');
+assert.equal(desktopLoginPhase(switching, 'status', other), 'loading');
+assert.equal(desktopLoginPhase(switching, 'cancel', other), 'loading');
+assert.equal(desktopLoginPhase(signedIn, 'sync', { ...signedIn, revision: 3 }), '');
+assert.equal(desktopLoginPhase(signedIn, 'sync', other), 'loading');
+assert.equal(desktopLoginPhase(signedIn, 'logout', signedOut), '');
+for (const error of ['timeout', 'exchange', 'expired']) {
+  assert.equal(desktopLoginPhase(pending, 'status', { ...signedOut, error }), '');
+}
+assert.equal(desktopLoginPhase(pending, 'status', { ...signedOut, error: 'offline' }), 'retry');
+assert.equal(desktopLoginPhase(signedIn, 'retry', { ...signedIn, error: 'offline' }), 'failed');
+
+const firstRead = { ...signedIn, phase: 'loading' };
+const retryRead = { ...signedIn, phase: desktopLoginPhase(signedIn, 'retry', signedIn) };
+assert.equal(retryRead.phase, 'reloading');
+assert.equal(desktopPickerPhase(firstRead, options), '');
+assert.equal(desktopPickerPhase(retryRead, options), '');
+for (const missing of [null, [], customOnly]) {
+  assert.equal(desktopPickerPhase(firstRead, missing), 'retry');
+  assert.equal(desktopPickerPhase(retryRead, missing), missing === null ? 'failed' : 'empty');
+}
+assert.equal(desktopPickerPhase({ ...firstRead, ...other }, options), 'retry');
+assert.equal(desktopPickerPhase({ ...retryRead, ...other }, options), 'failed');
+assert.equal(desktopPickerPhase({ ...other, phase: 'pending' }, options), 'pending');
+assert.equal(desktopPickerPhase({ ...signedIn, phase: '' }, []), '');
+console.log('[pass] Desktop login waits for the current account picker and bounds automatic retries');

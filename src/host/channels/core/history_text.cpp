@@ -1,5 +1,6 @@
 #include "history_text.hpp"
 
+#include "remote_control/channel_session_events.hpp"
 #include "session/session_storage.hpp"
 
 #include <algorithm>
@@ -77,12 +78,19 @@ std::string render_turn(const Turn& turn, std::size_t ordinal, int utc_offset_mi
             if (part.is_object() && (part.value("type", "") == "image" || part.value("type", "") == "file")) ++files;
     if (files > 0) text += (text.back() == ':' ? "" : " ") + std::string("(附带 ") + std::to_string(files) + " 个图片或文件)";
     std::size_t tool_calls = 0;
+    bool has_error = false;
     std::vector<std::string> replies;
     std::vector<std::string> notices;
     for (const auto* message : turn.rest) {
         if (message->role == "assistant") {
             if (message->tool_calls.is_array()) tool_calls += message->tool_calls.size();
             if (has_text(message->content)) replies.push_back(trim(message->content));
+        } else if (message->role == "error") {
+            const auto error = rc::channel_error_text(message->content, message->metadata);
+            if (!error.empty()) {
+                notices.push_back(error);
+                has_error = true;
+            }
         } else if (message->role == "system" && has_text(message->content)) {
             notices.push_back("[系统] " + one_line(message->content, kSystemLineChars));
         }
@@ -90,7 +98,7 @@ std::string render_turn(const Turn& turn, std::size_t ordinal, int utc_offset_mi
     if (!replies.empty()) {
         text += "\nACECode:";
         for (std::size_t i = 0; i < replies.size(); ++i) text += (i == 0 ? "" : "\n\n") + replies[i];
-    } else {
+    } else if (!has_error) {
         text += running ? "\n(还在执行,暂时没有文字回复)" : "\n(这一轮没有文字回复)";
     }
     for (const auto& notice : notices) text += "\n" + notice;

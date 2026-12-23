@@ -212,6 +212,7 @@ TEST(DesktopAccountRequests, AceModelRequestsCarryTheSessionHeader) {
         const auto headers = options.resolve_headers({}, url, &call, error);
         ASSERT_TRUE(headers.has_value()) << error;
         ASSERT_EQ(headers->count("X-Session-Id"), 1u) << url;
+        EXPECT_EQ(headers->at("X-ACE-Client"), "ACECode") << url;
         EXPECT_EQ(headers->at("X-Session-Id"), call.prompt_cache_key) << url;
     }
     for (const auto* url : {"https://api.openai.com/v1/responses",
@@ -221,8 +222,19 @@ TEST(DesktopAccountRequests, AceModelRequestsCarryTheSessionHeader) {
         const auto headers = options.resolve_headers({}, url, &call, error);
         ASSERT_TRUE(headers.has_value()) << error;
         EXPECT_EQ(headers->count("X-Session-Id"), 0u) << url;
+        EXPECT_EQ(headers->count("X-ACE-Client"), 0u) << url;
     }
     const char* chat = "https://acecode.cc/aceapi/v1/chat/completions";
+    for (const auto* url : {chat, "https://ge.bigjuan.xyz/aceapi/v1/messages",
+                            "https://acecode.cc/aceapi/v1/responses"}) {
+        const auto defaults = options.resolve_headers({}, url, nullptr, error);
+        ASSERT_TRUE(defaults) << error;
+        EXPECT_EQ(defaults->at("X-ACE-Client"), "ACECode");
+        const RequestHeaders custom{{"x-ACE-client", "custom"}, {"User-Agent", "my-agent"}};
+        const auto overridden = options.resolve_headers(custom, url, nullptr, error);
+        ASSERT_TRUE(overridden) << error;
+        EXPECT_EQ(*overridden, custom);
+    }
     ChatRequestOptions no_key;
     EXPECT_EQ(options.resolve_headers({}, chat, &no_key, error)->count("X-Session-Id"), 0u);
     EXPECT_EQ(options.resolve_headers({}, chat, nullptr, error)->count("X-Session-Id"), 0u);

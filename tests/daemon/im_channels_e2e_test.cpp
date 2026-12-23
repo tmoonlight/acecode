@@ -295,6 +295,37 @@ TEST_F(ImChannelsEndToEnd, TelegramValidatesTokenBindsOwnerAndChats) {
         if (info.id == session) EXPECT_TRUE(info.no_workspace);
 }
 
+TEST_F(ImChannelsEndToEnd, TelegramReportsModelAuthenticationFailureAndRecovers) {
+    start_host();
+    connect_telegram_as_owner();
+    ProviderErrorInfo failure;
+    failure.kind = ProviderErrorKind::Http;
+    failure.status_code = 401;
+    failure.raw_body = R"({"error":"private diagnostic"})";
+    failure.display_message = "Responses returned HTTP 401\n" + failure.raw_body;
+    provider->push_error(std::move(failure));
+    telegram.push_update(telegram_message(42, "private", 42, 2, "第一次提问"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "HTTP 401"); }));
+
+    telegram.push_update(telegram_message(42, "private", 42, 3, "/history"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "最近一轮对话"); }));
+    provider->push_text("已恢复");
+    telegram.push_update(telegram_message(42, "private", 42, 4, "再次提问"));
+    ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "已恢复"); }));
+    EXPECT_EQ(provider->turn_count(), 2);
+
+    // 仅最初的答复与主动回看各出现一次,两者都引用各自的触发消息。
+    std::vector<int> replies;
+    for (const auto& call : telegram.calls_to("sendMessage")) {
+        const auto content = text(call.body, "text");
+        EXPECT_EQ(content.find("private diagnostic"), std::string::npos);
+        if (content.find("HTTP 401") == std::string::npos) continue;
+        EXPECT_NE(content.find("认证失败"), std::string::npos);
+        replies.push_back(call.body.at("reply_parameters").at("message_id").get<int>());
+    }
+    EXPECT_EQ(replies, (std::vector<int>{2, 3}));
+}
+
 // 场景:默认设置下一轮有两步(先说一句并调用工具,再答复);机主发 /verbose on 后同样再来一轮;
 // 最后在设置页关掉(ChannelHost::set_verbose,与 PUT /api/channels/settings 同一入口)。
 // 期望:默认只收到答复;打开后两条都收到,config.json 写入 channels.verbose,设置页收到推送、快照

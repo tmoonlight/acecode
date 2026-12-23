@@ -479,7 +479,7 @@ struct ImageGenerationConfig {
     // 模型未传 quality 时的默认档:"standard" | "high" | "ultra"。
     std::string default_quality = "standard";
     // 实测单张 20~60 秒、4k 更久,默认 HTTP 超时会误杀。clamp [30000, 600000]。
-    int timeout_ms = 180000;
+    int timeout_ms = constants::DEFAULT_IMAGE_TIMEOUT_MS;
 };
 
 // External speech service only; ACECode does not own models or Python workers.

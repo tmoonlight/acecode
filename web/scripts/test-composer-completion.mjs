@@ -35,6 +35,8 @@ function Fixture() {
   ]});},
  };
  return <main style={{padding:'220px 32px',maxWidth:1000,margin:'auto'}}>
+  <button id="outside" style={{position:'fixed',top:8,left:8}}
+    onClick={() => window.fixture.clicked = true}>Outside</button>
   <SlashCommandsProvider><InputBar ref={ref} cwd="C:/fixture" pathReferenceApi={files} /></SlashCommandsProvider>
  </main>;
 }
@@ -69,6 +71,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const editor = page.locator('[data-ace-rich-composer]');
   const menu = page.getByRole('listbox');
+  const outside = page.locator('#outside');
   const settle = () => page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(resolve), 160)));
   const value = () => page.evaluate(() => window.fixture.value);
   async function reset(text) {
@@ -121,6 +124,79 @@ try {
       await reset('/ini'); await page.keyboard.press(key); await settle(); assert.equal(await value(), '/init ');
     });
   }
+  await run('Escape dismisses slash completion without moving focus or deleting the draft', async () => {
+    await reset('/'); await page.keyboard.press('Escape'); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/');
+    assert.ok(await editor.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Backspace'); await page.keyboard.type('/'); await settle();
+    assert.equal(await menu.count(), 1);
+  });
+  await run('moving the caret back to the same slash does not undo Escape', async () => {
+    await reset('/'); await page.keyboard.press('Escape'); await settle();
+    await page.keyboard.press('ArrowLeft'); await settle();
+    await page.keyboard.press('ArrowRight'); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/');
+  });
+  await run('empty results leave IME Escape alone and consume only the first plain Escape', async () => {
+    await reset('/zzzzzz');
+    assert.equal(await menu.getByRole('option').count(), 0);
+    await editor.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', isComposing: true, keyCode: 229, bubbles: true, cancelable: true,
+    })));
+    await settle();
+    assert.equal(await menu.count(), 1);
+    await page.evaluate(() => {
+      window.fixture.escapes = 0;
+      window.addEventListener('keydown', event => {
+        if (event.key === 'Escape') window.fixture.escapes++;
+      }, true);
+    });
+    await page.keyboard.press('Escape'); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await page.evaluate(() => window.fixture.escapes), 0);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.fixture.escapes), 1);
+  });
+  await run('slash completion stays closed when a selected draft loses focus', async () => {
+    await reset('/ini'); await page.keyboard.press('Control+a'); await settle();
+    assert.equal(await menu.count(), 0);
+    await outside.click(); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/ini');
+  });
+  await run('outside click dismisses slash completion and reaches its target', async () => {
+    await reset('/ini'); await outside.click(); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/ini');
+    assert.ok(await page.evaluate(() => window.fixture.clicked));
+    await editor.focus(); await settle();
+    assert.equal(await menu.count(), 0);
+  });
+  await run('outside press dismisses slash completion even when the editor keeps focus', async () => {
+    await reset('/');
+    await outside.evaluate(el => el.addEventListener('pointerdown', event => event.preventDefault(), {once:true}));
+    await outside.click(); await settle();
+    assert.ok(await editor.evaluate(el => el === document.activeElement));
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/');
+  });
+  await run('moving focus away dismisses slash completion without a pointer event', async () => {
+    await reset('/'); await outside.focus(); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/');
+  });
+  await run('window blur dismisses slash completion', async () => {
+    await reset('/'); await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await settle();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await value(), '/');
+  });
+  await run('clicking a slash option still inserts it', async () => {
+    await reset('/ini'); await menu.getByRole('option').first().click(); await settle();
+    assert.equal(await value(), '/init ');
+    assert.equal(await menu.count(), 0);
+  });
   await run('zero-length attachment selection closes reference completion', async () => {
     await reset('@'); await page.evaluate(() => window.fixture.addAttachment()); await settle();
     await editor.locator('[data-composer-inline-tag="attachment"] .ace-cmd-token-name').click(); await settle();

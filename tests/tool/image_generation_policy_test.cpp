@@ -331,6 +331,14 @@ TEST(ImageGenerationResponse, QuotaFailuresAreDistinguishable) {
     EXPECT_FALSE(server_error.quota_error);
 }
 
+TEST(ImageGenerationResponse, DefaultsToTenMinutesAndDetectsInterruptedBody) {
+    EXPECT_EQ(ImageGenerationConfig{}.timeout_ms, 600000);
+    EXPECT_EQ(ImageRequest{}.timeout_ms, 600000);
+    const auto parsed = parse_image_response(200, R"({"data":[)", "download timed out");
+    EXPECT_FALSE(parsed.ok);
+    EXPECT_EQ(parsed.error, "download timed out");
+}
+
 TEST(ImageGenerationResponse, TransportFailureKeepsOriginalMessage) {
     // 触发场景:连接层就失败了(status 为 0),比如代理不通。
     // 期望行为:把 cpr 的错误原文带出来,别用一句泛化文案盖掉线索。

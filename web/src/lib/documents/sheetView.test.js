@@ -142,4 +142,3 @@ test('undo knows which cells changed', () => {
   patchWorkbook(content, { sheets: [{ name: 'S', cells: [], columns: [[1, 1, 20, false]] }] });
   assert.deepEqual(content.touched, { sheet: 'S', range: undefined });
 });
-

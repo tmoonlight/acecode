@@ -69,6 +69,7 @@ import './stickyUserContext.test.js';
 import './desktopContextMenu.test.js';
 import './fileActions.test.js';
 import './fileLinkContextMenu.test.js';
+import './transcriptFileNavigation.test.js';
 import './sessionHeaderContextMenu.test.js';
 import './sidebarContextMenuIcons.test.js';
 import './sidebarSessionSelection.test.js';
