@@ -1,0 +1,214 @@
+name: Publish verified v1.0.61 packages
+'on':
+  push:
+    branches:
+    - codex/recover-v1.0.61-macos-runners
+    paths:
+    - .github/workflows/publish-recovered-v1.0.61.yml
+permissions:
+  contents: read
+concurrency:
+  group: package-refs/tags/v1.0.61
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: write
+    steps:
+    - name: Require passing tests for the release commit
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        # Packaging can run alongside tests, but publication must wait for
+        # the master push checks of this exact commit to succeed.
+        for attempt in $(seq 1 180); do
+          result="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$RELEASE_SHA&event=push" \
+            --jq '.workflow_runs | map(select(.head_branch == "master")) | sort_by(.id) | last | if . == null then "missing pending" else "\(.status) \(.conclusion // "pending")" end')"
+          read -r status conclusion <<< "$result"
+          if [ "$status" = "completed" ]; then
+            if [ "$conclusion" = "success" ]; then
+              echo "Required tests passed for $RELEASE_SHA"
+              exit 0
+            fi
+            echo "::error::Required tests for $RELEASE_SHA ended with $conclusion; refusing publication"
+            exit 1
+          fi
+          echo "Waiting for required tests for $RELEASE_SHA ($status)"
+          sleep 20
+        done
+        echo "::error::Timed out waiting for tests for $RELEASE_SHA"
+        exit 1
+    - name: Checkout release asset selector
+      uses: actions/checkout@v4
+      with:
+        ref: v1.0.61
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Verify tagged source and both workflow runs
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+        test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$RELEASE_SHA"
+        git diff --exit-code
+        python3 - <<'PY'
+        import json,os,subprocess
+        def api(path):
+            return json.loads(subprocess.check_output(['gh','api','repos/tmoonlight/acecode/'+path]))
+        tag='v1.0.61'
+        sha='268660dc930bcd623c12d76b172fb93f2a4226c7'
+        assert api('git/tags/'+api('git/ref/tags/'+tag)['object']['sha'])['object']['sha']==sha
+        assert not any(r['tag_name']==tag for r in api('releases?per_page=30'))
+        for run_id,expected,branch,required in [
+            (51642531883,sha,tag,{'web-dist','linux-x64','linux-arm64','linux-armv7','linux-deepin-arm64','linux-deepin-x64','windows-x64','windows-arm64'}),
+            (51645240117,'ec384cb473e93d39c311d44bb4b9344050744043','codex/recover-v1.0.61-macos-runners',{'macos-x64','macos-arm64'})]:
+            path='actions/runs/'+str(run_id)
+            run=api(path)
+            assert run['status']=='completed' and run['head_sha']==expected and run['head_branch']==branch
+            jobs={j['name']:j['conclusion'] for j in api(path+'/jobs?per_page=100')['jobs']}
+            assert all(jobs.get(n)=='success' for n in required),jobs
+            if branch==tag:
+                assert jobs['release']=='skipped' and all(jobs[n]=='cancelled' for n in ['macos-x64','macos-arm64'])
+            else:
+                assert run['conclusion']=='success'
+            artifacts=api(path+'/artifacts?per_page=100')['artifacts']
+            assert artifacts and all(a['workflow_run']['head_sha']==expected and not a['expired'] for a in artifacts)
+            print('Verified',run_id,sorted(required),len(artifacts),'artifacts')
+        PY
+    - name: Download tagged platform artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+        merge-multiple: false
+        run-id: 51642531883
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+    - name: Download signed macOS artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+        merge-multiple: false
+        run-id: 51645240117
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+    - name: Collect release assets
+      shell: bash
+      run: |
+        mkdir -p release-assets
+
+        release_version="${RELEASE_TAG#v}"
+        # A successful matrix job may still upload no artifact. Require the
+        # complete inventory before copying or publishing any download.
+        python3 scripts/verify_release_assets.py artifacts "$release_version"
+        # Only exact update ZIPs may be selected for updater publication.
+        python3 scripts/select_macos_update_assets.py artifacts "$release_version"
+        dmg_count="$(find artifacts -type f -iname '*.dmg' | wc -l | tr -d '[:space:]')"
+        if [ "$dmg_count" -ne 2 ]; then
+          echo "::error::Tagged releases require exactly two signed macOS installer DMGs; found $dmg_count"
+          exit 1
+        fi
+        for arch in x64 arm64; do
+          expected_dmg="ACECode-${release_version}-macos-${arch}.dmg"
+          matching_count="$(find artifacts -type f -name "$expected_dmg" | wc -l | tr -d '[:space:]')"
+          if [ "$matching_count" -ne 1 ]; then
+            echo "::error::Expected exactly one $expected_dmg; found $matching_count"
+            exit 1
+          fi
+        done
+
+        unsigned_pkg="$(find artifacts -type f -name '*-unsigned.pkg' -print -quit)"
+        if [ -n "$unsigned_pkg" ]; then
+          echo "::error::Unsigned PKG artifacts must not be published: $unsigned_pkg"
+          exit 1
+        fi
+
+        unsigned_update="$(find artifacts -type f -name '*-update-unsigned.zip' -print -quit)"
+        if [ -n "$unsigned_update" ]; then
+          echo "::error::Unsigned macOS update artifacts must not be published: $unsigned_update"
+          exit 1
+        fi
+
+        release_version="${RELEASE_TAG#v}"
+        pkg_count="$(find artifacts -type f -name '*.pkg' | wc -l | tr -d '[:space:]')"
+        if [ "$pkg_count" -ne 2 ]; then
+          echo "::error::Tagged releases require exactly two signed macOS PKGs; found $pkg_count"
+          exit 1
+        fi
+        if [ "$pkg_count" -eq 2 ]; then
+          for arch in x64 arm64; do
+            expected_pkg="ACECode-${release_version}-macos-${arch}.pkg"
+            matching_count="$(find artifacts -type f -name "$expected_pkg" | wc -l | tr -d '[:space:]')"
+            if [ "$matching_count" -ne 1 ]; then
+              echo "::error::Expected exactly one $expected_pkg; found $matching_count"
+              exit 1
+            fi
+          done
+        fi
+
+        find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.pkg' -o -name '*.dmg' -o -name '*-setup.exe' \) -print0 |
+          while IFS= read -r -d '' file; do
+            cp "$file" "release-assets/$(basename "$file")"
+          done
+
+        find artifacts -type f \( -name '*.pdb' -o -name '*.debug' \) -print0 |
+          while IFS= read -r -d '' file; do
+            relative="${file#artifacts/}"
+            artifact_name="${relative%%/*}"
+            cp "$file" "release-assets/dev_only.${artifact_name}-$(basename "$file")"
+          done
+
+        # Package dSYM directories as tar.gz
+        find artifacts -type d -name '*.dSYM' -print0 |
+          while IFS= read -r -d '' dsym; do
+            relative="${dsym#artifacts/}"
+            artifact_name="${relative%%/*}"
+            dsym_name="$(basename "$dsym")"
+            tar -czf "release-assets/dev_only.${artifact_name}-${dsym_name}.tar.gz" -C "$(dirname "$dsym")" "$dsym_name"
+          done
+
+        (
+          cd release-assets
+          LC_ALL=C find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 |
+            sort -z |
+            xargs -0 sha256sum |
+            sed 's#  \./#  #' > SHA256SUMS.txt
+        )
+
+        ls -lh release-assets/
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        body: |
+          ## 从 1.0.60 升级
+
+          1. Word 预览支持围绕鼠标位置缩放，编辑后只重绘受影响的段落，长文档更快显示。
+          2. 编辑 PowerPoint 前会检查文件是否已被其他程序修改，减少并发保存时覆盖新内容的风险。
+          3. 改进“打开所在文件夹”的定位和回退行为。
+          4. Mac 版改进应用内更新和 DMG 覆盖安装，保留原应用目录，减少 Dock 快捷方式失效。此次从旧版升级仍由旧更新器执行。
+          5. 新增内置的 acecode-release 技能，可单独提交或推送代码。更新后请重启 ACECode 以加载新技能。
+        generate_release_notes: true
+        prerelease: false
+        make_latest: 'true'
+        files: release-assets/*
+        tag_name: v1.0.61
+        target_commitish: 268660dc930bcd623c12d76b172fb93f2a4226c7
+        fail_on_unmatched_files: true
+    env:
+      RELEASE_SHA: 268660dc930bcd623c12d76b172fb93f2a4226c7
+      RELEASE_TAG: v1.0.61
+  refresh-public-downloads:
+    name: refresh public downloads
+    needs: release
+    uses: ./.github/workflows/refresh-public-downloads.yml
+    permissions:
+      contents: read
+    with:
+      release_tag: v1.0.61
+    secrets:
+      PUBLIC_SITE_DEPLOY_KEY: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
