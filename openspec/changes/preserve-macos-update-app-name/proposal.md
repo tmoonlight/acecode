@@ -22,3 +22,7 @@
 ## Impact
 
 涉及 `src/adapters/upgrade/macos_bundle.*`、`macos_app_installer.mm`、对应测试与 `docs/macos-release.md`。不改签名内容、bundle identifier、权限范围或发布配置；不自动迁移或删除旧备份。
+
+## 后续问题与范围
+
+用户反馈每次升级后 Dock 多出一个图标，权限申请者有时带长串字符。保留文件名仍会使原安装目录随旧版移动。将同一目录身份的约束扩展到内置更新和图形 DMG 覆盖安装，校验新包的应用名称与主程序名，防止从旧改名备份发起平铺更新。保留首次安装、独立 CLI、系统 PKG 和用户的 Dock、隐私设置。

@@ -78,12 +78,14 @@ fs::path filesystem_path(NSURL* url) {
 bool validate_safe_install_path(const fs::path& installed_bundle,
                                 std::string* error) {
     if (!macos_app_install_path_is_safe(installed_bundle, error)) return false;
-    const fs::path parent = installed_bundle.parent_path();
-    if (::access(parent.c_str(), W_OK | X_OK) != 0) {
-        set_error(error, "ACECode cannot modify " + parent.string() + ": " +
-                         std::strerror(errno) +
-                         "; move ACECode.app to a writable folder or install manually");
-        return false;
+    for (const auto& directory : {installed_bundle.parent_path(), installed_bundle}) {
+        if (::access(directory.c_str(), W_OK | X_OK) != 0) {
+            const int code = errno;
+            set_error(error, "ACECode cannot modify " + directory.string() + ": " +
+                             std::strerror(code) +
+                             "; install ACECode.app in a writable location");
+            return false;
+        }
     }
     return true;
 }
@@ -199,6 +201,13 @@ bool read_bundle_metadata(const fs::path& bundle,
     if (![info isKindOfClass:[NSDictionary class]]) {
         set_error(error, "ACECode.app has an unreadable Info.plist");
         return false;
+    }
+    for (NSString* key in @[@"CFBundleName", @"CFBundleDisplayName", @"CFBundleExecutable"]) {
+        if (![[info objectForKey:key] isEqual:@"ACECode"]) {
+            set_error(error, "candidate ACECode.app must declare ACECode for " +
+                             std::string([key UTF8String]));
+            return false;
+        }
     }
     id identifier_value = [info objectForKey:@"CFBundleIdentifier"];
     id version_value = [info objectForKey:@"CFBundleShortVersionString"];
@@ -360,20 +369,6 @@ bool remove_if_present(NSFileManager* file_manager,
     return true;
 }
 
-bool move_item(NSFileManager* file_manager,
-               NSURL* source,
-               NSURL* destination,
-               std::string* error) {
-    NSError* native_error = nil;
-    if (![file_manager moveItemAtURL:source toURL:destination error:&native_error]) {
-        set_error(error, "cannot move " + filesystem_path(source).string() + " to " +
-                         filesystem_path(destination).string() + ": " +
-                         ns_error_text(native_error));
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 bool preflight_macos_app_update(const fs::path& installed_bundle,
@@ -412,68 +407,45 @@ bool install_macos_app_update(const fs::path& installed_bundle,
         if (!validate_safe_install_path(installed_bundle, error)) return false;
 
         NSFileManager* file_manager = [NSFileManager defaultManager];
-        NSURL* installed_url = file_url(installed_bundle, YES);
         NSURL* candidate_url = file_url(candidate_bundle, YES);
-        // The old bundle may still own running processes until restart. Keep
-        // its actual app name stable for macOS permission/display-name lookup.
         MacosAppUpdateWorkspace workspace(applications_dir /
             generated_file_name(".acecode_update_" + std::string([[[NSUUID UUID] UUIDString] UTF8String])));
         if (!workspace.create(error)) return false;
-        const fs::path temporary_path = workspace.staged_bundle();
+        // Until the exchange this slot contains the new app. Afterwards it
+        // holds the old, potentially still running, signed ACECode.app.
         const fs::path previous_path = workspace.previous_bundle();
-        NSURL* temporary_url = file_url(temporary_path, YES);
         NSURL* previous_url = file_url(previous_path, YES);
-        if (!installed_url || !candidate_url || !temporary_url || !previous_url) {
+        if (!candidate_url || !previous_url) {
             set_error(error, "macOS update paths cannot be represented safely");
             return false;
         }
+        const auto remove_candidate = [&] {
+            std::string cleanup_error;
+            remove_if_present(file_manager, previous_url, &cleanup_error);
+            record("macos_candidate_cleanup", {{"error", cleanup_error}});
+        };
 
         NSError* native_error = nil;
         record("macos_candidate_copy", {{"source", candidate_bundle.u8string()},
-                                       {"destination", temporary_path.u8string()}});
+                                       {"destination", previous_path.u8string()}});
         if (![file_manager copyItemAtURL:candidate_url
-                                   toURL:temporary_url
+                                   toURL:previous_url
                                    error:&native_error]) {
-            std::string ignored;
-            remove_if_present(file_manager, temporary_url, &ignored);
-            record("macos_candidate_cleanup", {{"error", ignored}});
+            remove_candidate();
             set_error(error, "cannot copy the staged ACECode.app beside the installation: " +
                              ns_error_text(native_error));
             return false;
         }
         record("macos_candidate_verification");
-        if (!authenticate_candidate(installed_bundle, temporary_path,
-                                    expected_version, error)) {
-            std::string ignored;
-            remove_if_present(file_manager, temporary_url, &ignored);
-            record("macos_candidate_cleanup", {{"error", ignored}});
+        if (!authenticate_candidate(installed_bundle, previous_path, expected_version, error)) {
+            remove_candidate();
             return false;
         }
 
-        record("macos_backup_move", {{"source", installed_bundle.u8string()},
-                                    {"destination", previous_path.u8string()}});
-        if (!move_item(file_manager, installed_url, previous_url, error)) {
-            std::string ignored;
-            remove_if_present(file_manager, temporary_url, &ignored);
-            record("macos_candidate_cleanup", {{"error", ignored}});
-            return false;
-        }
-
-        std::string move_error;
-        record("macos_replace", {{"source", temporary_path.u8string()},
-                                {"destination", installed_bundle.u8string()}});
-        if (!move_item(file_manager, temporary_url, installed_url, &move_error)) {
-            std::string rollback_error;
-            const bool rolled_back = move_item(
-                file_manager, previous_url, installed_url, &rollback_error);
-            record("macos_rollback", {{"cause", move_error}, {"restored", rolled_back},
-                                     {"error", rollback_error}});
-            std::string ignored;
-            remove_if_present(file_manager, temporary_url, &ignored);
-            record("macos_candidate_cleanup", {{"error", ignored}});
-            set_error(error, move_error + (rolled_back
-                ? "; previous ACECode.app was restored"
-                : "; rollback also failed: " + rollback_error));
+        record("macos_replace", {{"source", (previous_path / "Contents").u8string()},
+                                {"destination", (installed_bundle / "Contents").u8string()}});
+        if (!workspace.exchange_contents(installed_bundle, error)) {
+            remove_candidate();
             return false;
         }
 
@@ -482,37 +454,16 @@ bool install_macos_app_update(const fs::path& installed_bundle,
         if (!validate_safe_install_path(installed_bundle, &final_error) ||
             !authenticate_candidate(previous_path, installed_bundle,
                                     expected_version, &final_error)) {
-            std::string cleanup_error;
-            const fs::path failed_path = workspace.failed_bundle();
-            NSURL* failed_url = file_url(failed_path, YES);
-            bool moved_failed = failed_url &&
-                move_item(file_manager, installed_url, failed_url, &cleanup_error);
-            if (!moved_failed) {
-                std::string removal_error;
-                if (remove_if_present(file_manager, installed_url, &removal_error)) {
-                    moved_failed = true;
-                } else if (cleanup_error.empty()) {
-                    cleanup_error = std::move(removal_error);
-                } else {
-                    cleanup_error += "; cannot remove invalid replacement: " +
-                                     removal_error;
-                }
-            }
             std::string rollback_error;
-            const bool rolled_back = moved_failed &&
-                move_item(file_manager, previous_url, installed_url, &rollback_error);
-            record("macos_rollback", {{"cause", final_error}, {"restored", rolled_back},
-                {"cleanup_error", cleanup_error}, {"error", rollback_error}});
-            if (moved_failed) {
-                std::string ignored;
-                remove_if_present(file_manager, failed_url, &ignored);
-                record("macos_failed_bundle_cleanup", {{"error", ignored}});
-            }
+            const bool restored = workspace.exchange_contents(installed_bundle, &rollback_error);
+            record("macos_rollback", {{"cause", final_error}, {"restored", restored},
+                                     {"error", rollback_error}, {"backup", previous_path.u8string()}});
+            if (restored) remove_candidate();
             set_error(error, "installed ACECode.app failed final validation: " +
-                             final_error + (rolled_back
+                             final_error + (restored
                     ? "; previous ACECode.app was restored"
-                    : "; rollback failed: " +
-                        (rollback_error.empty() ? cleanup_error : rollback_error)));
+                    : "; rollback failed: " + rollback_error +
+                      "; previous ACECode.app retained at " + previous_path.u8string()));
             return false;
         }
 

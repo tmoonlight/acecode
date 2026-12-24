@@ -1,15 +1,21 @@
 #include "macos_bundle.hpp"
 
 #include "utils/encoding.hpp"
+#include "utils/text.hpp"
+#ifdef __APPLE__
+#include "platform/process/unique_resources.hpp"
+#endif
 
-#include <algorithm>
 #include <cerrno>
-#include <cctype>
 #include <utility>
 #include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#endif
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <stdio.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -47,32 +53,57 @@ MacosAppUpdateWorkspace::MacosAppUpdateWorkspace(fs::path root)
 MacosAppUpdateWorkspace::~MacosAppUpdateWorkspace() {
     if (!owns_root_) return;
     // remove (not remove_all) deliberately leaves every nonempty directory.
-    for (const auto& directory : {staged_bundle().parent_path(),
-            previous_bundle().parent_path(), failed_bundle().parent_path(), root_}) {
+    for (const auto& directory : {previous_bundle().parent_path(), root_}) {
         std::error_code ec;
         if (is_real_directory(directory)) fs::remove(directory, ec);
     }
-}
-
-fs::path MacosAppUpdateWorkspace::staged_bundle() const {
-    return root_ / "staging" / "ACECode.app";
 }
 
 fs::path MacosAppUpdateWorkspace::previous_bundle() const {
     return root_ / "previous" / "ACECode.app";
 }
 
-fs::path MacosAppUpdateWorkspace::failed_bundle() const {
-    return root_ / "failed" / "ACECode.app";
+#ifdef __APPLE__
+bool MacosAppUpdateWorkspace::exchange_contents(const fs::path& installed,
+                                                std::string* error) const {
+    if (!owns_root_ || installed.parent_path() != root_.parent_path() ||
+        !macos_app_install_path_is_safe(installed)) {
+        if (error) *error = "unsafe macOS application exchange paths";
+        return false;
+    }
+    // Dock bookmarks refer to the directory itself. Anchor both ends before
+    // swapping only the signed payload, never the installed .app directory.
+    const auto open_bundle = [](const fs::path& path) {
+        return platform::UniqueFd(::open(path.c_str(),
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    };
+    const auto app = open_bundle(installed);
+    const auto peer = open_bundle(previous_bundle());
+    const auto has_contents = [](int fd) {
+        struct stat info{};
+        return ::fstatat(fd, "Contents", &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+               S_ISDIR(info.st_mode);
+    };
+    if (!app || !peer || !has_contents(app.get()) || !has_contents(peer.get())) {
+        if (error) *error = "both ACECode.app bundles must have real Contents directories";
+        return false;
+    }
+    if (::renameatx_np(app.get(), "Contents", peer.get(), "Contents", RENAME_SWAP) != 0) {
+        const std::error_code ec(errno, std::generic_category());
+        if (error) *error = "cannot exchange ACECode.app contents: " +
+            ensure_utf8(ec.message()) + "; install manually in a writable location";
+        return false;
+    }
+    return true;
 }
+#endif
 
 bool MacosAppUpdateWorkspace::create(std::string* error) {
     if (owns_root_) {
         if (error) *error = "macOS update directory is already in use";
         return false;
     }
-    for (const auto& directory : {root_, staged_bundle().parent_path(),
-            previous_bundle().parent_path(), failed_bundle().parent_path()}) {
+    for (const auto& directory : {root_, previous_bundle().parent_path()}) {
         std::error_code ec;
 #ifdef _WIN32
         const bool created = fs::create_directory(directory, ec);
@@ -102,11 +133,10 @@ bool macos_app_install_path_is_safe(const fs::path& bundle, std::string* error) 
     if (!bundle.is_absolute() || bundle != bundle.lexically_normal() ||
         bundle.filename() != "ACECode.app") return reject();
     for (const auto& component : bundle.parent_path()) {
-        std::string name = component.string();
-        std::transform(name.begin(), name.end(), name.begin(),
-            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const auto name = utils::ascii_lower(component.string());
         if (name == "apptranslocation" || name.rfind(".acecode-update-", 0) == 0 ||
             name.rfind(".acecode_update_", 0) == 0 ||
+            name.rfind(".acecode-stage-", 0) == 0 ||
             fs::path(name).extension() == ".app") return reject();
     }
     std::error_code ec;
@@ -128,7 +158,7 @@ std::optional<fs::path> macos_app_bundle_from_executable(
     const fs::path app_dir = contents_dir.parent_path();
     if (macos_dir.filename() != "MacOS" ||
         contents_dir.filename() != "Contents" ||
-        app_dir.filename() != "ACECode.app") {
+        utils::ascii_lower(app_dir.extension().string()) != ".app") {
         return std::nullopt;
     }
     return app_dir;

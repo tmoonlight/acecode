@@ -25,3 +25,14 @@
 ## Migration Plan
 
 随常规版本发布，不在本任务发布或提交。不重命名或删除历史 `.ACECode-<UUID>.previous.app`；文档记录新旧两类备份。Mac 验收覆盖更新完成但未重启时触发文件权限、重启后申请及回滚故障。
+
+## 后续修订：Dock 与权限申请者
+
+macOS 26.3 临时目录中对签名应用副本测试，整包搬移、整包交换及 Foundation 替换均使原书签标为 stale；只交换 Contents 时目录文件编号不变，原书签无需更新。该结果说明了固定项可能失效的机制，不能证明所有用户的 Dock 或权限弹窗表现。见 [Apple NSURL 书签](https://developer.apple.com/documentation/foundation/nsurl?language=objc)。旧代码曾将运行中的应用改名为含 UUID 的 .app。当前桌面托管 daemon 直接启动，辅助程序的实际权限归属仍由系统判定。
+
+下列决定取代先前的两步移动和三个槽位设计，并扩展到图形安装器的替换操作。
+
+- 正式 ACECode.app 的路径及目录文件编号始终不变。同卷私有目录的 previous/ACECode.app 先承载已复验的候选，使用 Darwin RENAME_SWAP 一次交换两份真实目录的完整 Contents，旧程序、签名、票据与资源一起进入具名备份。图形安装器使用自己的私有 ACECode.app，成功后按现有策略清理。禁止直接改写正在运行的可执行文件。
+- 完成交换后再次校验。失败则反向交换；恢复也失败时，保留两份应用并报告旧版路径。交换不可用或无权修改时保持原装应用，提示手动安装。首次安装仍直接移动已验证的整包。
+- 新包的 CFBundleName、CFBundleDisplayName、CFBundleExecutable 均须为 ACECode。旧版带随机名称的 .app 仍被识别为应用布局，由位置检查拒绝，避免进入平铺 CLI 路径。不修改签名、权限、系统数据库或用户旧备份。
+- 保留原有重启流程，升级后从启动时记录的正式路径启动。旧版本执行的升级仍使用旧逻辑。已经指向备份的 Dock 项需重新固定一次。权限弹窗在独立账号或虚拟机验证，不重置用户权限。

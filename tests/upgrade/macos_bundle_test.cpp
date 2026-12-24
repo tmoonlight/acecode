@@ -1,6 +1,7 @@
 #include "upgrade/macos_bundle.hpp"
 #ifdef __APPLE__
 #include "upgrade/macos_app_installer.hpp"
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -65,6 +66,15 @@ TEST(MacosBundleLayout, FindsEnclosingBundleOnlyForBundledDaemon) {
         fs::path("ACECode.app/Contents/MacOS/acecode-daemon")));
 }
 
+TEST(MacosBundleLayout, RenamedBackupIsNeverTreatedAsAStandaloneCli) {
+    const fs::path backup = "/Users/test/Applications/.ACECode-1234.previous.app";
+    const auto found = acecode::upgrade::macos_app_bundle_from_executable(
+        backup / "Contents" / "MacOS" / "acecode-daemon");
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(*found, backup);
+    EXPECT_FALSE(acecode::upgrade::macos_app_install_path_is_safe(*found));
+}
+
 TEST(MacosBundleLayout, FindsDirectAndSingleWrapperStagedApps) {
     TempDir direct("acecode-macos-stage-direct");
     create_bundle(direct.path() / "ACECode.app");
@@ -124,6 +134,8 @@ TEST(MacosBundleInstallPath, RejectsUnsafeLocations) {
     const fs::path root = fs::canonical(temp.path());
     for (const auto& relative : {"Other.app", "Outer.app/ACECode.app",
                                  "Outer.APP/Tools/ACECode.app",
+                                 ".acecode-stage-test/ACECode.app",
+                                 ".acecode_update_test/previous/ACECode.app",
                                  "AppTranslocation/id/d/ACECode.app"}) {
         const fs::path installed = root / relative;
         create_bundle(installed);
@@ -159,19 +171,12 @@ TEST(MacosAppUpdateWorkspace, KeepsAppNamesAndCleansCancelledEmptyWorkspace) {
         acecode::upgrade::MacosAppUpdateWorkspace workspace(root);
         std::string error;
         ASSERT_TRUE(workspace.create(&error)) << error;
-        for (const auto& app : {workspace.staged_bundle(), workspace.previous_bundle(),
-                               workspace.failed_bundle()}) {
-            EXPECT_EQ(app.filename(), "ACECode.app");
-            EXPECT_EQ(app.parent_path().parent_path(), root);
-            EXPECT_TRUE(fs::is_directory(app.parent_path()));
+        const auto app = workspace.previous_bundle();
+        EXPECT_EQ(app, root / "previous" / "ACECode.app");
+        EXPECT_TRUE(fs::is_directory(app.parent_path()));
 #ifndef _WIN32
-            EXPECT_EQ(fs::status(app.parent_path()).permissions() & fs::perms::all,
-                      fs::perms::owner_all);
-#endif
-        }
-        EXPECT_NE(workspace.staged_bundle(), workspace.previous_bundle());
-        EXPECT_NE(workspace.previous_bundle(), workspace.failed_bundle());
-#ifndef _WIN32
+        EXPECT_EQ(fs::status(app.parent_path()).permissions() & fs::perms::all,
+                  fs::perms::owner_all);
         EXPECT_EQ(fs::status(root).permissions() & fs::perms::all, fs::perms::owner_all);
 #endif
         EXPECT_FALSE(workspace.create(&error));
@@ -202,93 +207,112 @@ TEST(MacosAppUpdateWorkspace, DoesNotAdoptExistingDirectoryOrSymlink) {
     }
     EXPECT_TRUE(fs::is_symlink(alias));
     EXPECT_TRUE(fs::is_regular_file(existing / "sentinel"));
-    EXPECT_FALSE(fs::exists(existing / "staging"));
+    EXPECT_FALSE(fs::exists(existing / "previous"));
 }
 
-TEST(MacosAppUpdateWorkspace, ReplacementRetainsNamedBackupAndRejectsItsSelfUpdate) {
-    TempDir temp("acecode-macos-update-replace");
-    const fs::path parent = fs::canonical(temp.path());
-    const fs::path installed = parent / "ACECode.app";
-    const fs::path root = parent / ".acecode-update-test";
-    create_bundle(installed);
-    write_file(installed / "old-version");
+TEST(MacosAppUpdateWorkspace, PreservesNamedBackupAndRejectsItsSelfUpdate) {
+    TempDir temp("acecode-macos-update-preserve");
+    const fs::path root = fs::canonical(temp.path()) / ".acecode-update-test";
     fs::path backup;
     {
         acecode::upgrade::MacosAppUpdateWorkspace workspace(root);
         ASSERT_TRUE(workspace.create());
-        create_bundle(workspace.staged_bundle());
-        write_file(workspace.staged_bundle() / "new-version");
         backup = workspace.previous_bundle();
-        fs::rename(installed, backup);
-        fs::rename(workspace.staged_bundle(), installed);
-        EXPECT_TRUE(acecode::upgrade::macos_app_install_path_is_safe(installed));
-        EXPECT_FALSE(acecode::upgrade::macos_app_install_path_is_safe(backup));
-    }
-    EXPECT_TRUE(fs::is_regular_file(installed / "new-version"));
-    EXPECT_TRUE(fs::is_regular_file(backup / "old-version"));
-    EXPECT_EQ(backup.filename(), "ACECode.app");
-    EXPECT_FALSE(fs::exists(root / "staging"));
-    EXPECT_FALSE(fs::exists(root / "failed"));
-}
-
-TEST(MacosAppUpdateWorkspace, SuccessfulRollbackRestoresOriginalAndCleansContainers) {
-    TempDir temp("acecode-macos-update-rollback");
-    const fs::path parent = fs::canonical(temp.path());
-    const fs::path installed = parent / "ACECode.app";
-    const fs::path root = parent / ".acecode-update-test";
-    create_bundle(installed);
-    write_file(installed / "old-version");
-    {
-        acecode::upgrade::MacosAppUpdateWorkspace workspace(root);
-        ASSERT_TRUE(workspace.create());
-        create_bundle(workspace.staged_bundle());
-        fs::rename(installed, workspace.previous_bundle());
-        fs::rename(workspace.staged_bundle(), installed);
-        // Final validation rejects the new app: isolate it, restore the old
-        // app, then let the installer remove the rejected candidate explicitly.
-        fs::rename(installed, workspace.failed_bundle());
-        fs::rename(workspace.previous_bundle(), installed);
-        fs::remove_all(workspace.failed_bundle());
-    }
-    EXPECT_TRUE(fs::is_regular_file(installed / "old-version"));
-    EXPECT_FALSE(fs::exists(root));
-}
-
-TEST(MacosAppUpdateWorkspace, FailedRollbackPreservesEveryRemainingCopy) {
-    TempDir temp("acecode-macos-update-preserve");
-    const fs::path root = fs::canonical(temp.path()) / ".acecode-update-test";
-    fs::path backup, failed;
-    {
-        acecode::upgrade::MacosAppUpdateWorkspace workspace(root);
-        ASSERT_TRUE(workspace.create());
-        backup = workspace.previous_bundle();
-        failed = workspace.failed_bundle();
         create_bundle(backup);
-        create_bundle(failed);
-        write_file(backup / "old-version");
-        write_file(failed / "new-version");
     }
-    EXPECT_TRUE(fs::is_regular_file(backup / "old-version"));
-    EXPECT_TRUE(fs::is_regular_file(failed / "new-version"));
-    EXPECT_EQ(failed.filename(), "ACECode.app");
-    EXPECT_FALSE(fs::exists(root / "staging"));
+    EXPECT_TRUE(fs::is_regular_file(backup / "Contents" / "Info.plist"));
+    EXPECT_FALSE(acecode::upgrade::macos_app_install_path_is_safe(backup));
 }
 
 #ifdef __APPLE__
-TEST(MacosBundleInstaller, UnwritableParentFailsWithoutMutation) {
+TEST(MacosAppUpdateWorkspace, RepeatedExchangeKeepsDirectoryAndMovesCompletePayload) {
+    TempDir temp("acecode-macos-update-replace");
+    const fs::path parent = fs::canonical(temp.path());
+    const fs::path installed = parent / "ACECode.app";
+    create_bundle(installed);
+    write_file(installed / "Contents" / "version-0");
+    struct stat original{};
+    ASSERT_EQ(::stat(installed.c_str(), &original), 0);
+    for (int version = 1; version <= 2; ++version) {
+        acecode::upgrade::MacosAppUpdateWorkspace workspace(
+            parent / (".acecode_update_" + std::to_string(version)));
+        ASSERT_TRUE(workspace.create());
+        const auto backup = workspace.previous_bundle();
+        create_bundle(backup);
+        const auto previous = "version-" + std::to_string(version - 1);
+        const auto next = "version-" + std::to_string(version);
+        write_file(backup / "Contents" / next);
+        std::string error;
+        ASSERT_TRUE(workspace.exchange_contents(installed, &error)) << error;
+        struct stat current{};
+        ASSERT_EQ(::stat(installed.c_str(), &current), 0);
+        EXPECT_EQ(current.st_ino, original.st_ino);
+        EXPECT_TRUE(fs::exists(installed / "Contents" / next));
+        EXPECT_FALSE(fs::exists(installed / "Contents" / previous));
+        EXPECT_TRUE(fs::exists(backup / "Contents" / previous));
+        EXPECT_FALSE(fs::exists(backup / "Contents" / next));
+        EXPECT_FALSE(acecode::upgrade::macos_app_install_path_is_safe(backup));
+    }
+}
+
+TEST(MacosAppUpdateWorkspace, ReverseExchangeRestoresOriginalAndCleansContainers) {
+    TempDir temp("acecode-macos-update-rollback");
+    const fs::path parent = fs::canonical(temp.path());
+    const fs::path installed = parent / "ACECode.app";
+    const fs::path root = parent / ".acecode_update_test";
+    create_bundle(installed);
+    write_file(installed / "Contents" / "old");
+    {
+        acecode::upgrade::MacosAppUpdateWorkspace workspace(root);
+        ASSERT_TRUE(workspace.create());
+        create_bundle(workspace.previous_bundle());
+        ASSERT_TRUE(workspace.exchange_contents(installed));
+        ASSERT_FALSE(fs::exists(installed / "Contents" / "old"));
+        ASSERT_TRUE(workspace.exchange_contents(installed));
+        fs::remove_all(workspace.previous_bundle());
+    }
+    EXPECT_TRUE(fs::exists(installed / "Contents" / "old"));
+    EXPECT_FALSE(fs::exists(root));
+}
+
+TEST(MacosAppUpdateWorkspace, UnsafeContentsStopsExchangeAndPreservesBackup) {
+    TempDir temp("acecode-macos-update-unsafe");
+    const fs::path parent = fs::canonical(temp.path());
+    const fs::path installed = parent / "ACECode.app";
+    create_bundle(installed);
+    write_file(installed / "Contents" / "old");
+    fs::path backup;
+    {
+        acecode::upgrade::MacosAppUpdateWorkspace workspace(parent / ".acecode_update_test");
+        ASSERT_TRUE(workspace.create());
+        backup = workspace.previous_bundle();
+        create_bundle(backup);
+        ASSERT_TRUE(workspace.exchange_contents(installed));
+        fs::rename(installed / "Contents", parent / "outside");
+        fs::create_directory_symlink(parent / "outside", installed / "Contents");
+        EXPECT_FALSE(workspace.exchange_contents(installed));
+    }
+    EXPECT_TRUE(fs::is_symlink(installed / "Contents"));
+    EXPECT_TRUE(fs::exists(backup / "Contents" / "old"));
+    EXPECT_FALSE(fs::exists(parent / "outside" / "old"));
+}
+
+TEST(MacosBundleInstaller, UnwritableParentOrBundleFailsWithoutMutation) {
     if (::geteuid() == 0) GTEST_SKIP() << "root bypasses directory permissions";
     TempDir temp("acecode-macos-read-only-parent");
     const fs::path parent = fs::canonical(temp.path()) / "Read Only";
     const fs::path installed = parent / "ACECode.app";
     create_bundle(installed);
-    fs::permissions(parent, fs::perms::owner_read | fs::perms::owner_exec);
-    std::string error;
-    const bool accepted = acecode::upgrade::preflight_macos_app_update(
-        installed, installed, "9.9.9", &error);
-    fs::permissions(parent, fs::perms::owner_all);
-    EXPECT_FALSE(accepted);
-    EXPECT_NE(error.find("cannot modify"), std::string::npos) << error;
-    EXPECT_TRUE(fs::is_directory(installed));
+    for (const auto& directory : {parent, installed}) {
+        fs::permissions(directory, fs::perms::owner_read | fs::perms::owner_exec);
+        std::string error;
+        const bool accepted = acecode::upgrade::preflight_macos_app_update(
+            installed, installed, "9.9.9", &error);
+        fs::permissions(directory, fs::perms::owner_all);
+        EXPECT_FALSE(accepted);
+        EXPECT_NE(error.find("cannot modify " + directory.string()), std::string::npos) << error;
+        EXPECT_TRUE(fs::is_directory(installed));
+    }
 }
 
 TEST(MacosBundleInstaller, ArbitraryInstallPathStillRequiresSignatureWithoutMutation) {
