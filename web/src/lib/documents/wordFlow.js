@@ -3,7 +3,7 @@
 // 预览库只在分页符处换页,两个分页符之间的内容画成一张长页。这里量出每一块、每一行画在哪里,在该换页的地方撑开一段空白,
 // 再在后面垫上一张张白纸。段落和表格仍是原来那一个元素,没有被切成两半:选中、批注、就地改字都不受影响。
 //
-// - 先全部读完再写,只引起一次重排。缩放或内容变了就从头再来一遍。
+// - 先全部读完再写,只引起一次重排。内容变了就从头再来一遍;放大缩小是整体变换(useWordZoom.js),断页的位置不变。
 // - 规则照 Word:一段至少留两行在一页上;「与下段同页」「段中不分页」;标题行在下一页重复;一行单元格太高时从中间断开。
 // - 比一页还高又断不开的(大图、分栏),那一页跟着变高。
 import { PARAGRAPH_ATTRIBUTE } from './wordParagraphs.js';
@@ -130,7 +130,7 @@ class Flow {
       if (from === first && opened) from = index;
       const { element: moved, rect: { top } } = items[from];
       const previous = items.slice(0, from).findLast((item) => item.rect.height);
-      const before = (previous ? previous.rect.bottom : top - px(getComputedStyle(moved).marginTop) * this.scale) + this.shift;
+      const before = (previous ? previous.rect.bottom : top - px(getComputedStyle(moved).marginTop)) + this.shift;
       this.turn(top);
       this.writes.push({ kind: 'block', element: moved, space: top + this.shift - before });
       index = from - 1;
@@ -270,24 +270,23 @@ function clear(host) {
 
 function measure(page) {
   const box = page.getBoundingClientRect();
-  const scale = box.width / px(page.style.width);
   const articles = [...page.querySelectorAll(':scope > article')];
-  if (!Number.isFinite(scale) || !scale || !articles.length || !page.style.minHeight) return null;
-  const height = px(page.style.minHeight) * scale;
+  if (!articles.length || !page.style.minHeight) return null;
+  const height = px(page.style.minHeight);
   if (box.height <= height + TOLERANCE) return null;
   const footer = page.querySelector(':scope > footer');
   const contents = [...page.children].filter((element) => element.localName !== 'header' && element !== footer && !element.hasAttribute(ADDED));
   const top = articles[0].getBoundingClientRect().top - box.top;
   const below = box.bottom - contents.at(-1).getBoundingClientRect().bottom;
   const room = height - top - below;
-  if (room < MIN_ROOM * scale) return null;
-  const flow = new Flow({ top, height, room, between: SPACE_BETWEEN * scale });
-  Object.assign(flow, { origin: box.top, left: box.left, scale });
+  if (room < MIN_ROOM) return null;
+  const flow = new Flow({ top, height, room, between: SPACE_BETWEEN });
+  Object.assign(flow, { origin: box.top, left: box.left });
   for (const element of contents) {
     const single = element.localName !== 'article' || Number(getComputedStyle(element).columnCount) > 1;
     flow.run(single ? [{ element, rect: flow.rectOf(element) }] : flow.itemsOf(element));
   }
-  return flow.sheets.length > 1 || flow.sheets[0].height > height + TOLERANCE ? { page, flow, scale } : null;
+  return flow.sheets.length > 1 || flow.sheets[0].height > height + TOLERANCE ? { page, flow } : null;
 }
 
 const markAdded = (element) => {
@@ -302,8 +301,9 @@ const added = (name, className, style = {}) => {
   return element;
 };
 
-function write({ page, flow, scale }) {
-  const size = (value) => `${value / scale}px`;
+const size = (value) => `${value}px`;
+
+function write({ page, flow }) {
   const { backgroundColor } = page.style; // 文档自己的底色画在纸上,不画在两张纸之间
   // 从后往前:同一段文字里靠前的位置不受影响。
   for (const { kind, element, at, space, heads, spanning } of flow.writes.reverse()) {
@@ -341,16 +341,18 @@ function write({ page, flow, scale }) {
   page.append(...flow.strips.flatMap(({ top, bottom, paper, next, left, width, shaded }) => {
     const background = `linear-gradient(${white} ${size(paper - top)}, ${GAP_COLOR} 0 ${size(next - top)}, ${white} 0)`;
     const strip = (from, wide) => added('i', 'ace-word-strip', { top: size(top), height: size(bottom - top), left: size(from), width: size(wide), background });
-    const edge = LINE_COVER * scale;
-    return shaded ? [strip(left, width)] : [strip(left - edge, edge * 2), strip(left + width - edge, edge * 2)];
+    return shaded ? [strip(left, width)] : [strip(left - LINE_COVER, LINE_COVER * 2), strip(left + width - LINE_COVER, LINE_COVER * 2)];
   }), ...flow.strips.map(({ top, bottom, left, width, line }) => (
     added('i', 'ace-word-strip', { top: size(top), height: size(bottom - top), left: size(left), width: size(width), borderTop: line, borderBottom: line }))));
 }
 
-// 内容已经放进页面以后调用;缩放变了再调用一次。返回 false 表示现在量不出大小(面板没展开)。
+// 内容已经放进页面以后调用。返回 false 表示现在量不出大小(面板没展开)。
 export function layoutWord(content) {
   const { host, marks } = content;
   if (!host.querySelector(PAGE)?.getBoundingClientRect().width) return false;
+  const holder = host.closest('.ace-word-holder')?.style; // 放大缩小的那一层(useWordZoom.js)
+  const transform = holder?.transform;
+  if (holder) holder.transform = 'none'; // 按原大量,断页的位置与正看着的缩放无关
   if (!content.lined) {
     setLines(host, marks ?? new Map());
     content.lined = true;
@@ -359,11 +361,9 @@ export function layoutWord(content) {
   const plans = [...host.querySelectorAll(PAGE)].map((page) => measure(page) ?? { page });
   plans.filter(({ flow }) => flow).forEach(write);
   if (content.running?.length) {
-    const scale = plans.find((plan) => plan.scale)?.scale ?? 1;
-    placeRunning(plans.map(({ page, flow }) => ({ page, sheets: flow?.sheets ?? [{ top: 0, height: page.getBoundingClientRect().height }], covered: !!flow?.strips.length })), content, {
-      markAdded, size: (value) => `${value / scale}px`,
-    });
+    placeRunning(plans.map(({ page, flow }) => ({ page, sheets: flow?.sheets ?? [{ top: 0, height: page.getBoundingClientRect().height }], covered: !!flow?.strips.length })), content, { markAdded, size });
   }
+  if (holder) holder.transform = transform;
   return true;
 }
 

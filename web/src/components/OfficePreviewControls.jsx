@@ -52,9 +52,9 @@ export function useOfficePreviewZoom(identity = '', surfaceRef = null) {
   };
 }
 
-export function officeZoomActions(zoom, zoomIn, zoomOut) {
+export function officeZoomActions(zoom, zoomIn, zoomOut, [min, max] = [OFFICE_PREVIEW_ZOOM_MIN, OFFICE_PREVIEW_ZOOM_MAX]) {
   return [
-    { label: '缩小', icon: 'ZoomOut', disabled: zoom <= OFFICE_PREVIEW_ZOOM_MIN, onSelect: zoomOut },
-    { label: '放大', icon: 'ZoomIn', disabled: zoom >= OFFICE_PREVIEW_ZOOM_MAX, onSelect: zoomIn },
+    { label: '缩小', icon: 'ZoomOut', disabled: zoom <= min, onSelect: zoomOut },
+    { label: '放大', icon: 'ZoomIn', disabled: zoom >= max, onSelect: zoomIn },
   ];
 }

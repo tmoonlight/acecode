@@ -3,7 +3,8 @@ import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore, readFile } from './documentStore.js';
 import { relocateInput, setText } from './wordEdits.js';
 import { paragraphMarks, recordLines } from './wordLines.js';
-import { arrangePages, nameDefaultStyle } from './wordPages.js';
+import { releaseImages, shareImages } from './wordImages.js';
+import { arrangePages, completeSections, nameDefaultStyle } from './wordPages.js';
 import { arrangeRunning, renderRunning } from './wordRunning.js';
 import { markParagraphs } from './wordParagraphs.js';
 
@@ -25,10 +26,21 @@ const WORD_OPTIONS = Object.freeze({
 let sheetTools = null;
 
 // 先画在页面外面,画好了整块换上去:自动更新时不闪、滚动位置不跳,画到一半失败时旧内容还在。
-export async function prepareWord({ blob, prefix, outline }) {
+export async function prepareWord(file, shown) {
   const { parseAsync, renderDocument } = await import('docx-preview');
-  const parsed = await parseAsync(blob, WORD_OPTIONS);
+  const parsed = await parseAsync(file.blob, WORD_OPTIONS);
+  const images = shareImages(parsed, shown?.images);
+  try {
+    return { ...await drawWord(parsed, renderDocument, file), images };
+  } catch (error) {
+    releaseImages(images, shown?.images);
+    throw error;
+  }
+}
+
+async function drawWord(parsed, renderDocument, { prefix, outline }) {
   nameDefaultStyle(parsed);
+  completeSections(parsed);
   const sections = arrangeRunning(parsed);
   const { placed, pageSections } = arrangePages(parsed);
   recordLines(parsed, placed);
@@ -72,6 +84,7 @@ const KINDS = {
   word: {
     read: readWord,
     prepare: prepareWord,
+    release: (content, kept) => releaseImages(content.images, kept?.images),
     relocateInput,
     // 改字时页面上已经是新的样子,输入框关掉之后再照文件重画;改格式的要马上重画。
     patch: (content, _, op) => { if (op?.show) content.stale = true; return !!op?.show; },

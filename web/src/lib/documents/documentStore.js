@@ -33,12 +33,14 @@ export class DocumentStore {
   // relocateInput(content, input, typing) 在新内容里重新找到输入框打开的地方,找不到返回 null;typing 是里面有没保存的内容。
   // patch(content, done, op) 自己的修改存上了,把动过的地方就地换上;要整份重画时返回 false。
   // commit(content, input) 把输入变成一次修改(见 save),没什么可存时返回 null。
-  constructor(api, cwd, path, { read = readFile, prepare, relocateInput = (_, input, typing) => (typing ? input : null), patch = () => false, commit = () => null }) {
+  // release(content, kept) content 不再显示了,释放它占着的东西;kept 是接着显示的那份,两份共用的不能放。
+  constructor(api, cwd, path, { read = readFile, prepare, release = () => {}, relocateInput = (_, input, typing) => (typing ? input : null), patch = () => false, commit = () => null }) {
     this.api = api;
     this.cwd = cwd;
     this.path = path;
     this.read = read;
     this.prepare = prepare;
+    this.release = release;
     this.relocateInput = relocateInput;
     this.patch = patch;
     this.commit = commit;
@@ -92,10 +94,11 @@ export class DocumentStore {
     const token = this.loadToken = {};
     const shown = this.revision;
     let revision = known;
+    let content = null;
     try {
       const file = await this.read(this.api, this.cwd, this.path);
       revision = file.revision;
-      const content = await this.prepare(file, this.content);
+      content = await this.prepare(file, this.content);
       while (this.held?.(own) && this.loadToken === token && !this.disposed) await new Promise((resolve) => { setTimeout(resolve, HELD_RETRY_MS); });
       if (this.loadToken !== token || this.disposed) return;
       if (!own && (this.saving || this.revision !== shown)) return; // 读的这会儿自己又改了,读到的是旧的
@@ -112,11 +115,14 @@ export class DocumentStore {
       if (this.status === 'ready' && this.brokenReads < MAX_BROKEN_READS) return;
       this.status = 'error';
       this.loadError = error;
+    } finally {
+      if (content && content !== this.content) this.release(content, this.content); // 画好了却没换上
     }
     this.emit();
   }
 
   adopt(file, content) {
+    if (this.content) this.release(this.content, content);
     this.content = content;
     this.canUndo = !!file.undo;
     this.canRedo = !!file.redo;
@@ -373,5 +379,6 @@ export class DocumentStore {
     this.disposed = true;
     this.giveUp?.();
     this.listeners.clear();
+    if (this.content) this.release(this.content, null);
   }
 }

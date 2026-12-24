@@ -30,6 +30,7 @@ import './documents/documents.test.js';
 import './documents/sheetView.test.js';
 import './documents/wordEdits.test.js';
 import './documents/wordPages.test.js';
+import './documents/wordZoom.test.js';
 import './documentActions.test.js';
 import './desktopOfficePreferences.test.js';
 import './questionPicker.test.js';

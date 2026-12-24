@@ -7908,21 +7908,6 @@ div.ace-markdown-opaque > div.ace-markdown-opaque-rendered {
   background: var(--ace-surface);
   color: var(--ace-fg);
 }
-.ace-side-docx-preview {
-  padding: 16px;
-}
-.ace-side-docx-renderer {
-  width: 100%;
-  min-height: 100%;
-  transform-origin: top left;
-}
-.ace-side-docx-preview .docx-wrapper {
-  background: var(--ace-surface-alt);
-  padding: 16px 0;
-}
-.ace-side-docx-preview .docx {
-  box-shadow: 0 1px 8px rgba(15, 23, 42, 0.16);
-}
 .ace-side-spreadsheet-preview {
   position: relative;
   overflow: hidden;

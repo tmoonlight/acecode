@@ -73,6 +73,25 @@ test('a file changed elsewhere replaces the shown content', async () => {
 });
 
 // 用户 2026-12-22 的要求:有输入了还没保存的内容时不自动更新。
+// 场景:文件在别处改过换上新内容;读到一半用户开始打字,画好的那份没换上;最后关掉预览。
+// 期望:每一份画好的内容都恰好释放一次,正显示着的那份在换掉之前不释放。回归:以前旧内容占着的图片从不释放,改几次就多占几份内存。
+test('content that is replaced, not used or closed is released', async () => {
+  const { file, store } = disk();
+  const released = [];
+  store.release = (content, kept) => released.push([content.text, kept?.text ?? null]);
+  await store.load();
+  file.revision = 'r2';
+  await store.checkRevision();
+  assert.deepEqual(released, [['r1', 'r2']]);
+  file.revision = 'r3';
+  const { prepare } = store;
+  store.prepare = async (...args) => { typeInto(store, '新'); return prepare(...args); };
+  await store.checkRevision();
+  assert.deepEqual([store.content.text, released.slice(1)], ['r2', [['r3', 'r2']]]);
+  store.dispose();
+  assert.deepEqual(released.at(-1), ['r2', null]);
+});
+
 test('unsaved input holds the update back until it is saved or given up', async () => {
   const { file, store } = disk();
   await store.load();

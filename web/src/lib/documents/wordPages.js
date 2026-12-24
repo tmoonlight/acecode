@@ -69,6 +69,17 @@ export function nameDefaultStyle({ documentPart, stylesPart, footnotesPart, endn
   for (const part of [footnotesPart, endnotesPart]) part?.notes?.forEach(visit);
 }
 
+// 没写纸张大小、页边距的节(脚本生成的文件里有):照 Word 打开时的默认值补上,不然画出来没有纸边,也断不了页。
+const DEFAULT_SIZE = { width: '595.3pt', height: '841.9pt' };
+const DEFAULT_MARGINS = { left: '90pt', right: '90pt', top: '72pt', bottom: '72pt', header: '42.55pt', footer: '49.6pt', gutter: '0pt' };
+export function completeSections({ documentPart: { body } }) {
+  body.props ??= {};
+  for (const section of [...body.children.map(({ sectionProps }) => sectionProps).filter(Boolean), body.props]) {
+    if (!section.pageSize?.width || !section.pageSize.height) section.pageSize = { ...DEFAULT_SIZE };
+    section.pageMargins ??= { ...DEFAULT_MARGINS };
+  }
+}
+
 // 返回正文的每一块和它在第几节(placed),以及每一页开头在第几节(pageSections)。
 export function arrangePages({ documentPart: { body }, stylesPart }) {
   const styles = stylesPart?.styles ?? [];

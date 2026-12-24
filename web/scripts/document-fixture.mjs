@@ -162,7 +162,8 @@ export async function runDocumentTest(test) {
     const idle = () => until(async () => (await api('GET', `/api/sessions/${sid}/messages`))[1]?.busy === false, 60000);
 
     browser = await chromium.launch({ headless: true, ...(process.env.ACE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.ACE_CHROMIUM_EXECUTABLE } : { channel: 'msedge' }) });
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, locale: 'zh-CN' });
+    // ACE_USER_AGENT 写一个不含 Chrome 的,Word 预览就用 macOS 上的那种画法。ACE_SCALE=1.5 是系统缩放 150% 的屏幕。
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, locale: 'zh-CN', userAgent: process.env.ACE_USER_AGENT, deviceScaleFactor: Number(process.env.ACE_SCALE) || 1 });
     page.setDefaultTimeout(12000);
     const errors = [];
     const outside = [];

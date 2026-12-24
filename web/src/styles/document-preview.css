@@ -36,10 +36,31 @@
 }
 /* 纸面和表格在深色界面里也是白的,气泡的边跟着用白色。 */
 .ace-document-requests .ace-selection-annotation-bubble-shape { stroke: #fff; }
+/* Word 的页面按原大排好,放大缩小是整体变换(useWordZoom.js)。放不下时从最左边开始,左半边才滚动得到。 */
+.ace-side-docx-preview {
+  background: gray; /* 两张纸之间,与预览库写的相同 */
+  scrollbar-gutter: stable; /* 滚动条出现、消失时宽度不变,不然缩放会来回跳 */
+}
+.ace-word-stage {
+  position: relative;
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  overflow: visible;
+}
+.ace-word-holder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  transform-origin: 0 0;
+}
+.ace-word-holder .ace-side-docx-renderer { width: max-content; }
 /* Word 自然排满的内容按页断开(lib/documents/wordFlow.js):一张张白纸垫在内容后面。 */
 .ace-docx-preview-doc-wrapper > section.ace-docx-preview-doc[data-word-flow] {
   isolation: isolate;
-  overflow: visible;
+  overflow: clip; /* 比纸还宽的表格画到纸边为止 */
+  overflow-clip-margin: 10px; /* 留出纸的阴影 */
   background: none !important; /* 文档自己的底色写在元素上 */
   box-shadow: none;
 }

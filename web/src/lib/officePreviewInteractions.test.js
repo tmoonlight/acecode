@@ -19,26 +19,31 @@ run('Office previews share bounded zoom menu actions and native Ctrl-wheel captu
   const controls = source('../components/OfficePreviewControls.jsx');
   const styles = source('../styles/globals.css');
 
-  assert.match(controls, /label: '缩小'.*disabled: zoom <= OFFICE_PREVIEW_ZOOM_MIN.*onSelect: zoomOut/);
-  assert.match(controls, /label: '放大'.*disabled: zoom >= OFFICE_PREVIEW_ZOOM_MAX.*onSelect: zoomIn/);
+  assert.match(controls, /label: '缩小'.*disabled: zoom <= min.*onSelect: zoomOut/);
+  assert.match(controls, /label: '放大'.*disabled: zoom >= max.*onSelect: zoomIn/);
   assert.match(controls, /if \(!event\.ctrlKey\) return;/);
   assert.match(controls, /addEventListener\('wheel', onWheel, \{ passive: false, capture: true \}\)/);
   assert.doesNotMatch(controls, /Math\.round\(zoom \* 100\)|\{zoom\s*\*\s*100\}|100%/);
   assert.match(styles, /\.ace-office-preview-shell\s*\{[\s\S]*min-width:\s*0;[\s\S]*width:\s*100%;/);
 });
 
-run('Word preview keeps browser zoom centered on the visible viewport', () => {
+// 放大缩小是对排好的页面整体变换。回归:以前改的是 CSS zoom,每滚一格整篇重排一遍,滚动位置也不跟着换算,30 页的文档一滚就跳走几页。
+run('Word preview scales the laid out pages instead of laying them out again', () => {
   const wordPreview = source('../components/documents/WordPreview.jsx');
-  const styles = source('../styles/globals.css');
-  assert.match(wordPreview, /function WordPreview[\s\S]*useOfficePreviewZoom\(path, shellRef\)/);
-  assert.match(wordPreview, /className="ace-side-docx-renderer"[^>]*style=\{\{ zoom \}\}/);
-  assert.doesNotMatch(wordPreview, /100\s*\/\s*zoom/);
-  assert.match(styles, /\.ace-side-docx-renderer\s*\{[\s\S]*width:\s*100%;/);
+  const zoom = source('../components/documents/useWordZoom.js');
+  const flow = source('./documents/wordFlow.js');
   assert.match(wordPreview, /ref=\{viewportRef\}[\s\S]*className="ace-side-docx-preview"/);
-  // 只在第一次打开时自动适配,之后(自动更新、切回来)用 store 上记着的缩放。窗口改了大小时停下来以后才调整一次。
-  assert.match(wordPreview, /timer = setTimeout\(settle, RESIZE_SETTLE_MS\)/);
-  assert.match(wordPreview, /if \(view\.zoom\) setZoom\(view\.zoom\);[\s\S]*if \(view\.zoom\) return undefined;[\s\S]*wordFitZoom\(/);
-  assert.match(wordPreview, /renderMenu\(content \? \[\.\.\.editing\.menu, \.\.\.officeZoomActions\(zoom, zoomIn, zoomOut\)\] : \[\]\)/);
+  assert.doesNotMatch(wordPreview + zoom, /style\.zoom|style=\{\{ zoom/);
+  assert.doesNotMatch(zoom, /layoutWord/);
+  assert.match(zoom, /transform: `scale\(\$\{zoom\}\)`/);
+  // Chromium 里普通元素一变换字就丢 ClearType,放在 SVG 里的不会;SVG 元素上挂了焦点监听会抢焦点,监听挂在里面的 div 上。
+  assert.match(zoom, /Chrom\(e\|ium\)[\s\S]*'svg', 'foreignObject'/);
+  assert.match(wordPreview, /<Holder ref=\{holderRef\}[^>]*>\s*<div ref=\{hostRef\}/);
+  // 断页按原大量,与正看着的缩放无关。
+  assert.match(flow, /holder\.transform = 'none'/);
+  // 窗口改了大小,停下来以后才调整一次。
+  assert.match(zoom, /timer = setTimeout\(settle, RESIZE_SETTLE_MS\)/);
+  assert.match(wordPreview, /officeZoomActions\(store\.view\?\.zoom \?\? 1, \(\) => step\(1\), \(\) => step\(-1\), WORD_ZOOM_LIMITS\)/);
 });
 
 run('Spreadsheet resize and zoom reload canvas plus native scrollbar geometry', () => {

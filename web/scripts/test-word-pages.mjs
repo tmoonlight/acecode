@@ -3,7 +3,9 @@
 //   1. 长文断成几张纸,内容不落在两张纸之间;每张都有页眉和自己的页码;跨页的段落还是一段,标题行在下一页重复;
 //   2. 跨页的段落照样能改:页边上按退格删的是前一个字,改完重新断页,文件里没有多出东西;
 //   3. 批注跨页的段落,高亮不盖住两张纸之间;
-//   4. 改窗口大小:拖动过程中不动,停下来调整一次,还停在原来那一段;自己放大过的保持比例。
+//   4. 改窗口大小:拖动过程中不动,停下来调整一次,还停在原来那一段;自己放大过的跟着宽度变,看得见的那一截不变;
+//   5. Ctrl+滚轮以指针为中心:指针下的字留在原处,断页不变;触控板的小幅度滚动不会一下跳很多;
+//   6. 放大到比窗口宽时左右都滚动得到;横竖页混排、没写纸张大小的文件也都在窗口里面。
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -30,6 +32,14 @@ const part = async (name, change) => zip.file(name, change(await zip.file(name).
 await part('word/_rels/document.xml.rels', (text) => text.replace('</Relationships>', ['header', 'footer'].map((kind) => `<Relationship Id="rIdAce${kind[0].toUpperCase()}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}" Target="${kind}Ace.xml"/>`).join('') + '</Relationships>'));
 await part('[Content_Types].xml', (text) => text.replace('</Types>', ['header', 'footer'].map((kind) => `<Override PartName="/word/${kind}Ace.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml"/>`).join('') + '</Types>'));
 fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+// 横竖页混排的一份,和没写纸张大小的一份。
+const section = (width, height, orientation) => `<w:sectPr><w:pgSz w:w="${width}" w:h="${height}"${orientation}/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>`;
+const variant = async (name, content) => {
+  zip.file('word/document.xml', (await zip.file('word/document.xml').async('string')).replace(/(<w:body>)[^]*(<\/w:body>)/, (_, open, close) => `${open}${content}${close}`));
+  fs.writeFileSync(path.join(workspace, name), await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+};
+await variant('mixed.docx', `${paragraph('竖页')}<w:p><w:pPr>${section(11906, 16838, '')}</w:pPr></w:p>${paragraph('横页')}${section(16838, 11906, ' w:orient="landscape"')}`);
+await variant('nosize.docx', body);
 const textInFile = async (number) => {
   const document = await (await JSZip.loadAsync(readBytes(file))).file('word/document.xml').async('string');
   return [...document.matchAll(/<w:p[ >][^]*?<\/w:p>/g)][number - 1][0].replace(/<[^>]*>/g, '');
@@ -120,29 +130,93 @@ await runDocumentTest(async ({ page, wordView, paragraph: numbered, popover, flo
   await shot('word-pages-annotated');
 
   // 4
-  const zoom = () => wordView.locator('.ace-side-docx-renderer').first().evaluate((node) => Number(node.style.zoom));
+  const viewport = wordView.locator('.ace-side-docx-preview');
+  const zoom = () => wordView.locator('section.ace-docx-preview-doc').first().evaluate((node) => node.getBoundingClientRect().width / (parseFloat(node.style.width) * 96 / 72));
   const seen = () => wordView.evaluate((root) => { const { top } = root.querySelector('.ace-side-docx-preview').getBoundingClientRect(); return Number([...root.querySelectorAll('article [data-document-paragraph]')].find((node) => node.getBoundingClientRect().bottom > top + 40)?.dataset.documentParagraph); });
-  const [wide, place] = [await zoom(), await seen()];
+  // 最宽的一页离窗口左右两边多远(负数是伸到外面),横着能滚多少。
+  const reach = () => viewport.evaluate((view) => {
+    const frame = view.getBoundingClientRect();
+    const pages = [...view.querySelectorAll('section.ace-docx-preview-doc')].map((node) => node.getBoundingClientRect());
+    return { left: Math.min(...pages.map(({ left }) => left)) - frame.left, right: frame.left + view.clientWidth - Math.max(...pages.map(({ right }) => right)), scroll: view.scrollWidth - view.clientWidth };
+  });
+  const [tall, place] = [await zoom(), await seen()];
   const seenZooms = new Set();
   for (const height of [820, 760, 700, 640]) {
     await page.setViewportSize({ width: 1600, height });
     await page.waitForTimeout(80);
-    seenZooms.add(await zoom());
+    seenZooms.add((await zoom()).toFixed(3));
   }
-  check('nothing changes while the window is being resized', [...seenZooms].join() === String(wide), [...seenZooms]);
-  check('it adapts once afterwards', await until(async () => await zoom() < wide), [wide, await zoom()]);
+  check('nothing changes while the window is being resized', [...seenZooms].join() === tall.toFixed(3), [...seenZooms]);
+  check('it adapts once afterwards', await until(async () => await zoom() < tall * 0.9), [tall, await zoom()]);
   await page.waitForTimeout(400);
   check('the same place is still in view', Math.abs(await seen() - place) <= 1, [place, await seen()]);
-  check('the pages fit the new size', (await outside()).length === 0 && (await sheets()).length === count);
-  const small = await zoom();
-  await wordView.locator('.ace-side-docx-preview').hover();
-  await page.keyboard.down('Control');
-  await page.mouse.wheel(0, -120);
-  await page.mouse.wheel(0, -120);
-  await page.keyboard.up('Control');
-  await until(async () => await zoom() > small);
-  const chosen = await zoom();
+  check('the pages are the same', (await outside()).length === 0 && (await sheets()).length === count);
   await page.setViewportSize({ width: 1600, height: 900 });
-  check('a zoom of one\'s own keeps its proportion', await until(async () => Math.abs(await zoom() - chosen * wide / small) < 0.03), [chosen, await zoom(), wide, small]);
+  await until(async () => Math.abs(await zoom() - tall) < 0.01);
+
+  // 5
+  const wheel = async (delta) => {
+    await page.mouse.wheel(0, delta);
+    await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+  };
+  await numbered(crossing).evaluate((node) => { node.querySelector('.ace-word-gap').scrollIntoView({ block: 'end' }); });
+  const box = await viewport.boundingBox();
+  const pointer = await page.evaluate(([x, y]) => { // 靠近中间的一个字
+    for (let step = 0; step < 300; step += 3) {
+      const range = document.caretRangeFromPoint(x, y + step);
+      if (range?.startContainer.nodeType !== 3 || range.startOffset >= range.startContainer.length) continue;
+      range.setEnd(range.startContainer, range.startOffset + 1);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width || rect.top > y + step || rect.bottom < y + step) continue;
+      window.aceWord = range;
+      return [rect.left + 1, rect.top + 2];
+    }
+    return null;
+  }, [box.x + box.width * 0.4, box.y + box.height * 0.3]);
+  const word = () => page.evaluate(() => { const { left, top } = window.aceWord.getBoundingClientRect(); return [left + 1, top + 2]; });
+  await page.mouse.move(...pointer);
+  await page.keyboard.down('Control');
+  const before5 = await zoom();
+  let moved = 0;
+  for (const delta of [-120, -120, -120, -120, -120, -120, 120, 120, 120]) {
+    await wheel(delta);
+    const [x, y] = await word();
+    // 整页放得下时页面居中,左右会跟着让一点;上下始终不动。
+    moved = Math.max(moved, Math.abs(y - pointer[1]), (await reach()).scroll > 0 ? 0 : Math.abs(x - pointer[0]) - box.width * 0.1);
+  }
+  check('the word under the pointer stays while zooming', moved < 4, moved);
+  check('three notches in are left', Math.abs(await zoom() / before5 - 1.1 ** 3) < 0.02, [before5, await zoom()]);
+  const steady = await word();
+  for (let index = 0; index < 8; index += 1) await wheel(-1);
+  check('small steps from a touchpad zoom a little', await zoom() / before5 > 1.36 && await zoom() / before5 < 1.5 && Math.abs((await word())[1] - steady[1]) < 4, await zoom() / before5);
+  check('zooming does not move the page breaks', (await sheets()).length === count && (await outside()).length === 0);
+
+  // 6
+  for (let index = 0; index < 6; index += 1) await wheel(-120);
+  await page.keyboard.up('Control');
+  await viewport.evaluate((view) => { view.scrollLeft = 0; });
+  const atLeft = await reach();
+  await viewport.evaluate((view) => { view.scrollLeft = view.scrollWidth; });
+  const atRight = await reach();
+  check('both sides of a page wider than the window can be reached', atLeft.scroll > 100 && atLeft.left >= 0 && atRight.right >= 0, [atLeft, atRight]);
+  check('scrolling ends below the last page', await viewport.evaluate((view) => { view.scrollTop = view.scrollHeight; const last = [...view.querySelectorAll('.ace-word-sheet')].at(-1).getBoundingClientRect(); const away = view.getBoundingClientRect().bottom - last.bottom; return away > 0 && away < 120; }));
+  await numbered(crossing).evaluate((node) => { node.querySelector('.ace-word-gap').scrollIntoView({ block: 'center' }); });
+  check('the highlight follows the zoom', await until(covered), await page.locator('.ace-annotation-area').count());
+  await shot('word-zoomed');
+  const share = async () => await zoom() / await viewport.evaluate((view) => view.clientWidth);
+  const own = await share();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.waitForTimeout(900);
+  check('a zoom of one\'s own follows the width', Math.abs(await share() / own - 1) < 0.01, [own, await share()]);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.waitForTimeout(900);
+  for (const name of ['mixed.docx', 'nosize.docx']) {
+    await open(name);
+    await numbered(1).waitFor();
+    await page.waitForTimeout(500);
+    const now = await reach();
+    check(`${name} fits in the window`, now.left >= 0 && now.right >= 0 && now.scroll === 0, now);
+  }
+  check('a document without a page size gets A4 pages', await wordView.locator('section.ace-docx-preview-doc').first().evaluate((node) => node.offsetWidth === 794 && node.querySelectorAll('.ace-word-sheet').length > 1));
   check('nothing is left open', await popover.count() === 0);
 });
