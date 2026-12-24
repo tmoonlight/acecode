@@ -1896,6 +1896,7 @@ TEST(DefaultSkillSeedRegistryTest, PackagedResourcesInitializeACleanUserHome) {
     skill_registry.set_scan_roots({home / "skills"});
     skill_registry.scan();
     EXPECT_TRUE(skill_registry.find("expert-manager").has_value());
+    EXPECT_TRUE(skill_registry.find("acecode-release").has_value());
 
     acecode::ExpertRegistry expert_registry(home / "experts");
     std::vector<acecode::ExpertDiagnostic> diagnostics;
@@ -1926,6 +1927,39 @@ TEST(DefaultSkillSeedRegistryTest, PackagedResourcesInitializeACleanUserHome) {
 
     std::error_code cleanup_error;
     fs::remove_all(temp_root, cleanup_error);
+}
+
+TEST_F(DefaultSkillSeederTest, UpgradeInstallsReleaseHelpersAndPreservesLocalScripts) {
+    const auto packaged = acecode::test_support::find_repo_root(__FILE__) /
+        "assets" / "seed" / "skills";
+    const fs::path relative = fs::path("acecode") / "acecode-release";
+    const auto installed = home / "skills" / relative;
+    write_file(home / "seed.version", "2026-12-23.1\n");
+    const auto upgrade = acecode::reconcile_default_global_skills(home, packaged);
+    ASSERT_TRUE(upgrade.version_written) << upgrade.error;
+    const auto* outcome = find_outcome(upgrade, "acecode-release");
+    ASSERT_NE(outcome, nullptr);
+    EXPECT_EQ(outcome->result, "installed");
+    EXPECT_TRUE(outcome->acecode_owned);
+    for (const auto* file : {"SKILL.md", "agents/openai.yaml",
+                             "scripts/publish_acecode_release.ps1",
+                             "scripts/sync_github_release_to_aupdate.ps1",
+                             "scripts/test_quick_validation.ps1",
+                             "scripts/test_sync_github_release_to_aupdate.ps1"}) {
+        ASSERT_TRUE(fs::is_regular_file(installed / file)) << file;
+        EXPECT_EQ(read_file(installed / file), read_file(packaged / relative / file)) << file;
+    }
+
+    const auto script = installed / "scripts" / "publish_acecode_release.ps1";
+    write_file(script, "# local edits\n");
+    write_file(home / "seed.version", "2026-12-23.1\n");
+    const auto retry = acecode::reconcile_default_global_skills(home, packaged);
+    ASSERT_TRUE(retry.version_written) << retry.error;
+    const auto* preserved = find_outcome(retry, "acecode-release");
+    ASSERT_NE(preserved, nullptr);
+    EXPECT_EQ(preserved->result, "preserved_user_modified");
+    EXPECT_FALSE(preserved->acecode_owned);
+    EXPECT_EQ(read_file(script), "# local edits\n");
 }
 
 TEST(DefaultSkillSeedRegistryTest, AcecodeTuiUsageSkillIsRegisteredInSeedBundle) {

@@ -1,4 +1,4 @@
 interface:
   display_name: "ACECode Release"
-  short_description: "Commit, merge recent completed worktrees, and release ACECode."
-  default_prompt: "Use $acecode-release to commit and push all pending code, merge completed worktrees from the last two days, push the integrated result, and publish one stable ACECode version with full GitHub and aupdate verification."
+  short_description: "Commit and integrate ACECode changes or publish a release."
+  default_prompt: "Use $acecode-release for the requested ACECode Git operations. Publish only when explicitly requested."

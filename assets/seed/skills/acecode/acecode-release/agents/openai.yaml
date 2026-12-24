@@ -1,0 +1,4 @@
+interface:
+  display_name: "ACECode Release"
+  short_description: "Commit and integrate ACECode changes or publish a release."
+  default_prompt: "Use $acecode-release for the requested ACECode Git operations. Publish only when explicitly requested."
