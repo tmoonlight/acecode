@@ -18,6 +18,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { withoutAccount } from './no-account.mjs';
 
 const web = fileURLToPath(new URL('../', import.meta.url));
 const repo = path.resolve(web, '..');
@@ -136,6 +137,7 @@ try {
     context.setDefaultTimeout(15000);
     await context.addInitScript(desktopShellInit, { mode, windowsHost: process.platform === 'win32' });
     const errors = [];
+    await withoutAccount(context);
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     const shot = async (name) => { if (keep) await page.screenshot({ path: path.join(keep, `${mode}-${name}.png`) }); };

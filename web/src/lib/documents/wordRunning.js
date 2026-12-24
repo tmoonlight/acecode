@@ -96,9 +96,15 @@ export function pageNumberText(number, format) {
 
 const originals = new WeakMap(); // 每一页 → 预览库画的那份页眉页脚
 
+// 重新断页之前换回库画的那一份:断页是按它的高度算的,换成别的页的页眉页脚以后高度可能不同。
+export function restoreRunning(page) {
+  const drawn = originals.get(page);
+  for (const kind of KINDS) if (drawn?.[kind]) page.querySelector(`:scope > ${kind}`)?.replaceWith(drawn[kind].cloneNode(true));
+}
+
 // 排好以后:pages 是 [{ page, sheets }],sheets 是这一页断成的几张纸(没断开就是一张)。
 // 库画的页眉在这一页的最前面,页脚在内容后面:断成几张时前者属于第一张,后者属于最后一张,其余的另外放上去。
-export function placeRunning(pages, { sections, running, pageSections }, { markAdded, size }) {
+export function placeRunning(pages, { sections, running, pageSections, rest }, { markAdded, size }) {
   const total = pages.reduce((sum, { sheets }) => sum + sheets.length, 0);
   let number = 0;
   pages.forEach(({ page, sheets, covered }, index) => {
@@ -129,7 +135,7 @@ export function placeRunning(pages, { sections, running, pageSections }, { markA
           page.append(copy);
         }
         for (const element of copy.querySelectorAll(`.${PAGE_NUMBER}`)) element.textContent = pageNumberText(number, section?.pageNumber?.format);
-        for (const element of copy.querySelectorAll(`.${PAGE_COUNT}`)) element.textContent = String(total);
+        for (const element of copy.querySelectorAll(`.${PAGE_COUNT}`)) element.textContent = rest ? '' : String(total); // 还没接完时不知道一共几页
       }
     });
   });

@@ -81,4 +81,4 @@
 
 - 请求策略:`tests/provider/desktop_account_requests_test.cpp`(用本机假服务检查实际发出的报文和令牌)。
 - 令牌与多进程:`tests/web/desktop_account_test.cpp`(假账号服务按正式规则轮换令牌、检测重放)。
-- 不要拿真实的凭据库再起一个桌面版托管的 daemon 做验收:它一续期,用户正在用的那个实例手里的访问令牌就作废了。
+- 不要拿真实的凭据库再起一个桌面版托管的 daemon 做验收:它一续期,用户正在用的那个实例手里的访问令牌就作废了。daemon 只有收到页面的 `/api/desktop/account/*` 请求才读凭据,所以浏览器脚本每个新开的页面都先调 [no-account.mjs](../web/scripts/no-account.mjs) 的 `withoutAccount` 拦下它。2026-12-24 没拦时几个脚本并行跑、测完就结束进程,用户本机的登录记录被清掉了,要重新登录。

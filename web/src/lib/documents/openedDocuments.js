@@ -3,7 +3,8 @@ import { createOpenDocuments } from '../openDocuments.js';
 import { DocumentStore, readFile } from './documentStore.js';
 import { relocateInput, setText } from './wordEdits.js';
 import { paragraphMarks, recordLines } from './wordLines.js';
-import { releaseImages, shareImages } from './wordImages.js';
+import { loadRunningImages, releaseImages, shareImages, showImages } from './wordImages.js';
+import { printWord, withoutWatching } from './wordPatch.js';
 import { arrangePages, completeSections, nameDefaultStyle } from './wordPages.js';
 import { arrangeRunning, renderRunning } from './wordRunning.js';
 import { markParagraphs } from './wordParagraphs.js';
@@ -31,7 +32,11 @@ export async function prepareWord(file, shown) {
   const parsed = await parseAsync(file.blob, WORD_OPTIONS);
   const images = shareImages(parsed, shown?.images);
   try {
-    return { ...await drawWord(parsed, renderDocument, file), images };
+    const content = await drawWord(parsed, renderDocument, file);
+    const { host, running } = content;
+    await loadRunningImages([...host.querySelectorAll('header, footer'), ...running.flatMap(Object.values).flatMap(Object.values).filter(Boolean)], images);
+    void showImages(host, images, (change) => withoutWatching(content, change));
+    return Object.assign(content, { images });
   } catch (error) {
     releaseImages(images, shown?.images);
     throw error;
@@ -49,15 +54,19 @@ async function drawWord(parsed, renderDocument, { prefix, outline }) {
   await renderDocument(parsed, host, host, WORD_OPTIONS);
   const running = await renderRunning(parsed, sections, (document, target) => renderDocument(document, target, target, WORD_OPTIONS));
   markParagraphs(host, prefix);
-  return { host, sections, pageSections, running, marks: paragraphMarks(parsed, prefix), paragraphs: outline?.paragraphs, styles: outline?.styles, restricted: outline?.restricted };
+  const content = { host, sections, pageSections, running, marks: paragraphMarks(parsed, prefix), paragraphs: outline?.paragraphs, styles: outline?.styles, restricted: outline?.restricted };
+  printWord(content);
+  return content;
 }
 
 // 能改的文件连每段的原文一起读。两次读到的不是同一版(正好有程序在写)就再读一遍。
 export async function readWord(api, cwd, path) {
   for (let left = 3; ; left -= 1) {
+    const reading = api.documentOutline(cwd, path).catch((error) => ({ error })); // 与文件同时读,只能看的文件不用它
     const file = await readFile(api, cwd, path);
     if (!file.editable || !file.prefix) return file;
-    const outline = await api.documentOutline(cwd, path);
+    const outline = await reading;
+    if (outline.error) throw outline.error;
     if (outline.revision === file.revision) return { ...file, outline, undo: outline.undo, redo: outline.redo };
     if (!left) return { ...file, editable: false };
   }

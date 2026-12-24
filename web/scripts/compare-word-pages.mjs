@@ -14,7 +14,7 @@ const word = JSON.parse(fs.readFileSync(path.join(folder, 'word-pages.json'), 'u
 const { chromium } = await import(process.env.ACE_PLAYWRIGHT_MODULE ? pathToFileURL(path.resolve(process.env.ACE_PLAYWRIGHT_MODULE)).href : 'playwright');
 const { build } = createRequire(createRequire(import.meta.url).resolve('vite'))('esbuild');
 const { outputFiles: [{ text: script }] } = await build({
-  stdin: { contents: "export { prepareWord } from './src/lib/documents/openedDocuments.js'; export { layoutWord } from './src/lib/documents/wordFlow.js';", resolveDir: web },
+  stdin: { contents: "export { prepareWord } from './src/lib/documents/openedDocuments.js'; export { placeWord } from './src/lib/documents/wordFlow.js';", resolveDir: web },
   bundle: true, write: false, format: 'iife', globalName: 'app', loader: { '.css': 'empty', '.less': 'empty' }, external: ['../../../wasm/*'], logLevel: 'error', define: { 'import.meta.env': '{}' },
 });
 const styles = fs.readFileSync(path.join(web, 'src/styles/document-preview.css'), 'utf8');
@@ -27,8 +27,10 @@ const totals = { files: names.length, samePages: 0, paragraphs: 0, samePage: 0, 
 const layout = async ([data, rows]) => {
   const started = performance.now();
   const content = await app.prepareWord({ blob: new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))]), prefix: '_ace_p' });
-  document.body.replaceChildren(content.host);
-  app.layoutWord(content);
+  await new Promise((done) => { // 长的分几次接上,与预览里打开时一样
+    app.placeWord(document.body, content, null, done);
+    if (!content.rest) done();
+  });
   const papers = [...content.host.querySelectorAll('section.ace-docx-preview-doc')].flatMap((page) => {
     const sheets = [...page.querySelectorAll(':scope > .ace-word-sheet')];
     return (sheets.length ? sheets : [page]).map((sheet) => sheet.getBoundingClientRect().bottom);

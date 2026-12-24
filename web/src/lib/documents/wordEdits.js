@@ -34,7 +34,10 @@ function makeOp(content, first, last, build, { show, rescue, anchor = anchorOf(c
   const op = {
     moves: true,
     edits: build(first),
-    show: show && ((now) => { if (found) show(now, found.at); }),
+    show: show && ((now) => {
+      now.complete?.(); // 长文档刚打开,后面的还没接上(wordFill.js)
+      if (found) show(now, found.at);
+    }),
     place: paragraphPlace(first, last),
     unchanged(now) {
       found = locate(now, anchor);

@@ -19,6 +19,9 @@ export function markParagraphs(host, prefix) {
 
 export const paragraphElement = (host, number) => host?.querySelector?.(`[${PARAGRAPH_ATTRIBUTE}="${Number(number)}"]`) || null;
 
+// 一块里的全部段落,连它自己和文本框里的。
+export const paragraphsOf = (block) => [...(block.localName === 'p' ? [block] : []), ...block.querySelectorAll('p')];
+
 export const numberOf = (paragraph) => Number(paragraph?.getAttribute(PARAGRAPH_ATTRIBUTE)) || 0;
 
 // 一段画出来的文字。

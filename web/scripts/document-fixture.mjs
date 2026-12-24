@@ -8,6 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { blocked, withoutAccount } from './no-account.mjs';
 
 export const web = fileURLToPath(new URL('../', import.meta.url));
 export const repo = path.resolve(web, '..');
@@ -165,13 +166,15 @@ export async function runDocumentTest(test) {
     // ACE_USER_AGENT 写一个不含 Chrome 的,Word 预览就用 macOS 上的那种画法。ACE_SCALE=1.5 是系统缩放 150% 的屏幕。
     const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, locale: 'zh-CN', userAgent: process.env.ACE_USER_AGENT, deviceScaleFactor: Number(process.env.ACE_SCALE) || 1 });
     page.setDefaultTimeout(12000);
+    await withoutAccount(page);
     const errors = [];
     const outside = [];
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     page.on('request', (request) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(request.url())) outside.push(request.url()); });
     await page.addInitScript(() => { window.__ACECODE_DESKTOP_SHELL__ = true; });
     const shot = async (name) => { if (keep) await page.screenshot({ path: path.join(keep, `${name}.png`) }); };
-    await page.goto(`${url}/?token=${TOKEN}&open=${sid}`);
+    const address = `${url}/?token=${TOKEN}&open=${sid}`;
+    await page.goto(address);
     const composer = page.locator('[data-main-composer="true"]');
     await composer.locator('[data-slate-editor="true"]').waitFor();
 
@@ -249,8 +252,9 @@ export async function runDocumentTest(test) {
 
     await page.locator('button[aria-label^="展开整个右侧面板"]').first().click();
     await page.getByRole('button', { name: /^文件/ }).first().click();
-    await test({ page, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, float, annotate, marks, tips, open, request, selectWords, selectIn, clickCell });
+    await test({ page, address, api, idle, shot, changeElsewhere, composer, wordView, sheetView, formula, paragraph, popover, float, annotate, marks, tips, open, request, selectWords, selectIn, clickCell });
     check('no page errors', errors.length === 0, errors);
+    check('the signed-in account is left alone', blocked.count > 0);
     check('no requests leave this machine', outside.length === 0, outside);
   } catch (error) {
     failed += 1;

@@ -6,7 +6,7 @@ import { selectionPointerViewportRect } from '../../lib/selectionActionPopover.j
 import { selectionContextFromWindowSelection } from '../../lib/selectionChatContext.js';
 import { sendDocumentSelection, shortRevision } from '../../lib/documents/documentContext.js';
 import { useOpenedDocument } from '../../lib/documents/useOpenedDocument.js';
-import { layoutWord, paragraphRects, textRects } from '../../lib/documents/wordFlow.js';
+import { layoutWord, paragraphRects, placeWord, textRects } from '../../lib/documents/wordFlow.js';
 import { paragraphElement, parseWordPlace, rangeInParagraph } from '../../lib/documents/wordParagraphs.js';
 import { WORD_ZOOM_LIMITS } from '../../lib/documents/wordZoom.js';
 import { officeZoomActions } from '../OfficePreviewControls.jsx';
@@ -30,6 +30,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, contexts, relo
   const viewportRef = useRef(null);
   const holderRef = useRef(null);
   const hostRef = useRef(null);
+  const shownRef = useRef(null); // 正显示着的内容,和它是哪个文件的
   const [layout, setLayout] = useState(0); // 滚动、缩放、换内容、打字后加一,编号跟着重画
   const relayout = useCallback(() => setLayout((value) => value + 1), []);
   const content = store?.status === 'ready' ? store.content : null;
@@ -50,8 +51,9 @@ export default function WordPreview({ api, cwd, path, sourcePath, contexts, relo
     if (!content) return;
     store.view ??= { top: 0, left: 0, zoom: 0 };
     swap(() => {
-      hostRef.current.replaceChildren(content.host);
-      layoutWord(content);
+      const { current: shown } = shownRef;
+      placeWord(hostRef.current, content, shown?.store === store ? shown.content : null, relayout);
+      shownRef.current = { store, content };
       show();
     });
     relayout();

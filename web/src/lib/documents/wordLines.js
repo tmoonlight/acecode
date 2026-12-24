@@ -1,7 +1,7 @@
 // Word 预览的行高。预览库把「单倍行距」写成字号的一倍,而 Word 说的一倍是字体自己的行高:西文字体约 1.15~1.25,
 // 中文字体是上下伸部再乘 1.3。照库的写法画出来比 Word 挤三成,也没法知道一页排得下多少行。
 // 规则是拿真 Word 逐个字体、字号量出来的(docs/documents.md)。
-import { PARAGRAPH_ATTRIBUTE } from './wordParagraphs.js';
+import { numberOf, paragraphsOf } from './wordParagraphs.js';
 
 const LINE_VALUE = '--ace-word-line'; // 样式里的行距
 const LINE_ATTRIBUTE = 'data-word-line'; // 段落自己的行距
@@ -159,17 +159,20 @@ export function wordLineHeight([kind, amount], height, pitch) {
 
 const styleOf = (paragraph) => [...paragraph.classList].find((name) => name.startsWith('ace-docx-preview-doc_'));
 
-// 放进页面以后:照 Word 的算法给每一段定行高和段间距。先全部读完再写,只引起一次重排。
-export function setLines(host, marks) {
-  const touching = [...host.querySelectorAll('p')].filter((paragraph) => {
-    const { close = getComputedStyle(paragraph).getPropertyValue(CLOSE_VALUE).trim() === 'close' } = marks.get(Number(paragraph.getAttribute(PARAGRAPH_ATTRIBUTE))) ?? {};
+// 放进页面以后:照 Word 的算法给 blocks 里的每一段定行高和段间距。先全部读完再写,只引起一次重排。
+export function setLines(blocks, marks) {
+  const paragraphs = blocks.flatMap(paragraphsOf);
+  // 前面定过行高的一段,后面刚接上了别的,段间距要再看一次。
+  const before = blocks.map((block) => block.previousElementSibling).filter((block) => block?.localName === 'p');
+  const touching = [...new Set([...before, ...paragraphs])].filter((paragraph) => {
+    const { close = getComputedStyle(paragraph).getPropertyValue(CLOSE_VALUE).trim() === 'close' } = marks.get(numberOf(paragraph)) ?? {};
     return close;
   }).map((paragraph) => ['previous', 'next'].map((side) => {
     const other = paragraph[`${side}ElementSibling`];
     return other?.localName === 'p' && styleOf(other) === styleOf(paragraph);
   }).concat(paragraph));
-  const writes = [...host.querySelectorAll('p')].map((paragraph) => {
-    const mark = marks.get(Number(paragraph.getAttribute(PARAGRAPH_ATTRIBUTE)));
+  const writes = paragraphs.map((paragraph) => {
+    const mark = marks.get(numberOf(paragraph));
     const written = paragraph.getAttribute(LINE_ATTRIBUTE) || getComputedStyle(paragraph).getPropertyValue(LINE_VALUE).trim() || 'auto 1';
     const [kind, amount] = written.split(' ');
     const [pitch, extra] = mark?.free ? [0, 0] : (paragraph.closest(`[${GRID_ATTRIBUTE}]`)?.getAttribute(GRID_ATTRIBUTE) ?? '0 0').split(' ').map((value) => value * PX_PER_PT);

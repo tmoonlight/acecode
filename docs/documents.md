@@ -33,6 +33,7 @@
 | 去掉文件批注,加浮动条、「让 AI 改」和拖边线(2026-12-23) | 19,131,185 | 9,527,488 | +392,789(同上;这一行的 acecode.exe 已经嵌入新网页,不用再加网页那一列) | 3,455,645(+43,379) |
 | Word 分页、行高、页眉页脚(2026-12-23) | 未量 | 未变 | 只改了网页 | 比上一次提交 +8,242(js / css / html 用 gzip 9 级) |
 | Word 整体缩放、图片共用(2026-12-24) | 未量 | 未变 | 只改了网页 | 比上一次提交 +1,092(同上) |
+| Word 重画只换变了的段落、先显示前几页(2026-12-24) | 未量 | 未变 | 只改了网页 | 比上一次提交 +2,549(同上) |
 
 合计 +392,789 字节,离上限还有 131,499。量网页用 `web/dist` 重新构建后的文件。
 
@@ -160,7 +161,13 @@ Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套�
   - 页面放不下时从最左边开始,左半边才滚动得到;放得下就居中。横竖页混排的按最宽的一页适配。比纸还宽的表格画到纸边为止。
   - 没写纸张大小、页边距的文件按 Word 的默认值补上(`completeSections`)。
 - **窗口或面板改了大小,停下来 0.3 秒后按新的大小调整一次缩放**(用户 2026-12-23 要求,拖动过程中不调整),还停在原来看着的地方。没自己缩放过的仍是一整张纸放得下;自己缩放过的只跟着宽度按比例变,看得见多宽的一截不变,所以原来没伸到窗口外面的,变窄以后也不会。
-- **图片在内存里只有一份**([wordImages.js](../web/src/lib/documents/wordImages.js)):预览库每画一处就解压一次、占一个 blob 地址,从不释放,改几次字就多占几份。现在同一张图共用,重画时没变的接着用,换掉的内容由 `DocumentStore` 的 `release` 释放。往内容里加别的要释放的东西也走这里。
+- **重画时只换变了的段落**([wordPatch.js](../web/src/lib/documents/wordPatch.js)):改一段字也照文件把整篇重画一份,但先在页面外画好,与正显示着的逐块比,一样的留在原处,只把不一样的换进去;表格细到行。浏览器只给换进去的几块算样式和排版,100 页重画一次从 280~630 毫秒的卡顿降到 90 毫秒左右,30 页的没有卡顿。
+  - 「一样」比的是刚画好时的样子(`prints`),段落编号不算。用户打过字、修改时先改过样子的块由 `MutationObserver` 记下,一定换新的;自己动页面(断页、摆页眉、换图片)要包在 `withoutWatching` 里,不然那一块会被当成用户动过。
+  - 挨着改动的前后各一块也换:「相同样式的段落间不加间距」要看邻居是谁。样式表、页眉页脚、脚注或分页符变了就整份换。
+  - **断一次页和再断一次必须一样**:重新断页之前把页眉页脚换回库画的那一份(`restoreRunning`),断页是按它的高度算的。
+- **打开长文档先显示前几页**([wordFill.js](../web/src/lib/documents/wordFill.js)):先放开头 150 段并断页,其余的每次接上十来毫秒的量,全部接上以后整篇再断一次页。没接完时后面的不露出来,页脚里「共几页」空着;这期间照样能滚动、打字;分段、合并要给后面的段落重排编号,先马上接完(`content.complete`)。只用在第一次打开;切走再回来的、换成新内容的一次放完。
+- **图片不挡着文字**([wordImages.js](../web/src/lib/documents/wordImages.js)):占多大地方文件里写着,先空着,文字显示以后一张一张解压换上;页眉页脚里的要先有,它们会被每一页复制走。预览库每画一处就解压一次、占一个 blob 地址,从不释放,所以同一张图共用一份,重画时没变的接着用,换掉的内容由 `DocumentStore` 的 `release` 释放。往内容里加别的要释放的东西也走这里。
+- 旧式的形状(VML)由库在下一帧量大小,那时往往还没放进页面,量出来是 0;放进去以后再量一次(`sizeShapes`)。
 - 预览库会画出原文里没有的字(脚注序号)。后台给的副本在这些地方插了标记,数字数时跳过,批注的位置才对得上。
 - 打开着的文件存在组件之外([openDocuments.js](../web/src/lib/openDocuments.js),幻灯片也用它),切走页签十分钟内回来不重读,停在原处。
 - **Word 的段落编号只有后台一份**。后台给的是每段开头带编号书签的副本,预览库把书签画成带 id 的 span,页面照着记到段落上,自己不数。**不要**改成在页面上按先后数:文本框、页眉、脚注里也有段落,数着数着就错开。副本同时去掉表格里的内容控件外壳,预览库不认,里面的字会整格不见。
@@ -171,7 +178,7 @@ Word 里选中文字、Excel 里拖选几格,旁边出现和幻灯片同一套�
 ## 测试
 
 - 单测:`tests/documents/`、`tests/tool/documents_tool_test.cpp`、`tests/ooxml/`。样例 `tests/fixtures/documents/` 由本机 Word、Excel 生成,已去掉个人信息。
-- 预览:`pnpm test` 里的 `documents.test.js`、`wordZoom.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(批注 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;浮动条和不写文字的批注是 `test-document-float.mjs`,改单元格是 `test-sheet-editing.mjs`,撤销和拖边线是 `test-sheet-lines.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑),分页和缩放是 `test-word-pages.mjs`。改了 Word 预览的画法,后两套再各跑一遍:`ACE_USER_AGENT` 写一个不含 Chrome 的(macOS 上的画法),`ACE_SCALE=1.5`(系统缩放 150%)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
+- 预览:`pnpm test` 里的 `documents.test.js`、`wordZoom.test.js`、`wordPatch.test.js`、`wordImages.test.js`;真浏览器 `web/scripts/test-document-preview.mjs`(批注 → 发送 → AI 修改 → 预览更新)和 `test-panel-window.mjs`;浮动条和不写文字的批注是 `test-document-float.mjs`,改单元格是 `test-sheet-editing.mjs`,撤销和拖边线是 `test-sheet-lines.mjs`,改段落是 `test-word-editing.mjs`(改存盘、重画、右键菜单后也要跑),分页和缩放是 `test-word-pages.mjs`,重画和从头打开的逐字比是 `test-word-redraw.mjs`。改了断页、重画、分段接上,再用 `compare-word-redraw.mjs` 拿一批真实文件核对(几十份几秒钟):2026-12-24 用 66 份、252 次修改比过,全部逐字相同,其中 237 次只换了变了的段落。改了 Word 预览的画法,后两套再各跑一遍:`ACE_USER_AGENT` 写一个不含 Chrome 的(macOS 上的画法),`ACE_SCALE=1.5`(系统缩放 150%)。改段落编号或升级 docx-preview 后跑 `web/scripts/check-word-paragraphs.mjs <文件夹>`,逐段比对画出来的文字和后台的清单,并数出有多少段能就地改。
 - **改这一块要用真 Word 和 Excel 打开存出的文件**,自己读得回来不算数。`ACE_DOCUMENTS_OUT=<目录>` 让单测把每个结果文件连同我们读到的内容留下,`ACE_DOCUMENTS_SAMPLES=<目录>` 用一批文件跑 `DocumentsWordSamples`、`DocumentsSheetSamples`。比对脚本 `tests/scripts/office_compare.py <目录> word|excel` 逐格、逐段核对公式和文字,坏文件会报打不开。单元格的格式用 `tests/scripts/office_looks.py` 与 Excel 逐格比对(先用 `ACE_DOCUMENTS_VIEWS=<目录>` 让 `DocumentsSheetViewSamples` 写出预览内容)。
 - **改公式计算**:在 `tests/scripts/office_formulas.txt` 里加公式,用 `office_formulas.py` 让 Excel 算好存进 `formulas.xlsx`,单测 `DocumentsFormulaResults.MatchExcel` 逐条比。行首的 `?` 表示有意留给 Excel,没标的必须算出来。同一组的 `MatchStoredResultsInSampleWorkbooks` 用 `ACE_DOCUMENTS_SAMPLES=<目录>` 比一批工作簿里存着的结果,并列出算不了的是哪些函数。
 
