@@ -16,6 +16,7 @@
 //     通过 conn->send_text 发送(send 内部加锁,Crow 保证安全)
 
 #include "config/config.hpp"
+#include "platform/native_ui/open_in_explorer.hpp"
 #include "upgrade/upgrade.hpp"
 #include "session/opencode_import.hpp"
 
@@ -128,10 +129,9 @@ struct WebServerDeps {
     // POST /api/dialog/pick-file(设置页「浏览」终端程序):原生单文件选择对话框。
     // 返回值同 save picker:有 path = 选中;空 path + 空 error = 取消。null = 501。
     std::function<NativeSaveFilePickResult()> native_open_file_picker;
-    // POST /api/open-in-explorer 的执行回调:输入 UTF-8 绝对文件/目录路径,成功返回
-    // std::nullopt,失败返回错误信息。null = 端点 501(与 native_folder_picker
-    // 同款门控,仅 desktop 壳启动的 daemon 填入;webapp 兼容模式的右键菜单依赖它)。
-    std::function<std::optional<std::string>(const std::string&)> open_in_explorer;
+    // POST /api/open-in-explorer 的执行回调。null = 端点 501(与 native_folder_picker
+    // 同款门控,仅 desktop 壳启动的 daemon 填入;webapp 兼容模式与面板窗口依赖它)。
+    std::function<desktop::OpenInExplorerResult(const std::string&)> open_in_explorer;
     // Remote Web connection candidates. Empty uses live interface discovery;
     // tests can inject deterministic non-loopback addresses.
     std::function<std::vector<std::string>()> remote_web_hosts;

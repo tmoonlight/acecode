@@ -80,7 +80,9 @@ InputDisposition handle_mouse(TuiInputContext& context, const Event& event) {
                         opened.ok
                             ? (is_http_link
                                    ? "Opened link in browser"
-                                   : "Opened file location in system file manager")
+                                   : (opened.opened_parent
+                                          ? "Original location is gone, opened the nearest folder"
+                                          : "Opened file location in system file manager"))
                             : (is_http_link ? "Unable to open link: "
                                             : "Unable to open file location: ") +
                                   (opened.error.empty()

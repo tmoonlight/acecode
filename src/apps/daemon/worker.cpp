@@ -669,15 +669,9 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
                 nullptr, suggested_filename, true);
             return acecode::web::NativeSaveFilePickResult{outcome.path, outcome.error};
         };
-        // webapp 兼容模式右键菜单的「在资源管理器中打开」。显式的现存绝对
-        // 文件或目录可直接交给系统文件管理器，不在这里维护独立路径白名单。
-        web_deps.open_in_explorer =
-            [](const std::string& path) -> std::optional<std::string> {
-            auto result = acecode::desktop::open_path_in_file_manager(path);
-            if (result.ok) return std::nullopt;
-            return result.error.empty()
-                ? std::string("failed to open path in file manager")
-                : result.error;
+        // webapp 兼容模式与面板窗口的「打开文件夹」,不在这里维护独立路径白名单。
+        web_deps.open_in_explorer = [](const std::string& path) {
+            return acecode::desktop::open_path_in_file_manager(path);
         };
     }
     web_deps.skill_registry     = &skill_registry;

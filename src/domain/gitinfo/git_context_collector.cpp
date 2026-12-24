@@ -2,9 +2,12 @@
 
 #include "worktree/worktree_manager.hpp"
 #include "git_context_core.hpp"
+#include "utils/utf8_path.hpp"
 
+#include <filesystem>
 #include <map>
 #include <sstream>
+#include <system_error>
 
 namespace acecode::gitinfo {
 
@@ -181,6 +184,31 @@ bool verify_base_ref(const std::string& cwd, const std::string& base,
     return verify.ok();
 }
 
+// cwd 在仓库里的位置("" 或 "web/src/")。项目文件夹就是仓库根时不起进程。
+std::string repo_prefix(const std::string& cwd, int timeout_ms) {
+    std::error_code ec;
+    if (std::filesystem::equivalent(path_from_utf8(worktree::find_git_root(cwd)),
+                                    path_from_utf8(cwd), ec) && !ec) {
+        return "";
+    }
+    return trim(run({"rev-parse", "--show-prefix"}, cwd, timeout_ms).out);
+}
+
+// `git diff` 给的路径以仓库根为基准,而 ls-files、单文件 diff 和前端拼绝对路径都以
+// cwd 为基准。项目文件夹是仓库的子目录时不换算,预览、diff、打开文件夹都会找错地方。
+std::string relative_to_cwd(const std::string& prefix, const std::string& path) {
+    if (prefix.empty()) return path;
+    std::size_t shared = 0;
+    for (std::size_t i = 0; i < prefix.size() && i < path.size() && prefix[i] == path[i]; ++i) {
+        if (prefix[i] == '/') shared = i + 1;
+    }
+    std::string out;
+    for (std::size_t i = shared; i < prefix.size(); ++i) {
+        if (prefix[i] == '/') out += "../";
+    }
+    return out + path.substr(shared);
+}
+
 } // namespace
 
 GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
@@ -234,6 +262,7 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
         }
     }
 
+    const std::string prefix = repo_prefix(cwd, timeout_ms);
     const auto numstat_fields = split_nul_fields(numstat.out);
     std::size_t numstat_index = 0;
     while (numstat_index < numstat_fields.size()) {
@@ -258,7 +287,7 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
         if (path.empty()) continue;
 
         GitChangeEntry entry;
-        entry.path = path;
+        entry.path = relative_to_cwd(prefix, path);
         entry.binary = (add_s == "-" || del_s == "-");
         if (!entry.binary) {
             try {
@@ -271,7 +300,7 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
                 entry.deletions = -1;
             }
         }
-        auto it = status_by_path.find(entry.path);
+        auto it = status_by_path.find(path);
         entry.status = it != status_by_path.end() ? it->second : "M";
 
         ++result.total_count;

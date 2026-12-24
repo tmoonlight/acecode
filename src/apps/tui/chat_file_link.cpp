@@ -130,7 +130,7 @@ TuiChatFileLinkResult resolve_tui_chat_file_link(
             return {
                 true,
                 false,
-                {},
+                requested,
                 inspect_error.empty()
                     ? "Local link target does not exist"
                     : std::move(inspect_error),
@@ -162,6 +162,7 @@ TuiChatFileLinkResult resolve_tui_chat_file_link(
         };
     }
 
+    const fs::path expected = base / requested;
     for (;;) {
         const fs::path candidate = base / requested;
         std::string inspect_error;
@@ -177,7 +178,7 @@ TuiChatFileLinkResult resolve_tui_chat_file_link(
     return {
         true,
         false,
-        {},
+        expected,
         "Local link target does not exist",
     };
 }
@@ -192,17 +193,26 @@ TuiChatFileLinkResult open_tui_chat_file_link(
     // (点击 handler)在调用本函数之前判定并走 open_url_in_browser 通道
     // (add-tui-hyperlinks 5.1)。
     auto resolved = resolve_tui_chat_file_link(href, cwd_utf8);
-    if (!resolved.handled || !resolved.ok) return resolved;
+    if (!resolved.handled || (!resolved.ok && resolved.path.empty())) return resolved;
 
     const auto opened = acecode::desktop::open_path_in_file_manager(
         acecode::path_to_utf8(resolved.path),
         std::move(launcher));
     if (!opened.ok) {
+        // 链接本来就找不到时,「目标不存在」比打开失败的内部原因更有用。
+        if (resolved.ok || resolved.error.empty()) {
+            resolved.error = opened.error.empty()
+                ? "Failed to open local link in file manager"
+                : opened.error;
+        }
         resolved.ok = false;
-        resolved.error = opened.error.empty()
-            ? "Failed to open local link in file manager"
-            : opened.error;
+        return resolved;
     }
+    resolved.ok = true;
+    resolved.error.clear();
+    resolved.path = acecode::path_from_utf8(opened.opened_path);
+    resolved.opened_parent =
+        opened.fallback != acecode::desktop::OpenInExplorerFallback::None;
     return resolved;
 }
 

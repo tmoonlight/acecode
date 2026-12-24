@@ -18,6 +18,7 @@
 #include "session/session_tree_purge.hpp"
 #include "session/session_usage_ledger.hpp"
 #include "platform/clipboard.hpp"
+#include "platform/native_ui/open_in_explorer.hpp"
 #include "utils/utf8_path.hpp"
 #include "tui/theme_palette.hpp"
 #include "tui/terminal_key_event.hpp"
@@ -364,41 +365,6 @@ bool open_external_url(const std::string& url) {
 #  else
         ::execlp("xdg-open", "xdg-open", url.c_str(),
                  static_cast<char*>(nullptr));
-#  endif
-        _exit(127);
-    }
-    return true;
-#endif
-}
-
-bool reveal_path_in_file_manager(const std::string& path) {
-#ifdef _WIN32
-    std::wstring parameters = L"/select,\"";
-    parameters += path_from_utf8(path).wstring();
-    parameters += L"\"";
-    const auto result = reinterpret_cast<std::intptr_t>(
-        ::ShellExecuteW(
-            nullptr,
-            L"open",
-            L"explorer.exe",
-            parameters.c_str(),
-            nullptr,
-            SW_SHOWNORMAL));
-    return result > 32;
-#else
-    const pid_t pid = ::fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-#  ifdef __APPLE__
-        ::execlp(
-            "open", "open", "-R", path.c_str(),
-            static_cast<char*>(nullptr));
-#  else
-        const std::string directory = path_to_utf8(
-            path_from_utf8(path).parent_path());
-        ::execlp(
-            "xdg-open", "xdg-open", directory.c_str(),
-            static_cast<char*>(nullptr));
 #  endif
         _exit(127);
     }
@@ -853,7 +819,7 @@ struct SettingsCenter::Impl {
         const std::string path = config_file_path();
         const bool opened = deps.reveal_in_file_manager
             ? deps.reveal_in_file_manager(path)
-            : reveal_path_in_file_manager(path);
+            : acecode::desktop::open_path_in_file_manager(path).ok;
         set_status(
             opened
                 ? "Revealed config.json in the system file manager."

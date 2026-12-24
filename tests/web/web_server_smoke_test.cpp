@@ -553,7 +553,7 @@ struct WebServerFixture {
                           acecode::upgrade::UpgradeProgressCallback,
                           acecode::upgrade::UpgradeCancelCheck,
                           std::string*)> run_update_command = {},
-        std::function<std::optional<std::string>(const std::string&)> open_in_explorer = {},
+        std::function<acecode::desktop::OpenInExplorerResult(const std::string&)> open_in_explorer = {},
         bool dangerous = false,
         std::function<std::vector<std::string>()> remote_web_hosts = {},
         SessionClientFactory session_client_factory = {},
@@ -5187,9 +5187,9 @@ TEST(WebServerHttp, OpenInExplorerEndpointRejectsWhenUnavailable) {
 TEST(WebServerHttp, OpenInExplorerEndpointRequiresPath) {
     bool called = false;
     WebServerFixture fx(true, false, {}, true, {},
-                        [&called](const std::string&) -> std::optional<std::string> {
+                        [&called](const std::string&) {
                             called = true;
-                            return std::nullopt;
+                            return acecode::desktop::OpenInExplorerResult{true};
                         });
 
     auto r = cpr::Post(cpr::Url{fx.url("/api/open-in-explorer")},
@@ -5205,34 +5205,36 @@ TEST(WebServerHttp, OpenInExplorerEndpointRequiresPath) {
     EXPECT_FALSE(called);
 }
 
-// 场景: 回调成功(返回 nullopt)→ 200 {"ok":true};回调报错(返回错误串,
-// 例如系统文件管理器启动失败)→ 400 {"ok":false,"error":...}。错误信息
-// 必须原样透传给前端 toast。
+// 场景: 回调成功 → 200 带实际打开的位置(退到上级文件夹时带 fallback);
+// 回调报错 → 400 带原因代号。页面按这两个字段选提示文案,必须原样带回。
 TEST(WebServerHttp, OpenInExplorerEndpointForwardsCallbackResult) {
+    using acecode::desktop::OpenInExplorerFallback;
     std::string received_path;
-    std::optional<std::string> next_result;
+    acecode::desktop::OpenInExplorerResult next_result{
+        true, "", "", "D:/", OpenInExplorerFallback::Missing};
     WebServerFixture fx(true, false, {}, true, {},
-                        [&](const std::string& path) -> std::optional<std::string> {
+                        [&](const std::string& path) {
                             received_path = path;
                             return next_result;
                         });
 
-    next_result = std::nullopt;
     auto ok = cpr::Post(cpr::Url{fx.url("/api/open-in-explorer")},
                         cpr::Header{{"Content-Type", "application/json"}},
                         cpr::Body{R"({"path":"D:/proj"})"});
     ASSERT_EQ(ok.status_code, 200) << ok.text;
-    EXPECT_EQ(json::parse(ok.text)["ok"], true);
+    EXPECT_EQ(json::parse(ok.text),
+              (json{{"ok", true}, {"path", "D:/"}, {"fallback", "missing"}}));
     EXPECT_EQ(received_path, "D:/proj");
 
-    next_result = std::string{"mock file manager failure"};
+    next_result = {false, "mock file manager failure", "launch_failed", "",
+                   OpenInExplorerFallback::None};
     auto rejected = cpr::Post(cpr::Url{fx.url("/api/open-in-explorer")},
                               cpr::Header{{"Content-Type", "application/json"}},
                               cpr::Body{R"({"path":"D:/elsewhere"})"});
     ASSERT_EQ(rejected.status_code, 400) << rejected.text;
-    auto body = json::parse(rejected.text);
-    EXPECT_EQ(body["ok"], false);
-    EXPECT_EQ(body["error"], "mock file manager failure");
+    EXPECT_EQ(json::parse(rejected.text),
+              (json{{"ok", false}, {"code", "launch_failed"},
+                    {"error", "mock file manager failure"}}));
 }
 
 // 场景:desktop bridge 直接改 workspace.json 后,daemon 的 /api/workspaces

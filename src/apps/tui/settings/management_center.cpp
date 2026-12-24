@@ -1,14 +1,10 @@
 #include "config/mcp_config.hpp"
-#ifdef _WIN32
-#  ifndef NOMINMAX
-#    define NOMINMAX
-#  endif
-#endif
 #include "management_center.hpp"
 #include "tui/commands/command_registry.hpp"
 #include "config/config_mutation.hpp"
 #include "hooks/hook_manager.hpp"
 #include "hooks/hook_registry.hpp"
+#include "platform/native_ui/open_in_explorer.hpp"
 #include "tui/commands/skill_commands.hpp"
 #include "skills/skill_init.hpp"
 #include "skills/skill_registry.hpp"
@@ -39,14 +35,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#  include <windows.h>
-#  include <shellapi.h>
-#else
-#  include <sys/types.h>
-#  include <unistd.h>
-#endif
 
 namespace acecode::tui::settings {
 namespace {
@@ -283,30 +271,6 @@ Element compact_input_element(const Component& component) {
 Element badge(const std::string& value, Color foreground, Color background) {
     return text(" " + value + " ") |
         color(foreground) | bgcolor(background);
-}
-
-bool open_path(const std::string& path) {
-#ifdef _WIN32
-    const std::wstring wide = path_from_utf8(path).wstring();
-    const auto result = reinterpret_cast<std::intptr_t>(
-        ::ShellExecuteW(
-            nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-    return result > 32;
-#else
-    const pid_t pid = ::fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-#  ifdef __APPLE__
-        ::execlp("open", "open", path.c_str(), static_cast<char*>(nullptr));
-#  else
-        ::execlp(
-            "xdg-open", "xdg-open", path.c_str(),
-            static_cast<char*>(nullptr));
-#  endif
-        _exit(127);
-    }
-    return true;
-#endif
 }
 
 std::string mcp_state_name(McpServerState state) {
@@ -1557,7 +1521,8 @@ struct ManagementCenter::Impl {
                     return;
                 }
                 const bool opened =
-                    open_path(path_to_utf8(skill->skill_dir));
+                    acecode::desktop::open_path_in_file_manager(
+                        path_to_utf8(skill->skill_dir)).ok;
                 set_status(
                     opened ? "Opened skill directory."
                            : "Could not open skill directory.",
@@ -2035,7 +2000,8 @@ struct ManagementCenter::Impl {
                 navigation.active_tab() == ManagementTab::Skills) {
                 const SkillMetadata* skill = selected_skill();
                 if (skill) {
-                    open_path(path_to_utf8(skill->skill_dir));
+                    acecode::desktop::open_path_in_file_manager(
+                        path_to_utf8(skill->skill_dir));
                 }
                 return true;
             }

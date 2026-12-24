@@ -190,6 +190,12 @@ if(UNIX AND NOT APPLE AND ACECODE_COMPUTER_USE_LINUX_AVAILABLE)
         VERBATIM)
 endif()
 if(WIN32)
+    # Opt-in: opens (and closes) real Explorer windows on the current desktop.
+    add_executable(open_in_explorer_smoke EXCLUDE_FROM_ALL
+        ${CMAKE_CURRENT_SOURCE_DIR}/platform/helpers/open_in_explorer_smoke.cpp)
+    target_link_libraries(open_in_explorer_smoke PRIVATE acecode_base_core shell32 ole32 oleaut32)
+endif()
+if(WIN32)
     # Opt-in native fixture: operates only on its own disposable test window.
     add_executable(computer_use_native_smoke EXCLUDE_FROM_ALL
         ${ACECODE_COMPUTER_USE_NATIVE_SMOKE_SOURCES})

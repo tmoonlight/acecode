@@ -79,11 +79,9 @@ run('File tree and Git/non-Git review rows expose shared Explorer reveal metadat
   assert.match(gitList, /<ChangeFileList[\s\S]*?guardDeletedPreview/);
   assert.match(sessionReview, /<ChangeFileList/);
   assert.match(compactList, /data-desktop-review-absolute-path=\{absolutePath\}/);
-  assert.match(compactList, /data-desktop-review-can-reveal=\{canReveal == null \? undefined : String\(canReveal\)\}/);
   assert.match(compactList, /data-desktop-review-additions=\{additions\}/);
   assert.match(compactList, /data-desktop-review-deletions=\{deletions\}/);
   assert.match(sharedDetails, /data-desktop-review-absolute-path=\{cwd \? joinWorkspacePath\(cwd, row\.path\) : undefined\}/);
-  assert.match(sharedDetails, /data-desktop-review-can-reveal=\{(?:status|row\.status) === 'D' \? 'false' : 'true'\}/);
 });
 
 run('Git and session compact changes share one renderer with session-owned cwd preferences', () => {

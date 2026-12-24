@@ -177,7 +177,7 @@ export function MiniSession({ session, compact, onClick }) {
       type="button"
       data-desktop-session-id={sessionId || undefined}
       data-desktop-session-workspace={workspaceHash || undefined}
-      data-desktop-session-workspace-path={noWorkspace ? undefined : session.cwd || undefined}
+      data-desktop-session-workspace-path={(noWorkspace ? session.working_cwd || session.workingCwd : session.cwd) || undefined}
       data-desktop-session-no-workspace={noWorkspace ? 'true' : undefined}
       data-desktop-session-path={sessionPath || undefined}
       data-desktop-session-title={title || undefined}

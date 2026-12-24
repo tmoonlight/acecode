@@ -140,6 +140,7 @@ import { isAndroidApp } from '../lib/mobileShell.js';
 import { useSlashCommands } from './SlashCommandsContext.jsx';
 import { RefreshIcon, VsIcon } from './Icon.jsx';
 import { toast } from './Toast.jsx';
+import { openTargetInExplorer } from './openTargetInExplorer.js';
 import { loadUiLocale, persistUiLocale } from '../lib/uiLocale.js';
 import { usePreference } from '../lib/usePreference.js';
 import {
@@ -2236,7 +2237,6 @@ function SectionSkills({ onConfigurePaths }) {
     }
   };
 
-  // 打开技能目录:desktop bridge 优先;webapp 兼容模式走 REST;都不可用时复制路径。
   const openDir = async (scope, wsHash = '') => {
     if (openingDir) return;
     setOpeningDir(scope + wsHash);
@@ -2244,26 +2244,7 @@ function SectionSkills({ onConfigurePaths }) {
       const root = await api.getSkillRoot(wsHash);
       const path = scope === 'global' ? (root?.global_path || '') : (root?.path || '');
       if (!path) throw new Error('尚未配置此范围的 Skill 扫描路径');
-      if (typeof window.aceDesktop_openInExplorer === 'function') {
-        const result = parseDesktopBridgeResult(await window.aceDesktop_openInExplorer(path));
-        if (!result?.ok) throw new Error(result?.error || 'open failed');
-        toast({ kind: 'ok', text: '已打开技能目录' });
-        return;
-      }
-      try {
-        const result = await api.openInExplorer(path);
-        if (!result?.ok) throw new Error(result?.error || 'open failed');
-        toast({ kind: 'ok', text: '已打开技能目录' });
-      } catch {
-        // REST 不可用(非 desktop 环境)→ 复制路径;复制也失败(如页面失焦)
-        // 时直接把路径显示出来,不要报"失败"把路径吞掉。
-        try {
-          await navigator.clipboard.writeText(path);
-          toast({ kind: 'ok', text: '技能目录路径已复制:' + path });
-        } catch {
-          toast({ kind: 'info', text: path });
-        }
-      }
+      await openTargetInExplorer({ path, kind: 'directory' });
     } catch (e) {
       toast({ kind: 'err', text: '打开技能目录失败:' + (e?.message || '') });
     } finally {

@@ -13,13 +13,12 @@ namespace acecode::desktop {
 namespace {
 
 std::string error_json(const std::string& error) {
-    return nlohmann::json{{"ok", false}, {"error", error}}.dump();
+    return open_in_explorer_response_json({false, error, "launch_failed", {}, {}});
 }
 
 std::string open_result_json(const std::string& path) {
     try {
-        const auto result = open_path_in_file_manager(path);
-        return result.ok ? nlohmann::json{{"ok", true}}.dump() : error_json(result.error);
+        return open_in_explorer_response_json(open_path_in_file_manager(path));
     } catch (const std::exception& e) {
         return error_json(e.what());
     } catch (...) {

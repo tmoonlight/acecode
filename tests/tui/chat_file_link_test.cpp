@@ -109,21 +109,40 @@ TEST(TuiChatFileLink, ResolvesRepositoryRelativePathFromNearestAncestor) {
     EXPECT_TRUE(fs::equivalent(result.path, file));
 }
 
-TEST(TuiChatFileLink, MissingLocalTargetDoesNotCallLauncher) {
+// 触发场景:终端里点的链接指向已经删掉的文件。
+// 期望行为:和网页一样打开它原来所在的文件夹,并标明打开的是上级文件夹。
+TEST(TuiChatFileLink, MissingLocalTargetOpensNearestFolder) {
     TempDir temp("acecode_tui_link_missing");
-    bool called = false;
+    for (const std::string& href : {std::string("missing.cpp"), utf8(temp.path() / "missing.cpp")}) {
+        fs::path launched;
+        const auto result = open_tui_chat_file_link(
+            href,
+            utf8(temp.path()),
+            [&](const fs::path& path, OpenInExplorerTargetKind, std::string&) {
+                launched = path;
+                return true;
+            });
 
+        EXPECT_TRUE(result.handled);
+        EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_TRUE(result.opened_parent);
+        EXPECT_TRUE(fs::equivalent(launched, temp.path())) << href;
+    }
+}
+
+// 触发场景:链接的文件不存在,文件管理器也打不开。
+// 期望行为:报「目标不存在」,不是文件管理器的内部错误。
+TEST(TuiChatFileLink, MissingLocalTargetKeepsItsReasonWhenNothingOpens) {
+    TempDir temp("acecode_tui_link_missing_fail");
     const auto result = open_tui_chat_file_link(
         "missing.cpp",
         utf8(temp.path()),
-        [&](const fs::path&, OpenInExplorerTargetKind, std::string&) {
-            called = true;
-            return true;
+        [](const fs::path&, OpenInExplorerTargetKind, std::string& error) {
+            error = "mock failure";
+            return false;
         });
 
-    EXPECT_TRUE(result.handled);
     EXPECT_FALSE(result.ok);
-    EXPECT_FALSE(called);
     EXPECT_NE(result.error.find("does not exist"), std::string::npos);
 }
 

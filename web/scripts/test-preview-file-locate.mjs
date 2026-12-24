@@ -175,6 +175,24 @@ try {
     assert.equal(await page.getByRole('dialog').filter({ hasText: '有未保存的修改' }).count(), 0);
     assert.equal(await editor.inputValue(), 'export const draft = 99;\n');
     console.log('[pass] transcript click and Enter reveal each binary once without displacing the draft');
+    // 原位置不在、退到上级文件夹时要说明;打不开时说清原因,并能把路径复制走。
+    const binaryLink = transcript.locator('a[data-file-path$=".ZIP"]');
+    await page.evaluate(() => {
+      window.aceDesktop_openInExplorer = async () => ({ ok: true, path: 'C:/fixture', fallback: 'missing' });
+      window.aceDesktop_writeClipboardText = async text => { window.copiedText = text; return { ok: true }; };
+    });
+    await binaryLink.click();
+    await page.getByRole('status').filter({ hasText: '原位置已不存在，已打开最近的上级文件夹' }).waitFor();
+    await page.evaluate(() => {
+      window.aceDesktop_openInExplorer = async () => JSON.stringify({ ok: false, code: 'not_found', error: 'english detail' });
+    });
+    await binaryLink.click();
+    const failure = page.getByRole('status').filter({ hasText: '无法打开：原位置和它的上级文件夹都已不存在' });
+    await failure.getByRole('button', { name: '复制路径', exact: true }).click();
+    await page.waitForFunction(() => window.copiedText === 'C:\\fixture\\out\\安装包.ZIP');
+    await failure.waitFor({ state: 'detached' });
+    assert.deepEqual(explorerRequests, []);
+    console.log('[pass] fallback and failure messages explain what happened and offer the path');
     await editor.press('Control+Home');
     await editor.press('Shift+ArrowRight');
     await confirmQuote(quote);

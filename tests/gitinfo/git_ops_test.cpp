@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -234,6 +235,35 @@ TEST_F(GitOpsTest, ChangesListUsesExactRenameDestination) {
     EXPECT_EQ(renamed->status, "R");
     EXPECT_EQ(std::count_if(list.files.begin(), list.files.end(),
                             [&](const auto& f) { return f.path == old_path; }), 0);
+}
+
+// 触发场景:项目文件夹是仓库的子目录(单仓多包),改了子目录里、子目录外的已跟踪文件,
+// 又新建了一个文件。
+// 期望行为:列表里的路径全部以项目文件夹为基准,子目录外的写成 ../ 开头,
+// 并且拿列表里的路径能取到对应的 diff。
+// 回归:git diff 的路径以仓库根为基准,曾原样返回成 pkg/a.txt,前端拼出
+// <repo>/pkg/pkg/a.txt,「打开文件夹」、预览和 diff 全都找不到文件。
+TEST_F(GitOpsTest, ChangesListIsRelativeToSubfolderWorkspace) {
+    write_file(repo_ / "pkg" / "a.txt", "one\n");
+    write_file(repo_ / "outside.txt", "one\n");
+    ASSERT_TRUE(worktree::run_git({"add", "."}, repo_utf8_).ok());
+    ASSERT_TRUE(worktree::run_git({"commit", "-m", "add files"}, repo_utf8_).ok());
+    write_file(repo_ / "pkg" / "a.txt", "two\n");
+    write_file(repo_ / "outside.txt", "two\n");
+    write_file(repo_ / "pkg" / "new.txt", "new\n");
+
+    const std::string cwd = path_to_utf8(repo_ / "pkg");
+    const auto list = list_git_changes(cwd, "HEAD");
+    ASSERT_TRUE(list.ok);
+    std::map<std::string, std::string> status_by_path;
+    for (const auto& file : list.files) status_by_path[file.path] = file.status;
+    EXPECT_EQ(status_by_path, (std::map<std::string, std::string>{
+        {"a.txt", "M"}, {"new.txt", "A"}, {"../outside.txt", "M"}}));
+    for (const char* path : {"a.txt", "../outside.txt"}) {
+        const auto diff = get_file_diff(cwd, "HEAD", path);
+        ASSERT_TRUE(diff.ok) << path;
+        EXPECT_NE(diff.patch.find("+two"), std::string::npos) << path;
+    }
 }
 
 // 场景:base 非法(注入字符 / 不存在的 ref)。

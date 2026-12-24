@@ -426,7 +426,8 @@ export function buildDesktopContextMenuItems({
 
   if (!editable) {
     if (sessionTarget) {
-      const workspacePath = sessionTarget.noWorkspace ? '' : sessionTarget.workspacePath || '';
+      // 没有工作区的任务带的是它自己的工作目录(生成的文件都在里面)。
+      const workspacePath = sessionTarget.workspacePath || '';
       addAction(items, sessionTarget.pinned ? DESKTOP_CONTEXT_ACTIONS.UNPIN_SESSION : DESKTOP_CONTEXT_ACTIONS.PIN_SESSION, sessionTarget);
       addAction(items, sessionTarget.unread ? DESKTOP_CONTEXT_ACTIONS.MARK_SESSION_READ : DESKTOP_CONTEXT_ACTIONS.MARK_SESSION_UNREAD, sessionTarget);
       addAction(items, DESKTOP_CONTEXT_ACTIONS.RENAME_SESSION, sessionTarget);
@@ -546,7 +547,7 @@ export function buildDesktopContextMenuItems({
           { path: reviewTarget.absolutePath, kind: 'file' },
           {
             group: GROUPS.REVIEW,
-            enabled: !!reviewTarget.absolutePath && reviewTarget.canReveal !== false,
+            enabled: !!reviewTarget.absolutePath,
           },
         );
         addAction(items, DESKTOP_CONTEXT_ACTIONS.LOCATE_IN_FILE_TREE, reviewTarget, { group: GROUPS.REVIEW, enabled: !!reviewTarget.file });
@@ -754,7 +755,6 @@ export function reviewTargetFromElement(target) {
     kind,
     file: getAttr(el, 'data-desktop-review-file', 'desktopReviewFile'),
     absolutePath: getAttr(el, 'data-desktop-review-absolute-path', 'desktopReviewAbsolutePath'),
-    canReveal: getAttr(el, 'data-desktop-review-can-reveal', 'desktopReviewCanReveal') !== 'false',
     canRefresh: !!closest(target, '[data-desktop-review-refresh="true"]'),
   };
 }
@@ -841,6 +841,10 @@ export function joinWorkspacePath(cwd = '', relativePath = '') {
   const rawRel = String(relativePath || '').replace(/\\/g, '/');
   const normalizedRel = normalizeTreePath(rawRel);
   if (/^[A-Za-z]:\//.test(normalizedRel)) return normalizedRel;
+  // 本来就是完整路径(网络共享,或 macOS / Linux 上工作目录之外的文件)时不再拼接。
+  if (/^\/\/[^/?]/.test(rawRel) || (rawRel.startsWith('/') && base.startsWith('/') && !base.startsWith('//'))) {
+    return rawRel;
+  }
   const rel = rawRel.replace(/^[\\/]+/g, '');
   if (!base) return rel;
   return rel ? `${base}/${rel}` : base;

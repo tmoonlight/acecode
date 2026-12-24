@@ -86,12 +86,27 @@ daemon slot 已启动,并向 daemon `POST /api/workspaces` 注册 cwd,返回同�
 
 桌面版及兼容模式点击对话中的文件链接时，能预览的文件在详情中打开，目录仍在文件树定位。压缩包、安装包等不支持的文件以及超过预览大小限制的文件会在系统文件管理器中选中，当前详情页签和草稿保持不变。普通浏览器不调用本机文件管理器。
 
-`aceDesktop_openInExplorer([path])` 是异步 bridge(`WebHost::bind_async`):[open_in_explorer_bridge.cpp](../../src/apps/desktop/open_in_explorer_bridge.cpp) 把调用放到后台线程,窗口出来后才回复,WebView UI 线程不被占用。Windows 实现在 [open_in_explorer.cpp](../../src/base/platform/native_ui/open_in_explorer.cpp):
+原则:**尽量打开点什么,打不开要说清为什么,没打开绝不说「已打开」。** 右键菜单、文件链接、设置页和终端里的所有入口都落到同一个函数 `open_path_in_file_manager`([open_in_explorer.cpp](../../src/base/platform/native_ui/open_in_explorer.cpp)):桌面版主窗口经异步 bridge `aceDesktop_openInExplorer([path])`([open_in_explorer_bridge.cpp](../../src/apps/desktop/open_in_explorer_bridge.cpp)),面板窗口和兼容模式经 `POST /api/open-in-explorer`,终端直接调用。网页侧只许用 `openTargetInExplorer`(`openFolder.test.js` 守着),bridge 自己出错时改走接口。
 
-- 文件走 `SHOpenFolderAndSelectItems`(Chromium / Electron 的 showItemInFolder 同款),直接交给正在运行的资源管理器,文件夹已开着就复用那个窗口。**不要改回 `explorer.exe /select`**:它会让 COM 另起一个 `explorer.exe /factory,{75dff2b7…} -Embedding` 宿主进程来放窗口,实测约 1 秒,窗口关掉后宿主进程也不退出;现在只在 Shell 接口失败时兜底用它。
-- 目录走 `ShellExecuteEx`(`SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`)。
+**先定位置**(`resolve_open_in_explorer_target`,各平台共用):
+
+- 认得出常见写法:外层引号、`file://` 地址、`~/`、Git Bash / WSL / Cygwin 的 `/c/…`、`/mnt/c/…`、`/cygdrive/c/…`,末尾的 `:12`、`#L12`(原样找不到时才去掉)。
+- 目标不在(删除、移动、改名、worktree 已移除)就打开最近的、还在的上级文件夹,回复带 `fallback: "missing"`。不会退到盘符根目录,除非目标本来就在根目录下。
+- 没有权限看里面的目录改为在上级文件夹里选中它(直接打开只会弹「拒绝访问」);Windows 路径太长(Shell 接口只到 259 个字符,先试 8.3 短名)同样退到上级。两种都带 `fallback: "unsupported"`。
+- 规范化(`weakly_canonical`)失败不算失败,用原路径打开;失效的联接在它所在的文件夹里选中。
+- 连不上的网络位置一次访问能卡 27 秒,所以整个过程放在单独的线程上,15 秒后回复 `timeout`;页面 2.5 秒没结果时先提示正在等。
+
+**再打开**(Windows 实现 [open_in_explorer_win.cpp](../../src/base/platform/native_ui/open_in_explorer_win.cpp)):
+
+- 目录按 PIDL 打开,**不要**把路径文本交给 `ShellExecute`:旁边有同名的 `tool.bat` / `tool.exe` 时,`open "…\tool"` 会运行那个程序,而路径可能是模型写的。
+- 文件走 `SHOpenFolderAndSelectItems`(Chromium / Electron 的 showItemInFolder 同款),直接交给正在运行的资源管理器,文件夹已开着就复用那个窗口。**不要改回 `explorer.exe /select`**:它会让 COM 另起一个 `explorer.exe /factory,{75dff2b7…} -Embedding` 宿主进程来放窗口,实测约 1 秒,窗口关掉后宿主进程也不退出;现在只在 Shell 接口都失败时兜底用它,并写全路径。
+- **窗口真的出来才算成功**:资源管理器可能回答成功却什么都不显示(刚关掉这个文件夹的窗口就再打开时能复现)。等 2 秒(已经建出窗口、只是还没显示时等到 6 秒),没有就再请求一次,还没有就回复 `no_window`。换过默认文件管理器时没有资源管理器窗口,有新窗口拿到前台、或前台换了人就算打开。
 - Shell 接口要求 STA,调用方线程的 COM 状态不确定,所以每次起一个干净的 STA 线程执行。
-- 前台:打开前 `AllowSetForegroundWindow(ASFW_ANY)`(窗口可能落在任意一个 explorer.exe,拿不到 PID);窗口出现后用 `IShellWindows::FindWindowSW` 找到它,前台还停在发起方就拉起来,用户已经切到别的程序就不抢(`decide_file_manager_window_action`)。没有前台权时(daemon / TUI)用 TOPMOST 脉冲抬 z 序并立即撤销;已经被用户设成置顶的窗口不碰,免得撤掉用户的置顶。
+- 前台:打开前 `AllowSetForegroundWindow(ASFW_ANY)`(窗口可能落在任意一个 explorer.exe,拿不到 PID);`IShellWindows::FindWindowSW` 在 Windows 11 上找不到资源管理器窗口,所以逐个窗口比对当前文件夹。前台还停在发起方就拉起来,用户已经切到别的程序就不抢(`decide_file_manager_window_action`)。没有前台权时(daemon / TUI)用 TOPMOST 脉冲抬 z 序并立即撤销;已经被用户设成置顶的窗口不碰,免得撤掉用户的置顶。
+
+macOS 用 `open`,`.app` 这类包只在上级文件夹里选中(直接 `open` 会运行它);Linux 用 `xdg-open` 打开所在目录。两边都会看打开器是不是马上失败。
+
+失败和退到上级文件夹都写日志,搜 `[open-folder]`(桌面版主窗口在 `desktop_*.log`,面板窗口与兼容模式在 `daemon_*.log`)。改了这一块在 Windows 上编 `open_in_explorer_smoke` 跑一遍(约 15 秒,会弹出并关掉真实的资源管理器窗口,不在 ctest 里)。
 
 ## 面板窗口
 

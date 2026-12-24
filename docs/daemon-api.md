@@ -860,22 +860,35 @@ Body:
 {"path":"C:/repo"}
 ```
 
-Opens an absolute directory in Explorer/Finder/xdg-open, or reveals an existing
-regular file in its containing folder. Windows Explorer and macOS Finder select
-the file; Linux opens the containing directory because there is no portable
-freedesktop selection protocol. The desktop callback accepts any existing local
-absolute regular file or directory that the daemon process can access; it does
-not restrict the target to registered workspaces, the daemon cwd, or
-ACECode-managed roots. Empty, relative, missing, and unsupported target types
-remain invalid. Returns `{"ok":true}`. Returns `501` when the daemon has no
-desktop callback.
+Opens a directory in Explorer/Finder/xdg-open, or reveals a file in its
+containing folder. Windows Explorer and macOS Finder select the file; Linux opens
+the containing directory because there is no portable freedesktop selection
+protocol. Any local absolute path the daemon process can access is accepted; the
+target is not restricted to registered workspaces, the daemon cwd, or
+ACECode-managed roots. Surrounding quotes, `file://` URLs, `~/`, Git Bash / WSL
+drive spellings (`/c/…`, `/mnt/c/…`) and trailing `:line` / `#Lline` suffixes are
+understood.
 
-On Windows the call runs on its own STA thread: files use
-`SHOpenFolderAndSelectItems` (falling back to `explorer.exe /select` only when
-it fails), directories use `ShellExecuteEx`. It returns once the Explorer
-window is visible (typically 0.3–0.6 s, capped at about 2 s) and raises that
-window if it opened behind the window that was in front when the request
-started.
+`200` reports what was opened:
+
+```json
+{"ok":true,"path":"C:\\repo","fallback":"missing"}
+```
+
+`fallback` is present only when a parent folder was opened instead of the
+requested location: `missing` (the target no longer exists) or `unsupported` (no
+permission, or the path is too long for the file manager). The drive root is only
+used when it is the direct parent.
+
+`400` returns `{"ok":false,"code":"…","error":"…"}`. `code` is `invalid_path`
+(empty or relative), `not_found` (no usable parent either), `unavailable` (network
+location or disk is not responding), `timeout` (no answer within 15 s),
+`no_window` (Explorer accepted the request twice but showed nothing) or
+`launch_failed`. `501` means the daemon has no desktop callback.
+
+On Windows the call returns once the Explorer window is visible (typically
+0.3–0.6 s) and raises that window if it opened behind the one that was in front.
+See [desktop-shell/multi-workspace.md](desktop-shell/multi-workspace.md).
 
 ### `GET /api/workspaces/:hash/sessions?archived=1`
 

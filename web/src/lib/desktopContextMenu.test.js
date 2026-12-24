@@ -317,8 +317,17 @@ test('尚未落盘的会话仍可打开所属工作区', () => {
   assert.deepEqual(explorer.target, { path: 'C:/repo', kind: 'workspace' });
 });
 
-test('无工作区或缺失工作区路径不回退到 JSONL 存储目录', () => {
-  for (const scope of [{}, { workspacePath: '' }, { noWorkspace: true, workspacePath: 'C:/stale' }]) {
+test('没有工作区的任务打开它自己的工作目录', () => {
+  const path = 'C:/Users/test/.acecode/cache/no-workspace/20261224_1';
+  const explorer = buildDesktopContextMenuItems({
+    sessionTarget: { sessionId: 's1', title: 'T', noWorkspace: true, workspacePath: path },
+  }).find((item) => item.id === DESKTOP_CONTEXT_ACTIONS.OPEN_IN_EXPLORER);
+  assert.equal(explorer.enabled, true);
+  assert.deepEqual(explorer.target, { path, kind: 'workspace' });
+});
+
+test('缺失工作目录时不回退到 JSONL 存储目录', () => {
+  for (const scope of [{}, { workspacePath: '' }, { noWorkspace: true, workspacePath: '' }]) {
     const explorer = buildDesktopContextMenuItems({
       sessionTarget: {
         sessionId: 's1',
@@ -522,7 +531,6 @@ test('所有本地文件地址复制入口都配套同一目标的资源管理�
           kind: 'file',
           file: 'src/a.cpp',
           absolutePath: 'C:/repo/src/a.cpp',
-          canReveal: true,
         },
       },
       copyAction: DESKTOP_CONTEXT_ACTIONS.COPY_RELATIVE_PATH,
@@ -577,7 +585,6 @@ test('review, message, tool, and attachment targets build object actions first',
       kind: 'file',
       file: 'src/a.cpp',
       absolutePath: 'C:/repo/src/a.cpp',
-      canReveal: true,
     },
   });
   assert.deepEqual(ids(reviewItems), [
@@ -596,12 +603,12 @@ test('review, message, tool, and attachment targets build object actions first',
       kind: 'file',
       file: 'src/deleted.cpp',
       absolutePath: 'C:/repo/src/deleted.cpp',
-      canReveal: false,
     },
   });
+  // 已删除的文件仍可点:原生层会打开它原来所在的文件夹。
   assert.equal(
     deletedReviewItems.find((item) => item.id === DESKTOP_CONTEXT_ACTIONS.OPEN_IN_EXPLORER).enabled,
-    false,
+    true,
   );
   assert.deepEqual(ids(buildDesktopContextMenuItems({
     messageTarget: { role: 'assistant', messageId: 'm1', text: 'hello', canFork: true },
@@ -913,11 +920,9 @@ test('contextTargetsFromElement 提取各类目标', () => {
     'data-desktop-review-kind': 'file',
     'data-desktop-review-file': 'src/a.cpp',
     'data-desktop-review-absolute-path': 'C:/repo/src/a.cpp',
-    'data-desktop-review-can-reveal': 'false',
   });
   assert.equal(contextTargetsFromElement(review).reviewTarget.file, 'src/a.cpp');
   assert.equal(contextTargetsFromElement(review).reviewTarget.absolutePath, 'C:/repo/src/a.cpp');
-  assert.equal(contextTargetsFromElement(review).reviewTarget.canReveal, false);
   assert.equal(contextTargetsFromElement(review).reviewTarget.canRefresh, false);
 
   const refreshableReview = elementFor(REVIEW_TARGET_SELECTOR, {
@@ -986,6 +991,10 @@ test('workspace 路径和相对目录拼接', () => {
   assert.equal(joinWorkspacePath('C:/repo/', 'src/tool'), 'C:/repo/src/tool');
   assert.equal(joinWorkspacePath('C:/repo\\', '\\src\\tool'), 'C:/repo/src/tool');
   assert.equal(joinWorkspacePath('C:/repo', 'C:\\repo\\src\\tool'), 'C:/repo/src/tool');
+  // 工作目录之外的文件本来就是完整路径,再拼一次必然打不开。
+  assert.equal(joinWorkspacePath('C:/repo', '\\\\srv\\share\\a.txt'), '//srv/share/a.txt');
+  assert.equal(joinWorkspacePath('/home/me/repo', '/home/me/other/a.txt'), '/home/me/other/a.txt');
+  assert.equal(joinWorkspacePath('//srv/share/repo', 'src/a.txt'), '//srv/share/repo/src/a.txt');
   assert.equal(containingWorkspacePath('C:/repo', 'src/tool/a.cpp'), 'C:/repo/src/tool');
   assert.equal(containingWorkspacePath('C:/repo', 'a.cpp'), 'C:/repo');
 });

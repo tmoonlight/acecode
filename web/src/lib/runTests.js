@@ -68,6 +68,7 @@ import './expertMenuPosition.test.js';
 import './anchoredMenuPosition.test.js';
 import './stickyUserContext.test.js';
 import './desktopContextMenu.test.js';
+import './openFolder.test.js';
 import './fileActions.test.js';
 import './fileLinkContextMenu.test.js';
 import './transcriptFileNavigation.test.js';

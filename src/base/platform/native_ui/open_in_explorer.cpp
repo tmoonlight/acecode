@@ -1,31 +1,30 @@
 #include "open_in_explorer.hpp"
 
+#include "open_in_explorer_platform.hpp"
+#include "utils/abandonable_call.hpp"
+#include "utils/encoding.hpp"
+#include "utils/logger.hpp"
+#include "utils/url_encoding.hpp"
 #include "utils/utf8_path.hpp"
 
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <memory>
+#include <mutex>
 #include <system_error>
+#include <utility>
 
-#ifdef _WIN32
-#  ifndef WIN32_LEAN_AND_MEAN
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  ifndef NOMINMAX
-#    define NOMINMAX
-#  endif
-#  include <windows.h>
-#  include <shellapi.h>
-#  include <shlobj.h>
-#  include <exdisp.h>
-#  include <oleauto.h>
-#  include <wrl/client.h>
-
-#  include "utils/joining_thread.hpp"
-#  include "utils/scope_exit.hpp"
-
-#  include <chrono>
+#ifndef _WIN32
+#  include <algorithm>
+#  include <array>
+#  include <cctype>
+#  include <cerrno>
+#  include <sys/types.h>
+#  include <sys/wait.h>
 #  include <thread>
-#  include <utility>
-#else
-#  include <cstdlib>
 #  include <unistd.h>
 #endif
 
@@ -34,221 +33,330 @@ namespace fs = std::filesystem;
 namespace acecode::desktop {
 namespace {
 
+// 连不上的网络位置一次访问能卡 27 秒(实测),期间界面什么都不会发生。
+constexpr auto kOpenDeadline = std::chrono::seconds(15);
+
+bool is_digit(char ch) { return ch >= '0' && ch <= '9'; }
+
 #ifdef _WIN32
-using Microsoft::WRL::ComPtr;
-
-// x64 上 PIDLIST_ABSOLUTE 带 __unaligned 限定,unique_ptr 套不上,单独包一层。
-class UniquePidl {
-public:
-    UniquePidl() noexcept = default;
-    explicit UniquePidl(PIDLIST_ABSOLUTE pidl) noexcept : pidl_(pidl) {}
-    UniquePidl(UniquePidl&& other) noexcept : pidl_(std::exchange(other.pidl_, nullptr)) {}
-    UniquePidl& operator=(UniquePidl&& other) noexcept {
-        if (this != &other) reset(std::exchange(other.pidl_, nullptr));
-        return *this;
-    }
-    ~UniquePidl() { reset(); }
-
-    void reset(PIDLIST_ABSOLUTE pidl = nullptr) noexcept {
-        if (pidl_) ::CoTaskMemFree(pidl_);
-        pidl_ = pidl;
-    }
-    PIDLIST_ABSOLUTE get() const noexcept { return pidl_; }
-    explicit operator bool() const noexcept { return pidl_ != nullptr; }
-
-private:
-    PIDLIST_ABSOLUTE pidl_ = nullptr;
-};
-
-// 目录窗口在 ShellExecuteEx 返回后约 0.3 秒才显示;找不到就不再管前台。
-constexpr auto kFolderWindowWait = std::chrono::seconds(2);
-constexpr auto kFolderWindowPoll = std::chrono::milliseconds(25);
-
-UniquePidl parse_shell_item(const std::wstring& path) {
-    PIDLIST_ABSOLUTE pidl = nullptr;
-    if (FAILED(::SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr))) return {};
-    return UniquePidl(pidl);
-}
-
-// 旧做法:新起一个 explorer.exe,它再拉起独立的 Explorer 宿主进程放窗口,
-// 实测约 1 秒且宿主进程在窗口关闭后不退出。只在 Shell 接口失败时兜底。
-bool launch_explorer_select(const fs::path& path, std::string& error) {
-    const std::wstring parameters = L"/select,\"" + path.wstring() + L"\"";
-    const std::wstring working_directory = path.parent_path().wstring();
-    const auto code = reinterpret_cast<intptr_t>(::ShellExecuteW(
-        nullptr, L"open", L"explorer.exe", parameters.c_str(),
-        working_directory.c_str(), SW_SHOWNORMAL));
-    if (code > 32) return true;
-    error = "ShellExecute failed: " + std::to_string(code);
-    return false;
-}
-
-bool shell_window_shows(IDispatch* dispatch, PCIDLIST_ABSOLUTE folder) {
-    ComPtr<IServiceProvider> provider;
-    ComPtr<IShellBrowser> browser;
-    ComPtr<IShellView> view;
-    ComPtr<IFolderView> folder_view;
-    ComPtr<IPersistFolder2> persist;
-    if (FAILED(dispatch->QueryInterface(IID_PPV_ARGS(provider.GetAddressOf()))) ||
-        FAILED(provider->QueryService(SID_STopLevelBrowser,
-                                      IID_PPV_ARGS(browser.GetAddressOf()))) ||
-        FAILED(browser->QueryActiveShellView(view.GetAddressOf())) ||
-        FAILED(view.As(&folder_view)) ||
-        FAILED(folder_view->GetFolder(IID_PPV_ARGS(persist.GetAddressOf())))) {
-        return false;
-    }
-    PIDLIST_ABSOLUTE current = nullptr;
-    if (FAILED(persist->GetCurFolder(&current)) || !current) return false;
-    const bool equal = ::ILIsEqual(current, folder) != FALSE;
-    ::CoTaskMemFree(current);
-    return equal;
-}
-
-// IShellWindows::FindWindowSW 在 Windows 11 上对资源管理器窗口一律返回 S_FALSE
-// (实测路径 / PIDL 字节数组都一样),只能逐个窗口取当前文件夹比对。
-HWND find_folder_window(IShellWindows* windows, PCIDLIST_ABSOLUTE folder) {
-    long count = 0;
-    if (FAILED(windows->get_Count(&count))) return nullptr;
-    for (long i = 0; i < count; ++i) {
-        VARIANT index;
-        ::VariantInit(&index);
-        index.vt = VT_I4;
-        index.lVal = i;
-        ComPtr<IDispatch> dispatch;
-        if (FAILED(windows->Item(index, dispatch.GetAddressOf())) || !dispatch) continue;
-        if (!shell_window_shows(dispatch.Get(), folder)) continue;
-        ComPtr<IWebBrowserApp> app;
-        SHANDLE_PTR window = 0;
-        if (SUCCEEDED(dispatch.As(&app)) && SUCCEEDED(app->get_HWND(&window)) && window) {
-            return reinterpret_cast<HWND>(window);
-        }
-    }
-    return nullptr;
-}
-
-void raise_folder_window(HWND window) {
-    if (::IsIconic(window)) ::ShowWindow(window, SW_RESTORE);
-    ::BringWindowToTop(window);
-    if (::SetForegroundWindow(window) && ::GetForegroundWindow() == window) return;
-    // 本进程没有前台权(daemon / TUI 发起)时 SetForegroundWindow 会被拒。
-    // TOPMOST 脉冲把它抬到普通窗口最上层后立刻撤销,不会让资源管理器一直置顶;
-    // 用户自己设成置顶的窗口已经在最上层,不去碰它,免得撤掉用户的置顶。
-    if ((::GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) {
-        constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
-        ::SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags);
-        ::SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-    }
-    ::SetForegroundWindow(window);
-}
-
-void bring_folder_window_forward(PCIDLIST_ABSOLUTE folder, HWND foreground_before) {
-    ComPtr<IShellWindows> windows;
-    if (FAILED(::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL,
-                                  IID_PPV_ARGS(windows.GetAddressOf()))) || !windows) {
-        return;
-    }
-    const auto deadline = std::chrono::steady_clock::now() + kFolderWindowWait;
-    HWND opened = nullptr;
-    for (;;) {
-        opened = find_folder_window(windows.Get(), folder);
-        if (opened && ::IsWindowVisible(opened)) break;
-        if (std::chrono::steady_clock::now() >= deadline) return;
-        std::this_thread::sleep_for(kFolderWindowPoll);
-    }
-    const auto action = decide_file_manager_window_action(
-        reinterpret_cast<std::uintptr_t>(foreground_before),
-        reinterpret_cast<std::uintptr_t>(::GetForegroundWindow()),
-        reinterpret_cast<std::uintptr_t>(opened));
-    if (action == FileManagerWindowAction::Raise) raise_folder_window(opened);
-}
-
-bool open_target_on_sta_thread(const fs::path& path,
-                               OpenInExplorerTargetKind kind,
-                               std::string& error) {
-    const HRESULT com = ::CoInitializeEx(
-        nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    acecode::ScopeExit uninitialize([com] {
-        if (SUCCEEDED(com)) ::CoUninitialize();
-    });
-    const HWND foreground_before = ::GetForegroundWindow();
-    // 只在本进程此刻持有前台权(Desktop 刚收到点击)时生效,下一次用户输入即失效。
-    // 文件夹窗口可能落在任意一个 explorer.exe(Windows 11 会单开宿主进程),
-    // 事先拿不到 PID,所以放行 ASFW_ANY。
-    ::AllowSetForegroundWindow(ASFW_ANY);
-
-    const std::wstring wide_path = path.wstring();
-    UniquePidl item = parse_shell_item(wide_path);
-    UniquePidl folder;
-    if (kind == OpenInExplorerTargetKind::File) {
-        // 与 Chromium / Electron 的 showItemInFolder 相同:直接请正在运行的
-        // 资源管理器打开父目录并选中文件,文件夹已开着时复用那个窗口。
-        if (!item || FAILED(::SHOpenFolderAndSelectItems(item.get(), 0, nullptr, 0))) {
-            if (!launch_explorer_select(path, error)) return false;
-        }
-        if (item) {
-            folder.reset(::ILCloneFull(item.get()));
-            if (folder) ::ILRemoveLastID(folder.get());
-        }
-    } else {
-        SHELLEXECUTEINFOW info{};
-        info.cbSize = sizeof(info);
-        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-        info.lpVerb = L"open";
-        info.lpFile = wide_path.c_str();
-        info.nShow = SW_SHOWNORMAL;
-        if (!::ShellExecuteExW(&info)) {
-            error = "ShellExecuteEx failed: " + std::to_string(::GetLastError());
-            return false;
-        }
-        folder = std::move(item);
-    }
-    if (folder) bring_folder_window_forward(folder.get(), foreground_before);
-    return true;
+bool is_drive_letter(char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 #endif
 
-bool platform_open_target(const fs::path& path,
-                          OpenInExplorerTargetKind kind,
-                          std::string& error) {
-#ifdef _WIN32
-    // 调用方线程的 COM 状态不确定(Desktop 后台 worker / Crow 线程 / TUI 线程),
-    // Shell 接口要求 STA,所以在一个干净的 STA 线程上执行并等它结束。
-    bool ok = false;
-    std::string thread_error;
-    {
-        acecode::JoiningThread shell_thread([&ok, &thread_error, path, kind] {
-            try {
-                ok = open_target_on_sta_thread(path, kind, thread_error);
-            } catch (const std::exception& e) {
-                thread_error = e.what();
-            } catch (...) {
-                thread_error = "failed to open path in file manager";
-            }
-        });
+std::string trim_request(const std::string& text) {
+    constexpr const char* spaces = " \t\r\n";
+    const auto first = text.find_first_not_of(spaces);
+    if (first == std::string::npos) return {};
+    std::string out = text.substr(first, text.find_last_not_of(spaces) - first + 1);
+    if (out.size() >= 2 && out.front() == out.back() &&
+        (out.front() == '"' || out.front() == '\'' || out.front() == '`')) {
+        out = out.substr(1, out.size() - 2);
     }
-    if (!ok) error = thread_error;
-    return ok;
+    return out;
+}
+
+// file:///C:/a%20b、file://server/share/x、file:///home/a。
+std::string from_file_url(const std::string& text) {
+    constexpr std::size_t kSchemeLength = 5;  // "file:"
+    if (text.size() <= kSchemeLength) return text;
+    for (std::size_t i = 0; i < kSchemeLength; ++i) {
+        const char ch = text[i];
+        const char lower = ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+        if (lower != "file:"[i]) return text;
+    }
+    std::string rest = text.substr(kSchemeLength);
+    if (auto decoded = acecode::utils::percent_decode_path_segment(rest)) {
+        rest = std::move(*decoded);
+    }
+    if (rest.rfind("//localhost/", 0) == 0) rest = "//" + rest.substr(11);
+    if (rest.rfind("///", 0) == 0) rest = rest.substr(2);
+#ifdef _WIN32
+    if (rest.size() >= 3 && rest[0] == '/' && is_drive_letter(rest[1]) && rest[2] == ':') {
+        rest = rest.substr(1);
+    }
+#endif
+    return rest;
+}
+
+std::string expand_home(const std::string& text) {
+    if (text.empty() || text[0] != '~') return text;
+    if (text.size() > 1 && text[1] != '/' && text[1] != '\\') return text;
+#ifdef _WIN32
+    const std::string home = getenv_utf8("USERPROFILE");
 #else
+    const std::string home = getenv_utf8("HOME");
+#endif
+    return home.empty() ? text : home + text.substr(1);
+}
+
+#ifdef _WIN32
+// 模型常把 Git Bash / WSL 里看到的写法原样写进回复:/c/Users/…、/mnt/c/Users/…、
+// /cygdrive/c/…。单独的「C:」补成盘符根目录,否则指的是该盘的当前目录。
+std::string from_posix_drive(const std::string& text) {
+    for (const char* prefix : {"/mnt/", "/cygdrive/", "/"}) {
+        const std::size_t length = std::strlen(prefix);
+        if (text.size() <= length || text.compare(0, length, prefix) != 0) continue;
+        if (!is_drive_letter(text[length])) continue;
+        if (text.size() > length + 1 && text[length + 1] != '/') continue;
+        const std::string tail = text.substr(length + 1);
+        return std::string(1, text[length]) + ":" + (tail.empty() ? "/" : tail);
+    }
+    if (text.size() == 2 && is_drive_letter(text[0]) && text[1] == ':') return text + "/";
+    return text;
+}
+#endif
+
+// 去掉末尾的位置后缀:foo.cpp:12、foo.cpp:12:3、foo.md#L10、foo.md#L10-L20。
+std::string strip_location_suffix(const std::string& text) {
+    std::string out = text;
+    if (const auto hash = out.rfind("#L"); hash != std::string::npos && hash > 0 &&
+        hash + 2 < out.size() && is_digit(out[hash + 2]) &&
+        out.find_first_not_of("0123456789-L", hash + 2) == std::string::npos) {
+        out.erase(hash);
+        return out;
+    }
+    for (int i = 0; i < 2; ++i) {
+        const auto colon = out.rfind(':');
+        if (colon == std::string::npos || colon < 2 || colon + 1 >= out.size() ||
+            out.find_first_not_of("0123456789", colon + 1) != std::string::npos) {
+            break;
+        }
+        out.erase(colon);
+    }
+    return out;
+}
+
+std::string normalize_request(const std::string& path_utf8) {
+    std::string text = expand_home(from_file_url(trim_request(path_utf8)));
+#ifdef _WIN32
+    text = from_posix_drive(text);
+#endif
+    return text;
+}
+
+enum class PathState {
+    Directory,
+    Item,         // 普通文件、失效的链接、其它特殊文件:在所在文件夹里选中它
+    Locked,       // 目录在,但没有权限看里面:直接打开只会弹「拒绝访问」,也改为选中它
+    Missing,
+    Denied,
+    Unavailable,  // 网络位置或磁盘没有响应,再往上找只会每层各等一遍
+};
+
+PathState inspect(const fs::path& path) {
+    const fs::path io_path = acecode::long_path_for_io(path);
+    std::error_code ec;
+    const auto status = fs::status(io_path, ec);
+    if (fs::is_directory(status)) {
+        std::error_code list_ec;
+        const fs::directory_iterator probe(io_path, list_ec);
+        return list_ec == std::errc::permission_denied ? PathState::Locked : PathState::Directory;
+    }
+    if (fs::exists(status)) return PathState::Item;
+#ifdef _WIN32
+    switch (ec.value()) {
+        case 53:    // ERROR_BAD_NETPATH
+        case 64:    // ERROR_NETNAME_DELETED
+        case 67:    // ERROR_BAD_NET_NAME
+        case 121:   // ERROR_SEM_TIMEOUT
+        case 1231:  // ERROR_NETWORK_UNREACHABLE
+        case 1232:  // ERROR_HOST_UNREACHABLE
+            return PathState::Unavailable;
+        default:
+            break;
+    }
+#endif
+    // 目标没了的符号链接 / 联接本身还在。
+    std::error_code link_ec;
+    if (fs::exists(fs::symlink_status(io_path, link_ec))) return PathState::Item;
+    return ec == std::errc::permission_denied ? PathState::Denied : PathState::Missing;
+}
+
+bool is_root(const fs::path& path) { return path == path.root_path(); }
+
+// 交给系统文件管理器的形态。规范化只为消掉 junction / 大小写差异,失败不致命:
+// 没有列目录权限、虚拟盘等情况下 weakly_canonical 会报错,但位置本身能打开。
+fs::path presentable(const fs::path& path, PathState state) {
+    fs::path plain = path.lexically_normal();
+    plain.make_preferred();
+    if (plain.has_relative_path() && !plain.has_filename()) plain = plain.parent_path();
+    if (!detail::file_manager_accepts_length(plain)) return plain;
+    std::error_code ec;
+    auto canonical = fs::weakly_canonical(plain, ec);
+    if (ec || canonical.empty() || !detail::file_manager_accepts_length(canonical)) return plain;
+    std::error_code exists_ec;
+    const bool exists = state != PathState::Item
+        ? fs::is_directory(canonical, exists_ec)
+        : fs::exists(canonical, exists_ec);
+    return exists ? canonical : plain;
+}
+
+OpenInExplorerTarget target_error(const char* code, const char* error) {
+    OpenInExplorerTarget target;
+    target.code = code;
+    target.error = error;
+    return target;
+}
+
+// 能直接打开就返回目标;太长又没有短名时返回空,由调用方往上找。
+std::optional<OpenInExplorerTarget> showable_target(const fs::path& path, PathState state) {
+    if (state == PathState::Missing || state == PathState::Denied ||
+        state == PathState::Unavailable) {
+        return std::nullopt;
+    }
+    fs::path shown = presentable(path, state);
+    if (!detail::file_manager_accepts_length(shown)) {
+        auto short_form = detail::short_form_for_file_manager(shown);
+        if (!short_form) return std::nullopt;
+        shown = std::move(*short_form);
+    }
+    OpenInExplorerTarget target;
+    target.ok = true;
+    target.path = std::move(shown);
+    target.kind = state == PathState::Directory
+        ? OpenInExplorerTargetKind::Directory
+        : OpenInExplorerTargetKind::File;
+    if (state == PathState::Locked) target.fallback = OpenInExplorerFallback::Unsupported;
+    return target;
+}
+
+OpenInExplorerTarget nearest_existing_folder(const fs::path& path, PathState state) {
+    auto fallback = state == PathState::Missing
+        ? OpenInExplorerFallback::Missing
+        : OpenInExplorerFallback::Unsupported;
+    fs::path current = path;
+    for (bool direct_parent = true;; direct_parent = false) {
+        const fs::path parent = current.parent_path();
+        if (parent.empty() || parent == current) break;
+        current = parent;
+        // 目标早就没了时跳到盘符根目录帮不上忙,不如说清楚找不到。
+        if (is_root(current) && !direct_parent) break;
+        const PathState parent_state = inspect(current);
+        if (parent_state == PathState::Unavailable) {
+            return target_error("unavailable", "location is not responding");
+        }
+        if (auto target = showable_target(current, parent_state)) {
+            if (parent_state != PathState::Locked) target->fallback = fallback;
+            return std::move(*target);
+        }
+        if (parent_state != PathState::Missing) fallback = OpenInExplorerFallback::Unsupported;
+    }
+    return target_error("not_found", "path and its parent folders do not exist");
+}
+
+OpenInExplorerResult open_resolved(const std::string& path_utf8,
+                                   const OpenInExplorerLauncher& launch) {
+    auto target = resolve_open_in_explorer_target(path_utf8);
+    if (!target.ok) return {false, target.error, target.code, {}, {}};
+
+    std::string error;
+    bool launched = launch(target.path, target.kind, error);
+    if (!launched && error != detail::kNoFileManagerWindow &&
+        !is_root(target.path) && target.path.has_parent_path()) {
+        const fs::path parent = target.path.parent_path();
+        std::string parent_error;
+        launched = launch(parent, OpenInExplorerTargetKind::Directory, parent_error);
+        if (launched) {
+            target.path = parent;
+            if (target.fallback == OpenInExplorerFallback::None) {
+                target.fallback = OpenInExplorerFallback::Unsupported;
+            }
+        }
+    }
+    if (!launched) {
+        if (error.empty()) error = "failed to open path in file manager";
+        const char* code = error == detail::kNoFileManagerWindow ? "no_window" : "launch_failed";
+        return {false, error, code, {}, {}};
+    }
+    return {true, {}, {}, acecode::path_to_utf8(target.path), target.fallback};
+}
+
+// 整个过程放到自己的线程上限时等待。超时后线程照旧跑完,窗口晚到也会出现。
+OpenInExplorerResult open_with_deadline(const std::string& path_utf8) {
+    struct Pending {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::optional<OpenInExplorerResult> result;
+    };
+    auto pending = std::make_shared<Pending>();
+    acecode::spawn_owned_detached("open_in_file_manager", [pending, path_utf8] {
+        OpenInExplorerResult result;
+        try {
+            result = open_resolved(path_utf8, detail::launch_file_manager);
+        } catch (const std::exception& e) {
+            result = {false, e.what(), "launch_failed", {}, {}};
+        } catch (...) {
+            result = {false, "failed to open path in file manager", "launch_failed", {}, {}};
+        }
+        {
+            std::lock_guard<std::mutex> lock(pending->mu);
+            pending->result = std::move(result);
+        }
+        pending->cv.notify_all();
+    });
+    std::unique_lock<std::mutex> lock(pending->mu);
+    if (!pending->cv.wait_for(lock, kOpenDeadline,
+                              [&pending] { return pending->result.has_value(); })) {
+        return {false, "file manager or location did not respond in time", "timeout", {}, {}};
+    }
+    return *pending->result;
+}
+
+const char* fallback_name(OpenInExplorerFallback fallback) {
+    switch (fallback) {
+        case OpenInExplorerFallback::Missing: return "missing";
+        case OpenInExplorerFallback::Unsupported: return "unsupported";
+        case OpenInExplorerFallback::None: break;
+    }
+    return "";
+}
+
+} // namespace
+
+#ifndef _WIN32
+namespace detail {
+namespace {
+
+#  ifdef __APPLE__
+// `open <目录>` 会运行 .app 这类包,或把工程目录交给别的程序;这些只在上级文件夹里选中。
+bool is_bundle_directory(const fs::path& path) {
+    std::string extension = acecode::path_to_utf8(path.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    static constexpr std::array<const char*, 20> bundles{
+        ".app", ".appex", ".action", ".bundle", ".component", ".framework", ".kext",
+        ".mpkg", ".pkg", ".playground", ".plugin", ".prefpane", ".rtfd", ".saver",
+        ".scptd", ".service", ".workflow", ".xcodeproj", ".xcworkspace", ".xpc"};
+    return std::find(bundles.begin(), bundles.end(), extension) != bundles.end();
+}
+#  endif
+
+// 打开器马上失败(没装、没有关联的程序)时能知道;超过这段时间还在跑就当已经接手。
+constexpr auto kOpenerWait = std::chrono::milliseconds(1500);
+
+} // namespace
+
+bool launch_file_manager(const fs::path& path,
+                         OpenInExplorerTargetKind kind,
+                         std::string& error) {
 #  ifdef __APPLE__
     const char* opener = "open";
+    const bool reveal = kind == OpenInExplorerTargetKind::File || is_bundle_directory(path);
+    const std::string native_path = acecode::path_to_utf8(path);
 #  else
     const char* opener = "xdg-open";
+    const std::string native_path = acecode::path_to_utf8(
+        kind == OpenInExplorerTargetKind::File ? path.parent_path() : path);
 #  endif
-    const fs::path launch_path =
-#  ifdef __APPLE__
-        path;
-#  else
-        kind == OpenInExplorerTargetKind::File ? path.parent_path() : path;
-#  endif
-    const std::string native_path = acecode::path_to_utf8(launch_path);
-    pid_t pid = ::fork();
+    const pid_t pid = ::fork();
     if (pid < 0) {
         error = "fork failed";
         return false;
     }
     if (pid == 0) {
 #  ifdef __APPLE__
-        if (kind == OpenInExplorerTargetKind::File) {
+        if (reveal) {
             ::execlp(opener, opener, "-R", native_path.c_str(), static_cast<char*>(nullptr));
             ::_exit(127);
         }
@@ -256,11 +364,28 @@ bool platform_open_target(const fs::path& path,
         ::execlp(opener, opener, native_path.c_str(), static_cast<char*>(nullptr));
         ::_exit(127);
     }
-    return true;
-#endif
+    const auto deadline = std::chrono::steady_clock::now() + kOpenerWait;
+    for (;;) {
+        int status = 0;
+        const pid_t done = ::waitpid(pid, &status, WNOHANG);
+        if (done == pid) {
+            if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
+            error = std::string(opener) + " failed: " +
+                std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+            return false;
+        }
+        if (done < 0 && errno != EINTR) return true;
+        if (std::chrono::steady_clock::now() >= deadline) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
 }
 
-} // namespace
+bool file_manager_accepts_length(const fs::path&) { return true; }
+
+std::optional<fs::path> short_form_for_file_manager(const fs::path&) { return std::nullopt; }
+
+} // namespace detail
+#endif
 
 FileManagerWindowAction decide_file_manager_window_action(
     std::uintptr_t foreground_before,
@@ -276,110 +401,60 @@ FileManagerWindowAction decide_file_manager_window_action(
     return FileManagerWindowAction::None;
 }
 
-ValidatedOpenTarget validate_open_in_explorer_request(
-    const std::string& path_utf8) {
-    if (path_utf8.empty()) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "path required"};
-    }
+OpenInExplorerTarget resolve_open_in_explorer_target(const std::string& path_utf8) {
+    const std::string text = normalize_request(path_utf8);
+    if (text.empty()) return target_error("invalid_path", "path required");
+    fs::path path = acecode::path_from_utf8(text);
+    if (!path.is_absolute()) return target_error("invalid_path", "path must be absolute");
 
-    std::error_code ec;
-    auto requested = acecode::path_from_utf8(path_utf8);
-    if (requested.empty()) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "path required"};
+    PathState state = inspect(path);
+    if (state == PathState::Missing) {
+        // 名字里本来就可以有 #、:(非 Windows),所以原样找不到才去掉行号再找。
+        const std::string stripped = strip_location_suffix(text);
+        if (stripped != text) {
+            path = acecode::path_from_utf8(stripped);
+            state = inspect(path);
+        }
     }
-    if (!requested.is_absolute()) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "path must be absolute"};
+    if (state == PathState::Unavailable) {
+        return target_error("unavailable", "location is not responding");
     }
-    const bool requested_is_directory = fs::is_directory(requested, ec);
-    if (ec) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "failed to inspect path"};
-    }
-    const bool requested_is_file =
-        !requested_is_directory && fs::is_regular_file(requested, ec);
-    if (ec || (!requested_is_directory && !requested_is_file)) {
-        return {
-            false,
-            {},
-            OpenInExplorerTargetKind::Directory,
-            "path is not an existing file or directory",
-        };
-    }
-
-    auto canonical_path = fs::weakly_canonical(requested, ec);
-    if (ec || canonical_path.empty()) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "failed to resolve path"};
-    }
-    const bool canonical_is_directory = fs::is_directory(canonical_path, ec);
-    if (ec) {
-        return {false, {}, OpenInExplorerTargetKind::Directory, "failed to inspect path"};
-    }
-    const bool canonical_is_file =
-        !canonical_is_directory && fs::is_regular_file(canonical_path, ec);
-    if (ec || (!canonical_is_directory && !canonical_is_file)) {
-        return {
-            false,
-            {},
-            OpenInExplorerTargetKind::Directory,
-            "path is not an existing file or directory",
-        };
-    }
-    return {
-        true,
-        canonical_path,
-        canonical_is_file
-            ? OpenInExplorerTargetKind::File
-            : OpenInExplorerTargetKind::Directory,
-        {},
-    };
-}
-
-ValidatedOpenDirectory validate_open_directory_request(
-    const std::string& path_utf8) {
-    auto validated = validate_open_in_explorer_request(path_utf8);
-    if (!validated.ok) return {false, {}, validated.error};
-    if (validated.kind != OpenInExplorerTargetKind::Directory) {
-        return {false, {}, "path is not an existing directory"};
-    }
-    return {true, std::move(validated.path), {}};
+    if (auto target = showable_target(path, state)) return std::move(*target);
+    path = path.lexically_normal();
+    if (path.has_relative_path() && !path.has_filename()) path = path.parent_path();
+    return nearest_existing_folder(path, state);
 }
 
 OpenInExplorerResult open_path_in_file_manager(
     const std::string& path_utf8,
     OpenInExplorerLauncher launcher) {
-    auto validated = validate_open_in_explorer_request(path_utf8);
-    if (!validated.ok) return {false, validated.error};
-
-    std::string error;
-    auto launch = launcher
-        ? std::move(launcher)
-        : OpenInExplorerLauncher(platform_open_target);
-    if (!launch(validated.path, validated.kind, error)) {
-        if (error.empty()) error = "failed to open path in file manager";
-        return {false, error};
+    // 注入的 launcher 可能引用调用方的局部变量,只能就地执行。
+    const auto result = launcher ? open_resolved(path_utf8, launcher)
+                                 : open_with_deadline(path_utf8);
+    if (!result.ok) {
+        LOG_WARN("[open-folder] failed code=" + result.code + " error=" + result.error +
+                 " path=" + acecode::ensure_utf8(path_utf8));
+    } else if (result.fallback != OpenInExplorerFallback::None) {
+        LOG_INFO(std::string("[open-folder] opened parent, reason=") +
+                 fallback_name(result.fallback) + " path=" + acecode::ensure_utf8(path_utf8) +
+                 " opened=" + result.opened_path);
     }
-    return {true, {}};
+    return result;
 }
 
-OpenInExplorerResult open_directory_in_file_manager(
-    const std::string& path_utf8,
-    DirectoryOpenLauncher launcher) {
-    auto validated = validate_open_directory_request(path_utf8);
-    if (!validated.ok) return {false, validated.error};
-
-    std::string error;
-    auto launch = launcher
-        ? std::move(launcher)
-        : DirectoryOpenLauncher([](const fs::path& path, std::string& launch_error) {
-            return platform_open_target(
-                path,
-                OpenInExplorerTargetKind::Directory,
-                launch_error);
-        });
-    if (!launch(validated.path, error)) {
-        if (error.empty()) error = "failed to open directory";
-        return {false, error};
+std::string open_in_explorer_response_json(const OpenInExplorerResult& result) {
+    nlohmann::json body;
+    body["ok"] = result.ok;
+    if (result.ok) {
+        body["path"] = result.opened_path;
+        if (result.fallback != OpenInExplorerFallback::None) {
+            body["fallback"] = fallback_name(result.fallback);
+        }
+    } else {
+        body["code"] = result.code;
+        body["error"] = result.error;
     }
-    return {true, {}};
+    return body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 } // namespace acecode::desktop

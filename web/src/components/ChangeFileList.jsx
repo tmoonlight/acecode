@@ -110,7 +110,6 @@ function ChangeFileRow({
 }) {
   const tree = Number.isInteger(depth);
   const pathParts = splitPath(row.path);
-  const canReveal = guardDeletedPreview ? row.status !== 'D' : undefined;
   const additions = Number.isFinite(row.additions) ? String(row.additions) : undefined;
   const deletions = Number.isFinite(row.deletions) ? String(row.deletions) : undefined;
   const absolutePath = cwd ? joinWorkspacePath(cwd, row.path) : undefined;
@@ -128,7 +127,6 @@ function ChangeFileRow({
       data-desktop-review-absolute-path={absolutePath}
       data-desktop-review-additions={additions}
       data-desktop-review-deletions={deletions}
-      data-desktop-review-can-reveal={canReveal == null ? undefined : String(canReveal)}
       className={clsx(
         'ace-change-compact-row',
         tree && 'ace-change-tree-file-row',

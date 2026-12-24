@@ -701,8 +701,8 @@ void WebServer::Impl::register_workspaces() {
         });
 
         // webapp 兼容模式(Edge --app,无 webview bridge)的「在资源管理器中打开」。
-        // 路径有效性校验(绝对路径 / 现存普通文件或目录)在回调内通过
-        // desktop::open_path_in_file_manager 完成,这里只做形参与门控。
+        // 路径整理、退到上级文件夹和日志都在 desktop::open_path_in_file_manager 里,
+        // 这里只做形参与门控。
         CROW_ROUTE(app, "/api/open-in-explorer").methods(crow::HTTPMethod::POST)
         ([this](const crow::request& req) {
             if (auto rej = require_auth(req)) return std::move(*rej);
@@ -728,16 +728,9 @@ void WebServer::Impl::register_workspaces() {
                 r.add_header("Content-Type", "application/json");
                 return with_cors(req, std::move(r));
             }
-            auto error = deps.open_in_explorer(path);
-            if (error.has_value()) {
-                crow::response r(400);
-                r.body = json{{"ok", false}, {"error", *error}}.dump();
-                r.add_header("Content-Type", "application/json");
-                return with_cors(req, std::move(r));
-            }
-            LOG_INFO("[web] open-in-explorer path=" + path);
-            crow::response r(200);
-            r.body = R"({"ok":true})";
+            const auto result = deps.open_in_explorer(path);
+            crow::response r(result.ok ? 200 : 400);
+            r.body = desktop::open_in_explorer_response_json(result);
             r.add_header("Content-Type", "application/json");
             return with_cors(req, std::move(r));
         });
