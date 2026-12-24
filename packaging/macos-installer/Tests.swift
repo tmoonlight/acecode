@@ -16,11 +16,12 @@ import Darwin
             do { try body() } catch { return }
             throw InstallError(message: "Expected failure")
         }
-        func fixture(_ name: String) throws -> URL {
+        func fixture(_ name: String, displayName: String = "ACECode") throws -> URL {
             let app = root.appendingPathComponent(name + "/ACECode.app")
             let mac = app.appendingPathComponent("Contents/MacOS")
             try fm.createDirectory(at: mac, withIntermediateDirectories: true)
-            let info: [String: String] = ["CFBundleIdentifier": "dev.acecode.desktop", "CFBundleExecutable": "ACECode"]
+            let info = ["CFBundleIdentifier": "dev.acecode.desktop", "CFBundleExecutable": "ACECode",
+                        "CFBundleName": "ACECode", "CFBundleDisplayName": displayName]
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
             try Data("#!/bin/sh\nexit 0\n".utf8).write(to: mac.appendingPathComponent("ACECode"))
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mac.appendingPathComponent("ACECode").path)
@@ -30,8 +31,21 @@ import Darwin
         let folder = root.appendingPathComponent("个人 Apps")
         let target = folder.appendingPathComponent("ACECode.app")
         try check("new install / Chinese and spaces") { _ = try engine.install(source: source, folder: folder, replace: false) }
-        let marker = target.appendingPathComponent("old-marker")
+        let bookmark = try target.bookmarkData()
+        func checkBookmark(_ data: Data = bookmark, at app: URL = target) throws {
+            var stale = false
+            let resolved = try URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
+                                   relativeTo: nil, bookmarkDataIsStale: &stale)
+            assert(!stale && resolved.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path)
+        }
+        let marker = target.appendingPathComponent("Contents/old-marker")
         try Data("old".utf8).write(to: marker)
+        try check("reject a generated display name before replacement") {
+            let bad = try fixture("bad-name", displayName: "ACECode-" + UUID().uuidString)
+            try rejected { _ = try engine.install(source: bad, folder: folder, replace: true) }
+            assert(fm.fileExists(atPath: marker.path))
+            try checkBookmark()
+        }
         try check("replacement needs confirmation") { try rejected { _ = try engine.install(source: source, folder: folder, replace: false) } }
         try check("copy failure preserves original") {
             engine.fault = { if $0 == "copy" { throw InstallError(message: "injected") } }
@@ -42,6 +56,29 @@ import Darwin
             engine.fault = { if $0 == "commit" { throw InstallError(message: "injected") } }
             try rejected { _ = try engine.install(source: source, folder: folder, replace: true) }
             assert(fm.fileExists(atPath: marker.path)); engine.fault = nil
+            try checkBookmark()
+        }
+        try check("target signature failure restores original payload") {
+            var rejectedTarget = false
+            let verifier = InstallerEngine(home: root) { app in
+                if app.path == target.path {
+                    rejectedTarget = true
+                    throw InstallError(message: "injected")
+                }
+            }
+            try rejected { _ = try verifier.install(source: source, folder: folder, replace: true) }
+            assert(rejectedTarget && fm.fileExists(atPath: marker.path))
+            try checkBookmark()
+        }
+        try check("do not exchange symlinked Contents") {
+            let unsafe = try fixture("symlinked-contents")
+            let contents = unsafe.appendingPathComponent("Contents")
+            let outside = root.appendingPathComponent("outside")
+            try fm.moveItem(at: contents, to: outside)
+            try fm.createSymbolicLink(at: contents, withDestinationURL: outside)
+            try rejected { _ = try engine.install(source: source, folder: unsafe.deletingLastPathComponent(), replace: true) }
+            let link = try fm.destinationOfSymbolicLink(atPath: contents.path)
+            assert(link == outside.path)
         }
         try check("running app rejected") {
             engine.isRunning = { _ in true }
@@ -78,9 +115,14 @@ import Darwin
                 assert(!fm.fileExists(atPath: destination.appendingPathComponent("ACECode.app").path))
             }
         }
-        try check("successful replacement") {
+        try check("repeated replacements keep the original application bookmark") {
             _ = try engine.install(source: source, folder: folder, replace: true)
             assert(!fm.fileExists(atPath: marker.path))
+            try checkBookmark()
+            try Data("new".utf8).write(to: source.appendingPathComponent("Contents/new-marker"))
+            _ = try engine.install(source: source, folder: folder, replace: true)
+            assert(fm.fileExists(atPath: target.appendingPathComponent("Contents/new-marker").path))
+            try checkBookmark()
         }
         try check("unwritable directory and fallback") {
             let apps = root.appendingPathComponent("Applications")
@@ -132,16 +174,27 @@ import Darwin
             try rejected { _ = try strict.install(source: source, folder: folder, replace: true) }
         }
         try check("rollback failure preserves backup") {
+            try Data("old".utf8).write(to: marker)
             engine.fault = { if $0 == "commit" || $0 == "rollback" { throw InstallError(message: "injected") } }
             try rejected { _ = try engine.install(source: source, folder: folder, replace: true) }
             let dirs = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            assert(dirs.contains { fm.fileExists(atPath: $0.appendingPathComponent("previous.app").path) })
+            assert(dirs.contains { $0.lastPathComponent.hasPrefix(".acecode-stage-") &&
+                fm.fileExists(atPath: $0.appendingPathComponent("ACECode.app/Contents/old-marker").path) })
+            assert(!fm.fileExists(atPath: marker.path))
+            try checkBookmark()
             engine.fault = nil
         }
         if CommandLine.arguments.count > 1 {
             try check("real Developer ID payload install and signature verification") {
                 let strict = InstallerEngine(home: root)
-                let result = try strict.install(source: URL(fileURLWithPath: CommandLine.arguments[1]), folder: root.appendingPathComponent("real"), replace: false)
+                let folder = root.appendingPathComponent("real")
+                let result = try strict.install(source: URL(fileURLWithPath: CommandLine.arguments[1]),
+                                                folder: folder, replace: false)
+                let bookmark = try result.bookmarkData()
+                for path in CommandLine.arguments.dropFirst(2) {
+                    _ = try strict.install(source: URL(fileURLWithPath: path), folder: folder, replace: true)
+                    try checkBookmark(bookmark, at: result)
+                }
                 try InstallerEngine.trustedSignature(result)
             }
         }

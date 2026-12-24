@@ -50,7 +50,7 @@ final class InstallerEngine {
         _ = try runTool("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
     }
 
-    func bundleCheck(_ app: URL) throws {
+    func bundleCheck(_ app: URL, requireCanonicalName: Bool = true) throws {
         let info = app.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: info),
               let dict = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
@@ -59,6 +59,36 @@ final class InstallerEngine {
               !executable.isEmpty, !executable.contains("/"), executable != "..",
               fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/" + executable).path) else {
             throw InstallError(message: "不是完整的 ACECode 应用：\(app.path)")
+        }
+        if requireCanonicalName {
+            for key in ["CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"] {
+                guard dict[key] as? String == "ACECode" else {
+                    throw InstallError(message: "应用名称异常（\(key)），请重新下载官方安装包。")
+                }
+            }
+        }
+    }
+
+    // Keep the installed directory (and its Dock bookmark) in place. The same
+    // operation restores the previous payload if validation fails.
+    private func exchangeContents(_ target: URL, _ staged: URL) throws {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let installed = open(target.path, flags)
+        guard installed >= 0 else { throw InstallError(message: "无法打开已有应用目录。") }
+        defer { close(installed) }
+        let candidate = open(staged.path, flags)
+        guard candidate >= 0 else { throw InstallError(message: "无法打开临时应用目录。") }
+        defer { close(candidate) }
+        for fd in [installed, candidate] {
+            var info = stat()
+            guard fstatat(fd, "Contents", &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+                throw InstallError(message: "应用的 Contents 必须是实际目录。")
+            }
+        }
+        guard renameatx_np(installed, "Contents", candidate, "Contents", UInt32(RENAME_SWAP)) == 0 else {
+            let reason = String(cString: strerror(errno))
+            throw InstallError(message: "无法原位替换 ACECode（\(reason)）。请检查写入权限或选择其他安装位置。")
         }
     }
 
@@ -102,7 +132,7 @@ final class InstallerEngine {
               !directory.path.hasPrefix(source.resolvingSymlinksInPath().path + "/") else {
             throw InstallError(message: "源应用与目标不能相同，也不能安装到源应用内部。")
         }
-        // Share the lock and its safety contract with src/upgrade/macos_app_installer.mm.
+        // Share the lock and its safety contract with src/adapters/upgrade/macos_app_installer.mm.
         let lock = directory.appendingPathComponent(".ACECode.update.lock")
         let fd = open(lock.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600))
         guard fd >= 0 else { throw InstallError(message: "无法创建安装锁，请检查目录权限。") }
@@ -118,15 +148,14 @@ final class InstallerEngine {
         // Keep the lock inode: unlinking it allows two processes to lock different inodes.
         let original = try targetState(target)
         if original != nil && !replace { throw InstallError(message: "目标已有 ACECode，请确认替换后再安装。") }
-        if original != nil { try bundleCheck(target) }
-        if original != nil && !fm.isDeletableFile(atPath: target.path) {
+        if original != nil { try bundleCheck(target, requireCanonicalName: false) }
+        if original != nil && !fm.isWritableFile(atPath: target.path) {
             throw InstallError(message: "当前用户不能替换已有应用：\(target.path)\n请改用个人目录安装。")
         }
         guard !isRunning(target) else { throw InstallError(message: "目标 ACECode 正在运行，请退出后重试。") }
         let work = directory.appendingPathComponent(".acecode-stage-" + UUID().uuidString)
         try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let staged = work.appendingPathComponent("ACECode.app")
-        let backup = work.appendingPathComponent("previous.app")
         var preserve = false
         defer { if !preserve { try? fm.removeItem(at: work) } }
         progress("正在复制应用到临时目录…")
@@ -138,22 +167,25 @@ final class InstallerEngine {
             throw InstallError(message: "目标应用在安装期间发生变化或已启动，请重试。")
         }
         progress("正在提交安装…")
-        if original != nil { try fm.moveItem(at: target, to: backup) }
-        do {
-            try fault?("commit")
+        if original == nil {
             try fm.moveItem(at: staged, to: target)
-        } catch {
-            let commitError = error
-            if original != nil {
+        } else {
+            try exchangeContents(target, staged)
+            do {
+                try fault?("commit")
+                try bundleCheck(target)
+                try validateSignature(target)
+            } catch {
+                let commitError = error
                 do {
                     try fault?("rollback")
-                    try fm.moveItem(at: backup, to: target)
+                    try exchangeContents(target, staged)
                 } catch {
                     preserve = true
-                    throw InstallError(message: "安装失败且自动恢复失败。旧版本安全保留在：\(backup.path)\n安装错误：\(commitError.localizedDescription)\n恢复错误：\(error.localizedDescription)")
+                    throw InstallError(message: "安装失败且自动恢复失败。旧版本保留在：\(staged.path)\n安装错误：\(commitError.localizedDescription)\n恢复错误：\(error.localizedDescription)")
                 }
+                throw InstallError(message: "安装未完成，已恢复原有版本。\n\(commitError.localizedDescription)")
             }
-            throw InstallError(message: "安装未完成，原有版本未改变或已恢复。\n\(commitError.localizedDescription)")
         }
         // A shared installation may contain old files this user cannot delete.
         // Never silently remove a backup when cleanup fails.

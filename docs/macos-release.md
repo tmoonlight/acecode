@@ -64,34 +64,60 @@ package size, and SHA-256. Native preflight additionally enforces:
 - Strict Apple signatures for the app and nested code.
 - Bundle identifier `dev.acecode.desktop`, the manifest version, and the same
   non-empty Apple Developer Team ID as the installed copy.
-- An absolute, canonical, real `ACECode.app` destination with a writable parent,
-  outside App Translocation and other app bundles. Custom directories are
-  supported alongside `~/Applications` and `/Applications`.
+- The candidate's `CFBundleName`, `CFBundleDisplayName` and
+  `CFBundleExecutable` must all be `ACECode`.
+- An absolute, canonical, real `ACECode.app` with a writable bundle directory
+  and parent, outside App Translocation, installer workspaces and other app
+  bundles. Custom directories are supported alongside `~/Applications` and
+  `/Applications`.
 
-The updater creates a private sibling directory `.acecode-update-<UUID>` with
-`staging/ACECode.app`, `previous/ACECode.app`, and `failed/ACECode.app` slots.
-It validates the staged app, retains the previous bundle, and rolls back when
-replacement validation fails. All copies retain the actual name `ACECode.app`:
-an old process can remain alive until restart, and renaming its bundle to a
-random name can expose that name in macOS permission prompts. The UUID belongs
-to the containing directory, not the application name. Empty containers are
-removed on exit; remaining application copies are preserved. Copies inside an
-update directory cannot be used as self-update installation targets.
-New PKG installations always
-use `~/Applications`; existing `/Applications` installations remain supported
-but are neither relocated nor deleted automatically.
+### Dock and permission prompts
 
-Custom installer locations (including the `~/Apps` fallback) update in place
-without elevation when the current account has permission. Unwritable locations
-require a manual installation or moving the app to a writable folder. Retained
-`.acecode-update-<UUID>/previous/ACECode.app` backups require manual cleanup
-when no longer needed and their old processes have exited. Historical
-`.ACECode-<UUID>.previous.app` backups are left untouched; the updater does not
-delete unrelated or existing backups. An update executed by an older version
-still uses that version's naming policy. After updating, quit and reopen the
-installed `ACECode.app` to stop running from the old copy. macOS permission
-dialog attribution must be verified on a Mac; portable filesystem tests do not
-prove the text of a system permission dialog.
+The in-app updater and the graphical DMG installer keep the installed
+`ACECode.app` directory in place. Moving that directory can invalidate a
+bookmark even if a new application immediately occupies the same path.
+A renamed copy can also expose its filename as an application name.
+See Apple's [URL bookmarks](https://developer.apple.com/documentation/foundation/nsurl?language=objc)
+and [display names](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFileSystem/Articles/DisplayNames.html).
+
+The updater copies the candidate into a private sibling directory at
+`.acecode_update_<UUID>/previous/ACECode.app`, then verifies it again.
+It uses `renameatx_np(RENAME_SWAP)` to exchange both complete `Contents`
+directories. The former candidate location now holds the previous version,
+including its executables, resources and signature. Both applications retain
+the filename `ACECode.app` even while the old process awaits restart.
+After replacement the updater rechecks the installed version and signature.
+A failed check triggers the reverse exchange. If restoration fails, both
+copies remain and the error includes the backup path. The graphical installer
+uses its own private staging directory and removes the old version after a
+successful replacement. First installs still move the whole verified bundle.
+
+If the volume lacks exchange support or macOS denies the operation, the
+original installation stays in place. Use a writable, supported volume.
+Test upgrades of previously launched apps with the release team identity.
+macOS can deny a local test executable permission to change another team's
+protected bundle. See Apple's [update security policy](https://developer.apple.com/documentation/bundleresources/information-property-list/nsupdatesecuritypolicy).
+
+An older updater still uses its own replacement logic for the upgrade that
+delivers this fix. To repair an existing stale Dock item, quit ACECode,
+remove only the obsolete Dock shortcut, open the intended installed
+`ACECode.app` in Finder and choose **Options → Keep in Dock**. Use **Options →
+Show in Finder** to check the path. Development builds and other installations
+can appear separately. Neither installer edits Dock preferences or resets
+privacy permissions.
+
+After old processes exit, users may manually archive or remove unneeded
+backups. The updater leaves prior `.acecode-update-<UUID>/previous/ACECode.app`
+and `.ACECode-<UUID>.previous.app` backups alone. A renamed app or an updater
+backup cannot self-update as a standalone CLI. Restore a backup to the
+intended `ACECode.app` location before using it.
+
+For release acceptance, use a clean macOS test account or VM. Pin the
+installed app and upgrade twice, checking the Dock target after each restart.
+Trigger a previously unrequested permission before and after restart using
+separate clean snapshots. Record the displayed requester and launch path.
+[macOS decides which process is responsible for a request](https://developer.apple.com/forums/thread/678819).
+Bookmark and filesystem checks alone cannot verify the visible prompt.
 
 Older ACECode versions with the two-directory restriction need one manual
 installation of the new version before custom-location self-update is available.

@@ -24,3 +24,20 @@ macOS 自更新 SHALL 在暂存、备份及失败隔离阶段保持应用文件�
 #### Scenario: Backup copy attempts self-update
 - **WHEN** 运行于更新私有目录中的应用尝试自更新
 - **THEN** 安装位置校验拒绝该副本作为正式安装目标
+
+### Requirement: Preserve the installed application directory across upgrades
+
+内置更新与 DMG 覆盖安装 SHALL 保持正式 ACECode.app 的路径与目录文件编号，校验候选应用名称和主程序名称，保留签名与回滚保障。系统 SHALL NOT 改写 Dock 或用户隐私设置。
+
+#### Scenario: A pinned application is updated repeatedly
+- **WHEN** 同一应用连续完成覆盖升级
+- **THEN** 升级前的目录书签仍指向原位置且未过期，完整 Contents 来自新版本
+- **AND** 正式及备份应用均名为 ACECode.app，候选的应用名称、显示名称和主程序名均为 ACECode
+
+#### Scenario: Exchange or final validation fails
+- **WHEN** 交换无法完成或正式位置复验失败
+- **THEN** 保持原应用或反向交换恢复原内容，恢复失败时保留可恢复副本并报告其路径
+
+#### Scenario: An old renamed backup starts an update
+- **WHEN** 旧备份中运行的 daemon 所在 .app 名称包含旧版更新编号
+- **THEN** 按应用安装位置校验拒绝更新，不向 Contents/MacOS 写入平铺 CLI 包

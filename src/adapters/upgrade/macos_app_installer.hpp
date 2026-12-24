@@ -16,9 +16,9 @@ bool preflight_macos_app_update(
     const std::string& expected_version,
     std::string* error = nullptr);
 
-// Copy and re-verify the candidate beside the installed app, rotate the current
-// app to .ACECode.previous.app, and switch the candidate into place. On any
-// incomplete switch this function attempts to restore the previous bundle.
+// Copy and re-verify the candidate beside the installed app, then exchange
+// Contents without moving ACECode.app. Keep the old app as a named backup
+// and attempt the reverse exchange if final validation fails.
 bool install_macos_app_update(
     const std::filesystem::path& installed_bundle,
     const std::filesystem::path& candidate_bundle,
