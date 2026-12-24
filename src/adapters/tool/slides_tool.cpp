@@ -2,6 +2,7 @@
 
 #include "document_path.hpp"
 #include "llm/tool_icons.hpp"
+#include "mtime_tracker.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_model.hpp"
 #include "slides/deck_template.hpp"
@@ -9,6 +10,7 @@
 #include "slides_document.hpp"
 #include "tool_args_parser.hpp"
 #include "tool_errors.hpp"
+#include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <filesystem>
@@ -81,6 +83,7 @@ ToolResult execute_read(const std::string& arguments, const ToolContext& ctx) {
     if (!target.error.empty()) return ToolResult{target.error, false};
     auto bytes = read_document_file(target.path);
     if (!bytes) return ToolResult{ToolErrors::cannot_open_file(target.path), false};
+    const auto revision = sha256_hex(*bytes);
     std::string problem;
     const auto package = slides::PptxPackage::open(std::move(*bytes), &problem);
     if (!package) return ToolResult{unreadable(target.path, problem), false};
@@ -90,8 +93,9 @@ ToolResult execute_read(const std::string& arguments, const ToolContext& ctx) {
         return ToolResult{ToolErrors::invalid_parameter("slides",
             "use numbers from 1 to " + std::to_string(count) + " such as \"2,5-7\""), false};
     }
-    ToolResult result{slides::describe_deck(*package, *pages, kMaxDescriptionBytes), true};
+    ToolResult result{document_revision_line(revision) + slides::describe_deck(*package, *pages, kMaxDescriptionBytes), true};
     result.summary = summary_of("Read", target.path, "slides", pages->empty() ? count : pages->size(), "file_read");
+    MtimeTracker::instance().record_document_revision(target.path, ctx.session_id, revision);
     return result;
 }
 
@@ -127,14 +131,21 @@ ToolResult create_deck(const ToolArgsParser& parser, const nlohmann::json& edits
     }
     const auto created = create_document_file(target.path, bytes, [&ctx, &target] { save_document_checkpoint(ctx, target.path); });
     if (created.status == SlidesUpdate::Status::Conflict) {
-        return ToolResult{"[Error] " + target.path + " already exists. Leave out create to change it, or choose another name.", false};
+        return ToolResult{"[Error] " + target.path + " already exists. Use pptx_read before editing it, or choose another name.", false};
     }
     if (!created.written) return ToolResult{ToolErrors::cannot_write_file(target.path), false};
-    ToolResult result{"Created " + target.path + "\n" + report(applied), true};
+    MtimeTracker::instance().record_document_revision(target.path, ctx.session_id, created.revision);
+    ToolResult result{"Created " + target.path + "\n" + document_revision_line(created.revision) + report(applied), true};
     const auto package = slides::PptxPackage::open(bytes);
     result.summary = summary_of("Created", target.path, "slides", package ? package->slides().size() : 1, "file_write");
     mark_workspace_scratch_change(result, ctx);
     return result;
+}
+
+ToolResult revision_conflict() {
+    return ToolResult{"[Error] The presentation has changed or the revision is stale. Nothing was changed. "
+                      "Use pptx_read again. Check the new slide numbers and shape ids, preserve the user's changes "
+                      "and plan new edits. Do not replay stale edits. If they conflict with the user's changes, ask first.", false};
 }
 
 ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
@@ -147,9 +158,18 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
     if (!parser.get_or<std::string>("create", "").empty()) return create_deck(parser, edits, options, ctx);
     const auto target = resolve_deck(parser, ctx);
     if (!target.error.empty()) return ToolResult{target.error, false};
+    const auto revision = parser.get_or<std::string>("revision", "");
+    const auto baseline = MtimeTracker::instance().document_revision(target.path, ctx.session_id);
+    if (!baseline || revision.empty()) {
+        return ToolResult{"[Error] Editing an existing presentation requires a revision from pptx_read in this session "
+                          "or the last successful pptx_edit. Read the file with pptx_read first. Nothing was changed.", false};
+    }
+    // 对话只抄短版本号，锁内始终比较实际读到的整份文件摘要。
+    if (revision != baseline->substr(0, kDocumentRevisionLength) && revision != *baseline) return revision_conflict();
     slides::DeckEditResult applied;
     SlidesUpdateRequest request;
     request.path = target.path;
+    request.expected_revision = *baseline;
     request.change = [&applied, &edits, &options](const std::string& current, std::string& error) -> std::optional<std::string> {
         const auto package = slides::PptxPackage::open(current, &error);
         if (!package) return std::nullopt;
@@ -164,6 +184,7 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
     const auto update = update_slides_file(request);
     using Status = SlidesUpdate::Status;
     if (update.status != Status::Saved) {
+        if (update.status == Status::Conflict) return revision_conflict();
         std::string message;
         if (update.status == Status::Declined && !applied.error.empty()) message = applied.error + ". Nothing was changed.";
         else if (update.status == Status::Declined) return ToolResult{unreadable(target.path, update.detail), false};
@@ -177,7 +198,8 @@ ToolResult execute_edit(const std::string& arguments, const ToolContext& ctx) {
         return ToolResult{"[Error] " + message, false};
     }
     const std::string head = update.written ? "Saved " + target.path + "\n" : "The file already looked like this; nothing was written.\n";
-    ToolResult result{head + report(applied), true};
+    MtimeTracker::instance().record_document_revision(target.path, ctx.session_id, update.revision);
+    ToolResult result{head + document_revision_line(update.revision) + report(applied), true};
     result.summary = summary_of("Edited", target.path, "edits", applied.done.size(), "file_edit");
     mark_workspace_scratch_change(result, ctx);
     return result;
@@ -227,7 +249,7 @@ ToolImpl create_pptx_read_tool() {
     ToolImpl tool;
     tool.definition.name = "pptx_read";
     tool.definition.description =
-        "Read a PowerPoint .pptx file: for each slide its shapes with id, kind, position in pixels and text, tables, "
+        "Read a PowerPoint .pptx file: its revision and for each slide its shapes with id, kind, position in pixels and text, tables, "
         "chart data, SmartArt text and speaker notes. It shows the structure, not a picture of the slide.";
     tool.definition.parameters = {
         {"type", "object"},
@@ -247,14 +269,16 @@ ToolImpl create_pptx_edit_tool() {
     tool.definition.name = "pptx_edit";
     tool.definition.description =
         "Change a PowerPoint .pptx file in place, or make a new one with create. Everything that is not edited stays exactly as "
-        "it was, including animations, charts and masters, so prefer this over a script. Read the slides first with pptx_read to "
-        "get shape ids. Edits run in order and slide numbers mean the deck as it is at that step; if one edit fails, nothing is "
+        "it was, including animations, charts and masters, so prefer this over a script. Read existing slides with pptx_read for "
+        "the revision and shape ids. On conflict reread and preserve user changes. Each success returns the next revision. "
+        "Edits run in order and slide numbers mean the deck as it is at that step; if one edit fails, nothing is "
         "saved. A new deck is 1280 x 720 px with one title slide (title is shape 2, subtitle shape 3) and the layouts 标题幻灯片, "
         "标题和内容, 节标题, 两栏内容, 比较, 三个重点, 图片和文字, 引用, 仅标题, 空白; vary them, keep text short, and use tables "
         "and charts on 仅标题.";
     tool.definition.parameters = {
         {"type", "object"},
         {"properties", {{"file_path", file_path_property()},
+                        {"revision", {{"type", "string"}, {"description", "Required unless creating. Use the revision from pptx_read or the last successful pptx_edit."}}},
                         {"create", {{"type", "string"}, {"enum", themes}, {"description", "Make a new file with this look. It must not exist yet."}}},
                         {"edits", slides::deck_edit_schema()}}},
         {"required", nlohmann::json::array({"file_path", "edits"})}};

@@ -26,7 +26,6 @@ namespace {
 using documents::DocumentKind;
 
 constexpr std::size_t kMaxReadBytes = 48 * 1024;
-constexpr std::size_t kRevisionLength = 12;
 
 struct Format {
     DocumentKind kind;
@@ -66,8 +65,6 @@ ToolSummary summary_of(const char* verb, const std::string& path, const char* un
     return summary;
 }
 
-std::string revision_line(const std::string& sha256) { return "revision: " + sha256.substr(0, kRevisionLength) + "\n"; }
-
 // "5" 或 "5-20"。空串是全部。
 std::optional<std::pair<std::size_t, std::size_t>> parse_paragraphs(const std::string& text, std::size_t count) {
     if (text.empty()) return std::pair<std::size_t, std::size_t>{1, count};
@@ -97,7 +94,7 @@ ToolResult read_word(const std::string& arguments, const ToolContext& ctx) {
     if (!range) {
         return ToolResult{ToolErrors::invalid_parameter("paragraphs", "use numbers from 1 to " + std::to_string(count) + " such as \"5\" or \"5-20\""), false};
     }
-    ToolResult result{revision_line(revision) + std::to_string(count) + (count == 1 ? " paragraph\n\n" : " paragraphs\n\n") +
+    ToolResult result{document_revision_line(revision) + std::to_string(count) + (count == 1 ? " paragraph\n\n" : " paragraphs\n\n") +
                           documents::describe_word(*package, *document, range->first, range->second, kMaxReadBytes), true};
     result.summary = summary_of("Read", target.path, "paragraphs", range->second - range->first + 1, "file_read");
     return result;
@@ -131,7 +128,7 @@ ToolResult read_sheet(const std::string& arguments, const ToolContext& ctx) {
     }
     const auto text = documents::describe_workbook(*workbook, sheet, range, kMaxReadBytes, problem);
     if (!text) return ToolResult{unreadable(kSheet, target.path, problem), false};
-    ToolResult result{revision_line(revision) + *text, true};
+    ToolResult result{document_revision_line(revision) + *text, true};
     result.summary = summary_of("Read", target.path, "sheets", workbook->sheets().size(), "file_read");
     return result;
 }
@@ -183,7 +180,7 @@ ToolResult edit_document(const Format& format, const std::string& arguments, con
         return ToolResult{ToolErrors::cannot_open_file(target.path), false};
     }
     const std::string head = update.written ? "Saved " + target.path + "\n" : "The file already looked like this; nothing was written.\n";
-    ToolResult result{head + revision_line(update.revision) + report(applied), true};
+    ToolResult result{head + document_revision_line(update.revision) + report(applied), true};
     result.summary = summary_of("Edited", target.path, "edits", applied.done.size(), "file_edit");
     if (update.written) mark_workspace_scratch_change(result, ctx);
     return result;

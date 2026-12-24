@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <utility>
 
 namespace acecode {
 namespace {
@@ -42,7 +43,7 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     if (!current) return out;
     out.revision = sha256_hex(*current);
     const auto& expected = request.expected_revision;
-    if (!expected.empty() && (expected.size() < 12 || out.revision.compare(0, expected.size(), expected) != 0)) {
+    if (!expected.empty() && (expected.size() < kDocumentRevisionLength || out.revision.compare(0, expected.size(), expected) != 0)) {
         out.status = DocumentUpdate::Status::Conflict;
         return out;
     }
@@ -60,8 +61,19 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     }
     if (prepared.bytes != *current) {
         if (request.before_write) request.before_write();
-        if (ooxml::write_document_file(request.path, prepared.bytes, ooxml::DocumentFileMode::Replace)) {
-            out.status = DocumentUpdate::Status::Busy;
+        // 外部程序不共用这把锁。等临时文件完整落盘后再检查，Windows 重试替换时也要检查。
+        const auto can_replace = [&request, &out] {
+            if (!request.recheck_before_replace) return true;
+            auto latest = sha256_file_hex(path_from_utf8(request.path));
+            if (latest == out.revision) return true;
+            out.revision = std::move(latest);
+            return false;
+        };
+        const auto ec = ooxml::write_document_file(request.path, prepared.bytes,
+                                                   ooxml::DocumentFileMode::Replace, can_replace);
+        if (ec) {
+            out.status = ec == std::errc::operation_canceled && !out.revision.empty()
+                ? DocumentUpdate::Status::Conflict : DocumentUpdate::Status::Busy;
             return out;
         }
         out.written = true;

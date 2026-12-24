@@ -47,7 +47,8 @@ std::FILE* open_staging_file(const fs::path& path) {
 }
 } // namespace
 
-std::error_code write_document_file(const std::string& path, const std::string& bytes, DocumentFileMode mode) {
+std::error_code write_document_file(const std::string& path, const std::string& bytes, DocumentFileMode mode,
+                                    const std::function<bool()>& can_replace) {
     const auto target = path_from_utf8(path);
     const auto tmp = target.parent_path() / (".acecode-office-" + generate_uuid() + ".tmp");
     std::unique_ptr<std::FILE, decltype(&std::fclose)> file(open_staging_file(tmp), &std::fclose);
@@ -69,6 +70,9 @@ std::error_code write_document_file(const std::string& path, const std::string& 
 #ifdef _WIN32
     // 页面定时查版本号、杀毒软件扫描都会占住文件几毫秒,等一下再换;一直占着的才算被别的程序打开。
     for (int left = 8;; --left) {
+        if (mode == DocumentFileMode::Replace && can_replace && !can_replace()) {
+            return std::make_error_code(std::errc::operation_canceled);
+        }
         const bool installed = mode == DocumentFileMode::Create
             ? ::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)
             : ::ReplaceFileW(target.c_str(), tmp.c_str(), nullptr, 0, nullptr, nullptr);
@@ -80,6 +84,7 @@ std::error_code write_document_file(const std::string& path, const std::string& 
     }
 #else
     if (mode == DocumentFileMode::Replace) {
+        if (can_replace && !can_replace()) return std::make_error_code(std::errc::operation_canceled);
         if (::rename(tmp.c_str(), target.c_str()) != 0) return io_error();
     } else {
 #if defined(__APPLE__)

@@ -15,7 +15,7 @@ SlidesUpdate update_slides_file(const SlidesUpdateRequest& request) {
             auto prepared = slides::prepare_for_save(std::move(next), current, tag_languages);
             return PreparedDocument{std::move(prepared.bytes), std::move(prepared.problems), std::move(prepared.error)};
         },
-        request.before_write});
+        request.before_write, true});
 }
 
 } // namespace acecode

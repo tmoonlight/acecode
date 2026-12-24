@@ -246,7 +246,34 @@ void MtimeTracker::invalidate_agent_read_state(const std::string& path) {
     const std::string key = normalize_tracker_path_key(path);
     std::lock_guard<std::mutex> lk(mu_);
     records_.erase(key);
+    document_revisions_.erase(std::remove_if(document_revisions_.begin(), document_revisions_.end(),
+        [&](const DocumentRevision& item) { return item.path == key; }), document_revisions_.end());
     remove_read_observations_for_path_locked(read_observations_, read_observation_lru_, key);
+}
+
+void MtimeTracker::record_document_revision(const std::string& path, const std::string& scope,
+                                            const std::string& revision) {
+    if (t_detached_reads || revision.empty()) return;
+    const auto key = normalize_tracker_path_key(path);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto& entries = document_revisions_;
+    const auto previous = std::find_if(entries.begin(), entries.end(), [&](const DocumentRevision& item) {
+        return item.path == key && item.scope == scope;
+    });
+    if (previous != entries.end()) entries.erase(previous);
+    else if (entries.size() >= kMaxReadObservationEntries) entries.erase(entries.begin());
+    entries.push_back({key, scope, revision});
+}
+
+std::optional<std::string> MtimeTracker::document_revision(const std::string& path,
+                                                         const std::string& scope) const {
+    if (t_detached_reads) return std::nullopt;
+    const auto key = normalize_tracker_path_key(path);
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& item : document_revisions_) {
+        if (item.path == key && item.scope == scope) return item.revision;
+    }
+    return std::nullopt;
 }
 
 bool MtimeTracker::was_externally_modified(const std::string& path) const {

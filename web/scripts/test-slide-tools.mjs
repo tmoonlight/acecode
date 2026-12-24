@@ -9,6 +9,7 @@
 //   3. 同意后文件改好,开着的编辑器自己换成新内容;在编辑器里撤销能退回改之前,重做再回来;
 //   4. 编辑器里不写文字的「添加批注」给出的编号,工具按它能改到同一个对象;
 //   5. 按检查点还原,文件逐字节回到改之前。
+//      等待审批时从详情页接口改标题，批准旧指令也不能覆盖。重读后能改其他页。
 //   6. 模型从零做一份新的:同意之前不落盘,做好后进「产物」,按检查点还原时新文件被删掉;
 //   7. 新标签页的「幻灯片」卡片:在项目目录里新建一份并打开,能直接打字;选外观再建一份不会重名。
 import { spawn } from 'node:child_process';
@@ -18,7 +19,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { withoutAccount } from './no-account.mjs';
+import { blocked, withoutAccount } from './no-account.mjs';
 
 const web = fileURLToPath(new URL('../', import.meta.url));
 const repo = path.resolve(web, '..');
@@ -85,12 +86,16 @@ const model = http.createServer((req, res) => {
       asked = index;
       plan = JSON.parse(contentText(message.content).slice(at + 5).split('\n')[0]);
     });
-    const answered = messages.slice(asked + 1).filter((message) => message.role === 'tool').length;
+    const results = messages.slice(asked + 1).filter((message) => message.role === 'tool');
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk',
       model: 'main-model', ...(finish ? { usage } : {}), choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-    const call = plan[answered];
+    const call = plan[results.length];
     if (call) {
+      // 从刚完成的工具结果取版本。不允许假模型自行查询磁盘上的新版本。
+      if (call[0] === 'pptx_edit' && !call[1].create) {
+        call[1].revision = contentText(results.at(-1)?.content).match(/revision: ([a-f0-9]{12})\b/)?.[1];
+      }
       chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function',
         function: { name: call[0], arguments: JSON.stringify(call[1]) } }] });
     } else {
@@ -102,8 +107,9 @@ const model = http.createServer((req, res) => {
 });
 const modelPort = await freePort();
 await new Promise((resolve) => { model.listen(modelPort, '127.0.0.1', resolve); });
+const modelUrl = `http://127.0.0.1:${modelPort}/v1`;
 fs.writeFileSync(path.join(profile, '.acecode/config.json'), JSON.stringify({
-  saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model' }],
+  saved_models: [{ name: 'main', provider: 'openai', base_url: modelUrl, api_key: 'fixture', model: 'main-model', api_protocol: 'chat_completions' }],
   default_model_name: 'main', network: { proxy_mode: 'off' }, web_ui: { follow_up_prompts: false, home_intent_prompts: false },
 }));
 const port = await freePort();
@@ -116,6 +122,7 @@ const daemon = spawn(binary, ['daemon', '--foreground', `--port=${port}`, `--tok
   stdio: ['ignore', log, log],
   env: { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
     LOCALAPPDATA: path.join(profile, 'AppData'), NO_PROXY: '127.0.0.1', HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '',
+    ACECODE_PROVIDER: 'openai', ACECODE_OPENAI_BASE_URL: modelUrl, ACECODE_OPENAI_API_KEY: 'fixture', ACECODE_MODEL: 'main-model',
     ACECODE_MODELS_DEV_DIR: path.join(repo, 'assets/models_dev') },
 });
 
@@ -142,6 +149,7 @@ try {
 
   browser = await chromium.launch({ headless: true, ...(process.env.ACE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.ACE_CHROMIUM_EXECUTABLE } : { channel: 'msedge' }) });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, locale: 'zh-CN' });
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
   await withoutAccount(page);
   page.setDefaultTimeout(20000);
   const errors = [];
@@ -166,7 +174,8 @@ try {
 
   // 2
   const edits = [{ action: 'set_text', slide: 1, shape: 2, text: '对话里改的标题' }, { action: 'duplicate_slide', slide: 6 }];
-  const plan = [['pptx_read', { file_path: 'deck.pptx', slides: '1' }], ['pptx_edit', { file_path: 'deck.pptx', edits }]];
+  const readDeck = ['pptx_read', { file_path: 'deck.pptx', slides: '1,2,6' }];
+  const plan = [readDeck, ['pptx_edit', { file_path: 'deck.pptx', edits }]];
   await send(`请改标题 CALL ${JSON.stringify(plan)}`);
   await page.getByText('第 1 页 改文字').first().waitFor();
   check('the confirmation says what will change', await page.getByText('对话里改的标题').count() > 0 && await page.getByText('第 6 页 复制页面').count() > 0);
@@ -176,6 +185,7 @@ try {
   console.log(`[measure] ${sizes.join(', ')}`);
   const reading = requests.at(-1).messages.filter((message) => message.role === 'tool').map((message) => contentText(message.content)).join('\n');
   check('reading returns ids and text', reading.includes('- shape 2 "标题 1"') && reading.includes('2026 年第四季度经营回顾'), reading);
+  check('reading identifies the file revision', /revision: [a-f0-9]{12}\b/.test(reading));
   await shot('2-confirm');
   await page.getByRole('button', { name: /^(拒绝|不允许)/ }).first().click();
   await idle();
@@ -214,7 +224,7 @@ try {
   await page.getByRole('menuitem', { name: '添加批注', exact: true }).click();
   await page.locator('.ace-slide-ask input').press('Enter');
   await page.locator('[data-main-composer="true"] [data-slate-editor="true"]').click();
-  const second = [['pptx_edit', { file_path: 'deck.pptx', edits: [{ action: 'format', slide: 1, shape: 2, bold: true }] }]];
+  const second = [readDeck, ['pptx_edit', { file_path: 'deck.pptx', edits: [{ action: 'format', slide: 1, shape: 2, bold: true }] }]];
   await page.keyboard.insertText(`把这个加粗 CALL ${JSON.stringify(second)}`);
   await page.keyboard.press('Enter');
   await page.getByText('第 1 页 改样式').first().waitFor();
@@ -229,6 +239,29 @@ try {
   const [status, restored] = await api('POST', `/api/sessions/${sid}/file-checkpoints/${encodeURIComponent(target)}/restore`, {});
   check('restoring the checkpoint brings back the exact file', status === 200 && fs.readFileSync(deck).equals(original), [status, restored]);
   check('the editor follows the restored file', await until(async () => await page.locator('.ace-slide-thumb').count() === 6, 10000));
+
+  const allow = page.getByRole('button', { name: /^(允许一次|允许|仅此一次)/ }).first();
+  const lastResult = () => contentText(requests.at(-1).messages.filter((message) => message.role === 'tool').at(-1)?.content);
+  await send(`等我确认再改 CALL ${JSON.stringify(plan)}`);
+  await allow.waitFor();
+  const file = { cwd: workspace, path: 'deck.pptx' };
+  const [, current] = await api('GET', `/api/slides/revision?${new URLSearchParams(file)}`);
+  const mine = '用户在审批期间修改的标题';
+  const [written] = await api('POST', '/api/slides/edit', { ...file, revision: current.revision,
+    edits: [{ action: 'set_text', slide: 1, shape: 2, text: mine }] });
+  const saved = fs.readFileSync(deck);
+  check('the editor saved while approval was pending', written === 200 && !saved.equals(original));
+  await allow.click();
+  await idle();
+  check('approval cannot overwrite the intervening user save', fs.readFileSync(deck).equals(saved));
+  check('the tool asks for a fresh read after a conflict', lastResult().includes('pptx_read') && !lastResult().includes('revision: '), lastResult());
+  const resume = [readDeck, ['pptx_edit', { file_path: file.path, edits: [{ action: 'set_notes', slide: 2, text: '重读后补的备注' }] }], readDeck];
+  await send(`保留标题补备注 CALL ${JSON.stringify(resume)}`);
+  await allow.waitFor();
+  check('reread sees the user title', lastResult().includes(mine));
+  await allow.click();
+  await idle();
+  check('the next edit preserves the title and updates notes', lastResult().includes(mine) && lastResult().includes('重读后补的备注'));
 
   // 6
   const brief = '2026 年终汇报';
@@ -300,6 +333,7 @@ try {
   await shot('7-dark');
   if (keep) fs.copyFileSync(path.join(workspace, '演示文稿 (2).pptx'), path.join(keep, 'card-dark.pptx'));
   check('no page errors', errors.length === 0, errors);
+  check('the desktop account endpoint is isolated', blocked.count > 0);
   check('no requests leave this machine', outside.length === 0, outside);
 } catch (error) {
   failed += 1;

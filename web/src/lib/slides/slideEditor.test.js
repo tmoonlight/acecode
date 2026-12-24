@@ -205,6 +205,58 @@ await run('a late answer about the revision before our own save is not a foreign
   store.dispose();
 });
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+// 文件已经取回，仍在等待引擎打开。期间本地输入已进入保存队列，dirty 会暂时变成 false。
+for (const pending of [true, false]) {
+  await run(`a stale reload cannot replace typing ${pending ? 'during' : 'after'} a save`, async () => {
+    const { api, store } = await openStore();
+    const { deck, generation } = store;
+    const opening = deferred(), reload = deferred(), saving = deferred();
+    const save = api.saveSlides;
+    if (pending) api.saveSlides = async (...args) => { await saving.promise; return save(...args); };
+    store.openDeck = async (...args) => { opening.resolve(); await reload.promise; return openDeck(...args); };
+    const load = store.load({ keepPlace: true, foreign: true });
+    await opening.promise;
+    store.startTextEdit(store.slide.shapes[0].id);
+    store.typeText('我的修改');
+    const saved = store.save();
+    if (!pending) await saved;
+    reload.resolve();
+    await load;
+    saving.resolve();
+    await saved;
+    assert.equal(store.generation, generation);
+    assert.equal(store.deck, deck);
+    assert.equal(store.revision, api.revision);
+    assert.ok(store.textOf(store.editing.storyId).endsWith('我的修改'));
+    assert.equal(store.canUndo, true);
+    store.dispose();
+  });
+}
+
+await run('typing during conflict recovery keeps the new draft', async () => {
+  const { api, store } = await openStore();
+  store.setNotes('本地备注');
+  api.revision = 'other';
+  await store.save();
+  assert.equal(store.conflict, 'other');
+  const { promise, resolve } = deferred();
+  api.readSlides = () => promise;
+  store.takeTheirs();
+  store.setNotes('继续修改的备注');
+  resolve({ bytes: fixture, revision: 'other' });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(store.slide.notes, '继续修改的备注');
+  assert.equal(store.dirty, true);
+  assert.equal(store.conflict, 'other');
+  store.dispose();
+});
+
 await run('a locked file is retried and other failures keep the edit', async () => {
   const { api, store } = await openStore();
   const save = api.saveSlides;

@@ -3,6 +3,7 @@
 // 读、改、存一份 Office 文件(.pptx / .docx / .xlsx)的唯一入口。网页里的保存和对话里的工具都走这里,
 // 所以锁、版本比对、检查点和整份替换只有一套;各格式只提供自己的「存盘前修补和检查」。
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -12,6 +13,11 @@
 namespace acecode {
 
 constexpr std::uint64_t kMaxOfficeBytes = 200ull * 1024 * 1024;
+constexpr std::size_t kDocumentRevisionLength = 12;
+
+inline std::string document_revision_line(const std::string& revision) {
+    return "revision: " + revision.substr(0, kDocumentRevisionLength) + "\n";
+}
 
 struct DocumentUpdate {
     enum class Status {
@@ -42,6 +48,7 @@ struct DocumentUpdateRequest {
     // 存盘前的修补和检查,必须给。
     std::function<PreparedDocument(std::string next, const std::string& current)> prepare;
     std::function<void()> before_write;  // 换文件之前,用来存检查点
+    bool recheck_before_replace = false; // 防止外部程序在生成新文稿或等待替换期间改了原文件
 };
 
 DocumentUpdate update_document_file(const DocumentUpdateRequest& request);

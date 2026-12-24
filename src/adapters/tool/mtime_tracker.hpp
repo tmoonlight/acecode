@@ -168,6 +168,12 @@ public:
     // the agent must read the new bytes before a later file_edit/file_write.
     void invalidate_agent_read_state(const std::string& path);
 
+    // 二进制文稿只记录本会话实际见过的完整内容摘要。写入方仍须在文件锁内校验磁盘内容。
+    void record_document_revision(const std::string& path, const std::string& scope,
+                                  const std::string& revision);
+    std::optional<std::string> document_revision(const std::string& path,
+                                                 const std::string& scope) const;
+
     // Check if a file has been externally modified since the last recorded read.
     // Returns true if the file was modified externally (mtime changed).
     // Returns false if no record exists or mtime is unchanged.
@@ -201,8 +207,15 @@ private:
         std::optional<FileReadEditMetadata> metadata;
     };
 
+    struct DocumentRevision {
+        std::string path;
+        std::string scope;
+        std::string revision;
+    };
+
     mutable std::mutex mu_;
     std::map<std::string, Record> records_;
+    std::vector<DocumentRevision> document_revisions_;
     std::map<ReadObservationKey, ReadObservation> read_observations_;
     std::vector<ReadObservationKey> read_observation_lru_;
     std::map<std::string, std::weak_ptr<std::mutex>> file_locks_;

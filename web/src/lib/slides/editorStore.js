@@ -98,13 +98,14 @@ export class SlideEditorStore {
     const token = this.loadToken = {};
     try {
       const file = await this.api.readSlides(this.cwd, this.path);
+      if (this.loadToken !== token || this.disposed) return;
       const deck = await this.openDeck(this.api, file.bytes, file.eastAsianFont);
-      this.eastAsianFont = file.eastAsianFont;
       // 读的这会儿又改了东西:不能换掉它,留给保存去合并。
       if (this.loadToken !== token || this.disposed || (foreign && (this.dirty || this.hold || this.presenting))) {
         deck.dispose();
         return;
       }
+      this.eastAsianFont = file.eastAsianFont;
       const now = this.deck && this.inFile(); // 趁旧的还没释放
       const before = file.revision !== this.revision ? now : null;
       if (before) this.rememberVersion();
@@ -338,6 +339,7 @@ export class SlideEditorStore {
   // 先把手上的改动存好,再独占着做一件会整份换内容的事。做成返回 true。
   async exclusively(work) {
     if (this.busy || !this.editable) return false;
+    this.loadToken = null;
     this.busy = true;
     this.finishTextEdit();
     this.emit();
@@ -417,6 +419,8 @@ export class SlideEditorStore {
   // ---- 保存 ----------------------------------------------------------------------
 
   markDirty({ keepLater = false } = {}) {
+    // 使编辑前发起的读取失效。保存一开始 dirty 就会清零，旧文件可能在保存中或保存后才打开。
+    this.loadToken = null;
     if (!keepLater) this.forgetLater();
     this.outside = null;
     this.dirty = true;
@@ -502,6 +506,7 @@ export class SlideEditorStore {
   }
 
   keepMine() {
+    this.loadToken = null;
     this.revision = this.conflict;
     this.conflict = '';
     this.dirty = true;
