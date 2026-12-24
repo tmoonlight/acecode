@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 using namespace acecode::plugins;
 using acecode_test::PluginTempDir;
 
@@ -46,6 +48,27 @@ TEST(PluginIcon, RootIconNeedsNoManifestField) {
     const auto changed = icon_of(dir.root() / "p");
     ASSERT_TRUE(changed.has_value());
     EXPECT_NE(changed->version, icon->version);
+}
+
+TEST(PluginIcon, VersionTracksSubsecondChangesAtTheSameSize) {
+    PluginTempDir dir("icon-timestamp");
+    dir.write("p/.acecode-plugin/plugin.json", R"({"name":"p"})");
+    dir.write("p/icon.png", kPng);
+    const auto root = dir.root() / "p";
+    const auto path = root / "icon.png";
+    const auto second = std::chrono::time_point_cast<std::chrono::seconds>(
+        std::filesystem::last_write_time(path));
+    std::filesystem::last_write_time(path, second + std::chrono::milliseconds(100));
+    const auto first = icon_of(root);
+    ASSERT_TRUE(first.has_value());
+    const auto unchanged = icon_of(root);
+    ASSERT_TRUE(unchanged.has_value());
+    EXPECT_EQ(first->version, unchanged->version);
+
+    std::filesystem::last_write_time(path, second + std::chrono::milliseconds(200));
+    const auto changed = icon_of(root);
+    ASSERT_TRUE(changed.has_value());
+    EXPECT_NE(first->version, changed->version);
 }
 
 // 场景:Codex 插件在 interface 里写了 logo 和 composerIcon。

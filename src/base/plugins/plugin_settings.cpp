@@ -25,13 +25,17 @@ std::string plugin_file_fingerprint(const std::string& utf8_path) {
     const auto time = fs::last_write_time(path, ec);
     if (ec) return "-";
     const auto size = fs::file_size(path, ec);
+    return plugin_file_fingerprint(time, ec ? 0 : size);
+}
+
+std::string plugin_file_fingerprint(fs::file_time_type modified, std::uintmax_t size) {
     // libc++ uses a 128-bit file clock. Split before converting to nanoseconds
     // so clocks with an earlier epoch also retain their full subsecond precision.
-    const auto elapsed = time.time_since_epoch();
+    const auto elapsed = modified.time_since_epoch();
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
     const auto remainder = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed - seconds);
     return std::to_string(seconds.count()) + ":" + std::to_string(remainder.count()) +
-           ":" + std::to_string(ec ? 0 : size);
+           ":" + std::to_string(size);
 }
 
 namespace {

@@ -9,6 +9,8 @@
 // ACECode 没有「工作区信任」:项目文件随仓库带进来就会生效。项目层只能启停已经安装的插件,
 // 不会安装任何东西;插件钩子仍要逐条审核。
 
+#include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -16,6 +18,7 @@
 namespace acecode::plugins {
 
 std::string plugin_file_fingerprint(const std::string& path);
+std::string plugin_file_fingerprint(std::filesystem::file_time_type modified, std::uintmax_t size);
 
 enum class PluginScope { User, Project, Local };
 

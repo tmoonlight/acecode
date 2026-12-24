@@ -1,5 +1,6 @@
 #include "plugins/plugin_icon.hpp"
 
+#include "plugins/plugin_settings.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -29,8 +30,7 @@ std::optional<PluginIconFile> find_plugin_icon(const fs::path& plugin_root,
         if (ec || size == 0 || size > kMaxPluginIconBytes) continue;
         const auto modified = fs::last_write_time(*path, ec);
         if (ec) continue;
-        return PluginIconFile{*path, std::to_string(size) + "-" +
-                                         std::to_string(modified.time_since_epoch().count())};
+        return PluginIconFile{*path, plugin_file_fingerprint(modified, size)};
     }
     return std::nullopt;
 }
