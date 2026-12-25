@@ -1,4 +1,4 @@
-// 幻灯片编辑器缩略图栏的真浏览器验收:多选、整块拖动、剪贴板、跨文件粘贴整页。
+// 幻灯片编辑器缩略图栏的真浏览器验收:多选、整块拖动、插入点、隐藏、剪贴板、跨文件粘贴整页。
 // 启动方式和环境变量见 test-slide-editor.mjs 开头;不在 pnpm test 里。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,6 +96,105 @@ await runSlideChecks(async ({ page, check, open, daemonPort, TOKEN }) => {
   await page.keyboard.press('Escape');
   await page.mouse.up();
   check('Escape cancels a drag', same(await ids(), start));
+
+  // ---- 两页之间的插入点 ----
+  // 第 number 页和下一页之间的正中;0 是第一页上面。
+  const gap = async (number) => {
+    const box = await thumb(Math.max(number, 1)).boundingBox();
+    return [box.x + 80, number ? box.y + box.height : box.y - 2];
+  };
+  const line = () => page.locator('.ace-slide-thumb[data-drop]').evaluateAll((items) => items.map((item) => `${item.dataset.drop} ${Number(item.dataset.slideIndex) + 1}`));
+  await thumb(5).click();
+  await page.keyboard.press('Control+c');
+  await page.mouse.click(...await gap(2));
+  check('a click between two slides places the insertion point', same(await line(), ['before 3']) && (await picked()).length === 0 && await store('s=>s.slideIndex') === 4, await line());
+  await shot('pages-insertion');
+  await page.keyboard.press('Delete');
+  check('nothing is deleted from there', same(await ids(), start));
+  await page.keyboard.press('Control+v');
+  await count(7);
+  await page.waitForFunction(() => window.store.pickedSlides[0] === 2);
+  check('paste goes to the insertion point', same(await picked(), [3]) && (await line()).length === 0, await picked());
+  await page.mouse.click(...await gap(0));
+  check('the insertion point can be before the first slide', same(await line(), ['before 1']), await line());
+  await page.keyboard.press('Control+v');
+  await count(8);
+  await page.waitForFunction(() => window.store.pickedSlides[0] === 0);
+  await page.mouse.click(...await gap(1));
+  await page.keyboard.press('Enter');
+  await count(9);
+  await page.waitForFunction(() => window.store.slideIndex === 1);
+  check('Enter adds a slide there', await store('s=>s.slide.shapes.length>0'));
+  await page.mouse.click(...await gap(0));
+  await page.locator('.ace-slide-rail-add').click();
+  await count(10);
+  await page.waitForFunction(() => window.store.slideIndex === 0);
+  await keepFile('pages-insertion');
+  await page.mouse.click(...await gap(3));
+  await page.keyboard.press('ArrowDown');
+  check('an arrow key leaves the insertion point for the next slide', same(await picked(), [4]), await picked());
+  await page.mouse.click(...await gap(3));
+  await page.locator('[data-slide-stage]').click({ position: { x: 5, y: 5 } });
+  check('clicking the slide leaves it too', (await line()).length === 0 && (await picked()).length === 1);
+  await page.mouse.click(...await gap(2), { button: 'right' });
+  await menu('新建页面').waitFor();
+  check('the menu between slides pastes and adds', await menu('粘贴').isVisible() && !await menu('删除页面').isVisible() && same(await line(), ['before 3']), await line());
+  await shot('pages-insertion-menu');
+  await page.keyboard.press('Escape');
+  await thumb(1).click();
+  for (let left = 9; left >= 6; left -= 1) { await page.keyboard.press('Control+z'); await count(left); }
+  check('undo takes them all away', await store('s=>s.snapshot.slides.length') === 6);
+  await page.keyboard.press('End');
+  const last = await thumb(6).boundingBox();
+  await page.mouse.click(last.x + 80, last.y + last.height + 30);
+  check('a click below the last slide goes to the end', same(await line(), ['after 6']), await line());
+  await page.setViewportSize({ width: 700, height: 800 }); // 面板窄时缩略图横排
+  await thumb(1).scrollIntoViewIfNeeded();
+  await thumb(1).click();
+  const beside = await thumb(1).boundingBox();
+  await page.mouse.click(beside.x + beside.width, beside.y + beside.height / 2);
+  check('it works when the slides are in a row', same(await line(), ['before 2']), await line());
+  await shot('pages-insertion-row');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // ---- 隐藏 ----
+  const hidden = () => page.locator('.ace-slide-thumb[data-hidden]').evaluateAll((items) => items.map((item) => Number(item.dataset.slideIndex) + 1));
+  const played = async () => (await (await fetch(`http://127.0.0.1:${daemonPort}/api/slides/playback?${new URLSearchParams({ cwd: workspace, path: '演示.pptx' })}`, { headers: { 'X-ACECode-Token': TOKEN } })).json())
+    .slides.flatMap((slide, index) => (slide.hidden ? [index + 1] : []));
+  await thumb(2).click();
+  await thumb(4).click({ modifiers: ['Control'] });
+  await thumb(4).click({ button: 'right' });
+  await menu('隐藏页面').click();
+  await page.waitForFunction(() => !window.store.busy && window.store.hiddenSlides.size === 2);
+  check('picked slides are hidden and stay picked', same(await hidden(), [2, 4]) && same(await picked(), [2, 4]) && same(await played(), [2, 4]), [await hidden(), await played()]);
+  await page.waitForTimeout(300);
+  await shot('pages-hidden');
+  await keepFile('pages-hidden');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => !window.store.busy && window.store.hiddenSlides.size === 0);
+  await idle();
+  check('undo shows them again, also in the file', same(await hidden(), []) && same(await played(), []), await played());
+  await page.keyboard.press('Control+y');
+  await page.waitForFunction(() => !window.store.busy && window.store.hiddenSlides.size === 2);
+  await thumb(2).click();
+  await page.keyboard.press('Control+d');
+  check('a copy of a hidden slide is hidden', same(await hidden(), [2, 3, 5]), await hidden());
+  await idle();
+  check('also in the file', same(await played(), [2, 3, 5]), await played());
+  await page.keyboard.press('Control+z');
+  check('undo brings the marks back', same(await hidden(), [2, 4]), await hidden());
+  await thumb(2).click();
+  await thumb(3).click({ modifiers: ['Shift'] });
+  await thumb(3).click({ button: 'right' });
+  check('with only some hidden the menu hides', await menu('隐藏页面').waitFor().then(() => true, () => false));
+  await page.keyboard.press('Escape');
+  await thumb(2).click();
+  await thumb(4).click({ modifiers: ['Control'] });
+  await thumb(2).click({ button: 'right' });
+  await menu('取消隐藏').click();
+  await page.waitForFunction(() => !window.store.busy && window.store.hiddenSlides.size === 0);
+  await idle();
+  check('unhiding shows them again', same(await hidden(), []) && same(await played(), []));
 
   // ---- 同一份里的剪贴板 ----
   await thumb(1).click();

@@ -287,6 +287,25 @@ TEST(SlidesDeckPages, DeletesAndMoves) {
     EXPECT_NE(edit(all).result.error.find("edit 6: the last slide cannot be deleted"), std::string::npos);
 }
 
+// 场景:隐藏第 2 页;再取消;对本来就没隐藏的页取消。
+// 期望:隐藏只在这一页写 show="0",别的部件不动;取消之后标记没了;没隐藏的那页一个字节都不变。
+TEST(SlidesDeckPages, HidesAndShowsSlides) {
+    const auto before = PptxPackage::open(fixture());
+    const auto hidden = edit(json::array({{{"action", "set_hidden"}, {"slide", 2}, {"hidden", true}}}));
+    ASSERT_TRUE(hidden.result.ok) << hidden.result.error;
+    for (const auto& part : before->parts()) {
+        if (part != before->slides()[1]) EXPECT_EQ(hidden.package->read(part), before->read(part)) << part;
+    }
+    EXPECT_EQ(slide(*hidden.package, 2).doc.node(0).value("show"), "0");
+    EXPECT_NE(describe_deck(*hidden.package, {}, 1 << 20).find("hidden"), std::string::npos);
+
+    const auto shown = edit(*hidden.package->save(), json::array({
+        {{"action", "set_hidden"}, {"slide", 2}, {"hidden", false}}, {{"action", "set_hidden"}, {"slide", 1}, {"hidden", false}}}));
+    ASSERT_TRUE(shown.result.ok) << shown.result.error;
+    EXPECT_EQ(slide(*shown.package, 2).doc.node(0).attribute("show"), nullptr);
+    EXPECT_EQ(slide(*shown.package, 1).doc.text(), slide(*before, 1).doc.text());
+}
+
 // 场景:别的页有链接跳到被删的页。期望:链接一起去掉,文字留着 —— 留下断掉的链接 PowerPoint 会要求修复。
 TEST(SlidesDeckPages, DeletingSlideDropsLinksToIt) {
     auto package = PptxPackage::open(fixture());

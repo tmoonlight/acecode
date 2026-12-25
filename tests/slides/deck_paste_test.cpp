@@ -84,7 +84,7 @@ const std::vector<std::size_t> kAll{0, 1, 2, 3, 4, 5};
 TEST(SlidesPaste, SameDeckKeepsDesignAndCopiesOwnedParts) {
     const auto source = fixture();
     const auto before = PptxPackage::open(source);
-    const auto after = PptxPackage::open(pasted(source, source, {{0, 1, 5}, 2, false, true}, "same"));
+    const auto after = PptxPackage::open(pasted(source, source, {{0, 1, 5}, 3, false, true}, "same"));
     ASSERT_EQ(after->slides().size(), 9u);
     EXPECT_EQ(masters(*after), 1u);
     EXPECT_EQ(layouts(*after).size(), layouts(*before).size());
@@ -100,7 +100,7 @@ TEST(SlidesPaste, SameDeckKeepsDesignAndCopiesOwnedParts) {
 // 期望:照样贴得出来,SmartArt 的几个部件都在。
 TEST(SlidesPaste, CutSlideCanBePastedBack) {
     const auto cut = edit(json::array({{{"action", "delete_slide"}, {"slide", 3}}}));
-    const auto after = PptxPackage::open(pasted(*cut.package->save(), fixture(), {{2}, 0, false, true}, "cut"));
+    const auto after = PptxPackage::open(pasted(*cut.package->save(), fixture(), {{2}, 1, false, true}, "cut"));
     ASSERT_EQ(after->slides().size(), 6u);
     for (const auto kind : {"/diagramData", "/diagramLayout", "/diagramQuickStyle", "/diagramColors"}) {
         EXPECT_TRUE(after->has(related_part(*after, after->slides()[1], kind))) << kind;
@@ -110,7 +110,7 @@ TEST(SlidesPaste, CutSlideCanBePastedBack) {
 // 场景:把整份样例贴进另一份 PPT,用目标主题。
 // 期望(与 PowerPoint 相同):同名的版式用目标自己的,目标没有的那一个版式带过来挂在目标的母版下,不多出母版。
 TEST(SlidesPaste, AnotherDeckTakesTheDestinationThemeByLayoutName) {
-    const auto after = PptxPackage::open(pasted(blank("business"), fixture(), {kAll, 0}, "theme"));
+    const auto after = PptxPackage::open(pasted(blank("business"), fixture(), {kAll, 1}, "theme"));
     const auto before = PptxPackage::open(fixture());
     ASSERT_EQ(after->slides().size(), 7u);
     EXPECT_EQ(masters(*after), 1u);
@@ -125,7 +125,7 @@ TEST(SlidesPaste, AnotherDeckTakesTheDestinationThemeByLayoutName) {
 // 场景:同样贴进另一份,保留源格式;贴两次。
 // 期望:母版和主题跟着来,只带用到的版式;第二次认出已经搬过来的母版,不再加一份。
 TEST(SlidesPaste, KeepingTheDesignBringsTheMasterOnce) {
-    const auto once = pasted(blank("business"), fixture(), {{0, 1}, 0, true}, "keep");
+    const auto once = pasted(blank("business"), fixture(), {{0, 1}, 1, true}, "keep");
     const auto first = PptxPackage::open(once);
     EXPECT_EQ(masters(*first), 2u);
     EXPECT_NE(master_of(*first, 2), master_of(*first, 1));
@@ -135,7 +135,7 @@ TEST(SlidesPaste, KeepingTheDesignBringsTheMasterOnce) {
     const auto before = PptxPackage::open(fixture());
     EXPECT_EQ(first->read(theme), before->read(related_part(*before, master_of(*before, 1), "/theme")));
 
-    const auto second = PptxPackage::open(pasted(once, fixture(), {{0, 4}, 2, true}, "keep-twice"));
+    const auto second = PptxPackage::open(pasted(once, fixture(), {{0, 4}, 3, true}, "keep-twice"));
     EXPECT_EQ(masters(*second), 2u);
     EXPECT_EQ(master_of(*second, 5), master_of(*second, 2));
     EXPECT_EQ(layout_of(*second, 4), layout_of(*second, 2));
@@ -146,13 +146,42 @@ TEST(SlidesPaste, KeepingTheDesignBringsTheMasterOnce) {
 // 场景:反过来,把内置外观新建的页贴进 PowerPoint 存的文件(有分节)。
 // 期望:贴得进去;新页归在前一页的那个分节里 —— 漏了分节 PowerPoint 会报文件损坏。
 TEST(SlidesPaste, PastedSlidesJoinTheSectionOfThePreviousSlide) {
-    const auto after = PptxPackage::open(pasted(fixture(), blank("dark"), {{0}, 3, true}, "into-sections"));
+    const auto after = PptxPackage::open(pasted(fixture(), blank("dark"), {{0}, 4, true}, "into-sections"));
     ASSERT_EQ(after->slides().size(), 7u);
     const auto doc = XmlDocument::parse(*after->read(after->presentation_part()));
     const int list = doc->child(0, "sldIdLst");
     int listed = 0;
     for (const int section : doc->descendants(0, "section")) listed += static_cast<int>(doc->descendants(section, "sldId").size());
     EXPECT_EQ(listed, static_cast<int>(doc->children(list, "sldId").size()));
+}
+
+// 场景:插入点在第一页前面,往有分节的文件里贴两页;再用 PowerPoint 存的文件当来源往空白文件最前面贴。
+// 期望:依次成为第 1、2 页,归在第一个分节的最前面;原来的页往后挪、顺序不变;主题跟旁边的第一页走。
+TEST(SlidesPaste, PastesBeforeTheFirstSlide) {
+    const auto before = PptxPackage::open(fixture());
+    const auto after = PptxPackage::open(pasted(fixture(), fixture(), {{4, 5}, 0, false, true}, "front"));
+    ASSERT_EQ(after->slides().size(), 8u);
+    EXPECT_EQ(slide(*after, 1).doc.text(), slide(*before, 5).doc.text());
+    EXPECT_EQ(slide(*after, 2).doc.text(), slide(*before, 6).doc.text());
+    for (std::size_t i = 0; i < 6; ++i) EXPECT_EQ(after->slides()[i + 2], before->slides()[i]);
+    const auto doc = XmlDocument::parse(*after->read(after->presentation_part()));
+    const auto listed = doc->children(doc->child(0, "sldIdLst"), "sldId");
+    const auto grouped = doc->descendants(doc->descendant(0, "section"), "sldId");
+    ASSERT_GE(grouped.size(), 3u);
+    for (std::size_t i = 0; i < 3; ++i) EXPECT_EQ(doc->node(grouped[i]).value("id"), doc->node(listed[i]).value("id"));
+
+    const auto other = PptxPackage::open(pasted(blank("business"), fixture(), {{0}, 0}, "front-other"));
+    EXPECT_EQ(master_of(*other, 1), master_of(*other, 2));
+    EXPECT_NE(other->read(other->slides()[0])->find("2026"), std::string::npos);
+}
+
+// 场景:隐藏的页贴到别的文件。期望:仍是隐藏的(与 PowerPoint 相同),其余页不受影响。
+TEST(SlidesPaste, HiddenSlidesStayHidden) {
+    const auto source = edit(json::array({{{"action", "set_hidden"}, {"slide", 2}}}));
+    ASSERT_TRUE(source.result.ok) << source.result.error;
+    const auto after = PptxPackage::open(pasted(blank(), *source.package->save(), {{0, 1}, 1}, "hidden"));
+    EXPECT_EQ(slide(*after, 2).doc.node(0).value("show"), "");
+    EXPECT_EQ(slide(*after, 3).doc.node(0).value("show"), "0");
 }
 
 // 场景:16:9 的页贴进 4:3 的文件(1280 x 720 → 960 x 720)。
@@ -164,7 +193,7 @@ TEST(SlidesPaste, FitsSlidesOfAnotherSize) {
     ASSERT_NE(at, std::string::npos);
     main.replace(at, main.find("/>", at) + 2 - at, "<p:sldSz cx=\"9144000\" cy=\"6858000\" type=\"screen4x3\"/>");
     target->write(target->presentation_part(), main);
-    const auto after = PptxPackage::open(pasted(*target->save(), fixture(), {{3, 4}, 0}, "resized"));
+    const auto after = PptxPackage::open(pasted(*target->save(), fixture(), {{3, 4}, 1}, "resized"));
     const auto shapes = slide(*after, 2).doc.text();
     EXPECT_NE(shapes.find("<a:off x=\"571500\" y=\"1428750\"/><a:ext cx=\"3238500\" cy=\"1047750\"/><a:chOff x=\"762000\" y=\"762000\"/>"), std::string::npos);
     EXPECT_NE(shapes.find("<a:off x=\"3683000\" y=\"762000\"/>"), std::string::npos); // 组合里的成员
@@ -193,11 +222,11 @@ TEST(SlidesPaste, LinksBetweenSlidesFollowTheCopies) {
     package->write(pages[3], xml);
     const auto source = *package->save();
 
-    const auto both = PptxPackage::open(pasted(source, source, {{1, 3}, 5, false, true}, "links-both"));
+    const auto both = PptxPackage::open(pasted(source, source, {{1, 3}, 6, false, true}, "links-both"));
     EXPECT_EQ(related_part(*both, both->slides()[7], "/slide"), both->slides()[6]);
-    const auto alone = PptxPackage::open(pasted(source, source, {{3}, 5, false, true}, "links-same"));
+    const auto alone = PptxPackage::open(pasted(source, source, {{3}, 6, false, true}, "links-same"));
     EXPECT_EQ(related_part(*alone, alone->slides()[6], "/slide"), alone->slides()[1]);
-    const auto away = PptxPackage::open(pasted(blank(), source, {{3}, 0}, "links-away"));
+    const auto away = PptxPackage::open(pasted(blank(), source, {{3}, 1}, "links-away"));
     EXPECT_EQ(away->read(away->slides()[1])->find("hlinksldjump"), std::string::npos);
     EXPECT_EQ(slide(*away, 2).shapes.size(), slide(*package, 4).shapes.size());
 }
@@ -207,9 +236,9 @@ TEST(SlidesPaste, RefusesPlacesThatDoNotExist) {
     const auto package = PptxPackage::open(blank());
     const auto source = PptxPackage::open(fixture());
     std::string error;
-    EXPECT_FALSE(paste_slides(*package, *source, {{9}, 0}, error));
+    EXPECT_FALSE(paste_slides(*package, *source, {{9}, 1}, error));
     EXPECT_NE(error.find("no slide 10"), std::string::npos) << error;
-    EXPECT_FALSE(paste_slides(*package, *source, {{0}, 7}, error));
+    EXPECT_FALSE(paste_slides(*package, *source, {{0}, 8}, error));
 }
 
 // 场景:ACE_SLIDES_DECKS 指定的目录里各种软件生成的 PPT,每份整份贴进样例,样例也贴进每一份,两种格式选项都试。
@@ -230,10 +259,10 @@ TEST(SlidesPaste, WorksForEveryDeckInAFolder) {
         for (std::size_t i = 0; i < std::min<std::size_t>(deck->slides().size(), 12); ++i) all.push_back(i);
         for (const bool keep : {false, true}) {
             const auto tag = name + (keep ? "-keep" : "-theme");
-            EXPECT_TRUE(unique_design_ids(*PptxPackage::open(pasted(fixture(), bytes, {all, 1, keep}, "from-" + tag))));
-            EXPECT_TRUE(unique_design_ids(*PptxPackage::open(pasted(bytes, fixture(), {kAll, 0, keep}, "to-" + tag))));
+            EXPECT_TRUE(unique_design_ids(*PptxPackage::open(pasted(fixture(), bytes, {all, 2, keep}, "from-" + tag))));
+            EXPECT_TRUE(unique_design_ids(*PptxPackage::open(pasted(bytes, fixture(), {kAll, 1, keep}, "to-" + tag))));
         }
-        const auto same = PptxPackage::open(pasted(bytes, bytes, {all, 0, false, true}, "same-" + name));
+        const auto same = PptxPackage::open(pasted(bytes, bytes, {all, 1, false, true}, "same-" + name));
         EXPECT_EQ(masters(*same), masters(*deck));
         EXPECT_EQ(layouts(*same).size(), layouts(*deck).size());
     }

@@ -23,10 +23,13 @@ bool delete_slide(PptxPackage& package, std::size_t index, std::string& error);
 // 移动之后它是第 to 页。
 bool move_slide(PptxPackage& package, std::size_t from, std::size_t to, std::string& error);
 
+// 放映时跳过这一页,或恢复。
+bool set_hidden(PptxPackage& package, std::size_t index, bool hidden, std::string& error);
+
 bool set_notes(PptxPackage& package, std::size_t index, const std::string& text, std::string& error);
 
-// 把已经写好的页面部件登记成第 after 页的下一页,归在同一个分节里。
-bool insert_slide_after(PptxPackage& package, std::size_t after, const std::string& part, std::string& error);
+// 把已经写好的页面部件登记成从 0 数的第 at 页(0 是最前面),归在前一页的分节里;放在最前面时归在第一个分节。
+bool insert_slide(PptxPackage& package, std::size_t at, const std::string& part, std::string& error);
 // 备注页必须挂在备注母版上;很多不是 PowerPoint 生成的文件没有母版,补一个最简单的。做不了返回空串。
 std::string ensure_notes_master(PptxPackage& package, std::string& error);
 // 去掉 part 里用这些关系的超链接,连同关系。

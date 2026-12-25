@@ -1,5 +1,6 @@
-// 缩略图栏里的整页操作:多选、复制粘贴(可以跨文件)、复制一份、移动、删除。规矩照 PowerPoint。
+// 缩略图栏里的整页操作:多选、插入点、复制粘贴(可以跨文件)、复制一份、移动、删除、隐藏。规矩照 PowerPoint。
 // 选中的页按 id 记在 store.pickedIds,当前页总算选中;换到别的页(goTo)就只剩那一页。
+// 插入点(store.insertAt)放在两页之间时没有选中的页:作用于选中页的操作都不做,新建和粘贴放在那里。
 import { deckKey, heldClipboard, putClipboard } from './actions.js';
 
 const idsOf = (store) => store.snapshot.slides.map((slide) => slide.id);
@@ -10,6 +11,7 @@ function show(store, index, ids, anchor) {
   store.slideIndex = index;
   store.pickedIds = ids;
   store.pickAnchor = anchor;
+  store.insertAt = null;
   store.error = '';
   store.emit();
 }
@@ -37,6 +39,15 @@ export function pickAllSlides(store) {
   show(store, store.slideIndex, idsOf(store), store.slide.id);
 }
 
+// 把插入点放进第 gap 条缝。画布上仍是原来那一页。
+export function placeInsertion(store, gap) {
+  show(store, store.slideIndex, [], null);
+  store.insertAt = gap;
+  store.emit();
+}
+
+const nonePicked = (store) => store.insertAt !== null;
+
 // 把 picked 这几页(按先后)作为一块放到第 gap 条缝里,要依次做哪几次「把 id 移成第 to 页」。
 // 往后移的从后往前做,往前移的从前往后做,每一次落下去就是最后的位置。
 export function moveSteps(ids, picked, gap) {
@@ -54,6 +65,7 @@ export function moveSlides(store, gap) {
 
 // 往前 / 往后挪一页,toEnd 时挪到最前 / 最后。
 export function shiftSlides(store, direction, toEnd = false) {
+  if (nonePicked(store)) return false;
   const picked = store.pickedSlides;
   const count = store.snapshot.slides.length;
   if (direction < 0) return moveSlides(store, toEnd ? 0 : Math.max(0, picked[0] - 1));
@@ -68,6 +80,7 @@ function pickRange(store, from, count) {
 
 // 副本排在一起,默认放在选中的最后一页后面。
 export function duplicateSlides(store, gap = store.pickedSlides.at(-1) + 1) {
+  if (nonePicked(store)) return false;
   const ids = idsOf(store);
   const picked = store.pickedSlides.map((index) => ids[index]);
   store.finishTextEdit();
@@ -84,7 +97,7 @@ const keepsOne = (store) => {
 };
 
 export function deleteSlides(store) {
-  if (!keepsOne(store)) return false;
+  if (nonePicked(store) || !keepsOne(store)) return false;
   const ids = idsOf(store);
   const picked = store.pickedSlides;
   store.finishTextEdit();
@@ -93,15 +106,24 @@ export function deleteSlides(store) {
   return true;
 }
 
+// 都已经隐藏了就恢复,否则全部隐藏。引擎没有这个接口,由后台改。
+export const allHidden = (store) => store.pickedSlides.every((index) => store.hiddenSlides.has(store.snapshot.slides[index].id));
+export function toggleHidden(store) {
+  if (nonePicked(store)) return false;
+  const hidden = !allHidden(store);
+  return store.applyEdits(store.pickedSlides.map((index) => ({ action: 'set_hidden', slide: index + 1, hidden })));
+}
+
 // ---- 剪贴板 ----
 
 // 与复制形状相同:留下复制那一刻的整份内容,返回放进系统剪贴板的记号。只读的 PPT 也能复制。
 export function copySlides(store) {
+  if (nonePicked(store)) return '';
   return putClipboard({ kind: 'slides', key: deckKey(store), bytes: store.deck.handle.save(), slides: store.pickedSlides.map((index) => index + 1) });
 }
 
 export function cutSlides(store) {
-  if (store.busy || !keepsOne(store)) return '';
+  if (store.busy || nonePicked(store) || !keepsOne(store)) return '';
   const token = copySlides(store);
   return deleteSlides(store) ? token : '';
 }
@@ -110,14 +132,14 @@ export const slidesHeld = () => heldClipboard()?.kind === 'slides';
 // 从另一份 PPT 复制来的才有「用谁的主题」这个选择。
 export const heldFromElsewhere = (store) => heldClipboard()?.key !== deckKey(store);
 
-// 贴在选中的最后一页后面。keepDesign:连原来的母版和主题一起带来;否则用这一份的主题。
+// 贴在插入点,没有放插入点时是选中的最后一页后面。keepDesign:连原来的母版和主题一起带来;否则用这一份的主题。
 export async function pasteSlides(store, { keepDesign = false } = {}) {
   const item = heldClipboard();
   if (item?.kind !== 'slides') return false;
-  const after = store.pickedSlides.at(-1) + 1;
+  const at = store.insertionPoint;
   const done = await store.remotely(() => store.api.pasteSlides(store.cwd, store.path, store.revision, item.bytes, {
-    slides: item.slides.join(), to: after, ...(keepDesign && { design: 'keep' }), ...(!heldFromElsewhere(store) && { same: 1 }),
+    slides: item.slides.join(), to: at, ...(keepDesign && { design: 'keep' }), ...(!heldFromElsewhere(store) && { same: 1 }),
   }));
-  if (done) pickRange(store, after, item.slides.length);
+  if (done) pickRange(store, at, item.slides.length);
   return done;
 }

@@ -22,6 +22,11 @@ Done page_edit(PptxPackage& package, const std::string& action, const json& edit
         if (!set_notes(package, index, text_param(edit, "text"), error)) fail(error);
         return name + ": notes set";
     }
+    if (action == "set_hidden") {
+        const bool hidden = flag_param(edit, "hidden").value_or(true);
+        if (!set_hidden(package, index, hidden, error)) fail(error);
+        return name + (hidden ? ": hidden in the slide show" : ": shown in the slide show");
+    }
     if (action == "delete_slide") {
         if (!delete_slide(package, index, error)) fail(error);
         return name + ": deleted";
@@ -68,7 +73,7 @@ Done run(PptxPackage& package, const json& edit, const DeckEditOptions& options,
     if (action == "set_background") return set_background(package, edit);
     if (action == "set_layout") return set_layout(package, edit);
     if (action == "set_notes" || action == "add_slide" || action == "duplicate_slide" || action == "delete_slide" ||
-        action == "move_slide") {
+        action == "move_slide" || action == "set_hidden") { // set_hidden 只有编辑器在用,没写进给模型的说明
         return page_edit(package, action, edit, result);
     }
     fail("unknown action \"" + action + "\"");

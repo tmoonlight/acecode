@@ -10,8 +10,9 @@ import {
 } from '../../lib/slides/actions.js';
 import { selectionAnnotationPresentationMap } from '../../lib/selectionChatContext.js';
 import {
-  copySlides, cutSlides, deleteSlides, duplicateSlides, heldFromElsewhere, pasteSlides, pickSlide, slidesHeld,
+  allHidden, copySlides, cutSlides, deleteSlides, duplicateSlides, heldFromElsewhere, pasteSlides, pickSlide, placeInsertion, slidesHeld, toggleHidden,
 } from '../../lib/slides/pages.js';
+import { gapAt } from '../../lib/slides/railGaps.js';
 import { pinSlideSelection } from '../../lib/slides/selectionContext.js';
 import { showSource } from '../../lib/slides/showSource.js';
 import { slideDocuments } from '../../lib/slides/slideDocuments.js';
@@ -162,11 +163,16 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
     const onDelegate = (event) => {
       const { detail } = event;
       if (detail.handled || detail.name !== CONTEXT_MENU_DELEGATE || !rootRef.current?.contains(detail.element)) return;
+      const list = detail.target?.closest?.('.ace-slide-rail-list');
+      const gap = list && store.editable ? gapAt(list, detail) : null;
       const thumb = detail.target?.closest?.('[data-slide-index]');
       const items = [];
-      if (thumb) {
+      if (gap !== null) {
+        placeInsertion(store, gap);
+        items.push(...pasteItems(), { id: 'slide_new', label: '新建页面', group: 'slides', onSelect: () => { focusRail(); void store.newSlide(); } });
+      } else if (thumb) {
         const index = Number(thumb.dataset.slideIndex);
-        if (!store.pickedSlides.includes(index)) pickSlide(store, index); // 点在选中的几页里就保留它们
+        if (store.insertAt !== null || !store.pickedSlides.includes(index)) pickSlide(store, index); // 点在选中的几页里就保留它们
         items.push({ id: 'slide_show', label: '从这一页放映', group: 'slides-show', onSelect: () => { void present(index); } });
         const picked = store.pickedSlides.length;
         items.push(
@@ -179,12 +185,11 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
           items.push(
             { id: 'slide_new', label: '在下方新建', group: 'slides', onSelect: () => store.newSlide() },
             { id: 'slide_duplicate', label: picked > 1 ? '复制一份' : '复制一页', group: 'slides', onSelect: () => duplicateSlides(store) },
+            { id: 'slide_hide', label: allHidden(store) ? '取消隐藏' : '隐藏页面', group: 'slides', onSelect: () => { focusRail(); void toggleHidden(store); } },
             ...(picked < store.snapshot.slides.length
               ? [{ id: 'slide_delete', label: '删除页面', group: 'slides-delete', onSelect: () => deleteSlides(store) }] : []),
           );
         }
-      } else if (detail.target?.closest?.('.ace-slide-rail-list')) {
-        items.push(...pasteItems());
       } else if (detail.target?.closest?.('[data-slide-stage]') && store.selection.length && store.editable) {
         items.push(
           { id: 'slide_note', label: '添加批注', group: 'slide-note', onSelect: () => setNoting(true) },
@@ -355,7 +360,7 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
       </div>
       <div className="ace-slide-body">
         <SlideRail store={store} />
-        <div className="ace-slide-main">
+        <div className="ace-slide-main" onPointerDownCapture={() => { if (store.insertAt !== null) store.goTo(slideIndex); }}>
           <div className="ace-slide-canvas">
             <SlideStage store={store} zoom={zoom} onZoomChange={setZoom} noting={noting} onNotingChange={setNoting}
               onAnnotate={annotate} cropping={cropping} onCroppingChange={setCropping} onEditChart={setChart} onReplacePicture={() => replaceRef.current.click()}

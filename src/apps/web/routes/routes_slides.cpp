@@ -239,7 +239,7 @@ void WebServer::Impl::register_slides() {
     });
 
     // 粘贴形状。正文是复制那一刻的整份 pptx(同一份、已经剪掉的、另一份都行);from 和 shapes 指其中哪一页的哪些对象,
-    // to 是贴到本份的第几页,at 是错开多少像素。给 slides 时贴的是整页:贴在第 to 页后面,design=keep 保留源格式,
+    // to 是贴到本份的第几页,at 是错开多少像素。给 slides 时贴的是整页:贴在第 to 页后面(0 是最前面),design=keep 保留源格式,
     // same=1 表示来源是本份更早的内容。
     CROW_ROUTE(app, "/api/slides/paste").methods(crow::HTTPMethod::POST)
     ([this, respond, failed, locate, editable](const crow::request& req) {
@@ -269,7 +269,7 @@ void WebServer::Impl::register_slides() {
             const char* design = req.url_params.get("design");
             slides::SlidePaste paste;
             for (const auto& item : shapes) paste.pages.push_back(static_cast<std::size_t>(std::max(1, item.get<int>()) - 1));
-            paste.after = static_cast<std::size_t>(std::max(1, number("to")) - 1);
+            paste.at = static_cast<std::size_t>(std::max(0, number("to")));
             paste.keep_design = design && std::string_view(design) == "keep";
             paste.same_deck = number("same") == 1;
             SlidesUpdateRequest update;

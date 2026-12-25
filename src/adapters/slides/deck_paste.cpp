@@ -113,7 +113,7 @@ std::string attribute_or(const XmlNode& node, std::string_view name, const char*
 class Paster {
 public:
     Paster(PptxPackage& package, const PptxPackage& source, const SlidePaste& paste)
-        : package_(package), source_(source), paste_(paste), base_(package.slides().at(paste.after)) {
+        : package_(package), source_(source), paste_(paste), base_(package.slides().at(paste.at == 0 ? 0 : paste.at - 1)) {
         const auto from = page_size(source);
         const auto to = page_size(package);
         if (from.w <= 0 || from.h <= 0 || to.w <= 0 || to.h <= 0 || (from.w == to.w && from.h == to.h)) return;
@@ -126,14 +126,14 @@ public:
     void run() {
         const auto pages = source_.slides();
         std::map<std::string, std::string> copies; // 原来的页 → 新页
-        std::size_t after = paste_.after;
+        std::size_t at = paste_.at;
         for (const auto index : paste_.pages) {
             if (index >= pages.size()) fail("there is no slide " + std::to_string(index + 1) + " to paste");
             const auto part = add_page(pages[index]);
             copies.emplace(pages[index], part);
             added_.emplace_back(pages[index], part);
             std::string error;
-            if (!insert_slide_after(package_, after++, part, error)) fail(error);
+            if (!insert_slide(package_, at++, part, error)) fail(error);
         }
         for (const auto& [from, to] : added_) relink(from, to, copies);
     }
@@ -458,7 +458,7 @@ private:
 } // namespace
 
 bool paste_slides(PptxPackage& package, const PptxPackage& source, const SlidePaste& paste, std::string& error) {
-    if (paste.pages.empty() || paste.after >= package.slides().size()) {
+    if (paste.pages.empty() || package.slides().empty() || paste.at > package.slides().size()) {
         error = "there is nothing to paste or no such place";
         return false;
     }

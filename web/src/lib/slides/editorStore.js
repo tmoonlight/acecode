@@ -61,6 +61,7 @@ export class SlideEditorStore {
     this.selection = [];
     this.pickedIds = []; // 缩略图栏里选中的几页,见 pages.js
     this.pickAnchor = null; // Shift 点选从哪一页算起
+    this.insertAt = null; // 插入点放在缩略图栏的第几条缝里;有它时栏里没有选中的页
     this.editing = null; // { storyId, anchor, focus }
     this.pendingStyle = null; // 光标处先点了加粗,下一个字才用上
     this.editable = false;
@@ -138,8 +139,9 @@ export class SlideEditorStore {
     this.loadError = null;
     this.generation += 1;
     this.slideVersions.clear();
+    this.hiddenIds = null;
     Object.assign(this, {
-      slideIndex: 0, selection: [], pickedIds: [], pickAnchor: null, editing: null, pendingStyle: null, outside: null,
+      slideIndex: 0, selection: [], pickedIds: [], pickAnchor: null, insertAt: null, editing: null, pendingStyle: null, outside: null,
       conflict: '', error: '', saveState: 'saved', dirty: false,
     });
     if (place) this.restorePlace(place);
@@ -237,6 +239,20 @@ export class SlideEditorStore {
     return picked.includes(this.slideIndex) ? picked : [this.slideIndex];
   }
 
+  // 新建和粘贴的页放在前几页的后面。
+  get insertionPoint() {
+    return this.insertAt ?? this.pickedSlides.at(-1) + 1;
+  }
+
+  // 每一页放映时是不是跳过。引擎的快照里没有,要从它的内容导出里读;只随增删页和重新读取变。
+  get hiddenSlides() {
+    if (!this.hiddenIds) {
+      const read = this.deck.handle.exportStructured({ includeHiddenSlides: true, includeFormatting: false, maxBlocks: 1_000_000, maxBytes: 64 * 1024 * 1024 });
+      this.hiddenIds = new Set(read.ok ? read.content.slides.filter((slide) => slide.hidden).map((slide) => slide.anchor.slideId) : []);
+    }
+    return this.hiddenIds;
+  }
+
   get selectedShapes() {
     const shapes = allShapes(this.slide);
     return this.selection.map((id) => shapes.find((shape) => shape.id === id)).filter(Boolean);
@@ -284,6 +300,8 @@ export class SlideEditorStore {
     const bump = (id) => this.slideVersions.set(id, (this.slideVersions.get(id) ?? 0) + 1);
     if (allSlides) {
       this.deck.invalidate();
+      this.hiddenIds = null;
+      this.insertAt = null; // 页数变了,缝的编号对不上
       this.snapshot.slides.forEach((slide) => bump(slide.id));
       const index = this.snapshot.slides.findIndex((slide) => slide.id === currentId);
       this.slideIndex = index >= 0 ? index : Math.max(0, Math.min(this.slideIndex, this.snapshot.slides.length - 1));
@@ -562,11 +580,12 @@ export class SlideEditorStore {
 
   goTo(index) {
     if (index < 0 || index >= this.snapshot.slides.length) return;
-    const picked = this.pickedSlides.length > 1;
+    const changed = this.pickedSlides.length > 1 || this.insertAt !== null;
     this.pickedIds = [];
     this.pickAnchor = null;
+    this.insertAt = null;
     if (index === this.slideIndex) {
-      if (picked) this.emit();
+      if (changed) this.emit();
       return;
     }
     this.finishTextEdit();
@@ -576,11 +595,15 @@ export class SlideEditorStore {
   }
 
   // 由后台按版式新建,带着占位符;引擎自己加的页是空的,只在后台做不了时用(文件被别的程序占着、特殊格式)。
-  // 没指定版式时跟着当前页(封面后面用内容版式)。
+  // 没指定版式时跟着前一页(封面后面用内容版式);插在最前面时先加在第一页后面再挪过去。
   async newSlide(layout) {
-    const at = this.slideIndex + 1;
-    const { layoutPartPath } = this.slide;
-    if (await this.applyEdits([{ action: 'add_slide', slide: at, ...(layout && { layout }) }])) this.goTo(at);
+    const at = this.insertionPoint;
+    const beside = Math.max(at, 1);
+    const { layoutPartPath } = this.snapshot.slides[beside - 1];
+    if (await this.applyEdits([
+      { action: 'add_slide', slide: beside, ...(layout && { layout }) },
+      ...(at === 0 ? [{ action: 'move_slide', slide: 2, to: 1 }] : []),
+    ])) this.goTo(at);
     else if (!this.conflict && this.change((h) => h.insertSlide(at, layoutPartPath ?? undefined), { allSlides: true })) this.goTo(at);
   }
 
@@ -592,6 +615,7 @@ export class SlideEditorStore {
 
   select(ids) {
     this.finishTextEdit();
+    this.insertAt = null;
     this.selection = ids;
     this.error = '';
     this.emit();
@@ -727,6 +751,7 @@ export class SlideEditorStore {
     const length = this.textOf(box.storyId).length;
     this.deck.handle.addUndoBoundary();
     this.selection = [this.topShapeId(shapeId)];
+    this.insertAt = null;
     this.editing = {
       storyId: box.storyId,
       anchor: selectAll ? 0 : hit?.position ?? length,

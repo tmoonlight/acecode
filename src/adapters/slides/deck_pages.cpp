@@ -79,24 +79,26 @@ bool check_index(const Presentation& presentation, std::size_t index, std::strin
 
 } // namespace
 
-bool insert_slide_after(PptxPackage& package, std::size_t after, const std::string& part, std::string& error) {
+bool insert_slide(PptxPackage& package, std::size_t at, const std::string& part, std::string& error) {
     const auto id = add_relationship(package, package.presentation_part(), relation_type("slide"), part);
     const auto presentation = read_presentation(package);
-    if (!presentation || !check_index(*presentation, after, error)) return false;
+    const auto beside = at == 0 ? 0 : at - 1; // 照着登记的那一页
+    if (!presentation || !check_index(*presentation, beside, error)) return false;
     const auto& doc = presentation->doc;
     long long largest = 255;
     for (const int node : presentation->slides) largest = std::max(largest, std::atoll(doc.node(node).value("id").c_str()));
     const auto number = std::to_string(largest + 1);
-    const auto& model = doc.node(presentation->slides[after]);
-    auto entry = node_xml(doc, presentation->slides[after]);
+    const auto& model = doc.node(presentation->slides[beside]);
+    auto entry = node_xml(doc, presentation->slides[beside]);
     for (const auto& attribute : model.attributes) {
         if (ends_with(attribute.name, ":id")) entry = with_attribute(entry, attribute.name, id);
     }
     entry = with_attribute(entry, "id", number);
-    std::vector<XmlEdit> edits{{model.end, model.end, entry}};
+    const auto place = [at](const XmlNode& node) { return at == 0 ? node.begin : node.end; };
+    std::vector<XmlEdit> edits{{place(model), place(model), entry}};
     if (const auto found = presentation->section_entry.find(model.value("id")); found != presentation->section_entry.end()) {
         const auto& section = doc.node(found->second);
-        edits.push_back({section.end, section.end, with_attribute(node_xml(doc, found->second), "id", number)});
+        edits.push_back({place(section), place(section), with_attribute(node_xml(doc, found->second), "id", number)});
     }
     return write_edits(package, presentation->part, doc.text(), std::move(edits), error);
 }
@@ -270,7 +272,7 @@ bool add_slide(PptxPackage& package, std::size_t after, const std::string& layou
     for (std::size_t i = 0; i < texts.size(); ++i) {
         if (!write_body(package, part, writable[i], texts[i], error)) return false;
     }
-    return insert_slide_after(package, after, part, error);
+    return insert_slide(package, after + 1, part, error);
 }
 
 bool duplicate_slide(PptxPackage& package, std::size_t index, std::string& error) {
@@ -308,7 +310,7 @@ bool duplicate_slide(PptxPackage& package, std::size_t index, std::string& error
     }
     retarget_relationships(package, part, targets);
     remove_relationships(package, part, dropped);
-    return insert_slide_after(package, index, part, error);
+    return insert_slide(package, index + 1, part, error);
 }
 
 bool delete_slide(PptxPackage& package, std::size_t index, std::string& error) {
@@ -361,6 +363,22 @@ bool move_slide(PptxPackage& package, std::size_t from, std::size_t to, std::str
         edits.push_back({spot, spot, node_xml(doc, own->second)});
     }
     return write_edits(package, presentation->part, doc.text(), std::move(edits), error);
+}
+
+bool set_hidden(PptxPackage& package, std::size_t index, bool hidden, std::string& error) {
+    const auto presentation = read_presentation(package);
+    if (!presentation || !check_index(*presentation, index, error)) return false;
+    const auto part = package.slides()[index];
+    const auto raw = package.read(part);
+    const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
+    if (!doc) {
+        error = "the slide cannot be read";
+        return false;
+    }
+    const auto& root = doc->node(doc->root());
+    const auto* show = root.attribute("show");
+    if (hidden) return write_edits(package, part, *raw, {set_attribute_edit(root, "show", "0")}, error);
+    return !show || write_edits(package, part, *raw, {{show->begin, show->end, ""}}, error);
 }
 
 bool set_notes(PptxPackage& package, std::size_t index, const std::string& text, std::string& error) {

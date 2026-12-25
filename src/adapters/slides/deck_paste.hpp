@@ -12,8 +12,8 @@ namespace acecode::slides {
 
 struct SlidePaste {
     std::vector<std::size_t> pages;  // 来源里的哪几页(从 0 数),按给的顺序贴
-    std::size_t after = 0;           // 贴在本份第几页(从 0 数)后面
-    bool keep_design = false;        // 保留源格式:连母版和主题一起搬来;否则用 after 那页的母版
+    std::size_t at = 0;              // 贴在本份前几页的后面,0 是最前面
+    bool keep_design = false;        // 保留源格式:连母版和主题一起搬来;否则用旁边那页(前一页,最前面时是第一页)的母版
     bool same_deck = false;          // 来源是本份更早的内容:跳到没有一起复制的页的链接还有意义
 };
 

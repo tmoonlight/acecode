@@ -3550,7 +3550,8 @@ and `at` the offset in pixels. Answers like `/api/slides/edit`.
 
 With `slides` instead of `shapes` it pastes whole slides: `slides` is a
 comma-separated list of slide numbers in that deck and `to` the slide they go
-after. By default they take the design of slide `to`; `design=keep` brings their
+after, `0` for before the first. By default they take the design of the slide
+they land next to; `design=keep` brings their
 own master and theme along. `same=1` says the body is an earlier state of this
 very file, so links to its other slides stay. Answers `200 {"revision"}`.
 

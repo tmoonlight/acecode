@@ -9,6 +9,7 @@ import { chartFromGrid, gridFromChart, parseNumber, pasteIntoGrid } from './char
 import { SlideDeck } from './deck.js';
 import { SlideEditorStore } from './editorStore.js';
 import { emptyPlaceholders } from './frame.js';
+import { gapIn } from './railGaps.js';
 import { describeSlideSelection } from './selectionContext.js';
 import { changedSlides } from './versions.js';
 
@@ -465,5 +466,69 @@ await run('background and layout apply to every picked slide', async () => {
   store.undo();
   await settle(store);
   assert.deepEqual(store.pickedSlides, [1, 3]);
+  store.dispose();
+});
+
+// 场景:三张缩略图,各占 100 像素,相隔 10 像素;在不同位置点下。
+// 期望:页面中间是点中那一页;两页之间、第一页上面、最后一页下面是对应的缝;缩略图最边上两像素也算缝,好点中。
+await run('the space between two slides is a place to insert', () => {
+  const spans = [[13, 113], [123, 223], [233, 333]];
+  assert.deepEqual([0, 14, 60, 112, 118, 124, 170, 228, 280, 340, 900].map((at) => gapIn(spans, at)), [0, 0, null, 1, 1, 1, null, 2, null, 3, 3]);
+  assert.equal(gapIn([], 5), 0);
+});
+
+// 场景:插入点放在第 2、3 页之间,再放到最前面,各新建一页、贴一次。
+// 期望:没有选中的页,复制、剪切、删除、移动、隐藏都不做;新建和粘贴落在插入点,做完选中新页;点别的页或画布上的对象插入点就没了。
+await run('new and pasted slides go to the insertion point', async () => {
+  const { api, store } = await open();
+  pages.pickSlide(store, 4);
+  const token = pages.copySlides(store);
+  pages.placeInsertion(store, 2);
+  assert.deepEqual([store.insertAt, store.slideIndex], [2, 4], 'the canvas keeps its slide');
+  assert.deepEqual([pages.copySlides(store), pages.cutSlides(store)], ['', '']);
+  assert.ok(actions.canPaste(token), 'the clipboard is left alone');
+  assert.deepEqual([pages.deleteSlides(store), pages.duplicateSlides(store), pages.shiftSlides(store, 1), pages.toggleHidden(store)], [false, false, false, false]);
+  assert.equal(store.snapshot.slides.length, 6);
+  await pages.pasteSlides(store);
+  assert.equal(api.pastes[0].to, 2);
+  assert.deepEqual([store.insertAt, store.slideIndex], [null, 2]);
+  pages.placeInsertion(store, 0);
+  await pages.pasteSlides(store);
+  assert.equal(api.pastes[1].to, 0);
+  assert.equal(store.slideIndex, 0);
+  pages.placeInsertion(store, 3);
+  await store.newSlide();
+  assert.deepEqual(api.edits, [{ action: 'add_slide', slide: 3 }]);
+  assert.equal(store.slideIndex, 3);
+  pages.placeInsertion(store, 0);
+  await store.newSlide('空白');
+  assert.deepEqual(api.edits.slice(1), [{ action: 'add_slide', slide: 1, layout: '空白' }, { action: 'move_slide', slide: 2, to: 1 }]);
+  assert.equal(store.slideIndex, 0);
+  pages.placeInsertion(store, 2);
+  store.goTo(store.slideIndex);
+  assert.equal(store.insertAt, null);
+  pages.placeInsertion(store, 2);
+  store.select([]);
+  assert.deepEqual([store.insertAt, store.pickedSlides], [null, [0]]);
+  store.dispose();
+});
+
+// 场景:选中第 2、3 页隐藏,其中第 2 页本来就隐藏着;都隐藏之后再点一次。
+// 期望:有一页没隐藏就全部隐藏,都隐藏了才恢复;做完仍选着这两页。标记怎么从文件里读出来在 test-slide-pages.mjs 里用真文件测。
+await run('hiding applies to every picked slide', async () => {
+  const { api, store } = await open();
+  assert.equal(store.hiddenSlides.size, 0);
+  // 隐藏标记按这个编号对到页上,引擎升级后对不上就不会显示。
+  assert.deepEqual(store.deck.handle.exportStructured({ includeHiddenSlides: true }).content.slides.map((slide) => slide.anchor.slideId), store.snapshot.slides.map((slide) => slide.id));
+  const hide = (...indexes) => { store.hiddenIds = new Set(indexes.map((index) => store.snapshot.slides[index].id)); };
+  pages.pickSlide(store, 1);
+  pages.pickSlide(store, 2, { extend: true });
+  hide(1);
+  await pages.toggleHidden(store);
+  assert.deepEqual(api.edits.splice(0), [{ action: 'set_hidden', slide: 2, hidden: true }, { action: 'set_hidden', slide: 3, hidden: true }]);
+  assert.deepEqual(store.pickedSlides, [1, 2], 'the slides stay picked');
+  hide(1, 2);
+  await pages.toggleHidden(store);
+  assert.deepEqual(api.edits, [{ action: 'set_hidden', slide: 2, hidden: false }, { action: 'set_hidden', slide: 3, hidden: false }]);
   store.dispose();
 });

@@ -65,6 +65,7 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+.ace-slide-thumb > span > i { position: relative; display: inline-block; font-style: normal; }
 .ace-slide-thumb[data-current] > span { color: var(--ace-accent); font-weight: 600; }
 .ace-slide-thumb-page {
   position: relative;
@@ -78,6 +79,18 @@
 .ace-slide-thumb:hover .ace-slide-thumb-page { box-shadow: 0 0 0 1px var(--ace-fg-mute); }
 .ace-slide-thumb[aria-selected="true"] .ace-slide-thumb-page { box-shadow: 0 0 0 2px var(--ace-accent); }
 .ace-slide-thumb[data-dragging] .ace-slide-thumb-page { opacity: 0.45; }
+/* 放映时跳过的页:画面变淡,页码划一道斜线 */
+.ace-slide-thumb[data-hidden] canvas { opacity: 0.4; }
+.ace-slide-thumb[data-hidden] > span > i::after {
+  position: absolute;
+  top: 50%;
+  right: -4px;
+  left: -4px;
+  height: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+  content: "";
+}
 .ace-slide-thumb[data-drop]::before {
   position: absolute;
   right: 10px;
