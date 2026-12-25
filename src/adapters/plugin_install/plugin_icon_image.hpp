@@ -14,6 +14,8 @@ struct PluginIconImage {
     std::string mime;
 };
 
+std::optional<PluginIconImage> plugin_icon_from_bytes(std::string bytes);
+
 std::optional<PluginIconImage> read_plugin_icon(const PluginIconFile& icon);
 
 // 按名字读已安装插件的图标,停用的插件也能读。

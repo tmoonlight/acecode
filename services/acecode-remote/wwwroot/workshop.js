@@ -126,6 +126,12 @@
   }
   function pluginCard(plugin) {
     const article = element('article', 'plugin-card'), head = element('div', 'plugin-card-head'), mark = element('span', 'plugin-mark'); mark.append(icon('puzzle'));
+    if (plugin.icon_url) {
+      const image = element('img');
+      image.alt = '';
+      image.addEventListener('load', () => mark.replaceChildren(image));
+      image.src = plugin.icon_url;
+    }
     const titles = element('div', 'plugin-titles'), heading = element('div', 'card-heading'), title = element('h3', '', plugin.display_name); title.title = plugin.display_name;
     heading.append(title, element('span', 'version', `v${plugin.version}`)); titles.append(heading, element('p', 'muted', [plugin.author, plugin.license].filter(Boolean).join(' · ')));
     head.append(mark, titles); article.append(head, element('p', 'plugin-description', plugin.description));

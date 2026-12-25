@@ -6,8 +6,18 @@
 
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace acecode::plugins {
+
+std::optional<PluginIconImage> plugin_icon_from_bytes(std::string bytes) {
+    if (bytes.empty() || bytes.size() > kMaxPluginIconBytes) return std::nullopt;
+    auto mime = image::image_mime_from_bytes(bytes);
+    if (mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" && mime != "image/webp") {
+        return std::nullopt;
+    }
+    return PluginIconImage{std::move(bytes), std::move(mime)};
+}
 
 std::optional<PluginIconImage> read_plugin_icon(const PluginIconFile& icon) {
     std::error_code ec;
@@ -15,16 +25,10 @@ std::optional<PluginIconImage> read_plugin_icon(const PluginIconFile& icon) {
     if (ec || size == 0 || size > kMaxPluginIconBytes) return std::nullopt;
     std::ifstream input(icon.path, std::ios::binary);
     if (!input) return std::nullopt;
-    PluginIconImage out;
-    out.bytes.resize(static_cast<std::size_t>(size));
-    input.read(out.bytes.data(), static_cast<std::streamsize>(out.bytes.size()));
-    if (input.gcount() != static_cast<std::streamsize>(out.bytes.size())) return std::nullopt;
-    out.mime = image::image_mime_from_bytes(out.bytes);
-    if (out.mime != "image/png" && out.mime != "image/jpeg" &&
-        out.mime != "image/gif" && out.mime != "image/webp") {
-        return std::nullopt;
-    }
-    return out;
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (input.gcount() != static_cast<std::streamsize>(bytes.size())) return std::nullopt;
+    return plugin_icon_from_bytes(std::move(bytes));
 }
 
 std::optional<PluginIconImage> read_installed_plugin_icon(const std::string& data_dir,

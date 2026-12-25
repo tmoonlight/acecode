@@ -143,6 +143,7 @@ export function normalizeCatalogEntry(raw) {
     license: String(e.license || ''),
     homepage: /^https?:\/\//u.test(String(e.homepage || '')) ? String(e.homepage) : '',
     bytes: Number(e.bytes) > 0 ? Number(e.bytes) : 0,
+    hasIcon: e.hasIcon === true,
     components: lists,
     counts,
     installed: e.installed === true,

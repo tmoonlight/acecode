@@ -13,11 +13,12 @@ const server = await createServer({ root: web, cacheDir: path.join(output, 'vite
   logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false } });
 const workspace = { name: 'Demo', hash: 'demo', cwd: 'C:/demo' };
 const local = { name: 'local', displayName: 'Local plugin', version: '1', enabled: true, icon: 'v1' };
-const official = { name: 'official', displayName: 'Official plugin', key: 'official-key', components: { hooks: ['Stop'], mcp: ['demo'] } };
+const official = { name: 'official', displayName: 'Official plugin', key: 'official-key', hasIcon: true, components: { hooks: ['Stop'], mcp: ['demo'] } };
 // 图标文件坏了:接口照常返回,内容不是图片。页面要退回插头。
 const imported = { name: 'imported', displayName: 'Imported plugin', icon: 'v1' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let iconReads = 0;
+const catalogIconReads = [];
 const installed = new Map();
 const errors = [];
 let browser;
@@ -30,6 +31,15 @@ try {
   await page.routeWebSocket('**/*', () => {});
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/api/plugins/catalog/') && url.pathname.endsWith('/icon')) {
+      catalogIconReads.push(url.pathname);
+      await route.fulfill({ contentType: 'image/png', body: PNG });
+      return;
+    }
+    if (url.pathname === '/api/plugins/official/icon') {
+      await route.fulfill({ contentType: 'image/png', body: PNG });
+      return;
+    }
     if (url.pathname === '/api/plugins/local/icon') {
       iconReads += 1;
       await route.fulfill({ contentType: 'image/png', body: PNG });
@@ -52,10 +62,13 @@ try {
         };
         break;
       }
-      case '/api/plugins/catalog': data = { plugins: [{ ...official, installed: installed.has(official.name) }] }; break;
+      case '/api/plugins/catalog': data = { plugins: [
+        { ...official, installed: installed.has(official.name) },
+        { name: local.name, key: 'same-name', displayName: 'Another plugin', installed: installed.has(local.name) },
+      ] }; break;
       case '/api/plugins/catalog/official-key/install':
-        installed.set(official.name, official);
-        data = { plugin: official };
+        installed.set(official.name, { ...official, source: { type: 'official' }, icon: 'local-version' });
+        data = { plugin: installed.get(official.name) };
         break;
       case '/api/fs/roots': data = { home: workspace.cwd, quick: [], roots: [], workspaces: [] }; break;
       case '/api/fs/list':
@@ -91,13 +104,21 @@ try {
     assert.deepEqual(await addMenu.getByRole('menuitem').allTextContents(), ['上传插件', '用对话创建', '从 Claude Code 导入']);
   };
   const row = (root, name) => root.locator(`[data-plugin-row="${name}"]`);
+  const card = (root, name) => root.locator(`[data-catalog-card="${name}"]`);
+  const iconUrl = async (root) => root.locator('img[data-plugin-icon]').evaluate(async (img) => {
+    await img.decode();
+    return img.naturalWidth === 1 ? img.src : '';
+  });
 
   await button(page, '插件').click();
+  const beforeInstall = await iconUrl(card(main, official.name));
+  assert.match(beforeInstall, /^blob:/);
   await openAdd(main);
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await button(settings, '插件').click();
   await content.getByText('还没有安装插件').waitFor();
+  assert.equal(await iconUrl(card(content, official.name)), beforeInstall);
   await openAdd(content);
   await addMenu.getByText('上传插件').click();
   const upload = page.getByRole('dialog', { name: '上传插件' });
@@ -126,11 +147,17 @@ try {
   await row(content, imported.name).waitFor();
 
   await button(content, '查看 Official plugin').click();
+  const detail = content.locator('[data-plugin-detail="official"]');
+  assert.equal(await iconUrl(detail), beforeInstall);
+  assert.deepEqual(catalogIconReads, ['/api/plugins/catalog/official-key/icon']);
   await button(content, '添加').click();
   const confirm = page.getByRole('dialog', { name: /安装 Official plugin/ });
   assert.equal(installed.has(official.name), false);
   await button(confirm, '安装').click();
   await content.getByRole('switch', { name: '启用 Official plugin' }).waitFor();
+  const installedIcon = await iconUrl(detail);
+  assert.match(installedIcon, /^blob:/);
+  assert.notEqual(installedIcon, beforeInstall);
   await button(settings, '关闭').click();
   await settings.waitFor({ state: 'detached' });
   await row(main, local.name).waitFor();
@@ -142,10 +169,24 @@ try {
   assert.ok(await own.evaluate((img) => img.complete && img.naturalWidth === 1));
   assert.equal(iconReads, 1);
   await row(main, imported.name).locator('img[data-plugin-icon]').waitFor({ state: 'detached' });
-  assert.equal(await row(main, official.name).locator('img[data-plugin-icon]').count(), 0);
+  assert.equal(await iconUrl(row(main, official.name)), installedIcon);
+  assert.equal(await card(main, local.name).locator('img[data-plugin-icon]').count(), 0);
   await main.getByRole('img', { name: '已添加 Official plugin' }).waitFor();
 
-  await page.keyboard.press('Control+,');
+  // 旧工坊复用官方安装包的图标。换包时重新请求目录图，已安装行仍用原图。
+  official.hasIcon = false;
+  await button(main, '刷新').click();
+  await card(main, official.name).locator(`img[src="${installedIcon}"]`).waitFor();
+  assert.equal(catalogIconReads.length, 1);
+  official.hasIcon = true;
+  official.key = 'updated-key';
+  await button(main, '刷新').click();
+  await card(main, official.name).locator(`img:not([src="${installedIcon}"])`).waitFor();
+  assert.notEqual(await iconUrl(card(main, official.name)), beforeInstall);
+  assert.equal(await iconUrl(row(main, official.name)), installedIcon);
+  assert.deepEqual(catalogIconReads, ['/api/plugins/catalog/official-key/icon', '/api/plugins/catalog/updated-key/icon']);
+
+  await page.keyboard.press('ControlOrMeta+,');
   await button(settings, '插件').click();
   await openAdd(content);
   await addMenu.getByText('用对话创建').click();

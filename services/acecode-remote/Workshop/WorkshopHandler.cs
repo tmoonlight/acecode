@@ -111,7 +111,17 @@ public sealed class WorkshopHandler(WorkshopStore store, WorkshopPluginStore plu
         if (reading && route.StartsWith("api/plugins/", StringComparison.Ordinal))
         {
             string[] parts = route.Split('/');
-            if (parts.Length != 4 || parts[3] != "download") throw new WorkshopException(404, "not_found", "资源不存在。");
+            if (parts.Length != 4) throw new WorkshopException(404, "not_found", "资源不存在。");
+            if (parts[3] == "icon")
+            {
+                var bytes = plugins.Icon(parts[2], admin);
+                context.Response.ContentType = WorkshopPluginPackage.IconMime(bytes)
+                    ?? throw new WorkshopException(404, "icon_not_found", "未找到插件图标。");
+                context.Response.ContentLength = bytes.Length;
+                if (!HttpMethods.IsHead(context.Request.Method)) await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
+                return;
+            }
+            if (parts[3] != "download") throw new WorkshopException(404, "not_found", "资源不存在。");
             string archive = plugins.Archive(parts[2], admin);
             var plugin = plugins.Read(parts[2], admin);
             string name = (string)plugin["name"], version = (string)plugin["version"];
@@ -199,8 +209,13 @@ public sealed class WorkshopHandler(WorkshopStore store, WorkshopPluginStore plu
         return result;
     }
 
-    private static Dictionary<string, object> PluginWithUrls(Dictionary<string, object> item) =>
-        new(item) { ["download_url"] = "/workshop/api/plugins/" + (string)item["key"] + "/download" };
+    private Dictionary<string, object> PluginWithUrls(Dictionary<string, object> item)
+    {
+        string key = (string)item["key"], resource = "/workshop/api/plugins/" + key + "/";
+        var result = new Dictionary<string, object>(item) { ["download_url"] = resource + "download" };
+        if (plugins.HasIcon(key)) result["icon_url"] = resource + "icon";
+        return result;
+    }
 
     private static async Task SendFile(HttpContext context, string path, string contentType)
     {

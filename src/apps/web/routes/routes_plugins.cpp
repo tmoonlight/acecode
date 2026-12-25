@@ -41,6 +41,15 @@ crow::response plugins_error(int status, const std::string& code, const std::str
     return plugins_reply(status, {{"error", code}, {"message", ensure_utf8(message)}});
 }
 
+crow::response plugin_icon_reply(std::optional<plugins::PluginIconImage> image) {
+    if (!image) return plugins_error(404, "ICON_NOT_FOUND", "plugin has no icon");
+    crow::response response(200, std::move(image->bytes));
+    response.add_header("Content-Type", image->mime);
+    response.add_header("X-Content-Type-Options", "nosniff");
+    response.add_header("Cache-Control", "private, no-store");
+    return response;
+}
+
 std::optional<json> parse_body(const crow::request& req) {
     json body = json::parse(req.body.empty() ? std::string("{}") : req.body, nullptr, false);
     if (body.is_discarded() || !body.is_object()) return std::nullopt;
@@ -93,6 +102,10 @@ void WebServer::Impl::register_plugins() {
     ([this](const crow::request& req) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/claude/import").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/<string>/icon").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/plugins/catalog/<string>/icon").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/catalog/<string>/install").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/plugins/catalog/news").methods(crow::HTTPMethod::Options)
@@ -188,13 +201,7 @@ void WebServer::Impl::register_plugins() {
     CROW_ROUTE(app, "/api/plugins/<string>/icon").methods(crow::HTTPMethod::GET)
     ([this](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        auto image = plugins::read_installed_plugin_icon(data_dir(), name);
-        if (!image) return with_cors(req, plugins_error(404, "ICON_NOT_FOUND", "plugin has no icon"));
-        crow::response response(200, std::move(image->bytes));
-        response.add_header("Content-Type", image->mime);
-        response.add_header("X-Content-Type-Options", "nosniff");
-        response.add_header("Cache-Control", "private, no-store");
-        return with_cors(req, std::move(response));
+        return with_cors(req, plugin_icon_reply(plugins::read_installed_plugin_icon(data_dir(), name)));
     });
 
     CROW_ROUTE(app, "/api/plugins/inspect").methods(crow::HTTPMethod::POST)
@@ -335,6 +342,12 @@ void WebServer::Impl::register_plugins() {
         json body = {{"plugins", catalog.plugins}};
         if (!catalog.ok) body["error"] = {{"code", "PLUGIN_CATALOG_UNAVAILABLE"}, {"message", ensure_utf8(catalog.error)}};
         return with_cors(req, plugins_reply(200, body));
+    });
+
+    CROW_ROUTE(app, "/api/plugins/catalog/<string>/icon").methods(crow::HTTPMethod::GET)
+    ([this, official, update_base](const crow::request& req, const std::string& key) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        return with_cors(req, plugin_icon_reply(official->icon(update_base(), key)));
     });
 
     // 新插件(还没被用户看过的官方插件名)。只读记录、绝不联网;检测由后台线程做。

@@ -58,6 +58,7 @@ json record(const std::string& key, const std::string& name, const std::string& 
 struct FakeWorkshop {
     json catalog = {{"plugins", json::array()}};
     std::map<std::string, std::string> packages; // key -> zip 字节
+    std::string icon;
     std::vector<std::string> requested;
     long catalog_status = 200;
 
@@ -69,6 +70,10 @@ struct FakeWorkshop {
             result.status_code = catalog_status;
             if (url == std::string(kWorkshop) + "api/plugins") result.body = catalog.dump();
             return result;
+        };
+        t.fetch_icon = [this](const std::string& url) {
+            requested.push_back(url);
+            return icon;
         };
         t.download = [this](const std::string& url, const std::filesystem::path& output) {
             requested.push_back(url);
@@ -125,6 +130,49 @@ TEST(OfficialPlugins, CatalogDropsBadEntriesAndMergesInstalledState) {
     EXPECT_EQ(catalog.plugins[1]["name"], "typesafe");
     EXPECT_EQ(catalog.plugins[1]["installed"], false);
     EXPECT_FALSE(catalog.plugins[1].contains("download_url"));
+}
+
+TEST(OfficialPlugins, OnlyFetchesAdvertisedIconsByCatalogKey) {
+    PluginTempDir dir("official-icons");
+    const std::string key(64, 'a'), other(64, 'b'), legacy(64, 'c');
+    FakeWorkshop workshop;
+    auto listed = record(key, "listed", "1.0.0");
+    listed["icon_url"] = "/workshop/api/plugins/" + key + "/icon";
+    auto foreign = record(other, "other", "1.0.0");
+    foreign["icon_url"] = "https://example.invalid/icon.png";
+    workshop.catalog["plugins"] = json::array({listed, foreign, record(legacy, "legacy", "1.0.0"),
+                                              record(key + "x", "invalid", "1.0.0")});
+    OfficialPluginCatalog official(workshop.transport());
+    const auto catalog = official.list(dir.data_dir(), kUpdateBase);
+    ASSERT_EQ(catalog.plugins.size(), 3u);
+    EXPECT_EQ(catalog.plugins[0]["hasIcon"], true);
+    EXPECT_FALSE(catalog.plugins[0].contains("icon_url"));
+    EXPECT_EQ(catalog.plugins[1]["hasIcon"], false);
+    EXPECT_EQ(catalog.plugins[2]["hasIcon"], false);
+    EXPECT_FALSE(official.icon(kUpdateBase, "../bad"));
+    EXPECT_FALSE(official.icon(kUpdateBase, std::string(64, 'd')));
+    EXPECT_FALSE(official.icon(kUpdateBase, other));
+    EXPECT_FALSE(official.icon(kUpdateBase, legacy));
+    EXPECT_EQ(workshop.requested.size(), 1u);
+
+    workshop.icon = std::string("RIFF\x04\0\0\0WEBP", 12);
+    const auto image = official.icon(kUpdateBase, key);
+    ASSERT_TRUE(image);
+    EXPECT_EQ(image->mime, "image/webp");
+    EXPECT_EQ(image->bytes, workshop.icon);
+    ASSERT_EQ(workshop.requested.size(), 2u);
+    EXPECT_EQ(workshop.requested.back(), std::string(kWorkshop) + "api/plugins/" + key + "/icon");
+    workshop.icon.resize(kMaxPluginIconBytes + 1);
+    EXPECT_FALSE(official.icon(kUpdateBase, key));
+    workshop.icon = "<svg/>";
+    EXPECT_FALSE(official.icon(kUpdateBase, key));
+    workshop.icon.clear();
+    EXPECT_FALSE(official.icon(kUpdateBase, key));
+    workshop.catalog["plugins"] = json::array();
+    ASSERT_TRUE(official.list(dir.data_dir(), kUpdateBase, true).ok);
+    const auto before = workshop.requested.size();
+    EXPECT_FALSE(official.icon(kUpdateBase, key));
+    EXPECT_EQ(workshop.requested.size(), before);
 }
 
 // 场景:工坊没部署或连不上(HTTP 404)。
