@@ -2,8 +2,22 @@
 // 同一个版本只取一次,来回切页面不重新取、不闪;版本变了(更新了插件)取新图。
 // 换下来的旧地址不主动释放,可能还有页面正显示着它;一个图标最多 1 MB,更新插件又很少见。
 
-export function createPluginIconCache({ read, createUrl = (blob) => URL.createObjectURL(blob) } = {}) {
+// limit:同时取几个。目录里的图标第一次要经 daemon 去工坊取,工坊慢的时候不限制就会占满浏览器到
+// daemon 的连接,页面上别的请求都得排队。
+export function createPluginIconCache({ read, createUrl = (blob) => URL.createObjectURL(blob), limit = 3 } = {}) {
   const entries = new Map(); // 插件名 -> { version, url, pending }
+  const waiting = [];
+  let running = 0;
+  const next = () => {
+    while (running < limit && waiting.length) {
+      running += 1;
+      waiting.shift()().finally(() => { running -= 1; next(); });
+    }
+  };
+  const queued = (task) => new Promise((resolve, reject) => {
+    waiting.push(() => Promise.resolve().then(task).then(resolve, reject));
+    next();
+  });
 
   const entryOf = (name, version) => {
     const entry = name && version ? entries.get(name) : null;
@@ -21,8 +35,7 @@ export function createPluginIconCache({ read, createUrl = (blob) => URL.createOb
       if (known) return known.pending;
       const entry = { version, url: '', pending: null };
       entries.set(name, entry);
-      entry.pending = Promise.resolve()
-        .then(() => read(name, version))
+      entry.pending = queued(() => read(name, version))
         .then((blob) => { entry.url = createUrl(blob); return entry.url; })
         .catch(() => {
           if (entries.get(name) === entry) entries.delete(name);

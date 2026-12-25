@@ -41,12 +41,15 @@ crow::response plugins_error(int status, const std::string& code, const std::str
     return plugins_reply(status, {{"error", code}, {"message", ensure_utf8(message)}});
 }
 
-crow::response plugin_icon_reply(std::optional<plugins::PluginIconImage> image) {
+// version:请求地址里带的图标版本(目录图标是 key)。与图片对得上时同一个地址的内容不会再变,
+// 浏览器可以一直用存下来的那份;对不上(刚更新过插件)就不存。
+crow::response plugin_icon_reply(std::optional<plugins::PluginIconImage> image, const std::string& version) {
     if (!image) return plugins_error(404, "ICON_NOT_FOUND", "plugin has no icon");
     crow::response response(200, std::move(image->bytes));
     response.add_header("Content-Type", image->mime);
     response.add_header("X-Content-Type-Options", "nosniff");
-    response.add_header("Cache-Control", "private, no-store");
+    const bool matches = !version.empty() && version == image->version;
+    response.add_header("Cache-Control", matches ? "private, max-age=31536000, immutable" : "private, no-store");
     return response;
 }
 
@@ -197,11 +200,13 @@ void WebServer::Impl::register_plugins() {
         return with_cors(req, plugins_error(404, "EFFECT_NOT_FOUND", "effect not found"));
     });
 
-    // 插件自带的图标(位图)。页面按报告里的 icon 版本缓存,这里不让浏览器再存一份。
+    // 插件自带的图标(位图)。?v= 是报告里的 icon 版本。
     CROW_ROUTE(app, "/api/plugins/<string>/icon").methods(crow::HTTPMethod::GET)
     ([this](const crow::request& req, const std::string& name) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        return with_cors(req, plugin_icon_reply(plugins::read_installed_plugin_icon(data_dir(), name)));
+        const char* version = req.url_params.get("v");
+        return with_cors(req, plugin_icon_reply(plugins::read_installed_plugin_icon(data_dir(), name),
+                                                version ? version : ""));
     });
 
     CROW_ROUTE(app, "/api/plugins/inspect").methods(crow::HTTPMethod::POST)
@@ -347,7 +352,9 @@ void WebServer::Impl::register_plugins() {
     CROW_ROUTE(app, "/api/plugins/catalog/<string>/icon").methods(crow::HTTPMethod::GET)
     ([this, official, update_base](const crow::request& req, const std::string& key) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
-        return with_cors(req, plugin_icon_reply(official->icon(update_base(), key)));
+        auto image = official->icon(data_dir(), update_base(), key);
+        if (image) image->version = key;
+        return with_cors(req, plugin_icon_reply(std::move(image), key));
     });
 
     // 新插件(还没被用户看过的官方插件名)。只读记录、绝不联网;检测由后台线程做。

@@ -19,6 +19,8 @@ const imported = { name: 'imported', displayName: 'Imported plugin', icon: 'v1' 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let iconReads = 0;
 const catalogIconReads = [];
+let openIconGate;
+const iconGate = new Promise((resolve) => { openIconGate = resolve; });
 const installed = new Map();
 const errors = [];
 let browser;
@@ -33,6 +35,7 @@ try {
     const url = new URL(route.request().url());
     if (url.pathname.startsWith('/api/plugins/catalog/') && url.pathname.endsWith('/icon')) {
       catalogIconReads.push(url.pathname);
+      await iconGate;
       await route.fulfill({ contentType: 'image/png', body: PNG });
       return;
     }
@@ -41,6 +44,7 @@ try {
       return;
     }
     if (url.pathname === '/api/plugins/local/icon') {
+      assert.equal(url.searchParams.get('v'), local.icon);
       iconReads += 1;
       await route.fulfill({ contentType: 'image/png', body: PNG });
       return;
@@ -111,6 +115,16 @@ try {
   });
 
   await button(page, '插件').click();
+  // 图标还没取到时只有底块,不画插头;没有图标的画插头。列表里的图标边长 42px。
+  const iconBox = (root) => root.locator('> span').first();
+  const sizeOf = (locator) => locator.evaluate((node) => [node.offsetWidth, node.offsetHeight]);
+  await iconBox(card(main, local.name)).locator('svg, img, i, span').first().waitFor();
+  assert.equal(await iconBox(card(main, official.name)).locator('> *').count(), 0);
+  assert.deepEqual(await sizeOf(iconBox(card(main, official.name))), [42, 42]);
+  assert.deepEqual(await sizeOf(iconBox(card(main, local.name))), [42, 42]);
+  openIconGate();
+  await card(main, official.name).locator('img[data-plugin-icon]').waitFor();
+  assert.deepEqual(await sizeOf(card(main, official.name).locator('img[data-plugin-icon]')), [42, 42]);
   const beforeInstall = await iconUrl(card(main, official.name));
   assert.match(beforeInstall, /^blob:/);
   await openAdd(main);
@@ -149,6 +163,7 @@ try {
   await button(content, '查看 Official plugin').click();
   const detail = content.locator('[data-plugin-detail="official"]');
   assert.equal(await iconUrl(detail), beforeInstall);
+  assert.deepEqual(await sizeOf(detail.locator('img[data-plugin-icon]')), [66, 66]);
   assert.deepEqual(catalogIconReads, ['/api/plugins/catalog/official-key/icon']);
   await button(content, '添加').click();
   const confirm = page.getByRole('dialog', { name: /安装 Official plugin/ });

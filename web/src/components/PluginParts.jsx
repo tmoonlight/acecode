@@ -24,10 +24,13 @@ export const PLUGIN_SETTINGS_LAYERS = Object.freeze({ dialog: 'z-[310]', menu: '
 export const PluginLayerContext = createContext(PLUGIN_PAGE_LAYERS);
 export const usePluginLayers = () => useContext(PluginLayerContext);
 
-const pluginIcons = createPluginIconCache({ read: (name) => api.readPluginIcon(name) });
+const pluginIcons = createPluginIconCache({ read: (name, version) => api.readPluginIcon(name, version) });
 // 目录的包摘要与已安装文件的指纹分别缓存，两份插件可能不是同一版本。
 const catalogIcons = createPluginIconCache({ read: (_, key) => api.readCatalogPluginIcon(key) });
 
+export const pluginIconBoxClass = 'h-[42px] w-[42px] rounded-xl';
+
+// 返回图标地址;没有图标、取不到时是空串,还没有结果时是 null。
 function usePluginIconUrl(cache, name, version, target) {
   const [loaded, setLoaded] = useState(null);
   useEffect(() => {
@@ -48,11 +51,12 @@ function usePluginIconUrl(cache, name, version, target) {
     } else load();
     return () => { active = false; observer?.disconnect(); };
   }, [cache, name, version, target]);
+  if (!version || !name) return '';
   return loaded?.cache === cache && loaded.name === name && loaded.version === version
-    ? loaded.url : cache.peek(name, version);
+    ? loaded.url : cache.peek(name, version) || null;
 }
 
-// 插件自带图标时画它自己的,没有、还没取到或图坏了时画插头。
+// 插件自带图标时画它自己的,没有或图坏了时画插头;还在取时只留底块,不先闪一下插头。
 // isNew:官方目录里新上架、用户这次进页面才看到的插件,右上角画红点。
 export function PluginIcon({ plugin, entry, large = false, isNew = false }) {
   const target = useRef(null);
@@ -61,17 +65,16 @@ export function PluginIcon({ plugin, entry, large = false, isNew = false }) {
   const url = usePluginIconUrl(catalogKey ? catalogIcons : pluginIcons, name, catalogKey || plugin?.icon || '', target);
   const [brokenUrl, setBrokenUrl] = useState('');
   const own = !!url && url !== brokenUrl;
-  const corner = large ? 'rounded-xl' : 'rounded-lg';
+  const loading = url === null;
   return (
     <span ref={target} className={clsx(
       'pointer-events-none relative flex shrink-0 items-center justify-center',
-      large ? 'h-11 w-11' : 'h-7 w-7', corner,
-      !own && 'border border-border bg-surface text-fg-mute',
+      large ? 'h-[66px] w-[66px] rounded-2xl' : pluginIconBoxClass,
+      loading ? 'bg-surface-hi' : !own && 'border border-border bg-surface text-fg-mute',
     )}>
-      {own
-        ? <img src={url} alt="" draggable="false" data-plugin-icon={name} onError={() => setBrokenUrl(url)}
-            className={clsx('h-full w-full object-contain', corner)} />
-        : <VsIcon name="plug" size={large ? 22 : 16} />}
+      {own && <img src={url} alt="" draggable="false" data-plugin-icon={name} onError={() => setBrokenUrl(url)}
+        className={clsx('h-full w-full object-contain', large ? 'rounded-2xl' : 'rounded-xl')} />}
+      {!own && !loading && <VsIcon name="plug" size={large ? 33 : 24} />}
       {isNew && <NewDot label="新插件" className="-top-1 -right-1" />}
     </span>
   );

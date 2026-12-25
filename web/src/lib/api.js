@@ -959,7 +959,9 @@ export function createApi(base = null) {
       request('PUT', `/api/plugins/${encodeURIComponent(name)}${mcpScopeQuery(workspace)}`, patch, base),
     uninstallPlugin: (name, purge = false) =>
       request('DELETE', `/api/plugins/${encodeURIComponent(name)}${purge ? '?purge=1' : ''}`, undefined, base),
-    readPluginIcon: (name)           => request('GET', `/api/plugins/${encodeURIComponent(name)}/icon`, undefined, base, { responseType: 'blob' }),
+    readPluginIcon: (name, version) =>
+      request('GET', `/api/plugins/${encodeURIComponent(name)}/icon?v=${encodeURIComponent(version)}`, undefined, base,
+        { responseType: 'blob' }),
     inspectPlugin: (path)            => request('POST', '/api/plugins/inspect', { path }, base, { timeoutMs: 120000 }),
     installPlugin: (path, options = {}) =>
       request('POST', '/api/plugins/install', { path, ...options }, base, { timeoutMs: 300000 }),

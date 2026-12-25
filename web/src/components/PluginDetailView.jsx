@@ -244,7 +244,7 @@ export function PluginDetailView({
         <VsIcon name="arrowLeft" size={14} />
         插件
       </button>
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <PluginIcon plugin={plugin} entry={official ? entry : null} large />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">

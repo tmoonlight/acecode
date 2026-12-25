@@ -19,7 +19,7 @@ import { VsIcon } from './Icon.jsx';
 import { CatalogInstallDialog, ClaudeImportDialog, RemovePluginDialog, TrustHooksDialog, UploadPluginDialog } from './PluginDialogs.jsx';
 import { PluginDetailView } from './PluginDetailView.jsx';
 import { usePluginNews } from './PluginNewsDot.jsx';
-import { CatalogCard, PluginRow, SectionHeader, secondaryButtonClass, usePluginLayers } from './PluginParts.jsx';
+import { CatalogCard, PluginRow, SectionHeader, pluginIconBoxClass, secondaryButtonClass, usePluginLayers } from './PluginParts.jsx';
 import { PluginSearchBar } from './PluginSearchBar.jsx';
 import { usePluginsData } from './usePluginsData.js';
 
@@ -68,7 +68,7 @@ function CatalogShelf({ catalog, entries, plugins, busy, filtered, visitNews, on
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="flex items-center gap-3 px-3 py-3 border-b border-border">
-            <span className="h-7 w-7 rounded-lg bg-surface-hi animate-pulse" />
+            <span className={clsx(pluginIconBoxClass, 'bg-surface-hi animate-pulse')} />
             <span className="h-3 flex-1 rounded bg-surface-hi animate-pulse" />
           </div>
         ))}

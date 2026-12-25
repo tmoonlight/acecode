@@ -206,7 +206,8 @@ OfficialCatalog OfficialPluginCatalog::list(const std::string& data_dir,
     return catalog;
 }
 
-std::optional<PluginIconImage> OfficialPluginCatalog::icon(const std::string& update_base,
+std::optional<PluginIconImage> OfficialPluginCatalog::icon(const std::string& data_dir,
+                                                         const std::string& update_base,
                                                          const std::string& key) {
     if (!is_sha256_hex(key) || !transport_.fetch_icon) return std::nullopt;
     const auto source = fetched(update_base, false);
@@ -214,7 +215,14 @@ std::optional<PluginIconImage> OfficialPluginCatalog::icon(const std::string& up
         return item["key"] == key && item["hasIcon"] == true;
     });
     if (!offered) return std::nullopt;
-    return plugin_icon_from_bytes(transport_.fetch_icon(source->workshop + "api/plugins/" + key + "/icon"));
+    if (auto stored = read_catalog_icon(data_dir, key)) return stored;
+    auto image = plugin_icon_from_bytes(transport_.fetch_icon(source->workshop + "api/plugins/" + key + "/icon"));
+    if (!image) return std::nullopt;
+    std::vector<std::string> keys;
+    for (const auto& item : source->entries) keys.push_back(item["key"].get<std::string>());
+    std::lock_guard<std::mutex> lock(icon_store_mu_);
+    store_catalog_icon(data_dir, key, *image, keys);
+    return image;
 }
 
 InstallOutcome OfficialPluginCatalog::install(const std::string& data_dir,

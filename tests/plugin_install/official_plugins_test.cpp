@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <zip.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <string>
@@ -94,6 +95,24 @@ struct FakeWorkshop {
     }
 };
 
+// 此刻存在本机的目录图标(文件名就是插件包的 key)。
+std::vector<std::string> stored_icons(const PluginTempDir& dir) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (const auto& item : std::filesystem::directory_iterator(
+             acecode::path_from_utf8(dir.data_dir()) / "plugins" / "catalog-icons", ec)) {
+        names.push_back(acecode::path_to_utf8(item.path().filename()));
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+json record_with_icon(const std::string& key, const std::string& name, const std::string& version) {
+    json entry = record(key, name, version);
+    entry["icon_url"] = "/workshop/api/plugins/" + key + "/icon";
+    return entry;
+}
+
 } // namespace
 
 // 场景:工坊目录里有合法条目、key 不是 SHA-256 的坏条目、同名的旧版本,本机已装其中一个的旧版。
@@ -149,30 +168,82 @@ TEST(OfficialPlugins, OnlyFetchesAdvertisedIconsByCatalogKey) {
     EXPECT_FALSE(catalog.plugins[0].contains("icon_url"));
     EXPECT_EQ(catalog.plugins[1]["hasIcon"], false);
     EXPECT_EQ(catalog.plugins[2]["hasIcon"], false);
-    EXPECT_FALSE(official.icon(kUpdateBase, "../bad"));
-    EXPECT_FALSE(official.icon(kUpdateBase, std::string(64, 'd')));
-    EXPECT_FALSE(official.icon(kUpdateBase, other));
-    EXPECT_FALSE(official.icon(kUpdateBase, legacy));
+    EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, "../bad"));
+    EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, std::string(64, 'd')));
+    EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, other));
+    EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, legacy));
     EXPECT_EQ(workshop.requested.size(), 1u);
 
-    workshop.icon = std::string("RIFF\x04\0\0\0WEBP", 12);
-    const auto image = official.icon(kUpdateBase, key);
+    // 太大、不是位图或空的都不给页面,也不存盘:工坊修好之后再取就能成功。
+    const std::string webp("RIFF\x04\0\0\0WEBP", 12);
+    for (const auto& bad : {webp + std::string(kMaxPluginIconBytes, 'x'), std::string("<svg/>"), std::string()}) {
+        workshop.icon = bad;
+        EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, key));
+    }
+    EXPECT_TRUE(stored_icons(dir).empty());
+    workshop.requested.resize(1);
+    workshop.icon = webp;
+    const auto image = official.icon(dir.data_dir(), kUpdateBase, key);
     ASSERT_TRUE(image);
     EXPECT_EQ(image->mime, "image/webp");
     EXPECT_EQ(image->bytes, workshop.icon);
     ASSERT_EQ(workshop.requested.size(), 2u);
     EXPECT_EQ(workshop.requested.back(), std::string(kWorkshop) + "api/plugins/" + key + "/icon");
-    workshop.icon.resize(kMaxPluginIconBytes + 1);
-    EXPECT_FALSE(official.icon(kUpdateBase, key));
-    workshop.icon = "<svg/>";
-    EXPECT_FALSE(official.icon(kUpdateBase, key));
-    workshop.icon.clear();
-    EXPECT_FALSE(official.icon(kUpdateBase, key));
     workshop.catalog["plugins"] = json::array();
     ASSERT_TRUE(official.list(dir.data_dir(), kUpdateBase, true).ok);
     const auto before = workshop.requested.size();
-    EXPECT_FALSE(official.icon(kUpdateBase, key));
+    EXPECT_FALSE(official.icon(dir.data_dir(), kUpdateBase, key));
     EXPECT_EQ(workshop.requested.size(), before);
+}
+
+// 场景:一个插件都没装就打开插件页;之后点刷新、重启或换工作区(另一个 daemon,同一个数据目录)再打开。
+// 期望:图标只向工坊取一次,之后都读本机存的那份,新起的 daemon 连图标请求都不发。
+TEST(OfficialPlugins, CatalogIconIsFetchedOnceAndKeptOnDisk) {
+    PluginTempDir dir("official-icon-kept");
+    const std::string key(64, 'a');
+    FakeWorkshop workshop;
+    workshop.catalog["plugins"] = json::array({record_with_icon(key, "dive", "1.0.0")});
+    workshop.icon = std::string("\x89PNG\r\n\x1a\nfirst", 13);
+    const auto icon_requests = [&workshop] {
+        return std::count(workshop.requested.begin(), workshop.requested.end(),
+                          std::string(kWorkshop) + "api/plugins/" + std::string(64, 'a') + "/icon");
+    };
+    OfficialPluginCatalog first(workshop.transport());
+    ASSERT_TRUE(first.icon(dir.data_dir(), kUpdateBase, key));
+    first.list(dir.data_dir(), kUpdateBase, true);
+    ASSERT_TRUE(first.icon(dir.data_dir(), kUpdateBase, key));
+    OfficialPluginCatalog second(workshop.transport());
+    const auto kept = second.icon(dir.data_dir(), kUpdateBase, key);
+    ASSERT_TRUE(kept);
+    EXPECT_EQ(kept->bytes, workshop.icon);
+    EXPECT_EQ(kept->mime, "image/png");
+    EXPECT_EQ(icon_requests(), 1);
+}
+
+// 场景:目录里两个插件都有图标,其中一个出了新版本(包变了,key 跟着变),图标也换了。
+// 期望:只重新取这一个;它旧版本存的图标删掉,没变的插件那份留着、不重取。
+TEST(OfficialPlugins, NewVersionReplacesOnlyItsOwnStoredIcon) {
+    PluginTempDir dir("official-icon-update");
+    const std::string old_key(64, 'a'), new_key(64, 'b'), other(64, 'c');
+    FakeWorkshop workshop;
+    workshop.catalog["plugins"] = json::array({record_with_icon(old_key, "dive", "1.0.0"),
+                                              record_with_icon(other, "calc", "1.0.0")});
+    workshop.icon = std::string("\x89PNG\r\n\x1a\nold", 11);
+    OfficialPluginCatalog official(workshop.transport());
+    ASSERT_TRUE(official.icon(dir.data_dir(), kUpdateBase, old_key));
+    ASSERT_TRUE(official.icon(dir.data_dir(), kUpdateBase, other));
+    EXPECT_EQ(stored_icons(dir), (std::vector<std::string>{old_key, other}));
+
+    workshop.catalog["plugins"] = json::array({record_with_icon(new_key, "dive", "1.1.0"),
+                                              record_with_icon(other, "calc", "1.0.0")});
+    workshop.icon = std::string("\x89PNG\r\n\x1a\nnew", 11);
+    official.list(dir.data_dir(), kUpdateBase, true);
+    const auto updated = official.icon(dir.data_dir(), kUpdateBase, new_key);
+    const auto unchanged = official.icon(dir.data_dir(), kUpdateBase, other);
+    ASSERT_TRUE(updated && unchanged);
+    EXPECT_EQ(updated->bytes, workshop.icon);
+    EXPECT_NE(unchanged->bytes, workshop.icon);
+    EXPECT_EQ(stored_icons(dir), (std::vector<std::string>{new_key, other}));
 }
 
 // 场景:工坊没部署或连不上(HTTP 404)。

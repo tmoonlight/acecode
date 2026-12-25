@@ -52,8 +52,10 @@ public:
     // 目录合并本机安装状态。目录拿不到时 ok=false、plugins 为空,调用方照常显示已安装的插件。
     OfficialCatalog list(const std::string& data_dir, const std::string& update_base, bool refresh = false);
 
-    // 只读取当前目录明确提供的图标，不下载插件包。
-    std::optional<PluginIconImage> icon(const std::string& update_base, const std::string& key);
+    // 只读取当前目录明确提供的图标，不下载插件包。每个 key 只向工坊取一次，之后读本机存的那份。
+    std::optional<PluginIconImage> icon(const std::string& data_dir,
+                                        const std::string& update_base,
+                                        const std::string& key);
 
     // 按 key 安装目录里的一个插件:先下载、核对,再在 install_mutex(可为空)保护下安装。
     // 新装默认启用,覆盖安装保留原来的启用状态与选项。
@@ -74,6 +76,7 @@ private:
 
     OfficialPluginTransport transport_;
     std::mutex mu_;
+    std::mutex icon_store_mu_; // 存图标时会清理旧文件,同一进程里一个一个来
     std::string cached_base_;
     std::chrono::steady_clock::time_point cached_at_{};
     Snapshot cache_;

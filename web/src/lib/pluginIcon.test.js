@@ -63,6 +63,25 @@ test('没有图标时不发请求', async () => {
   assert.deepEqual(calls, []);
 });
 
+// 场景:第一次打开官方目录,10 个图标都要取,其中一个取不到。
+// 期望:同时只取 3 个,给别的请求留出连接;失败的那个不占位置,其余全部取到。
+test('同时取图的数量有上限', async () => {
+  let active = 0;
+  let peak = 0;
+  const { cache, calls } = harness(async (name) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    active -= 1;
+    if (name === 'p1') throw new Error('gone');
+    return name;
+  });
+  const urls = await Promise.all(Array.from({ length: 10 }, (_, i) => cache.load(`p${i}`, 'v1')));
+  assert.equal(peak, 3);
+  assert.equal(calls.length, 10);
+  assert.deepEqual(urls.map((url) => !!url), Array.from({ length: 10 }, (_, i) => i !== 1));
+});
+
 // 场景:第一次取图时 daemon 正在重启。期望:这次画插头、不抛错;下次打开页面再取,能成功。
 test('取图失败后可以重试', async () => {
   const { cache, calls } = harness((name, n) => (n === 1 ? Promise.reject(new Error('offline')) : Promise.resolve('ok')));
