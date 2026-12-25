@@ -1225,7 +1225,7 @@ export function createApi(base = null) {
       const url = `/api/slides/merge?${fileQuery(cwd, path)}&base=${before.length}`;
       return (await binaryRequest('POST', url, new Blob([before, mine]), base)).json();
     },
-    // source 是复制那一刻的整份内容。
+    // source 是复制那一刻的整份内容。query 带 shapes 贴对象,带 slides 贴整页。
     pasteSlides: (cwd, path, revision, source, query) =>
       binaryRequest('POST', `/api/slides/paste?${fileQuery(cwd, path)}&${new URLSearchParams({ revision, ...query })}`, source, base).then((r) => r.json()),
     slidesPlayback: (cwd, path) => request('GET', `/api/slides/playback?${fileQuery(cwd, path)}`, undefined, base),

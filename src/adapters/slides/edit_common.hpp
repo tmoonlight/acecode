@@ -1,6 +1,6 @@
 #pragma once
 
-// 各条修改指令共用的东西:读参数、找对象、写回一页。只给 deck_edit.cpp 和 edit_*.cpp 用。
+// 各条修改指令共用的东西:读参数、找对象、写回一页。只给 deck_edit.cpp、deck_paste.cpp 和 edit_*.cpp 用。
 //
 // 参数不对或做不了时抛 EditError,由 apply_deck_edits 统一接住;调用方随后丢弃整个包。
 
@@ -47,6 +47,10 @@ void require_top_level(const Target& target, const char* instead);
 void require_transitional(const PptxPackage& package);
 // 去掉这一页不再提到的关系,以及因此走不到的部件。before 是修改之前走得到的部件。
 void drop_unused_parts(PptxPackage& package, const SlideModel& before_slide, const std::set<std::string>& before);
+
+// 占位符分三类:标题、正文、其它(图片、表格、日期页脚)。换版式时同类的依次对上。
+std::string placeholder_family(const std::string& type);
+bool is_footer_placeholder(const std::string& type);
 
 int next_shape_id(const SlideModel& slide);
 // 把一个完整的形状元素放到最上层。自带命名空间声明,不管这一页用的是什么前缀。

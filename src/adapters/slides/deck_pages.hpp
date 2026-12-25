@@ -6,6 +6,7 @@
 #include "pptx_package.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,13 @@ bool delete_slide(PptxPackage& package, std::size_t index, std::string& error);
 bool move_slide(PptxPackage& package, std::size_t from, std::size_t to, std::string& error);
 
 bool set_notes(PptxPackage& package, std::size_t index, const std::string& text, std::string& error);
+
+// 把已经写好的页面部件登记成第 after 页的下一页,归在同一个分节里。
+bool insert_slide_after(PptxPackage& package, std::size_t after, const std::string& part, std::string& error);
+// 备注页必须挂在备注母版上;很多不是 PowerPoint 生成的文件没有母版,补一个最简单的。做不了返回空串。
+std::string ensure_notes_master(PptxPackage& package, std::string& error);
+// 去掉 part 里用这些关系的超链接,连同关系。
+void drop_links(PptxPackage& package, const std::string& part, const std::set<std::string>& ids);
 
 // 照版式里的一个占位符(ph 元素)做一个空的。用 a: / p: 前缀。
 std::string placeholder_shape(const XmlNode& holder, int id, const std::string& name);

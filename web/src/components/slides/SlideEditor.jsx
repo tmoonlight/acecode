@@ -9,10 +9,14 @@ import {
   canGroup, canPaste, canUngroup, copySelection, cutSelection, duplicate, group, isSlideClipboard, paste, replacePicture, selectedMember, ungroup,
 } from '../../lib/slides/actions.js';
 import { selectionAnnotationPresentationMap } from '../../lib/selectionChatContext.js';
+import {
+  copySlides, cutSlides, deleteSlides, duplicateSlides, heldFromElsewhere, pasteSlides, pickSlide, slidesHeld,
+} from '../../lib/slides/pages.js';
 import { pinSlideSelection } from '../../lib/slides/selectionContext.js';
 import { showSource } from '../../lib/slides/showSource.js';
 import { slideDocuments } from '../../lib/slides/slideDocuments.js';
 import { isDismissShortcut, isMacShortcutHost, isShortcut } from '../../lib/shortcutBindings.js';
+import { copyTextToSystemClipboard } from '../../lib/systemClipboard.js';
 import { useWorkbenchState } from '../../lib/useWorkbenchState.js';
 import { toast } from '../Toast.jsx';
 import { SlideChartDialog } from './SlideChartDialog.jsx';
@@ -138,6 +142,22 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
   };
   useEffect(() => () => { store.presenting = false; }, [store]);
 
+  // 菜单里做完,焦点回到缩略图栏,接着按 Ctrl+V 之类才有反应。
+  const focusRail = () => rootRef.current?.querySelector('.ace-slide-rail-list')?.focus({ preventScroll: true });
+  const holdSlides = (token) => {
+    if (token) void copyTextToSystemClipboard(token);
+    focusRail();
+  };
+  const pasteItems = () => {
+    if (!store.editable || !slidesHeld()) return [];
+    const item = (id, label, keepDesign) => ({
+      id, label, group: 'slides-clipboard', onSelect: () => { focusRail(); void pasteSlides(store, { keepDesign }); },
+    });
+    return heldFromElsewhere(store)
+      ? [item('slide_paste', '粘贴并使用目标主题', false), item('slide_paste_design', '粘贴并保留源格式', true)]
+      : [item('slide_paste', '粘贴', false)];
+  };
+
   useEffect(() => {
     const onDelegate = (event) => {
       const { detail } = event;
@@ -146,16 +166,25 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
       const items = [];
       if (thumb) {
         const index = Number(thumb.dataset.slideIndex);
-        store.goTo(index);
+        if (!store.pickedSlides.includes(index)) pickSlide(store, index); // 点在选中的几页里就保留它们
         items.push({ id: 'slide_show', label: '从这一页放映', group: 'slides-show', onSelect: () => { void present(index); } });
+        const picked = store.pickedSlides.length;
+        items.push(
+          ...(store.editable && picked < store.snapshot.slides.length
+            ? [{ id: 'slide_cut', label: '剪切', group: 'slides-clipboard', onSelect: () => holdSlides(cutSlides(store)) }] : []),
+          { id: 'slide_copy_pages', label: '复制', group: 'slides-clipboard', onSelect: () => holdSlides(copySlides(store)) },
+          ...pasteItems(),
+        );
         if (store.editable) {
           items.push(
             { id: 'slide_new', label: '在下方新建', group: 'slides', onSelect: () => store.newSlide() },
-            { id: 'slide_duplicate', label: '复制一页', group: 'slides', onSelect: () => store.duplicateSlide(index) },
-            ...(store.snapshot.slides.length > 1
-              ? [{ id: 'slide_delete', label: '删除页面', group: 'slides-delete', onSelect: () => store.deleteSlide(index) }] : []),
+            { id: 'slide_duplicate', label: picked > 1 ? '复制一份' : '复制一页', group: 'slides', onSelect: () => duplicateSlides(store) },
+            ...(picked < store.snapshot.slides.length
+              ? [{ id: 'slide_delete', label: '删除页面', group: 'slides-delete', onSelect: () => deleteSlides(store) }] : []),
           );
         }
+      } else if (detail.target?.closest?.('.ace-slide-rail-list')) {
+        items.push(...pasteItems());
       } else if (detail.target?.closest?.('[data-slide-stage]') && store.selection.length && store.editable) {
         items.push(
           { id: 'slide_note', label: '添加批注', group: 'slide-note', onSelect: () => setNoting(true) },
@@ -259,8 +288,11 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
   // 复制、剪切、粘贴走浏览器自己的剪贴板事件:贴进来的可能是图片、文字,也可能是刚才复制的形状。
   const inField = (event) => !!event.target.closest?.('input, textarea');
   const onCopy = (event, cut = false) => {
-    if (!editable || inField(event) || selectedMember(store)) return;
-    const token = (cut ? cutSelection : copySelection)(store);
+    if (inField(event) || (cut && !editable)) return;
+    const pages = !!event.target.closest?.('.ace-slide-rail');
+    if (!pages && selectedMember(store)) return;
+    const [copyIt, cutIt] = pages ? [copySlides, cutSlides] : [copySelection, cutSelection];
+    const token = (cut ? cutIt : copyIt)(store);
     if (!token) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', token);
@@ -271,9 +303,10 @@ function SlideEditorView({ store, sourcePath, owner, contexts, reloadRevision, r
     const text = event.clipboardData.getData('text/plain');
     if (!picture && !text.trim()) return;
     event.preventDefault();
-    if (canPaste(text)) void paste(store);
+    if (canPaste(text)) void (slidesHeld() ? pasteSlides : paste)(store);
     else if (picture) void insertPicture(picture);
     else if (!isSlideClipboard(text)) store.insertTextBox(text.trim());
+    else toast({ kind: 'err', text: '复制的内容已失效，请重新复制' });
   };
 
   const insertPicture = async (file) => {

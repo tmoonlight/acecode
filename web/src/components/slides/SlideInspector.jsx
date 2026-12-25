@@ -19,7 +19,7 @@ function PageDesign({ store }) {
       <section aria-label="版式">
         <h3>版式</h3>
         <SlideLayoutGrid store={store} current={current}
-          onPick={(layout) => { if (layout.id !== current) void setLayout(store, layout.name); }} />
+          onPick={(layout) => { if (layout.id !== current || store.pickedSlides.length > 1) void setLayout(store, layout.name); }} />
       </section>
       <section>
         <h3>背景</h3>

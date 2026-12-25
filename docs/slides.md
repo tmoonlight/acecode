@@ -32,6 +32,29 @@
 - 等后台时(`busy`)不接受别的修改,但按钮不变灰:变灰的按钮会丢掉键盘焦点,接下来的快捷键就到不了编辑器。
 - 复制粘贴:复制那一刻的整份内容留在页面里,粘贴时一起交给后台(`POST /api/slides/paste`),所以剪掉之后、改过之后、换到另一份 PPT 里都能贴。跨文件时图表、SmartArt、图片跟着搬,跳到原文件某一页的链接去掉。系统剪贴板里只放一个记号;剪贴板里是图片或文字时插入图片 / 文本框。
 
+## 多选和复制页面
+
+缩略图栏的操作照 PowerPoint,逻辑在 [pages.js](../web/src/lib/slides/pages.js):
+
+| 操作 | 结果 |
+| --- | --- |
+| Ctrl 点 / Shift 点 / Ctrl+A / Shift+方向键 | 加减一页 / 选一段 / 全选 / 扩大或缩小一段 |
+| 拖动 | 选中的几页作为一块移动;松手时按着 Ctrl(Mac 是 Option)是复制 |
+| Ctrl+方向键、Ctrl+Shift+方向键 | 移动一页、移到最前或最后 |
+| Ctrl+C / X / V / D、Delete | 作用于选中的全部页;版式和背景也是 |
+
+- 选中的页按 id 记在 `store.pickedIds`,当前页总算选中;`goTo` 换页就只剩那一页。每件事只占一步撤销。至少留一页(PowerPoint 可以删光)。
+- 按下已经选中的页时**不要**立刻收成一页,等松手且没拖动再收,否则拖不动一组。
+- 焦点在缩略图栏时复制的是页,在画布上时复制的是形状;两者共用一个剪贴板,粘贴时认里面装的是什么。只读的 PPT 也能复制页。
+- 粘贴整页交给后台([deck_paste.cpp](../src/adapters/slides/deck_paste.cpp)),与粘贴形状同一个接口、同样带着复制那一刻的整份内容。贴在选中的最后一页后面。规则是拿真 PowerPoint 的插入幻灯片对出来的:
+  - **使用目标主题**(Ctrl+V):按名字找目标母版下的版式;没有同名的,把那一个版式带过来挂在目标母版下。占位符编号对不上时换成同类里空着的。
+  - **保留源格式**(从另一份复制来时,右键菜单里有):母版和主题一起带来,只带用到的版式;已经搬过来的认得出,不会每贴一次多一份母版。
+  - 两份的母版本来就相同(同一份文件、同一个模板)时直接用现成的,两种选项结果一样。
+  - 页面大小不同时,页面上的对象等比缩放并居中,字号跟着变;带过来的版式和母版按两个方向各自拉伸。表格单元格的边距、母版里的字号不缩放,这一点与 PowerPoint 不同。
+  - 备注跟着走,批注不复制;一起贴的页之间的跳转指向新页,跳到别的页的只在同一份文件里保留。
+  - 母版和版式的编号(`sldMasterId` / `sldLayoutId`)在整份文件里不能重复,重了 PowerPoint 报文件损坏。
+- 剪贴板只在页面内存里:同一个窗口里换文件、换会话能贴,整页重新加载(桌面版换工作区)之后要重新复制。与真正的 PowerPoint 之间不能互相粘贴整页。
+
 ## 打开与保存
 
 - 切页签、切会话或收起面板时，编辑器先保存文稿。已保存的文稿最多缓存最近两份，保留十分钟。保存失败或有冲突时，本次运行中重新打开文稿仍可找回草稿和撤销历史。内容保存在组件外，避免会话工作台的存储限额截断草稿。[slideDocuments.js](../web/src/lib/slides/slideDocuments.js)
@@ -117,6 +140,7 @@
 ## 现在做不到的
 
 - 显示:图表纵轴的自动起点恒为 0;文字透明度、立体效果、艺术字变形不画;SmartArt 的换行可能不同。文件里的这些内容都还在。
+- 页面:不能把插入点放在两页中间(粘贴总在选中的页后面),没有分节的折叠和改名,不能在这里隐藏页面。
 - 操作:改 SmartArt 内容、合并单元格、渐变和图片填充、图表的标题与配色、添加动画。
 - 交给后台的修改要先存盘,文件被 PowerPoint 占着时做不了(页面里的修改照常,等它放开再存)。
 - 引擎是 2026 年 7 月才开始的项目,小版本会改接口,版本钉死在 `package.json`。
@@ -124,8 +148,9 @@
 ## 测试
 
 - `pnpm test`:`slides/slideEditor.test.js`、`slideActions.test.js` 在 Node 里跑真引擎;`playback.test.js` 是放映的纯计算。
-- 单测 `Slides*`:包读写、修补、检查、字体、对话指令、工具。设 `ACE_SLIDES_OUT=<目录>` 时对话指令的用例把存出的文件留在那里。
+- 单测 `Slides*`:包读写、修补、检查、字体、对话指令、工具;`SlidesPaste` 是粘贴整页,设 `ACE_SLIDES_DECKS=<目录>` 时拿里面每一份当来源和目标各试一遍。设 `ACE_SLIDES_OUT=<目录>` 时对话指令的用例把存出的文件留在那里。
 - [web/scripts/test-slide-editor.mjs](../web/scripts/test-slide-editor.mjs):真浏览器加真 daemon,不在 pnpm test 里;加 `--keep=<目录>` 留下每一步存出的文件,拿去用 PowerPoint 打开。
+- [web/scripts/test-slide-pages.mjs](../web/scripts/test-slide-pages.mjs):同上,测多选、拖动、剪贴板和跨文件粘贴整页。
 - [web/scripts/test-slide-design.mjs](../web/scripts/test-slide-design.mjs):同上,测表格、图表、裁剪、旋转、组合、粘贴、外观、批注、前后对比。
 - [web/scripts/test-slide-show.mjs](../web/scripts/test-slide-show.mjs):放映、演讲者视图、观众窗口。
 - [web/scripts/test-slide-show-desktop.mjs](../web/scripts/test-slide-show-desktop.mjs):在正式的桌面窗口宿主里放映,核对真全屏(Windows,要先编 `window_fullscreen_smoke`)。

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { initWasm, openPresentation } from '@betteroffice/pptx';
 import { dragCrop } from '../../components/slides/cropMath.js';
+import * as pages from './pages.js';
 import * as actions from './actions.js';
 import { chartFromGrid, gridFromChart, parseNumber, pasteIntoGrid } from './chartGrid.js';
 import { SlideDeck } from './deck.js';
@@ -335,5 +336,134 @@ await run('empty placeholders show what to do until they are filled', async () =
   store.typeText('标题');
   assert.deepEqual(prompts(), ['单击添加副标题']);
   assert.ok(!JSON.stringify(store.snapshot).includes('单击'));
+  store.dispose();
+});
+
+// 场景:五页以内,任意选几页、放到任意一条缝里。
+// 期望:照给出的步骤逐个移动之后,选中的几页按原来的先后连在一起,正好在那条缝里,其余页的先后不变。
+await run('moving several slides ends up as one block in the gap', () => {
+  for (let count = 1; count <= 5; count += 1) {
+    const ids = Array.from({ length: count }, (_, i) => `s${i}`);
+    for (let mask = 1; mask < 2 ** count; mask += 1) {
+      const picked = ids.filter((_, i) => mask & (1 << i));
+      for (let gap = 0; gap <= count; gap += 1) {
+        const rest = (list) => list.filter((id) => !picked.includes(id));
+        const expected = [...rest(ids.slice(0, gap)), ...picked, ...rest(ids.slice(gap))];
+        const order = [...ids];
+        for (const { id, to } of pages.moveSteps(ids, picked, gap)) {
+          order.splice(order.indexOf(id), 1);
+          order.splice(to, 0, id);
+        }
+        assert.deepEqual(order, expected, `${picked} -> ${gap}`);
+      }
+    }
+  }
+});
+
+// 场景:Ctrl 点、Shift 点、全选、切到别的页。
+// 期望:Shift 从最近一次点的那页算起,可以来回改;去掉当前页时停到最近的另一页;至少留一页;切页后只剩那一页。
+await run('slides are picked like files in a list', async () => {
+  const { store } = await open();
+  pages.pickSlide(store, 1);
+  pages.pickSlide(store, 4, { extend: true });
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[1, 2, 3, 4], 4]);
+  pages.pickSlide(store, 0, { extend: true });
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[0, 1], 0]);
+  pages.pickSlide(store, 5, { toggle: true });
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[0, 1, 5], 5]);
+  pages.pickSlide(store, 5, { toggle: true });
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[0, 1], 1]);
+  pages.pickSlide(store, 0, { toggle: true });
+  pages.pickSlide(store, 1, { toggle: true });
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[1], 1]);
+  pages.pickAllSlides(store);
+  assert.equal(store.pickedSlides.length, 6);
+  store.goTo(1);
+  assert.deepEqual(store.pickedSlides, [1]);
+  store.dispose();
+});
+
+// 场景:选中第 1、3 页,依次移动、复制一份、删除,每做一次撤销一次。
+// 期望:每件事只占一步撤销,撤销后页序完全还原;复制出来的几页连在一起并选中;全选时不让删。
+await run('moving, duplicating and deleting several slides is one undo step each', async () => {
+  const { store } = await open();
+  const ids = () => store.snapshot.slides.map((slide) => slide.id);
+  const start = ids();
+  const pick = () => { pages.pickSlide(store, 0); pages.pickSlide(store, 2, { toggle: true }); };
+  pick();
+  pages.moveSlides(store, 5);
+  assert.deepEqual(ids(), [1, 3, 4, 0, 2, 5].map((i) => start[i]));
+  assert.deepEqual(store.pickedSlides, [3, 4]);
+  store.undo();
+  assert.deepEqual(ids(), start);
+  pick();
+  pages.shiftSlides(store, 1);
+  assert.deepEqual(ids(), [1, 3, 0, 2, 4, 5].map((i) => start[i]));
+  store.undo();
+  pick();
+  assert.equal(pages.duplicateSlides(store), true);
+  assert.equal(store.snapshot.slides.length, 8);
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[3, 4], 3]);
+  store.undo();
+  assert.deepEqual(ids(), start);
+  store.goTo(2);
+  store.pickAnchor = 'gone'; // 起点那页已经撤销掉:从当前页算
+  pages.pickSlide(store, 4, { extend: true });
+  assert.deepEqual(store.pickedSlides, [2, 3, 4]);
+  pick();
+  pages.deleteSlides(store);
+  assert.deepEqual(ids(), [1, 3, 4, 5].map((i) => start[i]));
+  assert.deepEqual(store.pickedSlides, [0]);
+  store.undo();
+  assert.deepEqual(ids(), start);
+  pages.pickAllSlides(store);
+  assert.equal(pages.deleteSlides(store), false);
+  assert.equal(store.error, '至少要留一页');
+  assert.equal(pages.cutSlides(store), '');
+  store.dispose();
+});
+
+// 场景:剪切第 2、3 页贴到最后;再到另一份 PPT 里贴两次,第二次保留源格式;源文件是只读的也能复制。
+// 期望:交给后台的是剪切那一刻的整份内容和当时的页码,只有贴回同一份才标明;复制形状之后剪贴板就不再是整页。
+await run('whole slides are pasted from the moment they were copied, also into another deck', async () => {
+  const { api, store } = await open();
+  const other = await open();
+  other.store.path = 'other.pptx';
+  pages.pickSlide(store, 1);
+  pages.pickSlide(store, 2, { extend: true });
+  const token = pages.cutSlides(store);
+  assert.ok(actions.canPaste(token) && pages.slidesHeld());
+  assert.equal(store.snapshot.slides.length, 4);
+  store.goTo(3);
+  assert.equal(await pages.pasteSlides(store), true);
+  const { source, ...query } = api.pastes[0];
+  assert.deepEqual(query, { slides: '2,3', to: 4, same: 1 });
+  assert.equal(openPresentation(source).snapshot().slides.length, 6);
+  assert.equal(await pages.pasteSlides(other.store), true);
+  assert.equal(await pages.pasteSlides(other.store, { keepDesign: true }), true);
+  assert.deepEqual(other.api.pastes.map(({ source: _, ...rest }) => rest), [{ slides: '2,3', to: 1 }, { slides: '2,3', to: 3, design: 'keep' }]);
+  store.editable = false;
+  assert.ok(actions.canPaste(pages.copySlides(store)));
+  other.store.goTo(3);
+  other.store.select([other.store.slide.shapes[0].id]);
+  actions.copySelection(other.store);
+  assert.equal(pages.slidesHeld(), false);
+  store.dispose();
+  other.store.dispose();
+});
+
+// 场景:选中两页后换背景,接着换版式,再撤销。期望:每次两页都改;整份重读之后仍选着这两页。
+await run('background and layout apply to every picked slide', async () => {
+  const { api, store } = await open();
+  pages.pickSlide(store, 1);
+  pages.pickSlide(store, 3, { toggle: true });
+  await actions.setBackground(store, '#112233');
+  assert.deepEqual(api.edits, [{ action: 'set_background', fill: '#112233', slide: 2 }, { action: 'set_background', fill: '#112233', slide: 4 }]);
+  assert.deepEqual([store.pickedSlides, store.slideIndex], [[1, 3], 3]);
+  await actions.setLayout(store, '空白');
+  assert.deepEqual(api.edits.slice(2).map((edit) => edit.slide), [2, 4]);
+  store.undo();
+  await settle(store);
+  assert.deepEqual(store.pickedSlides, [1, 3]);
   store.dispose();
 });

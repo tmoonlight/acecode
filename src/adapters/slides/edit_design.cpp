@@ -28,15 +28,6 @@ void write_edits(PptxPackage& package, const std::string& part, const std::strin
     package.write(part, declare_prefixes(std::move(*next)));
 }
 
-// 占位符分三类:标题、正文、其它(图片、表格、日期页脚)。换版式时同类的依次对上。
-std::string family(const std::string& type) {
-    if (type == "title" || type == "ctrTitle") return "title";
-    if (type == "body" || type == "content" || type == "obj" || type == "subTitle") return "body";
-    return type;
-}
-
-bool is_footer(const std::string& type) { return type == "dt" || type == "ftr" || type == "sldNum"; }
-
 void set_slide_background(PptxPackage& package, const std::string& part, const std::string& color) {
     const auto raw = package.read(part);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
@@ -126,13 +117,13 @@ Done set_layout(PptxPackage& package, const json& edit) {
     // 新版式的占位符,每个最多用一次。
     std::vector<const ShapeInfo*> free;
     for (const auto& shape : layout->shapes) {
-        if (!shape.placeholder.empty() && shape.depth == 0 && !is_footer(shape.placeholder)) free.push_back(&shape);
+        if (!shape.placeholder.empty() && shape.depth == 0 && !is_footer_placeholder(shape.placeholder)) free.push_back(&shape);
     }
     std::vector<XmlEdit> edits;
     for (const auto& shape : slide.shapes) {
-        if (shape.placeholder.empty() || shape.depth > 0 || shape.alternate || is_footer(shape.placeholder)) continue;
+        if (shape.placeholder.empty() || shape.depth > 0 || shape.alternate || is_footer_placeholder(shape.placeholder)) continue;
         const auto match = std::find_if(free.begin(), free.end(),
-            [&shape](const ShapeInfo* item) { return family(item->placeholder) == family(shape.placeholder); });
+            [&shape](const ShapeInfo* item) { return placeholder_family(item->placeholder) == placeholder_family(shape.placeholder); });
         const int holder = slide.doc.descendant(shape.node, "ph");
         if (match != free.end()) {
             const auto& model = layout->doc.node(layout->doc.descendant((*match)->node, "ph"));

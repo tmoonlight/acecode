@@ -79,9 +79,10 @@ const acquire=slideDocuments.acquire;slideDocuments.acquire=(...args)=>{const le
 function Fixture(){
  const [visible,setVisible]=useState(true);
  const [contexts,setContexts]=useState([]); // 输入框里的引用
- window.fixture={setVisible,setContexts};
+ const [path,setPath]=useState(params.get('path')); // 同一个窗口里换到另一份
+ window.fixture={setVisible,setContexts,setPath};
  useAppShortcuts({search:()=>{window.searchOpened++;}});
- const tab={key:'deck',type:PREVIEW_TAB_TYPES.FILE,path:params.get('path')};
+ const tab={key:'deck',type:PREVIEW_TAB_TYPES.FILE,path};
  return <><main style={{display:'flex',height:'100vh'}}><textarea id="composer" style={{width:120}}/>
   {visible&&<section style={{display:'flex',flex:1,minWidth:0}}><PreviewDetailsPanel owner="slides" api={api} sessionId="" cwd={params.get('cwd')} tabs={[tab]} activeTab={tab} selectionContexts={contexts} onCloseTab={()=>{}} onEditFileTab={()=>{}}/></section>}
  </main><DesktopContextMenu/></>;

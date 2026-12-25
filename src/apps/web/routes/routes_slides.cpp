@@ -4,6 +4,7 @@
 #include "slides/deck_edit.hpp"
 #include "slides/deck_merge.hpp"
 #include "slides/deck_model.hpp"
+#include "slides/deck_paste.hpp"
 #include "slides/deck_playback.hpp"
 #include "slides/deck_template.hpp"
 #include "slides/pptx_check.hpp"
@@ -14,6 +15,7 @@
 #include "web/document_revision.hpp"
 #include "web/preview_check.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <system_error>
 
@@ -237,7 +239,8 @@ void WebServer::Impl::register_slides() {
     });
 
     // 粘贴形状。正文是复制那一刻的整份 pptx(同一份、已经剪掉的、另一份都行);from 和 shapes 指其中哪一页的哪些对象,
-    // to 是贴到本份的第几页,at 是错开多少像素。
+    // to 是贴到本份的第几页,at 是错开多少像素。给 slides 时贴的是整页:贴在第 to 页后面,design=keep 保留源格式,
+    // same=1 表示来源是本份更早的内容。
     CROW_ROUTE(app, "/api/slides/paste").methods(crow::HTTPMethod::POST)
     ([this, respond, failed, locate, editable](const crow::request& req) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
@@ -250,9 +253,10 @@ void WebServer::Impl::register_slides() {
             return text ? static_cast<int>(std::strtol(text, nullptr, 10)) : 0;
         };
         const char* revision = req.url_params.get("revision");
-        const char* list = req.url_params.get("shapes");
-        if (!revision || !*revision || !list) return respond(req, 400, {{"error", "revision and shapes parameters required"}});
-        json shapes = json::array();
+        const char* pages = req.url_params.get("slides");
+        const char* list = pages ? pages : req.url_params.get("shapes");
+        if (!revision || !*revision || !list) return respond(req, 400, {{"error", "revision and shapes or slides parameters required"}});
+        json shapes = json::array(); // 对象编号,或从 1 数的页码
         for (const char* at = list; *at;) {
             char* end = nullptr;
             shapes.push_back(static_cast<int>(std::strtol(at, &end, 10)));
@@ -261,6 +265,26 @@ void WebServer::Impl::register_slides() {
         std::string problem;
         const auto origin = slides::PptxPackage::open(req.body, &problem);
         if (!origin) return respond(req, 422, {{"error", "cannot be done"}, {"detail", problem}});
+        if (pages) {
+            const char* design = req.url_params.get("design");
+            slides::SlidePaste paste;
+            for (const auto& item : shapes) paste.pages.push_back(static_cast<std::size_t>(std::max(1, item.get<int>()) - 1));
+            paste.after = static_cast<std::size_t>(std::max(1, number("to")) - 1);
+            paste.keep_design = design && std::string_view(design) == "keep";
+            paste.same_deck = number("same") == 1;
+            SlidesUpdateRequest update;
+            update.path = path_to_utf8(target.path);
+            update.expected_revision = revision;
+            update.change = [&origin, &paste](const std::string& current, std::string& error) -> std::optional<std::string> {
+                const auto package = slides::PptxPackage::open(current, &error);
+                if (!package || !slides::paste_slides(*package, *origin, paste, error)) return std::nullopt;
+                return package->save(&error);
+            };
+            update.tag_languages = true;
+            const auto result = update_slides_file(update);
+            if (result.status == SlidesUpdate::Status::Saved) return respond(req, 200, {{"revision", result.revision}});
+            return failed(req, result);
+        }
         slides::DeckEditOptions options;
         options.copied_from = origin.get();
         const auto edits = json::array({json{{"action", "copy_shape"}, {"slide", number("from")}, {"shapes", shapes}, {"to", number("to")},

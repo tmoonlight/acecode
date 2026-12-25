@@ -65,7 +65,7 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.ace-slide-thumb[aria-selected="true"] > span { color: var(--ace-accent); font-weight: 600; }
+.ace-slide-thumb[data-current] > span { color: var(--ace-accent); font-weight: 600; }
 .ace-slide-thumb-page {
   position: relative;
   flex: none;
@@ -77,6 +77,7 @@
 .ace-slide-thumb-page canvas { display: block; }
 .ace-slide-thumb:hover .ace-slide-thumb-page { box-shadow: 0 0 0 1px var(--ace-fg-mute); }
 .ace-slide-thumb[aria-selected="true"] .ace-slide-thumb-page { box-shadow: 0 0 0 2px var(--ace-accent); }
+.ace-slide-thumb[data-dragging] .ace-slide-thumb-page { opacity: 0.45; }
 .ace-slide-thumb[data-drop]::before {
   position: absolute;
   right: 10px;

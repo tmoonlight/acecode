@@ -59,6 +59,8 @@ export class SlideEditorStore {
     this.snapshot = null;
     this.slideIndex = 0;
     this.selection = [];
+    this.pickedIds = []; // 缩略图栏里选中的几页,见 pages.js
+    this.pickAnchor = null; // Shift 点选从哪一页算起
     this.editing = null; // { storyId, anchor, focus }
     this.pendingStyle = null; // 光标处先点了加粗,下一个字才用上
     this.editable = false;
@@ -137,7 +139,7 @@ export class SlideEditorStore {
     this.generation += 1;
     this.slideVersions.clear();
     Object.assign(this, {
-      slideIndex: 0, selection: [], editing: null, pendingStyle: null, outside: null,
+      slideIndex: 0, selection: [], pickedIds: [], pickAnchor: null, editing: null, pendingStyle: null, outside: null,
       conflict: '', error: '', saveState: 'saved', dirty: false,
     });
     if (place) this.restorePlace(place);
@@ -167,6 +169,7 @@ export class SlideEditorStore {
     const at = this.editing ? stories.findIndex((item) => item.story.id === this.editing.storyId) : -1;
     return {
       part: this.inFile().slides[this.slideIndex].sourcePartPath,
+      picked: this.pickedSlides.map((index) => this.inFile().slides[index].sourcePartPath),
       index: this.slideIndex,
       shapes: this.selection.map((id) => this.sourceOf(id)),
       text: at < 0 ? null : {
@@ -195,8 +198,9 @@ export class SlideEditorStore {
     });
   }
 
-  restorePlace({ part, index, shapes, text }) {
+  restorePlace({ part, index, picked, shapes, text }) {
     const { slides } = this.snapshot;
+    this.pickedIds = slides.filter((slide) => picked.includes(slide.sourcePartPath)).map((slide) => slide.id);
     const same = slides.findIndex((slide) => slide.sourcePartPath === part);
     this.slideIndex = same >= 0 ? same : Math.min(index, slides.length - 1);
     if (same < 0) return;
@@ -224,6 +228,13 @@ export class SlideEditorStore {
 
   get slide() {
     return this.snapshot.slides[this.slideIndex];
+  }
+
+  // 选中的页在第几个,按先后;当前页一定在里面。
+  get pickedSlides() {
+    const ids = new Set(this.pickedIds);
+    const picked = this.snapshot.slides.flatMap((slide, index) => (ids.has(slide.id) ? [index] : []));
+    return picked.includes(this.slideIndex) ? picked : [this.slideIndex];
   }
 
   get selectedShapes() {
@@ -550,7 +561,14 @@ export class SlideEditorStore {
   // ---- 页面 ----------------------------------------------------------------------
 
   goTo(index) {
-    if (index < 0 || index >= this.snapshot.slides.length || index === this.slideIndex) return;
+    if (index < 0 || index >= this.snapshot.slides.length) return;
+    const picked = this.pickedSlides.length > 1;
+    this.pickedIds = [];
+    this.pickAnchor = null;
+    if (index === this.slideIndex) {
+      if (picked) this.emit();
+      return;
+    }
     this.finishTextEdit();
     this.slideIndex = index;
     this.selection = [];
@@ -564,27 +582,6 @@ export class SlideEditorStore {
     const { layoutPartPath } = this.slide;
     if (await this.applyEdits([{ action: 'add_slide', slide: at, ...(layout && { layout }) }])) this.goTo(at);
     else if (!this.conflict && this.change((h) => h.insertSlide(at, layoutPartPath ?? undefined), { allSlides: true })) this.goTo(at);
-  }
-
-  duplicateSlide(index = this.slideIndex) {
-    const { id } = this.snapshot.slides[index];
-    if (this.change((h) => h.duplicateSlide(id, index + 1), { allSlides: true })) this.goTo(index + 1);
-  }
-
-  deleteSlide(index = this.slideIndex) {
-    if (this.snapshot.slides.length < 2) return;
-    const { id } = this.snapshot.slides[index];
-    this.selection = [];
-    this.editing = null;
-    this.change((h) => h.deleteSlide(id), { allSlides: true });
-  }
-
-  moveSlide(from, to) {
-    if (from === to) return;
-    const { id } = this.snapshot.slides[from];
-    if (!this.change((h) => h.moveSlide(id, to), { allSlides: true })) return;
-    this.slideIndex = this.snapshot.slides.findIndex((slide) => slide.id === id);
-    this.emit();
   }
 
   setNotes(text) {

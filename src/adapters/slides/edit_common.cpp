@@ -116,6 +116,14 @@ void drop_unused_parts(PptxPackage& package, const SlideModel& before_slide, con
     for (const auto& part : before) if (!after.count(part)) remove_part(package, part);
 }
 
+std::string placeholder_family(const std::string& type) {
+    if (type == "title" || type == "ctrTitle") return "title";
+    if (type == "body" || type == "content" || type == "obj" || type == "subTitle") return "body";
+    return type;
+}
+
+bool is_footer_placeholder(const std::string& type) { return type == "dt" || type == "ftr" || type == "sldNum"; }
+
 int next_shape_id(const SlideModel& slide) {
     int largest = 1;
     for (const int node : slide.doc.descendants(slide.doc.root(), "cNvPr")) {

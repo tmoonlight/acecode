@@ -77,7 +77,8 @@ bool check_index(const Presentation& presentation, std::size_t index, std::strin
     return false;
 }
 
-// 把已经写好的页面部件登记成第 after 页的下一页。
+} // namespace
+
 bool insert_slide_after(PptxPackage& package, std::size_t after, const std::string& part, std::string& error) {
     const auto id = add_relationship(package, package.presentation_part(), relation_type("slide"), part);
     const auto presentation = read_presentation(package);
@@ -100,6 +101,8 @@ bool insert_slide_after(PptxPackage& package, std::size_t after, const std::stri
     return write_edits(package, presentation->part, doc.text(), std::move(edits), error);
 }
 
+namespace {
+
 bool holds_text(const std::string& type) {
     return type == "title" || type == "ctrTitle" || type == "subTitle" || type == "body" || type == "content" || type == "obj";
 }
@@ -117,7 +120,8 @@ bool write_body(PptxPackage& package, const std::string& part, int shape_id, con
     return write_edits(package, part, slide->doc.text(), {{node.begin, node.end, std::move(*body)}}, error);
 }
 
-// 备注页必须挂在备注母版上;很多不是 PowerPoint 生成的文件没有母版,补一个最简单的。
+} // namespace
+
 std::string ensure_notes_master(PptxPackage& package, std::string& error) {
     const auto main = package.presentation_part();
     if (auto existing = related_part(package, main, "/notesMaster"); !existing.empty()) return existing;
@@ -152,6 +156,8 @@ std::string ensure_notes_master(PptxPackage& package, std::string& error) {
     return part;
 }
 
+namespace {
+
 std::string create_notes(PptxPackage& package, const std::string& slide, std::string& error) {
     const auto master = ensure_notes_master(package, error);
     if (master.empty()) return {};
@@ -177,7 +183,8 @@ bool can_be_shared(std::string_view type) {
     return false;
 }
 
-// 去掉 part 里用这些关系的超链接。
+} // namespace
+
 void drop_links(PptxPackage& package, const std::string& part, const std::set<std::string>& ids) {
     const auto raw = package.read(part);
     const auto doc = raw ? XmlDocument::parse(*raw) : std::nullopt;
@@ -189,8 +196,6 @@ void drop_links(PptxPackage& package, const std::string& part, const std::set<st
     if (auto next = apply_xml_edits(*raw, std::move(edits))) package.write(part, std::move(*next));
     remove_relationships(package, part, ids);
 }
-
-} // namespace
 
 std::string placeholder_shape(const XmlNode& holder, int id, const std::string& name) {
     std::string attributes;

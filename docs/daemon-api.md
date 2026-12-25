@@ -402,7 +402,7 @@ download when nothing changed.
 | GET | `/api/slides/font-file` | one complete installed font |
 | POST | `/api/slides/new` | make an empty `.pptx` in a folder |
 | POST | `/api/slides/edit` | apply `pptx_edit` instructions and save |
-| POST | `/api/slides/paste` | paste copied shapes, also from another file |
+| POST | `/api/slides/paste` | paste copied shapes or whole slides, also from another file |
 | POST | `/api/slides/merge` | merge unsaved changes with a file changed elsewhere |
 | GET | `/api/slides/chart` | the data of one chart |
 | GET | `/api/slides/layouts` | where each layout puts its placeholders |
@@ -3547,6 +3547,12 @@ whole deck the shapes were copied from as the raw body, so shapes that were cut
 since, or that belong to another file, can still be pasted. `from` is the slide
 in that deck, `shapes` a comma-separated list of ids, `to` the slide to paste on
 and `at` the offset in pixels. Answers like `/api/slides/edit`.
+
+With `slides` instead of `shapes` it pastes whole slides: `slides` is a
+comma-separated list of slide numbers in that deck and `to` the slide they go
+after. By default they take the design of slide `to`; `design=keep` brings their
+own master and theme along. `same=1` says the body is an earlier state of this
+very file, so links to its other slides stay. Answers `200 {"revision"}`.
 
 `POST /api/slides/merge?cwd=&path=&base=` settles a `409`. The body is the deck
 before both sides changed it, followed by the page's current deck; `base` is the

@@ -52,25 +52,31 @@ export function ungroup(store) {
 // ---- 复制粘贴 ----
 
 const CLIPBOARD_PREFIX = 'acecode-slides:';
-let clipboard = null; // { token, key, bytes, slide, part, shapes, pastes }
+// 形状 { kind: 'shapes', key, bytes, slide, part, shapes, pastes } 或整页 { kind: 'slides', key, bytes, slides },都带 token。
+let clipboard = null;
 
-const deckKey = (store) => `${store.cwd}\n${store.path}`;
+export const heldClipboard = () => clipboard;
+export function putClipboard(item) {
+  const token = `${CLIPBOARD_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  clipboard = { ...item, token };
+  return token;
+}
+
+export const deckKey = (store) => `${store.cwd}\n${store.path}`;
 
 // 记下复制那一刻的整份内容:之后剪掉了、改过了、换到另一份 PPT 里,都照样贴得出来。
 // 返回放进系统剪贴板的文字,只是个记号,贴的时候认得出是刚才复制的形状。
 export function copySelection(store) {
   if (!store.selection.length) return '';
-  const token = `${CLIPBOARD_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-  clipboard = {
-    token,
+  return putClipboard({
+    kind: 'shapes',
     key: deckKey(store),
     bytes: store.deck.handle.save(),
     slide: store.slideIndex + 1,
     part: store.inFile().slides[store.slideIndex].sourcePartPath,
     shapes: store.selection.map((id) => store.sourceOf(id)),
     pastes: 0,
-  };
-  return token;
+  });
 }
 
 export const canPaste = (text) => !!clipboard && text === clipboard.token;
@@ -163,11 +169,14 @@ export function setChartData(store, shape, data) {
 
 // ---- 整体外观 ----
 
+// 选中了几页就改几页。
+const eachPicked = (store, edit) => store.applyEdits(store.pickedSlides.map((index) => ({ ...edit, slide: index + 1 })));
+
 // 引擎按关系表的顺序给,是乱的;按部件名里的数字排,与 PowerPoint 菜单里的顺序一致。
 export const layoutsOf = (store) => [...store.deck.handle.layouts()].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
 export const setTheme = (store, theme) => store.applyEdits([{ action: 'set_theme', theme }]);
-export const setLayout = (store, name) => store.applyEdits([{ action: 'set_layout', slide: page(store), layout: name }]);
-export const setBackground = (store, color) => store.applyEdits([{ action: 'set_background', slide: page(store), fill: color ?? 'none' }]);
+export const setLayout = (store, name) => eachPicked(store, { action: 'set_layout', layout: name });
+export const setBackground = (store, color) => eachPicked(store, { action: 'set_background', fill: color ?? 'none' });
 
 // ---- 组合里的单个对象 ----
 
