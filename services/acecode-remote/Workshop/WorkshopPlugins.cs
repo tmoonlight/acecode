@@ -10,12 +10,14 @@ namespace Acecode.Workshop;
 public sealed class WorkshopPluginPackage
 {
     public const int MaxPackageBytes = 16 * 1024 * 1024;
+    public const int MaxIconBytes = 1024 * 1024;
     private const long MaxExpandedBytes = 64L * 1024 * 1024;
     private const int MaxEntries = 2000;
     private const int MaxManifestBytes = 256 * 1024;
     private static readonly string[] ManifestPaths = { ".acecode-plugin/plugin.json", ".claude-plugin/plugin.json" };
 
     public byte[] Archive;
+    public byte[] Icon;
     public string Key;
     public string Name;
     public string Version;
@@ -58,12 +60,40 @@ public sealed class WorkshopPluginPackage
             if (!ValidVersion(version)) Invalid("插件版本无效。");
             return new WorkshopPluginPackage {
                 Archive = archive, Key = WorkshopPackage.Hash(archive), Name = pluginName, Version = version,
-                Manifest = manifest, Components = Summarize(files, root, manifest), License = DetectLicense(files, root, manifest)
+                Manifest = manifest, Components = Summarize(files, root, manifest), License = DetectLicense(files, root, manifest),
+                Icon = ReadIcon(files, root)
             };
         }
         catch (InvalidDataException) { Invalid("插件包不是有效的 ZIP。"); }
         catch (System.Text.Json.JsonException) { Invalid("插件说明文件不是有效的 JSON。"); }
         return null;
+    }
+
+    // 和客户端的插件图标规则一致。扩展名只用于定位文件，响应类型由文件内容决定。
+    public static string IconMime(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith<byte>([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+        if (bytes.StartsWith<byte>([0xff, 0xd8, 0xff])) return "image/jpeg";
+        if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8)) return "image/gif";
+        if (bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8)) return "image/webp";
+        return null;
+    }
+
+    private static byte[] ReadIcon(Dictionary<string, ZipArchiveEntry> files, string root)
+    {
+        foreach (var name in new[] { "icon.png", "icon.webp", "icon.jpg" })
+        {
+            if (!files.TryGetValue(root + name, out var entry) || entry.Length is <= 0 or > MaxIconBytes) continue;
+            try
+            {
+                using var stream = entry.Open();
+                var bytes = WorkshopPackage.ReadBounded(stream, MaxIconBytes);
+                if (bytes.Length == entry.Length && IconMime(bytes) != null) return bytes;
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException or WorkshopException)
+            { /* 损坏的可选图标不影响上架。 */ }
+        }
+        return [];
     }
 
     // 网站上传的包来自陌生人:展示用的文字和组件清单要限长。记录文件有读取上限(见 WorkshopPluginStore.Read),
@@ -218,6 +248,29 @@ public sealed class WorkshopPluginStore
 
     private static bool Is(Dictionary<string, object> record, string status) => (string)record["status"] == status;
 
+    // 旧包只补一次。空文件表示包内没有可用图标，不修改原 ZIP、记录和审核状态。
+    public void BackfillIcons()
+    {
+        foreach (var record in List(true))
+        {
+            string key = (string)record["key"];
+            try
+            {
+                string target = Path.Combine(PackageDirectory(key), "icon.bin");
+                if (File.Exists(target)) continue;
+                string archive = Archive(key, true);
+                if (new FileInfo(archive).Length > WorkshopPluginPackage.MaxPackageBytes) continue;
+                var package = WorkshopPluginPackage.Parse(File.ReadAllBytes(archive));
+                if (package.Key != key) continue;
+                string temp = target + "." + Guid.NewGuid().ToString("N");
+                try { File.WriteAllBytes(temp, package.Icon); File.Move(temp, target); }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+            catch (Exception exception)
+            { Trace.TraceWarning("Workshop skipped plugin icon {0}: {1}", key, exception.Message); }
+        }
+    }
+
     // 旧记录没有 source 字段,它们都是内置包导入的。
     private static bool Uploaded(Dictionary<string, object> record) =>
         record.TryGetValue("source", out object source) && source as string == "upload";
@@ -309,6 +362,7 @@ public sealed class WorkshopPluginStore
         try
         {
             File.WriteAllBytes(Path.Combine(staging, "plugin.zip"), package.Archive);
+            File.WriteAllBytes(Path.Combine(staging, "icon.bin"), package.Icon);
             File.WriteAllText(Path.Combine(staging, "record.json"), json, new UTF8Encoding(false));
             Directory.Move(staging, Path.Combine(root, package.Key));
             return record;
@@ -350,6 +404,21 @@ public sealed class WorkshopPluginStore
         if (!includeUnpublished && (string)result["status"] != "approved")
             throw new WorkshopException(404, "plugin_not_found", "未找到公开插件。");
         return result;
+    }
+
+    public bool HasIcon(string key)
+    {
+        var file = new FileInfo(Path.Combine(PackageDirectory(key), "icon.bin"));
+        return file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 &&
+            file.Length is > 0 and <= WorkshopPluginPackage.MaxIconBytes;
+    }
+
+    public byte[] Icon(string key, bool includeUnpublished = false)
+    {
+        Read(key, includeUnpublished);
+        if (!HasIcon(key)) throw new WorkshopException(404, "icon_not_found", "未找到插件图标。");
+        using var stream = File.OpenRead(Path.Combine(PackageDirectory(key), "icon.bin"));
+        return WorkshopPackage.ReadBounded(stream, WorkshopPluginPackage.MaxIconBytes);
     }
 
     public string Archive(string key, bool includeUnpublished = false)

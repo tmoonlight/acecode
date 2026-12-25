@@ -119,7 +119,7 @@ function plugin(overrides = {}) {
     plugins: [
       { key: 'k1', name: 'fireworks', displayName: '烟花', version: '1.0.0', author: 'ACECode',
         homepage: 'javascript:alert(1)', components: { effects: ['fireworks'], hooks: [] }, installed: true },
-      { key: 'k2', name: 'db', components: { mcp: 2 } },
+      { key: 'k2', name: 'db', components: { mcp: 2 }, hasIcon: true },
       { name: 'nokey' },
     ],
   });
@@ -128,6 +128,8 @@ function plugin(overrides = {}) {
   assert.equal(entries[0].counts.effects, 1);
   assert.equal(entries[0].homepage, '');
   assert.equal(entries[0].installed, true);
+  assert.equal(entries[0].hasIcon, false);
+  assert.equal(entries[1].hasIcon, true);
   assert.equal(catalogSubtitle(entries[0]), '特效 · ACECode');
   assert.equal(catalogEntryRunsCode(entries[0]), false);
   assert.equal(catalogEntryRunsCode(entries[1]), true);

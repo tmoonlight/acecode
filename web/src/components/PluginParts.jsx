@@ -25,32 +25,51 @@ export const PluginLayerContext = createContext(PLUGIN_PAGE_LAYERS);
 export const usePluginLayers = () => useContext(PluginLayerContext);
 
 const pluginIcons = createPluginIconCache({ read: (name) => api.readPluginIcon(name) });
+// 目录的包摘要与已安装文件的指纹分别缓存，两份插件可能不是同一版本。
+const catalogIcons = createPluginIconCache({ read: (_, key) => api.readCatalogPluginIcon(key) });
 
-function usePluginIconUrl(name, version) {
-  const [loaded, setLoaded] = useState({ name, version, url: pluginIcons.peek(name, version) });
+function usePluginIconUrl(cache, name, version, target) {
+  const [loaded, setLoaded] = useState(null);
   useEffect(() => {
+    if (!version || !name) return undefined;
     let active = true;
-    pluginIcons.load(name, version).then((url) => { if (active) setLoaded({ name, version, url }); });
-    return () => { active = false; };
-  }, [name, version]);
-  return loaded.name === name && loaded.version === version ? loaded.url : '';
+    const load = () => cache.load(name, version).then((url) => {
+      if (active) setLoaded({ cache, name, version, url });
+    });
+    // 目录可能很长，只向工坊请求即将进入视野的图标。
+    let observer;
+    if (cache === catalogIcons && !cache.peek(name, version) && typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(([entry]) => {
+        if (!active || !entry.isIntersecting) return;
+        observer.disconnect();
+        load();
+      }, { rootMargin: '160px' });
+      observer.observe(target.current);
+    } else load();
+    return () => { active = false; observer?.disconnect(); };
+  }, [cache, name, version, target]);
+  return loaded?.cache === cache && loaded.name === name && loaded.version === version
+    ? loaded.url : cache.peek(name, version);
 }
 
 // 插件自带图标时画它自己的,没有、还没取到或图坏了时画插头。
 // isNew:官方目录里新上架、用户这次进页面才看到的插件,右上角画红点。
-export function PluginIcon({ plugin, large = false, isNew = false }) {
-  const url = usePluginIconUrl(plugin?.name || '', plugin?.icon || '');
+export function PluginIcon({ plugin, entry, large = false, isNew = false }) {
+  const target = useRef(null);
+  const name = plugin?.name || entry?.name || '';
+  const catalogKey = !plugin?.icon && entry?.hasIcon ? entry.key : '';
+  const url = usePluginIconUrl(catalogKey ? catalogIcons : pluginIcons, name, catalogKey || plugin?.icon || '', target);
   const [brokenUrl, setBrokenUrl] = useState('');
   const own = !!url && url !== brokenUrl;
   const corner = large ? 'rounded-xl' : 'rounded-lg';
   return (
-    <span className={clsx(
+    <span ref={target} className={clsx(
       'pointer-events-none relative flex shrink-0 items-center justify-center',
       large ? 'h-11 w-11' : 'h-7 w-7', corner,
       !own && 'border border-border bg-surface text-fg-mute',
     )}>
       {own
-        ? <img src={url} alt="" draggable="false" data-plugin-icon={plugin.name} onError={() => setBrokenUrl(url)}
+        ? <img src={url} alt="" draggable="false" data-plugin-icon={name} onError={() => setBrokenUrl(url)}
             className={clsx('h-full w-full object-contain', corner)} />
         : <VsIcon name="plug" size={large ? 22 : 16} />}
       {isNew && <NewDot label="新插件" className="-top-1 -right-1" />}
@@ -171,14 +190,14 @@ export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, on
 }
 
 // 官方插件卡片:点名字看详情,点「+」安装;装好的显示对勾。
-export function CatalogCard({ entry, busy, isNew = false, onOpen, onAdd }) {
+export function CatalogCard({ entry, installedPlugin, busy, isNew = false, onOpen, onAdd }) {
   const working = busy === entry.name;
   return (
     <div data-catalog-card={entry.name}
       className="group/catalog-card relative flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-surface-hi transition focus-within:bg-surface-hi border-b border-border">
       <button type="button" aria-label={`查看 ${entry.displayName}`} onClick={() => onOpen(entry)}
         className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent" />
-      <PluginIcon isNew={isNew} />
+      <PluginIcon entry={entry} plugin={entry.hasIcon ? null : installedPlugin} isNew={isNew} />
       <div className="relative min-w-0 flex-1 pointer-events-none">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[13px] font-medium text-fg">{entry.displayName}</span>

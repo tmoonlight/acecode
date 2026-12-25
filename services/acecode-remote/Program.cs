@@ -37,6 +37,7 @@ store.ImportBundledThemes(Path.Combine(root, "bundled-themes"));
 builder.Services.AddSingleton(store);
 var plugins = new WorkshopPluginStore(Path.Combine(settings.DataRoot, "plugins"), settings.RequireApproval);
 plugins.ImportBundled(Path.Combine(root, "bundled-plugins"));
+plugins.BackfillIcons();
 builder.Services.AddSingleton(plugins);
 builder.Services.AddSingleton<WorkshopAdmin>();
 builder.Services.AddSingleton<WorkshopHandler>();

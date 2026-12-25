@@ -11,6 +11,7 @@
 // 刷新按钮传 refresh 跳过缓存。
 
 #include "network/http.hpp"
+#include "plugin_install/plugin_icon_image.hpp"
 #include "plugin_install/plugin_install.hpp"
 
 #include <nlohmann/json.hpp>
@@ -18,7 +19,9 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +30,7 @@ namespace acecode::plugins {
 struct OfficialPluginTransport {
     std::function<upgrade::HttpTextResult(const std::string& url)> fetch;
     std::function<upgrade::DownloadResult(const std::string& url, const std::filesystem::path& output)> download;
+    std::function<std::string(const std::string& url)> fetch_icon;
 };
 
 // 默认走 libcurl(目录 8 秒、下载 120 秒超时)。
@@ -37,7 +41,7 @@ struct OfficialCatalog {
     std::string error;                                  // 不可用时的原因(英文,写日志与返回给页面)
     std::string workshop;                               // 工坊根地址,末尾带 /
     nlohmann::json plugins = nlohmann::json::array();   // 每项:key/name/displayName/version/description/
-                                                        // author/license/homepage/bytes/components 与
+                                                        // author/license/homepage/bytes/components/hasIcon 与
                                                         // installed/installedVersion/updateAvailable
 };
 
@@ -47,6 +51,9 @@ public:
 
     // 目录合并本机安装状态。目录拿不到时 ok=false、plugins 为空,调用方照常显示已安装的插件。
     OfficialCatalog list(const std::string& data_dir, const std::string& update_base, bool refresh = false);
+
+    // 只读取当前目录明确提供的图标，不下载插件包。
+    std::optional<PluginIconImage> icon(const std::string& update_base, const std::string& key);
 
     // 按 key 安装目录里的一个插件:先下载、核对,再在 install_mutex(可为空)保护下安装。
     // 新装默认启用,覆盖安装保留原来的启用状态与选项。
@@ -61,14 +68,15 @@ private:
         std::string workshop;
         std::vector<nlohmann::json> entries;
     };
-    Fetched fetched(const std::string& update_base, bool refresh);
+    // 目录、取图和安装请求与缓存共享只读快照，避免每个图标都复制完整目录。
+    using Snapshot = std::shared_ptr<const Fetched>;
+    Snapshot fetched(const std::string& update_base, bool refresh);
 
     OfficialPluginTransport transport_;
     std::mutex mu_;
     std::string cached_base_;
     std::chrono::steady_clock::time_point cached_at_{};
-    bool has_cache_ = false;
-    Fetched cache_;
+    Snapshot cache_;
 };
 
 } // namespace acecode::plugins

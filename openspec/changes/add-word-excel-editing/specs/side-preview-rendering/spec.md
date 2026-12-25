@@ -2,6 +2,13 @@
 
 ## ADDED Requirements
 
+### Requirement: Word 预览灰区支持键盘翻页
+点击 Word 纸张左侧或右侧的灰区后，系统 SHALL 允许用户用 PageDown 和 PageUp 滚动当前文档。
+
+#### Scenario: 从正文切换到灰区
+- **WHEN** 用户点进多页文档的正文，再点击纸张任一侧的灰区
+- **THEN** PageDown 向下滚动预览，PageUp 向上滚动预览，不进入段落编辑
+
 ### Requirement: 表格预览显示单元格格式
 `.xlsx` 和 `.xlsm` 预览 SHALL 显示单元格的底色、文字颜色、粗体、斜体、下划线、对齐、边框和自动换行,以及行高。
 

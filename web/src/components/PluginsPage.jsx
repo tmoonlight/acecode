@@ -11,6 +11,7 @@ import {
   filterCatalog,
   filterPlugins,
   groupYourPlugins,
+  isOfficialPlugin,
   previewYourPlugins,
 } from '../lib/pluginsPage.js';
 import { AnchoredMenu } from './AnchoredMenu.jsx';
@@ -61,7 +62,7 @@ function AddMenu({ onUpload, onCreate, onImport }) {
   );
 }
 
-function CatalogShelf({ catalog, entries, busy, filtered, visitNews, onOpen, onAdd, onRetry }) {
+function CatalogShelf({ catalog, entries, plugins, busy, filtered, visitNews, onOpen, onAdd, onRetry }) {
   if (catalog.loading && !catalog.entries.length) {
     return (
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
@@ -85,10 +86,13 @@ function CatalogShelf({ catalog, entries, busy, filtered, visitNews, onOpen, onA
   if (!entries.length) {
     return <div className="px-3 py-3 text-[12px] text-fg-mute">{filtered ? '没有匹配的插件' : '暂无官方插件'}</div>;
   }
+  // 旧工坊没有图片接口。只复用官方来源的本地图标，避免同名的第三方插件替换官方卡片。
+  const installed = new Map(plugins.filter(isOfficialPlugin).map((plugin) => [plugin.name, plugin]));
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
       {entries.map((entry) => (
-        <CatalogCard key={entry.key} entry={entry} busy={busy} isNew={catalogEntryIsNew(entry, visitNews)}
+        <CatalogCard key={entry.key} entry={entry} installedPlugin={installed.get(entry.name)}
+          busy={busy} isNew={catalogEntryIsNew(entry, visitNews)}
           onOpen={onOpen} onAdd={onAdd} />
       ))}
     </div>
@@ -278,7 +282,7 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
       {!showAll && (
         <section className="mt-8">
           <SectionHeader title="官方插件" />
-          <CatalogShelf catalog={data.catalog} entries={catalogEntries} busy={data.busy} filtered={filtered}
+          <CatalogShelf catalog={data.catalog} entries={catalogEntries} plugins={data.plugins} busy={data.busy} filtered={filtered}
             visitNews={visitNews}
             onOpen={(entry) => { seenEntry(entry); setSelected({ key: entry.key, name: entry.name }); }}
             onAdd={install} onRetry={() => data.reloadCatalog(true)} />

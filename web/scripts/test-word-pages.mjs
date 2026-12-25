@@ -1,6 +1,6 @@
 // Word 预览自然排满的内容按页断开(docs/documents.md)的真浏览器验收(真 daemon + 完整页面),不在 pnpm test 里。
 // 启动方式和环境变量见 document-fixture.mjs。
-//   1. 长文断成几张纸,内容不落在两张纸之间;每张都有页眉和自己的页码;跨页的段落还是一段,标题行在下一页重复;
+//   1. 长文断成几张纸,内容不落在两张纸之间;每张都有页眉和自己的页码;跨页的段落还是一段,标题行在下一页重复;点击左右灰区能用键盘翻页;
 //   2. 跨页的段落照样能改:页边上按退格删的是前一个字,改完重新断页,文件里没有多出东西;
 //   3. 批注跨页的段落,高亮不盖住两张纸之间;
 //   4. 改窗口大小:拖动过程中不动,停下来调整一次,还停在原来那一段;自己放大过的跟着宽度变,看得见的那一截不变;
@@ -81,6 +81,24 @@ await runDocumentTest(async ({ page, wordView, paragraph: numbered, popover, flo
   check('the heading row is repeated on the next sheet', (await rendered('td')).filter((text) => text === '标题行').length >= 2);
   await shot('word-pages');
 
+  // 从正文点到纸张两侧的灰区，按键应滚动文档，不能留在编辑段落或落到外层面板。
+  const viewport = wordView.locator('.ace-side-docx-preview');
+  const margins = await viewport.evaluate((view) => {
+    const { left, top } = view.getBoundingClientRect();
+    const paper = view.querySelector('.ace-word-sheet').getBoundingClientRect();
+    return { left: (left + paper.left) / 2, right: (paper.right + left + view.clientWidth) / 2, y: top + view.clientHeight / 2 };
+  });
+  for (const side of ['left', 'right']) {
+    await numbered(1).click();
+    await wordView.locator('[data-document-paragraph="1"][contenteditable="true"]').waitFor();
+    await page.mouse.click(margins[side], margins.y);
+    await press('PageDown');
+    const down = await until(() => viewport.evaluate((view) => view.scrollTop > view.clientHeight / 2), 2000);
+    await press('PageUp');
+    const back = await until(() => viewport.evaluate((view) => view.scrollTop === 0), 2000);
+    check(`page keys scroll the document after clicking the ${side} margin`, down && back && await viewport.evaluate((view) => document.activeElement === view));
+  }
+
   // 2
   const before = await textInFile(crossing);
   const beside = (after) => numbered(crossing).evaluate((node, late) => { // 页边上的那个字:换页前最后一个,或换页后第一个
@@ -94,7 +112,10 @@ await runDocumentTest(async ({ page, wordView, paragraph: numbered, popover, flo
     range.setStart(text, offset);
     range.setEnd(text, offset + 1);
     const rect = range.getBoundingClientRect();
-    return { x: rect.left + 1, y: rect.top + rect.height / 2, last: previous.data.at(-1), at: [...node.textContent].length && node.textContent.indexOf(next.data) };
+    // 样例重复了同一句话，按分页符前的实际字数定位，不能查找下一行第一次出现的位置。
+    range.selectNodeContents(node);
+    range.setEndBefore(gap);
+    return { x: rect.left + 1, y: rect.top + rect.height / 2, last: previous.data.at(-1), at: range.toString().length };
   }, after);
   const edge = await beside(true);
   await page.mouse.click(edge.x, edge.y);
@@ -130,7 +151,6 @@ await runDocumentTest(async ({ page, wordView, paragraph: numbered, popover, flo
   await shot('word-pages-annotated');
 
   // 4
-  const viewport = wordView.locator('.ace-side-docx-preview');
   const zoom = () => wordView.locator('section.ace-docx-preview-doc').first().evaluate((node) => node.getBoundingClientRect().width / (parseFloat(node.style.width) * 96 / 72));
   const seen = () => wordView.evaluate((root) => { const { top } = root.querySelector('.ace-side-docx-preview').getBoundingClientRect(); return Number([...root.querySelectorAll('article [data-document-paragraph]')].find((node) => node.getBoundingClientRect().bottom > top + 40)?.dataset.documentParagraph); });
   // 最宽的一页离窗口左右两边多远(负数是伸到外面),横着能滚多少。

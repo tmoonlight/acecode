@@ -1,5 +1,6 @@
 #include "plugin_install/official_plugins.hpp"
 
+#include "network/proxy_resolver.hpp"
 #include "plugins/plugin_manifest.hpp"
 #include "plugins/plugin_store.hpp"
 #include "themes/theme_store.hpp"
@@ -7,9 +8,12 @@
 #include "utils/semver.hpp"
 #include "utils/utf8_path.hpp"
 
+#include <cpr/cpr.h>
+
 #include <algorithm>
 #include <cctype>
 #include <optional>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -44,11 +48,14 @@ bool is_web_url(const std::string& value) {
 // 工坊返回的一条记录 → 给页面的一条目录项;不合格的整条丢掉。
 std::optional<json> catalog_entry(const json& raw) {
     if (!raw.is_object()) return std::nullopt;
-    const std::string key = clipped(raw, "key", 64);
+    if (!raw.contains("key") || !raw["key"].is_string()) return std::nullopt;
+    const auto& key = raw["key"].get_ref<const std::string&>();
     const std::string name = clipped(raw, "name", 64);
     const std::string version = clipped(raw, "version", 32);
     if (!is_sha256_hex(key) || !is_valid_plugin_name(name) || version.empty()) return std::nullopt;
     const std::string homepage = clipped(raw, "homepage", 300);
+    const auto icon_path = "/api/plugins/" + key + "/icon";
+    const auto icon = raw.find("icon_url");
     std::uint64_t bytes = 0;
     if (raw.contains("bytes") && raw["bytes"].is_number_unsigned()) bytes = raw["bytes"].get<std::uint64_t>();
     if (bytes > kMaxPackageBytes) return std::nullopt;
@@ -61,6 +68,7 @@ std::optional<json> catalog_entry(const json& raw) {
         {"author", clipped(raw, "author", 80)},
         {"license", clipped(raw, "license", 40)},
         {"homepage", is_web_url(homepage) ? homepage : std::string{}},
+        {"hasIcon", icon != raw.end() && (*icon == icon_path || *icon == "/workshop" + icon_path)},
         {"bytes", bytes},
     };
     if (entry["displayName"].get<std::string>().empty()) entry["displayName"] = name;
@@ -134,29 +142,42 @@ OfficialPluginTransport default_official_plugin_transport() {
     transport.download = [](const std::string& url, const fs::path& output) {
         return upgrade::download_to_file(url, output, 120000);
     };
+    transport.fetch_icon = [](const std::string& url) {
+        std::string bytes;
+        const auto proxy = network::proxy_options_for(url);
+        const auto response = cpr::Get(
+            cpr::Url{url}, cpr::Timeout{8000}, cpr::Redirect{false},
+            network::build_ssl_options(proxy), proxy.proxies, proxy.auth,
+            cpr::WriteCallback{[&bytes](std::string_view chunk, intptr_t) {
+                if (chunk.size() > kMaxPluginIconBytes - bytes.size()) return false;
+                bytes.append(chunk);
+                return true;
+            }});
+        if (response.status_code != 200 || response.error.code != cpr::ErrorCode::OK) return std::string{};
+        return bytes;
+    };
     return transport;
 }
 
 OfficialPluginCatalog::OfficialPluginCatalog(OfficialPluginTransport transport)
     : transport_(std::move(transport)) {}
 
-OfficialPluginCatalog::Fetched OfficialPluginCatalog::fetched(const std::string& update_base, bool refresh) {
+OfficialPluginCatalog::Snapshot OfficialPluginCatalog::fetched(const std::string& update_base, bool refresh) {
     using namespace std::chrono;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        if (!refresh && has_cache_ && cached_base_ == update_base) {
-            const auto ttl = cache_.error.empty() ? minutes(10) : minutes(1);
+        if (!refresh && cache_ && cached_base_ == update_base) {
+            const auto ttl = cache_->error.empty() ? minutes(10) : minutes(1);
             if (steady_clock::now() - cached_at_ < ttl) return cache_;
         }
     }
     // 网络请求不持锁;并发的两次刷新各取各的,最后写入的留在缓存里。
-    Fetched fresh;
-    fetch_catalog_into(update_base, transport_, fresh.error, fresh.workshop, fresh.entries);
+    auto fresh = std::make_shared<Fetched>();
+    fetch_catalog_into(update_base, transport_, fresh->error, fresh->workshop, fresh->entries);
     std::lock_guard<std::mutex> lock(mu_);
     cache_ = fresh;
     cached_base_ = update_base;
     cached_at_ = steady_clock::now();
-    has_cache_ = true;
     return fresh;
 }
 
@@ -164,14 +185,14 @@ OfficialCatalog OfficialPluginCatalog::list(const std::string& data_dir,
                                             const std::string& update_base,
                                             bool refresh) {
     OfficialCatalog catalog;
-    auto source = fetched(update_base, refresh);
-    catalog.workshop = source.workshop;
-    if (!source.error.empty()) {
-        catalog.error = source.error;
+    const auto source = fetched(update_base, refresh);
+    catalog.workshop = source->workshop;
+    if (!source->error.empty()) {
+        catalog.error = source->error;
         return catalog;
     }
     const auto store = read_plugin_store(data_dir);
-    for (auto& entry : source.entries) {
+    for (auto entry : source->entries) {
         const std::string name = entry["name"].get<std::string>();
         const auto it = std::find_if(store.plugins.begin(), store.plugins.end(),
                                      [&name](const InstalledPlugin& plugin) { return plugin.name == name; });
@@ -185,6 +206,17 @@ OfficialCatalog OfficialPluginCatalog::list(const std::string& data_dir,
     return catalog;
 }
 
+std::optional<PluginIconImage> OfficialPluginCatalog::icon(const std::string& update_base,
+                                                         const std::string& key) {
+    if (!is_sha256_hex(key) || !transport_.fetch_icon) return std::nullopt;
+    const auto source = fetched(update_base, false);
+    const auto offered = std::any_of(source->entries.begin(), source->entries.end(), [&key](const json& item) {
+        return item["key"] == key && item["hasIcon"] == true;
+    });
+    if (!offered) return std::nullopt;
+    return plugin_icon_from_bytes(transport_.fetch_icon(source->workshop + "api/plugins/" + key + "/icon"));
+}
+
 InstallOutcome OfficialPluginCatalog::install(const std::string& data_dir,
                                               const std::string& update_base,
                                               const std::string& key,
@@ -195,19 +227,19 @@ InstallOutcome OfficialPluginCatalog::install(const std::string& data_dir,
         return failed;
     }
     auto source = fetched(update_base, false);
-    auto entry = std::find_if(source.entries.begin(), source.entries.end(),
+    auto entry = std::find_if(source->entries.begin(), source->entries.end(),
                               [&key](const json& item) { return item["key"] == key; });
-    if (entry == source.entries.end() && source.error.empty()) {
+    if (entry == source->entries.end() && source->error.empty()) {
         // 缓存可能早于工坊上架新版本:按最新目录再找一次。
         source = fetched(update_base, true);
-        entry = std::find_if(source.entries.begin(), source.entries.end(),
+        entry = std::find_if(source->entries.begin(), source->entries.end(),
                              [&key](const json& item) { return item["key"] == key; });
     }
-    if (!source.error.empty()) {
-        failed.error = source.error;
+    if (!source->error.empty()) {
+        failed.error = source->error;
         return failed;
     }
-    if (entry == source.entries.end()) {
+    if (entry == source->entries.end()) {
         failed.error = "This plugin is no longer in the catalog";
         return failed;
     }
@@ -219,7 +251,7 @@ InstallOutcome OfficialPluginCatalog::install(const std::string& data_dir,
     fs::create_directories(downloads, ec);
     const fs::path archive = downloads / (key + ".zip");
     remove_quietly(archive);
-    const auto response = transport_.download(source.workshop + "api/plugins/" + key + "/download", archive);
+    const auto response = transport_.download(source->workshop + "api/plugins/" + key + "/download", archive);
     if (!response.error.empty() || response.status_code != 200) {
         remove_quietly(archive);
         failed.error = response.error.empty()

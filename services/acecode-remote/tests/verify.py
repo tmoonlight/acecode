@@ -1,5 +1,6 @@
 """Exercise a published remote service against disposable storage and synthetic inputs."""
 import argparse
+import base64
 import hashlib
 import http.client
 import http.cookiejar
@@ -16,10 +17,12 @@ import uuid
 import zipfile
 
 
-def archive(path, data):
+def archive(path, data, extra=None):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as output:
         output.writestr(path, data)
+        for name, content in (extra or {}).items():
+            output.writestr(name, content)
     return buffer.getvalue()
 
 
@@ -85,6 +88,9 @@ def public_catalogs(client):
             assert len(data) == entry["bytes"] and hashlib.sha256(data).hexdigest() == entry["key"] == entry["sha256"]
             if kind == "themes":
                 assert client.request(entry["thumbnail_url"]).startswith(b"\x89PNG")
+            elif "icon_url" in entry:
+                assert entry["icon_url"] == f'{path}/{entry["key"]}/icon'
+                assert 0 < len(client.request(entry["icon_url"])) <= 1024 * 1024
         print(kind, len(entries), "verified")
     for name in ("catalog.json", "catalog-v2.json"):
         entries = client.get("/themes/" + name)["themes"]
@@ -97,26 +103,63 @@ def public_catalogs(client):
         print(name, len(entries), "verified")
 
 
-def moderation(client, data_dir):
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def seed_legacy_plugin(data_dir):
+    manifest = {"name": "legacy-fixture", "version": "1.0.0"}
+    data = archive(".acecode-plugin/plugin.json", json.dumps(manifest), {"icon.png": PNG})
+    key = hashlib.sha256(data).hexdigest()
+    folder = data_dir / "plugins" / key
+    folder.mkdir(parents=True)
+    (folder / "plugin.zip").write_bytes(data)
+    record = dict(manifest, key=key, sha256=key, bytes=len(data), status="pending",
+                  display_name=manifest["name"], imported_at="2026-01-01T00:00:00Z")
+    (folder / "record.json").write_text(json.dumps(record))
+    return key
+
+
+def moderation(client, data_dir, legacy_key):
     manifest = json.dumps({"name": "remote-fixture", "version": "1.0.0", "description": "test"})
-    data = archive(".acecode-plugin/plugin.json", manifest)
+    data = archive("plugin/.acecode-plugin/plugin.json", manifest, {"plugin/icon.png": PNG})
     key = hashlib.sha256(data).hexdigest()
     payload = multipart("test.zip", data)
     client.post("plugins", payload, 403, origin="https://other.invalid")
     assert client.post("plugins/preview", payload)["plugin"]["key"] == key
     assert client.post("plugins", payload, 201)["status"] == "pending"
     download = f"/workshop/api/plugins/{key}/download"
+    icon = f"/workshop/api/plugins/{key}/icon"
+    legacy_icon = f"/workshop/api/plugins/{legacy_key}/icon"
     client.request(download, 404)
+    client.request(icon, 404)
+    client.request(legacy_icon, 404)
     visitor = Client(client.base)
     assert key not in visitor.request("/workshop/api/plugins").decode()
     credentials = {"key": (data_dir / "admin-key.txt").read_text().strip()}
     client.post("admin/session", (json.dumps(credentials).encode(), {"Content-Type": "application/json"}))
     assert client.get("/workshop/api/admin/session")["authenticated"]
     assert client.request(download) == data
+    assert client.request(legacy_icon) == PNG
+    assert client.request(icon) == PNG
     client.post(f"admin/plugins/{key}/approve", (b"", {}))
     assert visitor.request(download) == data
+    entry = next(p for p in visitor.get("/workshop/api/plugins")["plugins"] if p["key"] == key)
+    assert entry["icon_url"] == icon
+    with visitor.opener.open(visitor.base + icon) as response:
+        assert response.headers["Content-Type"] == "image/png"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.read() == PNG
     client.post(f"admin/plugins/{key}/reject", (b"", {}))
     visitor.request(download, 404)
+    visitor.request(icon, 404)
+    for name, image in (("svg", b"<svg/>"), ("large", PNG + bytes(1024 * 1024)), ("empty", b"")):
+        manifest = json.dumps({"name": f"bad-icon-{name}", "version": "1.0.0"})
+        package = archive(".acecode-plugin/plugin.json", manifest, {"icon.png": image})
+        client.post("plugins", multipart("bad-icon.zip", package), 201)
+        bad_key = hashlib.sha256(package).hexdigest()
+        result = client.post(f"admin/plugins/{bad_key}/approve", (b"", {}))
+        assert "icon_url" not in result["plugin"]
+        visitor.request(f"/workshop/api/plugins/{bad_key}/icon", 404)
     print("moderation, origin and private access verified")
 
 
@@ -174,6 +217,7 @@ def feedback(client, data_dir, port):
 def run_local(publish):
     with tempfile.TemporaryDirectory() as temp:
         data_dir = Path(temp) / "data"
+        legacy_key = seed_legacy_plugin(data_dir)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -190,7 +234,7 @@ def run_local(publish):
                 except urllib.error.URLError:
                     time.sleep(0.1)
             public_catalogs(client)
-            moderation(client, data_dir)
+            moderation(client, data_dir, legacy_key)
             feedback(client, data_dir, port)
         finally:
             process.terminate()

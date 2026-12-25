@@ -42,7 +42,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, contexts, relo
     const context = selectionContextFromWindowSelection({ target: hostRef.current });
     if (context) sendDocumentSelection(action, context, rect ?? window.getSelection().getRangeAt(0).getBoundingClientRect());
   };
-  const words = useWordEditing({ store, hostRef, frameRef, shellRef, editable: canType, run, layout, onLayout: relayout, onUnplaced: (event) => send('actions', selectionPointerViewportRect(event)) });
+  const words = useWordEditing({ store, hostRef, frameRef, shellRef, viewportRef, editable: canType, run, layout, onLayout: relayout, onUnplaced: (event) => send('actions', selectionPointerViewportRect(event)) });
   const { swap, picked } = words;
   const { show, step } = useWordZoom({ store, content, shellRef, viewportRef, holderRef, onLayout: relayout });
 
@@ -119,7 +119,7 @@ export default function WordPreview({ api, cwd, path, sourcePath, contexts, relo
       data-desktop-context-menu-delegate={CONTEXT_MENU_DELEGATE}>
       {canType && <WordFormatBar content={content} editing={words} />}
       <div ref={frameRef} className="ace-document-frame">
-        <div ref={viewportRef} className="ace-side-docx-preview">
+        <div ref={viewportRef} className="ace-side-docx-preview" tabIndex={-1}>
           <Stage className="ace-word-stage">
             <Holder ref={holderRef} className="ace-word-holder">
               <div ref={hostRef} data-desktop-context-menu-editable />

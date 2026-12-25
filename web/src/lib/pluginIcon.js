@@ -22,7 +22,7 @@ export function createPluginIconCache({ read, createUrl = (blob) => URL.createOb
       const entry = { version, url: '', pending: null };
       entries.set(name, entry);
       entry.pending = Promise.resolve()
-        .then(() => read(name))
+        .then(() => read(name, version))
         .then((blob) => { entry.url = createUrl(blob); return entry.url; })
         .catch(() => {
           if (entries.get(name) === entry) entries.delete(name);

@@ -80,3 +80,4 @@
 - [x] 9.8 Word 预览按分页符、段前分页和分节换页,页数和每段的页码与真 Word 一致;`wordPages.test.js` 与 `test-document-preview.mjs` 覆盖
 - [x] 9.9 Word 自然排满的内容按页断开,行高照 Word 计算,每张纸有自己的页眉页脚和页码;`compare-word-pages.mjs` 与真 Word 对照,`test-word-pages.mjs` 覆盖
 - [x] 9.10 窗口或面板改了大小,停下来以后按新的大小调整一次;`test-word-pages.mjs` 覆盖
+- [x] 9.11 点击 Word 纸张左右灰区后，PageDown 和 PageUp 能滚动当前预览，保留跨段选区快捷键。用 `test-word-pages.mjs` 验证。

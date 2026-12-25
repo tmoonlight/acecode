@@ -7,6 +7,7 @@
 | `POST /feedback/` | 用户主动提交反馈，仅写入 |
 | `/workshop/`、`/workshop/admin` | 市场和审核管理 |
 | `/workshop/api/themes`、`/workshop/api/plugins` | 已公开目录、投稿和按摘要下载 |
+| `GET /workshop/api/plugins/{key}/icon` | 目录项有 `icon_url` 时可用，与下载接口共用审核权限 |
 | `/workshop/health` | 检查进程和审核状态 |
 | `/themes/catalog-v2.json`、`/themes/catalog.json` | 内置主题目录及相对资源 |
 
@@ -21,6 +22,8 @@
 单进程限制两个并发上传，每来源 IP 每分钟 20 次。收到 429 可稍后重试。收件箱上限 512 MiB 或 4096 份，磁盘预留 2 GiB，另为临时文件预留空间。收到 507 时检查 `df -h /var/lib` 和 `du -sh /var/lib/acecode-remote/feedback`，按运维要求安全转存后再重试。服务不自动删除旧反馈。
 
 ## 工坊审核
+
+工坊从插件根目录的 `icon.png`、`icon.webp` 或 `icon.jpg` 提取不超过 1 MiB 的位图。升级后首次启动会为旧包补齐 `icon.bin`，空文件代表无可用图标。原 ZIP 和审核记录保持不变。
 
 首次启动生成独立的 `admin-key.txt`，仅在服务器私有目录内读取。通过 HTTPS 访问[审核页](https://acecode.cc/workshop/admin)。管理员 Cookie 仅用于 `/workshop/`，有效期 8 小时。保管好整个数据目录，包括管理员凭据、会话密钥和发布记录。
 

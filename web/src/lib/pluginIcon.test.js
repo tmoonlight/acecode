@@ -37,6 +37,22 @@ test('版本变了重新取图', async () => {
   assert.equal(calls.length, 2);
 });
 
+test('同名目录包更新后按新包摘要取图，晚到的旧图不会覆盖新图', async () => {
+  const calls = [];
+  let finish;
+  const old = new Promise((resolve) => { finish = resolve; });
+  const cache = createPluginIconCache({
+    read: (name, key) => { calls.push([name, key]); return key === 'first' ? old : 'new'; },
+    createUrl: (value) => `blob:${value}`,
+  });
+  const pending = cache.load('demo', 'first');
+  assert.equal(await cache.load('demo', 'second'), 'blob:new');
+  finish('old');
+  await pending;
+  assert.equal(cache.peek('demo', 'second'), 'blob:new');
+  assert.deepEqual(calls, [['demo', 'first'], ['demo', 'second']]);
+});
+
 // 场景:插件没有图标,或 daemon 是旧版、报告里没有 icon 字段。期望:不发请求,画插头。
 test('没有图标时不发请求', async () => {
   const { cache, calls } = harness();
