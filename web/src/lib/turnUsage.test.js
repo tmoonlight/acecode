@@ -1,3 +1,4 @@
+import { providerLogoPath } from './providerLogos.js';
 import assert from 'node:assert/strict';
 import { buildAssistantRunDirectives } from './assistantRunDirectives.js';
 import {
@@ -57,13 +58,25 @@ function load(messages, extra = {}) {
   return loadTranscriptHistory(createTranscriptState(), { messages, busy: false, ...extra }).state;
 }
 
+run('同一轮保留各模型的厂商标志，账号模型使用模型菜单的映射', () => {
+  const models = [
+    { provider: 'openai', model: 'aurora', name: '(acecode:1) aurora' },
+    { provider: 'openai', model: 'gpt-5' },
+    { provider: 'openai', model: 'aurora', name: '(acecode:1) aurora' },
+  ];
+  const state = load([user('u'), reply('a'), timing('u', usage('u', 70500, { models }))]);
+  const round = sumTurnUsages(state.turnUsages).get('u');
+  assert.deepEqual(round.models.map(providerLogoPath), ['/acemodel.svg', '/provider-logos/openai.svg']);
+  assert.deepEqual(footers(state), [['回复 a', 70500, 'Aurora + gpt-5']]);
+});
+
 // 页面上每个末尾栏显示的内容:[所在回复的正文, 总数, 模型]。
 function footers(state) {
   const directives = buildAssistantRunDirectives(state.items, { deferLastFooter: state.busy });
   const shown = turnUsageByItemId(state.items, directives, sumTurnUsages(state.turnUsages));
   return state.items.filter((item) => shown.has(item.id)).map((item) => {
     const round = shown.get(item.id);
-    return [item.content, round.totalTokens, round.models.join(' + ')];
+    return [item.content, round.totalTokens, round.models.map((model) => model.label).join(' + ')];
   });
 }
 

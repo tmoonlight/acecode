@@ -1,4 +1,4 @@
-// 每轮回复末尾「共消耗 N Token + 模型」的核对:真实 daemon + 假模型服务 + 无头浏览器。
+// 每轮回复末尾「N Tokens + 模型」的核对:真实 daemon + 假模型服务 + 无头浏览器。
 // Run from web (after `pnpm build`):
 //   ACE_DAEMON_BINARY=<acecode 可执行文件> node scripts/test-turn-usage.mjs
 // ACE_WEB_DIST 可指定前端构建目录(默认 web/dist);ACE_SHOTS 指定目录时逐步截图。
@@ -186,7 +186,7 @@ try {
   };
   const label = (steps) => {
     const total = steps * STEP_TOKENS;
-    return `共消耗 ${total >= 10000 ? `${String(Number((total / 10000).toFixed(2)))}万` : total} Token`;
+    return `${total >= 10000 ? `${String(Number((total / 10000).toFixed(2)))}万` : total} Tokens`;
   };
   const page = await open();
   const shot = async (name, target = page) => { if (shots) await target.screenshot({ path: path.join(shots, `${name}.png`) }); };
@@ -264,7 +264,7 @@ try {
   const english = await open();
   await until(async () => (await footers(english)).length === 7, 15000);
   const text = (await footers(english))[0];
-  check('英文界面', text[1] === 'Used 6.23K tokens', JSON.stringify(text));
+  check('英文界面', text[1] === '6.23K Tokens', JSON.stringify(text));
   check('页面没有报错', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (error) {
   check('脚本跑完', false, error?.stack || error);

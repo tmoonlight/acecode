@@ -1,4 +1,4 @@
-// 每轮回复末尾的「共消耗 N Token + 模型」(仿 WorkBuddy)。
+// 每轮回复末尾的「N Tokens + 模型」(仿 WorkBuddy)。
 //
 // daemon 在每个回合结束时给出 turn_usage:用户发起的回合挂在落盘的 turn_timing 记录上,
 // 后台任务 / 目标 / 其它智能体叫醒的回合单独落一条 [Turn usage];实时另随 done 事件送达。
@@ -30,6 +30,19 @@ function isRoundStartMessage(message) {
     && !metadata?.background_task && !metadata?.inter_agent && !continuesRound(metadata);
 }
 
+function turnModel(entry) {
+  const name = String(entry?.name || entry?.model || '');
+  const label = accountModelLabel(name);
+  const managed = label !== name;
+  return {
+    label,
+    provider: String(entry?.provider || ''),
+    model: String(entry?.model || ''),
+    managed,
+    models_dev_provider_id: managed ? 'acemodel' : entry?.models_dev_provider_id,
+  };
+}
+
 function normalizeTurnUsage(raw) {
   const source = plainObject(raw);
   const turnId = String(source?.turn_id || '');
@@ -43,8 +56,8 @@ function normalizeTurnUsage(raw) {
     // 有任何一步模型服务没报用量,总数里就有估算的部分。
     estimated: source.has_data !== true,
     models: (Array.isArray(source.models) ? source.models : [])
-      .map((entry) => accountModelLabel(String(entry?.name || entry?.model || '')))
-      .filter(Boolean),
+      .map(turnModel)
+      .filter((model) => model.label),
   };
 }
 
@@ -122,7 +135,11 @@ export function sumTurnUsages(usages) {
     const round = rounds.get(usage.roundId) || { totalTokens: 0, estimated: false, models: [] };
     round.totalTokens += usage.totalTokens;
     round.estimated = round.estimated || usage.estimated;
-    for (const model of usage.models) if (!round.models.includes(model)) round.models.push(model);
+    for (const model of usage.models) {
+      if (!round.models.some((item) => item.label === model.label && item.provider === model.provider)) {
+        round.models.push(model);
+      }
+    }
     rounds.set(usage.roundId, round);
   }
   return rounds;
