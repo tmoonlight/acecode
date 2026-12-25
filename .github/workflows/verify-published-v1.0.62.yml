@@ -1,0 +1,64 @@
+name: Verify published Linux v1.0.62 upgrades
+'on':
+  push:
+    branches: [codex/verify-upgrade-v1.0.62]
+    paths: [.github/workflows/verify-published-v1.0.62.yml]
+permissions: {}
+jobs:
+  linux-upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            machine: x86_64
+            arch: x64
+            old_hash: b0bdf866ca66d1e628cbe34fa8ef25752002902261b2499d832cd4998badf16b
+            new_hash: f9eae74e50dae890d1b79fed5788d1096978d8f6f33a3452d2b05cfb39e465f4
+          - os: ubuntu-22.04-arm
+            machine: aarch64
+            arch: arm64
+            old_hash: 5afb706d611269f12c2601085dd316dc9d1f0c6047bc459ce331683079497f07
+            new_hash: cb77a19c2906fdd388b4ac7dbd84d754c77c4ab3d8999c15d62f4d058743cbde
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      MACHINE: ${{ matrix.machine }}
+      ARCH: ${{ matrix.arch }}
+      OLD_SHA: ${{ matrix.old_hash }}
+      NEW_SHA: ${{ matrix.new_hash }}
+    steps:
+      - name: Check an installed 1.0.61 updates to 1.0.62 using the public updater
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          cd "$(mktemp -d)"
+          export HOME="$PWD/profile"
+          mkdir -p "$HOME/.acecode"
+          for version in 1.0.61 1.0.62; do
+            file="acecode-$version-linux-$ARCH-update.zip"
+            curl --fail --silent --show-error --location --retry 3 -o "$file" "https://github.com/tmoonlight/acecode/releases/download/v$version/$file"
+            sum="$OLD_SHA"
+            if [[ "$version" == 1.0.62 ]]; then sum="$NEW_SHA"; fi
+            echo "$sum  $file" | sha256sum -c -
+          done
+          cat > "$HOME/.acecode/config.json" <<'JSON'
+          {"language":"en","migrations":{"disable_sandbox_once":true},"sandbox":{"enabled":true},"upgrade":{"base_url":"https://acecode.cc/"}}
+          JSON
+          cp "$HOME/.acecode/config.json" config.before
+          unzip -q "acecode-1.0.61-linux-$ARCH-update.zip" -d install
+          binary="$PWD/install/acecode-linux-$ARCH/acecode"
+          test "$("$binary" --version)" = 'acecode v1.0.61'
+          "$binary" update | tee update.log
+          for name in acecode acecode-desktop acecode-computer-use; do
+            unzip -p "acecode-1.0.62-linux-$ARCH-update.zip" "acecode-linux-$ARCH/$name" | cmp - "$(dirname "$binary")/$name"
+            test -x "$(dirname "$binary")/$name"
+          done
+          test "$("$binary" --version)" = 'acecode v1.0.62'
+          backup="$(sed -nE 's/^[[:space:]]*Backup[[:space:]]*:[[:space:]]*(.*)$/\1/p' update.log | tail -1)"
+          test -n "$backup"
+          test "$("$backup/acecode" --version)" = 'acecode v1.0.61'
+          cmp "$HOME/.acecode/config.json" config.before
+          "$binary" --validate-models-registry
+          echo "Verified $MACHINE upgrade from 1.0.61 to 1.0.62, all three binaries, user settings and backup."
