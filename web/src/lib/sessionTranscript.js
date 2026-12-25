@@ -8,6 +8,9 @@ import { normalizeSwarmMode } from './swarmMode.js';
 import { presentInterAgentMessage } from './interAgentMessage.js';
 import { presentBackgroundTaskMessage } from './backgroundTaskMessage.js';
 import { transcriptTimestampMs, withInferredHistoryTimestamps } from './timestamps.js';
+import {
+  addLiveTurnUsage, appendTurnUsages, collectTurnUsages, dropTurnUsages, lastRoundId, prependTurnUsages, retainTurnUsages,
+} from './turnUsage.js';
 import { fallbackToolSummary } from './toolSummaryFallback.js';
 import { normalizeToolInvocationItems } from './transcriptProjection.js';
 import { createSingleWriterStore } from './singleWriterStore.js';
@@ -299,6 +302,7 @@ function cloneState(state) {
     toolMap: cloneToolMap(state.toolMap),
     turnTimings: cloneTurnTimings(state.turnTimings),
     turnNetDiffs: cloneTurnNetDiffs(state.turnNetDiffs),
+    turnUsages: Array.isArray(state.turnUsages) ? state.turnUsages : [],
     tokenUsage: cloneTokenUsage(state.tokenUsage),
     goal: cloneGoal(state.goal),
     todos: cloneTodos(state.todos),
@@ -1045,6 +1049,8 @@ function visibleTranscriptMessages(messages) {
   return messages
     .map((m, index) => (m && typeof m === 'object' ? { ...m, __messageOrdinal: m.message_ordinal ?? m.__messageOrdinal ?? (m.message_position == null ? index : null) } : m))
     .filter((m) => !m?.is_meta && !m?.metadata?.hidden_goal_context)
+    // 后台任务等叫醒的回合单独落的用量记录(lib/turnUsage.js);挂在 turn_timing 上的随那条一起隐藏。
+    .filter((m) => m?.role !== 'system' || !m?.metadata?.turn_usage)
     // 蜂群模式（网状）的 agent 间信封、后台任务通知都落盘为 user 角色,界面上显示成系统提示行。
     .map(presentInterAgentMessage)
     .map(presentBackgroundTaskMessage);
@@ -1422,6 +1428,7 @@ export function createTranscriptState(overrides = {}) {
     toolMap: new Map(),
     turnTimings: new Map(),
     turnNetDiffs: new Map(),
+    turnUsages: [],
     nextItemId: 1,
     error: '',
     tokenUsage: null,
@@ -1472,6 +1479,9 @@ export function reduceTranscriptEvent(state, msg) {
 
   markEventSeqApplied(next, msg);
 
+  // busy_changed 先到,下面会把随后的 done 当成重复的收尾丢掉,用量要在这之前取。
+  if (t === 'done') next.turnUsages = addLiveTurnUsage(next.turnUsages, p.turn_usage, next.items);
+
   const terminalTurnId = String(p.turn_id || '');
   if ((t === 'done' || (t === 'busy_changed' && !p.busy)) && terminalTurnId &&
       (terminalTurnId === next.lastTerminalTurnId ||
@@ -1491,6 +1501,7 @@ export function reduceTranscriptEvent(state, msg) {
       next.items = applyTurnMetadataToItems(
         historyItemsFromMessages(next, messages), turnTimings, turnNetDiffs);
       preserveAcceptedInputs(next, current);
+      next.turnUsages = retainTurnUsages(next.turnUsages, next.items);
       // 标题不从消息正文现推:title / summary 只认服务端(session_updated 与
       // messages 快照),否则顶部标题会变成最后一条 user 消息的全文,与侧栏不一致。
       next.tokenUsage = null;
@@ -1507,6 +1518,7 @@ export function reduceTranscriptEvent(state, msg) {
         next.turnTimings.delete(item.messageId);
         next.turnNetDiffs.delete(item.messageId);
       }
+      next.turnUsages = dropTurnUsages(next.turnUsages, next.items.slice(from));
       next.items = next.items.slice(0, from);
       next.streamingId = null;
       next.trajectoryPartial = null;
@@ -2103,6 +2115,9 @@ export function mergeTranscriptHistoryPage(state, data = {}, direction = 'before
   const added = historyItemsFromMessages(next, split.messages);
   for (const [key, value] of split.turnTimings) next.turnTimings.set(key, value);
   for (const [key, value] of split.turnNetDiffs) next.turnNetDiffs.set(key, value);
+  next.turnUsages = direction === 'before'
+    ? prependTurnUsages(next.turnUsages, messages)
+    : appendTurnUsages(next.turnUsages, messages, lastRoundId(next.items));
   next.items = messages.length === 0 ? current.items : applyTurnMetadataToItems(
     direction === 'before' ? [...added, ...current.items] : [...current.items, ...added],
     next.turnTimings, next.turnNetDiffs,
@@ -2259,6 +2274,7 @@ export function loadTranscriptHistory(state, data = {}, requestState = state) {
 
   next.turnTimings = turnTimings;
   next.turnNetDiffs = turnNetDiffs;
+  next.turnUsages = collectTurnUsages(data.messages).usages;
   next.items = applyTurnMetadataToItems(
     historyItemsFromMessages(next, msgs), turnTimings, turnNetDiffs);
 

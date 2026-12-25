@@ -312,6 +312,10 @@ void TurnRunner::run(TurnContext& turn, const UserInput& input, bool hidden_goal
         steps_.start(current_model_step);
         steps_.request(
             session_, current_model_step, provider_snapshot, bundle, context_window_.load());
+        turn.usage.step_model = {
+            provider_snapshot->name(), provider_snapshot->model(),
+            session_ ? session_->model_preset_for(provider_snapshot->name(), provider_snapshot->model())
+                     : std::string{}};
         TurnModelStepSink sink(turn, usage_, steps_, session_);
         auto provider_result = stream_.collect(
             provider_snapshot, bundle, emit_agent_progress, current_model_step, sink, session_);

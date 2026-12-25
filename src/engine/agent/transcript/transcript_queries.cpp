@@ -6,6 +6,7 @@
 #include "session/session_rewind.hpp"
 #include "session/tool_metadata_codec.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 #include "session/turn_net_diff.hpp"
 #include "agent/event_payload/message_payload.hpp"
 
@@ -20,7 +21,8 @@ namespace acecode::agent::detail {
 bool is_transcript_bookkeeping(const ChatMessage& message) {
     return message.is_meta || is_file_checkpoint_message(message) ||
            is_compact_checkpoint_message(message) ||
-           is_turn_timing_message(message) || is_turn_net_diff_message(message) ||
+           is_turn_timing_message(message) || is_turn_usage_message(message) ||
+           is_turn_net_diff_message(message) ||
            is_recorded_background_notice(message.metadata) ||
            web::is_hidden_goal_context_message(message);
 }
@@ -45,7 +47,7 @@ nlohmann::json build_transcript_replace_payload(
         if (is_file_checkpoint_message(msg)) continue;
         if (is_compact_checkpoint_message(msg)) continue;
         if (is_content_replacement_message(msg)) continue;
-        if (is_turn_timing_message(msg)) continue;
+        if (is_turn_timing_message(msg) || is_turn_usage_message(msg)) continue;
         if (web::is_hidden_goal_context_message(msg)) continue;
         arr.push_back(web::chat_message_to_payload_json(msg));
     }

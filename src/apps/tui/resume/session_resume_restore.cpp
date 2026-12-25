@@ -7,6 +7,7 @@
 #include "session/session_rewind.hpp"
 #include "session/tool_result_storage.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 #include "agent/agent_loop.hpp"
 #include "tool/tool_executor.hpp"
 #include "tui/tui_state.hpp"
@@ -107,7 +108,7 @@ void append_resumed_session_messages(const std::vector<ChatMessage>& messages,
         if (is_content_replacement_message(msg)) {
             continue;
         }
-        if (is_turn_timing_message(msg)) {
+        if (is_turn_timing_message(msg) || is_turn_usage_message(msg)) {
             continue;
         }
         if (is_compact_checkpoint_message(msg)) {

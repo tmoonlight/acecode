@@ -121,6 +121,9 @@ public:
                                 const std::optional<std::string>& reasoning_effort,
                                 bool persist_immediately = false);
     std::string current_model_preset() const;
+    // The preset name while it still describes this model; empty after the
+    // session moved on to another one during the request.
+    std::string model_preset_for(const std::string& provider, const std::string& model) const;
 
     // End current session (mark it done) so next on_message starts a new one.
     // flush_meta=false:手里的 meta 已经过时(别处刚归档或删除了会话),不要写回去。

@@ -7,15 +7,24 @@
 #include "session/session_manager.hpp"
 #include "session/token_tracker.hpp"
 #include "tool/tool_executor.hpp"
+#include <algorithm>
 
 namespace acecode::agent {
 using detail::accumulate_turn_usage;
 using detail::model_step_usage_to_json;
 
+void TurnUsageRecord::add(const TokenUsage& usage) {
+    accumulate_turn_usage(aggregate, initialized, usage);
+    if (step_model.model.empty()) return;
+    if (std::find(models.begin(), models.end(), step_model) == models.end()) {
+        models.push_back(step_model);
+    }
+}
+
 void TurnUsageAccountant::accept(TurnUsageRecord& record, const TokenUsage& usage,
                                  SessionManager* session) {
     const auto callbacks = callbacks_.snapshot();
-    accumulate_turn_usage(record.aggregate, record.initialized, usage);
+    record.add(usage);
     context_tokens_.store(usage.total_tokens > 0 ? usage.total_tokens : usage.prompt_tokens,
                           std::memory_order_relaxed);
     goal_.account_usage(session, usage.total_tokens, false);
@@ -46,8 +55,7 @@ TokenUsage TurnUsageAccountant::estimate(TurnUsageRecord& record,
     estimated_usage.context_breakdown = reconcile_context_usage_breakdown(
         bundle.context_usage_estimate,
         estimated_usage.prompt_tokens);
-    accumulate_turn_usage(
-        record.aggregate, record.initialized, estimated_usage);
+    record.add(estimated_usage);
     goal_.account_usage(session, estimated_usage.total_tokens, false);
     if (callbacks.on_usage) callbacks.on_usage(estimated_usage);
     if (session) session->record_token_usage(estimated_usage);

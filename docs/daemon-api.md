@@ -7051,6 +7051,35 @@ transition, `busy_changed` includes the turn-wide usage summary:
 ```
 
 The following `done` frame repeats the same `outcome`, `turn_id`, and `usage`.
+When the turn charged any tokens it also carries `turn_usage`, exactly as
+persisted for the transcript:
+
+```json
+{
+  "turn_id": "initial-user-message-uuid",
+  "user_message_uuid": "initial-user-message-uuid",
+  "completed_at_ms": 1798164000000,
+  "models": [{"provider": "openai", "model": "gpt-5.6", "name": "My GPT"}],
+  "prompt_tokens": 44100,
+  "completion_tokens": 2100,
+  "total_tokens": 46200,
+  "cache_read_tokens": 32000,
+  "cache_write_tokens": 0,
+  "reasoning_tokens": 500,
+  "has_data": true
+}
+```
+
+`models` lists every model that answered a step, in order of first use; `name`
+is the saved-model name and is omitted when there was none. A turn the user
+started stores this object as `metadata.turn_usage` on its `turn_timing` record.
+A turn started by a background task, a goal or another agent omits
+`user_message_uuid` and stores a stand-alone `[Turn usage]` record
+(`role: "system"`, `metadata.transcript_only: true`) instead, because such turns
+write no `turn_timing`. Clients must hide that record and should identify a turn
+by `turn_id` plus `completed_at_ms`: a replayed `done` repeats both, while
+retrying the same message reuses only the `turn_id`. See
+[web-chat/turn-usage.md](web-chat/turn-usage.md).
 The summary adds every accounted model step in the turn, including tool-call
 round trips. It is not another incremental delta to add to preceding `usage`
 or `model_step_finish` events. `has_data` is true only when at least one model

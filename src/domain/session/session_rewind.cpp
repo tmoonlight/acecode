@@ -3,6 +3,7 @@
 #include "session_recent_activity.hpp"
 #include "turn_net_diff.hpp"
 #include "turn_timing.hpp"
+#include "turn_usage.hpp"
 #include "utils/uuid.hpp"
 
 #include <algorithm>
@@ -60,7 +61,7 @@ std::string collapse_ws(std::string s) {
 bool is_non_conversational_record(const ChatMessage& msg) {
     if (msg.is_meta) return true;
     if (is_file_checkpoint_message(msg)) return true;
-    if (is_turn_timing_message(msg)) return true;
+    if (is_turn_timing_message(msg) || is_turn_usage_message(msg)) return true;
     if (is_turn_net_diff_message(msg)) return true;
     return false;
 }

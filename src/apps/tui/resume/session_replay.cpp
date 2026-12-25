@@ -13,6 +13,7 @@
 #include "session/output_attachments.hpp"
 #include "session/turn_net_diff.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 #include "tool/ask_user_question_tool.hpp"
 #include "tool/tool_executor.hpp"
 #include "llm/text_preamble_tags.hpp"
@@ -79,7 +80,7 @@ std::vector<TuiState::Message> replay_session_messages(
         if (is_content_replacement_message(msg)) {
             continue;
         }
-        if (is_turn_timing_message(msg)) {
+        if (is_turn_timing_message(msg) || is_turn_usage_message(msg)) {
             continue;
         }
         if (is_turn_net_diff_message(msg)) {

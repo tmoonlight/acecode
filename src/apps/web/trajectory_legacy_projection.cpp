@@ -6,6 +6,7 @@
 #include "session/tool_result_storage.hpp"
 #include "session/turn_net_diff.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 
 #include <algorithm>
 #include <unordered_map>
@@ -122,6 +123,7 @@ LegacyTrajectoryPage project_legacy_trajectory_covered(
         if (is_file_checkpoint_message(message) ||
             is_compact_checkpoint_message(message) ||
             is_content_replacement_message(message) ||
+            is_turn_usage_message(message) ||
             is_turn_net_diff_message(message)) {
             continue;
         }

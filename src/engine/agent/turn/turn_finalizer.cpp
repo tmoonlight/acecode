@@ -16,6 +16,7 @@
 #include "session/system_notice.hpp"
 #include "session/thread_goal_store.hpp"
 #include "session/turn_net_diff.hpp"
+#include "session/turn_usage.hpp"
 #include "tool/tool_executor.hpp"
 #include "utils/abort_signal.hpp"
 #include "utils/encoding.hpp"
@@ -44,6 +45,7 @@ struct TurnFinalizer::Frame {
     std::string turn_id;
     nlohmann::json idle;
     nlohmann::json done;
+    std::optional<TurnUsageSummary> usage;
 };
 
 TurnFinalizer::TurnFinalizer(TurnFinalizerServices services)
@@ -65,20 +67,20 @@ TurnFinalizer::TurnFinalizer(TurnFinalizerServices services)
 
 void TurnFinalizer::normal(TurnContext& turn, int max_iterations,
     LifetimeRef<TrajectoryRecorder> trajectory) {
-    Frame frame{Mode::Normal, &turn, true, max_iterations, {}, trajectory, {}, {}, {}};
+    Frame frame{Mode::Normal, &turn, true, max_iterations, {}, trajectory, {}, {}, {}, {}};
     run(frame);
 }
 void TurnFinalizer::hook_blocked(TurnContext& turn, const std::string& reason,
     LifetimeRef<TrajectoryRecorder> trajectory) {
     Frame frame{Mode::Hook, &turn, true, 0, "[Hook blocked prompt] " + reason,
-        trajectory, {}, {}, {}};
+        trajectory, {}, {}, {}, {}};
     run(frame);
 }
 void TurnFinalizer::recover(TurnContext* turn, const char* detail, bool chat,
     LifetimeRef<TrajectoryRecorder> trajectory) {
     const std::string error = "[Error] Task failed: " + ensure_utf8(detail);
     LOG_ERROR(error);
-    Frame frame{Mode::Recovery, turn, chat, 0, error, trajectory, {}, {}, {}};
+    Frame frame{Mode::Recovery, turn, chat, 0, error, trajectory, {}, {}, {}, {}};
     run(frame);
 }
 
@@ -143,6 +145,8 @@ void TurnFinalizer::step(Step selected, Frame& frame) {
             frame.idle["usage"] = usage;
             frame.done["turn_id"] = frame.turn_id;
             frame.done["usage"] = usage;
+            // Exactly what was persisted, so a live page and a reload agree.
+            if (frame.usage) frame.done[kTurnUsageMetadataKey] = encode_turn_usage(*frame.usage);
         }
         break;
     }
@@ -230,10 +234,17 @@ void TurnFinalizer::prepare_normal(Frame& frame) {
         }
     }
 
+    const auto completed_at_ms = now_epoch_ms();
+    if (turn.usage.aggregate.total_tokens > 0) {
+        frame.usage = TurnUsageSummary{turn_info.active_turn_id, turn_info.turn_user_uuid,
+            completed_at_ms, turn.usage.aggregate, turn.usage.models};
+    }
     if (turn_info.visible_timed_turn) {
         transcript_.append_turn_timing_record(session_manager_,
-            turn_info.turn_user_uuid, turn_info.turn_started_at_ms, now_epoch_ms(),
-            turn_timing_status);
+            turn_info.turn_user_uuid, turn_info.turn_started_at_ms, completed_at_ms,
+            turn_timing_status, frame.usage ? &*frame.usage : nullptr);
+    } else if (frame.usage) {
+        transcript_.append_turn_usage_record(session_manager_, *frame.usage);
     }
 
     if (abort_signal_.raw()) {

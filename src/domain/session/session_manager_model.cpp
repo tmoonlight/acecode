@@ -98,4 +98,10 @@ std::string SessionManager::current_model_preset() const {
     return model_preset_;
 }
 
+std::string SessionManager::model_preset_for(const std::string& provider,
+                                             const std::string& model) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return provider_name_ == provider && model_name_ == model ? model_preset_ : std::string{};
+}
+
 } // namespace acecode

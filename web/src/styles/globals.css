@@ -4835,6 +4835,30 @@ a.ace-thread-link:focus-visible {
   .ace-chat-tail-progress { --ace-chat-tail-dot-lift: -1.5px; }
 }
 
+/* 回复末尾栏里的本轮用量与模型(TurnUsage.jsx)。窄屏时只截断模型名。 */
+.ace-turn-usage {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-right: 4px;
+  font-size: var(--ace-font-size-10);
+  font-variant-numeric: tabular-nums;
+  color: var(--ace-fg-mute);
+  white-space: nowrap;
+}
+.ace-turn-usage > span { flex: none; }
+.ace-turn-usage > .ace-turn-usage-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ace-turn-usage + span {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* hover actions on chat messages (复制 / 分叉) */
 .ace-msg-actions {
   flex: 0 0 auto;

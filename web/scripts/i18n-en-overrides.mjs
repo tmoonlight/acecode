@@ -3451,6 +3451,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "改列宽行高": "Resize columns or rows",
   "使用“引用元素”在聊天提示中引用 UI 元素。": "Use Quote element to reference UI elements in chat prompts.",
   "退出批注": "Exit annotation",
+  "共消耗 {{p0}} Token": "Used {{p0}} tokens",
+  "共消耗约 {{p0}} Token": "Used about {{p0}} tokens",
   "文件在别处改过，请再试一次": "The file changed elsewhere. Try again.",
   "已引用": "Quoted",
   "已引用 {{p0}}": "Quoted {{p0}}",

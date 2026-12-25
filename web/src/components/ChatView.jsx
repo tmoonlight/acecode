@@ -287,6 +287,7 @@ import { buildCurrentSessionDesktopFeedbackPayload } from '../lib/desktopFeedbac
 import { buildWorktreeIntent, sessionStartedForWorktree } from '../lib/gitSessionPill.js';
 import { fileTreeRefreshKeyFromItems } from '../lib/fileTreeRefresh.js';
 import { buildAssistantRunDirectives } from '../lib/assistantRunDirectives.js';
+import { sumTurnUsages, turnUsageByItemId } from '../lib/turnUsage.js';
 import { notifySessionListChanged } from '../lib/sessionListEvents.js';
 import {
   MIN_CHAT_WIDTH,
@@ -1341,6 +1342,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const assistantRunDirectives = useMemo(
     () => buildAssistantRunDirectives(renderedItems, { deferLastFooter: busy }),
     [renderedItems, busy],
+  );
+  // 每轮回复末尾栏里的用量与模型(lib/turnUsage.js)。
+  const turnUsageRounds = useMemo(() => sumTurnUsages(transcript.turnUsages), [transcript.turnUsages]);
+  const turnUsages = useMemo(
+    () => turnUsageByItemId(renderedItems, assistantRunDirectives, turnUsageRounds),
+    [renderedItems, assistantRunDirectives, turnUsageRounds],
   );
   const itemsRef = useRef(renderedItems);
   const stickyRafRef = useRef(0);
@@ -7765,6 +7772,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             items={windowedItems}
             messageAutoCollapse={messageAutoCollapse}
             assistantRunDirectives={assistantRunDirectives}
+            turnUsages={turnUsages}
             expandedActivityKeys={expandedActivityKeys}
             collapsedMediaKeys={collapsedMediaKeys}
             onToggleActivity={toggleActivitySummary}

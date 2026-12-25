@@ -10,6 +10,7 @@ namespace acecode {
 struct AgentCallbacks;
 class EventDispatcher;
 class SessionManager;
+struct TurnUsageSummary;
 }
 
 namespace acecode::agent {
@@ -25,7 +26,8 @@ public:
                           nlohmann::json metadata, nlohmann::json content_parts);
     void append_turn_timing_record(SessionManager* session, const std::string& user_message_uuid,
                                    std::int64_t started_at_ms, std::int64_t completed_at_ms,
-                                   const std::string& status);
+                                   const std::string& status, const TurnUsageSummary* usage = nullptr);
+    void append_turn_usage_record(SessionManager* session, const TurnUsageSummary& usage);
     void append_tool_user_prompt(SessionManager* session, const std::string& content,
                                  const std::string& display_text, const std::string& source_tool);
     void emit_system_message(const std::string& content, nlohmann::json metadata);

@@ -41,6 +41,7 @@ import { pasteBlockTextSource, pasteBlocksOf, pastedTextTitle } from '../lib/pas
 import { composerContentMessagePreview, userMessageTextPreview } from '../lib/userMessagePreview.js';
 import { AttachmentTextLoaderContext } from './AttachmentTextLoaderContext.jsx';
 import { PastedTextCard } from './PastedTextCard.jsx';
+import { TurnUsage } from './TurnUsage.jsx';
 import { PastedTextDialog } from './PastedTextDialog.jsx';
 import { extractSessionReferences } from '../lib/sessionReference.js';
 import {
@@ -493,6 +494,7 @@ function AssistantBubble({
   showFooter,
   showAceCodeAvatar,
   annotationPresentations,
+  turnUsage,
 }) {
   // 按块渲染(而非全文一次 dangerouslySetInnerHTML):流式追加时只有尾部
   // 块的 HTML 字符串变化,前缀块被 React 的字符串比较跳过,DOM 保持不动。
@@ -587,6 +589,7 @@ function AssistantBubble({
                 forkLoading={forkLoading}
               />
             )}
+            <TurnUsage usage={turnUsage} />
             {ts != null && <span className="text-[10px] text-fg-mute font-normal">{relativeTime(ts)}</span>}
           </div>
         )}
@@ -641,6 +644,7 @@ function ErrorRow({
   forkPending,
   forkLoading,
   showFooter,
+  turnUsage,
 }) {
   return (
     <div className="group self-stretch flex flex-col gap-0.5">
@@ -656,6 +660,7 @@ function ErrorRow({
             forkPending={forkPending}
             forkLoading={forkLoading}
           />
+          <TurnUsage usage={turnUsage} />
           {ts != null && <span className="text-[10px] text-fg-mute font-normal">{relativeTime(ts)}</span>}
         </div>
       )}
@@ -683,6 +688,7 @@ export const Message = memo(function Message({
   showAceCodeAvatar = false,
   messageAutoCollapse = true,
   annotationPresentations = null,
+  turnUsage = null,
 }) {
   useTranslation();
   // normalize 对 text 部件逐字符归一换行;超长旧消息不能每次渲染都重跑一遍。
@@ -725,7 +731,8 @@ export const Message = memo(function Message({
                              continuation={continuation}
                              showFooter={showFooter}
                              showAceCodeAvatar={showAceCodeAvatar}
-                             annotationPresentations={annotationPresentations} />;
+                             annotationPresentations={annotationPresentations}
+                             turnUsage={turnUsage} />;
   }
   if (role === 'error') {
     return <ErrorRow
@@ -736,6 +743,7 @@ export const Message = memo(function Message({
       forkPending={forkPending}
       forkLoading={forkLoading}
       showFooter={showFooter}
+      turnUsage={turnUsage}
     />;
   }
   return <SystemRow role={role} content={content} metadata={metadata} />;

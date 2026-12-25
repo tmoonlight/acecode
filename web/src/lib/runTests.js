@@ -42,6 +42,7 @@ import './homeComposerDraftStore.test.js';
 import './homeIntentPrompts.test.js';
 import './followUpPrompt.test.js';
 import './turnTimingCatchup.test.js';
+import './turnUsage.test.js';
 import './composerPromptReplacement.test.js';
 import './homeComposerDraftLifecycle.test.js';
 import './composerGoal.test.js';

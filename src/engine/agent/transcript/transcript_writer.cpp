@@ -10,6 +10,7 @@
 #include "session/session_rewind.hpp"
 #include "session/session_storage.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 #include "utils/logger.hpp"
 #include "utils/uuid.hpp"
 #include <algorithm>
@@ -85,7 +86,8 @@ void TranscriptWriter::dispatch_message(const std::string& role,
 void TranscriptWriter::append_turn_timing_record(SessionManager* session, const std::string& user_message_uuid,
                                           std::int64_t started_at_ms,
                                           std::int64_t completed_at_ms,
-                                          const std::string& status) {
+                                          const std::string& status,
+                                          const TurnUsageSummary* usage) {
     if (user_message_uuid.empty()) return;
     TurnTimingRecord timing;
     timing.user_message_uuid = user_message_uuid;
@@ -95,6 +97,7 @@ void TranscriptWriter::append_turn_timing_record(SessionManager* session, const 
     timing.status = status;
 
     ChatMessage msg = make_turn_timing_message(timing, SessionStorage::now_iso8601());
+    if (usage) msg.metadata[kTurnUsageMetadataKey] = encode_turn_usage(*usage);
     history_.append(msg);
     if (session) {
         session->on_message(msg);
@@ -108,6 +111,12 @@ void TranscriptWriter::append_turn_timing_record(SessionManager* session, const 
              {"outcome", timing.status}},
             timing.completed_at_ms);
     }
+}
+
+void TranscriptWriter::append_turn_usage_record(SessionManager* session, const TurnUsageSummary& usage) {
+    ChatMessage msg = make_turn_usage_message(usage, SessionStorage::now_iso8601());
+    history_.append(msg);
+    if (session) session->on_message(msg);
 }
 
 void TranscriptWriter::append_tool_user_prompt(SessionManager* session, const std::string& content,

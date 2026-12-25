@@ -33,6 +33,7 @@ import { ActivityLine } from './ActivityLine.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Message, MessageActions } from './Message.jsx';
+import { TurnUsage } from './TurnUsage.jsx';
 import { ReasoningBlock } from './ReasoningBlock.jsx';
 import { SubagentAvatars } from './PixelAvatar.jsx';
 import { SubagentAgentRows, SubagentGroupBlock } from './SubagentGroupBlock.jsx';
@@ -202,6 +203,7 @@ export function CompletionSummaryBlock({
   forkLoading = false,
   showFooter = true,
   showQuestion = false,
+  turnUsage = null,
 }) {
   const summaryText = completionSummaryText(item);
   const external = useExternalContent();
@@ -251,6 +253,7 @@ export function CompletionSummaryBlock({
             forkPending={forkPending}
             forkLoading={forkLoading}
           />
+          <TurnUsage usage={turnUsage} />
           {item?.ts != null && (
             <span className="text-[10px] text-fg-mute font-normal">{relativeTime(item.ts)}</span>
           )}
@@ -267,6 +270,7 @@ export function TerminationNoticeBlock({
   forkLoading = false,
   forkMessageId = '',
   showFooter = false,
+  turnUsage = null,
 }) {
   const content = item?.content || '任务已终止';
   return (
@@ -283,6 +287,7 @@ export function TerminationNoticeBlock({
             forkPending={forkPending}
             forkLoading={forkLoading}
           />
+          <TurnUsage usage={turnUsage} />
           {item?.ts != null && (
             <span className="text-[10px] text-fg-mute font-normal">{relativeTime(item.ts)}</span>
           )}
@@ -317,6 +322,7 @@ function TranscriptItem({
   messageAutoCollapse,
   annotationPresentations,
   activeNextStepItemId,
+  turnUsage,
 }) {
   const renderKind = transcriptRenderKind(item);
 
@@ -335,6 +341,7 @@ function TranscriptItem({
           forkLoading={capabilities.forkMessages && forkingMessageId !== '' && forkingMessageId === forkMessageId}
           forkMessageId={forkMessageId}
           showFooter={!nested && capabilities.showMessageFooters && directive?.showFooter === true}
+          turnUsage={turnUsage}
         />
       </div>
     );
@@ -357,6 +364,7 @@ function TranscriptItem({
             && forkingMessageId === String(item.messageId || '')}
           showFooter={!nested && capabilities.showMessageFooters && directive?.showFooter === true}
           showQuestion={hasNextStepQuestion(item) && item.id !== activeNextStepItemId}
+          turnUsage={turnUsage}
         />
       </div>
     );
@@ -516,6 +524,7 @@ function TranscriptItem({
           annotationPresentations={capabilities.showSelectionAnnotations
             ? annotationPresentations
             : undefined}
+          turnUsage={turnUsage}
         />
       )}
     </div>
@@ -548,6 +557,7 @@ export function TranscriptItems({
   annotationPresentations,
   renderBeforeItem,
   activeNextStepItemId = '',
+  turnUsages = EMPTY_MAP,
 }) {
   const list = Array.isArray(items) ? items : EMPTY_ITEMS;
   const generatedDirectives = useMemo(
@@ -594,6 +604,7 @@ export function TranscriptItems({
           messageAutoCollapse={messageAutoCollapse}
           annotationPresentations={annotationPresentations}
           activeNextStepItemId={activeNextStepItemId}
+          turnUsage={turnUsages.get(item?.id)}
         />
       </Fragment>
     );

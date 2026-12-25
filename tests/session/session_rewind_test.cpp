@@ -4,6 +4,7 @@
 #include "session/session_rewind.hpp"
 #include "session/turn_net_diff.hpp"
 #include "session/turn_timing.hpp"
+#include "session/turn_usage.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -240,6 +241,24 @@ TEST(SessionRewindForkAnchor, SkipsTurnTimingAndNetDiffRecords) {
     ASSERT_TRUE(acecode::is_turn_net_diff_message(messages[3]));
 
     const auto anchor = resolve_fork_anchor_index(messages, 4);
+    ASSERT_TRUE(anchor.has_value());
+    EXPECT_EQ(*anchor, 1u);
+}
+
+// 场景:后台任务叫醒的回合结束后落了一条单独的用量记录,用户接着提问,再从这条提问分叉。
+// 期望:和计时记录一样跳过它,停在模型的回复上;否则分叉出的会话末尾会显示一行内部记录。
+TEST(SessionRewindForkAnchor, SkipsStandaloneTurnUsageRecord) {
+    acecode::TurnUsageSummary usage;
+    usage.turn_id = "wake";
+    usage.usage.total_tokens = 10;
+    std::vector<ChatMessage> messages;
+    messages.push_back(user("first"));
+    messages.push_back(assistant("summary"));
+    messages.push_back(acecode::make_turn_usage_message(usage, "2026-12-25T00:00:00Z"));
+    messages.push_back(user("second"));
+
+    ASSERT_TRUE(acecode::is_turn_usage_message(messages[2]));
+    const auto anchor = resolve_fork_anchor_index(messages, 3);
     ASSERT_TRUE(anchor.has_value());
     EXPECT_EQ(*anchor, 1u);
 }
