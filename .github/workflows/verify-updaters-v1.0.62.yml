@@ -1,0 +1,126 @@
+name: Check v1.0.62 Windows startup and Linux update packages
+'on':
+  push:
+    branches: [codex/verify-upgrade-v1.0.62]
+    paths: [.github/workflows/verify-updaters-v1.0.62.yml]
+permissions:
+  actions: read
+jobs:
+  windows-seed:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Download the original tagged Windows updater
+        uses: actions/download-artifact@v4
+        with:
+          name: acecode-windows-x64
+          path: ${{ runner.temp }}/release
+          run-id: 51793040567
+          github-token: ${{ github.token }}
+          repository: tmoonlight/acecode
+      - name: Verify the Windows x64 ZIP, skill upgrade, managed hook repair and local edits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location (Join-Path $env:RUNNER_TEMP 'release')
+          Rename-Item -LiteralPath acecode-windows-x64.zip -NewName update.zip
+          if ((Get-FileHash update.zip -Algorithm SHA256).Hash -ne '4848c70b2d09ed845ca82e96b6adbb3141f6cac6596ba69ed60cd90a411724b4') { throw "Wrong update ZIP" }
+          Expand-Archive -LiteralPath update.zip -DestinationPath package
+          @'
+          import tempfile, os, subprocess as sp, json, pathlib, sys, hashlib
+          from pathlib import Path
+          def seed_check(binary, version='1.0.62'):
+              binary=Path(binary).resolve()
+              with tempfile.TemporaryDirectory(prefix='test-acecode-') as tmp:
+                  home=Path(tmp).resolve()
+                  user=home/'.acecode'
+                  user.mkdir()
+                  (home/'tmp').mkdir()
+                  env=os.environ.copy()
+                  env.update(HOME=str(home),USERPROFILE=str(home),TEMP=str(home/'tmp'),TMP=str(home/'tmp'),TMPDIR=str(home/'tmp'))
+                  for k in list(env):
+                      if k.startswith('ACECODE_'): del env[k]
+                  def run(arg):
+                      p=sp.run([binary,arg],env=env,cwd=home,text=True,capture_output=True,timeout=90)
+                      if p.returncode: raise RuntimeError((p.returncode,p.stdout[-2000:],p.stderr[-2000:]))
+                      return p.stdout.strip()
+                  marker=user/'seed.version'
+                  marker.write_text('2026-12-23.1\n')
+                  skill=user/'skills/acecode/acecode-release'
+                  hook=user/'hooks/agent-reporting/hooks.json'
+                  assert not skill.exists()
+                  assert run('--version')=='acecode v'+version
+                  print('Verified version',version,flush=True)
+                  def load():
+                      run('--validate-models-registry')
+                      assert marker.read_text().strip()=='2026-12-25.1',list(user.iterdir())
+                      state=json.loads((user/'.seed_skills_state.json').read_text(encoding='utf-8'))
+                      assert state['bundle_version']=='2026-12-25.1' and state['completed']
+                      row=next(x for x in state['skills'] if x['name']=='acecode-release')
+                      assert row['source_id']=='acecode:acecode-release@2026-12-25.1'
+                      assert row['acecode_owned'] and row['source_tree_sha256']==row['installed_tree_sha256']
+                      assert hashlib.sha256((skill/'SKILL.md').read_bytes()).hexdigest()=='4580c35b56f66134d96609fb872d25d630d29a715af21f36b32bf6992685414a'
+                      assert (skill/'scripts/publish_acecode_release.ps1').is_file() and (skill/'scripts/sync_github_release_to_aupdate.ps1').is_file()
+                      assert hashlib.sha256(hook.read_bytes()).hexdigest()=='eca0c9f4cfd594b0dbf5bdb6904b04969f58160436c9cf8714c69c2117ab6455'
+                      print('Verified seed',state['bundle_version'],row['result'],state['hooks'][0]['result'],flush=True)
+                  load()
+                  hook.unlink()
+                  load()
+                  local=skill/'scripts/publish_acecode_release.ps1'
+                  local.write_bytes(b'# local change\n')
+                  marker.write_text('2026-12-23.1\n')
+                  run('--validate-models-registry')
+                  assert marker.read_text().strip()=='2026-12-25.1'
+                  assert local.read_bytes()==b'# local change\n'
+                  state=json.loads((user/'.seed_skills_state.json').read_text(encoding='utf-8'))
+                  row=next(x for x in state['skills'] if x['name']=='acecode-release')
+                  assert row['result']=='preserved_user_modified' and not row['acecode_owned']
+                  print('Verified local changes preserved',flush=True)
+          seed_check(Path('package')/'acecode.exe')
+          '@ | Set-Content -Encoding utf8 -Path verify_seed.py
+          python verify_seed.py
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged startup verification failed' }
+
+  linux-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            machine: x86_64
+            arch: x64
+            digest: f9eae74e50dae890d1b79fed5788d1096978d8f6f33a3452d2b05cfb39e465f4
+          - os: ubuntu-22.04-arm
+            machine: aarch64
+            arch: arm64
+            digest: cb77a19c2906fdd388b4ac7dbd84d754c77c4ab3d8999c15d62f4d058743cbde
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the Linux update ZIP built by the v1.0.62 tag
+        uses: actions/download-artifact@v4
+        with:
+          name: acecode-linux-${{ matrix.arch }}-update
+          path: ${{ runner.temp }}/release
+          run-id: 51793040567
+          github-token: ${{ github.token }}
+          repository: tmoonlight/acecode
+      - name: Check archive hash, executables and version
+        shell: bash
+        env:
+          MACHINE: ${{ matrix.machine }}
+          ARCH: ${{ matrix.arch }}
+          EXPECTED: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          test "$(uname -m)" = "$MACHINE"
+          zip="acecode-1.0.62-linux-$ARCH-update.zip"
+          echo "$EXPECTED  $zip" | sha256sum -c -
+          unzip -q "$zip" -d package
+          export HOME="$(mktemp -d)"
+          cd "package/acecode-linux-$ARCH"
+          for b in acecode acecode-desktop acecode-computer-use; do test -x "$b"; done
+          test "$(./acecode --version)" = 'acecode v1.0.62'
+          ./acecode --validate-models-registry
+          echo "Verified Linux $ARCH package, executable permissions and v1.0.62"
