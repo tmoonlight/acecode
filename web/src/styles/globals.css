@@ -4863,6 +4863,9 @@ a.ace-thread-link:focus-visible {
 .ace-turn-usage > span { flex: none; }
 .ace-turn-usage > .ace-turn-usage-model {
   flex: 0 1 auto;
+  /* 图标比文字行高一点,截断模型名时别把它的上下边切掉。 */
+  margin-block: -1px;
+  padding-block: 1px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
