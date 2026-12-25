@@ -186,7 +186,7 @@ try {
   };
   const label = (steps) => {
     const total = steps * STEP_TOKENS;
-    return `${total >= 10000 ? `${String(Number((total / 10000).toFixed(2)))}万` : total} Tokens`;
+    return `${(total / 1000).toFixed(2)}K Tokens`;
   };
   const page = await open();
   const shot = async (name, target = page) => { if (shots) await target.screenshot({ path: path.join(shots, `${name}.png`) }); };

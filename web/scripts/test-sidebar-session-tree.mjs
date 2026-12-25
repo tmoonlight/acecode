@@ -257,7 +257,10 @@ try {
     assert.equal(await target.locator('[data-icon-name="'+marker+'"]').count(),1,
       'the source marker must not be rendered again outside the shared action position');
   };
+  // 展开 / 收起有一小段过渡,放完之前行还在挪,量位置和拖动都要等它结束。
+  const settled=()=>page.waitForFunction(()=>!document.querySelector('.ace-sidebar-reveal[data-revealing="true"]'));
   const drag=async(source,target,placement='inside',allowed=true)=>{
+    await settled();
     const a=await row(source).boundingBox(),b=await row(target).boundingBox();
     await page.mouse.move(a.x+70,a.y+a.height/2);await page.mouse.down();
     await page.mouse.move(a.x+74,a.y+a.height/2+9,{steps:3});
@@ -303,6 +306,32 @@ try {
   assert.equal(await page.locator('[data-selected]').textContent(),'run-new');
   assert.equal(await row('old-7').count(),0,'a quick collapse after opening stays collapsed');
   await assertParentIcons('loop:daily',false);
+  // 展开 / 收起的过渡:子行取得慢时先展开出一行「加载中」,取到后从那个高度接着展开;
+  // 逐帧高度只朝一个方向走、没有一步到位,放完后不再裁切,收起后子行真的卸载。
+  await page.evaluate(()=>{
+    window.treeDelay=350;window.revealFrames=[];
+    const root=document.querySelector('[data-sidebar-tree-node="loop:daily"]');
+    const step=()=>{const box=root.querySelector('.ace-sidebar-reveal');
+      window.revealFrames.push({height:box?box.getBoundingClientRect().height:0,loading:!!box?.textContent.includes('加载中'),
+        rows:box?box.querySelectorAll('.ace-sidebar-session-row').length:0});
+      window.revealTimer=requestAnimationFrame(step);};
+    step();
+  });
+  await row('loop:daily').locator('.ace-sidebar-session-title-button').click();
+  await row('old-7').waitFor();await settled();
+  const opened=await page.evaluate(()=>window.revealFrames.splice(0));
+  const loadingFrames=opened.filter(frame=>frame.loading);
+  assert.ok(loadingFrames.length>3&&loadingFrames.at(-1).height>20,'slow children show a loading line first: '+JSON.stringify(opened));
+  assert.ok(opened.every((frame,index)=>!index||frame.height>=opened[index-1].height-0.5),'expanding never jumps back: '+JSON.stringify(opened));
+  const full=opened.at(-1).height;
+  assert.ok(opened.some(frame=>frame.rows&&frame.height>loadingFrames.at(-1).height+2&&frame.height<full-2),'the list grows out of the loading line');
+  await page.evaluate(()=>{window.treeDelay=0;});
+  await row('loop:daily').locator('.ace-sidebar-session-title-button').click();
+  await row('old-7').waitFor({state:'detached'});
+  const closed=await page.evaluate(()=>{cancelAnimationFrame(window.revealTimer);return window.revealFrames.splice(0);});
+  assert.ok(closed.every((frame,index)=>!index||frame.height<=closed[index-1].height+0.5),'collapsing never jumps back: '+JSON.stringify(closed));
+  assert.ok(closed.some(frame=>frame.height>2&&frame.height<full-2),'collapsing passes through intermediate heights');
+  assert.ok(closed.filter(frame=>frame.height>2).every(frame=>frame.rows>0),'rows stay until the collapse is over');
   await page.evaluate(()=>window.fixture.attention('old-6','unread'));
   await row('loop:daily').locator('[title="未读"]').waitFor();
   await assertParentIcons('loop:daily',false,'unread');
@@ -663,5 +692,5 @@ try {
   await page.waitForFunction(()=>window.reads.filter(item=>item.sessionId==='old-report').length===2,null,{timeout:15000});
   await dot.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:54}));
+  console.log(JSON.stringify({result:'PASS',browser:browser.version(),output,scenarios:55}));
 } finally { await browser?.close(); await server.close(); }

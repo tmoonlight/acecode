@@ -2738,8 +2738,21 @@ body {
    子行右移 18 + 6 = 24px,所以行内偏移为 -3.5px。相邻直线覆盖行间距以保持连续。
    独立装饰元素不占用拖拽插入线的伪元素;末项高度随行高变化,不依赖固定字号。 */
 .ace-sidebar-session-tree-node { position: relative; }
+/* 侧栏展开 / 收起的外框(SidebarReveal.jsx)。flow-root 让里面的外边距算进高度,过渡首尾不跳;
+   平时不裁切,拖动插入线和树的连线会画到框外。裁切用 clip:hidden 会被滚动定位带着滚。 */
+.ace-sidebar-reveal { display: flow-root; }
+.ace-sidebar-reveal[data-revealing="true"] {
+  overflow: hidden;
+  overflow: clip;
+}
+.ace-sidebar-reveal-pending { animation: ace-sidebar-reveal-pending 120ms ease-out 100ms both; }
+@keyframes ace-sidebar-reveal-pending {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* 上下各收 1px,抵掉首末子行自己的 1px 外边距,行距与外层一致。 */
 .ace-sidebar-session-tree-children {
-  margin: 0 0 0 18px;
+  margin: -1px 0 -1px 18px;
   padding: 0;
   border: 0;
 }
@@ -2769,7 +2782,7 @@ body {
   -webkit-user-select: none;
 }
 .ace-sidebar-session-row[data-sidebar-tree-group="true"] .ace-sidebar-row-idle-slot { display: inline; }
-.ace-sidebar-session-tree-chevron { pointer-events: none; }
+.ace-sidebar-session-tree-chevron { pointer-events: none; transition: transform 150ms cubic-bezier(.2, 0, 0, 1); }
 .ace-sidebar-session-tree-chevron.is-expanded { transform: rotate(90deg); }
 .ace-sidebar-session-row.is-drop-inside {
   background: var(--ace-accent-bg);
@@ -4854,12 +4867,14 @@ a.ace-thread-link:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 各家图标在自己的画框里都留了白(多数只占约七成五),框比金币图标的 1.25em 再大一点,
+   看上去才和它一样大。 */
 .ace-turn-usage-model .ace-turn-provider {
   display: inline-flex;
-  width: 1em;
-  height: 1em;
-  margin-right: 0.3em;
-  vertical-align: -0.14em;
+  width: 1.35em;
+  height: 1.35em;
+  margin-right: 0.2em;
+  vertical-align: -0.32em;
   border: 0;
   border-radius: 0;
   background: transparent;

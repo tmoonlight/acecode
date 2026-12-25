@@ -44,6 +44,18 @@ export function formatUsageTokens(value, locale = 'en-US') {
   return String(n);
 }
 
+// 回复末尾栏的用量:各语言统一用 K / M / G,固定两位小数;不足一千显示原数。
+// 四舍五入后满一千就进到下一档(999,999 是 1.00M 而不是 1000.00K)。
+export function formatTurnTokens(value) {
+  const n = numberValue(value);
+  if (n < 1_000) return String(n);
+  for (const [divisor, suffix] of [[1_000, 'K'], [1_000_000, 'M']]) {
+    const scaled = (n / divisor).toFixed(2);
+    if (Number(scaled) < 1_000) return `${scaled}${suffix}`;
+  }
+  return `${(n / 1_000_000_000).toFixed(2)}G`;
+}
+
 export function normalizeUsageStats(raw = {}) {
   const summaryRaw = raw.summary || {};
   const summary = {

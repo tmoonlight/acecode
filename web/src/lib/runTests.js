@@ -488,3 +488,4 @@ import './composerSelection.test.js';
 
 // The hook fixture controls browser globals; isolate it from other test modules.
 runHookTest(process.execPath, [hookTestPath(new URL('./sessionTranscriptLoading.test.js', import.meta.url))], { stdio: 'inherit' });
+await import('./sidebarReveal.test.js');

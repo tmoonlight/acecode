@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { formatUsageTokens, normalizeUsageStats, usageDataNote } from './usageStats.js';
+import { formatTurnTokens, formatUsageTokens, normalizeUsageStats, usageDataNote } from './usageStats.js';
 
 function run(name, fn) {
   try {
@@ -103,6 +103,16 @@ run('formatUsageTokens uses the active language to choose units before rounding'
     assert.equal(formatUsageTokens(tokens, 'zh-CN'), chinese);
     assert.equal(formatUsageTokens(tokens, 'en-US'), english);
   }
+});
+
+// 触发场景:回复末尾栏显示一轮的 token 数。用户要求不用「7.05万」,改成 K / M / G 并保留两位小数。
+// 期望行为:不足一千是原数;其余固定两位小数;舍入后满一千进到下一档。
+run('formatTurnTokens uses K / M / G with two decimals in every language', () => {
+  for (const [tokens, expected] of [
+    [0, '0'], [999, '999'], [1_000, '1.00K'], [6_234, '6.23K'], [70_500, '70.50K'],
+    [999_994, '999.99K'], [999_999, '1.00M'], [12_345_678, '12.35M'],
+    [999_999_999, '1.00G'], [2_500_000_000, '2.50G'], [-5, '0'], ['x', '0'],
+  ]) assert.equal(formatTurnTokens(tokens), expected);
 });
 
 run('formatUsageTokens keeps stable thresholds, precision, and safe inputs', () => {

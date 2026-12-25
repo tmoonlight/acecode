@@ -68,6 +68,7 @@ function fixture({
   const requests = [];
   const context = vm.createContext({
     Map, Set, Array, Promise, setTimeout,
+    window: { setTimeout, clearTimeout }, setExpandingSessionLists() {},
     ...workspaceSessions, ...sidebarSessions, ...sidebarTree, ...pinnedSessions, ...auxiliaryFetch, ...taskPaging,
     applyStatusUpdate, commitIfChanged, setWorkspaceActivity() {}, noteActiveWorkspaces,
     workspaces: state.workspaces, activeWorkspaceHash: 'w',

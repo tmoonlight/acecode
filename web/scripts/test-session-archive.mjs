@@ -248,6 +248,8 @@ try {
       await page.locator('[data-desktop-workspace-id="w'+index+'"]').evaluate(el => el.click());
     }
     await row('w8-0').waitFor();
+    // 展开过渡放完之前列表还在变高,这时量的滚动位置不作数。
+    await page.waitForFunction(() => !document.querySelector('.ace-sidebar-reveal[data-revealing="true"]'));
     await row('w4-0').hover();
     const scroll = await page.locator('.ace-sidebar-scroll').evaluate(el => el.scrollTop);
     await archive('w4-0');

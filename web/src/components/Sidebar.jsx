@@ -187,6 +187,8 @@ import {
 } from '../lib/opencodeImport.js';
 import { toast } from './Toast.jsx';
 import { VsIcon } from './Icon.jsx';
+import { SidebarReveal } from './SidebarReveal.jsx';
+import { afterSidebarReveals, settleSidebarReveals } from '../lib/sidebarReveal.js';
 import { PluginNewsDot } from './PluginNewsDot.jsx';
 import { EditWorkspaceModal } from './EditWorkspaceModal.jsx';
 import { publishWorkspaceDirectory } from '../lib/workspaceDirectory.js';
@@ -674,7 +676,7 @@ function TaskUnreadButton({ roots, statusMap, pinnedIds, scrollRef, onReveal }) 
     );
     if (!row) return;
     pendingId.current = '';
-    row.scrollIntoView({ block: 'center' });
+    settleSidebarReveals(scrollRef.current, () => row.scrollIntoView({ block: 'center' }));
     row.querySelector('.ace-sidebar-session-title-button')?.focus({ preventScroll: true });
   }, [last, target, scrollRef]);
 
@@ -1490,10 +1492,25 @@ function OpencodeImportDialog({
   );
 }
 
+// 列表还没有行时的那一行文字。「加载中」晚一点才淡入:本机很快就取回来时只看到列表展开。
+function SidebarListPlaceholder({ state }) {
+  return (
+    <div className="ace-sidebar-tree-row-grid ace-sidebar-meta-text grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[4px] text-[13px] text-fg-mute italic">
+      <span aria-hidden="true" />
+      <span className={state === 'loading' ? 'ace-sidebar-reveal-pending' : undefined}>
+        {state === 'loading' ? '加载中...' : state === 'failed' ? '加载失败' : '暂无任务'}
+      </span>
+    </div>
+  );
+}
+
 function SessionTreeRows({ sessions, expandedGroups, dragState, children }) {
   return sessions.map((session) => {
     const key = `${sessionPinScope(session)}\u0000${sidebarNodeKey(session)}`;
     const open = expandedGroups?.has(key) ? expandedGroups.get(key) : session.sidebar_expanded === true;
+    const childRows = session.sidebar_children || [];
+    // 子行展开后才向服务端取,取回来之前先占一行「加载中」。
+    const pending = childRows.length === 0 && session.sidebar_child_count > 0;
     return (
       <div key={session.id} className={clsx('ace-sidebar-session-tree-node',
         open && 'is-tree-expanded',
@@ -1502,14 +1519,25 @@ function SessionTreeRows({ sessions, expandedGroups, dragState, children }) {
         data-tree-drop={dragState?.targetKey === sidebarSessionDragKey(sessionPinScope(session), session.id) ? dragState.placement : undefined}
         data-sidebar-tree-node={sidebarNodeKey(session)}>
         {children(session, open)}
-        {open && session.sidebar_children?.length > 0 && (
-          <div className="ace-sidebar-session-tree-children">
-            {session.sidebar_children.map((child) => <Fragment key={child.id}>{children(child, false)}</Fragment>)}
-          </div>
-        )}
+        <SidebarReveal open={open && (childRows.length > 0 || pending)} contentKey={childRows.length > 0}>
+          {() => (
+            <div className="ace-sidebar-session-tree-children">
+              {pending
+                ? <SidebarListPlaceholder state="loading" />
+                : childRows.map((child) => <Fragment key={child.id}>{children(child, false)}</Fragment>)}
+            </div>
+          )}
+        </SidebarReveal>
       </div>
     );
   });
+}
+
+// 「加载中」变成列表、多展开或收回一批行时变化,过渡据此接着走。按批(5 行)算:归档一行再
+// 补一行、来了新会话这类变化要当场到位,放过渡会让正在看的位置跟着晃。
+function sidebarListContentKey(projected, placeholder) {
+  const rows = projected.visibleSessions.length;
+  return rows ? Math.ceil(rows / SIDEBAR_SESSION_COLLAPSE_LIMIT) : placeholder;
 }
 
 function WorkspaceGroup({
@@ -1519,6 +1547,7 @@ function WorkspaceGroup({
   sessions,
   sessionListVisibleLimit,
   sessionListTotal = null,
+  listExpanding = false,
   onToggleSessionList,
   activeId,
   activeTarget,
@@ -1733,13 +1762,11 @@ function WorkspaceGroup({
           </span>
         </span>
       </div>
-      {expanded && (
-        <div className="mt-px mb-[10px]">
+      <SidebarReveal open={expanded} contentKey={sidebarListContentKey(projectedSessions, sessionsPlaceholder)}>
+        {() => (
+        <div className="mt-px mb-[9px]">
           {sessions.length === 0 ? (
-            <div className="ace-sidebar-tree-row-grid ace-sidebar-meta-text grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[4px] text-[13px] text-fg-mute italic">
-              <span aria-hidden="true" />
-              <span>{sessionsPlaceholder === 'loading' ? '加载中...' : sessionsPlaceholder === 'failed' ? '加载失败' : '暂无任务'}</span>
-            </div>
+            <SidebarListPlaceholder state={sessionsPlaceholder} />
           ) : (
             <>
               <SessionTreeRows sessions={projectedSessions.visibleSessions} expandedGroups={expandedSessionGroups} dragState={workspaceDragState}>{(s, treeExpanded) => {
@@ -1773,14 +1800,15 @@ function WorkspaceGroup({
                     onClick={() => onToggleSessionList?.(ws.hash, projectedSessions.action)}
                     className="ace-sidebar-tree-content ace-sidebar-meta-text px-0 py-[5px] rounded-md text-left text-[13px] text-fg-mute hover:text-fg transition-colors"
                   >
-                    {projectedSessions.action === 'expand' ? '展开显示' : '折叠显示'}
+                    {listExpanding ? '加载中...' : projectedSessions.action === 'expand' ? '展开显示' : '折叠显示'}
                   </button>
                 </div>
               )}
             </>
           )}
         </div>
-      )}
+        )}
+      </SidebarReveal>
     </div>
   );
 }
@@ -1790,6 +1818,7 @@ function NoWorkspaceSessionGroup({
   sessionsPlaceholder = 'empty',
   sessionListVisibleLimit,
   sessionListTotal = null,
+  listExpanding = false,
   onToggleSessionList,
   activeId,
   activeTarget,
@@ -1813,12 +1842,10 @@ function NoWorkspaceSessionGroup({
   );
 
   return (
+    <SidebarReveal open contentKey={sidebarListContentKey(projectedSessions, sessionsPlaceholder)}>
     <div className="mt-px mb-[10px]">
       {sessions.length === 0 ? (
-        <div className="ace-sidebar-tree-row-grid ace-sidebar-meta-text grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-[7px] mx-1.5 pl-[3px] pr-[14px] py-[4px] text-[13px] text-fg-mute italic">
-          <span aria-hidden="true" />
-          <span>{sessionsPlaceholder === 'loading' ? '加载中...' : sessionsPlaceholder === 'failed' ? '加载失败' : '暂无任务'}</span>
-        </div>
+        <SidebarListPlaceholder state={sessionsPlaceholder} />
       ) : (
         <>
           <SessionTreeRows sessions={projectedSessions.visibleSessions} expandedGroups={expandedSessionGroups} dragState={workspaceDragState}>{(s, treeExpanded) => (
@@ -1849,13 +1876,14 @@ function NoWorkspaceSessionGroup({
                 onClick={() => onToggleSessionList?.(NO_WORKSPACE_SESSION_LIST_KEY, projectedSessions.action)}
                 className="ace-sidebar-tree-content ace-sidebar-meta-text px-0 py-[5px] rounded-md text-left text-[13px] text-fg-mute hover:text-fg transition-colors"
               >
-                {projectedSessions.action === 'expand' ? '展开显示' : '折叠显示'}
+                {listExpanding ? '加载中...' : projectedSessions.action === 'expand' ? '展开显示' : '折叠显示'}
               </button>
             </div>
           )}
         </>
       )}
     </div>
+    </SidebarReveal>
   );
 }
 
@@ -1961,6 +1989,8 @@ export function Sidebar({
   taskSortRef.current = sidebarSort.tasks;
   const [expanded,    setExpanded]    = useState(new Set());
   const [expandedSessionLists, setExpandedSessionLists] = useState(new Map());
+  // 点了「展开显示」、多出来的行还没取回来的列表:按钮换成「加载中」。
+  const [expandingSessionLists, setExpandingSessionLists] = useState(() => new Set());
   const [expandedSessionGroups, setExpandedSessionGroups] = useState(() => new Map());
   const expandedSessionGroupsRef = useRef(expandedSessionGroups);
   expandedSessionGroupsRef.current = expandedSessionGroups;
@@ -2802,15 +2832,23 @@ export function Sidebar({
     expandedSessionListsRef.current = new Map(expandedSessionListsRef.current).set(hash, visibleCount);
     setExpandedSessionLists(expandedSessionListsRef.current);
     if (sessionFullyLoadedWorkspaces.has(hash)) return;
+    // 很快就取回来时不换按钮文字,免得闪一下。
+    const markExpanding = (expanding) => setExpandingSessionLists((prev) => {
+      if (prev.has(hash) === expanding) return prev;
+      const next = new Set(prev);
+      if (expanding) next.add(hash);
+      else next.delete(hash);
+      return next;
+    });
+    const slow = window.setTimeout(() => markExpanding(true), 150);
     // 任务也按页取:多展开的那几行要现取。
-    if (hash === NO_WORKSPACE_SESSION_LIST_KEY) {
-      loadTaskPage({ quiet: true });
-      return;
-    }
-    loadWorkspaceSessions(hash, {
-      visibleCount,
-      silent: sessionLoadedWorkspaces.has(hash),
-    }).catch(() => {});
+    const loading = hash === NO_WORKSPACE_SESSION_LIST_KEY
+      ? loadTaskPage({ quiet: true })
+      : loadWorkspaceSessions(hash, { visibleCount, silent: sessionLoadedWorkspaces.has(hash) });
+    loading.catch(() => {}).finally(() => {
+      window.clearTimeout(slow);
+      markExpanding(false);
+    });
   });
 
   useEffect(() => {
@@ -3519,6 +3557,8 @@ export function Sidebar({
       const rows = Array.from(scrollRoot.querySelectorAll('.ace-sidebar-session-row[data-desktop-session-id]'));
       const matches = rows.filter((row) => {
         if (row.getAttribute('data-desktop-session-id') !== selectedRevealTarget.sessionId) return false;
+        // 正在收起的分组里的行马上就没了。
+        if (row.closest('[inert]')) return false;
         const rowWorkspace = row.getAttribute('data-desktop-session-workspace') || '';
         if (selectedRevealTarget.noWorkspace) return !rowWorkspace;
         if (!selectedRevealTarget.workspaceHash) return !!rowWorkspace;
@@ -3528,7 +3568,9 @@ export function Sidebar({
       if (!row) return;
       if (sessionRevealTargetRef.current !== targetKey) return;
       revealedSessionTargetRef.current = targetKey;
-      row.scrollIntoView?.({ block: 'nearest' });
+      afterSidebarReveals(scrollRoot, () => {
+        if (sessionRevealTargetRef.current === targetKey) row.scrollIntoView?.({ block: 'nearest' });
+      });
     });
     return () => window.cancelAnimationFrame?.(frame);
   }, [expandedSessionLists, noWorkspaceSessions, pinnedByWorkspace, pinnedSessions, selectedRevealTarget, setSectionExpansion, updateExpanded, workspaceSessions]);
@@ -3956,7 +3998,7 @@ export function Sidebar({
         const row = rows.find((item) => (
           item.getAttribute('data-desktop-workspace-id') === workspaceHash
         ));
-        row?.scrollIntoView?.({ block: 'nearest' });
+        afterSidebarReveals(sidebarScrollRef.current, () => row?.scrollIntoView?.({ block: 'nearest' }));
       });
     });
   }, [onActivate, setSectionExpansion, workspaceActivationRequest, workspaces]);
@@ -4454,7 +4496,8 @@ export function Sidebar({
               expanded={sectionExpansion.pinned}
               onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.PINNED)}
             />
-            {sidebarSectionIsVisible(sectionCounts.pinned) && sectionExpansion.pinned && (
+            <SidebarReveal open={sidebarSectionIsVisible(sectionCounts.pinned) && sectionExpansion.pinned}>
+              {() => (
               <div className="my-1">
                 {pinnedSessions.map((s) => {
                   const pinScope = sessionPinScope(s);
@@ -4481,7 +4524,8 @@ export function Sidebar({
                   );
                 })}
               </div>
-            )}
+              )}
+            </SidebarReveal>
             <SidebarSectionHeader
               sectionId={SIDEBAR_SECTION_IDS.TASKS}
               count={sectionCounts.tasks}
@@ -4505,12 +4549,14 @@ export function Sidebar({
                 />
               )}
             />
-            {sidebarSectionIsVisible(sectionCounts.tasks) && sectionExpansion.tasks && (
+            <SidebarReveal open={sidebarSectionIsVisible(sectionCounts.tasks) && sectionExpansion.tasks}>
+              {() => (
               <NoWorkspaceSessionGroup
                 sessions={unpinnedNoWorkspaceSessions}
                 sessionsPlaceholder="empty"
                 sessionListVisibleLimit={expandedSessionLists.get(NO_WORKSPACE_SESSION_LIST_KEY)}
                 sessionListTotal={taskListFullyLoaded ? taskRoots.length : taskListTotal}
+                listExpanding={expandingSessionLists.has(NO_WORKSPACE_SESSION_LIST_KEY)}
                 expandedSessionGroups={expandedSessionGroups}
                 onToggleSessionGroup={toggleSessionGroup}
                 onWorkspacePointerDown={handleWorkspacePointerDown}
@@ -4525,7 +4571,8 @@ export function Sidebar({
                 pendingPermissionSessionIds={pendingPermissionSessionIds}
                 pendingQuestionSessionIds={pendingQuestionSessionIds}
               />
-            )}
+              )}
+            </SidebarReveal>
             <SidebarSectionHeader
               sectionId={SIDEBAR_SECTION_IDS.WORKSPACES}
               count={sectionCounts.workspaces}
@@ -4553,7 +4600,8 @@ export function Sidebar({
                 </>
               )}
             />
-            {sidebarSectionIsVisible(sectionCounts.workspaces) && sectionExpansion.workspaces && (
+            <SidebarReveal open={sidebarSectionIsVisible(sectionCounts.workspaces) && sectionExpansion.workspaces}>
+              {() => (
               <div
                 className="my-1"
                 ref={folderReorder.listRef}
@@ -4581,6 +4629,7 @@ export function Sidebar({
                       })}
                       sessionListVisibleLimit={expandedSessionLists.get(ws.hash)}
                       sessionListTotal={sessionFullyLoadedWorkspaces.has(ws.hash) ? sidebarSessionRoots(items).length : sessionListTotals.get(ws.hash)}
+                      listExpanding={expandingSessionLists.has(ws.hash)}
                       expandedSessionGroups={expandedSessionGroups}
                       onToggleSessionGroup={toggleSessionGroup}
                       onToggleSessionList={toggleSessionListExpanded}
@@ -4618,21 +4667,24 @@ export function Sidebar({
                   );
                 })}
               </div>
-            )}
+              )}
+            </SidebarReveal>
             <SidebarSectionHeader
               sectionId={SIDEBAR_SECTION_IDS.SHARED}
               count={sectionCounts.shared}
               expanded={sectionExpansion.shared}
               onToggle={() => toggleSidebarSection(SIDEBAR_SECTION_IDS.SHARED)}
             />
-            {sidebarSectionIsVisible(sectionCounts.shared) && sectionExpansion.shared && (
+            <SidebarReveal open={sidebarSectionIsVisible(sectionCounts.shared) && sectionExpansion.shared}>
+              {() => (
               <SidebarSharedTaskList
                 tasks={sharedTasks}
                 activeTaskId={sharedTaskIdOfRef(activeRef)}
                 onOpen={openSharedTask}
                 onRemove={removeSharedTask}
               />
-            )}
+              )}
+            </SidebarReveal>
           </div>
           {sessionDragGhost && createPortal(
             <div
