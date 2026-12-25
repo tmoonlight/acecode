@@ -49,7 +49,7 @@ function caretFromPoint(x, y) {
   return range ? [range.startContainer, range.startOffset] : null;
 }
 
-export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, run, layout, onLayout, onUnplaced }) {
+export function useWordEditing({ store, hostRef, frameRef, shellRef, viewportRef, editable, run, layout, onLayout, onUnplaced }) {
   // 只有事件里用得到的状态:可输入的那一段、它的撤销步骤、最近的选区。
   const live = useRef({ element: null, steps: [], step: 0, target: null, spots: null }).current;
   const [hint, setHint] = useState(null);
@@ -535,11 +535,13 @@ export function useWordEditing({ store, hostRef, frameRef, shellRef, editable, r
     const { key } = event;
     const command = event.ctrlKey || event.metaKey;
     const typing = inputHas(live.element, event.target);
+    // 跨段拖选时焦点留在滚动区，结束段落编辑后也可能回到预览外层。
+    const preview = event.target === viewportRef.current || event.target === shellRef.current;
     const name = command && !event.altKey && !event.shiftKey && FORMAT_KEYS[key.toLowerCase()];
     let handled = true;
-    if (name && (typing || event.target === shellRef.current)) format({ [name]: !look?.[name] });
+    if (name && (typing || preview)) format({ [name]: !look?.[name] });
     else if (!typing) {
-      handled = event.target === shellRef.current && window.getSelection().rangeCount > 0
+      handled = preview && window.getSelection().rangeCount > 0
         && (key === 'Delete' || key === 'Backspace' ? removeSelected() : isDismissShortcut(event) && !!live.spots);
       if (handled && isDismissShortcut(event)) unpick();
     } else if (isDismissShortcut(event)) {
