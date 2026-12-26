@@ -312,6 +312,19 @@ bool DesktopAccount::update_profile() {
     }
     if (metadata_ == body && catalog_ && same_account) return true;
     auto snapshot = build_catalog(uid, body);
+    if (same_account && catalog_) {
+        std::string missing;
+        for (const auto& old : catalog_->profiles) {
+            const auto& now = snapshot->profiles;
+            if (std::none_of(now.begin(), now.end(),
+                    [&](const auto& entry) { return entry.model == old.model; }))
+                missing += " " + old.model;
+        }
+        if (!missing.empty()) {
+            LOG_WARN("[desktop-account] models " + std::to_string(catalog_->profiles.size()) + " -> " +
+                     std::to_string(snapshot->profiles.size()) + ", no longer listed:" + missing);
+        }
+    }
     metadata_ = std::move(body);
     catalog_ = std::move(snapshot);
     ++revision_;

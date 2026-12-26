@@ -40,6 +40,9 @@ export function useDesktopAccount(enabled, onModelsChanged) {
         onModelsChanged(n => n + 1);
         if (previous.pending && next.account) window.focus();
       }
+      if (action === 'logout' && next.account) {
+        toast({ kind: 'err', text: '账号操作失败，请重试' });
+      }
       if (errors[next.error] && previous.error !== next.error) {
         toast({ kind: 'err', text: errors[next.error] });
       }
