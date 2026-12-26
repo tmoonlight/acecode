@@ -9,6 +9,7 @@ import { compactOneLinePreview } from '../lib/compactMessagePreview.js';
 import { createdFileSource } from '../lib/createdFileSource.js';
 import { normalizeAttachmentList } from '../lib/messageAttachments.js';
 import { renderMarkdown } from '../lib/markdown.js';
+import { stripInlineMarks } from '../lib/markdownPlainText.js';
 import { highlightSourceForFile } from '../lib/sourceCodeHighlight.js';
 import { fallbackToolSummary } from '../lib/toolSummaryFallback.js';
 import { canonicalTranscriptTool, presentTool } from '../lib/toolPresentation.js';
@@ -198,7 +199,7 @@ function AskUserQuestionDetails({ items }) {
       {items.map((item, index) => (
         <div key={index} className="ace-qa-inline-item py-1">
           <div className="ace-qa-question text-[12px] leading-snug text-fg-mute break-words">
-            {index + 1}. {item.question}
+            {index + 1}. {stripInlineMarks(item.question)}
           </div>
           <div className="ace-qa-answer mt-0.5 text-[13px] leading-snug break-words">
             {item.unanswered ? <span className="text-fg-mute">{t('toolTranscript.unanswered')}</span> : item.answer}

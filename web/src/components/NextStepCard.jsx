@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { clsx } from '../lib/format.js';
 import { appShortcutContextAllows } from '../lib/appShortcuts.js';
+import { stripInlineMarks } from '../lib/markdownPlainText.js';
 import { isMacShortcutHost, matchesShortcutBinding, primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { VsIcon } from './Icon.jsx';
 
@@ -38,16 +39,17 @@ export function NextStepCard({ step, onReply, onDismiss, sending = false }) {
   }, []);
   if (!step) return null;
   const actions = Array.isArray(step.actions) ? step.actions : [];
+  const ask = stripInlineMarks(step.ask);
   return (
     <section
       data-next-step-box="true"
-      aria-label={step.ask || undefined}
+      aria-label={ask || undefined}
       aria-busy={sending ? 'true' : undefined}
       className="relative w-full max-w-[720px] min-w-0 rounded-lg border border-border bg-surface px-3.5 py-3 shadow-sm"
     >
       {step.ask && (
         <p className="m-0 pr-7 text-[13px] font-medium leading-relaxed text-fg break-words">
-          {step.ask}
+          {ask}
         </p>
       )}
       {actions.length > 0 && (
@@ -69,7 +71,7 @@ export function NextStepCard({ step, onReply, onDismiss, sending = false }) {
                   : 'bg-surface-hi text-fg-2 hover:bg-border',
               )}
             >
-              <span className="min-w-0 truncate">{label}</span>
+              <span className="min-w-0 truncate">{stripInlineMarks(label)}</span>
               {index === 0 && (
                 <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-1">
                   <kbd className="inline-flex h-5 items-center rounded border border-current px-1 font-sans text-[11px] leading-none">{primaryKeyLabel()}</kbd>

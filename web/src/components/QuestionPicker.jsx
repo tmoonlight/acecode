@@ -5,6 +5,7 @@ import { isDismissShortcut, primaryKeyLabel } from '../lib/shortcutBindings.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { connection } from '../lib/connection.js';
 import { clsx } from '../lib/format.js';
+import { stripInlineMarks } from '../lib/markdownPlainText.js';
 import { VsIcon } from './Icon.jsx';
 import {
   buildQuestionAnswerPayload,
@@ -371,7 +372,7 @@ export function QuestionPicker({ request, onResolve, originLabel = '', className
               className="text-[14px] font-semibold leading-normal text-fg whitespace-pre-wrap break-words"
               style={READABLE_TEXT_STYLE}
             >
-              {question.text}
+              {stripInlineMarks(question.text)}
               {isMulti && <span className="text-fg-mute text-[12px] font-normal ml-1.5">(可多选)</span>}
             </div>
           )}
@@ -472,7 +473,7 @@ export function QuestionPicker({ request, onResolve, originLabel = '', className
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium leading-normal text-fg whitespace-pre-wrap break-words" style={READABLE_TEXT_STYLE}>
-                      {opt.label}
+                      {stripInlineMarks(opt.label)}
                       {opt.recommended && (
                         <span className="ml-1.5 align-middle text-[11px] font-normal text-fg-mute border border-border rounded px-1 py-0.5">
                           [推荐]
@@ -481,7 +482,7 @@ export function QuestionPicker({ request, onResolve, originLabel = '', className
                     </span>
                     {opt.description && (
                       <span className="block mt-0.5 text-[11px] leading-normal text-fg-mute whitespace-pre-wrap break-words" style={READABLE_TEXT_STYLE}>
-                        {opt.description}
+                        {stripInlineMarks(opt.description)}
                       </span>
                     )}
                   </span>

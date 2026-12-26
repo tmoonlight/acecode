@@ -104,6 +104,29 @@ run('notificationBodyFromEvent 提取权限工具和首个问题', () => {
   );
 });
 
+// 场景:回复以加粗、标题、列表开头,弹框只会原样画字。
+// 期望:先去掉格式符号再截断。回归:先截 80 字再显示时,弹框里是「**Consumer Electronics Show*…」。
+run('buildNotificationPayload 完成通知不露出 Markdown 符号', () => {
+  const p = buildNotificationPayload({
+    type: 'completion',
+    sessionId: 's-md',
+    bodyText: '## 结果\n\n**已修好**登录:\n\n- 改了 `auth.js`\n- 见 [说明](docs/a.md)',
+  });
+  assert.equal(p.body, '结果 已修好登录: 改了 auth.js 见 说明');
+  // 80 字的截断点正好落在加粗中间:符号不计入长度,也不会留下半个标记。
+  const long = buildNotificationPayload({
+    type: 'completion', sessionId: 's-md', bodyText: `${'字'.repeat(75)}**${'重'.repeat(20)}**`,
+  });
+  assert.equal(long.body, `${'字'.repeat(75)}${'重'.repeat(5)}…`);
+});
+
+// 场景:权限通知的正文是工具名,不是 Markdown。
+// 期望:原样保留,不经过转换。
+run('buildNotificationPayload 权限通知按原文显示', () => {
+  const p = buildNotificationPayload({ type: 'permission', sessionId: 's', bodyText: '工具 __run__ 等待确认' });
+  assert.equal(p.body, '工具 __run__ 等待确认');
+});
+
 run('buildNotificationPayload 空 body 时 completion 走默认占位', () => {
   const p = buildNotificationPayload({ type: 'completion', sessionId: 's3', bodyText: '' });
   assert.equal(p.body, '(空白回合)');

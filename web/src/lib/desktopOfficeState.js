@@ -1,3 +1,4 @@
+import { markdownToPlainText, stripMarkdownMarks } from './markdownPlainText.js';
 import { normalizeTokenBudget } from './tokenBudget.js';
 import { toolActivityVerb, toolIconName, toolIconSvg } from './toolIcons.js';
 import { sessionAvatarIdentity, stableSeed } from './officeCharacters.js';
@@ -37,12 +38,7 @@ export function fitTail(text, units = 28) {
 
 // Last visible words of streamed Markdown, without the formatting punctuation.
 export function speechTail(text, units = 28) {
-  const plain = String(text || '')
-    .replace(/```[\w-]*/g, ' ')
-    .replace(/[`*#]+/g, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-  return fitTail(plain, units);
+  return fitTail(stripMarkdownMarks(text), units);
 }
 
 const GENERIC_LABEL = /^正在(?:等待模型响应|推理|准备工具调用|准备调用\s|调用工具\s)/;
@@ -113,9 +109,6 @@ export function fitHead(text, units = 60) {
   while (end < chars.length && width + charUnits(chars[end]) <= units) width += charUnits(chars[end++]);
   return end < chars.length ? chars.slice(0, end).join('') + '…' : chars.join('');
 }
-const plainMarkdown = text => String(text || '')
-  .replace(/```[\w-]*/g, ' ').replace(/[`*#]+/g, '').replace(/^\s*>\s?/gm, '')
-  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
 
 export const ACTIVITY_LIMIT = 12;
 // Codex Mini session cards: a main session appears while it runs or waits for
@@ -135,7 +128,7 @@ export function officeActivity(session) {
     else body = [actor.label, actor.detail].filter(Boolean).join(' · ');
   } else if (session.attention_state === 'unread') {
     status = actor.state === 'error' ? 'failed' : actor.state === 'stopped' ? 'stopped' : 'review';
-    const reply = fitHead(plainMarkdown(a.reply), 64);
+    const reply = fitHead(markdownToPlainText(a.reply), 64);
     body = status === 'failed' ? '执行失败' : status === 'stopped' ? '已停止' : reply || '已完成';
   }
   if (!status) return null;

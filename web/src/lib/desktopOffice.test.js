@@ -141,6 +141,9 @@ test('bubble text keeps the tail within its width budget', () => {
   assert.equal(fitTail('一二三四五',6),'…三四五');
   assert.equal(fitTail('  short  ',28),'short');
   assert.equal(speechTail('see [docs](http://x.test) `code`'),'see docs code');
+  // 流式片段的加粗只到一半也不露出星号;C# 和算式不是标记(曾被删成「C」「234」)。
+  assert.equal(speechTail('**结论：用 C# 写'),'结论：用 C# 写');
+  assert.equal(speechTail('面积 2*3*4'),'面积 2*3*4');
 });
 
 // 子会话路径:/root/a/b 的上级是 /root/a,主会话没有上级。

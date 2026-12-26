@@ -4,6 +4,7 @@
 #include "tui/app/tui_turn_lifecycle.hpp"
 #include "tui/tui_state.hpp"
 #include "tui/chat/chat_viewport.hpp"
+#include "tui/markdown/markdown_plain_text.hpp"
 #include "tui/model/user_turn_state.hpp"
 #include "tui/model/thinking_phrases.hpp"
 #include "tui/model/turn_lifecycle_rules.hpp"
@@ -76,7 +77,7 @@ void TuiTurnLifecycle::busy_changed(bool busy) {
                         session_id,
                         std::string{},
                         state.current_session_title,
-                        observation.assistant_text);
+                        markdown::markdown_to_plain_text(observation.assistant_text));
             }
         }
         observation.assistant_text.clear();

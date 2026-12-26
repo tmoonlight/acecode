@@ -13,10 +13,12 @@
 // 哪个会话、workspace 或页面都不发 native 通知(配对请求改由页面内 toast 提示)。
 // 旧的 per-type 和 suppress_when_focused 配置字段仅保留后端兼容,不再参与运行时判定。
 //
-// payload 构造抽到 buildNotificationPayload — 长文本截断 80 字 + 省略号,
+// payload 构造抽到 buildNotificationPayload — 回复 / 提问先去掉 Markdown 格式符号(系统弹框
+// 只会原样画字),再截断 80 字 + 省略号,
 // 空文本回退到默认占位,纯函数,可测。
 
 import { channelPlatformTitle } from './channelsSettings.js';
+import { markdownToPlainText } from './markdownPlainText.js';
 
 const NOTIFICATION_BODY_LIMIT = 80;
 
@@ -71,7 +73,8 @@ export function buildNotificationPayload({
     : (safeType === 'permission' ? '需要你授权' : '需要你回答');
   const titleSuffix = sessionTitle && String(sessionTitle).trim() ? String(sessionTitle).trim() : '会话';
   const title = `${titlePrefix} · ${titleSuffix}`;
-  const trimmedBody = String(bodyText || '').trim();
+  const plainBody = safeType === 'permission' ? String(bodyText || '') : markdownToPlainText(bodyText);
+  const trimmedBody = plainBody.replace(/\s+/g, ' ').trim();
   const body = trimmedBody
     ? truncateForNotification(trimmedBody)
     : (safeType === 'completion' ? defaultCompletionBody() : '');

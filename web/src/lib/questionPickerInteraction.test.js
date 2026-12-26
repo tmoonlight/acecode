@@ -7,6 +7,8 @@ import { parseSync } from '@babel/core';
 import { transformWithEsbuild } from 'vite';
 import { clsx } from './format.js';
 import * as helpers from './questionPicker.js';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { stripInlineMarks } from './markdownPlainText.js';
 
 // Compile the production component and exercise its rendered event handlers.
 // Hooks retain state across renders; effects and timers use a deterministic clock.
@@ -24,7 +26,7 @@ function harness(questions) {
   let request = { request_id: 'r1', session_id: 's1', questions };
   const changed = (before, after) => !before || after.some((value, index) => value !== before[index]);
   const Component = vm.runInNewContext(`${transformed.code}; QuestionPicker;`, {
-    React, clsx, isDismissShortcut, primaryKeyLabel, ...helpers, VsIcon: () => null,
+    React, clsx, isDismissShortcut, primaryKeyLabel, stripInlineMarks, ...helpers, VsIcon: () => null,
     connection: { sendQuestionAnswer: (payload) => sent.push(JSON.parse(JSON.stringify(payload))) },
     window: { getSelection: () => null },
     requestAnimationFrame: (callback) => callback(),
@@ -119,6 +121,18 @@ run('Enter and number-key confirmation retain an already selected multi-select a
     key(picker, 'Enter', { ctrlKey: true });
     assert.deepEqual(picker.sent[0].answers[0].selected, ['a']);
   }
+});
+
+// 场景:模型给的选项文字带反引号和加粗。
+// 期望:只有显示去掉符号;提交回去的仍是模型给的原文,否则工具对不上选项。
+run('option text hides Markdown marks but the submitted value stays raw', () => {
+  const raw = '用 `txt`(**推荐**)';
+  const picker = harness([{ id: 'q', text: 'Q', options: [{ label: raw, description: '见 `a.md`' }] }]);
+  const html = renderToStaticMarkup(rows(picker.render())[0]);
+  assert.ok(html.includes('用 txt(推荐)') && html.includes('见 a.md'), html);
+  key(picker, 'Enter');
+  key(picker, 'Enter', { ctrlKey: true });
+  assert.deepEqual(picker.sent[0].answers[0].selected, [raw]);
 });
 
 run('double clicking a nested copy button does not advance or answer', () => {

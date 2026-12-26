@@ -5,6 +5,7 @@
 //   - interject:单行灰字提示「已改为直接输入，取消作答」(TUI/IM 等通道把问题
 //     以「用户改为直接输入」收掉时落盘的 interjected 标记)
 // 结果态卡片无投影,与对话流气泡融合(设计稿 .ask-box:has(.ask-summary/.ask-canceled))。
+import { stripInlineMarks } from '../lib/markdownPlainText.js';
 import { VsIcon } from './Icon.jsx';
 
 export function QuestionFeedbackCard({ feedback }) {
@@ -43,7 +44,7 @@ export function QuestionFeedbackCard({ feedback }) {
             {summary.map((item, index) => (
               <li key={index} className="border-t border-border px-3.5 py-3 first:border-t-0">
                 <div className="text-[11px] leading-normal text-fg-mute break-words">
-                  {index + 1}. {item?.question}
+                  {index + 1}. {stripInlineMarks(item?.question)}
                   {item?.multiSelect ? '（多选）' : ''}
                 </div>
                 <div className="mt-0.5 text-[13px] leading-normal break-words">

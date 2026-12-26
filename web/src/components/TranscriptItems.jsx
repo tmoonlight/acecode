@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react';
 import { renderMarkdown } from '../lib/markdown.js';
+import { stripInlineMarks } from '../lib/markdownPlainText.js';
 import { codeTextFromCopyButtonTarget, copyTextToClipboard } from '../lib/codeBlockCopy.js';
 import { buildAssistantRunDirectives } from '../lib/assistantRunDirectives.js';
 import {
@@ -241,7 +242,7 @@ export function CompletionSummaryBlock({
           className="mt-1 text-[13px] leading-[1.6] text-fg-2 break-words"
           data-next-step-question="settled"
         >
-          {item.wrapUp.ask}
+          {stripInlineMarks(item.wrapUp.ask)}
         </div>
       )}
       {showFooter && (

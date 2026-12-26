@@ -18,6 +18,7 @@ import { fallbackToolSummary } from './toolSummaryFallback.js';
 import { shellCommandPresentation } from './shellCommandPresentation.js';
 import { canonicalTranscriptTool, presentTool } from './toolPresentation.js';
 import { skillViewDocument } from './skillViewDocument.js';
+import { stripInlineMarks } from './markdownPlainText.js';
 import {
   commandTaskStatusLabel,
   isBackgroundTaskFailed,
@@ -28,7 +29,7 @@ import {
   questionFeedbackForTool,
 } from './questionFeedback.js';
 
-// 编译真实 QuestionFeedbackCard 用于渲染断言。该组件只依赖 VsIcon(图标),其余
+// 编译真实 QuestionFeedbackCard 用于渲染断言。该组件只依赖 VsIcon(图标)和 stripInlineMarks,其余
 // 全在测试里替身化;data-question-feedback 属性是反馈卡机制的可测试锚点。
 const feedbackCardSource = readFileSync(
   new URL('../components/QuestionFeedbackCard.jsx', import.meta.url),
@@ -49,7 +50,7 @@ const feedbackCardTransformed = await transformWithEsbuild(
 );
 const { QuestionFeedbackCard } = vm.runInNewContext(
   `${feedbackCardTransformed.code}; ({ QuestionFeedbackCard });`,
-  { React, ...React, VsIcon: () => null },
+  { React, ...React, stripInlineMarks, VsIcon: () => null },
 );
 
 // 编译共享 ToolBlock,保证测试经过生产调用路径,不单独拼接反馈卡。
@@ -71,7 +72,7 @@ const { ToolBlock } = vm.runInNewContext(`${toolTransformed.code}; ({ ToolBlock 
   React, ...React, ...format,
   compactOneLinePreview, createdFileSource, normalizeAttachmentList,
   fallbackToolSummary, questionFeedbackForTool, QuestionFeedbackCard,
-  shellCommandPresentation, canonicalTranscriptTool, presentTool, skillViewDocument,
+  shellCommandPresentation, canonicalTranscriptTool, presentTool, skillViewDocument, stripInlineMarks,
   commandTaskStatusLabel, isBackgroundTaskFailed, isBackgroundTaskRunning,
   ToolDetailMetadata: () => null,
   useTranslation: () => ({ t: (text) => text }),
@@ -225,6 +226,18 @@ run('连续提问时待答工具不复用上一题的提交或取消反馈', () 
     assert.match(html, /Next answer/);
     assert.doesNotMatch(html, /Rust|已取消全部回答/);
   }
+});
+
+// 场景:模型在问题里写了反引号和加粗,用户的回答里也有星号。
+// 期望:问题去掉格式符号;回答是用户自己的内容,原样显示。
+run('提问结果不露出 Markdown 符号', () => {
+  const html = renderQuestionToolForTest(lastAskUserQuestionItem(load([userMessage(), askToolMessage({
+    tool_success: true,
+    ask_user_question_result: { items: [{ question: '`random-files` 放在**哪里**？', answer: '匹配 **/*.txt' }] },
+  })]).items));
+  assert.match(html, /random-files 放在哪里？/);
+  assert.match(html, /匹配 \*\*\/\*\.txt/);
+  assert.doesNotMatch(html, /`random-files`|\*\*哪里/);
 });
 
 run('共享工具行默认展开已提交结果,仍保留折叠入口', () => {

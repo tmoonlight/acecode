@@ -7,6 +7,7 @@ import {
   DESKTOP_CONTEXT_ACTIONS,
 } from '../lib/desktopContextMenu.js';
 import { clsx } from '../lib/format.js';
+import { markdownToPlainText } from '../lib/markdownPlainText.js';
 import { sessionDisplayTitle } from '../lib/sessionTitle.js';
 import { projectCompactTranscriptItems, useSessionTranscript } from '../lib/sessionTranscript.js';
 import { VsIcon } from './Icon.jsx';
@@ -46,7 +47,12 @@ function joinTooltipParts(...parts) {
 
 function MiniMessageItem({ item, compact }) {
   const max = compact ? 42 : 90;
-  const content = compactText(item.content || (item.streaming ? '正在输出…' : ''), max);
+  // 用户消息按原文显示,只有助手回复是 Markdown。小窗最多 90 字,不必整篇解析。
+  const text = useMemo(
+    () => (item.role === 'user' ? String(item.content || '') : markdownToPlainText(item.content, { maxSource: 2000 })),
+    [item.role, item.content],
+  );
+  const content = compactText(text || (item.streaming ? '正在输出…' : ''), max);
   if (!content) return null;
   return (
     <div
@@ -58,7 +64,7 @@ function MiniMessageItem({ item, compact }) {
           : 'self-start max-w-full text-fg-2 bg-surface-alt/50',
         item.streaming && 'border border-accent-soft text-accent',
       )}
-      title={item.content || ''}
+      title={text}
     >
       {content}
     </div>
