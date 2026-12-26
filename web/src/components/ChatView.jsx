@@ -264,6 +264,7 @@ import {
   normalizeModelOptions,
   normalizeModelState,
   resolveHomeModelName,
+  retainedModelOptions,
   selectedModelName,
   sessionModelReloadFeedback,
   sessionPickerOptions,
@@ -961,6 +962,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const projectAnchorRef = useRef(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [modelOptions, setModelOptions] = useState([]);
+  const modelOptionsRef = useRef(modelOptions);
+  modelOptionsRef.current = modelOptions;
   const desktopAccount = useContext(DesktopAccountContext);
   const modelReadRevision = useRef(0);
   const [advisorSid, setAdvisorSid] = useState('');
@@ -2585,9 +2588,11 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     // Its 404 must not lock the whole desktop out of a valid account.
     const selection = (sid ? api.getSessionModel(sid, ref?.workspaceHash || '') : api.getDefaultModel())
       .catch(error => error?.status === 404 ? fallback : null);
+    const accountId = desktopAccount?.account?.id ?? null;
+    const availableOptions = options => options || retainedModelOptions(modelOptionsRef.current, accountId);
     const applyOptions = options => {
       if (cancelled) return;
-      setModelOptions(options || []);
+      setModelOptions(availableOptions(options));
       setModelListLoaded(true);
     };
     if (sid) {
@@ -2607,7 +2612,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         applyOptions(options);
         const defaultName = selected?.name || selected?.default_model_name || '';
         const rememberedName = selected?.last_selected_model || '';
-        setHomeModelName(previous => resolveHomeModelName(options || [], defaultName, previous, rememberedName));
+        const available = availableOptions(options);
+        setHomeModelName(previous => resolveHomeModelName(available, defaultName, previous, rememberedName));
       }
       modelsLoaded?.(selected && typeof selected === 'object' && !Array.isArray(selected) ? options : null);
     });

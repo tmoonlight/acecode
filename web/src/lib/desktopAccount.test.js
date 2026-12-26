@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { topBarQuickActionsForShell } from './topBarQuickActions.js';
-import { buildStatusBarModelMenu, normalizeModelOptions, inputMultiplier, resolveHomeModelName, sessionPickerOptions } from './sessionModel.js';
+import { buildStatusBarModelMenu, normalizeModelOptions, inputMultiplier, resolveHomeModelName, retainedModelOptions, sessionPickerOptions } from './sessionModel.js';
 import { imageGenerationCanTest } from './imageGenerationSettings.js';
 import { desktopLoginPhase, desktopPickerPhase } from './desktopLogin.js';
 
@@ -26,6 +26,11 @@ assert.equal(sessionPickerOptions(customOnly, options[1]), customOnly);
 assert.deepEqual(sessionPickerOptions([], { name: options[1].name, deleted: true }), []);
 assert.equal(sessionPickerOptions([], options[0])[0].name, 'moonlight');
 assert.equal(resolveHomeModelName(customOnly, '', options[1].name), 'moonlight');
+// 读列表失败时保留屏幕上的列表,只去掉不属于当前账号的模型。
+assert.deepEqual(retainedModelOptions(options, 12), options);
+assert.deepEqual(retainedModelOptions(options, 1), customOnly);
+assert.deepEqual(retainedModelOptions(options, null), customOnly);
+assert.deepEqual(retainedModelOptions(undefined, 12), []);
 assert.equal(result.items[0].rate, undefined);
 assert.equal(result.items[1].rate, '0.05×');
 assert.equal(result.displayLabel, 'Moonlight');
@@ -45,6 +50,8 @@ const switching = { ...signedIn, pending: true };
 const other = { account: { id: 42 }, revision: 4 };
 assert.equal(desktopLoginPhase({}, 'restore', signedOut), '');
 assert.equal(desktopLoginPhase({}, 'restore', { ...signedOut, error: 'offline' }), '');
+// 服务连不上但后台给出了存盘的账号:不弹等待框,直接用上次的模型。
+assert.equal(desktopLoginPhase({}, 'restore', { ...signedIn, error: 'offline' }), '');
 assert.equal(desktopLoginPhase({}, 'restore', signedIn), 'loading');
 assert.equal(desktopLoginPhase(signedOut, 'login', pending), 'pending');
 assert.equal(desktopLoginPhase(pending, 'status', pending), 'pending');

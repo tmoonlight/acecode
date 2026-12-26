@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <shared_mutex>
 
 #include <algorithm>
@@ -644,6 +646,170 @@ TEST(DesktopAccount, AdoptedLoginOfAnotherAccountIsNotHandedToOldSessions) {
     EXPECT_EQ(new_catalog->profiles[0].name, "(acecode:9) aurora");
     EXPECT_EQ(new_catalog->access_token({}).value, service->access);
     EXPECT_TRUE(old_catalog->access_token({}).value.empty());
+}
+
+// 上次成功取到的模型列表存盘(DesktopAccount::use_catalog_cache)。每条用例用自己的临时文件,
+// 不碰真实数据目录;没有调用 use_catalog_cache 的用例完全不读写磁盘。
+class DesktopAccountCatalogCache : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = std::filesystem::temp_directory_path() /
+            ("acecode_desktop_models_" + generate_auth_token().substr(0, 12));
+        std::filesystem::create_directories(dir_);
+        service_->sign_in(8);
+        service_->models = Json::array({{{"id", "aurora"}, {"input_multiplier", 1.0}},
+                                        {{"id", "gpt-6-luna"}}});
+    }
+    void TearDown() override {
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+    // 一次新的后台启动:内存状态全空,凭据库和存盘文件沿用。
+    std::shared_ptr<DesktopAccount> start() {
+        auto account = process(service_);
+        account->use_catalog_cache((dir_ / "desktop-models.json").string());
+        return account;
+    }
+    std::string file() const {
+        std::ifstream in(dir_ / "desktop-models.json", std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), {}};
+    }
+    static std::vector<std::string> names(const std::shared_ptr<DesktopAccount>& account) {
+        std::vector<std::string> out;
+        if (const auto catalog = account->catalog())
+            for (const auto& profile : catalog->profiles) out.push_back(profile.name);
+        return out;
+    }
+    const std::vector<std::string> both_{"(acecode:8) aurora", "(acecode:8) gpt-6-luna"};
+    std::filesystem::path dir_;
+    std::shared_ptr<FakeAccountService> service_ = std::make_shared<FakeAccountService>();
+};
+
+// 触发场景:上次运行取到过模型;这次启动时账号服务连不上,之后恢复。
+// 期望行为:同步报 offline,但账号和两个模型都在(倍率也在);此时要令牌得到「服务不可达」
+//           而不是「未登录」;服务恢复后同一份目录直接能拿到令牌,不用等下一次同步。
+// 回归:目录只在内存里,启动时同步失败一次就看不到任何账号模型,要等 5 分钟后的下一次同步。
+TEST_F(DesktopAccountCatalogCache, OfflineStartShowsTheLastModels) {
+    ASSERT_EQ(start()->command("sync")["account"]["id"], 8);
+    service_->online = false;
+    auto account = start();
+    const auto state = account->command("sync");
+    EXPECT_EQ(state["error"], "offline");
+    EXPECT_EQ(state["account"]["id"], 8);
+    EXPECT_TRUE(state["account"]["wallet_balance"].is_null());
+    EXPECT_EQ(names(account), both_);
+    const auto catalog = account->catalog();
+    ASSERT_TRUE(catalog);
+    EXPECT_EQ(catalog->input_multipliers.at("aurora"), 1.0);
+    EXPECT_TRUE(catalog->access_token({}).offline);
+
+    service_->online = true;
+    EXPECT_EQ(catalog->access_token({}).value, service_->access);
+    EXPECT_EQ(service_->replays, 0);
+}
+
+// 触发场景:页面的第一次同步还没发出网络请求,后台先读存盘(账号路由就是这么做的);
+//           随后同步成功,服务端的列表没有变化。
+// 期望行为:读存盘不发请求就有模型;同步后目录还是同一个对象,不会让会话再重载一遍。
+TEST_F(DesktopAccountCatalogCache, RestoreNeedsNoRequestAndAnUnchangedListKeepsTheSnapshot) {
+    start()->command("sync");
+    const int renewals = service_->renewals, profiles = service_->profiles;
+    auto account = start();
+    account->restore();
+    EXPECT_EQ(names(account), both_);
+    EXPECT_EQ(service_->renewals, renewals);
+    EXPECT_EQ(service_->profiles, profiles);
+    const auto restored = account->catalog();
+    EXPECT_EQ(account->command("sync")["account"]["wallet_balance"], 100);
+    EXPECT_EQ(account->catalog(), restored);
+}
+
+// 触发场景:服务端的上游账号额度用完,资料接口仍回 200,但 models 是空数组。分别发生在
+//           运行中、重启后第一次同步、重新登录前没有内存状态时;之后服务端给出新的列表。
+// 期望行为:空列表不覆盖上次的模型(内存和文件都不覆盖);非空的新列表照常整份替换。
+// 回归:运行中一次空应答就把所有账号模型清掉,过一会儿又自己回来。
+TEST_F(DesktopAccountCatalogCache, AnEmptyReplyKeepsTheLastModels) {
+    auto account = start();
+    account->command("sync");
+    const auto stored = file();
+    service_->models = Json::array();
+    EXPECT_EQ(account->command("sync")["error"], "");
+    EXPECT_EQ(names(account), both_);
+    auto restarted = start();
+    EXPECT_EQ(restarted->command("sync")["error"], "");
+    EXPECT_EQ(names(restarted), both_);
+    EXPECT_EQ(file(), stored);
+
+    service_->models = Json::array({{{"id", "gpt-6-luna"}}});
+    account->command("sync");
+    EXPECT_EQ(names(account), std::vector<std::string>{"(acecode:8) gpt-6-luna"});
+    service_->online = false;
+    auto offline = start();
+    offline->command("sync");
+    EXPECT_EQ(names(offline), std::vector<std::string>{"(acecode:8) gpt-6-luna"});
+}
+
+// 触发场景:存盘的是账号 8 的列表,凭据库里已经换成账号 9 的登录;启动时先离线后恢复,
+//           且账号 9 这时拿到的是空列表。
+// 期望行为:账号 8 的旧目录拿不到账号 9 的令牌;账号 9 也不会沿用账号 8 的模型。
+// 回归防护:否则会话会花掉另一个账号钱包里的钱。
+TEST_F(DesktopAccountCatalogCache, AnotherAccountNeverUsesTheStoredList) {
+    start()->command("sync");
+    service_->sign_in(9);
+    service_->models = Json::array();
+    service_->online = false;
+    auto account = start();
+    account->command("sync");
+    const auto old = account->catalog();
+    ASSERT_TRUE(old);
+    service_->online = true;
+    const auto refused = old->access_token({});
+    EXPECT_TRUE(refused.value.empty());
+    EXPECT_FALSE(refused.offline);
+    EXPECT_EQ(account->command("sync")["account"]["id"], 9);
+    EXPECT_TRUE(names(account).empty());
+}
+
+// 触发场景:离线启动后网络恢复,用户没等下一次同步就点退出登录;之后再启动。
+// 期望行为:能退出(此时手里还没有访问令牌,要先续期确认身份),文件里不再有账号信息,
+//           下次启动没有账号模型。凭据库是空的时候,即使文件还在也不恢复。
+TEST_F(DesktopAccountCatalogCache, LogoutForgetsTheStoredList) {
+    start()->command("sync");
+    const auto stored = file();
+    EXPECT_NE(stored.find("aurora"), std::string::npos);
+    EXPECT_EQ(stored.find(service_->access), std::string::npos);
+    EXPECT_EQ(stored.find(service_->refresh), std::string::npos);
+    EXPECT_EQ(stored.find("wallet_balance"), std::string::npos);
+
+    service_->online = false;
+    auto account = start();
+    account->command("sync");
+    service_->online = true;
+    const auto state = account->command("logout");
+    EXPECT_TRUE(state["account"].is_null());
+    EXPECT_EQ(state["error"], "");
+    EXPECT_TRUE(service_->vault.empty());
+    EXPECT_EQ(file().find("aurora"), std::string::npos);
+
+    std::ofstream(dir_ / "desktop-models.json", std::ios::binary) << stored;
+    auto signed_out = start();
+    signed_out->command("sync");
+    EXPECT_FALSE(signed_out->catalog());
+}
+
+// 触发场景:存盘文件被截断,或结构对不上(images 的值不是文字)。
+// 期望行为:当作没有存盘,不抛异常;能连上时照常取到列表并把文件写好。
+TEST_F(DesktopAccountCatalogCache, DamagedFileIsIgnoredAndRewritten) {
+    for (const std::string damaged : {R"({"account":{"id":8)",
+             R"({"account":{"id":8,"username":"demo"},"profile":{"models":[{"id":"aurora"}],"images":{"a":1}}})"}) {
+        std::ofstream(dir_ / "desktop-models.json", std::ios::binary) << damaged;
+        auto account = start();
+        account->restore();
+        EXPECT_FALSE(account->catalog()) << damaged;
+        EXPECT_EQ(account->command("sync")["account"]["id"], 8);
+        EXPECT_EQ(names(account), both_);
+        EXPECT_NE(file().find("gpt-6-luna"), std::string::npos);
+    }
 }
 } // namespace
 } // namespace acecode::web

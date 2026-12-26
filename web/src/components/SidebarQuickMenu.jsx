@@ -96,7 +96,7 @@ export function SidebarQuickMenu({
             if (action.id === 'balance') return (
               <div key={action.id} role="presentation" className="h-8 px-2 flex items-center justify-between text-[13px]">
                 <span>{action.label}</span>
-                <span className="tabular-nums">{desktop.error === 'offline' ? '暂不可用' :
+                <span className="tabular-nums">{desktop.error === 'offline' || user.wallet_balance == null ? '暂不可用' :
                   '$' + (user.wallet_balance / 1e6).toFixed(2)}</span>
               </div>
             );

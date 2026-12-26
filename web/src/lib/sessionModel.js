@@ -129,6 +129,13 @@ export function buildStatusBarModelMenu({ modelOptions = [], selectedModelName =
 // rememberedName = daemon 在 GET /api/config/default-model 里给的 last_selected_model:只有
 // 「新会话沿用上次选择的模型」开着时才有。它压过页面里留着的旧选择(在会话里换过模型再回首页);
 // 没有或已不在列表里时照旧:页面里的选择 > 默认模型 > 第一个。
+// A failed read says nothing about which models exist. Keep the list on screen,
+// except account models that belong to a login no longer in use.
+export function retainedModelOptions(previous = [], accountId = null) {
+  const prefix = accountId == null ? '' : `(acecode:${accountId}) `;
+  return previous.filter(option => !option.managed || (!!prefix && option.name.startsWith(prefix)));
+}
+
 export function resolveHomeModelName(modelOptions = [], defaultModelName = '', previousName = '', rememberedName = '') {
   const options = normalizeModelOptions(modelOptions);
   const hasOption = (name) => !!name && options.some((option) => option.name === name);

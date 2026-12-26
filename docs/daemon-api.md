@@ -4302,7 +4302,10 @@ Desktop session pickers use `?session_models=1` to include temporary managed
 profiles with `managed: true` and an optional numeric `input_multiplier`.
 The managed picker lists only published chat models from ACEModel API discovery
 within the signed-in account scope. Sync refreshes the list. An empty set of
-published models leaves saved profiles and image bindings intact.
+published models leaves saved profiles and image bindings intact, and keeps the
+account's last non-empty list. That list is stored in
+`<data_dir>/cache/desktop-models.json`, so it is also available when the first
+sync cannot reach the service. `account.wallet_balance` is then `null`.
 The latter compares the model's input price to gpt-6-sol, excluding output,
 cache and media charges. Managed profile names are opaque account-scoped
 session identifiers. They are valid for session creation and switching only.

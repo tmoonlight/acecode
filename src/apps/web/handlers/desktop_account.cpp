@@ -2,7 +2,9 @@
 #include "models_handler.hpp"
 #include "config/builtin_model_catalog.hpp"
 #include "network/proxy_resolver.hpp"
+#include "utils/logger.hpp"
 #include "utils/sha256.hpp"
+#include "utils/state_file.hpp"
 #include "utils/text.hpp"
 #include "utils/token.hpp"
 #include "utils/url_encoding.hpp"
@@ -49,6 +51,11 @@ void set_account_capabilities(ModelProfile& profile, const Json& item) {
         if (supports_gpt_max_effort(id)) reasoning.supported_efforts.push_back("max");
     }
     profile.capabilities.push_back("reasoning");
+}
+
+bool has_models(const Json& profile) {
+    return profile.is_object() && profile.contains("models") &&
+           profile["models"].is_array() && !profile["models"].empty();
 }
 
 } // namespace
@@ -190,6 +197,7 @@ void DesktopAccount::logout() {
         }
         if (stored->empty()) {
             clear_local();
+            store_cached_profile();
             return;
         }
         if (*stored != refresh_ && !renew_locked()) return;
@@ -202,6 +210,8 @@ void DesktopAccount::logout() {
             clear_local();
             return;
         }
+        // A login restored from disk has no access token until its first renewal.
+        if (access_.empty() && !renew_locked()) return;
         const auto reply = request_("profile", nullptr, access_);
         if (reply.status != 200 || !reply.data.is_object() ||
             !reply.data.contains("account") || !reply.data["account"].is_object()) {
@@ -222,6 +232,7 @@ void DesktopAccount::logout() {
     }
     const auto old = refresh_;
     clear_local();
+    store_cached_profile();
     if (request_("revoke", {{"refresh_token", old}}, {}).status != 204) error_ = "revoke";
 }
 
@@ -271,7 +282,10 @@ bool DesktopAccount::update_profile() {
     }
     auto& u = body["account"];
     const auto uid = u.value("id", std::int64_t{});
-    if (uid <= 0 || !u["username"].is_string() || !u["wallet_balance"].is_number_integer()) return false;
+    if (uid <= 0 || !u["username"].is_string() || !u["wallet_balance"].is_number_integer()) {
+        error_ = "offline";
+        return false;
+    }
     // The catalog names its models and its token source after the account, so
     // an unchanged model list is still stale once the account differs.
     const bool same_account = user_.is_object() && user_.value("id", std::int64_t{}) == uid;
@@ -280,16 +294,41 @@ bool DesktopAccount::update_profile() {
     identity_confirmed_ = true;
     error_.clear();
     body.erase("account");
+    if (!has_models(body)) {
+        // The service lists only models whose upstream is usable right now, so a
+        // successful reply can be empty for a while. Keep the last list we had.
+        auto last = same_account ? metadata_ : Json();
+        if (!has_models(last)) {
+            const auto cached = cached_profile();
+            if (cached.is_object() && cached["account"]["id"] == uid) last = cached["profile"];
+        }
+        if (has_models(last)) {
+            LOG_WARN("[desktop-account] service returned no models, keeping the last " +
+                     std::to_string(last["models"].size()));
+            body["models"] = last["models"];
+            body.erase("default_model");
+            if (last.contains("default_model")) body["default_model"] = last["default_model"];
+        }
+    }
     if (metadata_ == body && catalog_ && same_account) return true;
+    auto snapshot = build_catalog(uid, body);
+    metadata_ = std::move(body);
+    catalog_ = std::move(snapshot);
+    ++revision_;
+    if (has_models(metadata_)) store_cached_profile();
+    return true;
+}
+
+std::shared_ptr<const DesktopCatalog> DesktopAccount::build_catalog(std::int64_t uid, const Json& body) {
     auto snapshot = std::make_shared<DesktopCatalog>();
     snapshot->access_token = [weak = weak_from_this(), uid](const std::string& rejected) {
         if (auto service = weak.lock()) return service->token_for(uid, rejected);
         return DesktopAccessToken{};
     };
-    snapshot->images = body["images"].get<std::map<std::string, std::string>>();
-    auto parsed = parse_openai_models({{"data", body["models"]}});
+    snapshot->images = body.at("images").get<std::map<std::string, std::string>>();
+    auto parsed = parse_openai_models({{"data", body.at("models")}});
     apply_acemodel_context_fallbacks(parsed);
-    for (const auto& item : body["models"]) {
+    for (const auto& item : body.at("models")) {
         if (!item.is_object()) continue;
         auto id = item.value("id", "");
         if (id.empty() || id.size() > 200 || id.find_first_of("\r\n") != std::string::npos) continue;
@@ -312,10 +351,67 @@ bool DesktopAccount::update_profile() {
     auto first = std::find_if(profiles.begin(), profiles.end(),
         [&](const auto& entry) { return entry.model == preferred; });
     if (first != profiles.end()) std::rotate(profiles.begin(), first, first + 1);
-    metadata_ = std::move(body);
-    catalog_ = std::move(snapshot);
-    ++revision_;
-    return true;
+    return snapshot;
+}
+
+Json DesktopAccount::cached_profile() const {
+    if (cache_path_.empty()) return nullptr;
+    auto cached = read_state_json_at(cache_path_);
+    const auto valid = [&cached] {
+        if (!cached.is_object() || !cached.contains("account") || !cached.contains("profile")) return false;
+        const auto& account = cached["account"];
+        const auto& profile = cached["profile"];
+        return account.is_object() && account.contains("id") && account["id"].is_number_integer() &&
+               account["id"] > 0 && account.contains("username") && account["username"].is_string() &&
+               has_models(profile) && profile.contains("images") && profile["images"].is_object();
+    };
+    return valid() ? std::move(cached) : Json();
+}
+
+void DesktopAccount::store_cached_profile() const {
+    if (cache_path_.empty()) return;
+    // Signed out: leave nothing about the account behind.
+    Json next = Json::object();
+    if (user_.is_object() && metadata_.is_object()) {
+        next = {{"account", {{"id", user_["id"]}, {"username", user_["username"]}}},
+                {"profile", metadata_}};
+    }
+    update_state_json_at(cache_path_, [&next](Json& state) {
+        if (state == next) return false;
+        state = next;
+        return true;
+    });
+}
+
+void DesktopAccount::restore() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    restore_locked();
+}
+
+void DesktopAccount::restore_locked() {
+    if (initialized_) return;
+    const auto stored = load_();
+    if (!stored) {
+        error_ = "offline";
+        return;
+    }
+    refresh_ = *stored;
+    initialized_ = true;
+    if (refresh_.empty()) return;
+    // identity_confirmed_ stays false: the shared login may belong to another
+    // account by now, and token_for() checks that before handing out a token.
+    try {
+        auto cached = cached_profile();
+        if (!cached.is_object()) return;
+        const auto uid = cached["account"]["id"].get<std::int64_t>();
+        catalog_ = build_catalog(uid, cached["profile"]);
+        user_ = {{"id", uid}, {"username", cached["account"]["username"]}, {"wallet_balance", nullptr}};
+        metadata_ = std::move(cached["profile"]);
+        ++revision_;
+    } catch (const Json::exception& error) {
+        catalog_.reset();
+        LOG_WARN(std::string("[desktop-account] ignored the stored model list: ") + error.what());
+    }
 }
 
 std::shared_ptr<const DesktopCatalog> DesktopAccount::catalog() const {
@@ -337,19 +433,16 @@ Json DesktopAccount::command(const std::string& action) {
         error_ = "timeout";
     }
     if (action == "sync") {
-        if (!initialized_) {
-            const auto stored = load_();
-            if (stored) {
-                refresh_ = *stored;
-                initialized_ = true;
-            } else {
-                error_ = "offline";
-            }
-        }
+        restore_locked();
         auto probe = request_("probe", nullptr, {});
         available_ = probe.status == 200 && probe.data.is_object() && probe.data.value("desktop", 0) == 1;
-        if (!refresh_.empty()) update_profile();
-        else if (initialized_ && error_ == "offline") error_.clear();
+        if (refresh_.empty()) {
+            if (initialized_ && error_ == "offline") error_.clear();
+        } else if (!update_profile()) {
+            LOG_WARN("[desktop-account] sync failed: probe=" + std::to_string(probe.status) +
+                     " error=" + error_ + " models=" +
+                     std::to_string(catalog_ ? catalog_->profiles.size() : 0));
+        }
     } else if (action == "login" && available_) {
         state_ = generate_auth_token();
         verifier_ = generate_auth_token();

@@ -7,6 +7,8 @@ namespace acecode::web {
 
 void WebServer::Impl::register_desktop_account() {
     desktop_account = std::make_shared<DesktopAccount>(runtime_port);
+    desktop_account->use_catalog_cache(path_to_utf8(
+        path_from_utf8(get_acecode_dir()) / "cache" / "desktop-models.json"));
     // Serialize snapshot publication across status polls and browser callbacks.
     // No network operation runs with the app configuration lock held.
     auto publication = std::make_shared<std::mutex>(); // shared by both route closures
@@ -40,6 +42,11 @@ void WebServer::Impl::register_desktop_account() {
         if (action != "sync" && action != "status" && action != "login" &&
             action != "cancel" && action != "logout") return crow::response(404);
         try {
+            if (action == "sync") {
+                // The last known models come back before the network is asked.
+                desktop_account->restore();
+                publish();
+            }
             auto state = desktop_account->command(action);
             publish();
             crow::response response(state.dump());

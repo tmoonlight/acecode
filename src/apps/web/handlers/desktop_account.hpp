@@ -20,6 +20,12 @@ public:
         std::function<bool(const std::string&)> save = save_desktop_refresh,
         Exclusive exclusive = lock_desktop_refresh,
         std::function<Clock::time_point()> now = Clock::now);
+    // File keeping the last loaded model list. Set once before use; without it
+    // the list lives in memory only.
+    void use_catalog_cache(std::string path) { cache_path_ = std::move(path); }
+    // Reads the stored login and its last model list, without any request, so
+    // the models are usable while the account service is slow or unreachable.
+    void restore();
     Json command(const std::string& action);
     bool callback(const std::string& state, const std::string& code);
     std::shared_ptr<const DesktopCatalog> catalog() const;
@@ -36,6 +42,12 @@ private:
     void logout();
     bool update_profile();
     void clear_local();
+    void restore_locked();
+    // {"account":{id,username},"profile":{models,images,default_model}}; no
+    // tokens and no balance. Null when missing or unusable.
+    Json cached_profile() const;
+    void store_cached_profile() const;
+    std::shared_ptr<const DesktopCatalog> build_catalog(std::int64_t uid, const Json& profile);
     DesktopAccessToken token_for(std::int64_t id, const std::string& rejected);
     mutable std::mutex mutex_;
     std::string redirect_, verifier_, state_, refresh_, access_, error_;
@@ -45,6 +57,7 @@ private:
     std::function<bool(const std::string&)> save_;
     Exclusive exclusive_;
     std::function<Clock::time_point()> now_;
+    std::string cache_path_;
     Json user_, metadata_;
     // Shared with immutable session and tool snapshots.
     std::shared_ptr<const DesktopCatalog> catalog_;
