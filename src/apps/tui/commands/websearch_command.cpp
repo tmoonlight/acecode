@@ -108,8 +108,24 @@ std::string dispatch_websearch_subcommand(const std::string& sub) {
     }
     auto& rt = web_search::runtime();
 
-    if (sub.empty() || sub == "show") {
-        return format_websearch_status(snapshot_from_runtime());
+    if (sub.empty() || sub == "show" || sub == "status" || sub == "check") {
+        std::ostringstream out;
+        if (sub == "check") {
+            if (!rt.cfg().enabled) return "Web search is disabled.";
+            const auto result = rt.router().search_with_fallback("Python documentation", 5, nullptr, nullptr);
+            if (const auto* response = std::get_if<SearchResponse>(&result)) {
+                out << "Check: " << response->hits.size() << " results via " << response->backend_name << "\n";
+            } else {
+                out << "Check failed.\n";
+            }
+        }
+        out << format_websearch_status(snapshot_from_runtime());
+        for (const auto& entry : rt.router().source_status()) {
+            out << "  " << entry.name << "  " << entry.status << "  " << entry.elapsed_ms << "ms";
+            if (entry.cooldown_seconds > 0) out << "  retry in " << entry.cooldown_seconds << "s";
+            out << "\n";
+        }
+        return out.str();
     }
     if (sub == "refresh") {
         auto before = snapshot_from_runtime();
@@ -158,6 +174,7 @@ std::string dispatch_websearch_subcommand(const std::string& sub) {
     }
     return "Unknown subcommand. Usage:\n"
            "  /websearch                Show current status\n"
+           "  /websearch check          Test the active search route\n"
            "  /websearch refresh        Re-detect region\n"
            "  /websearch use <backend>  Switch backend in this session\n"
            "  /websearch reset          Revert to config-derived backend";

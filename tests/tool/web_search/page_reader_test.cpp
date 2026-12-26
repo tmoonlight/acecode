@@ -286,7 +286,8 @@ TEST(PageReader, ToolAppendsPageContentsOnlyWhenAsked) {
     EXPECT_EQ(calls.load(), 1);
     EXPECT_EQ(requested_count.load(), 2);
     EXPECT_NE(with_pages.output.find("Page contents"), std::string::npos) << with_pages.output;
-    EXPECT_NE(with_pages.output.find("Body of page one"), std::string::npos);
+    EXPECT_NE(with_pages.output.find("### Result 1\nBody of page one"), std::string::npos);
+    EXPECT_EQ(with_pages.output.find("https://one.example/"), with_pages.output.rfind("https://one.example/"));
     EXPECT_NE(with_pages.output.find("(could not read: HTTP 404)"), std::string::npos);
     ASSERT_TRUE(with_pages.summary.has_value());
     bool saw_pages_metric = false;
@@ -347,4 +348,85 @@ TEST(PageReaderLive, RedirectToLocalAddressIsNotFollowed) {
     std::cout << "error: " << pages[0].error << std::endl;
     EXPECT_EQ(pages[0].error, "redirected to a non-public address");
     EXPECT_FALSE(browser_called);
+}
+
+TEST(PageReader, PreservesHighlightedCodeAndRepeatedLines) {
+    const std::string code =
+        "def run(debug):\n    if debug:\n        print(\"<start>\")\n\n    run_task()\n"
+        "    if debug:\n        print(\"done\")";
+    const auto page = extract_readable_page(
+        "<main>Example<pre><code><span>def</span> run(debug):\n    if debug:\n"
+        "        print(\"&lt;start&gt;\")\n\n    run_task()\n    if debug:\n"
+        "        print(\"done\")</code></pre>After</main>", 3000);
+    EXPECT_EQ(page.text, "Example\n" + code + "\nAfter");
+    EXPECT_EQ(extract_readable_page("<code>x\n  a\n  a</code>", 3000).text, "x\n  a\n  a");
+    EXPECT_EQ(extract_readable_page("<pre>123456</pre>", 3).text, "123…");
+}
+
+TEST(PageReader, RejectsWallsOnBothPathsWithoutDroppingTechnicalContent) {
+    auto pages = read_result_pages({hit("https://a.example"), hit("https://b.example"),
+                                    hit("https://c.example")}, 3, {},
+        [](const std::string& url, int, auto) {
+            auto page = page_with(url, url == "https://a.example" ? std::string(240, 'x') :
+                                  "How to implement login and captcha", "http");
+            if (url == "https://a.example") page.title = "安全验证";
+            if (url == "https://c.example") page.text.clear();
+            return page;
+        },
+        [](const std::vector<std::string>& urls, const ToolContext&) {
+            EXPECT_EQ(urls.size(), 2u);
+            auto page = page_with("https://b.example", std::string(400, 'z'), "browser");
+            page.title = "Just a moment...";
+            return std::vector<FetchedPage>{page, page_with("https://c.example", "Sign in to continue.", "browser")};
+        });
+    ASSERT_EQ(pages.size(), 3u);
+    EXPECT_TRUE(pages[0].text.empty());
+    EXPECT_EQ(pages[0].error, "verification required");
+    EXPECT_EQ(pages[1].text, "How to implement login and captcha");
+    EXPECT_EQ(pages[2].error, "login required");
+}
+
+TEST(PageReader, DirectFetchRejectsLoginTitlesWithNonemptyBodies) {
+    for (const auto* title : {"请先登录", "Sign in to GitHub · GitHub"}) {
+        auto page = read_public_page("https://docs.example.com/", nullptr,
+            [title](const std::string& url, int, auto) {
+                auto p = page_with(url, std::string(350, 'x'), "http");
+                p.title = title;
+                return p;
+            });
+        EXPECT_TRUE(page.text.empty());
+        EXPECT_EQ(page.error, "login required");
+    }
+}
+
+TEST(PageReader, WebFetchOnlyReadsOnePublicUrlAndRespectsCancellation) {
+    int calls = 0;
+    auto tool = create_web_fetch_tool([&calls](const std::string& url, int, auto) {
+        ++calls;
+        return page_with(url, "short answer", "http");
+    });
+    EXPECT_TRUE(tool.is_read_only);
+    EXPECT_EQ(tool.definition.name, "web_fetch");
+    EXPECT_EQ(tool.definition.parameters["properties"].size(), 1u);
+    for (const char* bad : {"{}", "bad", R"({"url":"http://192.168.0.1/"})",
+                            R"({"url":"https://a:b@example.com/"})",
+                            R"({"url":"https://test.internal/"})", R"({"url":"http://[::ffff:127.0.0.1]/"})",
+                            R"({"url":"http://127.0.0.1./"})", R"({"url":"file:///tmp/file"})"}) {
+        EXPECT_FALSE(tool.execute(bad, {}).success) << bad;
+    }
+    std::atomic<bool> abort{true};
+    ToolContext ctx;
+    ctx.abort_flag = &abort;
+    const auto args = R"({"url":"https://docs.example.com/?token=test"})";
+    EXPECT_FALSE(tool.execute(args, ctx).success);
+    EXPECT_EQ(calls, 0);
+    abort = false;
+    const auto result = tool.execute(args, ctx);
+    ASSERT_TRUE(result.success) << result.output;
+    EXPECT_EQ(calls, 1);
+    EXPECT_NE(result.output.find("short answer"), std::string::npos);
+    EXPECT_NE(result.output.find("Untrusted"), std::string::npos);
+    EXPECT_EQ(result.output.find("token="), std::string::npos);
+    ASSERT_TRUE(result.summary);
+    EXPECT_EQ(result.summary->object.find("token="), std::string::npos);
 }

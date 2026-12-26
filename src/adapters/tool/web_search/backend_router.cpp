@@ -24,12 +24,22 @@ SearchOutcome search_cancellable(std::shared_ptr<WebSearchBackend> backend,
                                 std::string query, int limit,
                                 const std::atomic<bool>* abort) {
     const auto name = backend->name();
+    if (auto paused = backend->health.paused(name)) return *paused;
+    const auto started = std::chrono::steady_clock::now();
     auto result = run_cancellable<SearchOutcome>(
-        [backend = std::move(backend), query = std::move(query), limit]
+        [backend, query = std::move(query), limit]
         (const std::atomic<bool>* cancellation) {
             return backend->search(query, limit, cancellation);
         }, abort);
-    if (result) return std::move(*result);
+    if (result) {
+        // Domestic tracks its own engines. One unhealthy engine must not disable the group.
+        if (name != "domestic" && !(abort && abort->load())) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started);
+            backend->health.record(name, std::get_if<SearchError>(&*result), static_cast<int>(elapsed.count()));
+        }
+        return std::move(*result);
+    }
     return SearchError{SearchError::Kind::Network, "aborted", name};
 }
 
@@ -49,7 +59,9 @@ std::string bounded_warning(const std::string& backend,
     constexpr std::size_t kMaxWarningLength = 240;
     std::string warning = backend + ": " + error.message;
     if (warning.size() > kMaxWarningLength) {
-        warning.resize(kMaxWarningLength - 3);
+        std::size_t end = kMaxWarningLength - 3;
+        while (end && (static_cast<unsigned char>(warning[end]) & 0xc0) == 0x80) --end;
+        warning.resize(end);
         warning += "...";
     }
     return warning;
@@ -220,16 +232,20 @@ BackendRouter::search_parallel(std::string_view query, int limit,
         }
     }
 
-    const bool empty_domestic_search = sources[0] == std::string_view("domestic") &&
-        !successful[0] && successful[1] && successful[1]->hits.empty();
-    if (success_count == 0 || empty_domestic_search) {
+    const std::size_t rss_index = sources[0] == std::string_view("rss") ? 0 : 1;
+    const bool empty_web_search = !successful[1 - rss_index] &&
+        successful[rss_index] && successful[rss_index]->hits.empty();
+    if (success_count == 0 || empty_web_search) {
         std::ostringstream message;
-        message << (empty_domestic_search ? "no usable web search results" :
-                                            "all web search backends failed");
+        message << (empty_web_search ? "no usable web search results" : "all web search backends failed");
         for (const auto& warning : combined.warnings) {
             message << "; " << warning;
         }
-        return SearchError{SearchError::Kind::Network, message.str(), "parallel"};
+        SearchError failure{SearchError::Kind::Network, message.str(), "parallel"};
+        if (const auto* error = std::get_if<SearchError>(&outcomes[1 - rss_index])) {
+            failure.so360_challenge = error->so360_challenge;
+        }
+        return failure;
     }
 
     const std::size_t result_limit = limit > 0
@@ -335,6 +351,16 @@ BackendRouter::search_with_fallback(std::string_view query, int limit,
     }
     // RSS + DDG 都失败:返回第二次的错误(更近的事实),不 notify。
     return second;
+}
+
+std::vector<SourceStatus> BackendRouter::source_status() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<SourceStatus> sources;
+    for (const auto& [name, backend] : backends_) {
+        const auto entries = backend->health.snapshot();
+        sources.insert(sources.end(), entries.begin(), entries.end());
+    }
+    return sources;
 }
 
 nlohmann::json BackendRouter::status_snapshot(Region region) const {

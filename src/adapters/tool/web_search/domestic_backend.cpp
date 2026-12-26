@@ -67,7 +67,10 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
         return true;
     }});
     const auto response = json_body.empty() ? session.Get() : session.Post();
-    network::note_proxy_auth_result(session, proxy, response);
+    out.proxy_auth = network::note_proxy_auth_result(session, proxy, response);
+    if (const auto retry = response.header.find("Retry-After"); retry != response.header.end()) {
+        out.retry_after_seconds = retry_after_seconds(retry->second);
+    }
     {
         const auto server = response.header.find("Server");
         const auto via = response.header.find("Via");
@@ -80,6 +83,9 @@ HttpProbeResult request(const std::string& url, const std::string& json_body,
 }
 
 std::optional<SearchError> http_error(const HttpProbeResult& response, const char* source) {
+    if (response.proxy_auth || response.status_code == 407) {
+        return SearchError{SearchError::Kind::ProxyAuth, "proxy sign-in required", source};
+    }
     if (response.status_code == 200 && response.body.size() <= kMaxBytes) return {};
     if (response.status_code == 200) {
         return SearchError{SearchError::Kind::Parse, "response too large", source};
@@ -92,7 +98,7 @@ std::optional<SearchError> http_error(const HttpProbeResult& response, const cha
         message = note.empty() ? std::string("request failed") : "request failed: " + note;
     }
     return SearchError{limited ? SearchError::Kind::RateLimited : SearchError::Kind::Network,
-                       std::move(message), source};
+                       std::move(message), source, response.retry_after_seconds};
 }
 
 // 各家的跳转链(点了才跳到真实地址)不当结果地址:解析不出真实地址的条目宁可丢掉。
@@ -124,8 +130,6 @@ bool usable_url(const std::string& url, std::string_view normalized) {
     const auto path = host_end == std::string_view::npos ? std::string_view{} : rest.substr(host_end);
     return !wrapper_link(host, path);
 }
-
-std::atomic<std::uint64_t> g_so360_challenges{0};
 
 bool title_looks_like_verification(std::string_view title) {
     for (const char* marker : {"访问验证", "访问异常", "异常访问", "人机验证", "安全验证", "验证码"}) {
@@ -187,21 +191,19 @@ std::optional<SearchError> read_so360(const HttpProbeResult& response, const Vis
         const auto title = html_title(response.body);
         const auto page = describe_http_page(response.status_code, response.body, response.server);
         if (looks_like_so360_challenge(response, title)) {
-            g_so360_challenges.fetch_add(1);
             LOG_INFO("[web_search] so360 verification page: " + page);
-            return SearchError{SearchError::Kind::RateLimited, "verification required (" + page + ")", "so360"};
+            return SearchError{SearchError::Kind::Verification, "verification required (" + page + ")", "so360", 0, true};
         }
         // 360 自己的结果页标题是「<搜索词>_360搜索」:真的没结果,或页面结构变了。
         constexpr std::string_view kResultsTitleSuffix = "_360搜索";
         if (title.size() >= kResultsTitleSuffix.size() &&
             std::string_view(title).substr(title.size() - kResultsTitleSuffix.size()) == kResultsTitleSuffix) {
-            return SearchError{SearchError::Kind::Parse, "no organic results found", "so360"};
+            return {}; // Recognized results page. No hits alone should not pause the source.
         }
         // 其它页面(网关提示页、反爬页)按原样报出标题与 Server / Via,方便判断是谁拦的。
         // 也算一次被拦:浏览器里打开后,是验证页用户就能过,是网关页用户也能看到原因。
-        g_so360_challenges.fetch_add(1);
         LOG_INFO("[web_search] so360 unexpected page: " + page);
-        return SearchError{SearchError::Kind::Network, "unexpected page (" + page + ")", "so360"};
+        return SearchError{SearchError::Kind::Verification, "unexpected page (" + page + ")", "so360", 0, true};
     }
     return {};
 }
@@ -230,7 +232,7 @@ std::optional<SearchError> read_html_engine(const char* engine, PageParser parse
     const auto page = describe_http_page(response.status_code, response.body, response.server);
     if (title_looks_like_verification(html_title(response.body))) {
         LOG_INFO(std::string("[web_search] ") + engine + " verification page: " + page);
-        return SearchError{SearchError::Kind::RateLimited, "verification required (" + page + ")", engine};
+        return SearchError{SearchError::Kind::Verification, "verification required (" + page + ")", engine};
     }
     LOG_INFO(std::string("[web_search] ") + engine + " page without results: " + page);
     return SearchError{SearchError::Kind::Parse, "no results (" + page + ")", engine};
@@ -272,6 +274,12 @@ struct EngineOutcome {
     bool done = false;
     std::vector<SearchHit> hits;
     std::optional<SearchError> error;
+
+    std::string diagnostic() const {
+        if (!done) return "not waited for";
+        if (error) return error->message;
+        return hits.empty() ? "no organic results found" : std::to_string(hits.size());
+    }
 };
 
 EngineOutcome read_engine(const Engine& engine, const HttpProbeResult& response) {
@@ -288,9 +296,6 @@ EngineOutcome read_engine(const Engine& engine, const HttpProbeResult& response)
     else if (name == "baidu") out.error = read_html_engine("baidu", visit_baidu_results, response, visit);
     else if (name == "sogou") out.error = read_html_engine("sogou", visit_sogou_results, response, visit);
     else out.error = read_html_engine("bing", visit_bing_results, response, visit);
-    if (!out.error && out.hits.empty()) {
-        out.error = SearchError{SearchError::Kind::Parse, "no usable results", engine.name};
-    }
     return out;
 }
 
@@ -338,9 +343,7 @@ std::string engine_summary(const std::vector<Engine>& engines,
         if (!line.empty()) line += ", ";
         line += engines[i].name;
         line += ' ';
-        if (!outcomes[i].done) line += "not waited for";
-        else if (!outcomes[i].hits.empty()) line += std::to_string(outcomes[i].hits.size());
-        else if (outcomes[i].error) line += outcomes[i].error->message;
+        line += outcomes[i].diagnostic();
     }
     return line;
 }
@@ -354,10 +357,6 @@ int remaining_ms(Clock::time_point deadline) {
 
 bool so360_title_looks_like_challenge(std::string_view title) {
     return title_looks_like_verification(title);
-}
-
-std::uint64_t so360_challenge_count() {
-    return g_so360_challenges.load();
 }
 
 std::string so360_search_url(std::string_view query) {
@@ -401,10 +400,25 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
     const auto engines = engines_for(query, limit);
     std::vector<EngineOutcome> outcomes(engines.size());
 
+    std::vector<Clock::time_point> started(engines.size());
+    for (std::size_t i = 0; i < engines.size(); ++i) {
+        if (auto pause = health.paused(engines[i].name)) {
+            outcomes[i].done = true;
+            outcomes[i].error = std::move(pause);
+        }
+    }
+    auto finish = [&](std::size_t i, const HttpProbeResult& response) {
+        outcomes[i] = read_engine(engines[i], response);
+        if (cancelled()) return;
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started[i]);
+        const auto& error = outcomes[i].error;
+        health.record(engines[i].name, error ? &*error : nullptr, static_cast<int>(ms.count()));
+    };
+
     // 带着保存的代理账号时先发一个:被代理拒绝(407)就不再发其它几家,账号已按拒绝处理。
     std::size_t lead = engines.size();
     for (std::size_t i = 0; saved_sign_in_ && i < engines.size(); ++i) {
-        if (saved_sign_in_(engines[i].url)) {
+        if (!outcomes[i].done && saved_sign_in_(engines[i].url)) {
             lead = i;
             break;
         }
@@ -413,10 +427,11 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
         const auto failures = network::proxy_auth_failure_count();
         // 最多用一半时间:它卡住(不是被代理拒绝)时,其余几家还有时间。
         const int lead_budget = (std::max)(1, timeout_ms_ / 2);
-        outcomes[lead] = read_engine(engines[lead], fetch_(engines[lead].url, engines[lead].body,
-                                                           lead_budget, abort));
+        started[lead] = Clock::now();
+        finish(lead, fetch_(engines[lead].url, engines[lead].body, lead_budget, abort));
         if (cancelled()) return aborted;
-        if (network::proxy_auth_failure_count() != failures) {
+        if (network::proxy_auth_failure_count() != failures ||
+            (outcomes[lead].error && outcomes[lead].error->kind == SearchError::Kind::ProxyAuth)) {
             LOG_INFO("[web_search] domestic: proxy rejected the saved sign-in; other sources not tried");
             auto error = outcomes[lead].error.value_or(
                 SearchError{SearchError::Kind::Network, "proxy requires sign-in", engines[lead].name});
@@ -433,9 +448,10 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
     const std::atomic<bool>* stop_flag = &stop;
     std::vector<std::future<HttpProbeResult>> pending(engines.size());
     for (std::size_t i = 0; i < engines.size(); ++i) {
-        if (i == lead) continue;
+        if (outcomes[i].done) continue;
         const int budget = remaining_ms(deadline);
         if (budget <= 0) continue;
+        started[i] = Clock::now();
         pending[i] = std::async(std::launch::async,
             [fetch = fetch_, url = engines[i].url, body = engines[i].body, budget, stop_flag] {
                 try {
@@ -454,7 +470,7 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
         for (std::size_t i = 0; i < engines.size(); ++i) {
             if (!pending[i].valid()) continue;
             if (pending[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                outcomes[i] = read_engine(engines[i], pending[i].get());
+                finish(i, pending[i].get());
             } else if (!waiting) {
                 waiting = &pending[i];
             }
@@ -472,9 +488,13 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
         if (settle_at && now >= *settle_at) break;
         waiting->wait_for(kPoll);
     }
+    const bool timed_out = Clock::now() >= deadline && (!settle_at || *settle_at >= deadline);
     stop.store(true);
-    for (auto& future : pending) {
-        if (future.valid()) future.get();  // 没等到的那几家:请求已在结束,结果不用
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        if (!pending[i].valid()) continue;
+        pending[i].get();
+        // Early settlement and user cancellation are not source outages.
+        if (timed_out && !cancelled()) finish(i, HttpProbeResult{0, {}, "timed out"});
     }
     if (cancelled()) return aborted;
 
@@ -492,10 +512,13 @@ DomesticBackend::search(std::string_view query, int limit, const std::atomic<boo
             message += "; ";
             message += engines[i].name;
             message += ": ";
-            message += outcomes[i].error ? outcomes[i].error->message
-                                         : std::string("not waited for");
+            message += outcomes[i].diagnostic();
         }
-        return SearchError{SearchError::Kind::Network, std::move(message), name()};
+        SearchError failure{SearchError::Kind::Network, std::move(message), name()};
+        for (const auto& outcome : outcomes) {
+            if (outcome.error && outcome.error->so360_challenge) failure.so360_challenge = true;
+        }
+        return failure;
     }
     out.duration_ms = static_cast<int>(elapsed);
     return out;

@@ -87,7 +87,10 @@ HttpProbeResult rss_http_get(const std::string& url, int timeout_ms) {
             body.append(chunk.data(), chunk.size());
             return true;
         }});
-    network::note_proxy_auth_result(session, proxy_opts, response);
+    out.proxy_auth = network::note_proxy_auth_result(session, proxy_opts, response);
+    if (const auto retry = response.header.find("Retry-After"); retry != response.header.end()) {
+        out.retry_after_seconds = retry_after_seconds(retry->second);
+    }
     {
         const auto server = response.header.find("Server");
         const auto via = response.header.find("Via");
@@ -178,6 +181,9 @@ RssSearchBackend::search(std::string_view query,
     if (abort && abort->load()) {
         return SearchError{SearchError::Kind::Network, "aborted", name()};
     }
+    if (response.proxy_auth || response.status_code == 407) {
+        return SearchError{SearchError::Kind::ProxyAuth, "proxy sign-in required", name()};
+    }
     if (response.status_code == 0) {
         return SearchError{SearchError::Kind::Network,
                            "RSS search service unreachable: " + response.error_message,
@@ -185,7 +191,7 @@ RssSearchBackend::search(std::string_view query,
     }
     if (response.status_code == 429) {
         return SearchError{SearchError::Kind::RateLimited,
-                           "RSS search service returned HTTP 429", name()};
+                           "RSS search service returned HTTP 429", name(), response.retry_after_seconds};
     }
     if (response.status_code != 200) {
         // 带上标题与 Server / Via:公司网关拦截新域名时回 403,页面标题会写明是网关。

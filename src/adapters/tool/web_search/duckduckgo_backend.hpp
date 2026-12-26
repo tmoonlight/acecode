@@ -27,6 +27,8 @@ struct HttpProbeResult {
     std::string error_message;     // status_code == 0 时填,否则空
     // 响应的 Server / Via 头(诊断用:公司网关拦截时通常在这里露出名字)。
     std::string server;
+    int retry_after_seconds = 0;
+    bool proxy_auth = false;
 };
 using HttpFetchFn =
     std::function<HttpProbeResult(const std::string& url, int timeout_ms)>;

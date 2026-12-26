@@ -254,3 +254,16 @@ TEST_F(WebSearchCommandTest, UnknownSubcommandShowsHelp) {
     EXPECT_NE(out.find("Unknown subcommand"), std::string::npos);
     EXPECT_NE(out.find("/websearch refresh"), std::string::npos);
 }
+
+TEST_F(WebSearchCommandTest, StatusIsLocalAndCheckExercisesSelectedBackend) {
+    WebSearchConfig cfg;
+    install_runtime_with_mocks(cfg, {});
+    auto& router = web_search::runtime().router();
+    ASSERT_TRUE(router.set_active("duckduckgo"));
+    EXPECT_NE(dispatch_websearch_subcommand("status").find("Web Search"), std::string::npos);
+    EXPECT_TRUE(router.source_status().empty());
+    const auto check = dispatch_websearch_subcommand("check");
+    EXPECT_NE(check.find("Check: 0 results via duckduckgo"), std::string::npos);
+    EXPECT_NE(dispatch_websearch_subcommand("status").find("duckduckgo  ok"), std::string::npos);
+    EXPECT_EQ(router.active_name(), "duckduckgo");
+}

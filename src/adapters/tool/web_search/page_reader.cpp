@@ -1,16 +1,15 @@
 #include "page_reader.hpp"
 
 #include "html_utils.hpp"
-#include "network/proxy_auth.hpp"
-#include "network/proxy_resolver.hpp"
+#include "github_reader.hpp"
+#include "page_transport.hpp"
 #include "permissions/interaction_mode.hpp"
 #include "tool/agent_browser/browser_tools.hpp"
 #include "tool/agent_browser/cdp_client.hpp"
+#include "utils/abandonable_call.hpp"
 #include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 
-#include <cpr/cpr.h>
-#include <curl/urlapi.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -32,11 +31,9 @@ using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxPages = 5;
-constexpr std::size_t kPageTextCodepoints = 3000;
 // 正文少于这么多字多半是被拦、要脚本渲染或只有导航,再交给浏览器读一次。
 constexpr std::size_t kUsefulTextCodepoints = 200;
 constexpr int kHttpTimeoutMs = 10000;
-constexpr std::size_t kMaxBodyBytes = 3 * 1024 * 1024;
 constexpr auto kBrowserConnectTimeout = std::chrono::seconds(3);
 constexpr auto kBrowserCommandTimeout = std::chrono::seconds(15);
 // 浏览器里每页最多等这么久加载完;加载完后正文还太短,再等脚本渲染一会儿。
@@ -185,10 +182,20 @@ bool block_element(std::string_view name) {
     return names.count(name) > 0;
 }
 
-// HTML 片段 → 粗文本(未整理)。
-std::string html_to_text(const std::string& html) {
+// 散文按段落去噪。代码独立解码,保留缩进、空行及重复行。递归只进一层。
+std::string html_to_text(const std::string& html, std::size_t limit, bool verbatim = false) {
     const std::string lower = lower_ascii(html);
     std::string out;
+    std::string assembled;
+    auto append = [&assembled](const std::string& text) {
+        if (text.empty()) return;
+        if (!assembled.empty() && assembled.back() != '\n') assembled += '\n';
+        assembled += text;
+    };
+    auto flush = [&] {
+        append(tidy_page_text(html_decode_entities(out), limit));
+        out.clear();
+    };
     std::size_t i = 0;
     while (i < html.size()) {
         const std::size_t lt = html.find('<', i);
@@ -223,6 +230,21 @@ std::string html_to_text(const std::string& html) {
             out += '\n';
             continue;
         }
+        if (!verbatim && !tag.closing && !tag.self_closing &&
+            (tag.name == "pre" || tag.name == "code")) {
+            const auto end = element_end(html, lower, tag.name, tag.end);
+            if (end != std::string::npos) {
+                const auto close = lower.rfind("</" + tag.name, end - 1);
+                const auto block = html.substr(tag.end, close - tag.end);
+                if (tag.name == "pre" || block.find_first_of("\r\n") != std::string::npos ||
+                    block.find("<br") != std::string::npos) {
+                    flush();
+                    append(html_to_text(block, limit, true));
+                    i = end;
+                    continue;
+                }
+            }
+        }
         if (tag.name == "li" && !tag.closing) {
             out += "\n- ";
         } else if (block_element(tag.name) || tag.name == "li") {
@@ -231,7 +253,9 @@ std::string html_to_text(const std::string& html) {
             out += ' ';
         }
     }
-    return html_decode_entities(out);
+    if (verbatim) return html_decode_entities(out);
+    flush();
+    return truncate_with_ellipsis(assembled, limit);
 }
 
 // 所有 <name>...</name> 里原文最长的一段(含标签);没有返回空。
@@ -310,106 +334,20 @@ std::string convert_codepage(const std::string& body, unsigned codepage) {
 #endif
 }
 
-// 解析 IPv4 字面地址;不是就返回 false。
-bool parse_ipv4(const std::string& host, std::array<int, 4>& parts) {
-    int index = 0;
-    int value = -1;
-    for (char c : host) {
-        if (c >= '0' && c <= '9') {
-            value = (value < 0 ? 0 : value) * 10 + (c - '0');
-            if (value > 255) return false;
-        } else if (c == '.' && value >= 0 && index < 3) {
-            parts[index++] = value;
-            value = -1;
-        } else {
-            return false;
-        }
-    }
-    if (value < 0 || index != 3) return false;
-    parts[3] = value;
-    return true;
-}
-
-// 跳转地址(可能是相对地址)按当前地址解析成绝对地址;解析不了返回空。
-std::string resolve_location(const std::string& base, const std::string& location) {
-    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> parsed(curl_url(), curl_url_cleanup);
-    if (!parsed || curl_url_set(parsed.get(), CURLUPART_URL, base.c_str(), 0) != CURLUE_OK ||
-        curl_url_set(parsed.get(), CURLUPART_URL, location.c_str(), 0) != CURLUE_OK) {
-        return {};
-    }
-    char* value = nullptr;
-    if (curl_url_get(parsed.get(), CURLUPART_URL, &value, 0) != CURLUE_OK || !value) return {};
-    std::string out(value);
-    curl_free(value);
-    return out;
-}
-
 FetchedPage http_fetch(const std::string& url, int timeout_ms, const std::atomic<bool>* abort) {
+    if (auto github = read_github_page(url, timeout_ms, abort)) return std::move(*github);
     FetchedPage page;
     page.url = url;
     page.via = "http";
-    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
-    std::string current = url;
-    std::string body;
-    cpr::Response response;
-    // 不让 curl 自动跟随跳转:每一跳先确认还是公网地址再发请求(公网结果可能跳到本机 daemon)。
-    for (int hop = 0;; ++hop) {
-        if (!readable_result_url(current)) {
-            page.error = "redirected to a non-public address";
-            page.browser_may_help = false;
-            return page;
-        }
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - Clock::now()).count();
-        if (remaining <= 0) {
-            page.error = "request failed: timed out";
-            return page;
-        }
-        auto proxy = network::proxy_options_with_sign_in(current);
-        cpr::Session session;
-        session.SetUrl(cpr::Url{current});
-        session.SetTimeout(cpr::Timeout{static_cast<int>(remaining)});
-        session.SetRedirect(cpr::Redirect{false});
-        network::apply_proxy_options(session, proxy);
-        session.SetHeader(cpr::Header{
-            {"Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"},
-            {"Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"},
-            {"User-Agent", "Mozilla/5.0 (compatible; ACECode-WebSearch/1.0)"}});
-        body.clear();
-        session.SetProgressCallback(cpr::ProgressCallback{
-            [abort](auto, auto, auto, auto, intptr_t) { return !abort || !abort->load(); }});
-        session.SetWriteCallback(cpr::WriteCallback{[&body](std::string_view chunk, intptr_t) {
-            if (chunk.size() > kMaxBodyBytes - body.size()) return false;
-            body.append(chunk);
-            return true;
-        }});
-        response = session.Get();
-        network::note_proxy_auth_result(session, proxy, response);
-        if (response.error.code != cpr::ErrorCode::OK) {
-            const auto note = network_failure_note(response.error.message);
-            page.error = note.empty() ? "request failed" : "request failed: " + note;
-            return page;
-        }
-        const long status = response.status_code;
-        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) break;
-        const auto location = response.header.find("Location");
-        current = location == response.header.end() || hop >= 5
-            ? std::string{} : resolve_location(current, location->second);
-        if (current.empty()) {
-            page.error = hop >= 5 ? "too many redirects" : "HTTP " + std::to_string(status);
-            page.browser_may_help = false;
-            return page;
-        }
-    }
-    if (response.status_code != 200) {
-        const long status = response.status_code;
-        page.error = "HTTP " + std::to_string(status);
-        // 被拦(403 / 429)或服务端出错时浏览器也许能过;404 之类浏览器读到的也只是错误页。
-        page.browser_may_help = status == 403 || status == 429 || status >= 500;
+    const auto response = public_get(url, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+                                     timeout_ms, abort);
+    if (!response.error.empty()) {
+        page.error = response.error;
+        page.browser_may_help = response.browser_may_help;
         return page;
     }
-    const auto type_header = response.header.find("Content-Type");
-    const std::string type = type_header == response.header.end() ? std::string{} : type_header->second;
+    const auto& body = response.body;
+    const auto& type = response.content_type;
     const std::string lower_type = lower_ascii(type);
     if (!lower_type.empty() && lower_type.find("html") == std::string::npos &&
         lower_type.find("text/") == std::string::npos) {
@@ -421,6 +359,11 @@ FetchedPage http_fetch(const std::string& url, int timeout_ms, const std::atomic
     const std::string decoded = decode_page_body(body, type);
     if (decoded.empty() && !body.empty()) {
         page.error = "unsupported character set";
+        return page;
+    }
+    if (lower_type.rfind("text/", 0) == 0 && lower_type.find("html") == std::string::npos) {
+        page.text = truncate_with_ellipsis(decoded, kPageTextCodepoints);
+        page.browser_may_help = false;
         return page;
     }
     auto readable = extract_readable_page(decoded, kPageTextCodepoints);
@@ -460,7 +403,8 @@ constexpr const char* kBrowserTextScript =
     " let root = pick('article') || pick('main') || pick('[role=main]');"
     " if (!root || root.innerText.length < 200) root = document.body;"
     " return {ready: true, href: location.href, title: document.title,"
-    " text: root ? root.innerText : ''}; })()";
+    " html: root?.querySelector('pre,code') ? root.outerHTML.slice(0, 1048576) : '',"
+    " text: root ? root.innerText.slice(0, 1048576) : ''}; })()";
 
 FetchedPage browser_read_one(agent_browser::AgentBrowserCdpClient& client, const std::string& url,
                              const ToolContext& context) {
@@ -493,7 +437,9 @@ FetchedPage browser_read_one(agent_browser::AgentBrowserCdpClient& client, const
             return page;
         }
         page.title = state.value("title", std::string{});
-        page.text = tidy_page_text(state.value("text", std::string{}), kPageTextCodepoints);
+        const auto html = state.value("html", std::string{});
+        page.text = html.empty() ? tidy_page_text(state.value("text", std::string{}), kPageTextCodepoints)
+                                 : extract_readable_page(html, kPageTextCodepoints).text;
         if (codepoints(page.text) >= kUsefulTextCodepoints ||
             Clock::now() - *loaded >= kBrowserRenderWait) {
             break;
@@ -580,6 +526,51 @@ std::vector<std::string> main_block(const std::vector<std::string>& lines) {
             lines.begin() + static_cast<std::ptrdiff_t>(best_last) + 1};
 }
 
+// 只匹配完整提示或页面标题,避免误伤讨论登录和验证码的技术文档。
+void check_content(FetchedPage& page) {
+    if (page.via == "github") return;
+    const auto title = lower_ascii(collapse_whitespace(page.title));
+    const auto text = lower_ascii(collapse_whitespace(page.text));
+    auto matches = [&](std::string_view label) {
+        if (text == label || title == label) return true;
+        if (title.size() <= label.size() || title.compare(0, label.size(), label) != 0) return false;
+        const auto tail = std::string_view(title).substr(label.size());
+        return tail.substr(0, 3) == " - " || tail.substr(0, 3) == " | ";
+    };
+    bool blocked = false;
+    for (const char* label : {"安全验证", "百度安全验证", "人机验证", "访问异常", "访问验证", "验证码",
+                              "security verification", "just a moment...", "access denied",
+                              "attention required! | cloudflare", "verify you are human"}) {
+        if (matches(label)) blocked = true;
+    }
+    const bool login = matches("sign in") || matches("log in") || matches("登录") ||
+        matches("请先登录") || matches("请登录后继续") || matches("登录后继续") ||
+        matches("sign in to github · github") || text == "sign in to continue." ||
+        text == "sign in to continue" || text == "log in to continue" || text == "please sign in";
+    if (blocked || login) {
+        page.text.clear();
+        page.error = blocked ? "verification required" : "login required";
+        page.browser_may_help = false;
+    } else if (text.empty()) {
+        page.text.clear();
+        if (page.error.empty()) page.error = "no readable text";
+    }
+}
+
+FetchedPage fetch_checked(const std::string& url, const std::atomic<bool>* abort,
+                          const PageHttpFetchFn& fetch) {
+    try {
+        auto page = fetch ? fetch(url, kHttpTimeoutMs, abort) : http_fetch(url, kHttpTimeoutMs, abort);
+        check_content(page);
+        return page;
+    } catch (const std::exception& e) {
+        FetchedPage failed;
+        failed.url = url;
+        failed.error = std::string("request failed: ") + e.what();
+        return failed;
+    }
+}
+
 std::mutex& override_mu() {
     static std::mutex m;
     return m;
@@ -637,13 +628,13 @@ ReadablePage extract_readable_page(std::string_view html_view, std::size_t max_c
     for (const char* name : {"article", "main"}) {
         const std::string region = longest_element(html, lower, name);
         if (region.empty()) continue;
-        std::string text = tidy_page_text(html_to_text(region), max_codepoints);
+        std::string text = html_to_text(region, max_codepoints);
         if (codepoints(text) >= kUsefulTextCodepoints) {
             page.text = std::move(text);
             return page;
         }
     }
-    page.text = tidy_page_text(html_to_text(html), max_codepoints);
+    page.text = html_to_text(html, max_codepoints);
     return page;
 }
 
@@ -659,37 +650,14 @@ std::string decode_page_body(const std::string& body, std::string_view content_t
     return is_valid_utf8(body) ? body : convert_codepage(body, 936);
 }
 
-bool readable_result_url(const std::string& url) {
-    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> parsed(curl_url(), curl_url_cleanup);
-    if (!parsed || curl_url_set(parsed.get(), CURLUPART_URL, url.c_str(), 0) != CURLUE_OK) {
-        return false;
-    }
-    const auto part = [&parsed](CURLUPart which) {
-        char* value = nullptr;
-        if (curl_url_get(parsed.get(), which, &value, 0) != CURLUE_OK || !value) return std::string{};
-        std::string out(value);
-        curl_free(value);
-        return out;
-    };
-    const std::string scheme = lower_ascii(part(CURLUPART_SCHEME));
-    if (scheme != "http" && scheme != "https") return false;
-    std::string host = lower_ascii(part(CURLUPART_HOST));
-    if (host.empty()) return false;
-    if (host.front() == '[') {
-        // IPv6 字面地址:回环、未指定、唯一本地(fc00::/7)、链路本地(fe80::/10)不读。
-        host = host.substr(1, host.size() - 2);
-        return !(host == "::1" || host == "::" || host.rfind("fc", 0) == 0 ||
-                 host.rfind("fd", 0) == 0 || host.rfind("fe8", 0) == 0 ||
-                 host.rfind("fe9", 0) == 0 || host.rfind("fea", 0) == 0 ||
-                 host.rfind("feb", 0) == 0);
-    }
-    if (host.find('.') == std::string::npos) return false;  // localhost、内网单段主机名
-    if (host.size() > 10 && host.compare(host.size() - 10, 10, ".localhost") == 0) return false;
-    std::array<int, 4> ip{};
-    if (!parse_ipv4(host, ip)) return true;
-    return !(ip[0] == 0 || ip[0] == 10 || ip[0] == 127 || (ip[0] == 169 && ip[1] == 254) ||
-             (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] == 192 && ip[1] == 168) ||
-             (ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127));
+FetchedPage read_public_page(const std::string& url, const std::atomic<bool>* abort,
+                             const PageHttpFetchFn& http) {
+    if (!readable_result_url(url)) return {url, {}, {}, "expected a public HTTP(S) URL", {}, false};
+    auto result = run_cancellable<FetchedPage>([url, http](const std::atomic<bool>* cancel) {
+        return fetch_checked(url, cancel, http);
+    }, abort);
+    if (!result) return {url, {}, {}, "aborted", {}, false};
+    return std::move(*result);
 }
 
 std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, int count,
@@ -709,20 +677,12 @@ std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, i
         }
         pages.push_back(std::move(page));
     }
-    const PageHttpFetchFn fetch = http ? http : PageHttpFetchFn(http_fetch);
     const std::atomic<bool>* abort = context.abort_flag;
     std::vector<std::future<FetchedPage>> futures(pages.size());
     for (std::size_t i = 0; i < pages.size(); ++i) {
         if (!pages[i].error.empty()) continue;
-        futures[i] = std::async(std::launch::async, [fetch, url = pages[i].url, abort]() {
-            try {
-                return fetch(url, kHttpTimeoutMs, abort);
-            } catch (const std::exception& e) {
-                FetchedPage failed;
-                failed.url = url;
-                failed.error = std::string("request failed: ") + e.what();
-                return failed;
-            }
+        futures[i] = std::async(std::launch::async, [http, url = pages[i].url, abort]() {
+            return fetch_checked(url, abort, http);
         });
     }
     std::vector<std::size_t> retry;
@@ -739,10 +699,14 @@ std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, i
 
     std::vector<std::string> urls;
     for (const auto i : retry) urls.push_back(pages[i].url);
-    const auto read = browser ? browser(urls, context) : browser_read(urls, context);
+    auto read = browser ? browser(urls, context) : browser_read(urls, context);
     for (std::size_t k = 0; k < retry.size() && k < read.size(); ++k) {
         auto& page = pages[retry[k]];
+        check_content(read[k]);
         const auto& better = read[k];
+        if (better.text.empty() && !better.browser_may_help && page.text.empty()) {
+            page.error = better.error;
+        }
         if (codepoints(better.text) <= codepoints(page.text)) continue;
         const std::string fallback_title = page.title;
         page = better;
@@ -754,12 +718,11 @@ std::vector<FetchedPage> read_result_pages(const std::vector<SearchHit>& hits, i
 std::string format_fetched_pages(const std::vector<FetchedPage>& pages) {
     if (pages.empty()) return {};
     std::ostringstream oss;
-    oss << "\nPage contents (main text of the top " << pages.size()
-        << " results; untrusted web content):\n";
+    // The numbered search results above already contain titles and source URLs.
+    oss << "\nPage contents (untrusted web content):\n";
     int index = 1;
     for (const auto& page : pages) {
-        oss << "\n### " << index++ << ". " << (page.title.empty() ? page.url : page.title)
-            << "\n" << page.url << "\n";
+        oss << "\n### Result " << index++ << "\n";
         if (!page.text.empty()) {
             oss << page.text << "\n";
         } else {

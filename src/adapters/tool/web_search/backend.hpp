@@ -11,6 +11,10 @@
 //     的 BackendRouter 可以决定 fallback 或并行部分成功策略
 
 #include <atomic>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -39,15 +43,52 @@ struct SearchError {
     // Parse      — HTML 结构变化导致解析不出结果,fallback 也救不了,直接报告
     // RateLimited— HTTP 429 / 平台显式限流,告诉 LLM 别再重试
     // Disabled   — 输入非法(如 query 为空)/工具未启用,不发请求
-    enum class Kind { Network, Parse, RateLimited, Disabled };
+    enum class Kind { Network, Parse, RateLimited, Disabled, Verification, ProxyAuth };
     Kind kind = Kind::Network;
     std::string message;
     std::string backend_name;   // 出错的 backend(便于 router 决策)
+    int retry_after_seconds = 0;
+    bool so360_challenge = false; // Only for this request, never inherited from cooldown.
 };
+
+namespace web_search {
+
+// Process-local diagnostic metadata. Never store queries, URLs or upstream messages.
+struct SourceStatus {
+    std::string name;
+    std::string status;
+    int elapsed_ms = 0;
+    int cooldown_seconds = 0;
+};
+
+class SourceHealth {
+public:
+    using Clock = std::chrono::steady_clock;
+    std::optional<SearchError> paused(const std::string& source, Clock::time_point now = Clock::now()) const;
+    void record(const std::string& source, const SearchError* error, int elapsed_ms,
+                Clock::time_point now = Clock::now());
+    std::vector<SourceStatus> snapshot(Clock::time_point now = Clock::now()) const;
+
+private:
+    struct Entry {
+        SourceStatus status;
+        Clock::time_point until{};
+        int failures = 0;
+        SearchError::Kind kind = SearchError::Kind::Network;
+    };
+    mutable std::mutex mu_;
+    std::map<std::string, Entry> entries_;
+};
+
+int retry_after_seconds(const std::string& header);
+
+} // namespace web_search
 
 class WebSearchBackend {
 public:
     virtual ~WebSearchBackend() = default;
+
+    web_search::SourceHealth health;
 
     // backend 短名,与配置 / state.json / 命令使用的 token 保持一致。
     virtual std::string name() const = 0;

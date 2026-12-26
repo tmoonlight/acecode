@@ -64,22 +64,19 @@ ToolResult run_domestic_tool(const std::string& so360_page) {
 } // namespace
 
 // 场景:内网实测 360 拦截率很高,返回 200 的「访问异常」页;也可能是验证页或网关提示页。
-// 期望:三种都计入 so360_challenge_count(工具据此弹出浏览器);真正的结果页不计。
+// 期望:三种都标记在本次搜索结果上(工具据此弹出浏览器);真正的结果页不计。
 TEST(So360Challenge, AnomalyVerificationAndUnexpectedPagesAreCounted) {
     for (const char* page : {"<title>360搜索_访问异常</title>", "<title>安全验证</title>",
                              "<title>URL Blocked</title>",
                              "<title>query_360搜索</title><div>您的访问出现异常,请完成验证</div>"}) {
         SCOPED_TRACE(page);
-        const auto before = so360_challenge_count();
         DomesticBackend backend(8000, intranet_fetch(page));
         auto outcome = backend.search("query", 2, nullptr);
         ASSERT_TRUE(std::holds_alternative<SearchError>(outcome));
-        EXPECT_EQ(so360_challenge_count(), before + 1);
+        EXPECT_TRUE(std::get<SearchError>(outcome).so360_challenge);
     }
-    const auto before = so360_challenge_count();
     DomesticBackend results(8000, intranet_fetch(kResultsPage));
     EXPECT_TRUE(std::holds_alternative<SearchResponse>(results.search("query", 2, nullptr)));
-    EXPECT_EQ(so360_challenge_count(), before);
 }
 
 // 场景:浏览器里(后台页或显示给用户的页)打开 360 页后每秒看一次状态。页面每次都是新建的。

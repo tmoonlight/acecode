@@ -19,6 +19,8 @@
 
 namespace acecode::web_search {
 
+inline constexpr std::size_t kPageTextCodepoints = 3000;
+
 struct ReadablePage {
     std::string title;
     std::string text;
@@ -29,7 +31,7 @@ struct FetchedPage {
     std::string title;
     std::string text;   // 整理后的正文;空 = 没读到,error 说明原因
     std::string error;
-    std::string via;    // http / browser
+    std::string via;    // http / browser / github
     // 正文太短时值不值得再用浏览器读:被拦、网络失败、要脚本渲染、字符集转不了值得;
     // 404 之类、不是网页(PDF、压缩包,浏览器会当下载)、非公网地址不值得。
     bool browser_may_help = true;
@@ -54,6 +56,10 @@ using PageHttpFetchFn = std::function<FetchedPage(const std::string& url, int ti
                                                   const std::atomic<bool>* abort)>;
 using PageBrowserReadFn = std::function<std::vector<FetchedPage>(
     const std::vector<std::string>& urls, const ToolContext& context)>;
+
+// 单页只走 HTTP，不借用已登录的浏览器。传入的 fetch 须拥有其捕获的状态。
+FetchedPage read_public_page(const std::string& url, const std::atomic<bool>* abort,
+                             const PageHttpFetchFn& http = {});
 
 // 读前 count 条结果页(最多 5 条)。http / browser 为空时用真实实现(测试可注入)。
 // 浏览器返回的列表与传入的地址一一对应;返回空列表表示内置浏览器不可用。

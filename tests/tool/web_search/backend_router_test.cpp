@@ -527,3 +527,64 @@ TEST_F(BackendRouterTest, DefaultRegistrationExcludesBingCn) {
     EXPECT_EQ(r.registered_names_for_test(),
               (std::vector<std::string>{"domestic", "duckduckgo", "rss"}));
 }
+
+TEST_F(BackendRouterTest, GlobalFailureAndEmptyFeedReportSearchFailure) {
+    WebSearchConfig cfg;
+    BackendRouter router(cfg);
+    router.register_backend(std::make_unique<MockBackend>(
+        "duckduckgo", SearchError{SearchError::Kind::Network, "ddg down", "duckduckgo"}));
+    router.register_backend(std::make_unique<MockBackend>("rss", make_resp("rss", 0)));
+    router.resolve_active(Region::Global);
+    auto out = router.search_with_fallback("query", 5, nullptr, nullptr);
+    ASSERT_TRUE(std::holds_alternative<SearchError>(out));
+    EXPECT_NE(std::get<SearchError>(out).message.find("ddg down"), std::string::npos);
+}
+
+TEST(SourceHealth, CooldownsExpireAndIgnoreProxySignIn) {
+    using namespace std::chrono;
+    const auto now = SourceHealth::Clock::time_point{};
+    SourceHealth health;
+    SearchError limit{SearchError::Kind::RateLimited, "private detail", "rss", 90};
+    health.record("rss", &limit, 44, now);
+    health.record("rss", nullptr, 45, now + seconds(1));
+    ASSERT_TRUE(health.paused("rss", now + seconds(30)));
+    EXPECT_EQ(health.paused("rss", now + seconds(30))->retry_after_seconds, 60);
+    EXPECT_FALSE(health.paused("rss", now + seconds(90)));
+    health.record("rss", nullptr, 12, now + seconds(91));
+    EXPECT_EQ(health.snapshot(now + seconds(91)).front().status, "ok");
+    SearchError error{SearchError::Kind::Network, "timeout", "baidu"};
+    health.record("baidu", &error, 55, now);
+    EXPECT_FALSE(health.paused("baidu", now));
+    health.record("baidu", &error, 55, now + seconds(1));
+    EXPECT_TRUE(health.paused("baidu", now + seconds(2)));
+    EXPECT_FALSE(health.paused("baidu", now + seconds(31)));
+    error.kind = SearchError::Kind::ProxyAuth;
+    for (int i = 0; i < 3; ++i) health.record("sogou", &error, 10, now);
+    EXPECT_FALSE(health.paused("sogou", now));
+    EXPECT_EQ(retry_after_seconds("123"), 123);
+    EXPECT_EQ(retry_after_seconds("bad header"), 0);
+}
+
+TEST_F(BackendRouterTest, LimitedSourceSkippedWhileSiblingStillRuns) {
+    WebSearchConfig cfg;
+    BackendRouter router(cfg);
+    auto rss = std::make_unique<MockBackend>(
+        "rss", SearchError{SearchError::Kind::RateLimited, "not for status", "rss", 180});
+    auto* feed = rss.get();
+    auto ddg = std::make_unique<MockBackend>("duckduckgo", make_resp("duckduckgo", 1));
+    auto* web = ddg.get();
+    router.register_backend(std::move(rss));
+    router.register_backend(std::move(ddg));
+    router.resolve_active(Region::Global);
+    for (int i = 0; i < 2; ++i) {
+        const auto out = router.search_with_fallback("test", 5, nullptr, nullptr);
+        ASSERT_TRUE(std::holds_alternative<SearchResponse>(out));
+        EXPECT_EQ(std::get<SearchResponse>(out).hits.size(), 1u);
+    }
+    EXPECT_EQ(feed->call_count, 1);
+    EXPECT_EQ(web->call_count, 2);
+    const auto status = router.source_status();
+    ASSERT_EQ(status.size(), 2u);
+    EXPECT_EQ(status[1].status, "rate limited");
+    EXPECT_GT(status[1].cooldown_seconds, 0);
+}

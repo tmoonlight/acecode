@@ -1,19 +1,18 @@
 #pragma once
 
-// LLM-callable web_search 工具:封装 BackendRouter,把 LLM 入参解析、结果格式
-// 化、ToolSummary 渲染等放在工具层,backend 实现保持纯净。
-//
-// 注册:main.cpp / daemon worker.cpp 在 cfg.web_search.enabled 时调
-// register_web_search_tool(executor, router, cfg)。enabled=false 时不注册,
-// LLM 看不到这个工具。
+// web_search 与 web_fetch 共用 web_search.enabled 开关。前者调用搜索后端，
+// 后者只读一个公网地址，不打开浏览器。
 
 #include "backend.hpp"
+#include "page_reader.hpp"
 #include "tool/tool_executor.hpp"
 #include "config/config.hpp"
 
 namespace acecode::web_search {
 
 class BackendRouter;
+
+ToolImpl create_web_fetch_tool(PageHttpFetchFn fetch = {});
 
 // 创建工具实现。router 引用要在工具调用期间保持有效(进程生命周期)。
 ToolImpl create_web_search_tool(BackendRouter& router, const WebSearchConfig& cfg);

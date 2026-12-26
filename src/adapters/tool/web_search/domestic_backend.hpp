@@ -19,11 +19,6 @@
 
 namespace acecode::web_search {
 
-// 360 返回的不是结果页(访问异常 / 人机验证 / 网关提示页)的累计次数。工具在一次搜索
-// 前后比较,变了且没拿到结果时,在内置浏览器里打开同一个 360 搜索页让用户验证。
-// 只有 360 计数:浏览器那一步只会打开 360。
-std::uint64_t so360_challenge_count();
-
 // 页面标题像 360 的访问异常 / 人机验证页(浏览器路径与 HTTP 路径共用这组字样)。
 bool so360_title_looks_like_challenge(std::string_view title);
 

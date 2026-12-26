@@ -56,6 +56,7 @@ public:
 
     // /websearch 命令显示用的状态快照。
     nlohmann::json status_snapshot(Region region) const;
+    std::vector<SourceStatus> source_status() const;
 
     // 测试 hook:列出已注册的 backend 名(按 name 排序)。
     std::vector<std::string> registered_names_for_test() const;

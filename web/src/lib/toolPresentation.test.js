@@ -180,3 +180,9 @@ run('advisor displays the selected name and its own token usage', () => {
   assert.equal(view.label, '咨询顾问');
   assert.deepEqual(view.fields.map((item) => item.value), ['51', '9']);
 });
+
+run('网页读取工具行显示站点和路径，省略凭据、查询和片段', () => {
+  const entry = { tool: 'web_fetch', args: { url: 'https://name:pass@example.com/docs?key=value#part' } };
+  assert.equal(presentTool(entry, zh).detail, 'example.com/docs');
+  assert.equal(presentTool(entry, en).label, 'Read Web Page');
+});

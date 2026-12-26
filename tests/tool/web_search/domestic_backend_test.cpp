@@ -175,14 +175,13 @@ TEST(DomesticSearch, SendsEveryEngineAtOnceAndMergesInTurn) {
 // 场景:内网里四个主要来源都出了问题(连不上、百度安全验证页、网关 403、360 访问异常页),
 // 另一次只有 AnySearch 给了一条。
 // 期望:必应补位,结果来自必应且是解出来的真实地址(不是 bing.com/ck 跳转链);主要来源的结果
-// 永远排在必应前面;只有 360 的拦截计入 so360_challenge_count(百度被拦不能去弹 360 的页)。
+// 永远排在必应前面;验证状态按来源分开。
 TEST(DomesticSearch, BingOnlyFillsWhatOthersCannot) {
     auto web = std::make_shared<FakeWeb>();
     web->pages["baidu"] = HttpProbeResult{200, fixture("baidu_verification.html")};
     web->pages["sogou"] = HttpProbeResult{403, "<title>URL Blocked</title>", "", "Gateway"};
     web->pages["so360"] = HttpProbeResult{200, "<title>360搜索_访问异常</title>"};
     web->pages["bing"] = HttpProbeResult{200, fixture("bing_international_results.html")};
-    const auto challenges = so360_challenge_count();
     DomesticBackend backend(8000, fake(web));
     auto outcome = backend.search("query", 3, nullptr);
     ASSERT_TRUE(std::holds_alternative<SearchResponse>(outcome)) << std::get<SearchError>(outcome).message;
@@ -193,7 +192,9 @@ TEST(DomesticSearch, BingOnlyFillsWhatOthersCannot) {
         EXPECT_EQ(hit.url.rfind("http", 0), 0u) << hit.url;
         EXPECT_EQ(hit.url.find("bing.com/ck/"), std::string::npos) << hit.url;
     }
-    EXPECT_EQ(so360_challenge_count(), challenges + 1);
+    EXPECT_TRUE(backend.health.paused("so360"));
+    EXPECT_TRUE(backend.health.paused("baidu"));
+    EXPECT_FALSE(backend.health.paused("bing"));
 
     web->pages["anysearch"] = HttpProbeResult{200, results({{{"title", "Only"}, {"url", "https://only.example/"}}})};
     DomesticBackend partly(8000, fake(web));
@@ -371,4 +372,38 @@ TEST(DomesticSearchLive, SeveralSourcesContribute) {
     }
     std::cout << response.duration_ms << " ms\n";
     EXPECT_GE(sources.size(), 2u);
+}
+
+TEST(DomesticSearch, SkipsOnlyPausedEnginesIncludingSavedProxyLead) {
+    auto web = std::make_shared<FakeWeb>();
+    web->pages["so360"] = HttpProbeResult{200, "<title>安全验证</title>"};
+    web->pages["anysearch"] = HttpProbeResult{429, "", "", "", 120};
+    web->pages["baidu"] = HttpProbeResult{200, fixture("baidu_results.html")};
+    DomesticBackend backend(8000, fake(web), [](const std::string&) { return true; });
+    ASSERT_TRUE(std::holds_alternative<SearchResponse>(backend.search("q", 3, nullptr)));
+    EXPECT_EQ(web->urls.size(), 5u);
+    web->urls.clear();
+    ASSERT_TRUE(std::holds_alternative<SearchResponse>(backend.search("q", 3, nullptr)));
+    EXPECT_EQ(web->urls.size(), 3u);
+    EXPECT_EQ(engine_of(web->urls.front()), "baidu");
+    ASSERT_TRUE(backend.health.paused("anysearch"));
+    EXPECT_GT(backend.health.paused("anysearch")->retry_after_seconds, 110);
+    const auto paused = backend.health.paused("so360");
+    ASSERT_TRUE(paused);
+    EXPECT_FALSE(paused->so360_challenge);
+}
+
+TEST(DomesticSearch, EmptyResultsDoNotPauseAWorkingSource) {
+    auto web = std::make_shared<FakeWeb>();
+    web->pages["anysearch"] = HttpProbeResult{200, results(Json::array())};
+    web->pages["so360"] = HttpProbeResult{200, "<title>query_360搜索</title>"};
+    DomesticBackend backend(8000, fake(web));
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_TRUE(std::holds_alternative<SearchError>(backend.search("rare", 3, nullptr)));
+    }
+    EXPECT_FALSE(backend.health.paused("anysearch"));
+    EXPECT_FALSE(backend.health.paused("so360"));
+    EXPECT_TRUE(backend.health.paused("baidu"));
+    web->pages["so360"] = HttpProbeResult{200, kPage};
+    EXPECT_TRUE(std::holds_alternative<SearchResponse>(backend.search("common", 3, nullptr)));
 }

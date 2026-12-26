@@ -70,6 +70,14 @@ function primaryObject(tool, args, entry, t) {
   else if (tool === 'grep' || tool === 'glob') keys = ['pattern'];
   else if (tool === 'bash') return { key: 'command', value: shellCommandPresentation({ ...entry, tool })?.command || '' };
   else if (tool === 'web_search') keys = ['query'];
+  else if (tool === 'web_fetch' && args.url) {
+    try {
+      const url = new URL(args.url);
+      return { key: 'url', value: ['http:', 'https:'].includes(url.protocol) ? url.host + url.pathname : '' };
+    } catch {
+      return { key: 'url', value: '' };
+    }
+  }
   else if (tool === 'image_generate') keys = ['prompt'];
   else if (tool === 'apply_patch') {
     const paths = [...new Set((Array.isArray(entry.hunks) ? entry.hunks : []).map(h => h?.file).filter(Boolean))];

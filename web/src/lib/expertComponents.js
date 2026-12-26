@@ -49,7 +49,7 @@ const BUILTIN_TOOL_GROUP_RULES = Object.freeze([
     id: 'search_visual',
     label: '搜索与视觉',
     prefixes: Object.freeze([]),
-    toolIds: Object.freeze(['web_search', 'show_image', 'vision_analyze']),
+    toolIds: Object.freeze(['web_search', 'web_fetch', 'show_image', 'vision_analyze']),
   }),
   Object.freeze({
     id: 'planning',

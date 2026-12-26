@@ -111,7 +111,10 @@ HttpProbeResult cpr_http_get(const std::string& url, int timeout_ms) {
     session.SetTimeout(cpr::Timeout{timeout_ms});
     network::apply_proxy_options(session, proxy_opts);
     cpr::Response resp = session.Get();
-    network::note_proxy_auth_result(session, proxy_opts, resp);
+    r.proxy_auth = network::note_proxy_auth_result(session, proxy_opts, resp);
+    if (const auto retry = resp.header.find("Retry-After"); retry != resp.header.end()) {
+        r.retry_after_seconds = retry_after_seconds(retry->second);
+    }
     r.status_code = resp.status_code;
     r.server = server_note(header_value(resp.header, "Server"), header_value(resp.header, "Via"));
     r.body = resp.text;
@@ -208,6 +211,9 @@ DuckDuckGoBackend::search(std::string_view query, int limit,
         return SearchError{SearchError::Kind::Network, "aborted", name()};
     }
 
+    if (resp.proxy_auth || resp.status_code == 407) {
+        return SearchError{SearchError::Kind::ProxyAuth, "proxy sign-in required", name()};
+    }
     if (resp.status_code == 0) {
         return SearchError{SearchError::Kind::Network,
                            "duckduckgo.com unreachable: " + resp.error_message,
@@ -216,7 +222,12 @@ DuckDuckGoBackend::search(std::string_view query, int limit,
     if (resp.status_code == 429) {
         return SearchError{SearchError::Kind::RateLimited,
                            "DuckDuckGo returned HTTP 429 (rate limited)",
-                           name()};
+                           name(), resp.retry_after_seconds};
+    }
+    if ((resp.status_code == 200 || resp.status_code == 202) &&
+        resp.body.find("anomaly.js") != std::string::npos &&
+        resp.body.find("challenge-form") != std::string::npos) {
+        return SearchError{SearchError::Kind::Verification, "DuckDuckGo verification required", name()};
     }
     if (resp.status_code >= 500 && resp.status_code < 600) {
         return SearchError{SearchError::Kind::Network,

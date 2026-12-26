@@ -34,6 +34,7 @@ const names = {
   inspect_plugin: ['检查插件', 'Inspect Plugin'], install_plugin: ['安装插件', 'Install Plugin'],
   show_image: ['显示图片', 'Show Image'], vision_analyze: ['分析图片', 'Analyze Image'],
   image_generate: ['生成图片', 'Generate Image'], web_search: ['搜索网页', 'Search Web'],
+  web_fetch: ['读取网页', 'Read Web Page'],
   lsp: ['分析代码', 'Analyze Code'], ios_simulator: ['操作模拟器', 'Use Simulator'],
   ios_simulator_build: ['构建模拟器应用', 'Build Simulator App'],
   browser_open: ['打开浏览器', 'Open Browser'], browser_navigate: ['访问网页', 'Navigate Page'],

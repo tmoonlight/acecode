@@ -69,6 +69,7 @@ inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig&
     if (config.web_search.enabled) {
         tools.register_tool(web_search::create_web_search_tool(
             web_search::runtime().router(), web_search::runtime().cfg()));
+        tools.register_tool(web_search::create_web_fetch_tool());
     }
     if (config.lsp.enabled) {
         tools.register_tool(create_lsp_tool());

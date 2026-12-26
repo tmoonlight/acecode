@@ -51,7 +51,7 @@ std::string build_channel_delegate_system_context(const ChannelDelegate& delegat
 
 const std::unordered_set<std::string>& channel_delegate_builtin_tools() {
     static const std::unordered_set<std::string> tools{
-        "file_read", "grep",       "glob",        "lsp",           "web_search",
+        "file_read", "grep",       "glob",        "lsp",           "web_search", "web_fetch",
         "skills_list", "skill_view", "memory_read", "task_complete", kSendToGroupChatToolName,
     };
     return tools;

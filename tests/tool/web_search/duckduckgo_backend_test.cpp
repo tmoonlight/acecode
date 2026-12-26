@@ -173,3 +173,13 @@ TEST(DuckDuckGoBackend, BadHtmlBubblesParseError) {
     ASSERT_TRUE(std::holds_alternative<SearchError>(out));
     EXPECT_EQ(std::get<SearchError>(out).kind, SearchError::Kind::Parse);
 }
+
+TEST(DuckDuckGoBackend, ChallengeFormIsAVerificationFailure) {
+    for (int status : {200, 202}) {
+        DuckDuckGoBackend backend(8000, make_canned_fetch(status,
+            R"(<form id="challenge-form" action="//duckduckgo.com/anomaly.js"></form>)", ""));
+        const auto out = backend.search("test", 5, nullptr);
+        ASSERT_TRUE(std::holds_alternative<SearchError>(out));
+        EXPECT_EQ(std::get<SearchError>(out).kind, SearchError::Kind::Verification);
+    }
+}

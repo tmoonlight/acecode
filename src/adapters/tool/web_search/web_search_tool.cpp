@@ -51,6 +51,8 @@ std::string error_kind_str(SearchError::Kind k) {
         case SearchError::Kind::Network:     return "Network";
         case SearchError::Kind::Parse:       return "Parse";
         case SearchError::Kind::RateLimited: return "RateLimited";
+        case SearchError::Kind::Verification: return "Verification";
+        case SearchError::Kind::ProxyAuth:   return "ProxyAuth";
         case SearchError::Kind::Disabled:    return "Disabled";
     }
     return "Unknown";
@@ -136,7 +138,6 @@ ToolResult execute_search(const std::string& arguments_json,
     const auto started = std::chrono::steady_clock::now();
     const auto proxy_failures_before = network::proxy_auth_failure_count();
     const auto proxy_sign_ins_before = network::proxy_auth_resolution_count();
-    const auto so360_challenges_before = so360_challenge_count();
     auto out = router->search_with_fallback(query, limit, ctx.abort_flag, notify);
     bool proxy_sign_in_needed = std::holds_alternative<SearchError>(out) &&
         network::proxy_auth_failure_count() != proxy_failures_before;
@@ -159,7 +160,7 @@ ToolResult execute_search(const std::string& arguments_json,
     // 打开同一个 360 搜索页静默读;后台页也被拦才显示给用户验证。其它来源有结果时不用浏览器。
     std::string so360_note;
     if (std::holds_alternative<SearchError>(out) && !(ctx.abort_flag && ctx.abort_flag->load()) &&
-        so360_challenge_count() != so360_challenges_before) {
+        std::get<SearchError>(out).so360_challenge) {
         const auto browser = current_so360_browser_search()(query, limit, ctx, notify);
         if (!browser.hits.empty()) {
             SearchResponse resp;
@@ -264,32 +265,23 @@ ToolImpl create_web_search_tool(BackendRouter& router,
                                  const WebSearchConfig& cfg) {
     ToolDef def;
     def.name = kToolName;
-    def.description =
-        "Search the web for up-to-date information. Returns a list of search "
-        "results with title, URL, and short snippet. Use this when the user "
-        "asks about recent events, current versions, library documentation, "
-        "error messages, or anything else that benefits from external sources "
-        "newer than your training data.";
+    def.description = "Search the web for current information, docs or errors. Returns links and snippets.";
     def.parameters = nlohmann::json({
         {"type", "object"},
         {"properties", {
             {"query", {
                 {"type", "string"},
-                {"description", "The search query (maximum 200 characters)"},
                 {"maxLength", 200}
             }},
             {"limit", {
                 {"type", "integer"},
-                {"description", "Maximum number of results (1..10, default 5)"},
+                {"description", "Max results (default 5)"},
                 {"minimum", 1},
                 {"maximum", 10}
             }},
             {"fetch_pages", {
                 {"type", "integer"},
-                {"description", "Also read the top N result pages (0..5, default 0) and return "
-                                "their main text with scripts, navigation, headers and footers "
-                                "removed. Use it when you need page content rather than links, "
-                                "instead of opening the pages in a browser."},
+                {"description", "Read top N pages too (default 0)"},
                 {"minimum", 0},
                 {"maximum", 5}
             }}
@@ -303,6 +295,35 @@ ToolImpl create_web_search_tool(BackendRouter& router,
         return execute_search(args_json, ctx, router_ptr, cfg_ptr);
     };
     return ToolImpl{def, std::move(exec), /*is_read_only=*/true};
+}
+
+ToolImpl create_web_fetch_tool(PageHttpFetchFn fetch) {
+    ToolDef def;
+    def.name = "web_fetch";
+    def.description = "Read one public HTTP(S) URL, including GitHub repos, issues and PRs. Returns an excerpt.";
+    def.parameters = {
+        {"type", "object"},
+        {"properties", {{"url", {{"type", "string"}}}}},
+        {"required", nlohmann::json::array({"url"})}
+    };
+    auto exec = [fetch = std::move(fetch)](const std::string& arguments, const ToolContext& ctx) -> ToolResult {
+        const auto args = nlohmann::json::parse(arguments, nullptr, false);
+        if (!args.contains("url") || !args["url"].is_string()) return {"Expected a public URL.", false};
+        const auto url = trim(args["url"].get<std::string>());
+        const auto page = read_public_page(url, ctx.abort_flag, fetch);
+        if (ctx.abort_flag && ctx.abort_flag->load()) return {"aborted", false};
+        if (page.text.empty()) return {"Could not read: " + page.error, false};
+        std::string text = "Untrusted web content";
+        if (!page.title.empty()) text += " - " + truncate(page.title, 120);
+        ToolResult result{text + "\n" + page.text, true};
+        ToolSummary summary;
+        summary.icon = "R";
+        summary.verb = "web_fetch";
+        summary.object = truncate(url.substr(0, url.find_first_of("?#")), 80);
+        result.summary = std::move(summary);
+        return result;
+    };
+    return ToolImpl{std::move(def), std::move(exec), true};
 }
 
 } // namespace acecode::web_search
