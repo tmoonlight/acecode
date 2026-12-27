@@ -1,0 +1,53 @@
+name: Verify published macOS ARM64 upgrade to v1.0.63
+'on':
+  push:
+    branches: [codex/verify-upgrade-v1.0.63]
+    paths: [.github/workflows/verify-macos-upgrade-v1.0.63.yml]
+permissions: {}
+jobs:
+  macos-upgrade:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Check the trusted update from 1.0.62 through the live website
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          cd "$(mktemp -d)"
+          work="$(pwd -P)"
+          export HOME="$work/profile"
+          export CFFIXED_USER_HOME="$HOME"
+          export TMPDIR="$work/tmp"
+          mkdir -p "$HOME/.acecode" "$work/Applications" "$TMPDIR"
+          for version in 1.0.62 1.0.63; do
+            name="ACECode-$version-macos-arm64-update.zip"
+            curl --fail --location --show-error --silent --retry 3 -o "$name" "https://github.com/tmoonlight/acecode/releases/download/v$version/$name"
+          done
+          shasum -a 256 -c - <<'CHECKSUMS'
+          7fae0ff1167416aa86c859dae9531be483588b55eab279f5ce93fe97aad1db2e  ACECode-1.0.62-macos-arm64-update.zip
+          881ea29fe8513d0eff75272025a4a2c2fea705567da929cd1b02a90c1ad50656  ACECode-1.0.63-macos-arm64-update.zip
+          CHECKSUMS
+          cat > "$HOME/.acecode/config.json" <<'SETTINGS'
+          {"language":"en","migrations":{"disable_sandbox_once":true},"sandbox":{"enabled":true},"upgrade":{"base_url":"https://acecode.cc/"}}
+          SETTINGS
+          cp "$HOME/.acecode/config.json" original.json
+          ditto -x -k ACECode-1.0.62-macos-arm64-update.zip "$work/Applications"
+          app="$work/Applications/ACECode.app"
+          bin="$app/Contents/MacOS/acecode-daemon"
+          codesign --verify --deep --strict "$app"
+          test "$("$bin" --version)" = 'acecode v1.0.62'
+          identity="$(stat -f %i "$app")"
+          "$bin" update | tee upgrade.log
+          test "$("$bin" --version)" = 'acecode v1.0.63'
+          codesign --verify --deep --strict "$app"
+          test "$(stat -f %i "$app")" = "$identity"
+          backup="$(sed -nE 's/^[[:space:]]*Backup[[:space:]]*:[[:space:]]*(.*)$/\1/p' upgrade.log | tail -1)"
+          test -n "$backup"
+          codesign --verify --deep --strict "$backup"
+          test "$("$backup/Contents/MacOS/acecode-daemon" --version)" = 'acecode v1.0.62'
+          cmp "$HOME/.acecode/config.json" original.json
+          for name in ACECode acecode-daemon acecode-cli acecode-computer-use acecode-ios-sim; do
+            unzip -p ACECode-1.0.63-macos-arm64-update.zip "ACECode.app/Contents/MacOS/$name" | cmp - "$app/Contents/MacOS/$name"
+          done
+          echo 'Verified macOS ARM64 upgrade from 1.0.62 to 1.0.63, bundle identity, signatures, five binaries, settings and signed backup.'
