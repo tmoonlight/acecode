@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TOPBAR_WINDOW_DRAG_HEIGHT, topBarWindowDragAction, isTopBarDragBackdrop, isTopBarDragExcludedTarget, topBarWindowControlAt } from './topBarWindowDrag.js';
+import { TOPBAR_WINDOW_DRAG_HEIGHT, topBarWindowDragAction, topBarWindowDragArea, isTopBarDragBackdrop, isTopBarDragExcludedTarget, topBarWindowControlAt } from './topBarWindowDrag.js';
 
 const bounds = { left: 0, right: 1280, top: 0, width: 1280, height: 30 };
 const event = { button: 0, clientX: 600, clientY: 15, detail: 1 };
@@ -102,3 +102,24 @@ for (const side of ['Left', 'Right']) {
   assert.doesNotMatch(svg, /(?:fill|stroke)="(?!none|currentColor)[^"]+"/);
 }
 console.log('[pass] panel toggles use matching filled assets without the blue pressed class');
+
+{
+  const controlBounds = { left: 1200, right: 1240, top: 0, bottom: 30 };
+  const topBar = {
+    getBoundingClientRect: () => bounds,
+    querySelectorAll: () => [{ getBoundingClientRect: () => controlBounds }],
+  };
+  const hover = (target, clientX = 600, clientY = 15) => ({ target, clientX, clientY });
+  const plain = overlayTarget();
+  const whole = { left: 0, top: 0, width: 1280, height: 44 };
+  assert.deepEqual(topBarWindowDragArea(hover(plain), topBar), whole);
+  assert.deepEqual(topBarWindowDragArea(hover(plain, 600, 40), topBar), whole);
+  assert.equal(topBarWindowDragArea(hover(plain, 600, 44), topBar), null);
+  assert.equal(topBarWindowDragArea(hover(plain), topBar, true), null);
+  assert.equal(topBarWindowDragArea(hover(overlayTarget({ selectors: ['[role="tab"]'] })), topBar), null);
+  assert.equal(topBarWindowDragArea(hover(plain), null), null);
+  const backdrop = overlayTarget({ backdrop: true, selectors: ['[data-ace-native-overlay]'] });
+  assert.deepEqual(topBarWindowDragArea(hover(backdrop), topBar), whole);
+  assert.equal(topBarWindowDragArea(hover(backdrop, 1220), topBar), null);
+}
+console.log('[pass] the hover area matches where a press would drag the window');

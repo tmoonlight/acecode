@@ -17,7 +17,10 @@ set(ACECODE_DESKTOP_PANEL_WINDOW_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/deskto
 set(ACECODE_DESKTOP_PET_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet_crystal_win.cpp")
 set(ACECODE_DESKTOP_PET_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop_pet_mac.mm")
-set(ACECODE_DESKTOP_LINUX_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_desktop.cpp")
+set(ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_chromium_webview.cpp")
+set(ACECODE_DESKTOP_LINUX_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_desktop.cpp"
+    ${ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE})
 set(ACECODE_AGENT_BROWSER_HOST_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_native_commands_win.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_windows_helpers.cpp"

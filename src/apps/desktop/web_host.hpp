@@ -150,7 +150,7 @@ public:
     };
 
     // 返回当前 desktop shell 使用的 Web 核心运行时信息。Windows 优先报告
-    // 实际 WebView2/Edge runtime;Linux 报告 WebKitGTK;macOS 报告 WKWebView/WebKit。
+    // 实际 WebView2/Edge runtime;Linux 报告 WebKitGTK 或 Chromium;macOS 报告 WKWebView/WebKit。
     WebCoreInfo web_core_info() const;
 
     // 注册"窗口最大化/还原状态变化" handler。WM_SIZE 时检测 IsZoomed 与上次缓存

@@ -1,7 +1,8 @@
 #pragma once
 
+#include "host_webview.hpp"
+
 #include <functional>
-#include <webview/webview.h>
 
 #ifdef __APPLE__
 #import <AppKit/AppKit.h>
@@ -14,7 +15,7 @@ namespace acecode::desktop::detail {
 // Single GUI-thread host callback, cleared before the native window is destroyed.
 inline std::function<void()> window_focus_handler;
 
-inline bool focus_active_webview(webview::webview& host) {
+inline bool focus_active_webview(HostWebview& host) {
     auto window = host.window();
     if (!window.ok() || !window.value()) return false;
 #ifdef _WIN32
@@ -25,6 +26,12 @@ inline bool focus_active_webview(webview::webview& host) {
     auto* controller = static_cast<ICoreWebView2Controller*>(controller_result.value());
     return controller && SUCCEEDED(controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
 #else
+#ifndef __APPLE__
+    if (auto* chromium = host.chromium()) {
+        return gtk_window_is_active(GTK_WINDOW(window.value())) &&
+            gtk_widget_get_mapped(GTK_WIDGET(window.value())) && chromium->focus_page();
+    }
+#endif
     auto widget = host.widget();
     if (!widget.ok() || !widget.value()) return false;
 #ifdef __APPLE__
@@ -73,7 +80,7 @@ private:
     id restore_ = nil;
 };
 #elif !defined(_WIN32)
-inline void install_linux_window_focus_handler(webview::webview& host) {
+inline void install_linux_window_focus_handler(HostWebview& host) {
     auto window = host.window();
     if (!window.ok() || !window.value()) return;
     // The signal and its stateless callback are destroyed with the GTK window.

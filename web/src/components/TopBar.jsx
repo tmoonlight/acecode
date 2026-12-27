@@ -7,7 +7,7 @@ import { shouldInsetMacTopBar } from '../lib/desktopShellMode.js';
 import { withSearchPaletteShortcutHint } from '../lib/searchPaletteShortcut.js';
 import { withAppShortcutHint } from '../lib/appShortcuts.js';
 import { NavigationArrowIcon, PanelToggleIcon, ThemeSoundIcon, VsIcon } from './Icon.jsx';
-import { isTopBarDragBackdrop, isTopBarDragExcludedTarget, topBarWindowControlAt, topBarWindowDragAction } from '../lib/topBarWindowDrag.js';
+import { isTopBarDragBackdrop, isTopBarDragExcludedTarget, topBarWindowControlAt, topBarWindowDragAction, topBarWindowDragArea } from '../lib/topBarWindowDrag.js';
 import {
   WindowControls,
   isInteractiveTarget,
@@ -120,6 +120,11 @@ export function TopBar({
         if (activateControl) control.click();
       }
     };
+    const shell = window.__ACECODE_NATIVE_DRAG_AREA__ ? window.__webview__ : null;
+    if (shell) {
+      shell.getDragArea = event => topBarWindowDragArea(
+        event, topBarRef.current, isInteractiveTarget(event.target));
+    }
     // Modal backdrops may dismiss on mousedown or click. Consume only their
     // title-bar gestures before those handlers, without lifting UI above them.
     document.addEventListener('mousedown', onBackdropMouseDown, true);
@@ -127,6 +132,7 @@ export function TopBar({
     // Bubble after content handlers, so consumed tab/resize gestures stay local.
     document.addEventListener('mousedown', onWindowDragMouseDown);
     return () => {
+      if (shell) shell.getDragArea = null;
       document.removeEventListener('mousedown', onBackdropMouseDown, true);
       document.removeEventListener('click', onBackdropClick, true);
       document.removeEventListener('mousedown', onWindowDragMouseDown);

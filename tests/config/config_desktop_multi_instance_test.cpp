@@ -61,4 +61,21 @@ TEST_F(ConfigDesktopMultiInstance, BooleanLoadsAndRoundTripsWithoutChangingOther
     EXPECT_TRUE(saved.at("desktop").at("continue_background_process"));
 }
 
+TEST_F(ConfigDesktopMultiInstance, LinuxWebEngineRoundTripsAndDefaultsToAuto) {
+    EXPECT_EQ(load(nlohmann::json::object()).desktop.linux_web_engine, "auto");
+    EXPECT_EQ(load({{"desktop", {{"linux_web_engine", 1}}}}).desktop.linux_web_engine, "auto");
+
+    auto cfg = load({{"desktop", {{"linux_web_engine", "webkitgtk"},
+                                  {"continue_background_process", true}}}});
+    EXPECT_EQ(cfg.desktop.linux_web_engine, "webkitgtk");
+    acecode::save_config(cfg, path.string());
+    cfg = acecode::load_config_from_path(path.string(), false);
+    EXPECT_EQ(cfg.desktop.linux_web_engine, "webkitgtk");
+
+    cfg.desktop.linux_web_engine = "auto";
+    acecode::save_config(cfg, path.string());
+    std::ifstream input(path);
+    EXPECT_FALSE(nlohmann::json::parse(input).at("desktop").contains("linux_web_engine"));
+}
+
 } // namespace

@@ -1373,7 +1373,7 @@ namespace {
 #ifdef ACECODE_DEEPIN
 class LinuxWebviewScaleController {
 public:
-    explicit LinuxWebviewScaleController(webview::webview& host) {
+    explicit LinuxWebviewScaleController(HostWebview& host) {
         const char* current_desktop = std::getenv("XDG_CURRENT_DESKTOP");
         const char* session_desktop = std::getenv("XDG_SESSION_DESKTOP");
         if (!is_deepin_desktop(current_desktop ? current_desktop : "") &&
@@ -1638,7 +1638,7 @@ extern "C" int linux_window_state_event(void* window, GdkEventWindowStateCompat*
     return 0;
 }
 
-void install_linux_close_handler(webview::webview& w) {
+void install_linux_close_handler(HostWebview& w) {
     auto window = w.window();
     if (!window.ok() || !window.value()) return;
     auto& api = gtk_window_api();
@@ -1651,7 +1651,7 @@ void install_linux_close_handler(webview::webview& w) {
                             0);
 }
 
-void install_linux_window_state_handler(webview::webview& w) {
+void install_linux_window_state_handler(HostWebview& w) {
     auto window = w.window();
     if (!window.ok() || !window.value()) return;
     detail::install_linux_window_focus_handler(w);
@@ -1665,7 +1665,7 @@ void install_linux_window_state_handler(webview::webview& w) {
                             0);
 }
 
-void configure_linux_window_chrome(webview::webview& w) {
+void configure_linux_window_chrome(HostWebview& w) {
     auto window = w.window();
     if (!window.ok() || !window.value()) return;
     auto& api = gtk_window_api();
@@ -2037,12 +2037,15 @@ struct WebHost::Impl {
         install_mac_close_handler(*w);
         install_mac_application_reopen_handler(mac_window_from_host(*w));
 #else
-        w = std::make_unique<webview::webview>(debug, nullptr);
+        w = std::make_unique<HostWebview>(debug);
         auto native_window = w->window();
         configure_linux_native_services(w->widget().ok() ? w->widget().value() : nullptr);
         linux_focus_receiver = std::make_unique<detail::LinuxInviteFocusReceiver>(
             native_window.ok() ? native_window.value() : nullptr,
-            [] { if (g_existing_instance_focus_handler) g_existing_instance_focus_handler(); });
+            [chromium = w->chromium()] {
+                if (chromium) chromium->activate();
+                if (g_existing_instance_focus_handler) g_existing_instance_focus_handler();
+            });
         linux_center_on_first_show = true;
         if (native_window.ok() && native_window.value() &&
             startup_mode == StartupWindowMode::OffscreenUntilReady) {
@@ -2061,7 +2064,8 @@ struct WebHost::Impl {
         if (native_window.ok()) {
             deepin_effects = std::make_unique<DeepinWindowEffects>(native_window.value());
         }
-        linux_scale = std::make_unique<LinuxWebviewScaleController>(*w);
+        // Chromium 自己按系统的字体缩放放大页面。
+        if (!w->chromium()) linux_scale = std::make_unique<LinuxWebviewScaleController>(*w);
 #endif
         install_linux_close_handler(*w);
         install_linux_window_state_handler(*w);
@@ -2144,7 +2148,7 @@ struct WebHost::Impl {
         return r.ok() ? static_cast<HWND>(r.value()) : nullptr;
     }
 #endif
-    std::unique_ptr<webview::webview> w;
+    std::unique_ptr<HostWebview> w;
 #ifdef _WIN32
     std::unique_ptr<detail::LegacyWindowsFileDrop> legacy_file_drop;
     LifetimeToken renderer_lifetime;
@@ -2301,10 +2305,11 @@ void WebHost::set_visible(bool visible) {
             impl_->linux_center_on_first_show = false;
         }
         gtk_widget_set_opacity(GTK_WIDGET(window.value()), 1.0);
-        gtk_window_set_accept_focus(GTK_WINDOW(window.value()), TRUE);
+        gtk_window_set_accept_focus(GTK_WINDOW(window.value()), impl_->w->chromium() == nullptr);
         gtk_window_set_focus_on_map(GTK_WINDOW(window.value()), TRUE);
         api.widget_show(window.value());
         api.window_present(window.value());
+        if (auto* chromium = impl_->w->chromium()) chromium->activate();
     } else {
         api.widget_hide(window.value());
     }
@@ -2419,8 +2424,11 @@ bool WebHost::set_background_color(const std::string& color_text) {
 #else
     // WebKitGTK 的 resize 重绘同步得多,不需要打底色。返回 false,前端
     // fire-and-forget 静默吞。
-    (void)color_text;
-    return false;
+    auto* chromium = impl_->w->chromium();
+    const auto color = parse_window_background_color(color_text);
+    if (!chromium || !color) return false;
+    chromium->set_background_color(color->r << 16U | color->g << 8U | color->b);
+    return true;
 #endif
 }
 bool WebHost::set_window_shape(bool chamfer, std::optional<std::uint32_t> glow_rgb) {
@@ -2481,6 +2489,8 @@ bool WebHost::start_window_drag(const PointerEvent& event) {
     return true;
 #else
 #if !defined(__APPLE__)
+    // 按下时外壳已经接手(见 linux_chromium_page_script.hpp),这里来的只是补发给页面的点击。
+    if (impl_->w->chromium()) return true;
     auto window = impl_->w->window();
     if (!window.ok() || !window.value()) return false;
     auto& api = gtk_window_api();
@@ -2526,6 +2536,7 @@ bool WebHost::start_window_resize(const std::string& direction,
 #if !defined(__APPLE__)
     auto edge = gtk_resize_edge_for_direction(direction);
     if (!edge) return false;
+    if (impl_->w->chromium()) return true;
     auto window = impl_->w->window();
     if (!window.ok() || !window.value()) return false;
     if (linux_window_is_maximized(window.value())) return false;
@@ -2628,6 +2639,17 @@ bool WebHost::is_window_fullscreen() const {
 #endif
 }
 WebHost::WebCoreInfo WebHost::web_core_info() const {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (const auto* chromium = impl_->w->chromium()) {
+        auto info = detect_platform_web_core_info();
+        const auto product = chromium->browser_version();
+        info.backend = "chromium";
+        info.name = "Chromium";
+        info.version = product.substr(product.find('/') + 1);
+        info.runtime_path = chromium->browser_executable();
+        return info;
+    }
+#endif
     (void)impl_;
     return detect_platform_web_core_info();
 }
@@ -2663,7 +2685,14 @@ void WebHost::set_window_focus_handler(WindowFocusHandler handler) {
 void WebHost::set_clipboard_changed_handler(ClipboardChangedHandler handler) { detail::set_clipboard_changed_handler(std::move(handler)); }
 void WebHost::set_open_invite_handler(OpenInviteHandler handler) { detail::set_open_invite_handler(std::move(handler)); }
 void WebHost::check_clipboard_invitation() { detail::check_clipboard_invitation(); }
-void WebHost::set_webview_recovery_handler(WebviewRecoveryHandler handler) { detail::set_main_webview_recovery_handler(std::move(handler)); }
+void WebHost::set_webview_recovery_handler(WebviewRecoveryHandler handler) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (auto* chromium = impl_->w->chromium()) {
+        chromium->set_browser_gone_handler([handler] { if (handler) handler(false); });
+    }
+#endif
+    detail::set_main_webview_recovery_handler(std::move(handler));
+}
 bool WebHost::reload_page() { return detail::reload_main_page_for_user(); }
 void WebHost::set_existing_instance_focus_handler(
     ExistingInstanceFocusHandler handler) {
@@ -2810,7 +2839,7 @@ void WebHost::bind_async(const std::string& name, AsyncHandler fn) {
     impl->w->bind(name, [impl, fn](const std::string& id, const std::string& req, void*) {
         fn(req, [view = impl->reply_lifetime.ref(*impl->w), id](const std::string& result) {
             // resolve marshals onto the UI thread through webview dispatch.
-            view.with([&id, &result](webview::webview& w) { w.resolve(id, 0, result); });
+            view.with([&id, &result](HostWebview& w) { w.resolve(id, 0, result); });
         });
     }, nullptr);
 }

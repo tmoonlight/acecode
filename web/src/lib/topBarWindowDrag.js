@@ -36,3 +36,19 @@ export function topBarWindowControlAt(event, topBar) {
   }
   return null;
 }
+
+// Linux + Chromium 外壳:鼠标移动时就要知道按下去能不能拖窗口,返回能拖的那块矩形,
+// 不能拖时返回 null。判断与上面按下时的规则是同一套。
+export function topBarWindowDragArea(event, topBar, interactive = false) {
+  const { target, clientX, clientY } = event;
+  const press = { target, clientX, clientY, button: 0, detail: 1, defaultPrevented: false };
+  const bounds = topBar?.getBoundingClientRect();
+  if (!topBarWindowDragAction(press, bounds, interactive || isTopBarDragExcludedTarget(target))) return null;
+  if (isTopBarDragBackdrop(target) && topBarWindowControlAt(press, topBar)) return null;
+  return {
+    left: bounds.left,
+    top: bounds.top,
+    width: bounds.width,
+    height: Math.max(TOPBAR_WINDOW_DRAG_HEIGHT, bounds.height),
+  };
+}

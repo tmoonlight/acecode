@@ -59,6 +59,7 @@
 #include "deepin_window_effects.hpp"
 #endif
 #if !defined(_WIN32) && !defined(__APPLE__)
+#include "linux_chromium_webview.hpp"
 #include "linux_desktop.hpp"
 #endif
 
@@ -786,6 +787,9 @@ int main(int argc, char** argv) {
         LOG_WARN("[desktop] failed to publish Desktop owner record");
     }
     startup_splash_open = true;
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (!force_webapp) prepare_linux_web_engine(desktop_cfg.desktop.linux_web_engine);
+#endif
     splash.show();
 
     std::string daemon_exe = locate_daemon_exe();

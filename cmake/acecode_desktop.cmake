@@ -20,6 +20,9 @@ if(NOT ACECODE_BUILD_DESKTOP)
     return()
 endif()
 
+# github.com/tmoonlight/webview 的 chromium-backend 分支,只有 Linux 用。
+set(ACECODE_WEBVIEW_CHROMIUM_COMMIT 194ef525a1cbaa09b9c8b745aaf10d23e062eecf)
+
 if(UNIX AND NOT APPLE)
     # The entry names an icon by id; install the artwork where the icon theme
     # lookup used for taskbar/dock icons can resolve it.
@@ -126,6 +129,34 @@ elseif(APPLE)
     add_executable(acecode-desktop MACOSX_BUNDLE ${ACECODE_DESKTOP_SOURCES})
 else()
     add_executable(acecode-desktop ${ACECODE_DESKTOP_SOURCES})
+endif()
+
+if(UNIX AND NOT APPLE)
+    # 用已安装的 Chromium 显示界面(docs/desktop-shell/linux-chromium.md)。只取它的头文件,
+    # 不 add_subdirectory:目标名与上面的 webview 重复,两份的内容也不同。
+    FetchContent_Declare(
+        webview_chromium
+        GIT_REPOSITORY https://github.com/tmoonlight/webview.git
+        GIT_TAG        ${ACECODE_WEBVIEW_CHROMIUM_COMMIT}
+        SOURCE_SUBDIR  unused-headers-only
+    )
+    FetchContent_MakeAvailable(webview_chromium)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(ACECODE_LINUX_CHROMIUM REQUIRED IMPORTED_TARGET
+        glib-2.0 gtk+-3.0 x11 xcb)
+    pkg_check_modules(ACECODE_XCB_SHAPE QUIET xcb-shape)
+    if(NOT ACECODE_XCB_SHAPE_FOUND)
+        message(FATAL_ERROR "acecode-desktop needs the XCB SHAPE development files "
+            "(libxcb-shape0-dev on Debian/Ubuntu/Deepin, libxcb-devel on Fedora, libxcb on Arch).")
+    endif()
+    # 优先静态链接这一小块,安装包就不用多依赖一个 libxcb-shape0;发行版只给动态库时照常用。
+    find_library(ACECODE_XCB_SHAPE_LIBRARY NAMES libxcb-shape.a xcb-shape
+        HINTS ${ACECODE_XCB_SHAPE_LIBRARY_DIRS} REQUIRED)
+    set_source_files_properties(${ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE} PROPERTIES
+        INCLUDE_DIRECTORIES "${webview_chromium_SOURCE_DIR}/core/include"
+        COMPILE_DEFINITIONS WEBVIEW_CHROMIUM)
+    target_link_libraries(acecode-desktop PRIVATE
+        ${ACECODE_XCB_SHAPE_LIBRARY} PkgConfig::ACECODE_LINUX_CHROMIUM)
 endif()
 
 # webview::core_static 提供 WebView2 wrapper(Windows 路径)。
