@@ -21,6 +21,8 @@ namespace acecode::desktop {
 void prepare_linux_web_engine(const std::string& configured_engine);
 
 class LinuxChromiumWebview {
+    struct Impl;
+
 public:
     // 返回空表示没有合适的浏览器(原因已写日志),调用方改用 WebKitGTK。
     static std::unique_ptr<LinuxChromiumWebview> create(bool debug);
@@ -54,9 +56,10 @@ public:
     std::string browser_version() const;     // 例如 "Chrome/136.0.7103.59"
     std::string browser_executable() const;
 
-private:
-    struct Impl;
+    // 只给 create() 用:Impl 不公开,别处构造不出参数。
     explicit LinuxChromiumWebview(std::unique_ptr<Impl> impl);
+
+private:
     std::unique_ptr<Impl> impl_;
 };
 

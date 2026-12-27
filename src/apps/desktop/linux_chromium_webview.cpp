@@ -295,7 +295,7 @@ std::unique_ptr<LinuxChromiumWebview> LinuxChromiumWebview::create(bool debug) {
             static_cast<Impl*>(data)->engine->terminate();
             return TRUE;
         }), self);
-    return std::unique_ptr<LinuxChromiumWebview>(new LinuxChromiumWebview(std::move(impl)));
+    return std::make_unique<LinuxChromiumWebview>(std::move(impl));
 }
 
 void* LinuxChromiumWebview::window() const { return impl_->window; }
