@@ -28,12 +28,8 @@ export function SessionNavigationMask({ open = false, onCancel }) {
 
   return (
     <div
+      // 不上底色、不模糊,提示卡片也晚一点才出现:很快就完成的跳转不该让整个窗口闪一下。
       className="fixed inset-0 z-[11000] flex cursor-wait items-center justify-center outline-none"
-      style={{
-        background: 'rgba(var(--ace-bg-rgb), 0.82)',
-        backdropFilter: 'blur(6px)',
-        WebkitBackdropFilter: 'blur(6px)',
-      }}
       role="status"
       aria-live="polite"
       aria-busy="true"
@@ -44,7 +40,7 @@ export function SessionNavigationMask({ open = false, onCancel }) {
       ref={maskRef}
       onPointerDown={stopInteraction}
     >
-      <div className="flex min-w-44 flex-col items-center gap-3 rounded-xl border border-border bg-surface px-6 py-5 ace-shadow-lg">
+      <div className="ace-navigation-notice flex min-w-44 flex-col items-center gap-3 rounded-xl border border-border bg-surface px-6 py-5 ace-shadow-lg">
         <span className="ace-spinner text-[28px]" aria-hidden="true" />
         <span className="text-[13px] font-medium text-fg">{label}</span>
       </div>

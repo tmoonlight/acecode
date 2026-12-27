@@ -2044,9 +2044,7 @@ body {
   isolation: isolate;
   transition:
     width 0.2s ease,
-    height 0.2s ease,
-    opacity 0.2s ease,
-    transform 0.2s ease;
+    height 0.2s ease;
 }
 .ace-settings-panel[data-expanded="true"] {
   width: calc(100vw - 26px);
@@ -2890,6 +2888,8 @@ body {
 /* 流式光标已移除 — ChatView header 的"运行中" chip 已经表达 streaming 状态。 */
 
 /* Spinner & dots */
+@keyframes ace-navigation-notice-in { from { opacity: 0; } }
+.ace-navigation-notice { animation: ace-navigation-notice-in 120ms ease-out 160ms backwards; }
 @keyframes ace-pulse {
   0%, 100% { opacity: 0.3; transform: scale(0.85); }
   50%      { opacity: 1;   transform: scale(1); }

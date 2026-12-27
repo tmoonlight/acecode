@@ -123,6 +123,10 @@ run('session navigation mask blocks the viewport and exposes accessible progress
   assert.match(mask, /if \(!open\) return null/);
   assert.match(mask, /fixed inset-0 z-\[11000\]/);
   assert.match(mask, /data-session-navigation-mask="true"/);
+  // 很快完成的跳转不能让整个窗口闪一下:遮罩没有底色和模糊,提示卡片靠样式延迟出现。
+  assert.doesNotMatch(mask, /backdropFilter|--ace-bg-rgb/);
+  assert.match(mask, /className="ace-navigation-notice /);
+  assert.match(source('styles/globals.css'), /\.ace-navigation-notice \{ animation: ace-navigation-notice-in 120ms ease-out 160ms backwards; \}/);
   assert.match(mask, /role="status"/);
   assert.match(mask, /aria-live="polite"/);
   assert.match(mask, /aria-busy="true"/);

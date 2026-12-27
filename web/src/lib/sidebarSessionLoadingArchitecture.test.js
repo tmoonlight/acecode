@@ -142,6 +142,18 @@ run('会话只有一个内容遮罩，直接挂在会话主列而非输入区', 
   assert.match(chat, /if \(!targetSid \|\| busy \|\| drainRef\.current \|\| sessionRuntimeUnavailable\) return;/);
 });
 
+// 触发场景:点侧栏里的另一个会话,几十毫秒就加载完。
+// 期望:遮罩只拦操作,不带底色和模糊;提示的计时不随 phase 重来。
+// 回归:遮罩的底色(--ace-bg)比会话区暗,盖上又撤掉,每次切换都闪一下灰;恢复很慢时提示消失再出现。
+run('加载遮罩不改变画面颜色,提示也只出现一次', () => {
+  const loading = source('components/SessionContentLoading.jsx');
+  const overlay = between(loading, 'ref={overlayRef}', '{noticeVisible && (');
+
+  assert.doesNotMatch(overlay, /style=|bg-|backdrop/);
+  assert.doesNotMatch(loading, /backdropFilter|--ace-bg-rgb/);
+  assert.match(loading, /\}, \[waiting, noticeImmediate, revealDelayMs\]\);/);
+});
+
 run('会话加载反馈保留中英文文案', () => {
   const zh = source('i18n/catalogs/zh-CN.js');
   const en = source('i18n/catalogs/en-US.js');

@@ -64,19 +64,25 @@ export function SessionContentLoading({
   }, [anchorKey, anchorSelector, phase]);
 
   useEffect(() => {
-    if (!phase) {
+    if (phase) overlayRef.current?.focus({ preventScroll: true });
+  }, [phase]);
+
+  // 等待从头到尾只计一次时:读记录转到恢复运行环境时 phase 会变,已经出现的提示不能
+  // 因此消失再出现。
+  const waiting = !!phase;
+  const noticeImmediate = phase === 'error' || revealDelayMs <= 0;
+  useEffect(() => {
+    if (!waiting) {
       setNoticeVisible(false);
       return undefined;
     }
-    overlayRef.current?.focus({ preventScroll: true });
-    if (phase === 'error' || revealDelayMs <= 0) {
+    if (noticeImmediate) {
       setNoticeVisible(true);
       return undefined;
     }
-    setNoticeVisible(false);
     const timer = window.setTimeout(() => setNoticeVisible(true), revealDelayMs);
     return () => window.clearTimeout(timer);
-  }, [phase, revealDelayMs]);
+  }, [waiting, noticeImmediate, revealDelayMs]);
 
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -130,12 +136,8 @@ export function SessionContentLoading({
   return (
     <div
       ref={overlayRef}
+      // 只拦操作,不上底色也不模糊:大多数切换几十毫秒就完成,盖一层颜色再撤掉就是闪屏。
       className="absolute inset-0 z-[80] flex items-center justify-center outline-none"
-      style={{
-        background: 'rgba(var(--ace-bg-rgb), 0.76)',
-        backdropFilter: 'blur(2px)',
-        WebkitBackdropFilter: 'blur(2px)',
-      }}
       role="status"
       aria-live="polite"
       aria-busy={phase === 'error' ? undefined : 'true'}

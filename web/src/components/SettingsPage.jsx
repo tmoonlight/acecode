@@ -263,7 +263,6 @@ export function SettingsPage({
   const [activeNav, setActiveNav] = useState(
     () => settingsNavIndexForKey(initialNavKey, developerModeUnlocked),
   );
-  const [show, setShow] = useState(false);
   const [expanded, setExpanded] = useState(false);
   // 窄屏(手机竖屏)是两级:'list' 只显示分区导航,'detail' 只显示当前分区内容。宽屏忽略。
   const narrow = useNarrowLayout();
@@ -282,7 +281,6 @@ export function SettingsPage({
   const searchEntries = useMemo(() => settingsSearchEntries(developerModeUnlocked), [i18n.language, developerModeUnlocked]);
   const searchResults = useMemo(() => searchSettings(searchEntries, searchTerm), [searchEntries, searchTerm]);
   const selectedResult = !composing && searchQuery.trim() && searchQuery === searchTerm ? searchResults[searchIndex] : null;
-  const closeTimerRef = useRef(null);
   const activeNavKey = navItems[activeNav]?.key || 'general';
 
   useEffect(() => {
@@ -340,19 +338,13 @@ export function SettingsPage({
     return () => { observer.disconnect(); marked?.classList.remove('ace-settings-search-match'); };
   }, [selectedResult, activeNavKey, searchNavigation]);
 
-  useEffect(() => { requestAnimationFrame(() => setShow(true)); }, []);
   useEffect(() => {
     setActiveNav(settingsNavIndexForKey(initialNavKey, developerModeUnlocked));
     setNarrowPane(initialSettingsNarrowPane({ initialNavKey }));
   }, [initialNavKey, navigationRequest]);
-  useEffect(() => () => {
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-  }, []);
-  const close = useCallback(() => {
-    if (closeTimerRef.current) return;
-    setShow(false);
-    closeTimerRef.current = setTimeout(onClose, 220);
-  }, [onClose]);
+  // 与 Modal.jsx 一致:立即出现、立即关闭。遮罩和面板各自淡入时,面板的位置会先被
+  // 遮罩压暗、再变亮,看起来就是闪了一下。
+  const close = useCallback(() => onClose?.(), [onClose]);
 
   // aria-modal 窗口打开时把焦点收进面板,关闭后还给原来的元素(与 Modal.jsx 同款)。
   useLayoutEffect(() => {
@@ -396,10 +388,7 @@ export function SettingsPage({
       data-ace-native-overlay="blocking"
       data-settings-mask="true"
       onClick={onMaskClick}
-      className={clsx(
-        'ace-settings-mask fixed inset-0 z-[300] flex items-center justify-center transition-opacity duration-200',
-        show ? 'opacity-100' : 'opacity-0',
-      )}
+      className="ace-settings-mask fixed inset-0 z-[300] flex items-center justify-center"
     >
       <div
         ref={windowRef}
@@ -424,10 +413,7 @@ export function SettingsPage({
         data-expanded={expanded ? 'true' : 'false'}
         data-narrow-pane={narrow ? narrowPane : undefined}
         tabIndex={-1}
-        className={clsx(
-          'ace-settings-panel flex overflow-hidden outline-none',
-          show ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.985]',
-        )}
+        className="ace-settings-panel flex overflow-hidden outline-none"
       >
         <span id="settings-window-title" className="sr-only">设置</span>
         <nav className="ace-settings-nav shrink-0 select-none">

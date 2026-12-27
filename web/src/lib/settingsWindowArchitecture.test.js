@@ -76,6 +76,20 @@ run('Settings search only swallows Escape while it has a query to clear', () => 
   assert.match(search, /if \(isDismissShortcut\(event\) && query\) \{ event\.stopPropagation\(\); onQuery\(''\); \}/);
 });
 
+// 触发场景:打开设置。
+// 期望:遮罩和面板在同一帧里完整出现,关闭同理(与 Modal.jsx 一致)。
+// 回归:遮罩与面板各自淡入,面板的位置先被压暗再慢慢变亮,看起来闪了一下。
+run('Settings window opens and closes without a fade', () => {
+  const settings = source('components/SettingsPage.jsx');
+  const styles = source('styles/globals.css');
+  const panel = between(styles, '.ace-settings-panel {', '.ace-settings-panel[data-expanded="true"]');
+
+  assert.match(settings, /const close = useCallback\(\(\) => onClose\?\.\(\), \[onClose\]\);/);
+  assert.match(settings, /className="ace-settings-mask fixed inset-0 z-\[300\] flex items-center justify-center"/);
+  assert.match(settings, /className="ace-settings-panel flex overflow-hidden outline-none"/);
+  assert.doesNotMatch(panel, /opacity|transform/);
+});
+
 run('Settings panel keeps normal caps and an exact 13px expanded inset', () => {
   const styles = source('styles/globals.css');
   const panel = between(styles, '.ace-settings-panel {', '/* Desktop shell');
