@@ -7,6 +7,8 @@
 //   1. 切换会话(要恢复的、已在内存里的、读记录很慢的):会话区底色和输入框始终不变;
 //      旧内容直接换成新内容,中间没有空白,标题和正文始终是同一个会话;连点两个只认后一个;
 //      切过去之后停在末尾;首页、插件页、后退按钮回到会话同样没有空白;首页发消息能进新会话;切走再切回正在回复的会话,正文不缺字;
+//      每个会话各用一个模型:输入框的模型名和标题一起换,读模型的接口再慢也不会留着上一个会话的;
+//      接口正常时思考深度按钮不会消失一下再出来;
 //   2. 恢复很慢时提示只出现一次,不会中途消失再出现;恢复失败时说明一直留着;
 //   3. 打开 / 关闭设置一步到位;全局搜索、首页、定时任务、插件页之间切换时明暗不来回跳。
 import { spawn } from 'node:child_process';
@@ -84,8 +86,10 @@ const model = http.createServer((req, res) => {
 const modelPort = await freePort();
 await new Promise((resolve) => model.listen(modelPort, '127.0.0.1', resolve));
 fs.writeFileSync(path.join(profile, '.acecode', 'config.json'), JSON.stringify({
-  saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model' }],
-  default_model_name: 'main',
+  saved_models: [1, 2, 3, 4, 5].map((n) => ({ name: `模型 ${n}`, provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`,
+    api_key: 'fixture', model: 'main-model',
+    reasoning: { supported: true, mandatory: false, default_enabled: true, supported_efforts: ['low', 'high'], default_effort: 'high', supports_max_tokens: false } })),
+  default_model_name: '模型 1',
   network: { proxy_mode: 'off' },
   upgrade: { base_url: `http://127.0.0.1:${modelPort}/` },
   web_ui: { follow_up_prompts: false, home_intent_prompts: false },
@@ -180,7 +184,7 @@ try {
   const [, { hash }] = await api('POST', url + '/api/workspaces', { cwd: workspace });
   const ids = [];
   for (let n = 1; n <= 5; n += 1) {
-    const [, created] = await api('POST', `${url}/api/workspaces/${hash}/sessions`, {});
+    const [, created] = await api('POST', `${url}/api/workspaces/${hash}/sessions`, { name: `模型 ${n}` });
     await api('PUT', `${url}/api/workspaces/${hash}/sessions/${created.session_id}/title`, { title: `会话 ${n}` });
     ids.push(created.session_id);
   }
@@ -208,6 +212,7 @@ try {
         seen = now;
       }).observe(document, { childList: true, subtree: true });
       window.painted = [];
+      window.paintedModel = [];
       const number = (text) => (/会话 (\d)/.exec(text || '') || ['', '-'])[1];
       const sample = () => {
         const panel = document.querySelector('.ace-session-panel');
@@ -218,14 +223,19 @@ try {
         ].join('/');
         const last = window.painted[window.painted.length - 1];
         if (!last || last[1] !== state) window.painted.push([Math.round(performance.now()), state]);
+        const label = panel?.querySelector('.ace-composer-model-label')?.textContent || '';
+        const shown = [state.split('/')[0], panel ? (/模型 (\d)/.exec(label) || ['', label || '-'])[1] : '首页',
+          panel?.querySelector('[aria-label^="思考深度"]') ? '有深度' : '无深度'].join('/');
+        const lastModel = window.paintedModel[window.paintedModel.length - 1];
+        if (!lastModel || lastModel[1] !== shown) window.paintedModel.push([Math.round(performance.now()), shown]);
         requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     });
-    const slow = { messages: 0, resume: 0 };
+    const slow = { messages: 0, resume: 0, model: 0 };
     let failResume = false;
-    await page.route(/\/api\/.*\/(messages|resume)(\?|$)/, async (route) => {
-      const wait = slow[/\/resume(\?|$)/.test(route.request().url()) ? 'resume' : 'messages'];
+    await page.route(/\/api\/.*\/(messages|resume|model)(\?|$)/, async (route) => {
+      const wait = slow[/\/(messages|resume|model)(\?|$)/.exec(route.request().url())[1]];
       if (wait) await sleep(wait);
       if (failResume && route.request().url().includes('/resume')) {
         await route.fulfill({ status: 500, json: { error: 'fixture' } });
@@ -249,6 +259,7 @@ try {
     const startPainted = () => page.evaluate(() => {
       window.noticeShown = 0;
       window.painted = [];
+      window.paintedModel = [];
       window.addEventListener('pointerdown', () => { window.clicked = performance.now(); }, { capture: true, once: true });
     });
     const readPainted = async () => {
@@ -264,22 +275,37 @@ try {
       ['要恢复的会话', second, {}],
       ['已在内存里的会话', first, {}],
       ['读记录慢 120 毫秒', second, { messages: 120 }],
+      ['读模型慢 1.5 秒', first, { model: 1500 }],
       ['恢复很慢', third, { messages: 400, resume: 900 }],
     ];
     for (const [name, id, delay] of switching) {
-      Object.assign(slow, { messages: 0, resume: 0 }, delay);
+      Object.assign(slow, { messages: 0, resume: 0, model: 0 }, delay);
       await startPainted();
       const series = await record(`${theme}-切换-${name}`, blank, () => row(id).click(), delay.resume ? 1300 : 700);
       if (name === '要恢复的会话') check(`${theme} 主题真的生效`, theme === 'dark' ? series.底色中[0][1] < 60 : series.底色中[0][1] > 200, { applied, series });
       check(`${theme} 切换会话底色不变:${name}`, Object.values(series).every(steady), series);
       const painted = await readPainted();
+      const models = await page.evaluate(() => window.paintedModel.map(([at, state]) => [Math.round(at - window.clicked), state]));
+      console.log(`    标题/模型名/思考深度: ${JSON.stringify(models)}`);
+      check(`${theme} 模型名和标题一起换:${name}`, models.length > 1 && models.every(([, state]) => {
+        const [heading, label] = state.split('/');
+        return heading === label;
+      }), models);
+      if (!delay.model && !delay.resume) {
+        check(`${theme} 思考深度按钮不闪:${name}`, models.every(([, state]) => state.endsWith('/有深度')), models);
+      }
+      if (delay.model) {
+        await sleep(1500);
+        const late = await page.evaluate(() => window.paintedModel.at(-1)[1]);
+        check(`${theme} 读到模型后补上思考深度`, late.endsWith('/有深度'), late);
+      }
       if (!delay.resume) check(`${theme} 切换会话没有空白、标题和正文一起换:${name}`, whole(painted), painted);
       if (delay.resume) {
         const shown = await page.evaluate(() => window.noticeShown);
         check(`${theme} 恢复很慢时提示只出现一次`, shown === 1, shown);
       }
     }
-    Object.assign(slow, { messages: 0, resume: 0 });
+    Object.assign(slow, { messages: 0, resume: 0, model: 0 });
     if (theme === 'light') {
       failResume = true;
       await row(ids[3]).click();

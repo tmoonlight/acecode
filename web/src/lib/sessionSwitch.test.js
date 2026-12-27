@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   SESSION_SWITCH_HOLD_MS,
-  createSessionHistoryPrefetch,
+  createSessionPrefetch,
   createSessionSwitcher,
   waitForSessionHistory,
 } from './sessionSwitch.js';
@@ -106,17 +106,21 @@ await run('等待有上限,失败也放行', async () => {
 // 期望:预取的请求只被对应会话取走一次(在途的也能接着用,不重复请求);放久了的不用。
 await run('预取的记录只给对应会话用一次', async () => {
   let clock = 0;
-  const prefetch = createSessionHistoryPrefetch({ now: () => clock });
+  const prefetch = createSessionPrefetch({ now: () => clock });
   const pending = deferred();
   prefetch.start(session('b'), () => pending.promise);
+  assert.equal(prefetch.peek(session('b')), null, '还没取到');
   assert.equal(prefetch.take(session('a')), null);
   assert.equal(prefetch.take(session('b', { workspaceHash: 'other' })), null);
   assert.equal(prefetch.take(session('b')), pending.promise);
   assert.equal(prefetch.take(session('b')), null);
 
-  prefetch.start(session('b'), () => Promise.resolve({}));
+  prefetch.start(session('b'), () => Promise.resolve({ ok: 1 }));
   await flush();
+  assert.deepEqual(prefetch.peek(session('b')), { ok: 1 });
+  assert.equal(prefetch.peek(session('a')), null);
   clock = 5000;
+  assert.equal(prefetch.peek(session('b')), null);
   assert.equal(prefetch.take(session('b')), null);
 });
 
@@ -136,6 +140,9 @@ await run('等待期间的资料更新不清掉侧栏的选择', () => {
 await run('App 与会话记录接上预取', () => {
   const app = source('App.jsx');
   const transcript = source('lib/sessionTranscript.js');
+  const chatView = source('components/ChatView.jsx');
+  assert.match(app, /sessionModelPrefetch\.start\(next, \(\) => client\.getSessionModel\(/);
+  assert.match(chatView, /sessionModelPrefetch\.take\(ref\) \|\| api\.getSessionModel\(/);
   assert.match(app, /onSelect=\{openSessionRef\}/);
   assert.match(app, /onSessionPromoted=\{promoteSessionRef\}/);
   assert.match(app, /await waitForSessionHistory\(prefetchSessionHistory\(nextRef\)\);\s*if \(!navigationIsPending\(\)\) return false;/);

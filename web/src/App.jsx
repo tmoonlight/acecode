@@ -167,7 +167,7 @@ import {
 } from './lib/singleLayout.js';
 import { initInactiveSelection } from './lib/inactiveSelection.js';
 import { runAfterFileApproval } from './lib/unsavedFileGuard.js';
-import { createSessionSwitcher, sessionHistoryKey, sessionHistoryPrefetch, waitForSessionHistory } from './lib/sessionSwitch.js';
+import { createSessionSwitcher, sessionHistoryKey, sessionHistoryPrefetch, sessionModelPrefetch, waitForSessionHistory } from './lib/sessionSwitch.js';
 import { HISTORY_PAGE_SIZE } from './lib/sessionTranscript.js';
 import {
   desktopOpenSessionUrl,
@@ -838,9 +838,13 @@ export function App() {
   }, [cancelLastSessionRestore, commitNavigation, requestPreviewLeave, resetSidebarSessionLoading]);
 
   // 打开已有会话:先取记录,取到再整体切过去(sessionSwitch.js)。
-  const prefetchSessionHistory = useCallback((next) => sessionHistoryPrefetch.start(next, () => (
-    createApi(next).getMessages(next.sessionId || next.id, { limit: HISTORY_PAGE_SIZE })
-  )), []);
+  const prefetchSessionHistory = useCallback((next) => {
+    const client = createApi(next);
+    const sid = next.sessionId || next.id;
+    const history = sessionHistoryPrefetch.start(next, () => client.getMessages(sid, { limit: HISTORY_PAGE_SIZE }));
+    void sessionModelPrefetch.start(next, () => client.getSessionModel(sid, next.workspaceHash || ''));
+    return history;
+  }, []);
   if (sessionSwitcherRef.current === null) {
     sessionSwitcherRef.current = createSessionSwitcher({
       prefetch: prefetchSessionHistory,

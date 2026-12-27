@@ -47,6 +47,27 @@ export function isEmptyModelState(state) {
   return !!normalized && !normalized.name && !normalized.provider && !normalized.model;
 }
 
+// 会话行 / 导航目标自带的模型信息(没有思考深度)。
+export function sessionRefModelState(ref) {
+  return normalizeModelState({
+    name: ref?.model_name || ref?.model_preset,
+    provider: ref?.provider,
+    model: ref?.model,
+    context_window: ref?.context_window,
+    deleted: ref?.deleted || ref?.model_deleted || ref?.modelDeleted,
+  });
+}
+
+// 输入框该显示哪个模型状态。loaded = {sid, state} 是最近一次读到的,只认它自己的会话:切换会话
+// 后新会话的还没读回来时,用切换前预取到的,再不行用导航目标自带的,绝不显示上一个会话的。
+// 都没有时返回 null(显示「加载中」),不能返回空状态:那表示「这个会话没有配置模型」。
+export function visibleSessionModelState({ sid, loaded, prefetched, ref } = {}) {
+  if (!sid) return null;
+  if (loaded?.sid === sid) return loaded.state;
+  const known = normalizeModelState(prefetched) || sessionRefModelState(ref);
+  return isEmptyModelState(known) ? null : known;
+}
+
 export function selectedModelName(state) {
   return normalizeModelState(state)?.name || '';
 }

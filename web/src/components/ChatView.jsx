@@ -268,8 +268,11 @@ import {
   selectedModelName,
   sessionModelReloadFeedback,
   sessionPickerOptions,
+  sessionRefModelState,
+  visibleSessionModelState,
   withCreateSessionPreferences,
 } from '../lib/sessionModel.js';
+import { sessionModelPrefetch } from '../lib/sessionSwitch.js';
 import { composerReasoningOptions, nextReasoningEffort } from '../lib/modelReasoning.js';
 import { useAppShortcuts } from '../lib/useAppShortcuts.js';
 import { DesktopAccountContext } from '../lib/useDesktopAccount.js';
@@ -996,10 +999,18 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const expertSwitchQueueRef = useRef(Promise.resolve());
   const [expertPickerOpen, setExpertPickerOpen] = useState(false);
 
-  const [modelState, setModelState] = useState(null);
+  // 读到的模型状态连同它属于哪个会话一起存,切换会话的那一帧才不会显示上一个会话的模型。
+  const [loadedModel, setLoadedModel] = useState(null);
+  const setModelState = useCallback((state) => setLoadedModel({ sid: sidRef.current, state }), []);
+  const prefetchedModel = useMemo(() => sessionModelPrefetch.peek(ref), [sid]);
+  const modelState = useMemo(
+    () => visibleSessionModelState({ sid, loaded: loadedModel, prefetched: prefetchedModel, ref }),
+    [loadedModel, prefetchedModel, ref, sid],
+  );
   // 模型池负载快照(每 30s 轮询 /api/model-pool-status)。
   const [poolModels, setPoolModels] = useState([]);
-  const [pendingModelName, setPendingModelName] = useState('');
+  const [pendingModel, setPendingModel] = useState(null);
+  const pendingModelName = pendingModel?.sid === sid ? pendingModel.name : '';
   const [modelSwitching, setModelSwitching] = useState(false);
   const [modelRefreshing, setModelRefreshing] = useState(false);
   const [permissionMode, setPermissionMode] = useState('default');
@@ -2564,7 +2575,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   useEffect(() => {
     let cancelled = false;
     modelReadRevision.current += 1;
-    setPendingModelName('');
+    setPendingModel(null);
     setModelSwitching(false);
     setReasoningSwitching(false);
     reasoningRequestRef.current += 1;
@@ -2577,16 +2588,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const list = api.listModels(true)
       .then(raw => Array.isArray(raw) ? normalizeModelOptions(raw) : null)
       .catch(() => null);
-    const fallback = sid ? {
-      name: ref?.model_name || ref?.model_preset || '',
-      provider: ref?.provider || '',
-      model: ref?.model || '',
-      context_window: ref?.context_window || 0,
-      deleted: ref?.deleted || ref?.model_deleted || ref?.modelDeleted || false,
-    } : null;
+    const fallback = sid ? sessionRefModelState(ref) : null;
     // A read-only or removed session may only have its saved model metadata.
     // Its 404 must not lock the whole desktop out of a valid account.
-    const selection = (sid ? api.getSessionModel(sid, ref?.workspaceHash || '') : api.getDefaultModel())
+    const selection = (sid
+      ? sessionModelPrefetch.take(ref) || api.getSessionModel(sid, ref?.workspaceHash || '')
+      : api.getDefaultModel())
       .catch(error => error?.status === 404 ? fallback : null);
     const accountId = desktopAccount?.account?.id ?? null;
     const availableOptions = options => options || retainedModelOptions(modelOptionsRef.current, accountId);
@@ -2602,8 +2609,6 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         if (cancelled) return;
         setModelState(normalizeModelState(selected || fallback));
       });
-    } else {
-      setModelState(null);
     }
 
     Promise.all([list, selection]).then(([options, selected]) => {
@@ -4768,17 +4773,21 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const nextName = String(name || '');
     const currentName = selectedModelName(modelState);
     if (!sid || !nextName || nextName === currentName || modelSwitching || reasoningSwitching) return;
-    setPendingModelName(nextName);
+    const targetSid = sid;
+    setPendingModel({ sid: targetSid, name: nextName });
     setModelSwitching(true);
     try {
-      const nextState = normalizeModelState(await api.switchModel(sid, nextName));
-      setModelState(nextState);
+      const nextState = normalizeModelState(await api.switchModel(targetSid, nextName));
+      // 等待期间可能已经切到别的会话:结果只属于 targetSid。
+      if (sidRef.current === targetSid) setModelState(nextState);
       toast({ kind: 'ok', text: '已切换到 ' + modelDisplayLabel(nextState, nextName) });
     } catch (e) {
       toast({ kind: 'err', text: '模型切换失败:' + (e?.message || '') });
     } finally {
-      setPendingModelName('');
-      setModelSwitching(false);
+      if (sidRef.current === targetSid) {
+        setPendingModel(null);
+        setModelSwitching(false);
+      }
     }
   });
 

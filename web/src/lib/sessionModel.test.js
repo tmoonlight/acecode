@@ -10,6 +10,7 @@ import {
   resolveHomeModelName,
   sessionModelReloadFeedback,
   selectedModelName,
+  visibleSessionModelState,
   withCreateSessionModel,
   withCreateSessionPreferences,
 } from './sessionModel.js';
@@ -312,6 +313,37 @@ run('session model reload warning stays non-error feedback', () => {
       text: '模型配置已重新加载；session metadata could not be persisted',
     },
   );
+});
+
+// 触发场景:A 会话用 Pro、B 会话用 Plus,从 A 切到 B,B 的模型接口还没返回。
+// 期望:立刻显示 B 的模型:先用切换前预取到的(带思考深度),没有就用侧栏行自带的名字。
+// 回归:一直挂着 A 的模型,接口慢时要 5 秒才变成 B 的。
+run('切到另一个会话后不再显示上一个会话的模型', () => {
+  const loaded = { sid: 'a', state: normalizeModelState({ name: 'Pro', provider: 'openai', model: 'pro' }) };
+  const ref = { model_name: 'Plus', provider: 'openai', model: 'plus', context_window: 8000 };
+  const fromRow = visibleSessionModelState({ sid: 'b', loaded, ref });
+  assert.equal(fromRow.name, 'Plus');
+  assert.equal(fromRow.contextWindow, 8000);
+  const prefetched = visibleSessionModelState({ sid: 'b', loaded, ref, prefetched: {
+    name: 'Plus', provider: 'openai', model: 'plus', reasoning_effort: 'low' } });
+  assert.equal(prefetched.reasoningEffort, 'low');
+});
+
+// 触发场景:B 的模型已读到之后,恢复完成又送来一份资料更旧的导航目标。
+// 期望:继续用读到的那份(同一个对象),不退回导航目标自带的,否则思考深度会闪一下。
+run('读到之后只认读到的那份', () => {
+  const state = normalizeModelState({ name: 'Plus', provider: 'openai', model: 'plus' });
+  const visible = visibleSessionModelState({ sid: 'b', loaded: { sid: 'b', state },
+    prefetched: { name: 'Old' }, ref: { model_name: 'Old' } });
+  assert.equal(visible, state);
+});
+
+// 触发场景:从搜索、通知等入口打开会话,导航目标不带模型信息;或者在首页。
+// 期望:null,界面显示「加载中」。返回空状态会被当成「未配置模型」。
+run('什么都不知道时是加载中而不是未配置模型', () => {
+  const loaded = { sid: 'a', state: normalizeModelState({ name: 'Pro' }) };
+  assert.equal(visibleSessionModelState({ sid: 'b', loaded, ref: { sessionId: 'b' } }), null);
+  assert.equal(visibleSessionModelState({ sid: '', loaded, ref: null }), null);
 });
 
 run('session and saved model normalization preserves reasoning without mutating either input', () => {

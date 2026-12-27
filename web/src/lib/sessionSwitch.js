@@ -20,12 +20,14 @@ export function sessionHistoryKey(ref) {
 }
 
 // 只记最近一次预取:同一时刻最多有一个「正要打开的会话」。
-export function createSessionHistoryPrefetch({ now = () => Date.now() } = {}) {
+export function createSessionPrefetch({ now = () => Date.now() } = {}) {
   let slot = null;
+  const fresh = (entry) => entry.settledAt === null || now() - entry.settledAt <= PREFETCH_FRESH_MS;
   return {
     start(ref, load) {
-      const entry = { key: sessionHistoryKey(ref), promise: load(), settledAt: null };
+      const entry = { key: sessionHistoryKey(ref), promise: load(), settledAt: null, value: null };
       const settle = () => { entry.settledAt = now(); };
+      entry.promise.then((value) => { entry.value = value; }, () => {});
       entry.promise.then(settle, settle);
       slot = entry;
       return entry.promise;
@@ -35,12 +37,18 @@ export function createSessionHistoryPrefetch({ now = () => Date.now() } = {}) {
       const entry = slot;
       if (!entry || entry.key !== sessionHistoryKey(ref)) return null;
       slot = null;
-      return entry.settledAt !== null && now() - entry.settledAt > PREFETCH_FRESH_MS ? null : entry.promise;
+      return fresh(entry) ? entry.promise : null;
+    },
+    // 已经取到的结果,没取到就是 null;不取走。
+    peek(ref) {
+      return slot && slot.key === sessionHistoryKey(ref) && fresh(slot) ? slot.value : null;
     },
   };
 }
 
-export const sessionHistoryPrefetch = createSessionHistoryPrefetch();
+export const sessionHistoryPrefetch = createSessionPrefetch();
+// 模型状态和记录同时取,但切换只等记录:没赶上时先显示导航目标自带的模型名(sessionModel.js)。
+export const sessionModelPrefetch = createSessionPrefetch();
 
 // 等预取结束,但不超过上限;取失败也放行,由会话页自己显示错误。
 export function waitForSessionHistory(promise, holdMs = SESSION_SWITCH_HOLD_MS) {
