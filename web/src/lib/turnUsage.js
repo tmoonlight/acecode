@@ -5,6 +5,9 @@
 //
 // 「一轮」= 一条用户提问到下一条提问之前的全部内容。被叫醒的回合、回合中途的插话都算在
 // 上一条提问的这一轮里:它们的输出接在同一轮后面,只算第一个回合的话数字会偏小。
+//
+// 数字只算没有命中缓存的 token(未命中的输入 + 输出)。记录里的 total_tokens 仍是全部用量,
+// 与 设置 > 使用情况 同口径,在这里减掉命中的部分,旧会话的数字也跟着变。
 
 import { accountModelLabel } from './sessionModel.js';
 
@@ -47,12 +50,13 @@ function normalizeTurnUsage(raw) {
   const source = plainObject(raw);
   const turnId = String(source?.turn_id || '');
   const totalTokens = tokenCount(source?.total_tokens);
+  // 有没有用量看全部用量,不看减完的数:全部命中缓存的回合也要留着记录和模型。
   if (!turnId || !totalTokens) return null;
   return {
     // 同一条提问可以重试,回合 id 相同;加上结束时刻才能区分两次。
     key: `${turnId}:${tokenCount(source.completed_at_ms)}`,
     roundId: String(source.user_message_uuid || ''),
-    totalTokens,
+    uncachedTokens: Math.max(0, totalTokens - tokenCount(source.cache_read_tokens)),
     // 有任何一步模型服务没报用量,总数里就有估算的部分。
     estimated: source.has_data !== true,
     models: (Array.isArray(source.models) ? source.models : [])
@@ -132,8 +136,8 @@ export function sumTurnUsages(usages) {
   const rounds = new Map();
   for (const usage of Array.isArray(usages) ? usages : []) {
     if (!usage.roundId) continue;
-    const round = rounds.get(usage.roundId) || { totalTokens: 0, estimated: false, models: [] };
-    round.totalTokens += usage.totalTokens;
+    const round = rounds.get(usage.roundId) || { uncachedTokens: 0, estimated: false, models: [] };
+    round.uncachedTokens += usage.uncachedTokens;
     round.estimated = round.estimated || usage.estimated;
     for (const model of usage.models) {
       if (!round.models.some((item) => item.label === model.label && item.provider === model.provider)) {

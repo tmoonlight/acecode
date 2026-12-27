@@ -58,10 +58,10 @@ const workspace = path.join(root, 'workspace');
 fs.mkdirSync(workspace);
 fs.writeFileSync(path.join(workspace, 'note.txt'), 'hello\n');
 
-// 假模型:每一步固定报 5000 + 1234 = 6234(加上缓存命中,应当只算进输入一次)。
+// 假模型:每一步固定报输入 5000(其中 4000 命中缓存)、输出 1234,末尾栏只算没命中的 2234。
 // 用户的话里有 TOOL 时先读一次文件;有 SLOW 时慢慢出字;有 BACKGROUND 时先起一个后台命令。
-const STEP_TOKENS = 6234;
-const usage = { prompt_tokens: 5000, completion_tokens: 1234, total_tokens: STEP_TOKENS,
+const STEP_TOKENS = 2234;
+const usage = { prompt_tokens: 5000, completion_tokens: 1234, total_tokens: 6234,
   prompt_tokens_details: { cached_tokens: 4000 } };
 const contentText = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.map((part) => part?.text || '').join('') : '');
@@ -264,7 +264,7 @@ try {
   const english = await open();
   await until(async () => (await footers(english)).length === 7, 15000);
   const text = (await footers(english))[0];
-  check('英文界面', text[1] === '6.23K Tokens', JSON.stringify(text));
+  check('英文界面', text[1] === '2.23K Tokens', JSON.stringify(text));
   check('页面没有报错', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (error) {
   check('脚本跑完', false, error?.stack || error);

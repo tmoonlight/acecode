@@ -70,13 +70,13 @@ run('同一轮保留各模型的厂商标志，账号模型使用模型菜单的
   assert.deepEqual(footers(state), [['回复 a', 70500, 'Aurora + gpt-5']]);
 });
 
-// 页面上每个末尾栏显示的内容:[所在回复的正文, 总数, 模型]。
+// 页面上每个末尾栏显示的内容:[所在回复的正文, 未命中缓存的 token 数, 模型]。
 function footers(state) {
   const directives = buildAssistantRunDirectives(state.items, { deferLastFooter: state.busy });
   const shown = turnUsageByItemId(state.items, directives, sumTurnUsages(state.turnUsages));
   return state.items.filter((item) => shown.has(item.id)).map((item) => {
     const round = shown.get(item.id);
-    return [item.content, round.totalTokens, round.models.map((model) => model.label).join(' + ')];
+    return [item.content, round.uncachedTokens, round.models.map((model) => model.label).join(' + ')];
   });
 }
 
@@ -91,6 +91,26 @@ run('历史记录:每轮回复末尾各显示自己的用量与模型,旧记录�
     ['回复 a2', 1200, 'gpt-5.6'],
     ['回复 a3', 3400, 'claude-opus-5-5'],
   ]);
+});
+
+run('数字只算没有命中缓存的 token,输出照算', () => {
+  // 触发场景:输入 5000 里有 4000 命中缓存、输出 1234;叫醒的回合输入 3000 命中 2900、输出 50。
+  // 期望行为:第一个回合算 2234,第二个算 150,合计 2384,命中的部分一点不计。
+  const state = load([
+    user('u1'), reply('a1'), timing('u1', usage('u1', 6234, { cache_read_tokens: 4000 })),
+    wakeNotice('w1'), reply('a2'),
+    wakeUsage(usage('w1', 3050, { user: false, at: 2000, cache_read_tokens: 2900 })),
+  ]);
+  assert.deepEqual(footers(state), [['回复 a2', 2384, 'gpt-5.6']]);
+});
+
+run('命中数等于或超过全部用量时显示 0,不出现负数,模型照常显示', () => {
+  // 触发场景:有的中转报的输入不含命中部分,命中数会比全部用量还大。
+  const state = load([
+    user('u1'), reply('a1'), timing('u1', usage('u1', 800, { cache_read_tokens: 800 })),
+    user('u2'), reply('a2'), timing('u2', usage('u2', 900, { cache_read_tokens: 5000 })),
+  ]);
+  assert.deepEqual(footers(state), [['回复 a1', 0, 'gpt-5.6'], ['回复 a2', 0, 'gpt-5.6']]);
 });
 
 run('后台任务叫醒的回合并进同一轮,单独那条用量记录不出现在对话里', () => {

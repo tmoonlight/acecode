@@ -7,8 +7,8 @@ import { formatTurnTokens } from '../lib/usageStats.js';
 export const TurnUsage = memo(function TurnUsage({ usage }) {
   useTranslation();
   if (!usage) return null;
-  const tokens = formatTurnTokens(usage.totalTokens);
-  const unit = usage.totalTokens === 1 ? 'Token' : 'Tokens';
+  const tokens = formatTurnTokens(usage.uncachedTokens);
+  const unit = usage.uncachedTokens === 1 ? 'Token' : 'Tokens';
   return (
     <span className="ace-turn-usage" data-turn-usage="true">
       <span className="inline-flex items-center gap-0.5">
