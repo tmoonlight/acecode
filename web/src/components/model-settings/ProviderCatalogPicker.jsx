@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { catalogModelDisplayName } from '../../i18n/modelCatalog.js';
 import { clsx } from '../../lib/format.js';
 import {
   addManualModelToDraft,
   formatModelTokenLimit,
-  normalizeProviderModelQuery,
+  queryCatalogModels,
   modelRowsFromProbe,
   redactModelDraftSecrets,
   replaceDraftModelsFromProbe,
@@ -25,15 +27,6 @@ import { RefreshIcon, VsIcon } from '../Icon.jsx';
 import { ModelConnectionCard } from './ModelConnectionCard.jsx';
 import { ModelProbeDialog } from './ModelProbeDialog.jsx';
 import { ProviderIcon } from './ProviderIcon.jsx';
-
-function mergeCatalogModels(primary, exact) {
-  const seen = new Set();
-  return [...primary, ...exact].filter((model) => {
-    if (!model?.id || seen.has(model.id)) return false;
-    seen.add(model.id);
-    return true;
-  });
-}
 
 function modelMetadataSummary(model) {
   const parts = [];
@@ -82,6 +75,7 @@ export function ProviderCatalogPicker({
   // null(桌面)保持左右两栏。
   narrowPane = null,
 }) {
+  const { i18n } = useTranslation();
   const [providerQuery, setProviderQuery] = useState('');
   const [modelQuery, setModelQuery] = useState('');
   const [catalogModels, setCatalogModels] = useState([]);
@@ -152,19 +146,12 @@ export function ProviderCatalogPicker({
       setCatalogError('');
       try {
         const currentId = splitModelIds(draft.model)[0] || '';
-        const response = await apiClient.queryModelCatalog(provider.id, modelQuery, 50);
-        const normalized = normalizeProviderModelQuery(response, provider.id);
-        let exactModels = [];
-        if (!modelQuery.trim() && currentId
-            && !normalized.models.some((model) => model.id === currentId)) {
-          const exactResponse = await apiClient.queryModelCatalog(provider.id, currentId, 1);
-          exactModels = normalizeProviderModelQuery(exactResponse, provider.id).models;
-        }
+        const models = await queryCatalogModels(apiClient, provider.id, modelQuery, currentId);
         if (cancelled
             || providerIdRef.current !== requestProviderId
             || modelResultSourceRef.current !== 'catalog'
             || requestRevision !== catalogRequestRevisionRef.current) return;
-        setCatalogModels(mergeCatalogModels(normalized.models, exactModels));
+        setCatalogModels(models);
         setCatalogStatus('ready');
       } catch (error) {
         if (cancelled
@@ -186,16 +173,16 @@ export function ProviderCatalogPicker({
     const requestRevision = ++probeCacheRequestRevisionRef.current;
     const requestProviderId = provider?.id || '';
 
-    // A connection change invalidates the in-memory result immediately. The
-    // cache read below is local-only; a miss deliberately falls back to the
-    // static catalog or manual Model ID without probing upstream.
-    modelResultSourceRef.current = 'catalog';
-    catalogRequestRevisionRef.current += 1;
+    // Only probe results depend on the connection. Keep the local catalog
+    // query scheduled above until a cache hit actually supersedes it.
+    if (modelResultSourceRef.current === 'probe') {
+      modelResultSourceRef.current = 'catalog';
+      setModelResultSource('catalog');
+      setCatalogModels([]);
+      setCatalogStatus('idle');
+      setCatalogError('');
+    }
     probeRequestRevisionRef.current += 1;
-    setModelResultSource('catalog');
-    setCatalogModels([]);
-    setCatalogStatus('idle');
-    setCatalogError('');
     setProbeStatus('idle');
     setProbeError('');
     setProbeResultOrigin('none');
@@ -379,8 +366,8 @@ export function ProviderCatalogPicker({
                       )}
                     >
                       <ProviderIcon provider={item} active={active} />
-                      <span className="min-w-0 flex-1 truncate text-[11px] font-normal">
-                        {providerDisplayName(item)}
+                      <span className="min-w-0 flex-1 line-clamp-2 break-words text-balance text-[11px] font-normal leading-4">
+                        {providerDisplayName(item, i18n.language)}
                       </span>
                     </button>
                   );
@@ -401,7 +388,7 @@ export function ProviderCatalogPicker({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h4 className="truncate text-[12px] font-normal text-fg">
-                    {providerDisplayName(provider)}
+                    {providerDisplayName(provider, i18n.language)}
                   </h4>
                   <span className="rounded border border-border bg-surface-alt px-1.5 py-0.5 text-[10px] text-fg-mute">
                     {provider.runtime_provider}
@@ -434,7 +421,7 @@ export function ProviderCatalogPicker({
                     disabled={!canProbe || probeStatus === 'loading'}
                     className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[10px] text-fg-2 transition hover:bg-surface-hi focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-40"
                      title={managedProvider && !managedAuthenticated
-                       ? `请先连接 ${provider.name}`
+                       ? `请先连接 ${providerDisplayName(provider, i18n.language)}`
                        : modelResultSource === 'probe'
                          ? '忽略本地缓存并重新访问当前 Provider'
                          : '从当前 Provider 探测真实模型列表'}
@@ -577,7 +564,7 @@ export function ProviderCatalogPicker({
                           className="h-[17px] w-[17px] shrink-0 accent-accent"
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[11px] font-normal text-fg">{model.name || model.id}</span>
+                          <span className="block truncate text-[11px] font-normal text-fg">{catalogModelDisplayName(model, i18n.language)}</span>
                           <span className="block truncate text-[10px] text-fg-mute">{model.id}</span>
                           {metadata && (
                             <span className="mt-0.5 block truncate text-[10px] text-fg-mute">

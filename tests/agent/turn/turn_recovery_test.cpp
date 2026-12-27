@@ -9,6 +9,8 @@
 #include "agent/goal/goal_runtime.hpp"
 #include "agent/hook_bridge/agent_hook_bridge.hpp"
 #include "agent/progress/activity_narrator.hpp"
+#include "agent/side_question/side_question_service.hpp"
+#include "session/compact_checkpoint.hpp"
 #include "agent/transcript/conversation_history.hpp"
 #include "agent/transcript/transcript_writer.hpp"
 #include "agent/worker/agent_task_queue.hpp"
@@ -42,10 +44,30 @@ protected:
     AgentHookBridge hooks{boundary, permissions, {}, transcript, history, abort};
     GoalRuntime goal{queue, history, transcript, events, callback_slot, permissions, busy, abort};
     ActivityNarrator activity{callback_slot};
-    TurnFinalizer finalizer{{history, transcript, outcome, gate, goal, hooks, activity,
+    SideQuestionService side_questions{[] { return nullptr; }};
+    TurnFinalizer finalizer{{history, transcript, outcome, gate, goal, hooks, activity, side_questions,
         events, callback_slot, tools, policy, busy, abort, interrupt, nullptr}};
     ResponseRecovery recovery{history, transcript, goal, nullptr};
 };
+}
+
+TEST_F(TurnRecoveryTest, ProviderExceptionOmitsFailedImageInMainAndSideContext) {
+    TurnContext turn(callbacks);
+    turn.info.visible_timed_turn = true;
+    turn.info.turn_user_uuid = "failed-image";
+    ChatMessage image;
+    image.uuid = turn.info.turn_user_uuid;
+    image.role = "user";
+    image.content_parts = nlohmann::json::array({{{"type", "image"}}});
+    history.append(image);
+    side_questions.publish({image});
+    finalizer.recover(&turn, "image rejected", true, {});
+    const auto next = provider_relevant_messages(history.view());
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_TRUE(next.front().content_parts.empty());
+    EXPECT_FALSE(next.front().content.empty());
+    EXPECT_TRUE(side_questions.snapshot().front().content_parts.empty());
+    EXPECT_FALSE(history.view().front().content_parts.empty());
 }
 
 TEST_F(TurnRecoveryTest, MissingContextAndThrowingObserversStillPublishTerminalEvents) {

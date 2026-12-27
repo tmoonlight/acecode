@@ -14,6 +14,8 @@ assert.equal(searchSettings(entries, 'Skill 扫描路径')[0].section, 'config')
 assert.equal(searchSettings(entries, 'skill scan paths')[0].label, 'Skill 扫描路径');
 assert.equal(searchSettings(entries, '侧边聊天保留时间')[0].section, 'general');
 assert.equal(searchSettings(entries, 'side chat retention')[0].label, '侧边聊天保留时间');
+assert.equal(searchSettings(entries, '子代理识图')[0].section, 'general');
+assert.equal(searchSettings(entries, 'vision_analyze')[0].label, '子代理识图');
 console.log('[pass] bilingual settings search, ranking, cross-section and empty queries');
 
 // Agent 浏览器「保留 Cookie」(add-agent-browser-cookie-modes)。

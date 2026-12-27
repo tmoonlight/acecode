@@ -22,6 +22,7 @@ class GoalRuntime;
 class AgentHookBridge;
 class ActivityNarrator;
 class TrajectoryRecorder;
+class SideQuestionService;
 struct TurnContext;
 
 struct TurnFinalizerServices {
@@ -32,6 +33,7 @@ struct TurnFinalizerServices {
     GoalRuntime& goal;
     AgentHookBridge& hooks;
     ActivityNarrator& activity;
+    SideQuestionService& side_questions;
     EventDispatcher& events;
     CallbacksSlot& callbacks;
     ToolExecutor& tools;
@@ -70,6 +72,7 @@ private:
     GoalRuntime& goal_;
     AgentHookBridge& hooks_;
     ActivityNarrator& activity_;
+    SideQuestionService& side_questions_;
     EventDispatcher& events_;
     CallbacksSlot& callbacks_;
     ToolExecutor& tools_;

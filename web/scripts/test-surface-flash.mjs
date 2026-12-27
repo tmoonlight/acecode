@@ -8,7 +8,9 @@
 //      旧内容直接换成新内容,中间没有空白,标题和正文始终是同一个会话;连点两个只认后一个;
 //      切过去之后停在末尾;首页、插件页、后退按钮回到会话同样没有空白;首页发消息能进新会话;切走再切回正在回复的会话,正文不缺字;
 //      每个会话各用一个模型:输入框的模型名和标题一起换,读模型的接口再慢也不会留着上一个会话的;
-//      接口正常时思考深度按钮不会消失一下再出来;
+//      接口正常时思考深度按钮不会消失一下再出来;权限按钮同样跟着会话走;
+//      设置里改了默认权限首页跟着变;从完全访问权限的会话回首页立刻发消息、从托盘新建,新会话用的都是后台的默认权限;
+//      改权限失败时退回原样;分叉时模型和权限不空一下;
 //   2. 恢复很慢时提示只出现一次,不会中途消失再出现;恢复失败时说明一直留着;
 //   3. 打开 / 关闭设置一步到位;全局搜索、首页、定时任务、插件页之间切换时明暗不来回跳。
 import { spawn } from 'node:child_process';
@@ -117,6 +119,8 @@ async function stopDaemon(child) {
   child.kill();
   await exited;
 }
+// 相邻切换的两个会话权限不同;第 1 个是完全访问权限,后台默认是默认权限。
+const MODES = [['yolo', '完全访问权限'], ['default', '默认权限'], ['auto', '自动模式'], ['default', '默认权限'], ['auto', '自动模式']];
 // 长短不一:切换时滚动位置要各归各的。第 5 个不满一屏。
 const LENGTHS = [12, 40, 60, 40, 2];
 const transcript = (n) => Array.from({ length: LENGTHS[n - 1] }, (_, i) => JSON.stringify({
@@ -184,7 +188,7 @@ try {
   const [, { hash }] = await api('POST', url + '/api/workspaces', { cwd: workspace });
   const ids = [];
   for (let n = 1; n <= 5; n += 1) {
-    const [, created] = await api('POST', `${url}/api/workspaces/${hash}/sessions`, { name: `模型 ${n}` });
+    const [, created] = await api('POST', `${url}/api/workspaces/${hash}/sessions`, { name: `模型 ${n}`, permission_mode: MODES[n - 1][0] });
     await api('PUT', `${url}/api/workspaces/${hash}/sessions/${created.session_id}/title`, { title: `会话 ${n}` });
     ids.push(created.session_id);
   }
@@ -213,6 +217,7 @@ try {
       }).observe(document, { childList: true, subtree: true });
       window.painted = [];
       window.paintedModel = [];
+      window.paintedPermission = [];
       const number = (text) => (/会话 (\d)/.exec(text || '') || ['', '-'])[1];
       const sample = () => {
         const panel = document.querySelector('.ace-session-panel');
@@ -228,16 +233,21 @@ try {
           panel?.querySelector('[aria-label^="思考深度"]') ? '有深度' : '无深度'].join('/');
         const lastModel = window.paintedModel[window.paintedModel.length - 1];
         if (!lastModel || lastModel[1] !== shown) window.paintedModel.push([Math.round(performance.now()), shown]);
+        const permission = `${state.split('/')[0]}/${(panel || document.querySelector('.ace-home-composer'))
+          ?.querySelector('[data-composer-control="permission"] button')?.getAttribute('aria-label') || '无'}`;
+        if (window.paintedPermission.at(-1)?.[1] !== permission) window.paintedPermission.push([Math.round(performance.now()), permission]);
         requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     });
-    const slow = { messages: 0, resume: 0, model: 0 };
+    const slow = { messages: 0, resume: 0, model: 0, permissions: 0, 'default-permission-mode': 0 };
     let failResume = false;
-    await page.route(/\/api\/.*\/(messages|resume|model)(\?|$)/, async (route) => {
-      const wait = slow[/\/(messages|resume|model)(\?|$)/.exec(route.request().url())[1]];
+    let failPermission = false;
+    await page.route(/\/api\/.*\/(messages|resume|model|permissions|default-permission-mode)(\?|$)/, async (route) => {
+      const wait = slow[/\/(messages|resume|model|permissions|default-permission-mode)(\?|$)/.exec(route.request().url())[1]];
       if (wait) await sleep(wait);
-      if (failResume && route.request().url().includes('/resume')) {
+      if ((failResume && route.request().url().includes('/resume'))
+        || (failPermission && route.request().method() === 'PUT')) {
         await route.fulfill({ status: 500, json: { error: 'fixture' } });
         return;
       }
@@ -260,6 +270,7 @@ try {
       window.noticeShown = 0;
       window.painted = [];
       window.paintedModel = [];
+      window.paintedPermission = [];
       window.addEventListener('pointerdown', () => { window.clicked = performance.now(); }, { capture: true, once: true });
     });
     const readPainted = async () => {
@@ -267,6 +278,7 @@ try {
       console.log(`    标题/正文/侧栏高亮: ${JSON.stringify(painted)}`);
       return painted;
     };
+    const readPermissions = () => page.evaluate(() => window.paintedPermission.map(([at, state]) => [Math.round(at - window.clicked), state]));
     const whole = (painted) => painted.every(([, state]) => {
       const [heading, body] = state.split('/');
       return heading === body && body !== '-';
@@ -275,11 +287,11 @@ try {
       ['要恢复的会话', second, {}],
       ['已在内存里的会话', first, {}],
       ['读记录慢 120 毫秒', second, { messages: 120 }],
-      ['读模型慢 1.5 秒', first, { model: 1500 }],
+      ['读模型和权限慢 1.5 秒', first, { model: 1500, permissions: 1500 }],
       ['恢复很慢', third, { messages: 400, resume: 900 }],
     ];
     for (const [name, id, delay] of switching) {
-      Object.assign(slow, { messages: 0, resume: 0, model: 0 }, delay);
+      Object.assign(slow, { messages: 0, resume: 0, model: 0, permissions: 0 }, delay);
       await startPainted();
       const series = await record(`${theme}-切换-${name}`, blank, () => row(id).click(), delay.resume ? 1300 : 700);
       if (name === '要恢复的会话') check(`${theme} 主题真的生效`, theme === 'dark' ? series.底色中[0][1] < 60 : series.底色中[0][1] > 200, { applied, series });
@@ -291,6 +303,11 @@ try {
         const [heading, label] = state.split('/');
         return heading === label;
       }), models);
+      const permissions = await readPermissions();
+      check(`${theme} 权限和标题一起换:${name}`, permissions.length > 1 && permissions.every(([, state]) => {
+        const [heading, label] = state.split('/');
+        return label === MODES[Number(heading) - 1]?.[1];
+      }), permissions);
       if (!delay.model && !delay.resume) {
         check(`${theme} 思考深度按钮不闪:${name}`, models.every(([, state]) => state.endsWith('/有深度')), models);
       }
@@ -305,7 +322,7 @@ try {
         check(`${theme} 恢复很慢时提示只出现一次`, shown === 1, shown);
       }
     }
-    Object.assign(slow, { messages: 0, resume: 0, model: 0 });
+    Object.assign(slow, { messages: 0, resume: 0, model: 0, permissions: 0 });
     if (theme === 'light') {
       failResume = true;
       await row(ids[3]).click();
@@ -385,12 +402,64 @@ try {
       painted = await readPainted();
       if (name.includes('回到会话')) check(`${theme} ${name}没有空白`, whole(painted), painted);
     }
-    // 首页发出第一条消息:进新会话,消息和回复都在。
+    // 在设置里改默认权限,关掉设置后首页跟着变(曾经留着旧值,还会拿它去建会话)。
+    await page.locator('[data-tour-target="sidebar-new-task"]').click();
+    const homePermission = page.locator('.ace-home-composer [data-composer-control="permission"] button').first();
+    const labels = [];
+    const defaultMode = async () => (await api('GET', url + '/api/config/default-permission-mode'))[1].mode;
+    for (const [mode, label] of [['auto', '自动模式'], ['default', '默认权限']]) {
+      await page.keyboard.press('Control+,');
+      const select = page.locator('[data-settings-permission-mode]');
+      const current = await defaultMode();
+      await until(async () => await select.inputValue() === current); // 设置页自己的值读回来之后再改
+      await sleep(200);
+      await select.selectOption(mode);
+      await until(async () => await defaultMode() === mode);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-settings-window]').waitFor({ state: 'detached' });
+      await until(async () => await homePermission.getAttribute('aria-label') === label, 3000);
+      labels.push(await homePermission.getAttribute('aria-label'));
+    }
+    check(`${theme} 设置里改默认权限后首页跟着变`, labels.join() === '自动模式,默认权限', labels);
+
+    const sessionPermission = (label) => page.locator(`.ace-session-panel [data-composer-control="permission"] button[aria-label="${label}"]`);
+    await row(first).click();
+    await sessionPermission('完全访问权限').waitFor();
+    await sleep(300);
+    failPermission = true;
+    await sessionPermission('完全访问权限').click();
+    await page.locator('.ace-composer-permission-menu').getByText('默认权限', { exact: true }).click();
+    await page.getByText(/权限模式切换失败/).first().waitFor();
+    await sleep(300);
+    check(`${theme} 改权限失败时退回原样`, await sessionPermission('完全访问权限').count() === 1);
+    failPermission = false;
+
+    // 后台默认改成自动模式:和首页上次显示的、刚才那个会话的都不同,才分得清新会话拿到的是哪一个。
+    await api('PUT', url + '/api/config/default-permission-mode', { mode: 'auto' });
+    // 从托盘新建:不沿用正开着的会话的模型和权限。
+    await page.evaluate(() => window.aceDesktop_createNewSession());
+    await sessionPermission('自动模式').waitFor({ timeout: 5000 }).catch(() => {});
+    check(`${theme} 从托盘新建的会话是后台默认权限`, await sessionPermission('自动模式').count() === 1);
+
+    // 首页发出第一条消息:进新会话,消息和回复都在。刚从完全访问权限的会话过来,默认权限还没读回来。
+    await row(first).click();
+    await sessionPermission('完全访问权限').waitFor();
+    slow['default-permission-mode'] = 3000;
     await page.locator('[data-tour-target="sidebar-new-task"]').click();
     const input = page.locator('.ace-home-composer [data-slate-editor="true"]');
     await input.click();
     await page.keyboard.type('hello from home');
+    const homeLabel = await page.locator('.ace-home-composer [data-composer-control="permission"] button').first().getAttribute('aria-label');
+    const creating = page.waitForResponse((response) => response.request().method() === 'POST' && /\/sessions$/.test(new URL(response.url()).pathname));
     await page.keyboard.press('Enter');
+    const response = await creating;
+    const { session_id: made } = await response.json();
+    const sentMode = response.request().postDataJSON().permission_mode;
+    const [, madeMode] = await api('GET', `${url}/api/sessions/${made}/permissions`);
+    check(`${theme} 从完全访问权限的会话回首页发消息,新会话用后台的默认权限`,
+      homeLabel !== '完全访问权限' && sentMode === undefined && madeMode.mode === 'auto', { homeLabel, sentMode, madeMode });
+    slow['default-permission-mode'] = 0;
+    await api('PUT', url + '/api/config/default-permission-mode', { mode: 'default' });
     const sent = await page.locator('.ace-session-panel [data-chat-row="true"]').filter({ hasText: 'hello from home' }).first()
       .waitFor({ timeout: 8000 }).then(() => true, () => false);
     const answered = await until(async () => /\bn3\b/.test((await page.locator('.ace-session-panel').innerText().catch(() => '')) || ''), 8000);
@@ -412,6 +481,25 @@ try {
     const got = new Set((body.join(' ').match(/\bn\d+\b/g) || []));
     const missing = Array.from({ length: STREAM_PARTS }, (_, i) => `n${i + 1}`).filter((part) => !got.has(part));
     check(`${theme} 切回正在回复的会话不缺字`, missing.length === 0, missing);
+
+    // 分叉:新会话照抄原会话的模型和权限,读得再慢也不空一下。只在最后做,它会往侧栏里多加一行。
+    if (theme === themes.at(-1)) {
+      const [, history] = await api('GET', `${url}/api/sessions/${first}/messages?limit=200`);
+      const answer = history.messages.filter((message) => message.role === 'assistant').at(-1);
+      Object.assign(slow, { model: 1000, permissions: 1000 });
+      await startPainted();
+      const forking = page.waitForResponse((response) => /\/fork$/.test(new URL(response.url()).pathname));
+      await page.evaluate((messageId) => {
+        window.clicked = performance.now();
+        window.dispatchEvent(new CustomEvent('acecode:desktop-context-action', { detail: { action: 'fork_message', target: { type: 'message', messageId } } }));
+      }, answer.id || answer.uuid);
+      const forked = await (await forking).json();
+      await sleep(600);
+      const states = { model: await page.evaluate(() => window.paintedModel.map(([, state]) => state)), permission: (await readPermissions()).map(([, state]) => state) };
+      const heading = await page.locator('.ace-topbar').first().innerText();
+      check(`${theme} 分叉后模型和权限不空一下`, heading.includes(forked.title)
+        && states.model.every((state) => state === '1/1/有深度') && states.permission.every((state) => state === '1/完全访问权限'), { heading, states });
+    }
     await context.close();
   }
   check('切换期间确实有检查更新在进行', updateChecks > 0, updateChecks);

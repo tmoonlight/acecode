@@ -10,6 +10,7 @@
 #include "agent/goal/goal_runtime.hpp"
 #include "agent/hook_bridge/agent_hook_bridge.hpp"
 #include "agent/progress/activity_narrator.hpp"
+#include "agent/side_question/side_question_service.hpp"
 #include "agent/detail/agent_payloads.hpp"
 #include "session/session_manager.hpp"
 #include "session/event_dispatcher.hpp"
@@ -31,7 +32,7 @@ using utils::now_epoch_ms;
 
 enum class TurnFinalizer::Mode { Normal = 1, Hook = 2, Recovery = 4 };
 enum class TurnFinalizer::Step {
-    PrepareNormal, PrepareRecovery, StopGoalRecovery, ReportError, AccountHook,
+    PrepareNormal, RecordRecoveryFailure, PrepareRecovery, StopGoalRecovery, ReportError, AccountHook,
     TurnFinished, BuildPayloads, Trajectory, BusyCallback, CloseNormal,
     RecordOutcome, ClearBusy, BusyEvent, Done, AfterNormal, ContinueHook
 };
@@ -56,6 +57,7 @@ TurnFinalizer::TurnFinalizer(TurnFinalizerServices services)
       goal_(services.goal),
       hooks_(services.hooks),
       activity_(services.activity),
+      side_questions_(services.side_questions),
       events_(services.events),
       callbacks_(services.callbacks),
       tools_(services.tools),
@@ -88,7 +90,8 @@ void TurnFinalizer::run(Frame& frame) {
     constexpr int normal = 1, hook = 2, recovery = 4, all = 7;
     struct Entry { Step step; int modes; bool isolate_recovery = false; };
     static constexpr Entry steps[] = {
-        {Step::PrepareNormal, normal}, {Step::PrepareRecovery, recovery},
+        {Step::PrepareNormal, normal}, {Step::RecordRecoveryFailure, recovery, true},
+        {Step::PrepareRecovery, recovery},
         {Step::StopGoalRecovery, recovery, true},
         {Step::ReportError, hook | recovery, true}, {Step::AccountHook, hook},
         {Step::TurnFinished, all, true}, {Step::BuildPayloads, all},
@@ -117,6 +120,16 @@ void TurnFinalizer::step(Step selected, Frame& frame) {
     const std::string status = frame.mode == Mode::Normal ? frame.turn->timing_status : "error";
     switch (selected) {
     case Step::PrepareNormal: prepare_normal(frame); break;
+    case Step::RecordRecoveryFailure:
+        // A provider exception bypasses prepare_normal. Preserve the same
+        // turn identity before idle is published so resume can omit its images.
+        if (frame.chat && frame.turn && frame.turn->info.visible_timed_turn) {
+            const auto& info = frame.turn->info;
+            side_questions_.omit_failed_turn_images(info.turn_user_uuid);
+            transcript_.append_turn_timing_record(session_manager_, info.turn_user_uuid,
+                info.turn_started_at_ms, now_epoch_ms(), "error");
+        }
+        break;
     case Step::PrepareRecovery:
         frame.turn_id = gate_.id();
         gate_.close_and_discard();
@@ -240,6 +253,9 @@ void TurnFinalizer::prepare_normal(Frame& frame) {
             completed_at_ms, turn.usage.aggregate, turn.usage.models};
     }
     if (turn_info.visible_timed_turn) {
+        if (turn_timing_status == "error") {
+            side_questions_.omit_failed_turn_images(turn_info.turn_user_uuid);
+        }
         transcript_.append_turn_timing_record(session_manager_,
             turn_info.turn_user_uuid, turn_info.turn_started_at_ms, completed_at_ms,
             turn_timing_status, frame.usage ? &*frame.usage : nullptr);

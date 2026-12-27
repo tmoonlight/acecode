@@ -282,9 +282,13 @@ std::optional<EffectiveProviderBuildPlan> effective_plan_from_entry(
         entry.provider == "openai" || entry.provider == "copilot" ||
         entry.provider == "grok" || entry.provider == "anthropic";
     if (plan.applies_vision_routing) {
-        plan.model_has_vision = model_profile_has_vision(entry);
-        plan.any_vision_model_available =
-            config ? has_any_runtime_vision_model(*config) : false;
+        // 关闭委托时不要用可能缺失的 vision 标签拦截图像。此处决定本次请求
+        // 是否直传，不改写模型目录。账号目录也会把未知能力报成 false，
+        // 若整个目录没有可委托的模型，仍给当前账号模型一次直接读图的机会。
+        const bool delegate = config ? config->vision_subagent_enabled : kDefaultVisionSubagentEnabled;
+        plan.any_vision_model_available = delegate && config && has_any_runtime_vision_model(*config);
+        plan.model_has_vision = !delegate || model_profile_has_vision(entry) ||
+            (plan.account_token && !plan.any_vision_model_available);
     }
     return plan;
 }

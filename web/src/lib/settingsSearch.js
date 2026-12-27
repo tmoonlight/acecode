@@ -16,6 +16,7 @@ export function settingsSearchEntries(developerModeUnlocked = false) {
     ['general', '新手指引', 'onboarding getting started tour'],
     ['general', '权限模式', 'permission approval sandbox'],
     ['general', '压缩图片', 'compress images image compression screenshot size bandwidth traffic 图片压缩 截图 流量 体积'],
+    ['general', '子代理识图', 'vision subagent vision_analyze 看图 视觉 图片识别'],
     ['general', '可视化图表', 'inline visuals visualization chart diagram svg html interactive 可视化 图表 示意图 画图 交互'],
     ['general', '后台进程状态', 'background daemon process'],
     ['general', '关闭窗口时', 'close window tray exit'],

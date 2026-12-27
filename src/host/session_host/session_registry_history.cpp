@@ -3,6 +3,7 @@
 #include "session_registry.hpp"
 
 #include "session/compact_checkpoint.hpp"
+#include "session/failed_turn_images.hpp"
 #include "session/request_context_record.hpp"
 #include "session/session_rewind.hpp"
 #include "session/tool_result_storage.hpp"
@@ -42,7 +43,8 @@ latest_valid_compact_checkpoint(const std::vector<ChatMessage>& messages) {
 }
 
 void append_model_messages_to_loop(AgentLoop& loop,
-                                   const std::vector<ChatMessage>& messages) {
+                                   const std::vector<ChatMessage>& messages,
+                                   const FailedTurnImages& failed_images) {
     for (std::size_t i = 0; i < messages.size(); ++i) {
         const auto& msg = messages[i];
         if (is_request_context_metadata(msg) && !is_request_context_record(msg)) continue;
@@ -64,7 +66,12 @@ void append_model_messages_to_loop(AgentLoop& loop,
             continue;
         }
 
-        if (is_llm_role(msg.role) && !is_transcript_only_message(msg)) {
+        if (!is_llm_role(msg.role) || is_transcript_only_message(msg)) continue;
+        if (failed_images.excludes(msg)) {
+            auto copy = msg;
+            failed_images.omit_from(copy);
+            loop.push_message(copy);
+        } else {
             loop.push_message(msg);
         }
     }
@@ -79,16 +86,17 @@ void SessionRegistry::restore_loop_history(
     restore_file_tool_state_from_messages(messages, entry.loop->cwd());
     entry.loop->clear_messages();
 
+    const FailedTurnImages failed_images(messages);
     if (auto checkpoint = latest_valid_compact_checkpoint(messages)) {
-        append_model_messages_to_loop(*entry.loop, checkpoint->second.replacement_history);
+        append_model_messages_to_loop(*entry.loop, checkpoint->second.replacement_history, failed_images);
         if (checkpoint->first + 1 < messages.size()) {
             std::vector<ChatMessage> suffix(
                 messages.begin() + static_cast<std::ptrdiff_t>(checkpoint->first + 1),
                 messages.end());
-            append_model_messages_to_loop(*entry.loop, suffix);
+            append_model_messages_to_loop(*entry.loop, suffix, failed_images);
         }
     } else {
-        append_model_messages_to_loop(*entry.loop, messages);
+        append_model_messages_to_loop(*entry.loop, messages, failed_images);
     }
 }
 

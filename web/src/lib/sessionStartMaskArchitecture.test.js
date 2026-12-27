@@ -38,7 +38,7 @@ run('首页发送全程登记等待,并在离开确认之后才开始', () => {
   const leave = create.indexOf('await previewLeaveRequestRef.current()');
   const begin = create.indexOf('sessionStartMask.begin({ token: sessionStart.token, home: true');
   const attach = create.indexOf('sessionStartMask.attachSession(sessionStart.token, id)');
-  const promote = create.indexOf('onSessionPromoted?.(next)');
+  const promote = create.indexOf('promoteWithComposerState(next');
   assert.ok(leave >= 0 && begin > leave, '离开确认之后才开始等待');
   assert.ok(attach > begin && promote > attach, '切进新会话之前记下会话 id');
 

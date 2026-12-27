@@ -600,9 +600,10 @@ int run_print_mode(const HeadlessCliOptions& opts) {
             return nullptr; // config 路径下 registry 按 profile 自建 provider
         };
         if (replacement_prompt) {
-            reg_deps.prompt_config = [prompt = *replacement_prompt] {
+            reg_deps.prompt_config = [prompt = *replacement_prompt, vision = cfg.vision_subagent_enabled] {
                 SessionPromptConfig config;
                 config.system_prompt_override = prompt;
+                config.vision_subagent_enabled = vision;
                 return config;
             };
         }

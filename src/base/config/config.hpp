@@ -683,6 +683,10 @@ struct NetworkConfig {
     bool operator!=(const NetworkConfig& other) const { return !(*this == other); }
 };
 
+// 子代理识图只控制是否可委托其他模型。ACECode 默认开启，OEM 构建将此缺省值
+// 改为 false，直接把图片交给当前模型。登录和模型目录刷新都不能覆盖用户选择。
+inline constexpr bool kDefaultVisionSubagentEnabled = true;
+
 // 「压缩图片」(设置 > 常规):发给模型的图片按 grok-build 的上限压缩,请求体逼近
 // 上限时较早的图片换成文件引用。会话里存的原图不动;关闭后恢复原样发送。
 struct ImageCompressionConfig {
@@ -777,6 +781,7 @@ struct AppConfig {
     WorktreeConfig worktree;                     // worktree 隔离(enter_worktree / --worktree)
     ImageGenerationConfig image_generation;      // 图像生成工具(参见 add-image-generation-tool)
     ImageCompressionConfig image_compression;    // 发给模型的图片压缩与请求体预算
+    bool vision_subagent_enabled = kDefaultVisionSubagentEnabled;
     InlineVisualsConfig inline_visuals;          // 对话里的 visual 可视化代码块
     SpeechRecognitionConfig speech_recognition;  // External dictation service
     ComputerUseConfig computer_use;              // Native desktop control, explicitly enabled

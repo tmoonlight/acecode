@@ -148,7 +148,7 @@ run('架构: 只在主页首发接入临时行并在 session 提升前记录', (
   assert.ok(createStart >= 0 && createEnd > createStart);
   assert.ok(
     createFlow.indexOf('setPendingNewSessionFirstUserMessage(pendingFirstUserMessage)')
-      < createFlow.indexOf('onSessionPromoted?.(next)'),
+      < createFlow.indexOf('promoteWithComposerState(next'),
   );
   assert.match(chat, /withPendingNewSessionFirstUserMessage\(\s*items,\s*pendingNewSessionFirstUserMessage,\s*sid/s);
   assert.match(homeFlow, /firstUserMessageText:\s*!isBuiltin \? payload\.text : ''/);

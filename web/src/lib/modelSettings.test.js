@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { catalogModelDisplayName } from '../i18n/modelCatalog.js';
+import { filterProviderModels, filterSavedModels } from './modelManager.js';
 import {
   addManualModelToDraft,
   applyCatalogModelToDraft,
@@ -26,6 +28,7 @@ import {
   normalizeProviderModelQuery,
   normalizeSavedModelList,
   providerForSavedModel,
+  queryCatalogModels,
   redactModelDraftSecrets,
   replaceDraftModelsFromProbe,
   serializeModelReasoningMutation,
@@ -1745,3 +1748,54 @@ run('自定义 Anthropic 兼容 API 可以探测模型并生成可选行', () =>
   assert.ok(rows.every((row) => row.reasoning === null));
   assert.ok(rows.every((row) => !row.capabilities.includes('reasoning')));
 });
+
+run('模型族中英文互搜保留版本、原名和用户别名', () => {
+  const qwen = { id: 'vendor/qwen3-plus', name: 'Qwen3 Plus' };
+  const seed = { id: 'doubao-seed-2-1', name: 'Seed 2.1' };
+  const unknown = { id: 'notqwen', name: 'My model' };
+  assert.equal(catalogModelDisplayName(qwen, 'zh-CN'), '通义千问 Qwen3 Plus');
+  assert.equal(catalogModelDisplayName(qwen, 'en-US'), qwen.name);
+  assert.equal(catalogModelDisplayName(seed, 'zh-CN'), '豆包 Seed 2.1');
+  assert.equal(catalogModelDisplayName(unknown, 'zh-CN'), unknown.name);
+  const saved = { name: 'personal', provider: 'openai', model: qwen.id };
+  for (const query of ['通义千问', '千问', 'QWEN3', 'vendor/qwen3-plus', '千问 plus', '千问3']) {
+    assert.deepEqual(filterProviderModels([qwen, seed, unknown], query), [qwen]);
+    assert.deepEqual(filterSavedModels([saved], query), [saved]);
+  }
+  assert.deepEqual(filterProviderModels([qwen, seed], '豆包'), [seed]);
+  assert.equal(saved.name, 'personal');
+});
+
+{
+  const calls = [];
+  const literal = { id: '千问-custom' };
+  const models = Array.from({ length: 55 }, (_, i) => ({ id: `a-${i}` }));
+  models.push({ id: 'doubao-seed', name: 'Seed 2.1' }, { id: 'other', name: 'Seed 2.1' });
+  models.push(literal, { id: 'qwen3', name: '千问 Qwen3' });
+  for (let i = 0; i < 52; i += 1) models.push({ id: `qwen3-${i}` });
+  const api = {
+    async queryModelCatalog(providerId, query, limit) {
+      calls.push([query, limit]);
+      const matches = models.filter((m) => m.id.includes(query) || m.name?.includes(query));
+      return { provider_id: providerId, models: matches.slice(0, limit), limit };
+    },
+  };
+  const search = async (query, selected = '') =>
+    (await queryCatalogModels(api, 'test', query, selected)).map((m) => m.id);
+  const result = await search('千问');
+  assert.deepEqual(calls.splice(0), [['千问', 50], ['qwen', 50]]);
+  assert.equal(result.length, 50);
+  assert.equal(new Set(result).size, 50);
+  assert.deepEqual(result.slice(0, 3), [literal.id, 'qwen3', 'qwen3-0']);
+  assert.deepEqual(await search('qwen3-51'), ['qwen3-51']);
+  assert.deepEqual(calls.splice(0), [['qwen3-51', 50]]);
+  assert.deepEqual(await search('通义千问 qwen3-51'), ['qwen3-51']);
+  assert.deepEqual(await search('豆包 Seed 2.1'), ['doubao-seed']);
+  assert.deepEqual(await search('千问3-51'), ['qwen3-51']);
+  calls.length = 0;
+  const initial = await search('', 'qwen3-51');
+  assert.deepEqual(calls, [['', 50], ['qwen3-51', 1]]);
+  assert.equal(initial.length, 51);
+  assert.equal(initial.at(-1), 'qwen3-51');
+  console.log('[pass] 本地目录按中文别名查询全量数据，保留字面匹配、去重、上限和已选项');
+}

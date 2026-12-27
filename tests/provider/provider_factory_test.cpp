@@ -445,6 +445,19 @@ TEST(ProviderFactory, FingerprintCoversBothVisionRoutingInputs) {
     acecode::AppConfig global_vision = cfg;
     global_vision.saved_models.push_back(another);
     EXPECT_NE(fingerprint_for(selected, &global_vision), no_vision);
+    global_vision.vision_subagent_enabled = false;
+    EXPECT_NE(fingerprint_for(selected, &global_vision), no_vision);
+    for (const auto& protocol : {"chat_completions", "responses", "anthropic"}) {
+        auto entry = selected;
+        if (std::string(protocol) == "anthropic") entry.provider = "anthropic";
+        else entry.api_protocol = protocol;
+        auto direct = acecode::create_provider_from_entry(entry, &global_vision);
+        ASSERT_TRUE(direct);
+        EXPECT_TRUE(direct->supports_vision());
+        auto gated = acecode::create_provider_from_entry(entry, &cfg);
+        ASSERT_TRUE(gated);
+        EXPECT_FALSE(gated->supports_vision());
+    }
 }
 
 // 触发场景:凭据和 Authorization header 进入构造计划;期望公开类型只能比较,

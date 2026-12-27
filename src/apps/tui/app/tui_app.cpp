@@ -78,6 +78,7 @@ SessionPromptConfig TuiApp::prompt_config_snapshot() {
     // TUI 只画 mermaid(文字图),不渲染 visual。
     snapshot.diagram_surface = DiagramSurface::Terminal;
     snapshot.inline_visuals = config.inline_visuals;
+    snapshot.vision_subagent_enabled = config.vision_subagent_enabled;
     return snapshot;
 }
 bool TuiApp::init_stage(TuiInitStage stage) {
