@@ -5,10 +5,13 @@
 // ACE_THEME=light / dark 只跑一种明暗(两种可以各开一个进程同时跑);默认两种都跑。
 // ACE_PLAYWRIGHT_MODULE / ACE_CHROMIUM_EXECUTABLE select optional browser tools.
 //   1. 切换会话(要恢复的、已在内存里的、读记录很慢的):会话区底色和输入框始终不变;
+//      旧内容直接换成新内容,中间没有空白,标题和正文始终是同一个会话;连点两个只认后一个;
+//      切过去之后停在末尾;首页、插件页、后退按钮回到会话同样没有空白;首页发消息能进新会话;切走再切回正在回复的会话,正文不缺字;
 //   2. 恢复很慢时提示只出现一次,不会中途消失再出现;恢复失败时说明一直留着;
 //   3. 打开 / 关闭设置一步到位;全局搜索、首页、定时任务、插件页之间切换时明暗不来回跳。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -53,8 +56,26 @@ const root = fs.mkdtempSync(path.join(tempBase, 'ace-surface-flash-'));
 const workspace = path.join(root, 'workspace');
 const profile = path.join(root, 'profile');
 for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
+// 假模型:一段一段地吐出连续编号,缺一个就能看出来。
+const STREAM_PARTS = 120;
+const model = http.createServer((req, res) => {
+  req.resume();
+  req.on('end', async () => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk',
+      model: 'main-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    for (let part = 1; part <= STREAM_PARTS; part += 1) {
+      chunk({ ...(part === 1 ? { role: 'assistant' } : {}), content: `n${part} ` });
+      await sleep(30);
+    }
+    chunk({}, 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+});
+const modelPort = await freePort();
+await new Promise((resolve) => model.listen(modelPort, '127.0.0.1', resolve));
 fs.writeFileSync(path.join(profile, '.acecode', 'config.json'), JSON.stringify({
-  saved_models: [{ name: 'main', provider: 'openai', base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', model: 'main-model' }],
+  saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model' }],
   default_model_name: 'main',
   network: { proxy_mode: 'off' },
   web_ui: { follow_up_prompts: false, home_intent_prompts: false },
@@ -82,7 +103,9 @@ async function stopDaemon(child) {
   child.kill();
   await exited;
 }
-const transcript = (n) => Array.from({ length: 12 }, (_, i) => JSON.stringify({
+// 长短不一:切换时滚动位置要各归各的。第 5 个不满一屏。
+const LENGTHS = [12, 40, 60, 40, 2];
+const transcript = (n) => Array.from({ length: LENGTHS[n - 1] }, (_, i) => JSON.stringify({
   content: i % 2 ? `会话 ${n} 第 ${i} 答。\n\n${'这一段是回复正文。\n\n'.repeat(4)}` : `会话 ${n} 第 ${i} 问`,
   role: i % 2 ? 'assistant' : 'user',
   timestamp: new Date(Date.parse('2026-12-01T00:00:00Z') + (n * 100 + i) * 1000).toISOString(),
@@ -174,7 +197,23 @@ try {
         if (now && !seen) window.noticeShown += 1;
         seen = now;
       }).observe(document, { childList: true, subtree: true });
+      window.painted = [];
+      const number = (text) => (/会话 (\d)/.exec(text || '') || ['', '-'])[1];
+      const sample = () => {
+        const panel = document.querySelector('.ace-session-panel');
+        const state = [
+          panel ? number(document.querySelector('.ace-topbar')?.innerText) : '首页',
+          panel ? number(panel.querySelector('[data-chat-row="true"]')?.innerText) : '首页',
+          number(document.querySelector('.ace-sidebar-session-row.is-tree-active')?.innerText),
+        ].join('/');
+        const last = window.painted[window.painted.length - 1];
+        if (!last || last[1] !== state) window.painted.push([Math.round(performance.now()), state]);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
     });
+    // 检查更新会联网并占着后台的配置锁,期间读记录和恢复都要排队,量出来的是网速。
+    await page.route(/\/api\/update\/status/, (route) => route.fulfill({ json: {} }));
     const slow = { messages: 0, resume: 0 };
     let failResume = false;
     await page.route(/\/api\/.*\/(messages|resume)(\?|$)/, async (route) => {
@@ -199,6 +238,20 @@ try {
     // 会话区最左边一窄条没有文字,量到的就是底色;输入框取右侧没有文字和按钮的地方。
     const blank = { 底色上: [panel.x + 6, panel.y + 120], 底色中: [panel.x + 6, panel.y + panel.height / 2],
       输入框: [composer.x + composer.width * 0.6, composer.y + 14] };
+    const startPainted = () => page.evaluate(() => {
+      window.noticeShown = 0;
+      window.painted = [];
+      window.addEventListener('pointerdown', () => { window.clicked = performance.now(); }, { capture: true, once: true });
+    });
+    const readPainted = async () => {
+      const painted = await page.evaluate(() => window.painted.map(([at, state]) => [Math.round(at - window.clicked), state]));
+      console.log(`    标题/正文/侧栏高亮: ${JSON.stringify(painted)}`);
+      return painted;
+    };
+    const whole = (painted) => painted.every(([, state]) => {
+      const [heading, body] = state.split('/');
+      return heading === body && body !== '-';
+    });
     const switching = [
       ['要恢复的会话', second, {}],
       ['已在内存里的会话', first, {}],
@@ -207,10 +260,12 @@ try {
     ];
     for (const [name, id, delay] of switching) {
       Object.assign(slow, { messages: 0, resume: 0 }, delay);
-      await page.evaluate(() => { window.noticeShown = 0; });
+      await startPainted();
       const series = await record(`${theme}-切换-${name}`, blank, () => row(id).click(), delay.resume ? 1300 : 700);
       if (name === '要恢复的会话') check(`${theme} 主题真的生效`, theme === 'dark' ? series.底色中[0][1] < 60 : series.底色中[0][1] > 200, { applied, series });
       check(`${theme} 切换会话底色不变:${name}`, Object.values(series).every(steady), series);
+      const painted = await readPainted();
+      if (!delay.resume) check(`${theme} 切换会话没有空白、标题和正文一起换:${name}`, whole(painted), painted);
       if (delay.resume) {
         const shown = await page.evaluate(() => window.noticeShown);
         check(`${theme} 恢复很慢时提示只出现一次`, shown === 1, shown);
@@ -230,6 +285,44 @@ try {
       await failed.waitFor({ state: 'detached' });
       await sleep(5000); // 等「恢复失败」的浮动提示消失,它会盖住后面的采样点
     }
+
+    const numberOf = (id) => String(ids.indexOf(id) + 1);
+    await row(first).click();
+    await sleep(500);
+    slow.messages = 80;
+    await startPainted();
+    await page.evaluate(([one, two]) => {
+      for (const id of [one, two]) document.querySelector(`.ace-sidebar-session-row[data-desktop-session-id="${id}"]`).click();
+    }, [second, third]);
+    await sleep(600);
+    let painted = await readPainted();
+    check(`${theme} 连点两个会话只切到后一个`, whole(painted) && painted.at(-1)[1].startsWith(`${numberOf(third)}/`)
+      && !painted.some(([, state]) => state.startsWith(`${numberOf(second)}/`)), painted);
+    slow.messages = 0;
+    await row(first).click();
+    await sleep(500);
+    await startPainted();
+    await page.locator('[data-navigation-history="back"]').first().click();
+    await sleep(700);
+    painted = await readPainted();
+    check(`${theme} 后退到上一个会话没有空白`, whole(painted) && painted.at(-1)[1].startsWith(`${numberOf(third)}/`), painted);
+
+    // 在一个会话里滚到顶部再切走,新会话仍要停在末尾;切回来也是。
+    const viewport = page.locator('.ace-chat-transcript-scroll');
+    const gap = () => viewport.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop));
+    const gaps = [];
+    for (const [from, to] of [[first, second], [second, third], [third, first]]) {
+      await row(from).click();
+      await sleep(400);
+      await viewport.hover();
+      for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -4000);
+      await sleep(250);
+      const scrolled = await gap();
+      await row(to).click();
+      await sleep(600);
+      gaps.push([numberOf(from), scrolled, numberOf(to), await gap()]);
+    }
+    check(`${theme} 切换后停在末尾`, gaps.every(([, , , after]) => after <= 2) && gaps.some(([, scrolled]) => scrolled > 200), gaps);
 
     // 四周 = 设置窗口外面;中间 = 设置窗口里没有文字的地方。
     const around = { 四周: [1230, 300], 中间: [1120, 330] };
@@ -252,15 +345,47 @@ try {
       ['插件回到会话', () => row(second).click()],
     ];
     for (const [name, open] of pages) {
+      await startPainted();
       series = await record(`${theme}-${name}`, main, open, 700);
       check(`${theme} 打开${name}明暗不来回跳`, Object.values(series).every(oneWay), series);
+      painted = await readPainted();
+      if (name.includes('回到会话')) check(`${theme} ${name}没有空白`, whole(painted), painted);
     }
+    // 首页发出第一条消息:进新会话,消息和回复都在。
+    await page.locator('[data-tour-target="sidebar-new-task"]').click();
+    const input = page.locator('.ace-home-composer [data-slate-editor="true"]');
+    await input.click();
+    await page.keyboard.type('hello from home');
+    await page.keyboard.press('Enter');
+    const sent = await page.locator('.ace-session-panel [data-chat-row="true"]').filter({ hasText: 'hello from home' }).first()
+      .waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const answered = await until(async () => /\bn3\b/.test((await page.locator('.ace-session-panel').innerText().catch(() => '')) || ''), 8000);
+    check(`${theme} 首页发出第一条消息进入新会话`, sent && answered && await page.locator('[data-session-content-loading]').count() === 0, { sent, answered });
+
+    // 正在回复时来回切:每次切回都要接上,最后一个编号都不能少。
+    await row(first).click();
+    await sleep(300);
+    await api('POST', `${url}/api/sessions/${first}/messages`, { text: '数数' });
+    for (let turn = 0; turn < 5; turn += 1) {
+      await sleep(350);
+      await row(turn % 2 ? first : second).click();
+    }
+    await sleep(200);
+    await row(first).click();
+    await until(async () => (await api('GET', `${url}/api/sessions/${first}/runtime`))[1]?.busy === false, 15000);
+    await sleep(500);
+    const body = await page.locator('.ace-session-panel [data-chat-row="true"]').allInnerTexts();
+    const got = new Set((body.join(' ').match(/\bn\d+\b/g) || []));
+    const missing = Array.from({ length: STREAM_PARTS }, (_, i) => `n${i + 1}`).filter((part) => !got.has(part));
+    check(`${theme} 切回正在回复的会话不缺字`, missing.length === 0, missing);
     await context.close();
   }
   check('页面没有报错', pageErrors.length === 0, pageErrors);
 } finally {
   await browser?.close();
   await stopDaemon(daemon);
+  model.close();
+  model.closeAllConnections?.();
   fs.closeSync(log);
   if (results.length > 0 && results.every(([, ok]) => ok)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   else console.log('kept for inspection: ' + root);

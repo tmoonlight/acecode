@@ -9,6 +9,7 @@ import { useAndroidPetActivity, usePhoneApproval } from './lib/androidPhone.js';
 // 会话控制内嵌在聊天输入框。所有面板/弹框作为 overlay 渲染在主区之上。
 
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, apiConnectionScope, ApiError, createApi } from './lib/api.js';
 import { useStableCallback } from './lib/useStableCallback.js';
@@ -166,6 +167,8 @@ import {
 } from './lib/singleLayout.js';
 import { initInactiveSelection } from './lib/inactiveSelection.js';
 import { runAfterFileApproval } from './lib/unsavedFileGuard.js';
+import { createSessionSwitcher, sessionHistoryKey, sessionHistoryPrefetch, waitForSessionHistory } from './lib/sessionSwitch.js';
+import { HISTORY_PAGE_SIZE } from './lib/sessionTranscript.js';
 import {
   desktopOpenSessionUrl,
   openSessionTargetFromSearch,
@@ -788,18 +791,32 @@ export function App() {
     return previewLeaveGuardRef.current?.() ?? true;
   }, []);
 
-  const replaceActiveRef = useCallback((nextRefOrUpdater) => {
+  // 换到别的地方就作废「正要打开的会话」;同一处的资料更新不算。
+  const sessionSwitcherRef = useRef(null);
+  const commitNavigation = useCallback((next, apply, { flush = false, keepSessionSwitch = flush } = {}) => {
+    if (!keepSessionSwitch && !sameNavigationRef(activeRefRef.current, next)) sessionSwitcherRef.current?.cancel();
+    activeRefRef.current = next;
+    // 正要打开的会话还作数时,侧栏的选择要留着:清掉它,侧栏就不会再送来「已恢复」,
+    // 切过去之后会一直停在加载中。
+    const switching = sessionSwitcherRef.current?.isPending() === true;
+    // 同步提交,浏览器才不会先画出「新标题 + 旧正文」。
+    if (flush) flushSync(() => apply(switching));
+    else apply(switching);
+  }, []);
+
+  const replaceActiveRef = useCallback((nextRefOrUpdater, options = {}) => {
     const current = activeRefRef.current;
     const next = typeof nextRefOrUpdater === 'function'
       ? nextRefOrUpdater(current)
       : nextRefOrUpdater;
     return runAfterFileApproval(requestPreviewLeave(next), () => {
-      resetSidebarSessionLoading();
-      activeRefRef.current = next;
-      setActiveRef(next);
+      commitNavigation(next, (switching) => {
+        if (!switching) resetSidebarSessionLoading();
+        setActiveRef(next);
+      }, options);
       return true;
     });
-  }, [requestPreviewLeave, resetSidebarSessionLoading]);
+  }, [commitNavigation, requestPreviewLeave, resetSidebarSessionLoading]);
 
   const navigateToRef = useCallback((nextRefOrUpdater, options = {}) => {
     const current = activeRefRef.current;
@@ -808,16 +825,33 @@ export function App() {
       : nextRefOrUpdater;
     return runAfterFileApproval(requestPreviewLeave(next), () => {
       // 和新目标一起提交。侧栏的预检查还会 await，此时取消会先把空首页写回桌面壳。
-      cancelLastSessionRestore();
-      if (!options.preserveSidebarSessionLoading) resetSidebarSessionLoading();
       const nextHistory = pushNavigation(navHistoryRef.current, current, next);
       navHistoryRef.current = nextHistory;
-      activeRefRef.current = next;
-      setNavHistory(nextHistory);
-      setActiveRef(next);
+      commitNavigation(next, (switching) => {
+        cancelLastSessionRestore();
+        if (!options.preserveSidebarSessionLoading && !switching) resetSidebarSessionLoading();
+        setNavHistory(nextHistory);
+        setActiveRef(next);
+      }, options);
       return true;
     });
-  }, [cancelLastSessionRestore, requestPreviewLeave, resetSidebarSessionLoading]);
+  }, [cancelLastSessionRestore, commitNavigation, requestPreviewLeave, resetSidebarSessionLoading]);
+
+  // 打开已有会话:先取记录,取到再整体切过去(sessionSwitch.js)。
+  const prefetchSessionHistory = useCallback((next) => sessionHistoryPrefetch.start(next, () => (
+    createApi(next).getMessages(next.sessionId || next.id, { limit: HISTORY_PAGE_SIZE })
+  )), []);
+  if (sessionSwitcherRef.current === null) {
+    sessionSwitcherRef.current = createSessionSwitcher({
+      prefetch: prefetchSessionHistory,
+      commit: (next, options) => navigateToRef(next, { ...options, flush: true }),
+    });
+  }
+  const openSessionRef = useCallback((next, options) => {
+    sessionSwitcherRef.current.open(next, options, activeRefRef.current);
+  }, []);
+  // 首页建好会话、分叉完成后的切换由页面自己发起,不能把用户刚点开的会话挤掉。
+  const promoteSessionRef = useCallback((next) => navigateToRef(next, { keepSessionSwitch: true }), [navigateToRef]);
 
   // 共享任务(别人分享给我的会话):邀请确认连接成功、侧栏点开、对话框里点开都走这里。
   useEffect(() => {
@@ -829,18 +863,19 @@ export function App() {
     return () => window.removeEventListener(OPEN_SHARED_TASK_EVENT, handler);
   }, [navigateToRef]);
 
-  const replaceNavigationState = useCallback((nextRef, nextHistory) => {
+  const replaceNavigationState = useCallback((nextRef, nextHistory, options = {}) => {
     return runAfterFileApproval(requestPreviewLeave(nextRef), () => {
-      cancelLastSessionRestore();
-      resetSidebarSessionLoading();
       const normalized = normalizeHistory(nextHistory);
       navHistoryRef.current = normalized;
-      activeRefRef.current = nextRef;
-      setNavHistory(normalized);
-      setActiveRef(nextRef);
+      commitNavigation(nextRef, (switching) => {
+        cancelLastSessionRestore();
+        if (!switching) resetSidebarSessionLoading();
+        setNavHistory(normalized);
+        setActiveRef(nextRef);
+      }, options);
       return true;
     });
-  }, [cancelLastSessionRestore, requestPreviewLeave, resetSidebarSessionLoading]);
+  }, [cancelLastSessionRestore, commitNavigation, requestPreviewLeave, resetSidebarSessionLoading]);
 
   const finishSessionNavigation = useCallback((navigationId) => {
     const timer = sessionNavigationTimersRef.current.get(navigationId);
@@ -905,7 +940,7 @@ export function App() {
         ? normalizeHistory(options.navigationHistory)
         : null;
       const commitRef = suppliedHistory
-        ? (nextRef) => replaceNavigationState(nextRef, suppliedHistory)
+        ? (nextRef, commitOptions) => replaceNavigationState(nextRef, suppliedHistory, commitOptions)
         : (options.replace ? replaceActiveRef : navigateToRef);
       const resumeWith = (client, workspaceHash) => resumeSessionFromTarget(client, sessionId, {
         noWorkspace, workspaceHash, shouldResume,
@@ -969,10 +1004,16 @@ export function App() {
       try {
         const resumed = await resumeWith(api, targetHash);
         if (!navigationIsPending()) return false;
-        commitRef(sessionRefFromJumpTarget(target, resumed, {
+        const nextRef = sessionRefFromJumpTarget(target, resumed, {
           workspaceHash: targetHash,
           noWorkspace,
-        }));
+        });
+        if (sessionHistoryKey(nextRef) !== sessionHistoryKey(activeRefRef.current)) {
+          await waitForSessionHistory(prefetchSessionHistory(nextRef));
+          if (!navigationIsPending()) return false;
+        }
+        sessionSwitcherRef.current.cancel();
+        commitRef(nextRef, { flush: true });
         return true;
       } catch (e) {
         if (navigationIsPending()) {
@@ -988,6 +1029,7 @@ export function App() {
     cancelLastSessionRestore,
     finishSessionNavigation,
     navigateToRef,
+    prefetchSessionHistory,
     replaceActiveRef,
     replaceNavigationState,
     requestPreviewLeave,
@@ -2434,7 +2476,7 @@ export function App() {
         <Sidebar
           activeId={activeId}
           activeRef={activeRef}
-          onSelect={navigateToRef}
+          onSelect={openSessionRef}
           onBeforeNavigate={requestPreviewLeave}
           onSessionLoadStateChange={setSidebarSessionLoadState}
           sessionLoadResetSequence={sidebarSessionLoadResetSequence}
@@ -2518,7 +2560,7 @@ export function App() {
                 onHomeComposerDraftAccepted={acceptHomeComposerDraft}
                 onHomeComposerDraftPatch={patchHomeComposerDraft}
                 modelProfileRevision={modelProfileRevision}
-                onSessionPromoted={navigateToRef}
+                onSessionPromoted={promoteSessionRef}
                 onRegisterPreviewLeaveGuard={registerPreviewLeaveGuard}
                 onSessionExpertChanged={replaceActiveSessionExpert}
                 onHomeWorkspaceChange={replaceHomeWorkspace}

@@ -13,6 +13,7 @@ import {
 } from './turnUsage.js';
 import { fallbackToolSummary } from './toolSummaryFallback.js';
 import { normalizeToolInvocationItems } from './transcriptProjection.js';
+import { sessionHistoryPrefetch } from './sessionSwitch.js';
 import { createSingleWriterStore } from './singleWriterStore.js';
 import { composerContentFromMessage } from './composerContent.js';
 import { preambleFromProgress, preambleFromToolStart, stripTextPreambleTags } from './toolPreamble.js';
@@ -2768,7 +2769,9 @@ export function useSessionTranscript(sessionRef, options = {}) {
 
     let off = false;
     const requestState = store.getState();
-    api.getMessages(sid, { limit: HISTORY_PAGE_SIZE }).then((data) => {
+    // 切换前已经取好(或正在取)的记录直接接着用,见 sessionSwitch.js。
+    (sessionHistoryPrefetch.take(sessionRefRef.current)
+      || api.getMessages(sid, { limit: HISTORY_PAGE_SIZE })).then((data) => {
       if (off) return;
       loadingHistoryRef.current = false;
       const pendingEvents = pendingHistoryEventsRef.current;

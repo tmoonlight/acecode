@@ -378,6 +378,7 @@ import './sidebarSessionLoadPool.test.js';
 import './sidebarSessionLoadingArchitecture.test.js';
 import './sessionContentLoading.test.js';
 import './sessionStartMask.test.js';
+import './sessionSwitch.test.js';
 import './sessionStartMaskArchitecture.test.js';
 import './interactiveHomeLogoPerformance.test.js';
 import './interactiveHomeLogoArchitecture.test.js';

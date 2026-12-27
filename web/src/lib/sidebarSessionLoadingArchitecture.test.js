@@ -77,7 +77,8 @@ run('乐观导航保留恢复意图，外部导航、归档和卸载会清理它
 
   assert.match(sidebar, /revealedIntent && activeRef\?\.resumePending !== true/);
   assert.match(sidebar, /!revealedIntent && activeNavigationIdentity !== intent\.baselineNavigationIdentity/);
-  assert.match(app, /if \(!options\.preserveSidebarSessionLoading\) resetSidebarSessionLoading\(\)/);
+  // switching:正要打开的会话还作数时不清(sessionSwitch.js)。
+  assert.match(app, /if \(!options\.preserveSidebarSessionLoading && !switching\) resetSidebarSessionLoading\(\)/);
   assert.match(sidebar, /sessionLoadResetSequence = 0/);
   assert.match(sidebar, /cancelSessionSelection\(\);\s*\}, \[cancelSessionSelection, sessionLoadResetSequence\]\)/);
   assert.match(sidebar, /sessionSelectionIntentRef\.current\?\.loadKey === loadKey[\s\S]*cancelSessionSelection\(\)/);
