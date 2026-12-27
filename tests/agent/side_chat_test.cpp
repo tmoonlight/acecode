@@ -258,6 +258,31 @@ TEST(SideChat, InvalidRolesOrderSizeAndEmptyMessagesNeverInvokeProvider) {
     EXPECT_EQ(provider->calls, 0);
 }
 
+// 场景:服务端保管的追问历史记下一轮问答:空白的问或答、超过条数、总量超过 256 KiB、
+// 单轮就超过 256 KiB。期望:空白的不记;超限时从最早的整轮开始丢,留下的始终一问一答、
+// 能通过历史校验。回归:空答案或超限的历史一旦留下,之后每次提问都会被拒绝。
+TEST(SideChat, RememberedExchangesAlwaysPassHistoryValidation) {
+    std::vector<acecode::SideChatMessage> history;
+    acecode::remember_side_chat_exchange(history, "q", "", 4);
+    acecode::remember_side_chat_exchange(history, "q", " \n", 4);
+    acecode::remember_side_chat_exchange(history, "  ", "a", 4);
+    EXPECT_TRUE(history.empty());
+    for (const char* name : {"1", "2", "3"})
+        acecode::remember_side_chat_exchange(history, std::string("q") + name, std::string("a") + name, 4);
+    ASSERT_EQ(history.size(), 4u);
+    EXPECT_EQ(history[0].content, "q2");
+    EXPECT_EQ(history[3].content, "a3");
+    // 200 KiB 加上前面的几个字节没超;再来 100 KiB 就超了,最早的几轮让位。
+    acecode::remember_side_chat_exchange(history, "big", std::string(200 * 1024, 'x'), 20);
+    EXPECT_EQ(history.size(), 6u);
+    acecode::remember_side_chat_exchange(history, "next", std::string(100 * 1024, 'y'), 20);
+    ASSERT_EQ(history.size(), 2u);
+    EXPECT_EQ(history[0].content, "next");
+    EXPECT_EQ(acecode::validate_side_chat_history(history), "");
+    acecode::remember_side_chat_exchange(history, "huge", std::string(300 * 1024, 'z'), 20);
+    EXPECT_TRUE(history.empty());
+}
+
 TEST(SideChat, ContextAndProviderAreRequiredAndEmptyCompletionFails) {
     auto provider = std::make_shared<SideStreamProvider>();
     acecode::SideChatCancellation cancellation;

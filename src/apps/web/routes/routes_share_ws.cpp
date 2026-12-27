@@ -176,9 +176,9 @@ void WebServer::Impl::handle_guest_message(crow::websocket::connection& connecti
             if (auto target = weak.lock()) {
                 { std::lock_guard<std::mutex> lock(target->mu);
                   target->question.reset();
-                  target->history.push_back({"user", question, {}});
-                  target->history.push_back({"assistant", answer, {}});
-                  while (target->history.size() > 20) target->history.erase(target->history.begin()); }
+                  // 只记答成的(含访客中途停止、已有内容的),与网页侧边对话一致。
+                  if (result.response.status == SideQuestionStatus::Ok)
+                      remember_side_chat_exchange(target->history, question, answer, 20); }
                 const auto latest = store->find(id);
                 const auto finished_at = now_unix_ms() / 1000;
                 store->end_question(id); finish.release();

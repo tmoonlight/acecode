@@ -116,6 +116,12 @@ using SideChatStreamCallback = std::function<void(const std::string& delta, bool
 
 std::string validate_side_chat_history(const std::vector<SideChatMessage>& history);
 
+// 服务端自己保管追问历史的入口(共享任务的访客提问)用它记下一轮问答:超出条数或总字节数
+// 时丢掉最早的整轮,记完的历史一定能通过上面的校验。空白的问或答不记:校验不接受空消息,
+// 记进去一条,这份历史之后的每次提问都会被拒绝。
+void remember_side_chat_exchange(std::vector<SideChatMessage>& history, std::string question,
+                                 std::string answer, std::size_t max_messages);
+
 // One-line prefix for a one-turn answer listing the read-only tools it used,
 // e.g. "(read-only tools: file_read src/a.cpp; grep TODO)\n"; empty if none.
 std::string side_question_tools_note(const SideQuestionResult& result);

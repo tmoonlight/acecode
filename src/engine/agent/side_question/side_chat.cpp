@@ -201,6 +201,22 @@ std::string validate_side_chat_history(const std::vector<SideChatMessage>& histo
     return {};
 }
 
+void remember_side_chat_exchange(std::vector<SideChatMessage>& history, std::string question,
+                                 std::string answer, std::size_t max_messages) {
+    if (trim_side_text(question).empty() || trim_side_text(answer).empty()) return;
+    history.push_back({"user", std::move(question), {}});
+    history.push_back({"assistant", std::move(answer), {}});
+    std::size_t bytes = 0;
+    for (const auto& message : history) bytes += message.content.size();
+    std::size_t dropped = 0;
+    while (dropped < history.size() &&
+           (history.size() - dropped > max_messages || bytes > kMaxSideChatHistoryBytes)) {
+        bytes -= history[dropped].content.size() + history[dropped + 1].content.size();
+        dropped += 2;
+    }
+    history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(dropped));
+}
+
 std::string side_question_tools_note(const SideQuestionResult& result) {
     constexpr std::size_t kListed = 6;
     const auto& used = result.tools_used;

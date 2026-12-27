@@ -17094,6 +17094,72 @@ TEST(WebServerHttp, InviteLinksEnforceReadOnlyQuestionsAndImmediateRevocation) {
     EXPECT_EQ(json::parse(denied.text).at("error"), "revoked");
 }
 
+// 场景：访客在同一条连接上连着提问，中间一次模型报错，另一次问题只有空白。
+// 期望：这两次各自返回 question_failed，之后的提问照常得到回答；带给模型的追问历史里
+// 只有答成的问答。回归：以前不管成败都把问答记进历史，空答案让历史校验从此每次都不
+// 通过，访客问什么都是 question_failed，重新连接才恢复。
+TEST(WebServerHttp, GuestQuestionsKeepWorkingAfterOneFails) {
+    auto provider = std::make_shared<acecode_test::StubLlmProvider>();
+    provider->push_text("first answer\n");
+    acecode::ProviderErrorInfo failure;
+    failure.kind = acecode::ProviderErrorKind::Http;
+    failure.status_code = 400;
+    failure.display_message = "upstream rejected";
+    provider->push_error(failure);
+    provider->push_text("third answer\n");
+    provider->push_text("last answer\n");
+    WebServerFixture fx(WebServerFixture::SideQuestionProviderTag{}, provider);
+    const auto created = cpr::Post(cpr::Url{fx.url("/api/sessions")},
+        cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{"{}"});
+    ASSERT_EQ(created.status_code, 201) << created.text;
+    const auto sid = json::parse(created.text).at("session_id").get<std::string>();
+    const auto shared = cpr::Post(cpr::Url{fx.url("/api/sessions/" + sid + "/shares")},
+        cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{R"({"mode":"interactive"})"});
+    ASSERT_EQ(shared.status_code, 201) << shared.text;
+    const auto invite = acecode::share::decode_invite_link(json::parse(shared.text).at("link").get<std::string>(), 0);
+    ASSERT_TRUE(invite);
+    acecode::network::WebSocketConnectOptions options;
+    options.url = "ws://127.0.0.1:" + std::to_string(fx.port) + "/ws/share/v1";
+    options.use_proxy = false;
+    options.connect_timeout = 1s;
+    options.headers.emplace_back("X-ACECode-Share", invite.value.credential);
+    acecode::network::WebSocketClient guest;
+    std::string error;
+    ASSERT_TRUE(guest.connect(options, &error)) << error;
+    const auto ask = [&](const std::string& question) {
+        EXPECT_TRUE(guest.send_text(json{{"type", "ask_start"}, {"question", question}}.dump(), 1s, &error)) << error;
+        json frame;
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (std::chrono::steady_clock::now() < deadline) {
+            acecode::network::WebSocketMessage message;
+            if (guest.receive(message, 2s, &error) != acecode::network::WebSocketRecv::Message) break;
+            frame = json::parse(message.data);
+            const auto type = frame.value("type", "");
+            if (type == "ask_done" || type == "error") break;
+        }
+        return frame;
+    };
+    EXPECT_NE(ask("first?").value("answer", "").find("first answer"), std::string::npos);
+    EXPECT_EQ(ask("second?").value("error", ""), "question_failed");
+    EXPECT_EQ(ask("   ").value("error", ""), "question_failed");
+    const auto third = ask("third?");
+    EXPECT_EQ(third.value("error", "?"), "") << third.dump();
+    EXPECT_NE(third.value("answer", "").find("third answer"), std::string::npos) << third.dump();
+    const auto last = ask("last?");
+    EXPECT_NE(last.value("answer", "").find("last answer"), std::string::npos) << last.dump();
+    ASSERT_EQ(provider->turn_count(), 4);
+    std::vector<std::string> followups;
+    for (const auto& message : provider->messages_for_turn(3))
+        if (message.role == "user" || message.role == "assistant") followups.push_back(message.content);
+    ASSERT_GE(followups.size(), 5u);
+    followups.erase(followups.begin(), followups.end() - 5);
+    EXPECT_EQ(followups[0], "first?");
+    EXPECT_NE(followups[1].find("first answer"), std::string::npos);
+    EXPECT_EQ(followups[2], "third?");
+    EXPECT_NE(followups[3].find("third answer"), std::string::npos);
+    EXPECT_EQ(followups[4], "last?");
+}
+
 TEST(WebServerHttp, ShareOnlyListenerRejectsDaemonTokenAndGuestCredentialsOnOwnerRoutes) {
     // 场景：只开启分享的转发入口不接受完整 token，也不把分享码升级成管理权限。
     WebServerFixture fx;
