@@ -13854,6 +13854,10 @@ bool send_and_wait(WebServerFixture& fx, const std::string& sid, const json& bod
 } // namespace
 
 TEST(WebServerHttp, VisionSwitchDirectSendAndRejectedImageDoNotPoisonNextTurnOrResume) {
+    // The first turn keeps its skill index, so a skill installed in the real home would show up below.
+    RemoveTreeOnExit temp{std::filesystem::temp_directory_path() /
+        ("ace-vision-switch-" + std::to_string(std::random_device{}()))};
+    ScopedHomeOverride home(temp.path / "home");
     RecordingModelServer upstream(true);
     WebServerFixture fx;
     acecode::VisionSubagentToolOptions options;
