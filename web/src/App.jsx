@@ -2079,6 +2079,7 @@ export function App() {
           no_workspace: noWorkspace,
         },
       });
+      await waitForSessionHistory(prefetchSessionHistory(next));
       const opened = await navigateToRef(next);
       return opened ? next : null;
     } catch (e) {
@@ -2564,6 +2565,7 @@ export function App() {
                 onHomeComposerDraftAccepted={acceptHomeComposerDraft}
                 onHomeComposerDraftPatch={patchHomeComposerDraft}
                 modelProfileRevision={modelProfileRevision}
+                settingsOpen={showSettings}
                 onSessionPromoted={promoteSessionRef}
                 onRegisterPreviewLeaveGuard={registerPreviewLeaveGuard}
                 onSessionExpertChanged={replaceActiveSessionExpert}

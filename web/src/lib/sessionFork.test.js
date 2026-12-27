@@ -50,6 +50,7 @@ const cleanupNode = effects.find((node) => callbackSource(node).includes('if (!t
 async function verifyForkDraftLifecycle(dirty, activateDestination = true) {
   const saved = [];
   const loaded = [];
+  const promoted = [];
   let composer = 'source draft';
   const context = {
     sid: 'source', draftSessionKey: 'workspace:source', draftWorkspaceHash: 'workspace',
@@ -75,13 +76,17 @@ async function verifyForkDraftLifecycle(dirty, activateDestination = true) {
     legacyFoldUploadPending, legacyFoldGuardRef: { current: null },
     persistDraftValue: (sid, workspace, key, text) => saved.push({ sid, text }),
     forkRestoredPrompt, newSessionRefFrom: (ref, sid) => ({ ...ref, sessionId: sid }),
-    onSessionPromoted() {}, notifySessionListChanged() {}, toast() {},
+    // 分叉照抄原会话的模型和权限,切换时一并交过去。
+    modelState: { name: 'Pro' }, permissionMode: 'yolo',
+    promoteWithComposerState: (next, model, permission) => promoted.push([next.sessionId, model.name, permission]),
+    notifySessionListChanged() {}, toast() {},
   };
   const evaluate = (node) => vm.runInNewContext(`(${callbackSource(node)})`, context);
   context.promoteForkedSession = evaluate(promoteNode);
   const cleanup = evaluate(cleanupNode)();
   await evaluate(forkNode)('message');
   assert.equal(composer, 'source draft', 'fork response must not mutate the outgoing composer');
+  assert.deepEqual(promoted, [['fork', 'Pro', 'yolo']]);
   context.sid = activateDestination ? 'fork' : 'other';
   context.draftSessionKey = `workspace:${context.sid}`;
   context.draftSessionKeyRef.current = context.draftSessionKey;

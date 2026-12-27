@@ -272,12 +272,12 @@ import {
   visibleSessionModelState,
   withCreateSessionPreferences,
 } from '../lib/sessionModel.js';
-import { sessionModelPrefetch } from '../lib/sessionSwitch.js';
+import { sessionHistoryPrefetch, sessionModelPrefetch } from '../lib/sessionSwitch.js';
 import { composerReasoningOptions, nextReasoningEffort } from '../lib/modelReasoning.js';
 import { useAppShortcuts } from '../lib/useAppShortcuts.js';
 import { DesktopAccountContext } from '../lib/useDesktopAccount.js';
 import { requestSavedModelReasoningSync } from '../lib/modelReasoningSync.js';
-import { normalizePermissionMode, permissionModeOption } from '../lib/permissionMode.js';
+import { normalizePermissionMode, permissionModeOption, visiblePermissionMode } from '../lib/permissionMode.js';
 import { VsIcon } from './Icon.jsx';
 import { HomeIntentPromptCards } from './HomeIntentPromptCards.jsx';
 import { commandWorkspaceHashForInput } from '../lib/slashCommandWorkspace.js';
@@ -733,7 +733,7 @@ const FORK_ACTION_KEY = 'fork-session';
 
 const NO_PINNED_SELECTIONS = Object.freeze([]);
 
-export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeTitleNoWorkspace = '', homeTitleWorkspace = '', homeIconUrl = '', homeIconHidden = false, homeIconSize, homeIconShape, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, showThinking = false, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
+export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle = null, sessionRef, sessionId, homeLogoEffectEnabled = true, homeTitleNoWorkspace = '', homeTitleWorkspace = '', homeIconUrl = '', homeIconHidden = false, homeIconSize, homeIconShape, homeIntentSuggestions = [], onHomeIntentPrompt, homeComposerDrafts = {}, homeComposerAttentionRequest = 0, onHomeComposerDraftLoad, onHomeComposerDraftChange, onHomeComposerDraftAccepted, onHomeComposerDraftPatch, modelProfileRevision = 0, settingsOpen = false, onSessionPromoted, onSessionExpertChanged, onHomeWorkspaceChange, onCommandWorkspaceChange, onConsoleCwdChange, onFindInConversation, onOpenModelSettings, health, autoFocusOnDesktopWindowFocus = false, onPermissionRequest, onQuestionRequest, permissionRequests = [], onPermissionDecision, questionRequest, onQuestionResolve, onPermissionModeChanged, onSubagentTasksChange, recentExpertIds = [], onRememberExpert, onInitialDraftConsumed, showSidePanel = false, responsiveSidebars = null, rightPanelPopupWidth, onRightPanelPopupResize, sidePanelWidth = 280, onSidePanelResize, previewPanelWidth = 640, previewPanelAutoFit = false, onPreviewPanelResize, onPreviewPanelVisibleChange, onPreviewListReservedChange, onRegisterPreviewLeaveGuard, onRegisterRightPanelOpener, onExpandRightPanel, sidePanelCollapsed = false, sidePanelListCollapsed = false, onToggleSidePanel, onRevealPreviewPanel, onToggleSidePanelList, onRevealSidePanelList, sidePanelMaximized = false, onToggleSidePanelMaximized, previewPresenting = false, onTogglePreviewPresentation, showAceCodeAvatar = false, showSessionTime = true, messageAutoCollapse = true, followUpPrompts = true, busySendMode = 'steer', confirmMessageEdit = true, nextStepBox = true, showThinking = false, onConfirmMessageEditChange, sideChatRetention = '30m', summaryPanelWidth, onSummaryPanelResize, onEditWorkspace, summaryPanelOpen = false, onToggleSummaryPanel, nativeSurfacesVisible = true, panelWindow = null }) {
   const ref = useMemo(() => normalizeSessionRef(sessionRef, sessionId), [sessionRef, sessionId]);
   const sid = ref?.sessionId || ref?.id || '';
   // 详情面板拉出成独立窗口时:'panel' = 本页面就是那个面板窗口;'host' = 本页面是主窗口、
@@ -1013,7 +1013,26 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const pendingModelName = pendingModel?.sid === sid ? pendingModel.name : '';
   const [modelSwitching, setModelSwitching] = useState(false);
   const [modelRefreshing, setModelRefreshing] = useState(false);
-  const [permissionMode, setPermissionMode] = useState('default');
+  // 权限同样按会话存。owner 是发起读取 / 修改时的会话(空 = 首页),晚到的结果不能落到别的会话上。
+  const [permissionRead, setPermissionRead] = useState({ sid: null, mode: '', home: '' });
+  const permissionRevision = useRef(0);
+  const [permissionReload, setPermissionReload] = useState(0);
+  const recordPermissionMode = useCallback((owner, mode) => {
+    const current = sidRef.current === owner;
+    setPermissionRead((previous) => ({
+      ...previous,
+      ...(current ? { sid: owner, mode } : {}),
+      ...(owner ? {} : { home: mode }),
+    }));
+  }, []);
+  // 修改失败:恢复成改之前的记录并重新读。不能拿显示着的值当读到的记下来,它可能只是兜底。
+  const restorePermissionMode = (owner, before) => {
+    if (sidRef.current === owner) setPermissionRead(before);
+    else if (!owner) setPermissionRead((previous) => ({ ...previous, home: before.home }));
+    setPermissionReload((value) => value + 1);
+  };
+  const prefetchedPermission = useMemo(() => sessionHistoryPrefetch.peek(ref)?.permission_mode, [sid]);
+  const permissionMode = visiblePermissionMode({ sid, read: permissionRead, prefetched: prefetchedPermission, ref });
   const [permissionSwitching, setPermissionSwitching] = useState(false);
   const [reviewRequest, setReviewRequest] = useWorkbenchState(workbenchOwner, 'reviewRequest', 0);
   const [fileLocateRequest, setFileLocateRequest] = useWorkbenchState(workbenchOwner, 'fileLocate', () => ({ path: '', token: 0 }));
@@ -1633,6 +1652,14 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     setComposerSwarmChoice(null);
   }, [clearComposerExtras]);
 
+  // 首页建会话、分叉:新会话的模型和权限就是这边选定的(分叉由后台照抄原会话),切换的同一拍记到
+  // 它名下,不然按钮要空一下等它自己的读回来。不知道的(空)就等读回来,不猜。
+  const promoteWithComposerState = (next, model, permission) => {
+    if (onSessionPromoted?.(next) !== true) return;
+    if (model) setLoadedModel({ sid: next.sessionId, state: model });
+    if (permission) setPermissionRead((previous) => ({ ...previous, sid: next.sessionId, mode: permission }));
+  };
+
   const createHomeComposerSession = useStableCallback(async (text, {
     createOptions = null,
     firstUserMessageText = '',
@@ -1650,9 +1677,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     const targetHash = target?.hash || '';
     const targetNoWorkspace = !!target?.noWorkspace;
     void refreshWorkspaceGitInfo(api, target).catch(() => {});
+    // 只带这次在首页读到或选定的权限;还没读到就不带,由后台用配置里的默认权限。拿显示着的值充数
+    // 的话,刚从完全访问权限的会话回来就发送,新会话也会是完全访问权限。
+    const homePermission = permissionRead.sid === '' ? permissionRead.mode : '';
     const baseOptions = withCreateSessionPreferences(
       createOptions || sessionCreateOptionsForText(text),
-      { modelName: homeModelName, permissionMode, reasoningEffort: homeReasoningEffort },
+      { modelName: homeModelName, permissionMode: homePermission, reasoningEffort: homeReasoningEffort },
     );
     const expertOptions = homeExpertId ? { expert_id: homeExpertId, expertId: homeExpertId } : {};
     const options = targetNoWorkspace
@@ -1730,7 +1760,8 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       }
       // 与切到新会话同一拍记下归属,遮罩跟着进新会话,不重新计时。
       if (sessionStart) sessionStartMask.attachSession(sessionStart.token, id);
-      onSessionPromoted?.(next);
+      promoteWithComposerState(next, homeExpertId ? null : selectedHomeModel
+        && normalizeModelState({ ...selectedHomeModel, reasoning_effort: homeReasoningEffort }), homePermission);
       notifySessionListChanged({
         reason: 'session-created',
         sessionId: id,
@@ -2657,7 +2688,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           : '';
         setHomeModelName(previous => resolveHomeModelName(nextOptions, defaultName, previous, rememberedName));
         if (permissionResult?.status === 'fulfilled') {
-          setPermissionMode(normalizePermissionMode(permissionResult.value?.mode));
+          recordPermissionMode('', normalizePermissionMode(permissionResult.value?.mode));
         }
       }
       if (targetSid && stateResult.status === 'fulfilled') {
@@ -2678,35 +2709,32 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
 
   useEffect(() => {
-    if (!sid) {
-      let cancelled = false;
-      setPermissionSwitching(false);
-      api.getDefaultPermissionMode()
-        .then((state) => {
-          if (!cancelled) setPermissionMode(normalizePermissionMode(state?.mode));
-        })
-        .catch(() => {
-          if (!cancelled) setPermissionMode('default');
-        });
-      return () => { cancelled = true; };
-    }
     let cancelled = false;
     setPermissionSwitching(false);
+    // 读取期间用户自己改过权限的,以改的为准。
+    const revision = permissionRevision.current;
+    const record = (state) => {
+      if (!cancelled && revision === permissionRevision.current) {
+        recordPermissionMode(sid, normalizePermissionMode(state?.mode));
+      }
+    };
+    if (!sid) {
+      // 重新读回来之前,之前在首页读到的不再作数(建会话不带它),只当作上次的值显示。
+      setPermissionRead((previous) => (previous.sid === '' ? { ...previous, sid: null } : previous));
+      api.getDefaultPermissionMode().then(record).catch(() => {});
+      return () => { cancelled = true; };
+    }
     // 恢复完成(sessionRuntimeUnavailable 翻回 false)后再读一次:此时以运行时
     // 内存里的权限为准。只在选中时读一次,恢复前的磁盘读失败就会一直显示默认权限。
     const permissionWorkspaceHash = isRealWorkspaceHash(ref?.workspaceHash)
       && !(ref?.noWorkspace || ref?.no_workspace)
       ? ref.workspaceHash
       : '';
-    api.getSessionPermissionMode(sid, permissionWorkspaceHash)
-      .then((state) => {
-        if (!cancelled) setPermissionMode(normalizePermissionMode(state?.mode));
-      })
-      .catch(() => {
-        if (!cancelled) setPermissionMode(normalizePermissionMode(ref?.permission_mode));
-      });
+    // 读失败时不下结论,继续显示记录或导航目标里带的。
+    api.getSessionPermissionMode(sid, permissionWorkspaceHash).then(record).catch(() => {});
     return () => { cancelled = true; };
-  }, [api, ref?.noWorkspace, ref?.no_workspace, ref?.permission_mode, ref?.workspaceHash, sessionRuntimeUnavailable, sid]);
+    // settingsOpen:设置页里能改默认权限和当前会话的权限,关掉设置后要重新读。
+  }, [api, recordPermissionMode, ref?.noWorkspace, ref?.no_workspace, ref?.workspaceHash, permissionReload, sessionRuntimeUnavailable, settingsOpen, sid]);
 
   // 只接受 producer:值形式允许调用方传入一份过期快照,正是这里要根除的写法。
   const updateQueueState = useCallback((producer) => queueStore.commit(producer), [queueStore]);
@@ -4855,40 +4883,43 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
 
   const switchHomeDefaultPermissionMode = useStableCallback(async (mode) => {
     const nextMode = normalizePermissionMode(mode);
-    const previousMode = normalizePermissionMode(permissionMode);
-    if (nextMode === previousMode || permissionSwitching) return;
-    setPermissionMode(nextMode);
+    if (nextMode === permissionMode || permissionSwitching) return;
+    const before = permissionRead;
+    permissionRevision.current += 1;
+    recordPermissionMode('', nextMode);
     setPermissionSwitching(true);
     try {
       const state = await api.setDefaultPermissionMode(nextMode);
       const confirmedMode = normalizePermissionMode(state?.mode || nextMode);
-      setPermissionMode(confirmedMode);
+      recordPermissionMode('', confirmedMode);
       toast({ kind: 'ok', text: '默认权限模式已设为 ' + permissionModeOption(confirmedMode).label });
     } catch (e) {
-      setPermissionMode(previousMode);
+      restorePermissionMode('', before);
       toast({ kind: 'err', text: '默认权限模式设置失败:' + (e?.message || '') });
     } finally {
-      setPermissionSwitching(false);
+      if (!sidRef.current) setPermissionSwitching(false);
     }
   });
 
   const switchPermissionMode = useStableCallback(async (mode) => {
     const nextMode = normalizePermissionMode(mode);
-    const previousMode = normalizePermissionMode(permissionMode);
-    if (!sid || nextMode === previousMode || permissionSwitching) return;
-    setPermissionMode(nextMode);
+    if (!sid || nextMode === permissionMode || permissionSwitching) return;
+    const targetSid = sid;
+    const before = permissionRead;
+    permissionRevision.current += 1;
+    recordPermissionMode(targetSid, nextMode);
     setPermissionSwitching(true);
     try {
-      const state = await api.setSessionPermissionMode(sid, nextMode);
+      const state = await api.setSessionPermissionMode(targetSid, nextMode);
       const confirmedMode = normalizePermissionMode(state?.mode || nextMode);
-      setPermissionMode(confirmedMode);
-      onPermissionModeChanged?.({ sessionId: sid, mode: confirmedMode });
+      recordPermissionMode(targetSid, confirmedMode);
+      onPermissionModeChanged?.({ sessionId: targetSid, mode: confirmedMode });
       toast({ kind: 'ok', text: '权限模式已切换为 ' + permissionModeOption(confirmedMode).label });
     } catch (e) {
-      setPermissionMode(previousMode);
+      restorePermissionMode(targetSid, before);
       toast({ kind: 'err', text: '权限模式切换失败:' + (e?.message || '') });
     } finally {
-      setPermissionSwitching(false);
+      if (sidRef.current === targetSid) setPermissionSwitching(false);
     }
   });
 
@@ -5024,14 +5055,14 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       updated_at: r.updated_at || now,
     };
     beforePromote?.({ workspaceHash });
-    onSessionPromoted?.({
+    promoteWithComposerState({
       ...newSessionRefFrom(ref, r.session_id),
       title: r.title,
       workspaceHash,
       cwd,
       workingCwd,
       noWorkspace,
-    });
+    }, modelState, permissionMode);
     notifySessionListChanged({
       reason: 'fork',
       sessionId: r.session_id,
@@ -7418,6 +7449,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
                     onOpenModelSettings,
                     tokenBudget: homeTokenBudget,
                     permissionMode,
+                    showPermission: !!permissionMode,
                     permissionSwitching,
                     onPermissionModeChange: changeComposerPermissionMode,
                   }}
@@ -8034,6 +8066,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
               onOpenModelSettings,
               tokenBudget,
               permissionMode,
+              showPermission: !!permissionMode,
               permissionSwitching,
               onPermissionModeChange: changeComposerPermissionMode,
             }}

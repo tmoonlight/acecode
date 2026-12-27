@@ -115,6 +115,17 @@ await run('createNewSessionForActiveWorkspace 当前无工作区时创建 no_wor
   assert.equal(ref.cwd, '');
 });
 
+// 触发场景:正开着一个用 Pro、完全访问权限的会话时从托盘新建会话。
+// 期望:新会话的引用不带原会话的模型和权限,界面等它自己的读回来。
+// 回归:原会话的模型名被当成新会话的,接口慢时一直挂着。
+await run('新会话不沿用正开着的会话的模型和权限', () => {
+  const ref = sessionRefFromCreateResponse({ session_id: 's2', workspace_hash: 'w1' }, {
+    port: 1234, model_name: 'Pro', model: 'pro', provider: 'openai', context_window: 8000, permission_mode: 'yolo' });
+  assert.equal(ref.port, 1234);
+  for (const key of ['model_name', 'model', 'provider', 'context_window', 'permission_mode']) assert.equal(ref[key], undefined);
+  assert.equal(sessionRefFromCreateResponse({ session_id: 's3', model_name: 'Plus' }, {}).model_name, 'Plus');
+});
+
 await run('sessionRefFromCreateResponse 缺 session id 时抛错', () => {
   assert.throws(
     () => sessionRefFromCreateResponse({ workspace_hash: 'w1' }, {}, null),

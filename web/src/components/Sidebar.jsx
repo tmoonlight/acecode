@@ -309,6 +309,7 @@ function sidebarSessionTarget(workspace = {}, session = {}, resumeResult = {}) {
     model_name: session.model_name,
     model_preset: session.model_preset,
     context_window: session.context_window,
+    permission_mode: session.permission_mode,
     deleted: session.deleted || session.model_deleted || session.modelDeleted || false,
     message_count: session.message_count,
     created_at: session.created_at,

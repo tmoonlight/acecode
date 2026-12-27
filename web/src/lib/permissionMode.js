@@ -12,6 +12,17 @@ export function normalizePermissionMode(mode) {
   return VALID_PERMISSION_MODES.has(value) ? value : 'default';
 }
 
+// 输入框该显示哪个权限。read = {sid, mode, home} 是最近一次读到或选定的,mode 只认它自己的会话
+// (sid 为空是首页,即新会话的默认权限);home 是首页上次的值,回首页先显示它,从没读过是空串。
+// 会话的还没读回来时用切换前取到的记录里带的,再不行用导航目标自带的,绝不显示上一个会话的;
+// 都没有时返回空串(不显示权限按钮),不能当成「默认权限」:它可能正是完全访问权限。
+export function visiblePermissionMode({ sid, read, prefetched, ref } = {}) {
+  if (read?.sid === sid) return read.mode;
+  if (!sid) return read?.home || '';
+  const known = prefetched || ref?.permission_mode;
+  return known ? normalizePermissionMode(known) : '';
+}
+
 export function permissionModeOption(mode) {
   const normalized = normalizePermissionMode(mode);
   return PERMISSION_MODES.find((item) => item.id === normalized) || PERMISSION_MODES[0];

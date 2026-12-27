@@ -41,9 +41,13 @@ export function sessionRefFromCreateResponse(response, fallbackRef = {}, health 
   if (r.created_at || fallback.created_at) next.created_at = r.created_at || fallback.created_at;
   if (r.updated_at || fallback.updated_at) next.updated_at = r.updated_at || fallback.updated_at;
 
-  for (const key of ['workspaceName', 'port', 'token', 'context_window', 'model', 'model_name', 'model_preset', 'provider', 'deleted']) {
+  for (const key of ['workspaceName', 'port', 'token']) {
     if (r[key] != null) next[key] = r[key];
     else if (fallback[key] != null) next[key] = fallback[key];
+  }
+  // fallback 是新建前正开着的会话:它的模型和权限不属于新会话,不能拿来充数。
+  for (const key of ['context_window', 'model', 'model_name', 'model_preset', 'provider', 'deleted', 'permission_mode']) {
+    if (r[key] != null) next[key] = r[key];
   }
 
   return next;
