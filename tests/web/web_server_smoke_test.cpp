@@ -110,6 +110,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -11353,6 +11354,54 @@ TEST(WebServerHttp, GetUpdateStatusReportsAvailableVersion) {
     EXPECT_EQ(j["releases"][0]["published_at"], "2026-07-20T08:00:00Z");
     EXPECT_EQ(j["releases"][0]["notes"], "Desktop release tip.");
     EXPECT_FALSE(j["releases"][0].contains("packages"));
+}
+
+// 场景:更新服务器迟迟不回(用户网络慢),检查更新还没结束时用户切换会话。
+// 触发:清单请求被挂住期间调用 GET /api/models(读配置前要独占配置锁)与默认模型接口。
+// 期望:两个接口都在清单返回之前就答复;放行清单后检查更新照常得到「有新版」。
+// 回归:检查更新拿着配置锁联网,切换会话要等到更新服务器答复(实测 0.7~4 秒),
+//      表现为正文空白、输入框上的模型名还是上一个会话的。
+// 阈值:3 秒是请求超时,只用来让回归时失败而不是永远卡住;正常是几毫秒。
+TEST(WebServerHttp, SlowUpdateCheckDoesNotBlockConfigReaders) {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool requested = false;
+    bool released = false;
+    LocalUpdateServer update_server([&](httplib::Server& s) {
+        s.Get("/aceupdate.json", [&](const httplib::Request&, httplib::Response& res) {
+            std::unique_lock<std::mutex> lock(mu);
+            requested = true;
+            cv.notify_all();
+            cv.wait_for(lock, 20s, [&] { return released; });
+            res.set_content(update_manifest_for("9.9.9"), "application/json");
+        });
+    });
+    WebServerFixture fx;
+    fx.cfg.upgrade.base_url = update_server.base_url();
+
+    auto status = std::async(std::launch::async, [&] {
+        return cpr::Get(cpr::Url{fx.url("/api/update/status")});
+    });
+    {
+        std::unique_lock<std::mutex> lock(mu);
+        EXPECT_TRUE(cv.wait_for(lock, 10s, [&] { return requested; }));
+    }
+    const auto models = cpr::Get(cpr::Url{fx.url("/api/models")}, cpr::Timeout{3000ms});
+    const auto default_model =
+        cpr::Get(cpr::Url{fx.url("/api/config/default-model")}, cpr::Timeout{3000ms});
+    const bool still_checking = status.wait_for(0ms) != std::future_status::ready;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        released = true;
+    }
+    cv.notify_all();
+    const auto checked = status.get();
+
+    EXPECT_EQ(models.status_code, 200) << models.error.message;
+    EXPECT_EQ(default_model.status_code, 200) << default_model.error.message;
+    EXPECT_TRUE(still_checking);
+    ASSERT_EQ(checked.status_code, 200) << checked.text;
+    EXPECT_EQ(json::parse(checked.text)["status"], "available");
 }
 
 // 场景:manifest 有更高版本但没有当前能力目标时,状态与启动接口不得误报已最新。

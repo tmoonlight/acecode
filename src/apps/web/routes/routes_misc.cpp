@@ -1408,9 +1408,15 @@ void WebServer::Impl::register_ui_preferences() {
             if (auto rej = require_auth(req)) return std::move(*rej);
             if (!deps.app_config) return crow::response(503);
 
-            std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
+            // 拷一份配置就放锁,不要拿着锁联网:清单请求没有超时,期间要独占配置的
+            // GET /api/models 会排队,后面读会话的请求跟着等,切换会话就卡住。
+            AppConfig config_snapshot;
+            {
+                std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
+                config_snapshot = *deps.app_config;
+            }
             acecode::upgrade::DiagnosticLog diagnostics("check", path_from_utf8(deps.logs_dir));
-            auto result = acecode::upgrade::check_for_update(*deps.app_config,
+            auto result = acecode::upgrade::check_for_update(config_snapshot,
                                                              ACECODE_VERSION, &diagnostics);
             crow::response r(200);
             r.add_header("Content-Type", "application/json");

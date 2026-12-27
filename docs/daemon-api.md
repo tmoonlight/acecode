@@ -6229,6 +6229,9 @@ Microsoft Store's Library. No ZIP URL or target version is provided.
 `POST /api/update/start` cannot create a self-update job for this installation.
 
 
+The manifest request has no timeout and runs without holding the configuration
+lock, so a slow update server never delays model, session, or settings requests.
+
 Checks the update manifest and returns:
 
 ```json

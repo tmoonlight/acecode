@@ -57,8 +57,17 @@ const workspace = path.join(root, 'workspace');
 const profile = path.join(root, 'profile');
 for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
 // 假模型:一段一段地吐出连续编号,缺一个就能看出来。
+// 同一个服务还充当更新服务器,每次检查更新都拖 UPDATE_DELAY_MS:页面一打开就会检查,
+// 这期间切换会话不能被它拖住。
+const UPDATE_DELAY_MS = 8000;
+let updateChecks = 0;
 const STREAM_PARTS = 120;
 const model = http.createServer((req, res) => {
+  if (req.method === 'GET') {
+    updateChecks += 1;
+    setTimeout(() => { res.writeHead(404); res.end(); }, UPDATE_DELAY_MS);
+    return;
+  }
   req.resume();
   req.on('end', async () => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
@@ -78,6 +87,7 @@ fs.writeFileSync(path.join(profile, '.acecode', 'config.json'), JSON.stringify({
   saved_models: [{ name: 'main', provider: 'openai', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key: 'fixture', model: 'main-model' }],
   default_model_name: 'main',
   network: { proxy_mode: 'off' },
+  upgrade: { base_url: `http://127.0.0.1:${modelPort}/` },
   web_ui: { follow_up_prompts: false, home_intent_prompts: false },
 }));
 const env = { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
@@ -212,8 +222,6 @@ try {
       };
       requestAnimationFrame(sample);
     });
-    // 检查更新会联网并占着后台的配置锁,期间读记录和恢复都要排队,量出来的是网速。
-    await page.route(/\/api\/update\/status/, (route) => route.fulfill({ json: {} }));
     const slow = { messages: 0, resume: 0 };
     let failResume = false;
     await page.route(/\/api\/.*\/(messages|resume)(\?|$)/, async (route) => {
@@ -380,6 +388,7 @@ try {
     check(`${theme} 切回正在回复的会话不缺字`, missing.length === 0, missing);
     await context.close();
   }
+  check('切换期间确实有检查更新在进行', updateChecks > 0, updateChecks);
   check('页面没有报错', pageErrors.length === 0, pageErrors);
 } finally {
   await browser?.close();
