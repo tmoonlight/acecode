@@ -118,9 +118,7 @@ std::string file_attachment_reference_text(
             " carried it as inline image data, so the active model may not be"
             " able to read images. Do not attach it again (for example with `" +
             model_tool_name_for_native("show_image") +
-            "`) unless the user asks; if its contents matter, ask the user or"
-            " call `" + model_tool_name_for_native("vision_analyze") +
-            "` with `model_name` set to a vision-capable saved model.";
+            "`) unless the user asks. If its contents matter, ask the user for details in text.";
         return text;
     }
     // 图片预算撤下的较早图片(grok-build 同款措辞):说明它已不可见、别凭记忆

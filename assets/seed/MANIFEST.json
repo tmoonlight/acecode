@@ -1,5 +1,5 @@
 {
-  "bundle_version": "2026-12-25.1",
+  "bundle_version": "2026-12-27.1",
   "description": "Versioned default ACECode global Skill, expert, and managed hook seed bundle reconciled at startup.",
   "skills": [
     {
@@ -58,9 +58,9 @@
     },
     {
       "name": "vision-image-reader",
-      "source_id": "acecode:vision-image-reader@2026-05-28",
+      "source_id": "acecode:vision-image-reader@2026-12-27.1",
       "relative_path": "acecode/vision-image-reader",
-      "skill_md_sha256": "890d2ef5d3b28a9673820b1fa936c892cc902d5a0fd13678cba35a4347e23281"
+      "skill_md_sha256": "98b38463bad17bd8adc233aef182e2ee3edb4bf084f94f1b596db7bcb5458a5d"
     },
     {
       "name": "ai-theme",

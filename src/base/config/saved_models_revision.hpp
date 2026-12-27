@@ -22,6 +22,10 @@ bool publish_live_config(AppConfig& live_config,
 void publish_desktop_catalog(AppConfig& live_config,
                              std::shared_ptr<const DesktopCatalog> catalog);
 
+// Image routing is part of the provider construction plan. Invalidate existing
+// session bindings on a change, just as for a model catalog update.
+void publish_vision_subagent_enabled(AppConfig& live_config, bool enabled);
+
 // Connector-specific publication: only the saved-model list is replaced.
 // Returns true exactly when a structural change was published.
 bool publish_live_saved_models(

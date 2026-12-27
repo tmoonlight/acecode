@@ -6,6 +6,7 @@
 #include "provider/provider_factory.hpp"
 #include "provider/vision_capability.hpp"
 #include "session/attachment_store.hpp"
+#include "session/failed_turn_images.hpp"
 #include "session/session_manager.hpp"
 #include "session/session_storage.hpp"
 #include "utils/encoding.hpp"
@@ -50,7 +51,9 @@ std::optional<AttachmentRecord> record_from_part(const nlohmann::json& part) {
 std::optional<AttachmentRecord> latest_image_from_messages(
     const std::vector<ChatMessage>& messages,
     const std::string& attachment_id) {
+    const FailedTurnImages failed_images(messages);
     for (auto mit = messages.rbegin(); mit != messages.rend(); ++mit) {
+        if (failed_images.excludes(*mit)) continue;
         if (mit->content_parts.is_null() || !mit->content_parts.is_array()) {
             continue;
         }
@@ -234,40 +237,24 @@ std::optional<ModelProfile> select_vision_profile(
     // 共享 helper:与序列化层 fallback 的"是否存在可用视觉模型"判定同口径(D5 / 1.8)。
     auto candidates = runtime_vision_profiles(config);
 
-    // 自调用防护:把当前模型从候选里剔除。不剔除时子调用极容易挑中同一个模型,
-    // 变成用同一个模型看同一张图 —— 纯粹的 token 浪费外加一次多余往返。当前
-    // 模型看不见图时它本来就不带 vision 标签,这一步是 no-op。
-    candidates.erase(
-        std::remove_if(candidates.begin(), candidates.end(),
-                       [&](const ModelProfile& p) {
-                           return profile_is_active_model(p, ctx);
-                       }),
-        candidates.end());
-
     if (!model_name.empty()) {
         auto it = std::find_if(candidates.begin(), candidates.end(),
             [&](const ModelProfile& p) { return p.name == model_name; });
-        if (it != candidates.end()) {
+        if (it != candidates.end() && !profile_is_active_model(*it, ctx)) {
             // 显式点名了另一个视觉模型 —— 尊重这个选择(想要第二意见是合理的),
             // 即便当前模型自己也能看图。
             return *it;
         }
         // 点名的就是当前模型 → 与隐式路径同样拒绝,不给"绕道调用自己"留后门。
-        const auto self = std::find_if(
-            config.saved_models.begin(), config.saved_models.end(),
-            [&](const ModelProfile& p) {
-                return p.name == model_name && profile_is_active_model(p, ctx);
-            });
-        if (self != config.saved_models.end()) {
+        if (it != candidates.end()) {
             *error_code = "ACTIVE_MODEL_HAS_VISION";
             *error_message =
-                "Saved model '" + model_name + "' is the active model, which can "
+                "Model '" + model_name + "' is the active model, which can "
                 "already read images directly. " + kInspectImageYourselfHint;
             return std::nullopt;
         }
         *error_code = "VISION_MODEL_NOT_FOUND";
-        *error_message =
-            "Saved model '" + model_name + "' is not tagged with capability 'vision'";
+        *error_message = "The requested vision model is unavailable.";
         return std::nullopt;
     }
 
@@ -282,10 +269,12 @@ std::optional<ModelProfile> select_vision_profile(
         return std::nullopt;
     }
 
+    // 也排除同一模型的别名，避免委托给自己。
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+        [&](const ModelProfile& p) { return profile_is_active_model(p, ctx); }), candidates.end());
     if (candidates.empty()) {
         *error_code = "NO_VISION_MODEL";
-        *error_message =
-            "No saved model is tagged with capability 'vision'. Configure a saved model and select the vision capability.";
+        *error_message = "No other vision model is available. Ask for the relevant details in text.";
         return std::nullopt;
     }
 
@@ -303,8 +292,13 @@ std::optional<ModelProfile> select_vision_profile(
     return candidates[index];
 }
 
-std::shared_ptr<LlmProvider> default_provider_factory(const ModelProfile& profile) {
-    auto provider = create_provider_from_entry(profile);
+std::shared_ptr<LlmProvider> default_provider_factory(
+    const ModelProfile& profile, const std::shared_ptr<const DesktopCatalog>& catalog) {
+    // 只把账号认证所需的不可变目录带入子调用。其他模型保持自己的连接和请求头。
+    AppConfig account;
+    account.desktop_catalog = catalog;
+    auto provider = create_provider_from_entry(
+        profile, profile.name.rfind("(acecode:", 0) == 0 ? &account : nullptr);
     if (provider && provider->name() == "copilot") {
         if (auto copilot = std::dynamic_pointer_cast<CopilotProvider>(provider)) {
             if (!copilot->try_silent_auth()) {
@@ -360,9 +354,12 @@ ToolResult execute_vision_analyze(
         return error_result(error_code, error_message);
     }
 
-    auto factory = options.provider_factory
-        ? options.provider_factory
-        : VisionSubagentToolOptions::ProviderFactory(default_provider_factory);
+    auto factory = std::move(options.provider_factory);
+    if (!factory) {
+        factory = [catalog = config->desktop_catalog](const ModelProfile& selected) {
+            return default_provider_factory(selected, catalog);
+        };
+    }
 
     ChatMessage user;
     user.role = "user";
@@ -431,8 +428,8 @@ ToolImpl create_vision_analyze_tool(
     // 需要模型自我评估的软条件 —— 模型无从判断自己算不算"可靠",保守起见就会
     // 在自己已经能看图时照调不误(会话 20260830-024351-9599)。
     def.description =
-        "Analyze an image by making an internal one-shot call to a different saved "
-        "model tagged with the 'vision' capability. ONLY call this when the "
+        "Analyze an image with another vision-capable account or saved model. "
+        "ONLY call this when the "
         "'# Environment' section of the system prompt says "
         "'Active model can read images directly: No'. When it says Yes, you can see "
         "images yourself: read attached images directly, and use show_image to pull "
@@ -459,7 +456,7 @@ ToolImpl create_vision_analyze_tool(
             }},
             {"model_name", {
                 {"type", "string"},
-                {"description", "Optional saved model name. It must be tagged with the vision capability."}
+                {"description", "Optional name of an available vision model."}
             }}
         }},
         {"required", nlohmann::json::array({"prompt"})}
@@ -469,7 +466,22 @@ ToolImpl create_vision_analyze_tool(
     auto exec = [config_ptr, options = std::move(options)](
         const std::string& args_json,
         const ToolContext& ctx) -> ToolResult {
-        return execute_vision_analyze(args_json, ctx, config_ptr, options);
+        // 防止旧回合、显式 model_name 或直接调用绕过刚关闭的开关。持配置锁
+        // 只复制选模所需的快照，文件读取、认证和网络请求均在解锁后执行。
+        AppConfig snapshot;
+        {
+            std::shared_lock<std::shared_mutex> lock;
+            if (options.config_mutex) lock = std::shared_lock<std::shared_mutex>(*options.config_mutex);
+            if (!config_ptr->vision_subagent_enabled) {
+                return error_result("VISION_SUBAGENT_DISABLED",
+                                    "Vision delegation is disabled. Inspect images directly.");
+            }
+            snapshot.vision_subagent_enabled = true;
+            snapshot.saved_models = config_ptr->saved_models;
+            snapshot.desktop_catalog = config_ptr->desktop_catalog;
+            snapshot.openai.stream_timeout_ms = config_ptr->openai.stream_timeout_ms;
+        }
+        return execute_vision_analyze(args_json, ctx, &snapshot, options);
     };
     return ToolImpl{def, std::move(exec), /*is_read_only=*/true};
 }

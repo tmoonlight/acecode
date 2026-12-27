@@ -1,4 +1,5 @@
 #include "compact_checkpoint.hpp"
+#include "failed_turn_images.hpp"
 #include "session_history_recovery.hpp"
 #include "session_serializer.hpp"
 #include "request_context_record.hpp"
@@ -116,7 +117,8 @@ std::optional<CompactCheckpoint> decode_compact_checkpoint(const ChatMessage& ms
     return checkpoint;
 }
 
-std::vector<ChatMessage> provider_relevant_messages(const std::vector<ChatMessage>& messages) {
+static std::vector<ChatMessage> provider_relevant_messages(
+    const std::vector<ChatMessage>& messages, const FailedTurnImages& failed_images) {
     std::vector<ChatMessage> result;
     result.reserve(messages.size());
     std::size_t latest_snapshot = 0;
@@ -132,8 +134,13 @@ std::vector<ChatMessage> provider_relevant_messages(const std::vector<ChatMessag
         if (is_transcript_only_message(msg)) continue;
         if (!is_provider_role(msg.role)) continue;
         result.push_back(msg);
+        failed_images.omit_from(result.back());
     }
     return result;
+}
+
+std::vector<ChatMessage> provider_relevant_messages(const std::vector<ChatMessage>& messages) {
+    return provider_relevant_messages(messages, FailedTurnImages(messages));
 }
 
 std::vector<ChatMessage> reconstruct_effective_model_history(
@@ -159,19 +166,9 @@ ProviderHistoryRecoveryResult reconstruct_effective_model_history_with_recovery(
             provider_relevant_messages(raw_messages));
     }
 
-    for (std::size_t i = suffix_start; i < raw_messages.size(); ++i) {
-        const auto& msg = raw_messages[i];
-        if (is_compact_checkpoint_message(msg)) {
-            auto checkpoint = decode_compact_checkpoint(msg);
-            if (checkpoint.has_value()) {
-                effective = checkpoint->replacement_history;
-            }
-            continue;
-        }
-        auto one = provider_relevant_messages({msg});
-        effective.insert(effective.end(), one.begin(), one.end());
-    }
-    return recover_provider_history(provider_relevant_messages(effective));
+    // A timing record can be on either side of the last valid checkpoint.
+    effective.insert(effective.end(), raw_messages.begin() + suffix_start, raw_messages.end());
+    return recover_provider_history(provider_relevant_messages(effective, FailedTurnImages(raw_messages)));
 }
 
 } // namespace acecode

@@ -26,11 +26,19 @@ bool publish_live_config(AppConfig& live_config,
     const bool saved_models_changed = publish_saved_models_revision &&
         !saved_model_lists_equal(live_config.saved_models,
                                  persisted_config.saved_models);
+    const bool routing_changed =
+        live_config.vision_subagent_enabled != persisted_config.vision_subagent_enabled;
     auto catalog = live_config.desktop_catalog;
     live_config = persisted_config;
     live_config.desktop_catalog = std::move(catalog);
-    if (saved_models_changed) advance_saved_models_revision();
+    if (saved_models_changed || routing_changed) advance_saved_models_revision();
     return saved_models_changed;
+}
+
+void publish_vision_subagent_enabled(AppConfig& live_config, bool enabled) {
+    if (live_config.vision_subagent_enabled == enabled) return;
+    live_config.vision_subagent_enabled = enabled;
+    advance_saved_models_revision();
 }
 
 void publish_desktop_catalog(AppConfig& live_config,

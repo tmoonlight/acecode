@@ -1,4 +1,6 @@
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { catalogProviderBrand } from '../../i18n/modelCatalog.js';
 import { useSavedModelReorder } from './useSavedModelReorder.js';
 import { clsx } from '../../lib/format.js';
 import { filterSavedModels } from '../../lib/modelManager.js';
@@ -6,10 +8,12 @@ import { RefreshIcon, VsIcon } from '../Icon.jsx';
 import { ModelCapabilityIcons } from './ModelCapabilityIcons.jsx';
 import { ProviderIcon } from './ProviderIcon.jsx';
 
-function providerLabel(model) {
+function providerLabel(model, locale) {
   if (model.provider === 'copilot') return 'GitHub Copilot';
   if (model.provider === 'anthropic') return 'Anthropic';
   if (model.models_dev_provider_id === 'acemodel') return 'ACEModel';
+  const zh = locale === 'zh-CN' && catalogProviderBrand(model.models_dev_provider_id)?.zh;
+  if (zh) return zh;
   return model.models_dev_provider_id || 'OpenAI 兼容';
 }
 
@@ -25,6 +29,7 @@ function SavedModelRow({
   onEdit,
   onDelete,
 }) {
+  const { i18n } = useTranslation();
   const disabled = !!busy;
   return (
     <article
@@ -76,7 +81,7 @@ function SavedModelRow({
           )}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-fg-mute">
-          <span>{providerLabel(model)}</span>
+          <span>{providerLabel(model, i18n.language)}</span>
           <span aria-hidden="true">·</span>
           <span className="min-w-0 truncate" title={model.model}>{model.model}</span>
         </div>

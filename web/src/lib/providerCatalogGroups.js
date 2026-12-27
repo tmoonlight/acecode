@@ -1,3 +1,5 @@
+import { catalogProviderBrand } from '../i18n/modelCatalog.js';
+
 const FIRST_PARTY_PROVIDER_SPECS = Object.freeze([
   Object.freeze({ id: 'acemodel', label: 'ACEModel' }),
 ]);
@@ -37,7 +39,10 @@ export const PROVIDER_GROUP_ORDER = Object.freeze([
   'catalog',
 ]);
 
-export function providerDisplayName(provider) {
+// Automatic profile names also use this helper, without a display locale.
+export function providerDisplayName(provider, locale) {
+  const zh = locale === 'zh-CN' && catalogProviderBrand(provider?.id)?.zh;
+  if (zh) return zh;
   return FIRST_PARTY_PROVIDER_BY_ID.get(provider?.id)?.label
     || POPULAR_PROVIDER_BY_ID.get(provider?.id)?.label
     || provider?.name
@@ -45,13 +50,16 @@ export function providerDisplayName(provider) {
     || '';
 }
 
-function providerSearchText(provider) {
+export function providerSearchText(provider) {
+  const brand = catalogProviderBrand(provider?.id);
   return [
     providerDisplayName(provider),
     provider?.id,
     provider?.name,
     provider?.runtime_provider,
     provider?.models_dev_provider_id,
+    brand?.zh,
+    ...(brand?.aliases || []),
   ].filter(Boolean).join(' ').toLowerCase();
 }
 
@@ -74,6 +82,14 @@ export function groupCatalogProviders(providers, query = '') {
     popularItems.sort((left, right) => (
       POPULAR_PROVIDER_BY_ID.get(left.id).index - POPULAR_PROVIDER_BY_ID.get(right.id).index
     ));
+  }
+
+  // Keep substring matches (e.g. Moark), after direct brand matches (Ark).
+  const catalog = groups.get('catalog');
+  if (needle && catalog) {
+    const direct = (item) => catalogProviderBrand(item.id)?.aliases
+      .some((alias) => alias.toLowerCase() === needle) || false;
+    catalog.sort((left, right) => Number(direct(right)) - Number(direct(left)));
   }
 
   return PROVIDER_GROUP_ORDER

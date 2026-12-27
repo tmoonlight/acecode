@@ -1324,6 +1324,9 @@ static AppConfig load_config_from_path_once(
                 if (icj.contains("enabled") && icj["enabled"].is_boolean())
                     cfg.image_compression.enabled = icj["enabled"].get<bool>();
             }
+            if (const auto it = j.find("vision_subagent_enabled"); it != j.end() && it->is_boolean()) {
+                cfg.vision_subagent_enabled = it->get<bool>();
+            }
             if (j.contains("inline_visuals") && j["inline_visuals"].is_object()) {
                 const auto& ivj = j["inline_visuals"];
                 if (ivj.contains("enabled") && ivj["enabled"].is_boolean())
@@ -2627,6 +2630,9 @@ nlohmann::json build_config_json(const AppConfig& cfg) {
         if (!igj.empty()) j["image_generation"] = igj;
         if (cfg.image_compression != ImageCompressionConfig{}) {
             j["image_compression"] = {{"enabled", cfg.image_compression.enabled}};
+        }
+        if (cfg.vision_subagent_enabled != kDefaultVisionSubagentEnabled) {
+            j["vision_subagent_enabled"] = cfg.vision_subagent_enabled;
         }
         if (cfg.inline_visuals != InlineVisualsConfig{}) {
             j["inline_visuals"] = {{"enabled", cfg.inline_visuals.enabled}};

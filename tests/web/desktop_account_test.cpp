@@ -6,6 +6,7 @@
 #include "tool/image_generate/image_generation_policy.hpp"
 #include "provider/openai_responses_provider.hpp"
 #include "provider/provider_factory.hpp"
+#include "provider/vision_capability.hpp"
 #include "session_host/session_model_resolution.hpp"
 #include "session_host/session_registry.hpp"
 #include "permissions/permissions.hpp"
@@ -285,6 +286,42 @@ TEST(DesktopAccount, ManagedGptChatDefaultsAreScopedToTheAccountCatalog) {
     }
     ASSERT_EQ(cfg.saved_models.size(), 1u);
     EXPECT_TRUE(model_profiles_equal(cfg.saved_models.front(), manual));
+}
+
+TEST(DesktopAccount, ManagedVisionRoutingRespectsUserChoiceAndAccountRefresh) {
+    auto service = std::make_shared<FakeAccountService>();
+    service->sign_in(8);
+    service->models = Json::array({{{"id", "unknown-input"}, {"vision", false}}});
+    auto account = process(service);
+    AppConfig cfg;
+    SessionRegistryDeps deps;
+    deps.config = &cfg;
+    const auto sync = [&] {
+        ASSERT_EQ(account->command("sync")["account"]["id"], 8);
+        publish_desktop_catalog(cfg, account->catalog());
+        ASSERT_TRUE(cfg.saved_models.empty());
+    };
+    const auto expect_direct = [&](bool direct) {
+        const auto target = session_model_detail::resolve_target_for_name(
+            deps, "(acecode:8) unknown-input");
+        ASSERT_TRUE(target.profile);
+        EXPECT_FALSE(model_profile_has_vision(*target.profile));
+        const auto provider = create_provider_from_entry(*target.profile, target.config.get());
+        ASSERT_TRUE(provider);
+        EXPECT_EQ(provider->supports_vision(), direct);
+    };
+    sync();
+    EXPECT_TRUE(runtime_vision_profiles(cfg).empty());
+    expect_direct(true);
+    service->models.push_back({{"id", "known-visual"}, {"vision", true}});
+    sync();
+    ASSERT_EQ(runtime_vision_profiles(cfg).size(), 1u);
+    expect_direct(false);
+    publish_vision_subagent_enabled(cfg, false);
+    sync();
+    expect_direct(true);
+    publish_vision_subagent_enabled(cfg, true);
+    expect_direct(false);
 }
 
 TEST(DesktopAccount, ManagedGptUsesServerEffortsAndValidatesSessionChoices) {

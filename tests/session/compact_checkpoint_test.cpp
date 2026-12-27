@@ -9,6 +9,7 @@
 #include "session/session_rewind.hpp"
 #include "session/session_serializer.hpp"
 #include "session/session_user_message_search.hpp"
+#include "session/turn_timing.hpp"
 #include "utils/uuid.hpp"
 
 #include <cstdint>
@@ -161,6 +162,51 @@ TEST(CompactCheckpoint, RoundTripsUnsignedWindowNumberWithoutOverflow) {
     ASSERT_TRUE(decoded.has_value());
     EXPECT_EQ(decoded->window_number,
               std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST(CompactCheckpoint, FailedImagesStayOutOfLiveAndReconstructedHistory) {
+    const nlohmann::json attachment = {{"kind", "image"}, {"id", "same-upload"}};
+    const nlohmann::json image = {{"type", "image"}, {"attachment", attachment}};
+    auto success = msg("user", "earlier");
+    success.uuid = "success";
+    success.content_parts = nlohmann::json::array({image});
+    auto failed = msg("user", "keep my question");
+    failed.uuid = "failed";
+    failed.content_parts = nlohmann::json::array({
+        {{"type", "text"}, {"text", failed.content}}, image, image,
+        {{"type", "file"}, {"attachment", {{"kind", "file"}, {"id", "notes"}}}},
+        {{"type", "file"}, {"attachment", attachment}}});
+    failed.metadata = {{"attachments", nlohmann::json::array({attachment, {{"kind", "file"}}})}};
+    auto steer = msg("user", "");
+    steer.uuid = "steer";
+    steer.metadata = {{"turn_steer", true}, {"turn_id", failed.uuid}};
+    steer.content_parts = nlohmann::json::array({image});
+    auto timing = acecode::make_turn_timing_message({failed.uuid, 1, 2, 1, "error"}, "");
+    auto resend = success;
+    resend.uuid = "resend";
+    const auto check = [&](const std::vector<acecode::ChatMessage>& projected) {
+        ASSERT_EQ(projected.size(), 4u);
+        EXPECT_EQ(projected[0].content_parts, success.content_parts);
+        EXPECT_EQ(projected[1].content, failed.content);
+        ASSERT_EQ(projected[1].content_parts.size(), 2u);
+        EXPECT_EQ(projected[1].content_parts[0]["text"], failed.content);
+        EXPECT_EQ(projected[1].content_parts[1]["attachment"]["id"], "notes");
+        EXPECT_EQ(projected[1].metadata["attachments"].size(), 1u);
+        EXPECT_TRUE(projected[2].content_parts.empty());
+        EXPECT_FALSE(projected[2].content.empty());
+        EXPECT_EQ(projected[3].content_parts, resend.content_parts);
+    };
+    std::vector<acecode::ChatMessage> raw{success, failed, steer, timing, resend};
+    check(acecode::provider_relevant_messages(raw));
+    check(acecode::reconstruct_effective_model_history(raw));
+    EXPECT_EQ(raw[1].content_parts.size(), 5u);
+    acecode::CompactCheckpoint checkpoint;
+    checkpoint.replacement_history = {success, failed, steer};
+    const auto encoded = acecode::encode_compact_checkpoint(checkpoint);
+    check(acecode::reconstruct_effective_model_history({encoded, timing, resend}));
+    check(acecode::reconstruct_effective_model_history({timing, encoded, resend}));
+    raw.push_back(acecode::make_turn_timing_message({failed.uuid, 3, 4, 1, "completed"}, ""));
+    EXPECT_EQ(acecode::provider_relevant_messages(raw)[1].content_parts, failed.content_parts);
 }
 
 TEST(CompactCheckpoint, ProviderRelevantMessagesFiltersHiddenRows) {

@@ -174,6 +174,9 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
 
     // 模型列表结构变化时推进 revision,已打开的会话在下一次请求前重建 Provider;
     // 只改内存不推进,会话会一直拿旧 key / 旧地址调用。
+    const auto vision = j.find("vision_subagent_enabled");
+    publish_vision_subagent_enabled(cfg, vision != j.end() && vision->is_boolean()
+        ? vision->get<bool>() : kDefaultVisionSubagentEnabled);
     publish_live_saved_models(cfg, std::move(next.saved_models));
     cfg.default_model_name = std::move(next.default_model_name);
     cfg.default_permission_mode = std::move(next.default_permission_mode);

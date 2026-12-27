@@ -207,18 +207,19 @@ run('small context retry notice shows the retry cap', () => {
 });
 
 // 场景：带内联图片的请求被服务端判超限，恢复链把图片改成文件引用后重试。
-// 期望：中英文都说明撤下了几张图、文件仍保留，并提示检查模型的「视觉」标签。
+// 期望：中英文都说明撤下了几张图、文件仍保留，不让账号用户去修改视觉标签。
 // 回归表现：不能看图的模型被误标视觉时，用户只看到反复的「上下文过大」，不知道是图片的问题。
-run('withheld inline image notice explains the vision tag', () => {
+run('withheld inline image notice avoids unavailable model settings', () => {
   const message = notice('context_images_withheld', { images: 1 });
   const cn = presentSystemNotice(message, zh);
   const english = presentSystemNotice(message, en);
   assert.equal(cn.title, '图片已改为文件引用');
   assert.equal(english.title, 'Images replaced with file references');
   assert.match(cn.text, /已把 1 张图片改为文件引用/);
-  assert.match(cn.text, /「视觉」标签/);
+  assert.match(cn.text, /图片文件仍保留/);
+  assert.doesNotMatch(cn.text, /「视觉」标签/);
   assert.match(english.text, /Replaced 1 image\(s\) with file references/);
-  assert.match(english.text, /Vision tag/);
+  assert.doesNotMatch(english.text, /Vision tag/);
   for (const text of [cn.text, english.text]) assert.doesNotMatch(text, /\{\{|Original fallback/);
 });
 

@@ -51,6 +51,7 @@ import './developerMode.test.js';
 import './toolPreamble.test.js';
 import './workMode.test.js';
 import './imageCompression.test.js';
+import './visionSubagentSettings.test.js';
 import './inlineVisuals.test.js';
 import './inlineVisualFrame.test.js';
 import './inlineVisualLibraries.test.js';

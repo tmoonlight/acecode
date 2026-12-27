@@ -1,6 +1,7 @@
 #include "web/server_impl.hpp"
 #include "web/handlers/image_compression_handler.hpp"
 #include "config/config_mutation.hpp"
+#include "config/saved_models_revision.hpp"
 #include "image/image_processor.hpp"
 
 namespace acecode::web {
@@ -17,6 +18,43 @@ void WebServer::Impl::register_image_compression() {
         response.body = body.dump();
         return with_cors(req, std::move(response));
     };
+
+    // 与图片压缩独立，只有成功写入配置后才切换已打开会话的识图路由。
+    CROW_ROUTE(app, "/api/config/vision-subagent").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req) { return cors_preflight(req); });
+
+    CROW_ROUTE(app, "/api/config/vision-subagent").methods(crow::HTTPMethod::GET)
+    ([this, respond](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (!deps.app_config) return respond(req, 503, {{"error", "UNAVAILABLE"}});
+        // 不同工作区由独立 daemon 服务。刚切到另一工作区就打开设置时，
+        // 也要读到上个工作区的选择，不能等到用户发消息才更新。
+        std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
+        sync_model_config_from_disk_locked();
+        return respond(req, 200, {{"enabled", deps.app_config->vision_subagent_enabled}});
+    });
+
+    CROW_ROUTE(app, "/api/config/vision-subagent").methods(crow::HTTPMethod::PUT)
+    ([this, respond](const crow::request& req) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (!deps.app_config) return respond(req, 503, {{"error", "UNAVAILABLE"}});
+        const auto body = json::parse(req.body, nullptr, false);
+        if (body.is_discarded()) return respond(req, 400, {{"error", "BAD_JSON"}});
+        if (!body.contains("enabled") || !body["enabled"].is_boolean()) {
+            return respond(req, 400, {{"error", "BAD_REQUEST"}, {"message", "enabled must be a boolean"}});
+        }
+        const bool enabled = body["enabled"].get<bool>();
+        std::lock_guard<std::shared_mutex> config_lock(app_config_mu);
+        const auto result = mutate_config(
+            [enabled](AppConfig& cfg, std::string&) {
+                if (cfg.vision_subagent_enabled == enabled) return false;
+                cfg.vision_subagent_enabled = enabled;
+                return true;
+            }, deps.config_path, deps.app_config);
+        if (!result.ok) return respond(req, 500, {{"error", "CONFIG_FAILED"}});
+        publish_vision_subagent_enabled(*deps.app_config, result.config.vision_subagent_enabled);
+        return respond(req, 200, {{"enabled", deps.app_config->vision_subagent_enabled}});
+    });
 
     CROW_ROUTE(app, "/api/config/image-compression").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req) { return cors_preflight(req); });

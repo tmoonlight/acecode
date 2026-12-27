@@ -29,7 +29,7 @@ TurnRunner::TurnRunner(TurnRunnerServices s, TurnRunnerOptions options)
       suggestion_threshold_(s.suggestion_threshold), options_(std::move(options)),
       requests_(boundary_, security_, source_, context_window_, session_, tools_,
                 permissions_, history_, s.requests, hooks_),
-      finalizer_({history_, transcript_, outcome_, gate_, goal_, hooks_, activity_,
+      finalizer_({history_, transcript_, outcome_, gate_, goal_, hooks_, activity_, side_questions_,
                   events_, callbacks_, tools_, source_.tool_policy, busy_, abort_, interrupt_, session_}) {}
 
 CompactionInputs TurnRunner::compaction_inputs(

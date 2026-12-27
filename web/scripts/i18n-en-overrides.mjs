@@ -1,6 +1,12 @@
 // Human-reviewed product terminology and phrases where generic machine
 // translation is ambiguous without ACECode context.
 export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
+  '子代理识图': 'Vision subagent',
+  'vision subagent vision_analyze 看图 视觉 图片识别': 'vision subagent vision_analyze image recognition',
+  '子代理识图帮助': 'Vision subagent help',
+  '当当前模型不支持视觉时询问其他支持视觉的模型。': 'Ask another model that supports vision when the current model cannot read images.',
+  '读取子代理识图设置失败': 'Could not load the vision subagent setting',
+  '保存子代理识图设置失败': 'Could not save the vision subagent setting',
   '输入倍率': 'Input rate',
   '没有匹配的模型': 'No matching models',
   '配置自定义模型': 'Configure custom models',

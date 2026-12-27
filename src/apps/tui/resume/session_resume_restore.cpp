@@ -1,6 +1,7 @@
 #include "session_resume_restore.hpp"
 
 #include "session/compact_checkpoint.hpp"
+#include "session/failed_turn_images.hpp"
 #include "session/request_context_record.hpp"
 #include "session_replay.hpp"
 #include "tool/file_state_restore.hpp"
@@ -41,7 +42,8 @@ latest_valid_compact_checkpoint(const std::vector<ChatMessage>& messages) {
 }
 
 void append_agent_model_messages(const std::vector<ChatMessage>& messages,
-                                 AgentLoop& agent_loop) {
+                                 AgentLoop& agent_loop,
+                                 const FailedTurnImages& failed_images) {
     for (std::size_t i = 0; i < messages.size(); ++i) {
         const auto& msg = messages[i];
         if (is_request_context_metadata(msg) && !is_request_context_record(msg)) continue;
@@ -63,7 +65,12 @@ void append_agent_model_messages(const std::vector<ChatMessage>& messages,
             continue;
         }
 
-        if (is_llm_role(msg.role) && !is_transcript_only_message(msg)) {
+        if (!is_llm_role(msg.role) || is_transcript_only_message(msg)) continue;
+        if (failed_images.excludes(msg)) {
+            auto copy = msg;
+            failed_images.omit_from(copy);
+            agent_loop.push_message(copy);
+        } else {
             agent_loop.push_message(msg);
         }
     }
@@ -78,16 +85,17 @@ void append_resumed_session_messages(const std::vector<ChatMessage>& messages,
     restore_file_tool_state_from_messages(messages, agent_loop.cwd());
 
     agent_loop.clear_messages();
+    const FailedTurnImages failed_images(messages);
     if (auto checkpoint = latest_valid_compact_checkpoint(messages)) {
-        append_agent_model_messages(checkpoint->second.replacement_history, agent_loop);
+        append_agent_model_messages(checkpoint->second.replacement_history, agent_loop, failed_images);
         if (checkpoint->first + 1 < messages.size()) {
             std::vector<ChatMessage> suffix(
                 messages.begin() + static_cast<std::ptrdiff_t>(checkpoint->first + 1),
                 messages.end());
-            append_agent_model_messages(suffix, agent_loop);
+            append_agent_model_messages(suffix, agent_loop, failed_images);
         }
     } else {
-        append_agent_model_messages(messages, agent_loop);
+        append_agent_model_messages(messages, agent_loop, failed_images);
     }
 
     std::vector<ChatMessage> replay_buffer;

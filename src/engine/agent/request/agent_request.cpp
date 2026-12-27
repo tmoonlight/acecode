@@ -47,6 +47,12 @@ agent::RequestContextSource AgentLoop::capture_request_source() const {
     }
     // 蜂群模式两套协作工具互斥:按本回合捕获的模式隐藏另一套(schema 与执行同一谓词)。
     snapshot.tool_policy.hidden_builtin_tools = swarm_mode_hidden_tools(snapshot.swarm.mode);
+    // 同一个回合策略管工具表、系统提示和执行。即使历史里有旧调用或工具别名，
+    // 关闭子代理识图后也不能再把图片交给其他模型。
+    if (!snapshot.prompt_config.vision_subagent_enabled) {
+        snapshot.tool_policy.hidden_builtin_tools.emplace(
+            "vision_analyze", "Vision delegation is disabled. Inspect images directly.");
+    }
     // 定时任务的执行会话(含其子代理)不能再建定时任务:任务内容里残留的
     // 「建立定时任务…」会让每次执行再派生新任务。同一谓词管 schema 与执行。
     if (snapshot.loop.active) {
