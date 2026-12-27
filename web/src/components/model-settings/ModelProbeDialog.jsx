@@ -1,8 +1,10 @@
 import { isDismissShortcut } from '../../lib/shortcutBindings.js';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { catalogModelDisplayName } from '../../i18n/modelCatalog.js';
 import { clsx } from '../../lib/format.js';
 import { formatModelTokenLimit } from '../../lib/modelSettings.js';
-import { splitModelIds } from '../../lib/modelManager.js';
+import { filterProviderModels, splitModelIds } from '../../lib/modelManager.js';
 import { Modal } from '../Modal.jsx';
 import { RefreshIcon, VsIcon } from '../Icon.jsx';
 
@@ -17,6 +19,7 @@ export function ModelProbeDialog({
   onConfirm,
   onClose,
 }) {
+  const { i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const [selectedModelIds, setSelectedModelIds] = useState([]);
 
@@ -28,14 +31,7 @@ export function ModelProbeDialog({
     setSelectedModelIds(allowMultiple ? matchedIds : matchedIds.slice(0, 1));
   }, [allowMultiple, initialModelIds, models, status]);
 
-  const displayedModels = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-    if (!normalizedQuery) return models;
-    return models.filter((model) => (
-      model.id.toLowerCase().includes(normalizedQuery)
-        || String(model.name || '').toLowerCase().includes(normalizedQuery)
-    ));
-  }, [models, query]);
+  const displayedModels = useMemo(() => filterProviderModels(models, query), [models, query]);
 
   const toggleModel = (modelId) => {
     setSelectedModelIds((current) => {
@@ -178,7 +174,7 @@ export function ModelProbeDialog({
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[11px] font-normal text-fg">
-                      {model.name || model.id}
+                      {catalogModelDisplayName(model, i18n.language)}
                     </span>
                     <span className="block truncate text-[10px] text-fg-mute">{model.id}</span>
                   </span>

@@ -4,6 +4,8 @@ import { normalizeModelReasoning } from './modelReasoning.js';
 // 保持一致;后端是真值源,前端不重复实现复杂分支。
 
 import { expandModelAliases } from './modelAlias.js';
+import { providerSearchText } from './providerCatalogGroups.js';
+import { modelFamilyAliases, modelFamilyQuery } from '../i18n/modelCatalog.js';
 
 export const MODEL_CAPABILITY_OPTIONS = [
   {
@@ -263,21 +265,27 @@ export function filterModelIds(models, query) {
   });
 }
 
-export function filterProviderModels(models, query) {
-  const list = Array.isArray(models) ? models : [];
-  const terms = String(query || '')
+function modelSearchTerms(query) {
+  return String(query || '')
     .trim()
     .toLowerCase()
     .split(/\s+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((term) => ({ term, family: modelFamilyQuery(term) }));
+}
+
+function matchesModelTerms(terms, model, fields) {
+  const aliases = modelFamilyAliases(model);
+  const text = [...fields, ...aliases].filter(Boolean).join(' ').toLowerCase();
+  return terms.every(({ term, family }) => text.includes(term)
+    || (family && aliases.includes(family.alias) && text.includes(family.text)));
+}
+
+export function filterProviderModels(models, query) {
+  const list = Array.isArray(models) ? models : [];
+  const terms = modelSearchTerms(query);
   if (terms.length === 0) return list;
-  return list.filter((model) => {
-    const haystack = [model?.id, model?.name]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    return terms.every((term) => haystack.includes(term));
-  });
+  return list.filter((model) => matchesModelTerms(terms, model, [model?.id, model?.name]));
 }
 
 export function capabilitySearchText(capabilities) {
@@ -295,21 +303,15 @@ export function capabilitySearchText(capabilities) {
 
 export function filterSavedModels(models, query) {
   const list = Array.isArray(models) ? models : [];
-  const terms = String(query || '')
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const terms = modelSearchTerms(query);
   if (terms.length === 0) return list;
-  return list.filter((model) => {
-    const haystack = [
-      model?.name,
-      model?.provider,
-      model?.model,
-      capabilitySearchText(model?.capabilities),
-    ].filter(Boolean).join(' ').toLowerCase();
-    return terms.every((term) => haystack.includes(term));
-  });
+  return list.filter((model) => matchesModelTerms(terms, { id: model?.model }, [
+    model?.name,
+    model?.provider,
+    model?.model,
+    providerSearchText({ id: model?.models_dev_provider_id }),
+    capabilitySearchText(model?.capabilities),
+  ]));
 }
 
 export function canDeleteSavedModel({ name = '', busy = false } = {}) {

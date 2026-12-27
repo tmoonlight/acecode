@@ -1,4 +1,5 @@
 #include "side_question_service.hpp"
+#include "session/failed_turn_images.hpp"
 #include "utils/text.hpp"
 
 #include <algorithm>
@@ -70,6 +71,13 @@ void SideQuestionService::publish(const std::vector<ChatMessage>& messages) {
     std::lock_guard<std::mutex> lock(state_->context_mu);
     state_->context = messages;
     state_->published = true;
+}
+
+void SideQuestionService::omit_failed_turn_images(const std::string& turn_id) {
+    // A side question can arrive before the next main request replaces the snapshot.
+    const FailedTurnImages failed_images(turn_id);
+    std::lock_guard<std::mutex> lock(state_->context_mu);
+    for (auto& message : state_->context) failed_images.omit_from(message);
 }
 
 bool SideQuestionService::has_context() const {

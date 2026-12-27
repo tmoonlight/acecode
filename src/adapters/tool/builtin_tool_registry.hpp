@@ -31,7 +31,8 @@
 
 namespace acecode {
 
-inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig& config) {
+inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig& config,
+                                           std::shared_mutex* config_mutex = nullptr) {
     tools.register_tool(create_bash_tool());
     tools.register_tool(create_stop_background_task_tool());
     tools.register_tool(create_file_read_tool());
@@ -60,7 +61,9 @@ inline void register_session_builtin_tools(ToolExecutor& tools, const AppConfig&
     tools.register_tool(create_exit_plan_mode_tool());
     tools.register_tool(create_enter_worktree_tool(config.worktree));
     tools.register_tool(create_exit_worktree_tool());
-    tools.register_tool(create_vision_analyze_tool(config));
+    VisionSubagentToolOptions vision_options;
+    vision_options.config_mutex = config_mutex;
+    tools.register_tool(create_vision_analyze_tool(config, std::move(vision_options)));
     // 图像生成:端点配不出来就不注册 —— 注册一个必然失败的工具
     // 只会让模型反复调用反复失败。
     if (auto image_tool = create_image_generate_tool(config)) {

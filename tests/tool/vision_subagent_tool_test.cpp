@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include "config/config.hpp"
+#include "provider/provider_factory.hpp"
+#include "provider/vision_capability.hpp"
 #include "session/attachment_store.hpp"
 #include "session/session_manager.hpp"
 #include "session/session_storage.hpp"
@@ -129,6 +131,60 @@ TEST(VisionSubagentTool, ProviderFailureIsNotReportedAsSuccessfulObservation) {
     const auto output = nlohmann::json::parse(result.output);
     EXPECT_EQ(output["error"], "PROVIDER_ERROR");
     EXPECT_EQ(output["message"], "upstream rejected image");
+}
+
+TEST(VisionSubagentTool, AccountOnlyCatalogIsEligibleOnceAndDisabledCallsNeverReachFactory) {
+    auto catalog = std::make_shared<acecode::DesktopCatalog>();
+    catalog->access_token = [](const std::string&) { return acecode::DesktopAccessToken{}; };
+    auto profile = model_profile("(acecode:42) visual", {"vision"});
+    profile.api_key.clear();
+    profile.model = "visual";
+    profile.base_url = acecode::DesktopCatalog::endpoint;
+    profile.api_protocol = "responses";
+    catalog->profiles = {profile};
+    acecode::AppConfig cfg;
+    cfg.vision_subagent_enabled = true;
+    cfg.desktop_catalog = catalog;
+    ASSERT_TRUE(acecode::has_any_runtime_vision_model(cfg));
+    auto merged = cfg;
+    merged.saved_models = catalog->profiles;
+    EXPECT_EQ(acecode::runtime_vision_profiles(merged).size(), 1u);
+    // Construction only. Every actual invocation uses the in-memory stub.
+    ASSERT_NE(acecode::create_provider_from_entry(profile, &cfg), nullptr);
+    EXPECT_EQ(acecode::create_provider_from_entry(profile), nullptr);
+    auto capture = std::make_shared<CapturingProvider>();
+    acecode::VisionSubagentToolOptions options;
+    options.provider_factory = [capture](const acecode::ModelProfile& selected) {
+        EXPECT_EQ(selected.model, "visual");
+        return capture;
+    };
+    auto tool = acecode::create_vision_analyze_tool(cfg, options);
+    acecode::ToolContext ctx;
+    ctx.active_provider_name = "openai";
+    ctx.active_model_id = "chat";
+    ctx.active_model_can_read_images = false;
+    nlohmann::json args = {{"prompt", "inspect"}, {"attachment", {
+        {"id", "a"}, {"session_id", "s"}, {"name", "x.png"}, {"kind", "image"},
+        {"mime_type", "image/png"}, {"path", "x.png"}, {"blob_url", "/b"}, {"size_bytes", 1}}}};
+    auto result = tool.execute(args.dump(), ctx);
+    ASSERT_TRUE(result.success) << result.output;
+    ASSERT_EQ(capture->messages_.size(), 1u);
+    capture->messages_.clear();
+    ctx.active_model_id = profile.model;
+    ctx.active_model_can_read_images = true;
+    args["model_name"] = profile.name;
+    result = tool.execute(args.dump(), ctx);
+    EXPECT_EQ(nlohmann::json::parse(result.output)["error"], "ACTIVE_MODEL_HAS_VISION");
+    ctx.active_model_id = "chat";
+    ctx.active_model_can_read_images = false;
+    cfg.vision_subagent_enabled = false;
+    for (const auto& name : {std::string{}, profile.name}) {
+        args["model_name"] = name;
+        result = tool.execute(args.dump(), ctx);
+        EXPECT_FALSE(result.success);
+        EXPECT_EQ(nlohmann::json::parse(result.output)["error"], "VISION_SUBAGENT_DISABLED");
+        EXPECT_TRUE(capture->messages_.empty());
+    }
 }
 
 TEST(VisionSubagentTool, MissingVisionModelFailsClearly) {

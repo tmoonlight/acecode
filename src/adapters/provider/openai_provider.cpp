@@ -721,9 +721,7 @@ std::string gated_image_fallback_text(const std::vector<AttachmentRecord>& image
         oss << "\nUse the vision_analyze tool (pass attachment_id or image_path) to "
                "inspect the image(s) with a vision-capable model.";
     } else {
-        oss << "\nNo saved model is tagged with the 'vision' capability, so the "
-               "image(s) cannot be analyzed. Configure a saved model with the vision "
-               "capability to enable image analysis.";
+        oss << "\nNo other vision model is available. If needed, ask the user for details in text.";
     }
     return oss.str();
 }

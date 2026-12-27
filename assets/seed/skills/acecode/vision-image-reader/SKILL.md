@@ -47,7 +47,7 @@ system prompt 的 `# Environment` 段有一行:
 
 - 当前模型不能看图时,如果消息里带了图片附件,主模型会收到一段说明而不是图片本身,提示用 `vision_analyze` 分析。按这个提示走即可。
 - 如果返回 `ACTIVE_MODEL_HAS_VISION`,说明你自己就能看图。不要重试、不要换模型名再试 —— 直接读会话里的图片,或用 `show_image` 把磁盘上的图片拉进上下文。
-- 如果 `vision_analyze` 返回 `NO_VISION_MODEL`(没有可用视觉模型),提示用户到模型设置里给一个保存模型勾选 `视觉` 能力,不要反复重试。
+- 只有工具列表包含 `vision_analyze` 时才可委托。收到 `VISION_SUBAGENT_DISABLED` 或 `NO_VISION_MODEL` 后停止委托。若仍需图片内容，请用户补充相关文字，不要要求用户修改模型的视觉标签。
 - 如果返回 `NO_IMAGE_ATTACHMENT`(没有图片附件),请用户上传图片,或提供明确的 `attachment_id` / `image_path`。
 - 只有图片文件才能传给 `vision_analyze`:`image_path` 指向不存在的路径、目录、超大文件或非图片文件(包括 PDF、SVG 等非栅格图)会被清晰拒绝。不要把普通文档 / 二进制文件当成视觉输入。
 - 对多图任务,分别调用工具读取每张图,再在主会话中综合结果。

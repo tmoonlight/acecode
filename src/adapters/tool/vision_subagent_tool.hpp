@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <shared_mutex>
 
 namespace acecode {
 
@@ -19,6 +20,9 @@ struct VisionSubagentToolOptions {
     // invocation. Injected factories must own all captured dependencies.
     ProviderFactory provider_factory;
     IndexChooser choose_index;
+    // Nullable, borrowed for synchronous snapshots. The daemon owns this lock
+    // and its configuration for the lifetime of the tool registry.
+    std::shared_mutex* config_mutex = nullptr;
 };
 
 ToolImpl create_vision_analyze_tool(

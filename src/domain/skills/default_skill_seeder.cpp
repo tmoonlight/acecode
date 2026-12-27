@@ -1265,7 +1265,7 @@ const std::vector<DefaultSkillSeed>& default_skill_seeds() {
         {"acecode-release", "acecode:acecode-release@2026-12-25.1",
          fs::path("acecode") / "acecode-release"},
         {"vision-image-reader",
-         "acecode:vision-image-reader@2026-05-28",
+         "acecode:vision-image-reader@2026-12-27.1",
          fs::path("acecode") / "vision-image-reader"},
         {"ai-theme",
          "acecode:ai-theme@2026-09-15.3",

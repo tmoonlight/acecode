@@ -17,6 +17,7 @@ import {
 } from './modelManager.js';
 import { autoModelAliasForSelection, uniqueModelAlias } from './modelAlias.js';
 import { providerDisplayName } from './providerCatalogGroups.js';
+import { modelFamilyAliases, modelFamilyQuery } from '../i18n/modelCatalog.js';
 
 export const MODEL_CATALOG_QUERY_LIMIT = 50;
 export const MODEL_ENDPOINT_MODES = ['base_url', 'full_url'];
@@ -404,6 +405,30 @@ export function normalizeProviderModelQuery(payload, expectedProviderId = '') {
     limit: optionalPositiveInteger(value.limit, 'provider model response.limit')
       || MODEL_CATALOG_QUERY_LIMIT,
   };
+}
+
+// Search the local catalog before its page limit is applied. Literal hits
+// take priority, including custom IDs which already contain Chinese text.
+export async function queryCatalogModels(apiClient, providerId, query, currentId) {
+  const lookup = async (text, limit) => {
+    const response = await apiClient.queryModelCatalog(providerId, text, limit);
+    return normalizeProviderModelQuery(response, providerId).models;
+  };
+  const text = query.trim();
+  const models = await lookup(text, MODEL_CATALOG_QUERY_LIMIT);
+  const family = modelFamilyQuery(text);
+  if (family && models.length < MODEL_CATALOG_QUERY_LIMIT) {
+    const matches = await lookup(family.text, MODEL_CATALOG_QUERY_LIMIT);
+    models.push(...matches.filter((model) => modelFamilyAliases(model).includes(family.alias)));
+  } else if (!text && currentId && !models.some((model) => model.id === currentId)) {
+    models.push(...await lookup(currentId, 1));
+  }
+  const unique = new Map();
+  for (const model of models) {
+    if (!unique.has(model.id)) unique.set(model.id, model);
+    if (text && unique.size === MODEL_CATALOG_QUERY_LIMIT) break;
+  }
+  return [...unique.values()];
 }
 
 export function normalizeSampling(value, label) {

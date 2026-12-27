@@ -8,7 +8,7 @@ import { InviteClipboardSetting } from './InviteClipboardSetting.jsx';
 // 后端真实接入的 section:常规 (权限模式) / 外观 (主题) / 配置 / 个性化 / 技能 / 模型 / 工具。
 // MCP 配置按公共/项目范围通过 API 校验、持久化并应用到运行时。
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../theme.jsx';
 import { ThemeCards } from './ThemeCards.jsx';
@@ -19,6 +19,7 @@ import { api } from '../lib/api.js';
 import { normalizeToolPreambleState } from '../lib/toolPreamble.js';
 import { normalizeCustomInstructions } from '../lib/customInstructions.js';
 import { imageCompressionEnabled, imageCompressionUpdate } from '../lib/imageCompression.js';
+import { visionSubagentSettingsStore } from '../lib/visionSubagentSettings.js';
 import { inlineVisualsEnabled, inlineVisualsUpdate } from '../lib/inlineVisuals.js';
 import {
   WORK_MODES,
@@ -615,6 +616,32 @@ export function SettingsPage({
 // 真实接入:默认权限模式(api.getDefaultPermissionMode / setDefaultPermissionMode)、
 // Daemon 状态(/api/health 透传 health prop)、工作模式(= daemon 的具体进度提示
 // 开关,lib/workMode.js)。
+
+function VisionSubagentSetting() {
+  const store = visionSubagentSettingsStore(api);
+  const { enabled, loading, saving, error } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const helpId = useId();
+  useEffect(() => { void store.load(); }, [store]);
+
+  return (
+    <div className="flex flex-col px-3.5 py-2.5 rounded-md bg-surface border border-border mb-2" aria-busy={loading || saving}>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-1.5">
+          <div className="text-[13px] font-normal">子代理识图</div>
+          <span className="ace-help-tip" tabIndex={0} aria-label="子代理识图帮助" aria-describedby={helpId}>
+            <VsIcon name="help" size={14} />
+            <span id={helpId} role="tooltip" className="ace-help-tip-bubble">当当前模型不支持视觉时询问其他支持视觉的模型。</span>
+          </span>
+        </div>
+        <Toggle on={enabled === true} disabled={loading || enabled === null} onChange={store.set} ariaLabel="子代理识图" />
+      </div>
+      {error && <div role="alert" className="mt-1 text-[12px] text-danger">
+        {error === 'load' ? '读取子代理识图设置失败' : '保存子代理识图设置失败'}
+        <button type="button" className="ml-2 hover:underline" onClick={store.retry}>重试</button>
+      </div>}
+    </div>
+  );
+}
 
 function SectionGeneral({
   health,
@@ -1328,6 +1355,7 @@ function SectionGeneral({
           />
         </div>
       </div>
+      <VisionSubagentSetting />
       <SideChatRetentionSettings value={sideChatRetention} onChange={onSideChatRetentionChange} />
 
       <div className="h-px bg-border my-5" />

@@ -455,8 +455,9 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     // 后台压缩旧版本留下的超大轨迹文件;只碰数据目录里的文件,不依赖别的服务。
     acecode::TrajectoryMaintenance trajectory_maintenance(acecode::get_acecode_dir());
 
+    std::shared_mutex app_config_mu;
     acecode::ToolExecutor tools;
-    acecode::register_session_builtin_tools(tools, cfg_mut);
+    acecode::register_session_builtin_tools(tools, cfg_mut, &app_config_mu);
     // daemon 用 async 版本(走 ToolContext::ask_user_questions → AskUserQuestionPrompter
     // → WS question_request)。TUI 工厂版需要 TuiState/ScreenInteractive,这里没有。
     tools.register_tool(acecode::create_ask_user_question_tool_async(
@@ -492,7 +493,6 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     template_perm.set_mode(permission_mode_from_config(cfg_mut.default_permission_mode));
     if (opts.dangerous) template_perm.set_dangerous(true);
 
-    std::shared_mutex app_config_mu;
     const std::string config_path =
         acecode::path_to_utf8(acecode::path_from_utf8(acecode::get_acecode_dir()) / "config.json");
     acecode::SessionRegistryDeps reg_deps;

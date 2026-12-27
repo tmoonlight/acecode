@@ -11,6 +11,7 @@
 
 #include "config/config.hpp"
 #include "config/model_config_refresh.hpp"
+#include "config/saved_models_revision.hpp"
 #include "image/image_processor.hpp"
 
 #include <chrono>
@@ -91,6 +92,29 @@ TEST_F(ConfigImageCompression, RefreshAppliesHandEditedSwitch) {
     acecode::refresh_model_config_if_changed(cfg, path.string());
     EXPECT_TRUE(cfg.image_compression.enabled);
     EXPECT_TRUE(acecode::image::model_image_compression_enabled());
+}
+
+TEST_F(ConfigImageCompression, VisionDelegationRoundTripsAndRefreshesExistingBindings) {
+    auto cfg = load(nlohmann::json::object());
+    EXPECT_TRUE(cfg.vision_subagent_enabled);
+    EXPECT_TRUE(load({{"vision_subagent_enabled", "false"}}).vision_subagent_enabled);
+    cfg.vision_subagent_enabled = false;
+    acecode::save_config(cfg, path.string());
+    EXPECT_EQ(saved_json().at("vision_subagent_enabled"), false);
+    EXPECT_FALSE(acecode::load_config_from_path(path.string(), false).vision_subagent_enabled);
+
+    acecode::AppConfig other;
+    const auto before = acecode::current_saved_models_revision();
+    ASSERT_TRUE(acecode::refresh_model_config_if_changed(other, path.string()));
+    EXPECT_FALSE(other.vision_subagent_enabled);
+    EXPECT_GT(acecode::current_saved_models_revision(), before);
+    const auto after = acecode::current_saved_models_revision();
+    ASSERT_TRUE(acecode::refresh_model_config_if_changed(other, path.string()));
+    EXPECT_EQ(acecode::current_saved_models_revision(), after);
+    write(nlohmann::json::object());
+    ASSERT_TRUE(acecode::refresh_model_config_if_changed(other, path.string()));
+    EXPECT_TRUE(other.vision_subagent_enabled);
+    EXPECT_GT(acecode::current_saved_models_revision(), after);
 }
 
 } // namespace

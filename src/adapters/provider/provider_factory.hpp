@@ -76,9 +76,8 @@ std::optional<ProviderConstructionResult> create_provider_construction(
 // 返回 shared_ptr 以匹配 main.cpp 可替换容器的语义(design D4)。
 //
 // config(可选):用于设置能力路由上下文(route-attachments-by-capability D5)。
-// model_has_vision 始终从 entry.capabilities 推导;config 非空时再据
-// has_any_runtime_vision_model(config) 设置 any_vision_model_available,影响非视觉
-// 模型剥图后的 fallback 文本措辞。漏传 config 不影响 gate 正确性(只退化措辞)。
+// 会话需传入配置以应用子代理识图开关、账号目录与认证。关闭委托时直接发送图片，
+// 开启时按能力标签和可用视觉候选选择路径，均不改变已保存的标签。
 std::shared_ptr<LlmProvider> create_provider_from_entry(const ModelProfile& entry,
                                                         const AppConfig* config = nullptr);
 

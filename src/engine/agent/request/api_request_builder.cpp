@@ -11,6 +11,7 @@
 #include "skills/skill_activation.hpp"
 #include "skills/skill_usage_store.hpp"
 #include "session/request_context_record.hpp"
+#include "session/failed_turn_images.hpp"
 #include "utils/logger.hpp"
 #include <algorithm>
 #include <chrono>
@@ -141,6 +142,9 @@ std::set<std::string> ApiRequestBuilder::hidden_index_skills(const RequestContex
     std::set<std::string> out;
     if (!inline_visuals_guidance_active(options.diagram_surface, options.inline_visuals_enabled)) {
         out.insert(kInlineVisualsSkillName);
+    }
+    if (options.tool_policy.hidden_builtin_tools.count("vision_analyze")) {
+        out.insert("vision-image-reader");
     }
     return out;
 }
@@ -382,11 +386,13 @@ ApiRequestBundle ApiRequestBuilder::build(RequestBuildInputs inputs) {
     std::vector<ChatMessage> api_history;
     std::vector<ChatMessage> context_messages;
     if (inputs.replace_generated_context) {
+        const FailedTurnImages failed_images(inputs.history);
         for (const auto& message : inputs.history) {
             if (is_request_context_record(message) || message.role == "system" ||
                 message.role == "developer" || (message.metadata.is_object() && message.metadata.value("compact_initial_context", false)))
                 continue;
             api_history.push_back(message);
+            failed_images.omit_from(api_history.back());
         }
     } else if (inputs.emergency_profile) {
         for (const auto& message : inputs.history) {

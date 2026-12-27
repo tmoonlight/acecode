@@ -514,6 +514,8 @@ download when nothing changed.
 | PUT | `/api/config/tool-preamble` | set the concrete progress text switch in `config.json`, push to active sessions |
 | GET | `/api/config/image-compression` | read the 压缩图片 switch |
 | PUT | `/api/config/image-compression` | set the 压缩图片 switch in `config.json`; applies to the next model request |
+| GET | `/api/config/vision-subagent` | read the 子代理识图 switch |
+| PUT | `/api/config/vision-subagent` | set whether another model may inspect images |
 | GET | `/api/config/network` | read the global network proxy settings (password redacted) and what the system has configured |
 | PUT | `/api/config/network` | patch the global network proxy settings in `config.json`; applies to this daemon immediately |
 | GET | `/api/network/proxy-auth` | the proxy waiting for sign-in after HTTP 407, or `null` (local clients only) |
@@ -5950,6 +5952,18 @@ to the trigger again.
 `image_compression` to `config.json`, applies to the next model request in this
 daemon and returns the GET shape. Other daemons pick the change up before their
 next message send.
+
+### Vision subagent
+
+`GET /api/config/vision-subagent` returns `{enabled: boolean}`. PUT requires the
+same shape and returns 400 for a missing or non-boolean value. The daemon persists
+`vision_subagent_enabled` in `config.json`. ACECode defaults to enabled. A build
+can override the default. Changes apply on the next turn, including in existing
+sessions. When disabled, the current model receives images directly even without
+a vision tag and `vision_analyze` is unavailable. A signed-in model with
+unknown vision support also receives images directly if there is no other
+vision model available. A failed image turn keeps its attachments in the
+transcript and omits its user images from later model requests.
 
 ### Network proxy
 

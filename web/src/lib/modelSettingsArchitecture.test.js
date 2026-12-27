@@ -152,8 +152,7 @@ run('catalog provider picker keeps queries bounded and supports docs manual fall
     section,
     /providers\.find\(\(provider\) => provider\.id === 'custom-openai'\)[\s\S]*?provider\.group === 'custom'[\s\S]*?provider\.id === 'acemodel'[\s\S]*?provider\.group === 'first_party'/,
   );
-  assert.match(picker, /queryModelCatalog\(provider\.id, modelQuery, 50\)/);
-  assert.match(picker, /queryModelCatalog\(provider\.id, currentId, 1\)/);
+  assert.match(picker, /queryCatalogModels\(apiClient, provider\.id, modelQuery, currentId\)/);
   assert.match(picker, /modelMetadataSummary\(model\)/);
   assert.match(picker, /formatModelTokenLimit/);
   assert.match(picker, /provider\.doc/);
@@ -280,6 +279,10 @@ run('manual OpenAI-compatible provider keeps direct input and adds an explicit p
 });
 
 run('provider probe results restore from daemon cache and refresh only explicitly', () => {
+  const cacheSetup = picker.slice(picker.indexOf('const requestRevision = ++probeCacheRequestRevisionRef.current'),
+    picker.indexOf('apiClient.getModelProbeCache'));
+  assert.ok(cacheSetup.includes('canReadProbeCache'));
+  assert.doesNotMatch(cacheSetup, /catalogRequestRevisionRef/);
   assert.match(picker, /catalog_provider_id: provider\?\.id \|\| ''/);
   assert.match(picker, /apiClient\.getModelProbeCache\(parsedRequest\.value\)/);
   assert.match(picker, /response\?\.cached !== true/);

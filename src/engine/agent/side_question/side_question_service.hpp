@@ -24,6 +24,7 @@ public:
     explicit SideQuestionService(ProviderAccessor provider);
     ~SideQuestionService();
     void publish(const std::vector<ChatMessage>& messages);
+    void omit_failed_turn_images(const std::string& turn_id);
     // False until the first publish: a resumed session builds its baseline
     // context on the first side request, not while the session is opening.
     bool has_context() const;

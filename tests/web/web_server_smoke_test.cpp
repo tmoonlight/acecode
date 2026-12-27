@@ -75,6 +75,7 @@
 #include "tool/ask_user_question_tool.hpp"
 #include "tool/mtime_tracker.hpp"
 #include "tool/tool_executor.hpp"
+#include "tool/vision_subagent_tool.hpp"
 #include "session_host/tools/task_suggestion_tools.hpp"
 #include "upgrade/diagnostics.hpp"
 #include "upgrade/manifest.hpp"
@@ -13777,13 +13778,19 @@ namespace {
 // 记下每次聊天请求的请求体,回一句固定的流式回复。
 class RecordingModelServer {
 public:
-    RecordingModelServer()
-        : server_([this](httplib::Server& server) {
+    explicit RecordingModelServer(bool reject_images = false)
+        : server_([this, reject_images](httplib::Server& server) {
               server.Post("/v1/chat/completions",
-                  [this](const httplib::Request& request, httplib::Response& response) {
+                  [this, reject_images](const httplib::Request& request, httplib::Response& response) {
                       {
                           std::lock_guard<std::mutex> lock(mu_);
                           bodies_.push_back(json::parse(request.body, nullptr, false));
+                      }
+                      if (reject_images && request.body.find("data:image/") != std::string::npos) {
+                          response.status = 400;
+                          response.set_content(R"({"error":{"type":"invalid_request_error","message":"Image input is unsupported"}})",
+                                               "application/json");
+                          return;
                       }
                       const json chunk = {{"choices", json::array({{
                           {"delta", {{"content", "seen"}}}, {"finish_reason", "stop"}
@@ -13845,6 +13852,88 @@ bool send_and_wait(WebServerFixture& fx, const std::string& sid, const json& bod
 }
 
 } // namespace
+
+TEST(WebServerHttp, VisionSwitchDirectSendAndRejectedImageDoNotPoisonNextTurnOrResume) {
+    RecordingModelServer upstream(true);
+    WebServerFixture fx;
+    acecode::VisionSubagentToolOptions options;
+    options.config_mutex = &fx.app_config_mu;
+    options.provider_factory = [](const acecode::ModelProfile&) -> std::shared_ptr<acecode::LlmProvider> {
+        ADD_FAILURE() << "vision delegation must not execute";
+        return nullptr;
+    };
+    ASSERT_TRUE(fx.tools.register_tool(acecode::create_vision_analyze_tool(fx.cfg, options)));
+    auto text = key_check_profile("text", upstream.base_url(), "test-key", "text-model");
+    auto vision = key_check_profile("vision", upstream.base_url(), "test-key", "vision-model");
+    vision.capabilities = {"vision"};
+    install_models_and_write_config(fx, {text, vision}, "text");
+    const auto sid = create_session_with_model(fx, "text");
+    ASSERT_FALSE(sid.empty());
+    const auto url = cpr::Url{fx.url("/api/config/vision-subagent")};
+    const auto headers = cpr::Header{{"Content-Type", "application/json"}};
+    auto read = cpr::Get(url, cpr::Timeout{5000});
+    ASSERT_EQ(read.status_code, 200);
+    EXPECT_TRUE(json::parse(read.text).at("enabled").get<bool>());
+    // A different workspace can change config.json before this one sends a turn.
+    auto other = acecode::load_config_from_path(fixture_config_path(fx).string(), false);
+    other.vision_subagent_enabled = false;
+    acecode::save_config(other, fixture_config_path(fx).string());
+    auto refreshed = cpr::Get(url, cpr::Timeout{5000});
+    ASSERT_EQ(refreshed.status_code, 200);
+    EXPECT_FALSE(json::parse(refreshed.text).at("enabled").get<bool>());
+    ASSERT_EQ(cpr::Put(url, headers, cpr::Body{R"({"enabled":true})"}, cpr::Timeout{5000}).status_code, 200);
+    ASSERT_TRUE(send_and_wait(fx, sid, {{"text", "hello"}}));
+    EXPECT_NE(upstream.last_body().dump().find("vision_analyze"), std::string::npos);
+    EXPECT_EQ(cpr::Put(url, headers, cpr::Body{R"({"enabled":"false"})"}, cpr::Timeout{5000}).status_code, 400);
+    auto disabled = cpr::Put(url, headers, cpr::Body{R"({"enabled":false})"}, cpr::Timeout{5000});
+    ASSERT_EQ(disabled.status_code, 200) << disabled.text;
+    EXPECT_FALSE(json::parse(disabled.text).at("enabled").get<bool>());
+    EXPECT_FALSE(acecode::load_config_from_path(fixture_config_path(fx).string(), false).vision_subagent_enabled);
+
+    const auto bytes = wide_gradient_ppm();
+    auto upload = cpr::Post(cpr::Url{fx.url("/api/sessions/" + sid + "/attachments")}, headers,
+        cpr::Body{json{{"name", "shot.png"}, {"mime_type", "image/png"},
+                       {"data_base64", acecode::base64_encode(bytes)}}.dump()}, cpr::Timeout{10000});
+    ASSERT_EQ(upload.status_code, 201) << upload.text;
+    const auto id = json::parse(upload.text).at("attachment").at("id").get<std::string>();
+    ASSERT_TRUE(send_and_wait(fx, sid, {{"text", "keep this text"},
+        {"attachments", json::array({json{{"id", id}}})}}));
+    auto entry = fx.registry->acquire(sid);
+    ASSERT_TRUE(entry);
+    ASSERT_TRUE(entry->loop->last_turn_failed());
+    const auto rejected = upstream.last_body().dump();
+    EXPECT_NE(rejected.find("data:image/"), std::string::npos);
+    EXPECT_EQ(rejected.find("vision_analyze"), std::string::npos);
+    EXPECT_EQ(rejected.find("vision-image-reader"), std::string::npos);
+    EXPECT_NE(rejected.find("Active model can read images directly: Yes"), std::string::npos);
+    for (const auto& message : entry->loop->side_question_context_snapshot()) {
+        if (message.role == "user") EXPECT_EQ(message.content_parts.dump().find(id), std::string::npos);
+    }
+    acecode::SessionOptions resume;
+    resume.cwd = entry->cwd;
+    resume.workspace_hash = entry->workspace_hash;
+    entry.reset();
+    for (const auto& prompt : {"continue with text", "after reopening"}) {
+        ASSERT_TRUE(send_and_wait(fx, sid, {{"text", prompt}}));
+        ASSERT_FALSE(fx.registry->acquire(sid)->loop->last_turn_failed());
+        const auto body = upstream.last_body().dump();
+        EXPECT_EQ(body.find("data:image/"), std::string::npos);
+        EXPECT_EQ(body.find(id), std::string::npos);
+        EXPECT_NE(body.find("keep this text"), std::string::npos);
+        EXPECT_NE(body.find(prompt), std::string::npos);
+        auto blob = cpr::Get(cpr::Url{fx.url("/api/sessions/" + sid + "/attachments/" + id + "/blob")});
+        ASSERT_EQ(blob.status_code, 200);
+        EXPECT_EQ(blob.text, bytes);
+        if (std::string(prompt) == "continue with text") {
+            fx.registry->destroy(sid);
+            ASSERT_TRUE(fx.registry->resume(sid, resume));
+        }
+    }
+    ASSERT_EQ(cpr::Put(url, headers, cpr::Body{R"({"enabled":true})"}, cpr::Timeout{5000}).status_code, 200);
+    ASSERT_TRUE(send_and_wait(fx, sid, {{"text", "enabled again"}}));
+    EXPECT_NE(upstream.last_body().dump().find("vision_analyze"), std::string::npos);
+    EXPECT_EQ(upstream.last_body().dump().find(id), std::string::npos);
+}
 
 // 触发场景(「压缩图片」端到端):视觉模型会话里上传一张 2400x300 的图片并发消息,
 // 然后在设置页关掉「压缩图片」(PUT /api/config/image-compression)再发一条纯文字。

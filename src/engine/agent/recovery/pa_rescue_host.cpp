@@ -33,8 +33,7 @@ int withhold_inline_images_for_retry(ConversationHistory& history,
     transcript.emit_transcript_system_message(session,
         "[智能压缩] 服务端拒收了带图片的请求：已把 " +
             std::to_string(repair.withheld_images) +
-            " 张图片改为文件引用后重试（图片文件仍保留）。当前模型可能并不支持看图，"
-            "请在「设置 > 模型」中检查它的「视觉」标签。",
+            " 张图片改为文件引用后重试（图片文件仍保留）。",
         make_system_notice_metadata("context_images_withheld",
             {{"images", repair.withheld_images}}));
     return repair.withheld_images;
