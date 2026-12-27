@@ -20,6 +20,9 @@ struct SideChatStartRequest {
 
 SideChatStartRequest parse_side_chat_start(const nlohmann::json& payload);
 std::string side_chat_error_code(SideQuestionStatus status);
+// side_chat_reset 帧里可选的 retry 字段。不另开帧类型:升级前打开的旧页面遇到不认识的
+// side_chat_* 帧会当成协议错误结束请求,多出来的字段则直接忽略。
+nlohmann::json side_chat_retry_payload(const SideChatRetryNotice& notice);
 
 // The user's answer to a model request to send a message to the main session.
 // message is the (possibly edited) text to deliver when send is true.

@@ -10,6 +10,19 @@ export function sideChatWebSocketUrl(sessionId, origin = '', token = '', locatio
   return url.toString();
 }
 
+// side_chat_reset 帧里可选的 retry 说明。认不出来就当普通的重置,不当协议错误。
+function parseRetry(value) {
+  const attempt = Number(value?.attempt);
+  if (!['unavailable', 'rate_limited', 'empty_reply'].includes(value?.reason) || !(attempt > 0)) return null;
+  return {
+    reason: value.reason,
+    waiting: value.waiting === true,
+    attempt,
+    maxAttempts: Number(value.max_attempts) || 0,
+    delayMs: Math.max(0, Number(value.delay_ms) || 0),
+  };
+}
+
 export function createSideChatStream({
   sessionId,
   origin = '',
@@ -161,7 +174,7 @@ export function createSideChatStream({
           // Only the current model step is discarded; text before the step's
           // tool calls stays. The final side_chat_done answer is authoritative.
           answer = answer.slice(0, stepStart);
-          onReset?.();
+          onReset?.(parseRetry(payload.retry));
           break;
         case 'side_chat_tool':
           if (typeof payload.call_id !== 'string' || typeof payload.status !== 'string') {
@@ -204,7 +217,9 @@ export function createSideChatStream({
         case 'side_chat_error':
           fail(payload.code || 'SIDE_CHAT_ERROR', payload.code === 'SIDE_CHAT_PROVIDER_UNSUPPORTED'
             ? '当前模型不支持只读旁路聊天，请切换模型后重试。'
-            : String(payload.message || '旁路聊天请求失败，请重试。'));
+            : payload.code === 'SIDE_CHAT_EMPTY_RESPONSE'
+              ? '模型多次没有给出回答，请重试或换用其它模型。'
+              : String(payload.message || '旁路聊天请求失败，请重试。'));
           break;
         default:
           if (String(message.type || '').startsWith('side_chat_')) {

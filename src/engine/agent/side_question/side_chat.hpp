@@ -19,12 +19,25 @@ constexpr int kMaxSideChatToolRounds = 8;
 constexpr std::size_t kMaxSideChatToolCallsPerRound = 8;
 constexpr std::size_t kMaxSideChatToolOutputBytes = 64 * 1024;
 constexpr int kMaxSideChatTextToolCallCorrections = 2;
+// 模型的一步既没有正文也没有工具调用(空回复)时自动重试的次数,与主会话一致。
+constexpr int kMaxSideChatEmptyReplyRetries = 2;
 
 struct SideChatMessage {
     std::string role;
     std::string content;
     nlohmann::json content_parts;
 };
+
+// 侧边对话正在重试的说明,只给界面显示:没有它,模型服务出故障时窗口只会一直转圈。
+struct SideChatRetryNotice {
+    enum class Reason { Unavailable, RateLimited, EmptyReply };
+    Reason reason = Reason::Unavailable;
+    bool waiting = false;   // true:等 delay_ms 之后再发起;false:已经重新发起
+    int attempt = 0;        // 第几次重试,从 1 开始
+    int max_attempts = -1;  // 小于 0 表示不限次数
+    int delay_ms = 0;
+};
+using SideChatRetryCallback = std::function<void(const SideChatRetryNotice&)>;
 
 struct SideChatInputOptions {
     nlohmann::json content_parts;
@@ -37,6 +50,8 @@ struct SideChatInputOptions {
     std::function<bool(const std::string&)> extra_read_denied;
     // Owned session routing hint supplied by the host.
     std::string conversation_key;
+    // Optional progress hook. The stream callback's reset (or any new output) ends the notice.
+    SideChatRetryCallback on_retry;
 };
 
 // 侧边对话把消息发到主会话的工具(对齐 Claude 侧边会话的 SendMessage to parent)。
@@ -72,6 +87,8 @@ struct SideChatToolEvent {
     std::string status;
 };
 using SideChatToolCallback = std::function<void(const SideChatToolEvent&)>;
+
+inline constexpr const char* kSideChatEmptyResponseCode = "SIDE_CHAT_EMPTY_RESPONSE";
 
 struct SideChatResult {
     SideQuestionResult response;

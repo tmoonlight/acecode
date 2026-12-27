@@ -109,6 +109,14 @@ std::string side_chat_error_code(SideQuestionStatus status) {
     }
 }
 
+nlohmann::json side_chat_retry_payload(const SideChatRetryNotice& notice) {
+    const char* reason = "unavailable";
+    if (notice.reason == SideChatRetryNotice::Reason::RateLimited) reason = "rate_limited";
+    else if (notice.reason == SideChatRetryNotice::Reason::EmptyReply) reason = "empty_reply";
+    return {{"reason", reason}, {"waiting", notice.waiting}, {"attempt", notice.attempt},
+            {"max_attempts", notice.max_attempts}, {"delay_ms", notice.delay_ms}};
+}
+
 SideChatSendDecision parse_side_chat_send_decision(const nlohmann::json& payload) {
     SideChatSendDecision result;
     if (!payload.is_object()) {

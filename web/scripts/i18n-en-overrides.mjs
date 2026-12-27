@@ -2428,6 +2428,13 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
     'This backend does not support streaming side chat. Update ACECode and try again.',
   '旁路聊天连接已中断，请重试。': 'The side chat connection was interrupted. Try again.',
   '旁路聊天未返回内容，请重试。': 'Side chat returned no content. Try again.',
+  '模型多次没有给出回答，请重试或换用其它模型。': 'The model repeatedly gave no answer. Try again or switch models.',
+  '模型没有给出回答，正在重试（{{p0}}/{{p1}}）': 'The model gave no answer. Retrying ({{p0}}/{{p1}})',
+  '正在重新连接模型，第 {{p0}} 次重试': 'Reconnecting to the model, retry {{p0}}',
+  '服务端限流，{{p0}} 秒后第 {{p1}} 次重试': 'Rate limited by the server. Retry {{p1}} in {{p0}}s',
+  '网络暂时不可用，{{p0}} 秒后第 {{p1}} 次重试': 'Network temporarily unavailable. Retry {{p1}} in {{p0}}s',
+  '服务端限流，{{p0}} 分钟后第 {{p1}} 次重试': 'Rate limited by the server. Retry {{p1}} in {{p0}} min',
+  '网络暂时不可用，{{p0}} 分钟后第 {{p1}} 次重试': 'Network temporarily unavailable. Retry {{p1}} in {{p0}} min',
   '当前模型不支持只读旁路聊天，请切换模型后重试。':
     'This model does not support tool-free side chat. Switch models and try again.',
   '已停止': 'Stopped',

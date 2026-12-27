@@ -876,7 +876,8 @@ TEST(SessionRegistry, SideQuestionUsesDetachedContextWithoutToolsOrTranscriptMut
     provider->set_side_mode(SideQuestionStubProvider::SideMode::Empty);
     auto blank = fx.registry.ask_side_question(id, "blank answer");
     EXPECT_EQ(blank.status, SideQuestionStatus::Failed);
-    EXPECT_NE(blank.error.find("empty"), std::string::npos);
+    // 模型一直回空:重试后仍没有正文,给出能看懂的说明。
+    EXPECT_NE(blank.error.find("没有给出回答"), std::string::npos);
 
     provider->set_side_mode(SideQuestionStubProvider::SideMode::Error);
     auto provider_error = fx.registry.ask_side_question(id, "provider error");

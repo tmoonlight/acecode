@@ -1,9 +1,12 @@
 #include "side_chat.hpp"
 
 #include "agent/detail/agent_payloads.hpp"
+#include "agent/turn/response_recovery.hpp"
+#include "provider/retry_policy.hpp"
 #include "provider/text_tool_call_recovery.hpp"
 #include "tool/tool_executor.hpp"
 #include "utils/encoding.hpp"
+#include "utils/logger.hpp"
 #include "utils/uuid.hpp"
 
 #include <algorithm>
@@ -88,6 +91,27 @@ std::string text_tool_call_correction(const TextToolCallDiagnostic& diagnostic,
         "tools or answer from the context you already have.";
 }
 
+// 空回复后的追问。不把那条空的 assistant 消息带上:部分服务会拒绝空消息。
+std::string empty_reply_nudge(bool truncated_by_length) {
+    return truncated_by_length
+        ? "[SYSTEM NOTE] Your previous reply was cut off by the output token limit "
+          "before any answer text was produced. Keep internal reasoning brief this "
+          "time and answer the side question directly."
+        : "[SYSTEM NOTE] Your previous reply was empty: it contained no answer text "
+          "and no tool calls. Answer the side question now in plain text.";
+}
+
+SideChatRetryNotice provider_retry_notice(const ProviderErrorInfo& info, bool waiting) {
+    SideChatRetryNotice notice;
+    notice.reason = provider_error_is_rate_limited(info.status_code, info.raw_body)
+        ? SideChatRetryNotice::Reason::RateLimited : SideChatRetryNotice::Reason::Unavailable;
+    notice.waiting = waiting;
+    notice.attempt = info.retry_attempt;
+    notice.max_attempts = info.retry_max_attempts;
+    notice.delay_ms = waiting ? info.retry_delay_ms : 0;
+    return notice;
+}
+
 // 新一步的正文与上一步之间空一行,让各步拼成的回答在 Markdown 里分段。
 std::string step_separator(const std::string& answer) {
     if (answer.empty()) return {};
@@ -116,6 +140,7 @@ struct SideChatStep {
     nlohmann::json content_parts = nlohmann::json::array();
     std::vector<ToolCall> calls;
     TextToolCallDiagnostic text_diagnostic;
+    std::string finish_reason;
     bool completed = false;
 };
 
@@ -267,7 +292,9 @@ SideChatResult run_side_chat(
     bool forbidden_tools = false;
     int tool_rounds = 0;
     int corrections = 0;
+    int empty_retries = 0;
     bool tool_limit_reported = false;
+    bool retry_notice_shown = false;
     const auto emit_tool = [&](const ToolCall& call, const char* status) {
         if (!on_tool) return;
         SideChatToolEvent event;
@@ -279,13 +306,19 @@ SideChatResult run_side_chat(
     };
     const auto reset_step = [&](std::size_t step_start) {
         answer.resize(step_start);
+        retry_notice_shown = false;
         if (callback) callback({}, true);
+    };
+    const auto notify_retry = [&](const SideChatRetryNotice& notice) {
+        retry_notice_shown = true;
+        if (input.on_retry) input.on_retry(notice);
     };
     // Only a step's first text is separated from the previous step's text.
     const auto append_visible = [&](const std::string& text, bool step_begins) {
         if (text.empty()) return;
         const std::string visible = (step_begins ? step_separator(answer) : std::string{}) + text;
         answer += visible;
+        retry_notice_shown = false;
         if (callback) callback(visible, false);
     };
 
@@ -305,15 +338,22 @@ SideChatResult run_side_chat(
                     step.text += event.content;
                     break;
                 case StreamEventType::ReasoningDelta:
+                    // 重试已经接通:模型在思考但还没有正文,撤下「正在重试」。
+                    if (retry_notice_shown) reset_step(step_start);
                     step.reasoning += event.content;
                     break;
                 case StreamEventType::Retry:
                     step = SideChatStep{};
                     response.error.clear();
                     reset_step(step_start);
+                    notify_retry(provider_retry_notice(event.provider_error, true));
+                    break;
+                case StreamEventType::RetryResume:
+                    notify_retry(provider_retry_notice(event.provider_error, false));
                     break;
                 case StreamEventType::ToolCall:
                 case StreamEventType::ToolCallDelta:
+                    if (retry_notice_shown) reset_step(step_start);
                     if (!tools_enabled) {
                         forbidden_tools = true;
                         response.error = "side-question response requested tools";
@@ -328,6 +368,7 @@ SideChatResult run_side_chat(
                 case StreamEventType::Done:
                     step.completed = true;
                     step.text_diagnostic = event.text_tool_calls;
+                    step.finish_reason = event.finish_reason;
                     if (event.content_parts.is_array()) step.content_parts = event.content_parts;
                     if (event.finish_reason == "tool_calls" && !tools_enabled) {
                         forbidden_tools = true;
@@ -392,7 +433,37 @@ SideChatResult run_side_chat(
                     diagnostic = std::move(*suspicious);
                 }
             }
-            if (diagnostic.outcome != TextToolCallDiagnostic::Outcome::Rejected) break;
+            if (diagnostic.outcome != TextToolCallDiagnostic::Outcome::Rejected) {
+                // 看的是**这一步**有没有正文,不是各步拼起来的回答:先说「我看一下」、
+                // 查了文件、最后一步却是空的,以前会被当成正常答完,用户只看到半句话。
+                if (!trim_side_text(step.text).empty() &&
+                    !agent::is_placeholder_only_reply(step.text)) break;
+                reset_step(step_start);
+                const bool truncated = step.finish_reason == "length";
+                LOG_WARN("[side-chat] empty reply finish_reason=" + step.finish_reason +
+                         " reasoning_bytes=" + std::to_string(step.reasoning.size()) +
+                         " tool_rounds=" + std::to_string(tool_rounds) +
+                         " retries=" + std::to_string(empty_retries) + "/" +
+                         std::to_string(kMaxSideChatEmptyReplyRetries));
+                if (empty_retries >= kMaxSideChatEmptyReplyRetries) {
+                    result.code = kSideChatEmptyResponseCode;
+                    response.error = "模型连续 " + std::to_string(empty_retries + 1) +
+                        " 次没有给出回答" + (truncated ? "(思考用完了输出额度)" : "") +
+                        ",请重试或换用其它模型。";
+                    break;
+                }
+                ++empty_retries;
+                SideChatRetryNotice notice;
+                notice.reason = SideChatRetryNotice::Reason::EmptyReply;
+                notice.attempt = empty_retries;
+                notice.max_attempts = kMaxSideChatEmptyReplyRetries;
+                notify_retry(notice);
+                ChatMessage nudge;
+                nudge.role = "user";
+                nudge.content = empty_reply_nudge(truncated);
+                context.push_back(std::move(nudge));
+                continue;
+            }
             const std::string kept =
                 agent::detail::text_tool_call_rejected_persisted_content(step.text, diagnostic);
             reset_step(step_start);

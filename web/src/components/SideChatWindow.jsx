@@ -7,7 +7,7 @@ import {
 } from '../lib/agentBrowserSurfaceCoordinator.js';
 import { codeTextFromCopyButtonTarget, copyTextToClipboard } from '../lib/codeBlockCopy.js';
 import { renderMarkdown } from '../lib/markdown.js';
-import { sideChatToolVerb, sideChatTurnParts } from '../lib/sideChatController.js';
+import { sideChatRetryText, sideChatToolVerb, sideChatTurnParts } from '../lib/sideChatController.js';
 import {
   anchorSideChatGeometry,
   clampSideChatGeometry,
@@ -121,6 +121,19 @@ function SideChatToolRow({ tool, send, sendProps }) {
   );
 }
 
+// 模型服务出故障时的重试说明,等待中的秒数每秒更新。role="timer" 默认不朗读,
+// 外层的 role="status" 不会因此每秒播报一次。
+function SideChatRetryStatus({ retry }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    if (!retry.waiting) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [retry]);
+  return <span role="timer">{sideChatRetryText(retry, now)}</span>;
+}
+
 const SideChatTurn = memo(function SideChatTurn({
   turn,
   onMarkdownInteraction,
@@ -189,7 +202,9 @@ const SideChatTurn = memo(function SideChatTurn({
         {generating && (
           <div className="ace-side-chat-progress" role="status">
             <span className="ace-spinner" aria-hidden="true" />
-            <span>{answer ? '正在回答…' : '思考中…'}</span>
+            {turn.retry
+              ? <SideChatRetryStatus retry={turn.retry} />
+              : <span>{answer ? '正在回答…' : '思考中…'}</span>}
           </div>
         )}
         {turn.status === 'stopped' && <div className="ace-side-chat-status">已停止</div>}

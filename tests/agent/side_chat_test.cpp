@@ -424,6 +424,123 @@ TEST(SideChat, PersistentTextToolCallsKeepOnlyProseOrFail) {
     }
 }
 
+// 场景:先说半句、查了文件,最后一步既没有正文也没有工具调用。
+// 期望:自动追问一次并得到真正的回答;前一步的半句话保留。
+// 回归:以前看的是各步拼起来的回答是否为空,这种情况被当成正常答完,用户只看到
+// 「我先看一下」和一行工具,没有回答也没有报错(用户反馈「没有任何回复」)。
+TEST(SideChat, EmptyStepAfterAToolCallIsRetriedInsteadOfCountingAsAnswered) {
+    auto provider = std::make_shared<SideStreamProvider>();
+    provider->expect_no_tools = false;
+    provider->emit = [&](const auto& callback, auto*) {
+        if (provider->calls == 1) {
+            event(callback, StreamEventType::Delta, "我先看一下");
+            tool_call(callback, "call_1", "file_read", "{}");
+            done_with_tool_calls(callback);
+            return;
+        }
+        if (provider->calls == 2) event(callback, StreamEventType::ReasoningDelta, "只有思考");
+        else event(callback, StreamEventType::Delta, "真正的回答");
+        event(callback, StreamEventType::Done);
+    };
+    std::vector<acecode::ToolCall> executed;
+    std::vector<acecode::SideChatRetryNotice> notices;
+    acecode::SideChatInputOptions input;
+    input.on_retry = [&notices](const auto& notice) { notices.push_back(notice); };
+    acecode::SideChatCancellation cancellation;
+    const auto result = acecode::run_side_chat(provider, main_context(), "q", {}, cancellation, {},
+                                               read_toolset(executed), {}, input);
+    EXPECT_EQ(result.response.status, SideQuestionStatus::Ok);
+    EXPECT_EQ(result.response.answer, "我先看一下\n\n真正的回答");
+    ASSERT_EQ(provider->calls, 3);
+    EXPECT_EQ(provider->requests[2].back().role, "user");
+    EXPECT_NE(provider->requests[2].back().content.find("previous reply was empty"), std::string::npos);
+    ASSERT_EQ(notices.size(), 1u);
+    EXPECT_EQ(notices[0].reason, acecode::SideChatRetryNotice::Reason::EmptyReply);
+    EXPECT_EQ(notices[0].attempt, 1);
+    EXPECT_EQ(notices[0].max_attempts, acecode::kMaxSideChatEmptyReplyRetries);
+}
+
+// 场景:模型每次都回空(分别是:什么都没有、只有空白、只有省略号、思考用完输出额度)。
+// 期望:1 次加 2 次重试后停下,给出中文说明和专门的错误码;因额度截断时说明里写清楚,
+// 追问也换成「少想一点直接答」。回归:以前一次都不重试,只显示一行英文。
+TEST(SideChat, PersistentlyEmptyRepliesStopWithAReadableError) {
+    struct Case { const char* text; const char* finish; };
+    for (const auto& item : {Case{"", "stop"}, Case{" \n ", "stop"}, Case{"\xE2\x80\xA6", "stop"},
+                             Case{"", "length"}}) {
+        auto provider = std::make_shared<SideStreamProvider>();
+        provider->emit = [item](const auto& callback, auto*) {
+            if (*item.text) event(callback, StreamEventType::Delta, item.text);
+            acecode::StreamEvent done;
+            done.type = StreamEventType::Done;
+            done.finish_reason = item.finish;
+            callback(done);
+        };
+        acecode::SideChatCancellation cancellation;
+        const auto result = acecode::run_side_chat(provider, main_context(), "q", {}, cancellation, {});
+        const bool truncated = std::string(item.finish) == "length";
+        EXPECT_EQ(provider->calls, 1 + acecode::kMaxSideChatEmptyReplyRetries);
+        EXPECT_EQ(result.response.status, SideQuestionStatus::Failed);
+        EXPECT_EQ(result.code, acecode::kSideChatEmptyResponseCode);
+        EXPECT_NE(result.response.error.find("模型连续 3 次没有给出回答"), std::string::npos);
+        EXPECT_EQ(result.response.error.find("思考用完了输出额度") != std::string::npos, truncated);
+        EXPECT_EQ(provider->requests.back().back().content.find("output token limit") != std::string::npos,
+                  truncated);
+        EXPECT_TRUE(result.response.answer.empty());
+    }
+}
+
+// 场景:模型服务限流,provider 退避后重新接通,先思考再回答。
+// 期望:界面依次收到「等待重试」(原因、次数、等待时长)与「已重新发起」;模型一开始
+// 思考就收到一次普通重置,撤下重试提示。回归:以前重试时窗口只有「思考中…」,服务一直
+// 不恢复就一直转圈,用户以为没有任何回复。
+TEST(SideChat, ProviderRetriesAreReportedUntilTheModelResponds) {
+    auto provider = std::make_shared<SideStreamProvider>();
+    provider->emit = [](const auto& callback, auto*) {
+        acecode::StreamEvent retry;
+        retry.type = StreamEventType::Retry;
+        retry.provider_error.status_code = 429;
+        retry.provider_error.retry_attempt = 2;
+        retry.provider_error.retry_max_attempts = -1;
+        retry.provider_error.retry_delay_ms = 4000;
+        callback(retry);
+        retry.type = StreamEventType::RetryResume;
+        callback(retry);
+        event(callback, StreamEventType::ReasoningDelta, "想一想");
+        event(callback, StreamEventType::ReasoningDelta, "再想一想");
+        event(callback, StreamEventType::Delta, "答案");
+        event(callback, StreamEventType::Done);
+    };
+    std::vector<std::string> seen;
+    acecode::SideChatInputOptions input;
+    input.on_retry = [&seen](const acecode::SideChatRetryNotice& notice) {
+        EXPECT_EQ(notice.reason, acecode::SideChatRetryNotice::Reason::RateLimited);
+        EXPECT_EQ(notice.attempt, 2);
+        seen.push_back(notice.waiting ? "wait " + std::to_string(notice.delay_ms) : "resumed");
+    };
+    acecode::SideChatCancellation cancellation;
+    const auto result = acecode::run_side_chat(provider, main_context(), "q", {}, cancellation,
+        [&seen](const auto& delta, bool reset) { seen.push_back(reset ? "reset" : delta); }, {}, {}, input);
+    EXPECT_EQ(result.response.status, SideQuestionStatus::Ok);
+    EXPECT_EQ(seen, (std::vector<std::string>{"reset", "wait 4000", "resumed", "reset", "答案"}));
+}
+
+// 场景:重试说明写进 side_chat_reset 帧。期望:三种原因各有固定名字,界面据此选文案。
+TEST(SideChatProtocol, RetryNoticeIsSerializedForTheResetFrame) {
+    using Reason = acecode::SideChatRetryNotice::Reason;
+    acecode::SideChatRetryNotice notice;
+    notice.reason = Reason::RateLimited;
+    notice.waiting = true;
+    notice.attempt = 3;
+    notice.delay_ms = 8000;
+    EXPECT_EQ(acecode::web::side_chat_retry_payload(notice),
+              (nlohmann::json{{"reason", "rate_limited"}, {"waiting", true}, {"attempt", 3},
+                              {"max_attempts", -1}, {"delay_ms", 8000}}));
+    notice.reason = Reason::Unavailable;
+    EXPECT_EQ(acecode::web::side_chat_retry_payload(notice)["reason"], "unavailable");
+    notice.reason = Reason::EmptyReply;
+    EXPECT_EQ(acecode::web::side_chat_retry_payload(notice)["reason"], "empty_reply");
+}
+
 // 场景:模型每一步都继续调用工具。期望:执行满 kMaxSideChatToolRounds 轮后,下一轮
 // 的调用只回填「已达上限」而不执行,再给一轮作答;仍调用工具则以错误结束,不会无限循环。
 TEST(SideChat, ToolRoundLimitStopsRunawayLoops) {

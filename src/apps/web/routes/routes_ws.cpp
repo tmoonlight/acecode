@@ -630,6 +630,9 @@ void WebServer::Impl::handle_side_chat_message(
                                                    {"message", delivery.message}}, false);
                     return side_chat_send_tool_result(delivery, decision->message != message);
                 };
+                request.options.on_retry = [&](const SideChatRetryNotice& notice) {
+                    send("side_chat_reset", {{"retry", side_chat_retry_payload(notice)}}, false);
+                };
                 auto result = deps.session_registry->stream_side_chat(
                     request.session_id, request.question, request.history,
                     worker->request->cancellation, [&](const std::string& delta, bool reset) {

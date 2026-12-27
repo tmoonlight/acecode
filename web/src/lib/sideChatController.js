@@ -76,6 +76,25 @@ export function sideChatTurnParts(turn) {
   return parts;
 }
 
+// 重试期间代替「思考中…」的那一行。等待时间由界面每秒重算,所以时刻从外面传入。
+export function sideChatRetryText(retry, nowMs) {
+  if (!retry) return '';
+  const { attempt } = retry;
+  if (retry.reason === 'empty_reply') return `模型没有给出回答，正在重试（${attempt}/${retry.maxAttempts}）`;
+  if (!retry.waiting) return `正在重新连接模型，第 ${attempt} 次重试`;
+  const seconds = Math.max(1, Math.ceil((retry.retryAt - nowMs) / 1000));
+  const limited = retry.reason === 'rate_limited';
+  if (seconds < 60) {
+    return limited
+      ? `服务端限流，${seconds} 秒后第 ${attempt} 次重试`
+      : `网络暂时不可用，${seconds} 秒后第 ${attempt} 次重试`;
+  }
+  const minutes = Math.ceil(seconds / 60);
+  return limited
+    ? `服务端限流，${minutes} 分钟后第 ${attempt} 次重试`
+    : `网络暂时不可用，${minutes} 分钟后第 ${attempt} 次重试`;
+}
+
 function validationError(question, history, rich = false) {
   if (utf8.encode(question).length > (rich ? SIDE_CHAT_HISTORY_MAX_BYTES : SIDE_CHAT_QUESTION_MAX_BYTES)) {
     return { code: 'SIDE_CHAT_QUESTION_TOO_LONG', message: '问题过长，请缩短后重试。' };
@@ -95,6 +114,7 @@ function createTurn(question, error) {
     tools: [],
     sends: [],
     stepStart: 0,
+    retry: null,
     status: error ? 'error' : 'loading',
     error: error?.message || '',
     errorCode: error?.code || '',
@@ -181,7 +201,7 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
     active = null;
     lastFinishedAt = now();
     request.handle?.dispose();
-    updateTurn(request, { ...patch, tools: settledTools(request), sends: settledSends(request) },
+    updateTurn(request, { ...patch, retry: null, tools: settledTools(request), sends: settledSends(request) },
       { busy: false, stopping: false, queuePaused: snapshot.queuePaused || (pause && snapshot.queued.length > 0) });
     scheduleQueue();
   }
@@ -194,7 +214,7 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
     lastFinishedAt = now();
     try { request.handle?.stop(); }
     finally { request.handle?.dispose(); }
-    updateTurn(request, { status: 'stopped', tools: settledTools(request), sends: settledSends(request) },
+    updateTurn(request, { status: 'stopped', retry: null, tools: settledTools(request), sends: settledSends(request) },
       { busy: false, stopping: false });
   }
 
@@ -303,14 +323,19 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
           onDelta(delta) {
             if (active !== request || typeof delta !== 'string') return;
             const current = snapshot.turns.find((item) => item.id === id);
-            updateTurn(request, { answer: current.answer + delta, status: 'streaming' });
+            updateTurn(request, { answer: current.answer + delta, retry: null, status: 'streaming' });
           },
-          onReset() {
+          onReset(retry = null) {
             if (active !== request) return;
             // Discard only the current model step; text before its tool calls stays.
             const current = snapshot.turns.find((item) => item.id === id);
             const answer = current.answer.slice(0, current.stepStart);
-            updateTurn(request, { answer, status: answer || current.tools.length ? 'streaming' : 'loading' });
+            updateTurn(request, {
+              answer,
+              // 不带 retry 的重置表示已经恢复,撤下重试提示。
+              retry: retry ? { ...retry, retryAt: now() + retry.delayMs } : null,
+              status: answer || current.tools.length ? 'streaming' : 'loading',
+            });
           },
           onTool(event) {
             if (active !== request || !event?.callId) return;
@@ -325,7 +350,7 @@ export function createSideChatController({ startStream, sendToMain, uploadAttach
                 status: event.status,
                 offset: current.answer.length,
               }];
-            updateTurn(request, { tools, stepStart: current.answer.length, status: 'streaming' });
+            updateTurn(request, { tools, retry: null, stepStart: current.answer.length, status: 'streaming' });
           },
           onSendRequest(event) {
             if (active !== request || !event?.sendId) return;

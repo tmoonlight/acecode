@@ -93,6 +93,27 @@ run('deltas, retry reset and authoritative completion are delivered privately', 
   assert.equal(timers.size, 0);
 });
 
+// 场景:重置帧带着重试说明(模型服务出故障、或模型回了空)。期望:说明整理后交给界面;
+// 没有说明、说明不认识时按普通重置处理,不当成协议错误。回空到底时显示中文说明而不是服务端原文。
+run('reset frames carry retry notices and empty replies end with a readable error', () => {
+  const retries = [];
+  const { socket, events } = setup({ onReset: (retry) => retries.push(retry) });
+  socket.open();
+  const reset = (retry) => socket.message('side_chat_reset', { request_id: 'request-one', ...(retry ? { retry } : {}) });
+  reset({ reason: 'rate_limited', waiting: true, attempt: 3, max_attempts: -1, delay_ms: 4000 });
+  reset({ reason: 'empty_reply', waiting: false, attempt: 1, max_attempts: 2, delay_ms: 0 });
+  reset();
+  reset({ reason: 'something_new', attempt: 1 });
+  assert.deepEqual(retries, [
+    { reason: 'rate_limited', waiting: true, attempt: 3, maxAttempts: -1, delayMs: 4000 },
+    { reason: 'empty_reply', waiting: false, attempt: 1, maxAttempts: 2, delayMs: 0 },
+    null, null,
+  ]);
+  socket.message('side_chat_error', { request_id: 'request-one', code: 'SIDE_CHAT_EMPTY_RESPONSE', message: 'raw' });
+  assert.deepEqual(events, [['error', { code: 'SIDE_CHAT_EMPTY_RESPONSE',
+    message: '模型多次没有给出回答，请重试或换用其它模型。' }]]);
+});
+
 // 侧边对话的只读工具调用:进度原样转给界面;reset 只丢弃当前这一步的正文,
 // 工具调用之前的正文保留(停止时作为已生成内容交回)。
 run('tool progress is forwarded and reset keeps text written before the tool call', () => {

@@ -14,10 +14,9 @@
 #include <string_view>
 
 namespace acecode::agent {
-namespace {
 // A deliberately narrow placeholder alphabet. Do not reject useful numeric,
 // mathematical, emoji, or other symbolic answers by requiring letters.
-bool is_placeholder_only(std::string_view text) {
+bool is_placeholder_only_reply(std::string_view text) {
     constexpr std::string_view separators[] = {
         "\xE2\x80\xA6", // ellipsis
         "\xE2\x80\x93", "\xE2\x80\x94", // en/em dash
@@ -49,7 +48,6 @@ bool is_placeholder_only(std::string_view text) {
     }
     return marks >= 3 || ellipsis;
 }
-} // namespace
 using detail::text_tool_call_rejected_persisted_content;
 using detail::text_tool_call_diagnostic_to_json;
 
@@ -155,7 +153,7 @@ ResponseRecoveryResult ResponseRecovery::resolve(
     const bool response_is_blank =
         !has_content_parts && !response.has_tool_calls() &&
         (response.content.find_first_not_of(" \t\r\n") == std::string::npos ||
-         is_placeholder_only(response.content));
+         is_placeholder_only_reply(response.content));
     const bool truncated_by_length =
         response.finish_reason == "length";
 

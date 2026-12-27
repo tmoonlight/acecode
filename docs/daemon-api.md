@@ -2514,7 +2514,10 @@ dangerous-path check; anything that would need a confirmation prompt is refused,
 because side chat has no confirmation channel. Reads never update the main
 agent's read baseline or unchanged-read cache. A reply that writes a tool call
 as plain text is discarded (`side_chat_reset`) and the model is asked to retry;
-the markup is never shown. Side messages do not mutate main history,
+the markup is never shown. A model step with neither text nor a tool call is
+also asked again, at most twice; if it stays empty the request ends with
+`SIDE_CHAT_EMPTY_RESPONSE`, even when an earlier step wrote text. Side messages
+do not mutate main history,
 transcript, hooks, goals, busy state, or the session event stream. Responses go
 only to the requesting connection:
 
@@ -2522,6 +2525,7 @@ only to the requesting connection:
 {"type":"side_chat_delta","payload":{"request_id":"unique-request-id","delta":"Text fragment"}}
 {"type":"side_chat_tool","payload":{"request_id":"unique-request-id","call_id":"call_1","name":"file_read","target":"src/apps/cli/main.cpp","status":"running"}}
 {"type":"side_chat_reset","payload":{"request_id":"unique-request-id"}}
+{"type":"side_chat_reset","payload":{"request_id":"unique-request-id","retry":{"reason":"rate_limited","waiting":true,"attempt":3,"max_attempts":-1,"delay_ms":4000}}}
 {"type":"side_chat_done","payload":{"request_id":"unique-request-id","answer":"Complete or stopped partial answer","cancelled":false}}
 {"type":"side_chat_error","payload":{"request_id":"unique-request-id","code":"SIDE_CHAT_FAILED","message":"Provider error"}}
 ```
@@ -2537,6 +2541,14 @@ answer stays readable Markdown.
 that step's preceding `side_chat_tool` frames stays. `side_chat_done` includes
 the authoritative accumulated answer. On error, clients retain already received
 text for display but exclude the failed turn from follow-up context.
+
+An optional `retry` on `side_chat_reset` says why the answer is not coming yet:
+`reason` is `unavailable`, `rate_limited` or `empty_reply`; `waiting` is `true`
+while the daemon waits `delay_ms` before the attempt and `false` once it has been
+sent; a negative `max_attempts` means unlimited. Clients show it in place of
+their waiting text until the next text, tool call, reset without `retry`, or
+terminal frame. It is a field rather than a new frame type because older pages
+end the request on an unknown `side_chat_*` frame.
 
 #### Sending to the main session
 

@@ -4,6 +4,7 @@ import {
   createSideChatController,
   SIDE_CHAT_HISTORY_MAX_BYTES,
   sideChatHandoffText,
+  sideChatRetryText,
   sideChatToolVerb,
   sideChatTurnParts,
 } from './sideChatController.js';
@@ -244,6 +245,43 @@ run('retry reset discards provisional output before the next attempt', () => {
   requests[0].onDelta('second attempt');
   requests[0].onDone({ answer: 'second attempt' });
   assert.equal(state().turns[0].answer, 'second attempt');
+});
+
+// 场景:模型服务出故障,侧边请求反复重试。期望:这一轮带着重试说明;收到正文、工具行、
+// 不带说明的重置,或请求结束时都撤下。回归:以前只有「思考中…」,看起来就是没有回复。
+run('retry notices stay on the turn until the model responds or the request ends', () => {
+  const retry = { reason: 'unavailable', waiting: true, attempt: 1, maxAttempts: -1, delayMs: 1000 };
+  const endings = [
+    (request) => request.onDelta('text'),
+    (request) => request.onReset(),
+    (request) => request.onTool({ callId: 'c1', name: 'grep', target: 'x', status: 'running' }),
+    (request) => request.onError({ code: 'SIDE_CHAT_FAILED', message: 'failed' }),
+  ];
+  for (const end of endings) {
+    const { controller, requests, state } = setup();
+    controller.submit('question');
+    const before = Date.now();
+    requests[0].onReset(retry);
+    assert.equal(state().turns[0].status, 'loading');
+    assert.equal(state().turns[0].retry.attempt, 1);
+    assert.ok(state().turns[0].retry.retryAt >= before + 1000);
+    end(requests[0]);
+    assert.equal(state().turns[0].retry, null);
+  }
+});
+
+// 期望:等待时间按给定时刻重算,不足一秒按 1 秒,一分钟以上按分钟;三种原因各有说法。
+run('retry text names the reason, the wait and the attempt', () => {
+  const at = (reason, seconds) => ({ reason, waiting: true, attempt: 4, maxAttempts: -1, retryAt: 100000 + seconds * 1000 });
+  assert.equal(sideChatRetryText(at('unavailable', 8), 100000), '网络暂时不可用，8 秒后第 4 次重试');
+  assert.equal(sideChatRetryText(at('unavailable', 8), 107500), '网络暂时不可用，1 秒后第 4 次重试');
+  assert.equal(sideChatRetryText(at('unavailable', 8), 120000), '网络暂时不可用，1 秒后第 4 次重试');
+  assert.equal(sideChatRetryText(at('rate_limited', 30), 100000), '服务端限流，30 秒后第 4 次重试');
+  assert.equal(sideChatRetryText(at('unavailable', 90), 100000), '网络暂时不可用，2 分钟后第 4 次重试');
+  assert.equal(sideChatRetryText({ reason: 'unavailable', waiting: false, attempt: 4 }, 0), '正在重新连接模型，第 4 次重试');
+  assert.equal(sideChatRetryText({ reason: 'empty_reply', waiting: false, attempt: 1, maxAttempts: 2 }, 0),
+    '模型没有给出回答，正在重试（1/2）');
+  assert.equal(sideChatRetryText(null, 0), '');
 });
 
 run('whitespace-only completion is a visible failure and never becomes follow-up context', () => {
