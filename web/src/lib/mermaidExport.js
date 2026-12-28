@@ -1,5 +1,4 @@
-import { downloadBlob as downloadMermaidBlob, revokeObjectUrl } from './downloadBlob.js';
-export { downloadMermaidBlob };
+import { downloadBlob, revokeObjectUrl } from './downloadBlob.js';
 
 export const MERMAID_EXPORT_TARGET_SELECTOR = '[data-mermaid-export-target="true"]';
 export const MAX_MERMAID_EXPORT_SOURCE_BYTES = 64 * 1024;
@@ -136,38 +135,6 @@ export function mermaidPngDimensions(width, height, {
   };
 }
 
-
-function blobFor(text, type, BlobType) {
-  if (typeof BlobType !== 'function') return null;
-  try {
-    return new BlobType([text], { type });
-  } catch {
-    return null;
-  }
-}
-
-export function exportMermaidSvg(detail, {
-  BlobType = globalThis.Blob,
-  ...downloadOptions
-} = {}) {
-  const payload = normalizeMermaidExportDetail(detail);
-  if (!payload) return failed('invalid Mermaid export payload');
-  const blob = blobFor(payload.svg, 'image/svg+xml;charset=utf-8', BlobType);
-  if (!blob) return failed('SVG Blob unavailable');
-  return downloadMermaidBlob(blob, mermaidExportFilename(payload, 'svg'), downloadOptions);
-}
-
-export function exportMermaidSource(detail, {
-  BlobType = globalThis.Blob,
-  ...downloadOptions
-} = {}) {
-  const payload = normalizeMermaidExportDetail(detail);
-  if (!payload) return failed('invalid Mermaid export payload');
-  const blob = blobFor(payload.source, 'text/plain;charset=utf-8', BlobType);
-  if (!blob) return failed('source Blob unavailable');
-  return downloadMermaidBlob(blob, mermaidExportFilename(payload, 'source'), downloadOptions);
-}
-
 function loadImage(objectUrl, ImageType) {
   return new Promise((resolve, reject) => {
     if (typeof ImageType !== 'function') {
@@ -209,54 +176,90 @@ function canvasPngBlob(canvas) {
   });
 }
 
-export async function exportMermaidPng(detail, {
+async function mermaidPngBlob(payload, svgBlob, {
   document: doc = globalThis.document,
   URLApi = globalThis.URL,
-  BlobType = globalThis.Blob,
   ImageType = globalThis.Image,
-  schedule = globalThis.setTimeout?.bind(globalThis),
   rasterLimits,
-} = {}) {
-  const payload = normalizeMermaidExportDetail(detail);
-  if (!payload) return failed('invalid Mermaid export payload');
+}) {
   if (typeof doc?.createElement !== 'function'
       || typeof URLApi?.createObjectURL !== 'function') {
-    return failed('PNG export unavailable');
+    throw new Error('PNG export unavailable');
   }
   const dimensions = mermaidPngDimensions(payload.width, payload.height, rasterLimits);
-  if (!dimensions) return failed('invalid PNG dimensions');
-  const svgBlob = blobFor(payload.svg, 'image/svg+xml;charset=utf-8', BlobType);
-  if (!svgBlob) return failed('SVG Blob unavailable');
+  if (!dimensions) throw new Error('invalid PNG dimensions');
 
-  let svgUrl = '';
+  const svgUrl = URLApi.createObjectURL(svgBlob);
+  if (!svgUrl) throw new Error('SVG decode URL unavailable');
   try {
-    svgUrl = URLApi.createObjectURL(svgBlob);
-    if (!svgUrl) return failed('SVG decode URL unavailable');
     const image = await loadImage(svgUrl, ImageType);
     const canvas = doc.createElement('canvas');
     canvas.width = dimensions.width;
     canvas.height = dimensions.height;
     const context = canvas.getContext?.('2d');
-    if (!context) return failed('canvas unavailable');
+    if (!context) throw new Error('canvas unavailable');
     context.fillStyle = payload.theme === 'dark' ? '#333333' : '#ffffff';
     context.fillRect(0, 0, dimensions.width, dimensions.height);
     context.drawImage(image, 0, 0, dimensions.width, dimensions.height);
-    const pngBlob = await canvasPngBlob(canvas);
-    return downloadMermaidBlob(pngBlob, mermaidExportFilename(payload, 'png'), {
-      document: doc,
-      URLApi,
-      schedule,
-    });
-  } catch (error) {
-    return failed(error);
+    return await canvasPngBlob(canvas);
   } finally {
     revokeObjectUrl(URLApi, svgUrl);
   }
 }
 
-export async function exportMermaidAsset(detail, format, options) {
-  if (format === 'png') return exportMermaidPng(detail, options);
-  if (format === 'svg') return exportMermaidSvg(detail, options);
-  if (format === 'source') return exportMermaidSource(detail, options);
-  return failed('unsupported Mermaid export format');
+async function saveToHandle(handle, blob) {
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(blob);
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort(); } catch { /* The stream may already be closed. */ }
+    throw error;
+  }
+  return { ok: true, filename: handle.name };
+}
+
+export async function exportMermaidAsset(detail, format, {
+  nativeSave,
+  win = globalThis.window,
+  BlobType = globalThis.Blob,
+  ...options
+} = {}) {
+  if (!['png', 'svg', 'source'].includes(format)) return failed('unsupported Mermaid export format');
+  const payload = normalizeMermaidExportDetail(detail);
+  if (!payload) return failed('invalid Mermaid export payload');
+  const filename = mermaidExportFilename(payload, format);
+
+  // Ask during the menu click, before PNG decoding can consume user activation.
+  let handle;
+  if (!nativeSave && win?.isSecureContext !== false && typeof win?.showSaveFilePicker === 'function') {
+    const mime = { png: 'image/png', svg: 'image/svg+xml', source: 'text/plain' }[format];
+    try {
+      handle = await win.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ accept: { [mime]: [filename.slice(filename.lastIndexOf('.'))] } }],
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') return { ok: true, cancelled: true };
+      if (!['SecurityError', 'NotSupportedError'].includes(error?.name)) return failed(error);
+    }
+  }
+
+  try {
+    const text = format === 'source' ? payload.source : payload.svg;
+    const type = format === 'source' ? 'text/plain;charset=utf-8' : 'image/svg+xml;charset=utf-8';
+    const original = new BlobType([text], { type });
+    const blob = format === 'png' ? await mermaidPngBlob(payload, original, options) : original;
+    if (nativeSave) {
+      const result = await nativeSave(filename, blob);
+      if (result?.ok && result.cancelled) return { ok: true, cancelled: true };
+      if (!result?.ok || !result.path) return failed(result?.error || 'native save unavailable');
+      return { ok: true, filename: result.filename, path: result.path };
+    }
+    if (handle) return await saveToHandle(handle, blob);
+    const result = downloadBlob(blob, filename, options);
+    return result.ok ? { ...result, downloaded: true } : result;
+  } catch (error) {
+    return failed(error?.body?.error || error);
+  }
 }

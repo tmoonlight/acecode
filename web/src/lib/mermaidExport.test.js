@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
+import { downloadBlob } from './downloadBlob.js';
 
 import {
-  downloadMermaidBlob,
   exportMermaidAsset,
-  exportMermaidPng,
-  exportMermaidSource,
-  exportMermaidSvg,
   MAX_MERMAID_EXPORT_SOURCE_BYTES,
   MERMAID_EXPORT_TARGET_SELECTOR,
   MERMAID_PNG_MAX_DIMENSION,
@@ -130,15 +127,15 @@ await test('PNG dimensions prefer 2x but obey dimension and pixel caps', () => {
 
 await test('SVG and source export download exact retained artifacts and revoke URLs', async () => {
   const svgHarness = downloadHarness();
-  const svgResult = exportMermaidSvg(detail, { BlobType: Blob, ...svgHarness.options });
-  assert.deepEqual(svgResult, { ok: true, filename: 'mermaid_flowchart.svg' });
+  const svgResult = await exportMermaidAsset(detail, 'svg', { BlobType: Blob, ...svgHarness.options });
+  assert.deepEqual(svgResult, { ok: true, downloaded: true, filename: 'mermaid_flowchart.svg' });
   assert.equal(svgHarness.anchors[0].download, 'mermaid_flowchart.svg');
   assert.equal(await svgHarness.blobs.get(svgHarness.anchors[0].href).text(), detail.svg);
   assert.deepEqual(svgHarness.revoked, [svgHarness.anchors[0].href]);
 
   const sourceHarness = downloadHarness();
-  const sourceResult = exportMermaidSource(detail, { BlobType: Blob, ...sourceHarness.options });
-  assert.deepEqual(sourceResult, { ok: true, filename: 'mermaid_flowchart.mmd' });
+  const sourceResult = await exportMermaidAsset(detail, 'source', { BlobType: Blob, ...sourceHarness.options });
+  assert.deepEqual(sourceResult, { ok: true, downloaded: true, filename: 'mermaid_flowchart.mmd' });
   assert.equal(await sourceHarness.blobs.get(sourceHarness.anchors[0].href).text(), detail.source);
   assert.deepEqual(sourceHarness.revoked, [sourceHarness.anchors[0].href]);
 });
@@ -149,7 +146,7 @@ await test('Blob download revokes immediately when the anchor click fails', () =
     createObjectURL: () => 'blob:broken',
     revokeObjectURL: (url) => revoked.push(url),
   };
-  const result = downloadMermaidBlob(new Blob(['x']), 'x.txt', {
+  const result = downloadBlob(new Blob(['x']), 'x.txt', {
     URLApi,
     document: {
       body: { append() {} },
@@ -193,12 +190,12 @@ await test('PNG export paints the theme, downloads 2x output, and cleans both UR
     }
   }
 
-  const result = await exportMermaidPng(detail, {
+  const result = await exportMermaidAsset(detail, 'png', {
     BlobType: Blob,
     ImageType: FakeImage,
     ...harness.options,
   });
-  assert.deepEqual(result, { ok: true, filename: 'mermaid_flowchart.png' });
+  assert.deepEqual(result, { ok: true, downloaded: true, filename: 'mermaid_flowchart.png' });
   assert.equal(canvas.width, 320);
   assert.equal(canvas.height, 160);
   assert.deepEqual(drawCalls[0], ['fill', '#333333', 0, 0, 320, 160]);
@@ -214,7 +211,7 @@ await test('PNG decode failure revokes its SVG URL without starting a download',
       queueMicrotask(() => this.onerror?.());
     }
   }
-  const result = await exportMermaidPng(detail, {
+  const result = await exportMermaidAsset(detail, 'png', {
     BlobType: Blob,
     ImageType: BrokenImage,
     ...harness.options,
@@ -229,4 +226,92 @@ await test('generic Mermaid exporter rejects unsupported formats', async () => {
   const result = await exportMermaidAsset(detail, 'jpeg');
   assert.equal(result.ok, false);
   assert.match(result.error, /unsupported/);
+});
+
+await test('desktop export uses only the native picker and requires the actual saved path', async () => {
+  const harness = downloadHarness();
+  const options = { ...harness.options, win: { showSaveFilePicker() { assert.fail('browser picker'); } } };
+  const path = '/tmp/流程 1.svg';
+  const saved = await exportMermaidAsset(detail, 'svg', {
+    ...options,
+    async nativeSave(filename, blob) {
+      assert.equal(filename, 'mermaid_flowchart.svg');
+      assert.equal(await blob.text(), detail.svg);
+      return { ok: true, cancelled: false, filename: '流程 1.svg', path };
+    },
+  });
+  assert.deepEqual(saved, { ok: true, filename: '流程 1.svg', path });
+  const cancelled = await exportMermaidAsset(detail, 'source', {
+    ...options, nativeSave: async () => ({ ok: true, cancelled: true }),
+  });
+  assert.deepEqual(cancelled, { ok: true, cancelled: true });
+  for (const nativeSave of [async () => ({ ok: true }), async () => { throw new Error('disk full'); }]) {
+    assert.equal((await exportMermaidAsset(detail, 'svg', { ...options, nativeSave })).ok, false);
+  }
+  assert.equal(harness.anchors.length, 0);
+});
+
+await test('browser picker runs on click, cancellation precedes even PNG decoding', async () => {
+  const harness = downloadHarness();
+  let suggestion;
+  const result = exportMermaidAsset(detail, 'png', {
+    ...harness.options,
+    win: { showSaveFilePicker(options) {
+      suggestion = options;
+      throw new DOMException('cancelled', 'AbortError');
+    } },
+  });
+  assert.equal(suggestion.suggestedName, 'mermaid_flowchart.png');
+  assert.deepEqual(suggestion.types[0].accept, { 'image/png': ['.png'] });
+  assert.deepEqual(await result, { ok: true, cancelled: true });
+  assert.equal(harness.blobs.size, 0);
+  assert.equal(harness.anchors.length, 0);
+});
+
+await test('browser reports the chosen name only after close, aborts write failures without downloading', async () => {
+  for (const failure of ['', 'write', 'close']) {
+    const calls = [];
+    const harness = downloadHarness();
+    const win = {
+      async showSaveFilePicker({ suggestedName }) {
+        assert.equal(suggestedName, 'mermaid_flowchart.mmd');
+        return { name: '原始图.mmd', async createWritable() {
+          return {
+            async write(blob) {
+              calls.push('write');
+              assert.equal(await blob.text(), detail.source);
+              if (failure === 'write') throw new Error('write failed');
+            },
+            async close() {
+              calls.push('close');
+              if (failure === 'close') throw new Error('close failed');
+            },
+            async abort() { calls.push('abort'); },
+          };
+        } };
+      },
+    };
+    const result = await exportMermaidAsset(detail, 'source', { win, ...harness.options });
+    if (failure) {
+      assert.deepEqual(result, { ok: false, error: `${failure} failed` });
+      assert.deepEqual(calls, failure === 'write' ? ['write', 'abort'] : ['write', 'close', 'abort']);
+    } else {
+      assert.deepEqual(result, { ok: true, filename: '原始图.mmd' });
+      assert.deepEqual(calls, ['write', 'close']);
+    }
+    assert.equal(harness.anchors.length, 0);
+  }
+});
+
+await test('only unavailable browser pickers fall back to a download request', async () => {
+  for (const name of ['SecurityError', 'NotSupportedError', 'NotAllowedError', 'AbortError']) {
+    const harness = downloadHarness();
+    const win = { async showSaveFilePicker() { throw new DOMException('unavailable', name); } };
+    const result = await exportMermaidAsset(detail, 'svg', { win, ...harness.options });
+    const fallback = ['SecurityError', 'NotSupportedError'].includes(name);
+    assert.equal(harness.anchors.length, fallback ? 1 : 0);
+    assert.equal(!!result.downloaded, fallback);
+    assert.equal(!!result.cancelled, name === 'AbortError');
+    assert.equal(result.ok, name !== 'NotAllowedError');
+  }
 });

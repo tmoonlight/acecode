@@ -4,8 +4,18 @@
 
 #include <optional>
 #include <string>
+#ifdef __APPLE__
+#include <functional>
+#endif
 
 namespace acecode::desktop {
+
+#ifdef __APPLE__
+// The daemon calls this on the main thread so AppKit can service picker
+// requests while the blocking HTTP server runs on a joined thread.
+int run_with_native_picker_loop(std::function<int()> run);
+void cancel_native_pickers();
+#endif
 
 // parent_hwnd: Windows 上传 HWND,Linux Desktop 上传 GtkWindow,作为模态 owner。
 // nullptr 也合法;Windows 尝试当前前台窗口,Linux 使用外部选择器工具。

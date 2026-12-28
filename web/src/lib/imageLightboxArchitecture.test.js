@@ -95,7 +95,7 @@ run('shared context menu intercepts ordinary browser right clicks and gates nati
   assert.match(component, /if \(!canRunContextMenuAction\(action, \{ allowNativeActions \}\)\) return/);
   assert.match(component, /buildDesktopContextMenuItems\(\{[\s\S]*allowNativeActions,/);
   assert.doesNotMatch(component, /shouldUseCustomContextMenu/);
-  assert.match(component, /exportMermaidAsset\(target, format\)/);
+  assert.match(component, /exportMermaidAsset\(target, format, \{\s*nativeSave: allowNativeActions \? api\.exportMermaid : null/);
   assert.doesNotMatch(component, /if \(!desktop\) return undefined/);
   assert.match(component, /if \(!menu && !pendingConfirm\) return null/);
 });

@@ -1,6 +1,8 @@
 // routes_files.cpp — Route registrations extracted from server.cpp
 #include "web/server_impl.hpp"
+#include "web/auth.hpp"
 #include "web/preview_check.hpp"
+#include "ooxml/document_file.hpp"
 #include "skills/skill_init.hpp"
 #include "config/config.hpp"
 #include "tool/mtime_tracker.hpp"
@@ -12,6 +14,25 @@
 namespace acecode::web {
 
 using nlohmann::json;
+
+namespace {
+
+std::size_t mermaid_export_limit(const std::string& filename) {
+    const auto dot = filename.rfind('.');
+    if (dot == std::string::npos) return 0;
+    const auto stem = filename.substr(0, dot);
+    if (stem != "mermaid_flowchart" && stem != "mermaid_state" &&
+        stem != "mermaid_class" && stem != "mermaid_er" &&
+        stem != "mermaid_sequence" && stem != "mermaid_diagram") return 0;
+    const auto extension = filename.substr(dot);
+    if (extension == ".mmd") return 64 * 1024;
+    if (extension == ".svg") return 4 * 1024 * 1024;
+    // 16 Mpixels at four bytes per pixel plus PNG encoding overhead.
+    if (extension == ".png") return 65 * 1024 * 1024;
+    return 0;
+}
+
+} // namespace
 
 void WebServer::Impl::register_files() {
         CROW_ROUTE(app, "/api/files").methods(crow::HTTPMethod::Options)
@@ -31,6 +52,8 @@ void WebServer::Impl::register_files() {
             return cors_preflight(req);
         });
         CROW_ROUTE(app, "/api/files/export").methods(crow::HTTPMethod::Options)
+        ([this](const crow::request& req) { return cors_preflight(req); });
+        CROW_ROUTE(app, "/api/files/export-mermaid").methods(crow::HTTPMethod::Options)
         ([this](const crow::request& req) { return cors_preflight(req); });
 
         // 把 FileError 序列化为 (status_code, json) — 共用给两个端点。
@@ -412,6 +435,52 @@ void WebServer::Impl::register_files() {
             }
             return respond(200, {{"ok", true}, {"cancelled", false},
                 {"filename", path_to_utf8(destination.filename())}});
+        });
+
+        // Mermaid assets exist only in the renderer. Only the local picker
+        // supplies a destination, never the page or the diagram source.
+        CROW_ROUTE(app, "/api/files/export-mermaid").methods(crow::HTTPMethod::POST)
+        ([this](const crow::request& req) {
+            if (auto rej = require_auth(req)) return std::move(*rej);
+            const auto respond = [this, &req](int status, const json& body) {
+                crow::response r(status, body.dump());
+                r.add_header("Content-Type", "application/json");
+                r.add_header("Cache-Control", "no-store");
+                return with_cors(req, std::move(r));
+            };
+            if (!deps.desktop_managed || !is_trusted_local_client_address(req.remote_ip_address)) {
+                return respond(403, {{"error", "desktop export unavailable"}});
+            }
+            if (!deps.native_folder_picker_enabled || !deps.native_file_save_picker) {
+                return respond(501, {{"error", "native save-file picker unavailable"}});
+            }
+            const auto name = req.url_params.get("filename");
+            const auto limit = name ? mermaid_export_limit(name) : 0;
+            if (!limit || req.body.empty()) return respond(400, {{"error", "invalid Mermaid export"}});
+            if (req.body.size() > limit) return respond(413, {{"error", "Mermaid export too large"}});
+
+            const auto picked = deps.native_file_save_picker(name);
+            if (!picked.error.empty()) return respond(500, {{"error", picked.error}});
+            if (!picked.path || picked.path->empty()) {
+                return respond(200, {{"ok", true}, {"cancelled", true}});
+            }
+            const auto destination = path_from_utf8(*picked.path);
+            std::error_code ec;
+            if (!destination.is_absolute() || destination.filename().empty() ||
+                !std::filesystem::is_directory(long_path_for_io(destination.parent_path()), ec)) {
+                return respond(400, {{"error", "destination directory unavailable"}});
+            }
+            const auto status = std::filesystem::symlink_status(long_path_for_io(destination), ec);
+            if (status.type() != std::filesystem::file_type::not_found && !std::filesystem::is_regular_file(status)) {
+                return respond(400, {{"error", "invalid destination file"}});
+            }
+            const auto mode = std::filesystem::exists(status)
+                ? ooxml::DocumentFileMode::Replace : ooxml::DocumentFileMode::Create;
+            if (ooxml::write_document_file(*picked.path, req.body, mode)) {
+                return respond(500, {{"error", "unable to save Mermaid export"}});
+            }
+            return respond(200, {{"ok", true}, {"cancelled", false},
+                {"filename", path_to_utf8(destination.filename())}, {"path", *picked.path}});
         });
 
         // GET /api/files/blob?cwd=<abs>&path=<rel>[&download=1]

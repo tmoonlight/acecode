@@ -1267,6 +1267,9 @@ export function createApi(base = null) {
     // SidePanel browser-native previews use an authenticated binary fetch. A
     // plain <img>/<object data="/api/..."> cannot attach the daemon token header.
     exportFile: (cwd, path) => request('POST', '/api/files/export', { cwd, path }, base, { timeoutMs: NO_TIMEOUT }),
+    exportMermaid: (filename, blob) => request(
+      'POST', `/api/files/export-mermaid?filename=${encodeURIComponent(filename)}`, blob, base,
+      { rawBody: true, contentType: 'application/octet-stream', timeoutMs: NO_TIMEOUT }),
     // 右侧文件树「从系统拖进来」:把本机绝对路径 sources 复制进工作区目录 dir(相对 cwd,'' 为根)。
     // conflict:'ask'(默认,有同名项时 409 + conflicts,什么都不写)/ 'replace' / 'keep_both'。
     // 只有桌面版托管的 daemon 开放。复制大文件夹可能很久,不设超时。

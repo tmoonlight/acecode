@@ -2281,5 +2281,11 @@ await run('file API preserves token, Unicode path and raw bytes; export waits fo
     assert.deepEqual(await client.exportFile('N:/project', '文件.bin'), { ok: true, cancelled: true });
     assert.equal(calls[1].url.pathname, '/api/files/export');
     assert.deepEqual(JSON.parse(calls[1].options.body), { cwd: 'N:/project', path: '文件.bin' });
+    assert.deepEqual(await client.exportMermaid('mermaid_flowchart.png', bytes), { ok: true, cancelled: true });
+    assert.equal(calls[2].url.pathname, '/api/files/export-mermaid');
+    assert.equal(calls[2].url.searchParams.get('filename'), 'mermaid_flowchart.png');
+    assert.equal(calls[2].options.headers['X-ACECode-Token'], 'test-token');
+    assert.equal(calls[2].options.headers['Content-Type'], 'application/octet-stream');
+    assert.equal(calls[2].options.body, bytes);
   } finally { globalThis.fetch = originalFetch; }
 });

@@ -3,10 +3,11 @@
 //
 //   $env:ACE_PLAYWRIGHT_MODULE = '<playwright 的 index.mjs>'; node scripts/test-mermaid-rendering.mjs
 //
-// 检查三件事(样例在 mermaid-rendering-cases.mjs):
+// 检查四件事(样例在 mermaid-rendering-cases.mjs):
 // 1. 模型常见写法画得出来,该靠自动修复的确实是修过才画出来的;
 // 2. 应当显示源码的,卡在预期的那一层,图框上有说明;
 // 3. 恶意写法不会让页面向外发请求。
+// 4. 对话和放大预览的导出菜单区分浏览器下载与桌面保存，并能定位保存的文件。
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +19,7 @@ const modulePath = process.env.ACE_PLAYWRIGHT_MODULE;
 const { chromium } = await import(modulePath ? pathToFileURL(path.resolve(modulePath)).href : 'playwright');
 
 const PAGE = '/__mermaid-rendering';
+const EXPORT_PAGE = '/__mermaid-export';
 const server = await createServer({
   root: web,
   logLevel: 'error',
@@ -25,7 +27,28 @@ const server = await createServer({
   plugins: [{
     name: 'mermaid-rendering-fixture',
     configureServer(vite) {
-      vite.middlewares.use((req, res, next) => {
+      vite.middlewares.use(async (req, res, next) => {
+        if (req.url === EXPORT_PAGE) {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.end(await vite.transformIndexHtml(EXPORT_PAGE, `<!doctype html>
+            <div id="ui"></div><div id="host" class="ace-md"></div>
+            <script type="module">
+              import '/src/styles/globals.css';
+              import React from 'react';
+              import { createRoot } from 'react-dom/client';
+              import { DesktopContextMenu } from '/src/components/DesktopContextMenu.jsx';
+              import { MermaidPreviewHost } from '/src/components/MermaidPreviewHost.jsx';
+              import { Toaster } from '/src/components/Toast.jsx';
+              import { installMermaidRenderer } from '/src/lib/mermaidRenderer.js';
+              import { renderMarkdown } from '/src/lib/markdown.js';
+              const components = [DesktopContextMenu, MermaidPreviewHost, Toaster];
+              createRoot(document.querySelector('#ui')).render(
+                React.createElement(React.Fragment, null, ...components.map(c => React.createElement(c))));
+              installMermaidRenderer(window, document);
+              document.querySelector('#host').innerHTML = renderMarkdown('~~~mermaid\\nflowchart LR\\nA --> B\\n~~~');
+            </script>`));
+          return;
+        }
         if (req.url !== PAGE) return next();
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end('<!doctype html><html data-theme="light"><body style="background:#fff"><div id="host" class="ace-md"></div></body></html>');
@@ -40,7 +63,7 @@ const check = (condition, message) => { if (!condition) failures.push(message); 
 try {
   await server.listen();
   const origin = server.resolvedUrls.local[0].replace(/\/$/, '');
-  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  browser = await chromium.launch({ channel: process.env.ACE_BROWSER_CHANNEL || 'msedge', headless: true });
   const page = await browser.newPage();
   const outbound = [];
   page.on('request', (request) => {
@@ -144,6 +167,38 @@ try {
       }
     }
   }
+
+  const exportsPage = await browser.newPage({ locale: 'zh-CN', acceptDownloads: true });
+  await exportsPage.addInitScript(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined });
+  });
+  await exportsPage.goto(origin + EXPORT_PAGE);
+  const diagram = exportsPage.locator('.ace-mermaid-svg');
+  await diagram.click({ button: 'right' });
+  const download = exportsPage.waitForEvent('download');
+  await exportsPage.getByRole('menuitem', { name: '导出 PNG 图片' }).click();
+  assert.equal((await download).suggestedFilename(), 'mermaid_flowchart.png');
+  await exportsPage.getByRole('status').filter({ hasText: /mermaid_flowchart\.png.*下载列表/ }).waitFor();
+
+  // Simulate only the native boundary. The actual menu, exporter and toast run in Chromium.
+  await exportsPage.addInitScript(() => {
+    window.__ACECODE_DESKTOP_SHELL__ = true;
+    window.aceDesktop_openInExplorer = async (path) => {
+      window.__revealed = path;
+      return { ok: true };
+    };
+  });
+  const savedPath = '/tmp/图表 1.svg';
+  await exportsPage.route('**/api/files/export-mermaid**', (route) =>
+    route.fulfill({ json: { ok: true, cancelled: false, filename: '图表 1.svg', path: savedPath } }));
+  await exportsPage.reload();
+  await diagram.click();
+  await exportsPage.getByRole('dialog').locator('img').click({ button: 'right' });
+  await exportsPage.getByRole('menuitem', { name: '导出 SVG' }).click();
+  const saved = exportsPage.getByRole('status').filter({ hasText: savedPath });
+  await saved.getByRole('button', { name: '打开文件夹' }).click();
+  await exportsPage.waitForFunction((path) => window.__revealed === path, savedPath);
+  await exportsPage.close();
 
   const count = (group) => results.filter((row) => row.group === group).length;
   console.log(`drawn ${count('drawn')} (repaired ${repaired.size}), refused ${count('refused')}, hostile ${count('hostile')}, pages ${Object.keys(pages).length * 2}`);

@@ -252,6 +252,11 @@ int WebServer::run() {
     impl_->request_model_reasoning_sync();
     impl_->start_plugin_news_watch();
     try {
+#ifdef __APPLE__
+        // Let the daemon termination watcher cancel any open AppKit panel
+        // before Crow waits for the request handler to finish.
+        if (impl_->deps.native_folder_picker_enabled) impl_->app.signal_clear();
+#endif
         impl_->app
             .bindaddr(cfg.bind)
             .port(static_cast<std::uint16_t>(cfg.port))

@@ -234,14 +234,26 @@ async function copyTextWithToast(text, label = '已复制', options) {
   }
 }
 
-async function exportMermaidWithToast(target, format, label) {
-  const result = await exportMermaidAsset(target, format);
-  if (result?.ok) {
-    toast({ kind: 'ok', text: `已导出 ${label}` });
+async function exportMermaidWithToast(target, format, allowNativeActions) {
+  const result = await exportMermaidAsset(target, format, {
+    nativeSave: allowNativeActions ? api.exportMermaid : null,
+  });
+  if (result.cancelled) return;
+  if (!result.ok) {
+    toast({ kind: 'err', text: '导出失败:' + result.error });
+  } else if (result.downloaded) {
+    toast({ kind: 'info', text: `已请求下载 ${result.filename}，请查看浏览器下载列表`, duration: 6000 });
   } else {
-    toast({ kind: 'err', text: '导出失败:' + (result?.error || '') });
+    toast({
+      kind: 'ok',
+      text: `已保存 ${result.path || result.filename}`,
+      duration: 8000,
+      actions: result.path ? [{
+        label: '打开文件夹',
+        onClick: () => openTargetInExplorer({ path: result.path }),
+      }] : [],
+    });
   }
-  return result;
 }
 
 export async function copyImageWithToast(target) {
@@ -409,13 +421,13 @@ async function runAction(
       await copyImageWithToast(actionTarget);
       break;
     case DESKTOP_CONTEXT_ACTIONS.EXPORT_MERMAID_PNG:
-      await exportMermaidWithToast(actionTarget, 'png', 'PNG 图片');
+      await exportMermaidWithToast(actionTarget, 'png', allowNativeActions);
       break;
     case DESKTOP_CONTEXT_ACTIONS.EXPORT_MERMAID_SVG:
-      await exportMermaidWithToast(actionTarget, 'svg', 'SVG');
+      await exportMermaidWithToast(actionTarget, 'svg', allowNativeActions);
       break;
     case DESKTOP_CONTEXT_ACTIONS.EXPORT_MERMAID_SOURCE:
-      await exportMermaidWithToast(actionTarget, 'source', 'Mermaid 源码');
+      await exportMermaidWithToast(actionTarget, 'source', allowNativeActions);
       break;
     case DESKTOP_CONTEXT_ACTIONS.ANNOTATE_SELECTION:
       if (!dispatchDesktopContextAction(action, actionTarget, {

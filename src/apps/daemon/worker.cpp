@@ -883,21 +883,33 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
             });
     }
 
-    // 信号 / 终止 → 主循环退出。Crow app.run() 阻塞跑;另起个观察线程在
-    // term 信号时调 server.stop() 让 Crow 退出。这样我们就在主线程上 join。
-    watcher = JoiningThread([server_ref, &termination](StopToken stop) {
+    // Stop Crow on termination, including a pending native Save As request.
+    watcher = JoiningThread([server_ref, &termination](StopToken stop, [[maybe_unused]] bool native_pickers) {
         while (!stop.stop_requested()) {
             if (termination.wait_for(std::chrono::milliseconds(100))) {
+#ifdef __APPLE__
+                if (native_pickers) desktop::cancel_native_pickers();
+#endif
                 server_ref.with([](acecode::web::WebServer& active) { active.stop(); });
                 return;
             }
         }
-    });
+    }, opts.native_folder_picker_enabled);
 
     channel_runtime.start();
     im_channels->start();
     im_platform_sync.start();
+#ifdef __APPLE__
+    const int rc = opts.native_folder_picker_enabled
+        ? desktop::run_with_native_picker_loop([server_ref] {
+            int status = 1;
+            server_ref.with([&status](acecode::web::WebServer& active) { status = active.run(); });
+            return status;
+        })
+        : server.run();
+#else
     const int rc = server.run();
+#endif
     LOG_INFO("[daemon] worker shutting down");
     if (opts.foreground) std::cerr << "[daemon] shutting down\n";
     shutdown.run(shutdown_step);

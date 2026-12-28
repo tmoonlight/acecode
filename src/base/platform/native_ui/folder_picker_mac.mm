@@ -6,7 +6,10 @@
 
 #include "folder_picker.hpp"
 #include "strings.hpp"
+#include "utils/joining_thread.hpp"
 
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -14,12 +17,70 @@
 
 namespace acecode::desktop {
 
+namespace {
+// Only accessed on the main thread. Skip queued panels during daemon shutdown.
+bool cancelling_pickers = false;
+
+void run_picker_on_main(dispatch_block_t work) {
+    if ([NSThread isMainThread]) {
+        work();
+        return;
+    }
+    // runModal must leave the main dispatch queue free for the system panel
+    // service. Only the requesting HTTP thread waits for the selection.
+    // Shared by the requesting thread and the main loop until the panel closes.
+    auto task = std::make_shared<std::packaged_task<void()>>(work);
+    auto result = task->get_future();
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+        @autoreleasepool {
+            // Unlike the desktop shell, the daemon has no NSApplication.run.
+            // Finish launching once so the panel handles input and accessibility.
+            if (!NSApp) {
+                NSApplication* app = [NSApplication sharedApplication];
+                [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+                [app finishLaunching];
+            }
+            (*task)();
+        }
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+    result.get();
+}
+} // namespace
+
+int run_with_native_picker_loop(std::function<int()> run) {
+    cancelling_pickers = false;
+    std::packaged_task<int()> task(std::move(run));
+    auto result = task.get_future();
+    JoiningThread worker([task = std::move(task)]() mutable {
+        task();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CFRunLoopStop(CFRunLoopGetMain());
+        });
+    });
+    @autoreleasepool {
+        CFRunLoopRun();
+    }
+    worker.join();
+    cancelling_pickers = false;
+    return result.get();
+}
+
+void cancel_native_pickers() {
+    // Also run in the nested modal loop while the panel is waiting.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        cancelling_pickers = true;
+        NSWindow* modal = NSApp.modalWindow;
+        if ([modal isKindOfClass:[NSSavePanel class]]) [(NSSavePanel*)modal cancel:nil];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 std::optional<std::string> pick_folder(void* /* parent_window */) {
     // NSOpenPanel 必须在主线程上运行。
     // - desktop bridge 回调: 由 webview/webview 的 bind 机制 dispatch_async 到
     //   主线程,所以直接调用 runModal 启动嵌套 run loop,安全。
-    // - daemon HTTP handler(--native-folder-picker 路径): 运行在 Crow 线程池,
-    //   必须 dispatch_sync 到主线程。
+    // - daemon HTTP handler 在 Crow 线程池中，把弹窗交给主线程的事件循环。
     //
     // 注意: 不使用 beginSheetModalForWindow + dispatch_semaphore_wait —— 该
     // 组合在主线程上会死锁:semaphore wait 阻塞主线程,completion handler 也需
@@ -28,6 +89,7 @@ std::optional<std::string> pick_folder(void* /* parent_window */) {
     __block std::optional<std::string> result;
 
     dispatch_block_t work = ^{
+        if (cancelling_pickers) return;
         // daemon 是无 bundle 的后台进程,默认 activation policy 是 Prohibited:
         // 窗口能创建但进程永远成不了 active app,NSOpenPanel 必然垫在浏览器
         // 窗口下面(webapp 兼容模式的实际报障)。修法是业界标准组合:
@@ -68,11 +130,7 @@ std::optional<std::string> pick_folder(void* /* parent_window */) {
         }
     };
 
-    if ([NSThread isMainThread]) {
-        work();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), work);
-    }
+    run_picker_on_main(work);
 
     return result;
 }
@@ -94,6 +152,7 @@ SaveFilePickOutcome pick_save_file_outcome(
         suggested_filename.compare(suggested_filename.size() - 4, 4, ".zip") == 0;
 
     dispatch_block_t work = ^{
+        if (cancelling_pickers) return;
         NSApplication* app = [NSApplication sharedApplication];
         if (app.activationPolicy == NSApplicationActivationPolicyProhibited) {
             [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -133,11 +192,7 @@ SaveFilePickOutcome pick_save_file_outcome(
         }
     };
 
-    if ([NSThread isMainThread]) {
-        work();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), work);
-    }
+    run_picker_on_main(work);
     return outcome;
 }
 

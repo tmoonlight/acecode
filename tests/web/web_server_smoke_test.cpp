@@ -787,7 +787,8 @@ struct WebServerFixture {
 
     explicit WebServerFixture(
         NativeSavePickerTag,
-        NativeSaveFilePicker native_save_file_picker)
+        NativeSaveFilePicker native_save_file_picker,
+        bool desktop_managed = false)
         : WebServerFixture(
               true,
               true,
@@ -798,7 +799,7 @@ struct WebServerFixture {
               false,
               {},
               {},
-              false,
+              desktop_managed,
               std::move(native_save_file_picker)) {}
 
     explicit WebServerFixture(
@@ -5852,6 +5853,70 @@ TEST(WebServerHttp, FilesExportRejectsUnavailablePickerAndInvalidDestination) {
         cpr::Header{{"Content-Type", "application/json"}},
         cpr::Body{json{{"cwd", invalid.cwd}, {"path", "source.txt"}}.dump()});
     EXPECT_EQ(result.status_code, 400) << result.text;
+}
+
+TEST(WebServerHttp, MermaidExportSavesExactBytesOnlyToPickedDestination) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("acecode_mermaid_export_" + std::to_string(std::random_device{}()));
+    RemoveTreeOnExit cleanup{directory};
+    std::filesystem::create_directories(directory);
+    const auto destination = directory / acecode::path_from_utf8("流程 1.png");
+    WebServerFixture fx(WebServerFixture::NativeSavePickerTag{},
+        [destination](const std::string& name) {
+            EXPECT_EQ(name, "mermaid_flowchart.png");
+            return acecode::web::NativeSaveFilePickResult{acecode::path_to_utf8(destination), {}};
+        }, true);
+    for (const std::string bytes : {std::string("\x89PNG\r\n\x1a\n\0\xff", 10), std::string("new")}) {
+        const auto result = cpr::Post(
+            cpr::Url{fx.url("/api/files/export-mermaid?filename=mermaid_flowchart.png&path=ignored.png")},
+            cpr::Header{{"Content-Type", "application/octet-stream"}}, cpr::Body{bytes});
+        ASSERT_EQ(result.status_code, 200) << result.text;
+        const auto body = json::parse(result.text);
+        EXPECT_EQ(body["cancelled"], false);
+        EXPECT_EQ(body["filename"], "流程 1.png");
+        EXPECT_EQ(body["path"], acecode::path_to_utf8(destination));
+        std::ifstream input(destination, std::ios::binary);
+        EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}), bytes);
+    }
+}
+
+TEST(WebServerHttp, MermaidExportRejectsInvalidRequestsBeforePickerAndHandlesCancelOrError) {
+    WebServerFixture fx(WebServerFixture::NativeSavePickerTag{},
+        [](const std::string& name) -> acecode::web::NativeSaveFilePickResult {
+            if (name == "mermaid_sequence.svg") return {};
+            if (name == "mermaid_state.mmd") return {std::nullopt, "picker failed"};
+            if (name == "mermaid_class.mmd") return {"relative.mmd", {}};
+            ADD_FAILURE() << "unexpected picker: " << name;
+            return {};
+        }, true);
+    const auto send = [&](const std::string& name, const std::string& bytes) {
+        return cpr::Post(cpr::Url{fx.url("/api/files/export-mermaid?filename=" + name)},
+            cpr::Header{{"Content-Type", "application/octet-stream"}}, cpr::Body{bytes});
+    };
+    EXPECT_EQ(send("../mermaid_flowchart.svg", "<svg/>").status_code, 400);
+    EXPECT_EQ(send("mermaid_flowchart.exe", "data").status_code, 400);
+    EXPECT_EQ(send("mermaid_flowchart.png", "").status_code, 400);
+    EXPECT_EQ(send("mermaid_flowchart.mmd", std::string(65537, 'a')).status_code, 413);
+    const auto cancelled = send("mermaid_sequence.svg", "<svg/>");
+    ASSERT_EQ(cancelled.status_code, 200) << cancelled.text;
+    EXPECT_EQ(json::parse(cancelled.text), (json{{"ok", true}, {"cancelled", true}}));
+    EXPECT_EQ(send("mermaid_state.mmd", "stateDiagram").status_code, 500);
+    EXPECT_EQ(send("mermaid_class.mmd", "classDiagram").status_code, 400);
+}
+
+TEST(WebServerHttp, MermaidExportRequiresDesktopAndNativePicker) {
+    WebServerFixture standalone(WebServerFixture::NativeSavePickerTag{},
+        [](const std::string&) {
+            ADD_FAILURE() << "standalone daemon opened a picker";
+            return acecode::web::NativeSaveFilePickResult{};
+        });
+    WebServerFixture unavailable(WebServerFixture::NativeSavePickerTag{}, {}, true);
+    const auto send = [](WebServerFixture& fx) {
+        return cpr::Post(cpr::Url{fx.url("/api/files/export-mermaid?filename=mermaid_flowchart.mmd")},
+            cpr::Body{"flowchart LR"}).status_code;
+    };
+    EXPECT_EQ(send(standalone), 403);
+    EXPECT_EQ(send(unavailable), 501);
 }
 
 // /api/files/blob serves modern Office files for browser rendering while
