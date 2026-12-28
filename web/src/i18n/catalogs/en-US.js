@@ -134,6 +134,7 @@ export const enUS = {
     groups: {
       projectSkills: 'Project skills',
       commands: 'Commands',
+      plugins: 'Plugins',
       globalSkills: 'Global skills',
     },
     descriptions: {

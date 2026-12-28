@@ -95,10 +95,17 @@ void Conversations::send_notice_direct(const im::Address& address, const std::st
 }
 
 void Conversations::show_help(const im::Inbound& inbound, bool owner) {
-    auto card = make_card("menu", texts::help(owner));
+    const auto record = store_.binding(inbound.address.key());
+    const auto plugin_commands = deps_.plugin_commands
+                                     ? deps_.plugin_commands(record ? record->session_id : std::string{})
+                                     : std::vector<PluginCommandEntry>{};
+    auto card = make_card("menu", texts::help(owner, plugin_commands));
     card["title"] = "可用命令";
     nlohmann::json groups = nlohmann::json::array();
-    for (const auto& entry : command_menu()) {
+    auto entries = command_menu();
+    for (std::size_t i = 0; i < plugin_commands.size() && i < kMaxHelpPluginCommands; ++i)
+        entries.push_back(plugin_menu_entry(plugin_commands[i]));
+    for (const auto& entry : entries) {
         if (groups.empty() || groups.back().value("title", std::string{}) != entry.group)
             groups.push_back({{"title", entry.group}, {"items", nlohmann::json::array()}});
         nlohmann::json item{{"name", entry.name},
@@ -110,7 +117,9 @@ void Conversations::show_help(const im::Inbound& inbound, bool owner) {
         groups.back()["items"].push_back(std::move(item));
     }
     card["groups"] = std::move(groups);
-    if (!owner) card["note"] = texts::help_owner_note();
+    auto note = plugin_commands_overflow(plugin_commands.size());
+    if (!owner) note += (note.empty() ? "" : "\n") + texts::help_owner_note();
+    if (!note.empty()) card["note"] = note;
     reply_card(inbound, card, "menu");
 }
 

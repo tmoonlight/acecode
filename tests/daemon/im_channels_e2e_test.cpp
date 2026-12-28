@@ -5,6 +5,8 @@
 #include "daemon/im_channels.hpp"
 #include "daemon/rc_session_catalog.hpp"
 #include "permissions/permissions.hpp"
+#include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_store.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session/session_storage.hpp"
 #include "session_host/session_registry.hpp"
@@ -17,6 +19,7 @@
 #include "test_support/im/fake_qq_server.hpp"
 #include "test_support/im/fake_telegram_server.hpp"
 #include "test_support/im/fake_weixin_server.hpp"
+#include "test_support/plugins/plugin_fixture.hpp"
 #include "tool/tool_executor.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
@@ -1076,6 +1079,62 @@ TEST_F(ImChannelsEndToEnd, TelegramDesktopCommandsAndSessionReferences) {
     ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "引用之后的答复"); }));
     EXPECT_TRUE(model_saw("Referenced ACECode session context"));
     EXPECT_TRUE(model_saw("第一个会话的结论是先修登录"));
+}
+
+// 场景:装了一个带命令和技能的插件。机主刚绑定、还没有会话时发 /h;再直接发 /demo:fix a b
+// (IM 默认建的是无工作区会话);然后发 /sk;最后停用插件再发 /h。
+// 期望:/h 列出插件的命令(带参数提示)和技能;/demo:fix 按插件写的模板展开后交给模型;/sk 里也有
+// 这条命令;停用后 /h 不再有【插件】。
+// 回归:无工作区会话的 /sk 不列任何命令,插件指令能用却查不到。
+TEST_F(ImChannelsEndToEnd, TelegramListsAndRunsPluginCommands) {
+    acecode_test::PluginTempDir plugin("im-commands");
+    plugin.write("demo/.claude-plugin/plugin.json", R"({"name":"demo"})");
+    plugin.write("demo/skills/review/SKILL.md", "---\nname: review\ndescription: Review code\n---\nbody\n");
+    plugin.write("demo/commands/fix.md",
+                 "---\ndescription: Fix a file\nargument-hint: FILE NOTE\n---\nFix $ARGUMENTS[0] then $1\n");
+    plugins::InstalledPlugin record;
+    record.name = "demo";
+    record.install_path = path_to_utf8(plugin.root() / "demo");
+    ASSERT_TRUE(plugins::put_installed_plugin(plugin.data_dir(), record));
+    {
+        plugins::ScopedProcessPluginCatalog scope({plugin.data_dir(), {}, std::nullopt});
+        start_host();
+        connect_telegram_as_owner();
+        telegram.push_update(telegram_message(42, "private", 42, 2, "/h"));
+        ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "【插件】"); }));
+        EXPECT_TRUE(telegram_sent(42, "/demo:fix FILE NOTE Fix a file"));
+        EXPECT_TRUE(telegram_sent(42, "/demo:review Review code"));
+        EXPECT_TRUE(bound("telegram", "42", "42").empty()) << "/h 不应该建会话";
+
+        provider->push_text("修好了");
+        telegram.push_update(telegram_message(42, "private", 42, 3, "/demo:fix alpha beta"));
+        ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "修好了"); }));
+        EXPECT_TRUE(model_saw("Fix alpha then beta"));
+        EXPECT_FALSE(model_saw("/demo:fix"));
+
+        telegram.push_update(telegram_message(42, "private", 42, 4, "/sk fix"));
+        ASSERT_TRUE(wait_until([&] { return telegram_sent(42, "匹配「fix」的技能"); }));
+        EXPECT_TRUE(telegram_sent(42, "/demo:fix — Fix a file"));
+    }
+    const auto help_count = [this] {
+        int count = 0;
+        for (const auto& call : telegram.calls_to("sendMessage"))
+            if (call.body.value("text", std::string{}).find("可用命令") != std::string::npos) ++count;
+        return count;
+    };
+    const auto last_help_has_plugins = [this] {
+        bool found = false;
+        for (const auto& call : telegram.calls_to("sendMessage")) {
+            const auto text = call.body.value("text", std::string{});
+            if (text.find("可用命令") != std::string::npos) found = text.find("【插件】") != std::string::npos;
+        }
+        return found;
+    };
+    ASSERT_EQ(help_count(), 1);
+    EXPECT_TRUE(last_help_has_plugins());
+    telegram.push_update(telegram_message(42, "private", 42, 5, "/h"));
+    ASSERT_TRUE(wait_until([&] { return help_count() == 2; }));
+    EXPECT_FALSE(last_help_has_plugins());
 }
 
 } // namespace

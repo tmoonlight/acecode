@@ -1,6 +1,7 @@
 #include "commands.hpp"
 
 #include "channels/core/history_text.hpp"
+#include "channels/core/paging.hpp"
 #include "config/vocab/permission_mode.hpp"
 
 #include <algorithm>
@@ -234,6 +235,21 @@ std::vector<CommandMenuEntry> command_menu() {
     return entries;
 }
 
+CommandMenuEntry plugin_menu_entry(const PluginCommandEntry& command) {
+    CommandMenuEntry entry;
+    entry.name = "/" + command.name;  // 照原样:放进输入框后要能直接发出去
+    entry.args = one_line(command.args, 40);
+    entry.description = one_line(command.description, 60);
+    entry.group = "插件";
+    entry.needs_argument = true;  // 插件不说明参数是否必填,先放进输入框让用户接着写
+    return entry;
+}
+
+std::string plugin_commands_overflow(std::size_t count) {
+    if (count <= kMaxHelpPluginCommands) return {};
+    return "还有 " + std::to_string(count - kMaxHelpPluginCommands) + " 条插件指令,在会话里发送 /sk 查看。";
+}
+
 nlohmann::json command_menu_json() {
     nlohmann::json commands = nlohmann::json::array();
     commands.push_back({{"name", "/help"}, {"short", "/h"}, {"args", ""}, {"description", "查看全部命令"},
@@ -307,7 +323,7 @@ std::vector<SessionRefMention> find_session_ref_mentions(const std::string& text
 
 namespace texts {
 
-std::string help(bool owner) {
+std::string help(bool owner, const std::vector<PluginCommandEntry>& plugin_commands) {
     std::string text = "可用命令(括号内是简写):\n";
     std::string group;
     for (const auto& item : kMenu) {
@@ -326,6 +342,18 @@ std::string help(bool owner) {
         text += std::string(spec->name) + (alias.empty() ? "" : "(" + alias + ")");
         if (item.args[0] != '\0') text += std::string(" ") + item.args;
         text += std::string(" ") + item.description + "\n";
+    }
+    if (!plugin_commands.empty()) {
+        text += "【插件】\n";
+        for (std::size_t i = 0; i < std::min(plugin_commands.size(), kMaxHelpPluginCommands); ++i) {
+            const auto entry = plugin_menu_entry(plugin_commands[i]);
+            text += entry.name;
+            if (!entry.args.empty()) text += " " + entry.args;
+            if (!entry.description.empty()) text += " " + entry.description;
+            text += "\n";
+        }
+        const auto overflow = plugin_commands_overflow(plugin_commands.size());
+        if (!overflow.empty()) text += overflow + "\n";
     }
     text += "其它文字会直接发给当前会话。";
     if (!owner) text += "\n" + help_owner_note();

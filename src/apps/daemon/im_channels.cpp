@@ -14,6 +14,8 @@
 #include "session_host/session_registry.hpp"
 #include "skills/opencode_command.hpp"
 #include "skills/skill_command_expander.hpp"
+#include "skills/skill_registry.hpp"
+#include "utils/encoding.hpp"
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
 #include "web/handlers/models_handler.hpp"
@@ -24,11 +26,41 @@
 #include <algorithm>
 #include <cctype>
 #include <iterator>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <shared_mutex>
+#include <unordered_set>
 
 namespace acecode::daemon {
+
+namespace {
+
+// 插件带来的命令与技能,按名称排序(同一插件的排在一起);同名时留命令,与执行时的展开顺序一致。
+// 文字来自第三方文件,坏字节在这里换掉,免得一个插件让整条 /help 发不出去。
+std::vector<channels::core::PluginCommandEntry> plugin_command_entries(const SkillRegistry& skills,
+                                                                       const std::string& cwd) {
+    std::map<std::string, channels::core::PluginCommandEntry> entries;
+    for (const auto& command : load_plugin_commands(cwd)) {
+        const auto name = ensure_utf8(command.name);
+        entries.emplace(name, channels::core::PluginCommandEntry{name, ensure_utf8(command.argument_hint),
+                                                                 ensure_utf8(command.description)});
+    }
+    for (const auto& skill : skills.list()) {
+        if (skill.plugin.empty()) continue;
+        // 名字里有空格的技能敲不出来,换成等价的命令键。
+        const bool typeable = skill.name.find_first_of(" \t") == std::string::npos;
+        const auto name = ensure_utf8(typeable ? skill.name : skill.command_key);
+        entries.emplace(name, channels::core::PluginCommandEntry{name, {}, ensure_utf8(skill.description)});
+    }
+    std::vector<channels::core::PluginCommandEntry> result;
+    result.reserve(entries.size());
+    for (auto& [name, entry] : entries) result.push_back(std::move(entry));
+    return result;
+}
+
+} // namespace
 
 std::filesystem::path im_channels_root() { return path_from_utf8(get_acecode_dir()) / "channels"; }
 
@@ -128,18 +160,39 @@ std::unique_ptr<channels::core::ChannelHost> make_im_channel_host(ImChannelDeps 
             for (const auto& skill : skills->list())
                 if (seen.insert(skill.name).second) listing.push_back({skill.name, skill.description});
         }
-        // 项目命令与技能一样以 /名称 调用(Desktop 下拉里也列在一起)。
-        if (auto entry = registry->acquire(id); entry && !entry->no_workspace && !entry->cwd.empty()) {
-            AppConfig snapshot;
-            {
-                std::shared_lock<std::shared_mutex> lock(*config_mu);
-                snapshot = *config;
+        // 项目命令、插件命令与技能一样以 /名称 调用。无工作区会话(IM 默认就是)没有项目命令,只有插件的。
+        if (auto entry = registry->acquire(id); entry && !entry->cwd.empty()) {
+            std::vector<OpencodeCommandInfo> commands;
+            if (entry->no_workspace) {
+                commands = load_plugin_commands(entry->cwd);
+            } else {
+                AppConfig snapshot;
+                {
+                    std::shared_lock<std::shared_mutex> lock(*config_mu);
+                    snapshot = *config;
+                }
+                commands = load_opencode_commands(snapshot, entry->cwd);
             }
-            for (const auto& command : load_opencode_commands(snapshot, entry->cwd))
+            for (const auto& command : commands)
                 if (!is_web_reserved_builtin_command(command.name) && seen.insert(command.name).second)
                     listing.push_back({command.name, command.description});
         }
         return listing;
+    };
+    conversation.plugin_commands = [config, config_mu, registry](const std::string& id) {
+        if (auto entry = id.empty() ? nullptr : registry->acquire(id))
+            if (auto skills = registry->skill_registry_snapshot(id)) return plugin_command_entries(*skills, entry->cwd);
+        // 还没有会话:不带扫描根的注册表里只有全局启用的插件技能,技能的停用设置照样生效。
+        SkillRegistry skills;
+        {
+            std::shared_lock<std::shared_mutex> lock(*config_mu);
+            const auto& settings = config->skills;
+            std::optional<std::unordered_set<std::string>> allowed;
+            if (settings.allowed) allowed.emplace(settings.allowed->begin(), settings.allowed->end());
+            skills.set_disabled(std::unordered_set<std::string>(settings.disabled.begin(), settings.disabled.end()));
+            skills.set_allowed(std::move(allowed));
+        }
+        return plugin_command_entries(skills, {});
     };
     conversation.reference_sessions =
         [](const std::string& current_id, const std::vector<rc::RcSessionTarget>& targets, const std::string& text,

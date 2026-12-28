@@ -219,6 +219,40 @@ TEST(ChannelCards, HelpTextIncludesAllCommands) {
               expected + "\n(你只能在自己创建的会话之间切换和引用。只有机主可以查询或指定工作区、管理记忆、使用 /verbose。)");
 }
 
+// 场景:装了插件后发 /help。一条命令带参数提示,一条技能的说明有换行且很长。
+// 期望:【插件】排在【确认】之后、结尾那句之前;说明折成一行并截到 60 个字;其余文字一字不变。
+TEST(ChannelCards, HelpTextAppendsPluginCommands) {
+    std::string long_text = "第一行\n第二行";
+    for (int i = 0; i < 80; ++i) long_text += "长";
+    const auto text = texts::help(true, {{"demo:fix", "<文件> [说明]", "修一个文件"}, {"demo:review", "", long_text}});
+    const auto plain = texts::help(true);
+    const std::string tail = "其它文字会直接发给当前会话。";
+    const auto head = plain.substr(0, plain.size() - tail.size());
+    ASSERT_EQ(text.rfind(head, 0), 0u);
+    EXPECT_NE(text.find("/aq(/q) <序号|答案> 回答提问\n【插件】\n/demo:fix <文件> [说明] 修一个文件\n"
+                        "/demo:review 第一行 第二行"),
+              std::string::npos);
+    EXPECT_NE(text.find("…\n" + tail), std::string::npos);
+    EXPECT_EQ(text.find("/sk 查看"), std::string::npos);
+    // 非机主看到同一组,说明仍在最后。
+    EXPECT_NE(texts::help(false, {{"demo:fix", "", ""}}).find("【插件】\n/demo:fix\n" + tail + "\n(你只能"),
+              std::string::npos);
+}
+
+// 场景:插件带来的指令比 /help 的上限多 3 条。
+// 期望:只列前 kMaxHelpPluginCommands 条,并说明还有几条、去哪里看;正好等于上限时不出现这句。
+TEST(ChannelCards, HelpTextCapsPluginCommands) {
+    std::vector<PluginCommandEntry> commands;
+    for (std::size_t i = 0; i < kMaxHelpPluginCommands + 3; ++i)
+        commands.push_back({"demo:c" + std::to_string(100 + i), "", "说明"});
+    const auto text = texts::help(true, commands);
+    EXPECT_NE(text.find("/demo:c" + std::to_string(100 + kMaxHelpPluginCommands - 1)), std::string::npos);
+    EXPECT_EQ(text.find("/demo:c" + std::to_string(100 + kMaxHelpPluginCommands)), std::string::npos);
+    EXPECT_NE(text.find("还有 3 条插件指令,在会话里发送 /sk 查看。"), std::string::npos);
+    commands.resize(kMaxHelpPluginCommands);
+    EXPECT_EQ(texts::help(true, commands).find("条插件指令"), std::string::npos);
+}
+
 // 场景:交给插件的命令表(set_commands)。
 // 期望:第一条是 /help;要参数的命令(/resume)用 fill 放进输入框,不要参数的(/status)用 command 直接发。
 TEST(ChannelCards, CommandMenuJsonMarksCommandsThatNeedArguments) {

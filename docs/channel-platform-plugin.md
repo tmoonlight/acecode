@@ -360,6 +360,10 @@ answered, `text` says how, for example `已允许`) or `expired` (a newer card
 replaced it, or the user moved on). Grey out its buttons; `text` may be shown
 next to it. A plugin that ignores `update_card` must still answer it.
 
+The `menu` card of `/help` ends with a `插件` group when enabled ACECode plugins
+bring commands or skills. These items have an empty `short` and always use
+`fill`. They depend on the chat's session, so `set_commands` does not carry them.
+
 `set_commands` carries the IM command table, `{"commands": [{"name": "/status",
 "short": "/st", "args": "", "description": "...", "group": "会话", "command":
 "/status"}, ...]}` (`fill` instead of `command` when an argument is required),

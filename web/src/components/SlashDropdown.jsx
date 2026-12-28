@@ -2,7 +2,7 @@ import { isDismissShortcut } from '../lib/shortcutBindings.js';
 // SlashDropdown:输入框敲 / 时弹出的命令补全浮层。
 //
 // 以 InputBar 为锚点智能选择上/下方,8 行理想可视区,空间不足时限高滚动。
-// 按「项目技能 → 命令 → 全局技能」分组(规则在 groupSlashCommands),组标题滚动时
+// 按「项目技能 → 命令 → 插件 → 全局技能」分组(规则在 groupSlashCommands),组标题滚动时
 // 吸顶;组标题不占选中下标,键盘只在命令行之间移动。
 // 键盘:↑/↓/PgUp/PgDn/Home/End/Enter/Tab/Esc;鼠标:hover 高亮 + click 等价 Enter。
 // 选中后调 onSelect(item) — InputBar 决定是插入文本还是别的。

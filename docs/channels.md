@@ -154,7 +154,7 @@ spellings behave the same.
 
 | Command | Effect |
 | --- | --- |
-| `/help` (`/h`) | Commands available to the sender |
+| `/help` (`/h`) | Commands available to the sender, then the commands and skills of enabled plugins (at most 20; `/skills` lists the rest) |
 | `/status` (`/st`) | Platform, session, location, model, permission mode, reasoning effort, busy state, pending approvals and questions |
 | `/stop` (`/x`) | Stop the current turn |
 | `/workspaces` (`/w`) `[keyword\|page]` | List or search visible Desktop workspaces, including empty ones (owner only) |
@@ -171,7 +171,7 @@ spellings behave the same.
 | `/goal` (`/g`) `[...]` | Same as Desktop `/goal` |
 | `/plan` (`/p`) `[task]` | Same as Desktop `/plan` |
 | `/swarm` (`/sw`) `[star\|mesh\|off]` | Show or switch swarm mode |
-| `/skills` (`/sk`) `[keyword\|page]` | Paged list of skills and project commands; send `/<name>` to use one |
+| `/skills` (`/sk`) `[keyword\|page]` | Paged list of skills, project commands and plugin commands; send `/<name>` to use one |
 | `/model` (`/m`) `[name]` | List saved models, or switch the bound session's model from the next turn |
 | `/mode` (`/pm`) `[default\|auto\|yolo]` | Show or change the bound session's permission mode: default, automatic, or full access (`accept-edits` and `auto-review` alias `auto`) |
 | `/yolo` (`/y`) | Switch directly to full access, skipping tool permission prompts and allowing pending permission requests |
@@ -227,8 +227,8 @@ sent to the chat, and the chat gets one notice when it finishes (with the
 answer. Switch back and use `/history` to read what it wrote. The owner can switch to any normal, unarchived session, including other
 workspaces and no-workspace sessions. Other contacts only see sessions created
 from their own chat. Archived and subagent sessions are never listed. Text that
-starts with `/` is expanded as an opencode or skill command exactly like Web
-input. Plain text sent while a question is pending is handed to that question as
+starts with `/` is expanded as an opencode, plugin (`/<plugin>:<command>`) or
+skill command exactly like Web input. Plain text sent while a question is pending is handed to that question as
 an interjection.
 
 Send `/pm` for the three choices. Use `/pm auto` for automatic mode.

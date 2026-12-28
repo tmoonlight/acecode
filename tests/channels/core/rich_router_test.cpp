@@ -57,6 +57,10 @@ protected:
             sessions.sessions.at(id).permission_mode = mode;
             return true;
         };
+        deps.plugin_commands = [this](const std::string& id) {
+            plugin_command_sessions.push_back(id);
+            return plugin_commands;
+        };
         deps.verbose.get = [this] { return verbose; };
         deps.verbose.reload = [this] { return verbose; };
         deps.verbose.set = [this](bool on, std::string*) {
@@ -110,6 +114,8 @@ protected:
     std::unique_ptr<channels::test::Home> home;
     FakeSessions sessions;
     std::vector<WorkspaceListing> workspaces;
+    std::vector<PluginCommandEntry> plugin_commands;
+    std::vector<std::string> plugin_command_sessions;  // 每次 /help 查插件指令时带的会话 id
     std::shared_ptr<FakeTransport> transport;
     std::shared_ptr<TransportSlot> slot = std::make_shared<TransportSlot>();
     std::unique_ptr<ChannelStore> store;
@@ -149,6 +155,30 @@ TEST_F(RichRouter, HelpIsAMenuCard) {
         if (item.value("name", "") == "/resume") resume_fills = item.value("fill", "") == "/resume ";
     EXPECT_TRUE(resume_fills);
     EXPECT_TRUE(transport->texts().empty());
+}
+
+// 场景:装了插件,机主在还没有会话时发 /h,新建会话后再发一次。
+// 期望:菜单卡片在四组之后多一组「插件」,条目用 fill 放进输入框(参数可接着写);兜底文字同样带上;
+// 没有会话时按空 id 查(全局启用的插件),有会话时按绑定的会话查。
+TEST_F(RichRouter, HelpCardListsPluginCommands) {
+    plugin_commands = {{"demo:fix", "<文件>", "修一个文件"}, {"demo:review", "", "代码审查"}};
+    send("/h", "m1");
+    const auto card = wait_card("menu");
+    ASSERT_TRUE(card.is_object());
+    ASSERT_EQ(card["groups"].size(), 5u);
+    const auto& group = card["groups"][4];
+    EXPECT_EQ(group.value("title", ""), "插件");
+    ASSERT_EQ(group["items"].size(), 2u);
+    EXPECT_EQ(group["items"][0].value("name", ""), "/demo:fix");
+    EXPECT_EQ(group["items"][0].value("args", ""), "<文件>");
+    EXPECT_EQ(group["items"][0].value("fill", ""), "/demo:fix ");
+    EXPECT_FALSE(group["items"][0].contains("command"));
+    EXPECT_EQ(card.value("fallback_text", ""), texts::help(true, plugin_commands));
+    EXPECT_FALSE(card.contains("note"));
+    send("/new", "m2");
+    send("/h", "m3");
+    ASSERT_TRUE(wait_card("menu", 1).is_object());
+    EXPECT_EQ(plugin_command_sessions, (std::vector<std::string>{"", bound()}));
 }
 
 TEST_F(RichRouter, PermissionChoiceOffersOneAutoMode) {

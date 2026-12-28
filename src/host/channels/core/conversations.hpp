@@ -101,6 +101,8 @@ struct ConversationDeps {
         side_question;
     // /skills:该会话当前可用的技能与项目命令。
     std::function<std::vector<SkillListing>(const std::string& session_id)> list_skills;
+    // /help 的【插件】一组:该会话可用的插件指令;session_id 为空(还没有会话)时只看全局启用的插件。
+    std::function<std::vector<PluginCommandEntry>(const std::string& session_id)> plugin_commands;
     // @编号:把被引用会话的近期对话拼进本次输入(有大小上限);失败时返回空并写 error。
     std::function<std::optional<SessionReferenceExpansion>(const std::string& session_id,
                                                            const std::vector<rc::RcSessionTarget>& targets,

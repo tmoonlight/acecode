@@ -700,6 +700,46 @@ run('完整敲出命令名时回车仍是该命令,不被同前缀的项目技�
   assert.equal(groupSlashCommands('side', items).items[0].name, 'btw');
 });
 
+// 场景:装了 plan-review 插件(一条命令 + 一条技能),另有普通命令与全局技能。
+// 期望:插件的命令和技能都进「插件」组,排在命令之后、全局技能之前;带冒号但后端没标
+// plugin 的命令(子目录里的自定义命令、旧 daemon)留在原来的组,不按名字猜。
+run('插件带来的命令与技能单独一组', () => {
+  const items = flattenCommands({
+    builtins: [{ name: 'compact', description: '' }],
+    commands: [
+      { name: 'git:commit', description: '' },
+      { name: 'plan-review:review', description: 'Review the plan', plugin: 'plan-review' },
+    ],
+    skills: [
+      { name: 'alpha-global', description: '', source: 'global' },
+      { name: 'deploy-app', description: '', source: 'project' },
+      { name: 'plan-review:grilling', description: '', source: 'global', plugin: 'plan-review' },
+    ],
+  });
+  assert.deepEqual(groupShape(groupSlashCommands('', items)), [
+    'projectSkills:deploy-app',
+    'commands:compact,git:commit',
+    'plugins:plan-review:review,plan-review:grilling',
+    'globalSkills:alpha-global',
+  ]);
+  // 敲 /plan-review:g 时最佳匹配在插件组,回车选中它。
+  assert.equal(groupSlashCommands('plan-review:g', items).items[0].name, 'plan-review:grilling');
+});
+
+// 场景:同一个插件的命令与技能同名(demo:review)。敲出来执行的是命令。
+// 期望:整份菜单只出现命令那一行;句中只给技能时(没有命令可挡)技能仍然在。
+run('插件命令与技能同名时只留命令', () => {
+  const items = flattenCommands({
+    commands: [{ name: 'demo:review', description: 'cmd', plugin: 'demo' }],
+    skills: [{ name: 'demo:review', description: 'skill', plugin: 'demo' }],
+  });
+  const r = groupSlashCommands('', items);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].kind, 'command');
+  const skillsOnly = groupSlashCommands('', items.filter((it) => it.kind === 'skill'));
+  assert.deepEqual(groupShape(skillsOnly), ['plugins:demo:review']);
+});
+
 run('完全不匹配时没有任何组', () => {
   const r = groupSlashCommands('xyz123', GROUPED_ITEMS);
   assert.deepEqual(r.groups, []);
@@ -709,6 +749,7 @@ run('完全不匹配时没有任何组', () => {
 run('组标题文案', () => {
   assert.equal(slashCommandGroupLabel('projectSkills'), '项目技能');
   assert.equal(slashCommandGroupLabel('commands'), '命令');
+  assert.equal(slashCommandGroupLabel('plugins'), '插件');
   assert.equal(slashCommandGroupLabel('globalSkills'), '全局技能');
 });
 

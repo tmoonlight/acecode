@@ -13,7 +13,10 @@
 #include "web/handlers/commands_handler.hpp"
 
 #include "config/config.hpp"
+#include "plugins/plugin_catalog.hpp"
+#include "plugins/plugin_store.hpp"
 #include "skills/skill_registry.hpp"
+#include "test_support/plugins/plugin_fixture.hpp"
 #include "utils/encoding.hpp"
 
 #include <filesystem>
@@ -366,6 +369,49 @@ TEST_F(CommandsHandlerTest, EmptyWorkspaceCwdIncludesOnlyEnabledGlobalSkills) {
               "global desc");
     EXPECT_FALSE(find_skill_desc(payload, "no-workspace-disabled").has_value());
     EXPECT_FALSE(find_skill_desc(payload, "daemon-project-only").has_value());
+}
+
+// 场景:装了一个带命令和技能的插件,分别在工作区里和「无工作区」时打开斜杠菜单。
+// 期望:两种情形都列出插件的命令和技能,并带 plugin 字段(前端据此单独分组);普通命令与普通
+// 技能没有这个字段;无工作区时 commands 里只有插件的,不带项目命令。
+// 回归:无工作区时 commands 固定为空,插件命令敲得出来却在菜单里看不到。
+TEST_F(CommandsHandlerTest, PluginEntriesCarryPluginNameWithAndWithoutWorkspace) {
+    acecode_test::PluginTempDir plugin("commands-handler");
+    plugin.write("demo/.claude-plugin/plugin.json", R"({"name":"demo"})");
+    plugin.write("demo/skills/review/SKILL.md", "---\nname: review\ndescription: Review code\n---\nbody\n");
+    plugin.write("demo/commands/fix.md", "---\ndescription: Fix it\n---\nFix $ARGUMENTS\n");
+    acecode::plugins::InstalledPlugin record;
+    record.name = "demo";
+    record.install_path = acecode::path_to_utf8(plugin.root() / "demo");
+    ASSERT_TRUE(acecode::plugins::put_installed_plugin(plugin.data_dir(), record));
+    acecode::plugins::ScopedProcessPluginCatalog scope({plugin.data_dir(), {}, std::nullopt});
+
+    const fs::path workspace = tmp_root / "ws";
+    write_command_md(workspace, "plain-cmd", "Plain", "Do it");
+    const fs::path global_root = tmp_root / "global-skills";
+    write_skill_md(global_root, "plain-skill", "Plain skill");
+    acecode::SkillRegistry global;
+    acecode::AppConfig cfg;
+    cfg.skills.external_dirs = {global_root.string()};
+
+    const auto entry = [](const nlohmann::json& list, const std::string& name) {
+        for (const auto& item : list)
+            if (item.value("name", "") == name) return item;
+        return nlohmann::json{};
+    };
+    for (const std::string cwd : {workspace.string(), std::string{}}) {
+        const auto payload =
+            acecode::web::build_commands_payload(global, std::optional<std::string>{cwd}, &cfg);
+        EXPECT_EQ(entry(payload["commands"], "demo:fix").value("plugin", ""), "demo") << "cwd=" << cwd;
+        EXPECT_EQ(entry(payload["commands"], "demo:fix").value("description", ""), "Fix it");
+        EXPECT_EQ(entry(payload["skills"], "demo:review").value("plugin", ""), "demo") << "cwd=" << cwd;
+        const auto skill = entry(payload["skills"], "plain-skill");
+        ASSERT_TRUE(skill.is_object()) << "cwd=" << cwd;
+        EXPECT_FALSE(skill.contains("plugin"));
+        const auto command = entry(payload["commands"], "plain-cmd");
+        EXPECT_EQ(command.is_object(), !cwd.empty());
+        if (command.is_object()) EXPECT_FALSE(command.contains("plugin"));
+    }
 }
 
 // 场景:本机/global skill 的 frontmatter 可能来自非 UTF-8 文件。命令 API

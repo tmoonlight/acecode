@@ -90,7 +90,10 @@ export function flattenCommands(payload) {
   }
   if (payload && Array.isArray(payload.commands)) {
     for (const c of payload.commands) {
-      if (c && c.name) out.push({ kind: 'command', name: c.name, description: c.description || '' });
+      if (c && c.name) out.push({
+        kind: 'command', name: c.name, description: c.description || '',
+        ...(c.plugin ? { plugin: c.plugin } : {}),
+      });
     }
   }
   if (payload && Array.isArray(payload.skills)) {
@@ -101,6 +104,7 @@ export function flattenCommands(payload) {
         ...(c.mention ? { mention: c.mention } : {}),
         // 只标项目技能;缺省(含不带 source 的旧 daemon)一律按全局技能分组。
         ...(c.source === 'project' ? { source: 'project' } : {}),
+        ...(c.plugin ? { plugin: c.plugin } : {}),
       });
     }
   }
@@ -185,7 +189,9 @@ export function rankCommands(query, items) {
 }
 
 // 斜杠菜单分组(用户反馈「希望优先看到项目技能」):
-//   - 三组固定先后:项目技能 → 命令(内置 + 自定义命令)→ 全局技能;空组不出现。
+//   - 四组固定先后:项目技能 → 命令(内置 + 自定义命令)→ 插件 → 全局技能;空组不出现。
+//     「插件」收插件带来的全部条目(命令与技能,都以 /插件名:名称 调用),只认后端给的
+//     plugin 字段,不按名字里有没有冒号猜;旧 daemon 不带这个字段,条目留在原来的组。
 //     不按组排时第一屏 8 行全是内置命令,项目技能要往下翻才看得到。
 //   - 有查询词时每组只留匹配项,组内按分数降序、同分按 name;组的先后按「组内最好的
 //     匹配档位」(名字完全相同 > 名字开头 > 名字包含 > 只有描述匹配)排,同档才按上面
@@ -193,9 +199,10 @@ export function rankCommands(query, items) {
 //     抢走;敲完整的 /plan 回车仍是 plan,不会被项目里的 plan-review 抢走。
 //   - 返回 { groups: [{ key, items }], items }:items 是按显示顺序拍平的列表,键盘
 //     上下移动与回车都以它为准,组标题不占下标。
-export const SLASH_COMMAND_GROUPS = Object.freeze(['projectSkills', 'commands', 'globalSkills']);
+export const SLASH_COMMAND_GROUPS = Object.freeze(['projectSkills', 'commands', 'plugins', 'globalSkills']);
 
 export function slashCommandGroupKey(item) {
+  if (item?.plugin) return 'plugins';
   if (item?.kind !== 'skill') return 'commands';
   return item.source === 'project' ? 'projectSkills' : 'globalSkills';
 }
@@ -207,7 +214,11 @@ export function slashCommandGroupLabel(key) {
 export function groupSlashCommands(query, items) {
   const q = lower(query || '').trim();
   const buckets = new Map(SLASH_COMMAND_GROUPS.map((key) => [key, []]));
+  // 插件的命令与技能可以同名,敲出来执行的是命令;放进同一组后只留命令那一行。
+  const pluginCommands = new Set((items || [])
+    .filter((it) => it?.plugin && it.kind === 'command').map((it) => it.name));
   for (const it of items || []) {
+    if (it?.plugin && it.kind === 'skill' && pluginCommands.has(it.name)) continue;
     const s = matchCommand(it, q).score;
     if (s > 0) buckets.get(slashCommandGroupKey(it)).push({ it, s });
   }

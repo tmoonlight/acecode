@@ -93,10 +93,10 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
     // workspace_cwd 三态:
     //   nullopt  = 旧客户端未给 workspace,保持只返回 builtins;
     //   nonempty = 真实 workspace,返回项目 commands + 项目/全局 skills;
-    //   empty    = 显式无工作区,commands 为空且只返回全局 skills。
+    //   empty    = 显式无工作区,commands 只有全局启用的插件命令,skills 只有全局的。
     if (workspace_cwd && cfg) {
         auto commands = workspace_cwd->empty()
-            ? std::vector<OpencodeCommandInfo>{}
+            ? load_plugin_commands()
             : load_opencode_commands(*cfg, *workspace_cwd);
         std::sort(commands.begin(), commands.end(),
                   [](const OpencodeCommandInfo& a, const OpencodeCommandInfo& b) {
@@ -105,11 +105,13 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
         nlohmann::json command_arr = nlohmann::json::array();
         for (const auto& c : commands) {
             if (is_web_reserved_builtin_command(c.name)) continue;
-            command_arr.push_back({
+            nlohmann::json item{
                 {"name", ensure_utf8(c.name)},
                 {"description", ensure_utf8(c.description)},
                 {"subtask", c.subtask},
-            });
+            };
+            if (!c.plugin.empty()) item["plugin"] = c.plugin;
+            command_arr.push_back(std::move(item));
         }
         out["commands"] = std::move(command_arr);
 
@@ -139,13 +141,15 @@ nlohmann::json build_commands_payload(const SkillRegistry& global_skills,
                   });
         nlohmann::json arr = nlohmann::json::array();
         for (const auto& s : entries) {
-            arr.push_back({
+            nlohmann::json item{
                 {"name", ensure_utf8(s.name)},
                 {"description", ensure_utf8(s.description)},
                 {"path", path_to_utf8_generic(s.skill_md_path)},
                 {"mention", build_skill_invocation_hint(s, {})},
                 {"source", skill_source(s, project_root_keys)},
-            });
+            };
+            if (!s.plugin.empty()) item["plugin"] = s.plugin;
+            arr.push_back(std::move(item));
         }
         out["skills"] = std::move(arr);
     }

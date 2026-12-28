@@ -43,6 +43,19 @@ std::vector<CommandMenuEntry> command_menu();
 // 每条带 command(直接发送)或 fill(需要参数,放进输入框)。
 nlohmann::json command_menu_json();
 
+// 已启用插件带来的一条指令(命令或技能),以 /插件名:名称 调用。
+struct PluginCommandEntry {
+    std::string name;         // 不带斜杠,如 "demo:fix"
+    std::string args;         // 插件写的参数提示(argument-hint);可为空
+    std::string description;
+};
+// /help 里最多列出的插件指令条数;其余的用 /skills 看。
+constexpr std::size_t kMaxHelpPluginCommands = 20;
+// 插件指令在 /help 文字与菜单卡片里的一条;名字、参数、说明来自第三方,折成一行并截短。
+CommandMenuEntry plugin_menu_entry(const PluginCommandEntry& command);
+// 超出条数上限时的提示;没超出时为空。
+std::string plugin_commands_overflow(std::size_t count);
+
 // 日志与提示里用的全名(带斜杠,@ref 为 "@ref")。
 const char* command_name(CommandKind kind);
 // 与 Desktop 同名、交给 daemon 内置命令执行的命令名(不带斜杠);其它命令返回空。
@@ -59,7 +72,8 @@ std::vector<SessionRefMention> find_session_ref_mentions(const std::string& text
 
 namespace texts {
 
-std::string help(bool owner);
+// plugin_commands 非空时在最后多一组【插件】;为空时文字与没有插件时逐字相同。
+std::string help(bool owner, const std::vector<PluginCommandEntry>& plugin_commands = {});
 std::string help_owner_note();
 std::string pairing_notice();
 std::string owner_bound();

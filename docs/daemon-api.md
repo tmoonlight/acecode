@@ -3911,8 +3911,9 @@ for filesystem-backed entries.
 
 Returns builtin slash commands. A non-empty `workspace` hash also returns
 project commands plus merged workspace/global skills. An explicitly empty
-query (`/api/commands?workspace=`) represents no-workspace input and returns an
-empty `commands` array plus enabled global skills only:
+query (`/api/commands?workspace=`) represents no-workspace input: `commands` then
+holds only the commands of globally enabled plugins, and `skills` only enabled
+global skills:
 
 ```json
 {
@@ -3932,9 +3933,10 @@ Each skill entry carries `source`: `"project"` when it was found under one of
 the workspace's project skill roots (the workspace and its parent directories),
 otherwise `"global"` (global roots, `skills.external_dirs`, plugin skills, and
 every skill when there is no workspace). The rule is the same one
-`/api/skills` uses. The slash picker groups its rows as project skills →
-commands (builtins and project commands) → global skills; a missing `source`
-is treated as `"global"`.
+`/api/skills` uses. Commands and skills that come from a plugin also carry
+`plugin` (the plugin's name). The slash picker groups its rows as project skills
+→ commands (builtins and project commands) → plugins (everything with `plugin`)
+→ global skills; a missing `source` is treated as `"global"`.
 
 A builtin's aliases are listed in its optional `aliases` array instead of as
 separate entries; the slash picker shows one row per command and appends the

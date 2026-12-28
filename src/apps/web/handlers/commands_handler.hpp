@@ -26,17 +26,18 @@ struct AppConfig;
 namespace acecode::web {
 
 // 拼装 GET /api/commands 响应:
-//   {builtins: [{name,description,aliases?}], commands: [{name,description}],
-//    skills: [{name,description,path,mention,source}]}
+//   {builtins: [{name,description,aliases?}], commands: [{name,description,plugin?}],
+//    skills: [{name,description,path,mention,source,plugin?}]}
 // skills[].source 是 "project" / "global"(规则见 skill_init.hpp::skill_source),
-// 前端据此把项目技能分组排在菜单最前。
+// 前端据此把项目技能分组排在菜单最前。plugin 是插件名,只有插件带来的命令与技能才有,
+// 前端据此把它们单独放进「插件」一组。
 // builtin 的别名不单独成条,放在 aliases 数组里。
 // builtins 顺序固定 init→compact→goal→plan;commands/skills 按 name 字典序。
 //
 // workspace_cwd 三态:
 //   - nullopt:旧客户端未指定 workspace,只返回 builtins;
 //   - nonempty:按该 workspace cwd 扫项目链 + 全局根,再与 global_skills 合并;
-//   - empty:显式无工作区,commands 为空且只扫描全局 skill 根。
+//   - empty:显式无工作区,commands 只有全局启用的插件命令,且只扫描全局 skill 根。
 // skills 按 name 去重,真实 workspace 下 local 优先(first-wins)。
 //
 // Desktop 多 workspace 场景下 daemon 启动 cwd 固定,global_skills 只能看到

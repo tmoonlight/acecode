@@ -134,6 +134,7 @@ export const zhCN = {
     groups: {
       projectSkills: '项目技能',
       commands: '命令',
+      plugins: '插件',
       globalSkills: '全局技能',
     },
     descriptions: {
