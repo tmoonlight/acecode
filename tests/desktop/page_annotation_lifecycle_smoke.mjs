@@ -12,6 +12,8 @@ const factory = (file, delimiter) => fs.readFileSync(new URL(`../../src/apps/des
 const runtime = factory('page_annotation_runtime.hpp', 'ACEANNOTATION');
 const text = factory('page_annotation_text_runtime.hpp', 'ACETEXT');
 const styles = factory('page_annotation_style_runtime.hpp', 'ACESTYLES');
+// 页内界面有自己的真浏览器测试,这里只看「该画什么」。
+const { viewOnlyChrome } = await import('../../web/src/lib/pageAnnotationBrowserHarness.js');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-annotation-lifecycle-'));
 try {
   const fixture = path.join(directory, 'fixture.html');
@@ -36,7 +38,9 @@ try {
     roots.push(root);
     return root;
   };
-  const run = command => (${runtime})({document_id:'document-1', ...command}, ${text}, ${styles});
+  const run = command => (${runtime})({document_id:'document-1', ...(command.action === 'start' ? {chrome:{}} : {}), ...command},
+    ${text}, ${styles}, ${viewOnlyChrome});
+  const pinned = number => annotationView().pins.some(pin => pin.number === number);
   run({action:'start'});
   const annotationRoot = roots.find(root => root.host?.hasAttribute('data-ace-annotation-overlay'));
   check(annotationRoot, 'annotation overlay shadow root');
@@ -52,12 +56,10 @@ try {
   const first = document.getElementById('first');
   const second = document.getElementById('second');
   listeners.get(document).get('pointermove')({...event(first), clientX:12, clientY:12, pointerId:9});
-  check(annotationRoot.querySelector('[data-ace-annotation-hover]').style.display === 'block', 'hover outline');
-  const hoverInfo = annotationRoot.querySelector('[data-ace-annotation-info]');
-  check(hoverInfo.style.display === 'block' && hoverInfo.textContent.includes('button'), 'hover info card');
+  check(annotationView().hovered.target === first, 'hover outline and info card');
   select(first);
   check(run({action:'read'}).popup === true, 'element click opens the popup directly');
-  check(annotationRoot.querySelector('[data-ace-annotation-hover]').style.display === 'none', 'hover hidden after click');
+  check(!annotationView().hovered, 'hover hidden after click');
   const firstId = run({action:'read'}).target.id;
   check(!run({action:'preview_text',target_id:firstId,text:'Edited'}).error, 'text preview');
   check(!run({action:'preview_style',target_id:firstId,styles:{color:'rgb(0,0,255)'}}).error, 'style preview');
@@ -77,7 +79,7 @@ try {
   check(validation.invalid_numbers.includes(1), 'queued ancestor removal and reinsertion');
   check(first.textContent === 'Original', 'invalid text restored');
   check(getComputedStyle(first).color === 'rgb(255, 0, 0)', 'invalid style restored');
-  check(annotationRoot.querySelector('[data-ace-annotation-pin="1"]').style.display === 'none', 'whole multi-target pin hidden');
+  check(!pinned(1), 'whole multi-target pin hidden');
   const replacement = first.cloneNode(true);
   first.replaceWith(replacement);
   run({action:'start'}); select(replacement);
@@ -101,10 +103,10 @@ try {
   run({action:'exit'});
   check(!run({action:'read'}).invalid_numbers.includes(3), 'scroll and mode exit keep valid region');
   run({action:'start'}); select(second); save(4);
-  check(annotationRoot.querySelector('[data-ace-annotation-pin="4"]'), 'saved pin exists before removal');
+  check(pinned(4), 'saved pin exists before removal');
   run({action:'remove_pins',numbers:[4]});
-  check(!annotationRoot.querySelector('[data-ace-annotation-pin="4"]'), 'sent pin removed');
-  check(annotationRoot.querySelector('[data-ace-annotation-pin="1"]'), 'unrelated pin retained');
+  check(!pinned(4), 'sent pin removed');
+  check(pinned(3), 'unrelated pin retained');
   const replacementRoot = document.documentElement.cloneNode(true);
   document.replaceChild(replacementRoot, document.documentElement);
   check(run({action:'read'}).error === 'replaced_document', 'root replacement rejected');

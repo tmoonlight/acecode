@@ -47,18 +47,6 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
     host.setAttribute('data-ace-annotation-overlay', '');
     const shadow = host.attachShadow({mode:'closed'});
-    const outline = document.createElement('div');
-    outline.style.cssText = 'position:fixed;border:2px solid Highlight;box-sizing:border-box;pointer-events:none;display:none';
-    const hoverOutline = document.createElement('div');
-    hoverOutline.style.cssText = 'position:fixed;border:1px solid Highlight;border-radius:2px;box-sizing:border-box;pointer-events:none;display:none';
-    hoverOutline.setAttribute('data-ace-annotation-hover', '');
-    const infoCard = document.createElement('div');
-    infoCard.style.cssText = 'position:fixed;pointer-events:none;display:none;box-sizing:border-box;min-width:168px;max-width:260px;padding:8px 10px;border-radius:10px;background:#fff;color:#1f2328;font:12px/1.5 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(0,0,0,.08);box-shadow:0 8px 24px rgba(0,0,0,.18)';
-    infoCard.setAttribute('data-ace-annotation-info', '');
-    shadow.append(outline, hoverOutline, infoCard);
-    const regionOutline = document.createElement('div');
-    regionOutline.style.cssText = 'position:fixed;border:2px dashed Highlight;box-sizing:border-box;pointer-events:none;display:none';
-    shadow.append(regionOutline);
     document.documentElement.append(host);
     const connected = target => target?.isConnected && target.ownerDocument === rootDocument;
     const rect = target => {
@@ -69,8 +57,6 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     const regionRect = (first, last) => ({x:Math.min(first.x, last.x), y:Math.min(first.y, last.y),
       width:Math.abs(last.x - first.x), height:Math.abs(last.y - first.y)});
     const viewportRegion = bounds => ({...bounds, x:bounds.x - scrollX, y:bounds.y - scrollY});
-    const place = (marker, bounds) => Object.assign(marker.style,
-      {left:`${bounds.x}px`, top:`${bounds.y}px`, width:`${bounds.width}px`, height:`${bounds.height}px`});
     const clearDraft = () => {
       targets.length = 0;
       draftChains.clear();
@@ -89,102 +75,31 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       styles.cancel();
       clearDraft();
     };
-    const clearPins = () => {
-      for (const pin of pins) {
-        pin.marker.remove();
-        pin.outline?.remove();
-      }
-      pins.length = 0;
-    };
     const summary = target => ({id:ids.get(target), tag:target.localName.slice(0, 64),
       text:(target.innerText || target.textContent || '').slice(0, 512),
       locator:target.localName + (target.id ? '#' + target.id.slice(0, 128) : ''), bounds:rect(target),
       text_preview:textPreview.describe(target, ids.get(target)),
       style_preview:styles.describe(target, ids.get(target))});
-    const hexColor = value => {
-      const match = /^rgba?\(([^)]+)\)$/i.exec(String(value || ''));
-      if (!match) return String(value || '');
-      const parts = match[1].split(',').map(part => Number(part.trim()));
-      if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) return String(value || '');
-      if (parts.length > 3 && parts[3] === 0) return 'transparent';
-      return '#' + parts.slice(0, 3).map(part =>
-        Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, '0')).join('');
-    };
-    const infoLine = (label, value, swatch) => {
-      const row = document.createElement('div');
-      row.style.cssText = 'display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:8px;min-height:18px';
-      const name = document.createElement('span');
-      name.textContent = label;
-      name.style.cssText = 'color:#8b949e;font-size:11px';
-      const content = document.createElement('span');
-      content.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#57606a';
-      if (swatch) {
-        const dot = document.createElement('span');
-        dot.style.cssText = `flex:0 0 auto;width:10px;height:10px;border-radius:3px;border:1px solid rgba(0,0,0,.12);background:${swatch}`;
-        content.append(dot);
-      }
-      const text = document.createElement('span');
-      text.textContent = value;
-      text.style.cssText = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-      content.append(text);
-      row.append(name, content);
-      return row;
-    };
-    const renderInfo = target => {
-      const computedStyle = getComputedStyle(target);
-      const bounds = rect(target);
-      infoCard.replaceChildren();
-      const head = document.createElement('div');
-      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:5px';
-      const tag = document.createElement('span');
-      tag.textContent = target.localName.slice(0, 64);
-      tag.style.cssText = 'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;font-weight:600;color:#1f2328';
-      const size = document.createElement('span');
-      size.textContent = `${Math.round(bounds.width)} x ${Math.round(bounds.height)}`;
-      size.style.cssText = 'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#8b949e';
-      head.append(tag, size);
-      infoCard.append(head,
-        infoLine('颜色', hexColor(computedStyle.color), computedStyle.color),
-        infoLine('字体', `${computedStyle.fontSize} ${computedStyle.fontFamily}`, null));
-    };
 )ACEANNOTATION" R"ACEANNOTATION(
-    const layout = () => {
-      const visible = !modalSuspended && active && connected(selected) && selectionMode !== 'region';
-      outline.style.display = visible ? 'block' : 'none';
-      if (visible) {
-        const bounds = rect(selected);
-        Object.assign(outline.style, {left:`${bounds.x}px`, top:`${bounds.y}px`, width:`${bounds.width}px`, height:`${bounds.height}px`});
-      }
-      const hovering = !modalSuspended && active && connected(hovered) && !drag && selectionMode !== 'region' &&
+    // 该画在网页上的东西。真正画的是 page_annotation_marks_runtime.hpp,这里不碰样子。
+    const view = () => {
+      const shown = active && !modalSuspended;
+      const hovering = shown && connected(hovered) && !drag && selectionMode !== 'region' &&
         (!open || selectionMode === 'element');
-      hoverOutline.style.display = hovering ? 'block' : 'none';
-      infoCard.style.display = hovering ? 'block' : 'none';
-      if (hovering) {
-        const bounds = rect(hovered);
-        Object.assign(hoverOutline.style, {left:`${bounds.x}px`, top:`${bounds.y}px`, width:`${bounds.width}px`, height:`${bounds.height}px`});
-        const cardWidth = infoCard.offsetWidth;
-        const cardHeight = infoCard.offsetHeight;
-        infoCard.style.left = `${Math.max(8, Math.min(innerWidth - cardWidth - 8, bounds.x))}px`;
-        const below = bounds.y + bounds.height + 6;
-        infoCard.style.top = `${below + cardHeight <= innerHeight - 8
-          ? below : Math.max(8, bounds.y - cardHeight - 6)}px`;
-      }
       const displayedRegion = drag ? regionRect(drag.start, drag.end) : region;
-      regionOutline.style.display = !modalSuspended && active && displayedRegion ? 'block' : 'none';
-      if (displayedRegion) place(regionOutline, viewportRegion(displayedRegion));
-      const markersVisible = !markersHidden && !original;
-      for (const pin of pins) {
-        const visiblePin = markersVisible && !pin.invalid && pin.targets.every(connected);
-        pin.marker.style.display = visiblePin ? 'block' : 'none';
-        if (pin.outline) pin.outline.style.display = visiblePin ? 'block' : 'none';
-        if (pin.invalid || !pin.targets.every(connected)) continue;
-        const bounds = pin.region ? viewportRegion(pin.region) : rect(pin.targets[0]);
-        pin.marker.style.left = `${bounds.x}px`;
-        pin.marker.style.top = `${bounds.y}px`;
-        if (pin.outline) place(pin.outline, bounds);
-      }
-      chrome?.sync();
+      return {
+        hovered:hovering ? {target:hovered, bounds:rect(hovered)} : null,
+        selected:shown && connected(selected) && selectionMode !== 'region' ? rect(selected) : null,
+        region:shown && displayedRegion ? viewportRegion(displayedRegion) : null,
+        dragging:!!drag,
+        suspended:modalSuspended,
+        pins:markersHidden || original ? [] : pins.filter(pin => !pin.invalid && pin.targets.every(connected))
+          .map(pin => ({number:pin.number, styled:pin.styled,
+            areas:[...pin.targets.map((target, index) => ({...rect(target), radius:pin.radii[index]})),
+              ...(pin.region ? [viewportRegion(pin.region)] : [])]})),
+      };
     };
+    const layout = () => { chrome?.sync(); };
     const lifecycle = () => ({document_id:documentId,
       invalid_numbers:pins.filter(pin => pin.invalid).map(pin => pin.number)});
     const snapshot = () => {
@@ -251,10 +166,10 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
       const path = event.composedPath?.() || [];
       if (path.includes(host)) return;
       const target = path.find(node => node?.nodeType === 1);
-      const next = target && connected(target) ? target : null;
+      // 指着已有的批注时看的是它的说明,不是下面的元素。
+      const next = target && connected(target) && !chrome?.pointed() ? target : null;
       if (next === hovered) return;
       hovered = next;
-      if (hovered) renderInfo(hovered);
       layout();
     };
     const pointerUp = event => {
@@ -294,6 +209,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     // chrome, another window, or off-screen) fires no further pointermove and
     // used to leave the last card pinned over the page.
     const dropHover = () => {
+      chrome?.leave();
       if (!hovered) return;
       hovered = null;
       layout();
@@ -333,9 +249,10 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
     };
     // 页内界面能做的事:取消、退出、隐藏标记、看原图、样式和文字预览都当场生效;
     // 状态变化随下一次 read 回到原生侧。
-    const chromeEnv = {host, shadow, rootDocument, layout, dropHover, escape:stepBack, exit:leave,
+    const chromeEnv = {host, shadow, rootDocument, layout, view, dropHover, escape:stepBack, exit:leave,
       dragging:() => !!drag,
-      state:() => ({active, open, selectionMode, draftId, selectedId, original, markersHidden, description:draftDescription}),
+      state:() => ({active, open, selectionMode, draftId, selectedId, original, markersHidden,
+        editing:editingNumber !== null, description:draftDescription}),
       anchor:() => connected(selected) ? rect(selected) : region ? viewportRegion(region) : null,
       tag:() => selected ? selected.localName.slice(0, 64) : '',
       style:() => connected(selected) ? styles.describe(selected, selectedId) : null,
@@ -452,7 +369,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
         case 'discard':
           textPreview.discardAll();
           styles.discardAll();
-          clearPins();
+          pins.length = 0;
           clearDraft();
           markersHidden = false;
           modalSuspended = false;
@@ -462,10 +379,7 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
         case 'remove_pins': {
           const released = new Set(Array.isArray(next.numbers) ? next.numbers : []);
           for (let index = pins.length - 1; index >= 0; index -= 1) {
-            if (!released.has(pins[index].number)) continue;
-            pins[index].marker.remove();
-            pins[index].outline?.remove();
-            pins.splice(index, 1);
+            if (released.has(pins[index].number)) pins.splice(index, 1);
           }
           break;
         }
@@ -546,29 +460,14 @@ inline constexpr const char kPageAnnotationRuntime[] = R"ACEANNOTATION(
           if (original) return {error:'original_view_active'};
           const result = textPreview.save();
           if (result.error) return result;
-          const differences = [...result.differences, ...styles.save()];
-          const marker = document.createElement('span');
-          marker.textContent = String(next.number);
-          marker.setAttribute('data-ace-annotation-pin', String(next.number));
-          marker.style.cssText = 'position:fixed;pointer-events:none;border-radius:12px;padding:2px 6px;background:Highlight;color:HighlightText';
-          shadow.append(marker);
-          let savedOutline = null;
-          if (region) {
-            savedOutline = document.createElement('div');
-            savedOutline.setAttribute('data-ace-annotation-pin-outline', String(next.number));
-            savedOutline.style.cssText = regionOutline.style.cssText;
-            savedOutline.style.display = 'block';
-            shadow.append(savedOutline);
-          }
+          const styleDifferences = styles.save();
+          const differences = [...result.differences, ...styleDifferences];
           for (const target of targets) observe(target);
           // 编辑保存复用原编号：先撤掉同编号的旧图钉，让图钉与记录一一对应。
           const previous = pins.findIndex(item => item.number === next.number);
-          if (previous >= 0) {
-            pins[previous].marker.remove();
-            pins[previous].outline?.remove();
-            pins.splice(previous, 1);
-          }
-          pins.push({number:next.number, targets:[...targets], chains:targets.map(ancestors), region, marker, outline:savedOutline, invalid:false});
+          if (previous >= 0) pins.splice(previous, 1);
+          pins.push({number:next.number, targets:[...targets], chains:targets.map(ancestors), region,
+            radii:targets.map(target => getComputedStyle(target).borderRadius), styled:styleDifferences.length > 0, invalid:false});
           if (editingNumber !== next.number) chrome?.hold();
           chrome?.settle();
           clearDraft();

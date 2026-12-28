@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import React from 'react';
 import { transformWithEsbuild } from 'vite';
+import { viewOnlyChrome } from './pageAnnotationBrowserHarness.js';
 import {
   createPageAnnotationController,
   runPageAnnotationCommand,
@@ -73,10 +74,15 @@ function fixture() {
   const run = (action, fields = {}) => {
     const current = action === 'save' ? run('read') : null;
     return JSON.parse(JSON.stringify(vm.runInContext(
-      `${runtime}(${JSON.stringify({ action, document_id: 'doc-1',
+      `${runtime}(${JSON.stringify({ action, document_id: 'doc-1', ...(action === 'start' ? { chrome: {} } : {}),
         ...(current ? { target_ids: current.targets.map(item => item.id), region: current.region } : {}),
-        ...fields })}, ${textRuntime}, ${styleRuntime})`, context,
+        ...fields })}, ${textRuntime}, ${styleRuntime}, ${viewOnlyChrome})`, context,
     )));
+  };
+  // 该画在网页上的东西。
+  const view = () => {
+    const { hovered, ...rest } = context.annotationView();
+    return JSON.parse(JSON.stringify({ ...rest, hovered: hovered?.bounds ?? null }));
   };
   const event = (node, trusted = true, fields = {}) => ({
     isTrusted: trusted, button: 0, composedPath: () => [node],
@@ -91,7 +97,7 @@ function fixture() {
   const pointer = (type, clientX, clientY, fields = {}) => documentListeners.get(type)(
     event(target, true, { clientX, clientY, pointerId: 1, ...fields }),
   );
-  return { document, target, child, context, run, click, choose, pointer, element, event, documentListeners, windowListeners, observers };
+  return { document, target, child, context, run, view, click, choose, pointer, element, event, documentListeners, windowListeners, observers };
 }
 
 {
@@ -111,25 +117,22 @@ function fixture() {
   assert.equal(page.run('save', { target_id: 'wrong', number: 1 }).error, 'stale_target');
   const saved = page.run('save', { target_id: 'target-1', number: 1 });
   assert.equal(saved.target, null);
-  const shadow = page.document.documentElement.children[0].shadow;
-  const pin = shadow.children.find(child => child.attributes?.get('data-ace-annotation-pin') === '1');
-  assert.equal(pin.textContent, '1');
+  assert.deepEqual(page.view().pins.map(pin => pin.number), [1]);
   assert.deepEqual(page.run('read').invalid_numbers, []);
   page.run('exit');
-  assert.equal(shadow.children[0].style.display, 'none');
-  assert.equal(shadow.children[1].style.display, 'none');
-  assert.equal(pin.style.display, 'block');
+  assert.equal(page.view().selected, null);
+  assert.equal(page.view().hovered, null);
+  assert.equal(page.view().pins.length, 1);
   page.target.bounds = { x: 150, y: 250, width: 100, height: 40 };
   page.observers.forEach(observer => observer.callback());
-  assert.equal(pin.style.left, '150px');
-  assert.equal(pin.style.top, '250px');
+  assert.deepEqual(page.view().pins[0].areas, [{ x: 150, y: 250, width: 100, height: 40 }]);
   page.target.isConnected = false;
   // 目标掉线的那一刻就要被记为失效（read 就地 inspect），之后即使重新连上
   // 也不会复活——失效是粘性的。
   assert.deepEqual(page.run('read').invalid_numbers, [1]);
   page.target.isConnected = true;
   assert.deepEqual(page.run('read').invalid_numbers, [1]);
-  assert.equal(pin.style.display, 'none');
+  assert.deepEqual(page.view().pins, []);
   assert.equal(page.target.style.cssText, 'color: red');
   assert.equal(page.target.textContent, 'Original content');
   assert.equal(page.target.children[0], page.child);
@@ -137,12 +140,16 @@ function fixture() {
   page.click();
   page.run('cancel');
   assert.equal(page.run('read').popup, false);
-  assert.equal(shadow.children.length, 5);
+  assert.equal(page.view().selected, null);
   page.click();
   assert.equal(page.run('read').target.id, 'target-1');
-  page.documentListeners.get('keydown')(page.event(page.target, true, { key: 'Escape' }));
+  const escape = () => page.documentListeners.get('keydown')(page.event(page.target, true, { key: 'Escape' }));
+  escape();
+  assert.equal(page.run('read').popup, false);
+  assert.equal(page.run('read').active, true, 'the first Escape only closes the card');
+  escape();
   assert.equal(page.run('read').active, false);
-  assert.equal(pin.style.display, 'none');
+  assert.deepEqual(page.view().pins, []);
   const pageWorld = vm.createContext({ document: page.document });
   assert.equal(vm.runInContext('typeof __acecodePageAnnotationsV1', pageWorld), 'undefined');
   assert.equal(page.run('read', { document_id: 'doc-2' }).error, 'stale_document');
@@ -151,7 +158,6 @@ function fixture() {
   assert.equal(page.observers[0].active, false);
   assert.equal(page.observers[1].active, false);
   assert.equal(page.document.documentElement.children.length, 1);
-  assert.equal(page.document.documentElement.children[0].shadow.children.length, 4);
   assert.equal(page.run('read').error, 'stale_document');
   console.log('[pass] annotation runtime selects, opens, cancels, saves immutable pins and exits without changing content');
 }
@@ -162,26 +168,22 @@ function fixture() {
   const page = fixture();
   page.run('start');
   assert.equal(page.run('read').modal_suspended, false);
-  const shadow = page.document.documentElement.children[0].shadow;
-  const [outline, hoverOutline, infoCard] = shadow.children;
   page.pointer('pointermove', 20, 30);
-  assert.equal(hoverOutline.style.display, 'block', 'hovering paints the element outline');
-  assert.equal(infoCard.style.display, 'block', 'hovering paints the style card');
+  assert.ok(page.view().hovered, 'hovering paints the element outline and the style card');
   const suspended = page.run('set_modal_suspended', { enabled: true });
   assert.equal(suspended.modal_suspended, true);
-  assert.equal(outline.style.display, 'none', 'suspension hides the selection outline');
-  assert.equal(hoverOutline.style.display, 'none', 'suspension hides the hover outline');
-  assert.equal(infoCard.style.display, 'none', 'suspension hides the hover style card');
+  assert.equal(page.view().selected, null, 'suspension hides the selection outline');
+  assert.equal(page.view().hovered, null, 'suspension hides the hover outline and the style card');
+  assert.equal(page.view().suspended, true);
   const resumed = page.run('set_modal_suspended', { enabled: false });
   assert.equal(resumed.modal_suspended, false);
-  assert.equal(hoverOutline.style.display, 'none', 'resuming does not resurrect stale hover chrome');
-  assert.equal(infoCard.style.display, 'none');
+  assert.equal(page.view().hovered, null, 'resuming does not resurrect stale hover chrome');
   page.pointer('pointermove', 20, 31);
-  assert.equal(hoverOutline.style.display, 'block', 'the next hover repaints the outline after resuming');
+  assert.ok(page.view().hovered, 'the next hover repaints the outline after resuming');
   page.click();
-  assert.equal(outline.style.display, 'block', 'selecting paints the selection outline');
+  assert.ok(page.view().selected, 'selecting paints the selection outline');
   page.run('set_modal_suspended', { enabled: true });
-  assert.equal(outline.style.display, 'none', 'suspension also hides a selected element outline');
+  assert.equal(page.view().selected, null, 'suspension also hides a selected element outline');
   page.run('set_modal_suspended', { enabled: false });
   console.log('[pass] modal suspension hides selection/hover chrome and only repaints on the next hover');
 }
@@ -193,24 +195,20 @@ function fixture() {
   // of leaving the last element's bubble pinned over the content.
   const page = fixture();
   page.run('start');
-  const shadow = page.document.documentElement.children[0].shadow;
-  const [, hoverOutline, infoCard] = shadow.children;
   const pointerOut = page.documentListeners.get('pointerout');
   const blur = page.windowListeners.get('blur');
   assert.equal(typeof pointerOut, 'function', 'the runtime listens for the pointer leaving the document');
   assert.equal(typeof blur, 'function', 'the runtime listens for window focus loss');
   page.pointer('pointermove', 20, 30);
-  assert.equal(infoCard.style.display, 'block');
+  assert.ok(page.view().hovered);
   pointerOut(page.event(page.target, true, { relatedTarget: page.child }));
-  assert.equal(infoCard.style.display, 'block', 'moving between page elements keeps the card');
+  assert.ok(page.view().hovered, 'moving between page elements keeps the card');
   pointerOut(page.event(page.target, true, { relatedTarget: null }));
-  assert.equal(hoverOutline.style.display, 'none', 'leaving the page hides the hover outline');
-  assert.equal(infoCard.style.display, 'none', 'leaving the page hides the style card');
+  assert.equal(page.view().hovered, null, 'leaving the page hides the hover outline and the style card');
   page.pointer('pointermove', 20, 34);
-  assert.equal(infoCard.style.display, 'block', 'hovering again repaints the card');
+  assert.ok(page.view().hovered, 'hovering again repaints the card');
   blur();
-  assert.equal(hoverOutline.style.display, 'none', 'window blur hides the hover outline');
-  assert.equal(infoCard.style.display, 'none', 'window blur hides the style card');
+  assert.equal(page.view().hovered, null, 'window blur hides them too');
   console.log('[pass] hover chrome dies on pointer-leave and window blur instead of persisting over the page');
 }
 
@@ -219,28 +217,26 @@ function fixture() {
   page.run('start');
   page.click();
   page.run('save', { target_id: 'target-1', number: 1 });
-  const shadow = page.document.documentElement.children[0].shadow;
-  const pin = shadow.children.find(child => child.attributes?.get('data-ace-annotation-pin') === '1');
-  assert.ok(pin);
+  assert.equal(page.view().pins.length, 1);
 
   let snapshot = page.run('hide_markers', { enabled: true });
   assert.equal(snapshot.markers_hidden, true);
-  assert.equal(pin.style.display, 'none');
+  assert.equal(page.view().pins.length, 0);
   snapshot = page.run('hide_markers', { enabled: false });
   assert.equal(snapshot.markers_hidden, false);
-  assert.equal(pin.style.display, 'block');
+  assert.equal(page.view().pins.length, 1);
 
   page.run('original', { enabled: true });
-  assert.equal(pin.style.display, 'none');
+  assert.equal(page.view().pins.length, 0);
   page.run('original', { enabled: false });
-  assert.equal(pin.style.display, 'block');
+  assert.equal(page.view().pins.length, 1);
 
   snapshot = page.run('discard');
   assert.equal(snapshot.active, true);
   assert.equal(snapshot.popup, false);
   assert.equal(snapshot.targets.length, 0);
   assert.equal(snapshot.markers_hidden, false);
-  assert.equal(shadow.children.includes(pin), false);
+  assert.equal(page.view().pins.length, 0);
   console.log('[pass] hide markers, hold-to-compare original view, and discard-all keep separate toolbar semantics');
 }
 
@@ -298,11 +294,10 @@ function fixture() {
   assert.deepEqual(first.region, { x: 60, y: 530, width: 60, height: 60 });
   assert.equal(first.target, null);
   assert.equal(first.targets.length, 2);
-  const shadow = page.document.documentElement.children[0].shadow;
-  assert.equal(shadow.children[3].style.top, '30px');
+  assert.equal(page.view().region.y, 30);
   page.context.scrollY = 520;
   page.windowListeners.get('scroll')();
-  assert.equal(shadow.children[3].style.top, '10px');
+  assert.equal(page.view().region.y, 10);
   assert.deepEqual(page.run('read').region, first.region);
   page.run('add_region');
   page.pointer('pointerdown', 10, 15);
@@ -320,23 +315,20 @@ function fixture() {
   page.run('save', { target_id: null, number: 1, region: {
     height: replaced.region.height, width: replaced.region.width, x: replaced.region.x, y: replaced.region.y,
   } });
-  assert.equal(shadow.children.filter(node => node.textContent === '1').length, 1);
+  assert.deepEqual(page.view().pins.map(pin => pin.number), [1]);
   assert.equal(page.run('read').targets.length, 0);
   assert.equal(page.run('read').region, null);
   page.run('exit');
   page.context.scrollY = 600;
   page.windowListeners.get('scroll')();
-  const savedPin = shadow.children.find(node => node.attributes?.get('data-ace-annotation-pin') === '1');
-  const savedOutline = shadow.children.find(node => node.attributes?.get('data-ace-annotation-pin-outline') === '1');
-  assert.equal(savedPin.style.top, '-65px');
-  assert.equal(savedOutline.style.top, '-65px');
+  assert.deepEqual(page.view().pins[0].areas.map(area => area.y), [20, 300, -65], 'both targets and the region are marked');
   page.run('start'); page.click();
   page.run('add_target'); page.choose(second);
   page.run('add_region'); page.pointer('pointerdown', 10, 10); page.pointer('pointerup', 30, 30);
   page.run('cancel');
   assert.deepEqual(page.run('read').targets, []);
   assert.equal(page.run('read').region, null);
-  assert.equal(shadow.children.length, 6);
+  assert.equal(page.view().pins.length, 1);
   console.log('[pass] multiple exact targets deduplicate/switch, one page region replaces across scrolling, one pin saves and cancellation clears the whole draft');
 }
 
@@ -492,7 +484,7 @@ function fixture() {
   assert.match(commands, /"grantUniveralAccess", false/);
   // 页内界面只能经快照里的 intent 找主界面办事,不能自己带出一条通往宿主或网络的路,
   // 也不能用 innerHTML(网页的 Trusted Types 会拦,批注文案也不该当 HTML 解析)。
-  const inPage = ['page_annotation_chrome_runtime.hpp', 'page_annotation_card_runtime.hpp']
+  const inPage = ['page_annotation_chrome_runtime.hpp', 'page_annotation_card_runtime.hpp', 'page_annotation_marks_runtime.hpp']
     .map(name => fs.readFileSync(new URL(`../../../src/apps/desktop/${name}`, import.meta.url), 'utf8')).join('\n');
   for (const content of [source, inPage]) {
     assert.doesNotMatch(content, /chrome\.webview|webkit\.messageHandlers|postMessage|fetch\(|XMLHttpRequest|innerHTML|aceDesktop_/);

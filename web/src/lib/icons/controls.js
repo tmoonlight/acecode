@@ -157,6 +157,7 @@ export const controlIcons = {
   ShapeChevron: [p('M3 5h9.500l4.500 5-4.500 5H3l4.500-5Z')],
   ShapeStar: [p('M10 3l2.100 4.700 5.100.5-3.800 3.400 1.100 5L10 14l-4.500 2.600 1.100-5L2.800 8.200l5.100-.5Z')],
   CommentAdd: [p('M10.800 3.800H5Q3 3.800 3 5.800v6.400q0 2 2 2h.700v2.900l3.600-2.900H15q2 0 2-2V9.200M15.200 2.300v5M12.700 4.800h5M6.200 7.800h4.300M6.200 10.800h7.300')],
+  Compare: [p('M7.800 4H5Q3 4 3 6v8q0 2 2 2h2.800M10 2.500v15'), p('M12.200 4H15q2 0 2 2v8q0 2-2 2h-2.800Z', { fill: 'currentColor' })],
   // HTML visual editing toolbar. Colour glyphs keep y > 13.5 empty for the swatch bar drawn by the component.
   TextBold: [p('M5.8 3.5h4.7a3.1 3.1 0 0 1 0 6.2H5.8h5.5a3.4 3.4 0 0 1 0 6.8H5.8ZM7.1 3.5v13')],
   TextItalic: [p('M8.6 3.5h6M5.4 16.5h6M11.6 3.5 8.4 16.5')],

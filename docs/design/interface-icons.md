@@ -38,7 +38,7 @@ ACECode 的操作、导航和状态图标使用同一套原创矢量图形。风
 - `web/src/lib/icons/controls.js`：基础操作、导航、面板和原来散落在组件中的功能图形。
 - `web/src/lib/icons/system.js`：设置、状态、能力及工具语义图形。
 - `web/src/lib/interfaceIcons.js`：统一注册、线宽计算和 SVG 序列化。
-- `web/src/components/Icon.jsx`：现有别名与实际 React 渲染入口。新功能图标使用 `VsIcon`；不要再在业务组件里另画 SVG、叠字符或引用固定色图片。
+- `web/src/components/Icon.jsx`：现有别名与实际 React 渲染入口。新功能图标使用 `VsIcon`；不要再在业务组件里另画 SVG、叠字符或引用固定色图片。不经 React 的地方(内嵌浏览器里的批注界面)用 `interfaceIconData` 取同一份图形。
 - `web/public/vs-icons/*.svg`：由上述来源确定性生成，保留旧文件名兼容 markdown 和 CSS mask 消费者。
 
 在仓库根目录运行：
@@ -53,7 +53,7 @@ node scripts/preview_web_icons.mjs --output=icon-gallery.html
 
 ## 范围
 
-当前共有 183 个注册名称。MCP 服务器统一使用插头；专家入口使用人头轮廓加齿轮，均为空心描线；模型与推理仍使用 Brain。分享操作使用 Share（开口方框加穿出的上箭头，方框与 ChatBubble 同宽），已分享会话的状态标记使用 Antenna（发射信号的天线，侧栏按 18 px 显示，与同一行其它图标一致）。`interfaceIcons.test.js` 核对注册与公开文件一一对应、无固定色、线宽、真实组件渲染、ARIA、面板状态及文件类型独立渲染。
+当前共有 194 个注册名称。MCP 服务器统一使用插头；专家入口使用人头轮廓加齿轮，均为空心描线；模型与推理仍使用 Brain。分享操作使用 Share（开口方框加穿出的上箭头，方框与 ChatBubble 同宽），已分享会话的状态标记使用 Antenna（发射信号的天线，侧栏按 18 px 显示，与同一行其它图标一致）。`interfaceIcons.test.js` 核对注册与公开文件一一对应、无固定色、线宽、真实组件渲染、ARIA、面板状态及文件类型独立渲染。
 
 保留原样的内容：ACECode/供应商品牌 Logo、原生应用/托盘资源、Seti 字体与文件类型映射、PPTX 文件类型图标、统计图和动态百分比仪表。操作用 Document/Folder/OpenFile 属于功能图标，仍使用本规范。
 

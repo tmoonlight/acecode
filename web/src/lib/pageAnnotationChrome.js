@@ -1,18 +1,30 @@
 // 网页内批注界面(工具条 / 卡片)的主界面这一侧。
 //
 // 界面本身画在被批注的网页里(src/apps/desktop/page_annotation_chrome_runtime.hpp),
-// 主界面只做两件事:把文案、颜色、计数算好传过去;把页内提出的保存 / 发送 / 丢弃办掉。
+// 主界面只做两件事:把文案、颜色、图标、计数算好传过去;把页内提出的保存 / 发送 / 丢弃办掉。
 // 页内动作以 snapshot.intent 的形式随轮询回来,办完用 result 回执。
 
 import { localizedAnnotationSendError } from './annotationSubmission.js';
+import { interfaceIconData } from './interfaceIcons.js';
 import { pageAnnotationPendingCount } from './pageAnnotationCount.js';
 import { primaryKeyLabel } from './shortcutBindings.js';
 
 const THEME_TOKENS = [
-  '--ace-surface', '--ace-surface-hi', '--ace-fg', '--ace-fg-rgb', '--ace-fg-2', '--ace-accent',
+  '--ace-surface', '--ace-surface-hi', '--ace-surface-alt',
+  '--ace-fg', '--ace-fg-2', '--ace-fg-mute', '--ace-accent', '--ace-accent-rgb', '--ace-accent-bg',
   '--ace-border', '--ace-border-soft', '--ace-danger', '--ace-shadow-lg',
   '--ace-font-size-13', '--ace-scrollbar-thumb-color', '--ace-scrollbar-thumb-hover-color',
 ];
+
+// 页内按钮用的图标,与主界面是同一套(interfaceIcons.js)。
+const ICONS = {
+  grip: ['GripVertical'], hide: ['EyeOff'], original: ['Compare'], discard: ['Delete'], exit: ['Close'],
+  adjust: ['Sliders', 14], reset: ['Undo', 12], open: ['ExpandDown', 12], expand: ['ExpandRight', 12], check: ['Check', 14],
+  link: ['Link', 12],
+};
+export const pageAnnotationChromeIcons = () => Object.fromEntries(
+  Object.entries(ICONS).map(([key, [name, size]]) => [key, interfaceIconData(name, size)]),
+);
 
 // 字段名的文案:name 是控件的无障碍名称,side 是展开内外边距时行首的短标签。
 function fieldLabels() {
@@ -96,7 +108,8 @@ export function pageAnnotationChromeLabels() {
       drag: '拖动批注框',
       cancel: '取消',
       save: '保存批注',
-      add: '添加批注',
+      add: '添加',
+      update: '保存',
       keys: `Enter 添加 · ${primaryKeyLabel()}+Enter 发送`,
       ratio: ['锁定宽高比例', '解锁宽高比例'],
       gap: '间隙',
@@ -156,9 +169,13 @@ export function pageAnnotationChromeConfig({
   snapshot, sessionId, sending = false, sendError = '', labels = pageAnnotationChromeLabels(), theme = {},
 }) {
   const count = pageAnnotationPendingCount(snapshot);
+  const notes = (Array.isArray(snapshot?.records) ? snapshot.records : [])
+    .filter((record) => record.description).map((record) => [record.number, record.description]);
   return {
     labels,
+    icons: pageAnnotationChromeIcons(),
     ...theme,
+    notes: Object.fromEntries(notes),
     count_label: `正在批注 · ${count}`,
     send_label: count ? `发送 ${count}` : '发送',
     send_tip: count ? `发送 ${count} 条批注` : '发送',

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { VsIcon } from './Icon.jsx';
+import { SelectionAnnotationBadge } from './SelectionAnnotationBadge.jsx';
 import { ImageLightbox } from './ImageLightbox.jsx';
 import { annotationScreenshotUrl } from '../lib/pageAnnotationMessage.js';
 
@@ -67,6 +68,7 @@ export function PageAnnotationMessageCard({ pages = [], shots = null }) {
                   {page.comments.map((comment) => (
                     <div key={`${comment.number}-${comment.description}`}
                       className="ace-page-annotation-message-detail-row">
+                      <SelectionAnnotationBadge number={comment.number} label={`批注 ${comment.number}`} />
                       <span className="ace-page-annotation-message-tag">{comment.element || 'div'}</span>
                       <span className="ace-page-annotation-message-detail-text">{comment.description}</span>
                     </div>

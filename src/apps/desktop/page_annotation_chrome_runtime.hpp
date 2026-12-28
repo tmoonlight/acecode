@@ -2,14 +2,14 @@
 
 namespace acecode::desktop {
 
-// 批注工具条、气泡、丢弃确认框与批注卡片画在被批注的网页里(批注层自己的 closed
+// 批注工具条、标记、丢弃确认框与批注卡片画在被批注的网页里(批注层自己的 closed
 // shadow root),而不是画在主界面再从原生网页窗口上挖洞露出来。网页区域以外的
 // 菜单和提示仍归主界面。
 //
-// 只有带 chrome 配置的 start / set_chrome 才会创建它;文案、颜色和计数都由主界面
-// 算好传来,这里不出现面向用户的文字。
+// 只有带 chrome 配置的 start / set_chrome 才会创建它;文案、颜色、图标和计数都由主界面
+// 算好传来,这里不出现面向用户的文字。样子沿用主界面的批注和浮动条,见 page_annotation_shared.hpp。
 inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
-((css, createCard) => env => {
+((css, createCard, createMarks) => env => {
   const {host, shadow, rootDocument} = env;
   const config = {};
   const handlers = new WeakMap();
@@ -53,22 +53,36 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     node.append(...children.flat().filter(Boolean));
     return node;
   };
-  const svg = (box, size, ...shapes) => {
-    const make = (tag, attributes) => {
+  const svg = (viewBox, attributes, shapes) => {
+    const make = (tag, values) => {
       const node = rootDocument.createElementNS('http://www.w3.org/2000/svg', tag);
-      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+      for (const [name, value] of Object.entries(values)) node.setAttribute(name, String(value));
       return node;
     };
-    const [width, height] = Array.isArray(size) ? size : [size, size];
-    const root = make('svg', {viewBox:box, width, height, 'aria-hidden':'true'});
-    for (const shape of shapes) {
-      const [first, second, radius] = shape;
-      root.append(typeof first === 'string'
-        ? make('path', {d:first, fill:'none', stroke:'currentColor', 'stroke-width':second || 1.4,
-          'stroke-linecap':'round', 'stroke-linejoin':'round'})
-        : make('circle', {cx:first, cy:second, r:radius, fill:'currentColor'}));
-    }
+    const root = make('svg', {viewBox, 'aria-hidden':'true', ...attributes});
+    root.append(...shapes.map(([tag, values]) => make(tag, values)));
     return root;
+  };
+  // 图标由主界面从它自己的图标表里取好传来(web/src/lib/pageAnnotationChrome.js)。
+  const icon = name => {
+    const {size = 16, stroke = 1.25, shapes = []} = config.icons?.[name] || {};
+    return svg('0 0 20 20', {width:size, height:size, fill:'none', stroke:'currentColor', 'stroke-width':stroke,
+      'stroke-linecap':'round', 'stroke-linejoin':'round'}, shapes);
+  };
+  // 颜色显示成 #rrggbb;半透明的和颜色名照原样。hex 给取色面板用。
+  const colour = value => {
+    const source = String(value ?? '').trim();
+    const short = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(source)?.[1];
+    if (short) {
+      const hex = `#${short.length === 3 ? short.replace(/./g, digit => digit + digit) : short}`.toLowerCase();
+      return {text:hex, hex, none:false};
+    }
+    const [, list = ''] = /^rgba?\(([^)]+)\)$/i.exec(source) || [];
+    const parts = list.split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (parts.length < 3 || parts.some(Number.isNaN)) return {text:source, hex:'#000000', none:source === 'transparent'};
+    const hex = `#${parts.slice(0, 3).map(part => Math.round(clamp(part, 0, 255)).toString(16).padStart(2, '0')).join('')}`;
+    const alpha = parts[3] ?? 1;
+    return {text:alpha === 0 ? 'transparent' : alpha === 1 ? hex : source, hex, none:alpha === 0};
   };
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
@@ -87,6 +101,8 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
       bottom:value.bottom / scale, width:value.width / scale, height:value.height / scale};
   };
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
+  // 视口坐标的方框换成层内坐标。
+  const fit = bounds => ({left:bounds.x / scale, top:bounds.y / scale, width:bounds.width / scale, height:bounds.height / scale});
   const owner = (node, name) => {
     for (let current = node; current && current !== shadow; current = current.parentNode) {
       if (handlers.get(current)?.[name]) return current;
@@ -165,30 +181,25 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
   const buildBar = () => {
     const text = labels();
     bar?.root.remove();
-    const tool = (label, icon, on, props = {}) => h('button', {type:'button', 'aria-label':label, ...props,
-      on:{tip:() => ({label}), ...on}}, icon);
+    const tool = (label, name, on) => h('button', {type:'button', class:'ace-slide-btn', 'aria-label':label,
+      on:{tip:() => ({label}), ...on}}, icon(name));
+    const line = () => h('i', {class:'ace-slide-sep'});
     const count = h('span', {class:'ace-annotation-count', 'aria-live':'polite'});
     const grip = h('span', {class:'ace-annotation-grip', role:'button', 'aria-label':text.move, title:text.move,
       on:{drag:{
         start:() => { const at = box(bar.root); return {left:at.left, top:at.top}; },
         move:(from, x, y) => { barPosition = {left:from.left + x, top:from.top + y}; placeBar(); },
-      }}}, Array.from({length:6}, () => h('i')));
-    const hide = tool(text.hide, svg('0 0 16 16', 16,
-      ['M2 8.2C3.2 6 5.3 4.6 8 4.6s4.8 1.4 6 3.6c-1.2 2.2-3.3 3.6-6 3.6S3.2 10.4 2 8.2Z'], [8, 8.2, 1.15],
-      ['M3.2 12.6 12.8 3.6', 1.5]), {click:() => env.hideMarkers(!env.state().markersHidden)});
-    const original = tool(text.original, svg('0 0 16 16', 16,
-      ['M5.3 3.1H3.6v9.8h1.7M10.7 3.1h1.7v9.8h-1.7', 1.5],
-      ['M7.9 5.6 6.2 8l1.7 2.4M8.1 5.6 9.8 8 8.1 10.4', 1.2]), {hold:enabled => env.setOriginal(enabled)});
-    const discard = tool(text.discard?.action, svg('0 0 16 16', 16,
-      ['M3.4 4.6h9.2M6.3 4.5V3.3h3.4v1.2M4.7 4.6l.45 8.1h5.7l.45-8.1'], ['M7 6.4v4.6M9 6.4v4.6', 1.3]),
-    {click:openDialog});
+      }}}, icon('grip'));
+    const hide = tool(text.hide, 'hide', {click:() => env.hideMarkers(!env.state().markersHidden)});
+    const original = tool(text.original, 'original', {hold:enabled => env.setOriginal(enabled)});
+    const discard = tool(text.discard?.action, 'discard', {click:openDialog});
     const note = h('span', {class:'ace-annotation-toolbar-note', text:text.note});
     const error = h('span', {class:'ace-annotation-toolbar-error', role:'alert'});
-    const send = h('button', {type:'button', class:'ace-annotation-send',
+    const send = h('button', {type:'button', class:'ace-slide-btn ace-annotation-send',
       on:{tip:() => ({label:config.send_tip}), click:() => emit({type:'send'})}});
-    const exit = tool(text.exit, svg('0 0 16 16', 16, ['M4.5 4.5l7 7M11.5 4.5l-7 7']), {click:() => env.exit()});
-    bar = {root:h('div', {class:'ace-annotation-toolbar', role:'toolbar', 'aria-label':text.toolbar, hidden:true},
-      grip, count, hide, original, discard, note, error, send, exit),
+    const exit = tool(text.exit, 'exit', {click:() => env.exit()});
+    bar = {root:h('div', {class:'ace-slide-float ace-annotation-toolbar', role:'toolbar', 'aria-label':text.toolbar, hidden:true},
+      grip, count, line(), hide, original, discard, line(), note, error, send, exit),
     count, hide, original, discard, note, error, send, exit};
     layer.append(bar.root);
   };
@@ -216,8 +227,9 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     put(bar.original, 'disabled', busy);
     put(bar.discard, 'disabled', busy || !config.can_discard);
     put(bar.exit, 'disabled', busy);
-    put(bar.note, 'hidden', config.has_session !== false);
     const error = localError || config.send_error || '';
+    // 出错原因说的是同一件事,有它就不用再提示一遍。
+    put(bar.note, 'hidden', config.has_session !== false || !!error);
     put(bar.error, 'hidden', !error);
     put(bar.error, 'textContent', error);
     put(bar.error, 'title', error);
@@ -227,8 +239,9 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     placeBar();
   };
 )ACECHROME" R"ACECHROME(
-  const card = createCard({env, h, svg, layer, shadow, frame, box, clamp, put, attribute, emit, hideTip,
+  const card = createCard({env, h, svg, icon, colour, layer, shadow, frame, box, clamp, put, attribute, emit, hideTip,
     labels, busy:() => !!intent});
+  const marks = createMarks({h, svg, colour, layer, frame, fit, put});
   const sync = () => {
     const state = env.state();
     if (!host.isConnected) raise();
@@ -238,6 +251,7 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     }
     if (!state.open && card.open()) returnFocus();
     card.sync(state);
+    marks.paint(env.view(), card.adjusting());
     syncBar(state);
     if (tipOwner && !layer.contains(tipOwner)) hideTip();
   };
@@ -394,7 +408,10 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     // 焦点在网页元素和批注层之间来回时,网页那一侧的 blur / focusout 也要拦下,
     // 否则网页的焦点陷阱会立刻把光标抢回去,下拉和对话框会当成点到了外面而关闭。
     if (!inside && !(event.isTrusted && focusTypes.has(event.type) && event.relatedTarget === host)) {
-      if (event.type === 'pointermove' && tipOwner && !drag) hideTip();
+      if (event.type === 'pointermove' && event.isTrusted) {
+        if (tipOwner && !drag) hideTip();
+        marks.point(event.clientX, event.clientY);
+      }
       return;
     }
     event.stopImmediatePropagation();
@@ -439,13 +456,17 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     for (const [name, value] of Object.entries(rest.theme || {})) {
       if (/^--ace-[a-z0-9-]+$/.test(name)) layer.style.setProperty(name, String(value));
     }
-    if (rest.font !== undefined) layer.style.fontFamily = rest.font;
+    if (rest.font !== undefined) {
+      layer.style.fontFamily = rest.font;
+      layer.style.setProperty('--font-sans', rest.font);
+    }
     if (rest.font_size !== undefined) layer.style.fontSize = rest.font_size;
     // 汉字字形按语言选字体;不标的话会跟着被批注网页的语言走。
     if (rest.lang !== undefined) attribute(layer, 'lang', rest.lang);
     if (rest.color_scheme !== undefined) layer.style.colorScheme = rest.color_scheme;
     if (rest.pixel_ratio !== undefined) resize();
-    if (rest.labels) buildBar();
+    if (rest.labels || rest.icons) buildBar();
+    if (rest.notes) marks.setNotes(rest.notes);
     if (captured) release();
     if (result && intent?.seq === result.seq) {
       settle();
@@ -468,6 +489,8 @@ inline constexpr const char kPageAnnotationChromeRuntime[] = R"ACECHROME(
     intent:() => intent,
     busy:() => !!intent,
     refresh:() => card.refresh(),
+    pointed:() => marks.pointed(),
+    leave:() => marks.leave(),
     // 保存后应用要截一张图:截完之前不露出工具条,免得它出现在图里。
     hold() { release(); holdTimer = setTimeout(() => { holdTimer = 0; env.layout(); }, 2500); },
     escape() {

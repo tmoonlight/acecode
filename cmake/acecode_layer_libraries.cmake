@@ -202,6 +202,26 @@ acecode_collect_group_sources(_desktop apps/desktop)
 list(REMOVE_ITEM _desktop ${ACECODE_DESKTOP_BINARY_ONLY_SOURCES})
 acecode_add_layer_library(acecode_desktop_support apps ${_desktop})
 target_link_libraries(acecode_desktop_support PUBLIC acecode_base_core)
+# 被批注的网页里与主界面共用的样式和气泡代码(page_annotation_shared.cpp)。
+foreach(_shared IN ITEMS
+        "page_annotation_css=styles/annotations.css"
+        "page_annotation_controls_css=styles/slide-controls.css"
+        "page_annotation_bubble_js=lib/annotationBubble.js")
+    string(REPLACE "=" ";" _shared "${_shared}")
+    list(GET _shared 0 _symbol)
+    list(GET _shared 1 _file)
+    add_custom_command(
+        OUTPUT "${CMAKE_BINARY_DIR}/generated/${_symbol}.cpp"
+        COMMAND ${CMAKE_COMMAND}
+            "-DBIN2CPP_INPUT=${CMAKE_SOURCE_DIR}/web/src/${_file}"
+            "-DBIN2CPP_OUTPUT=${CMAKE_BINARY_DIR}/generated/${_symbol}.cpp"
+            "-DBIN2CPP_SYMBOL=${_symbol}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/acecode_bin2cpp.cmake"
+        DEPENDS "${CMAKE_SOURCE_DIR}/web/src/${_file}" "${CMAKE_SOURCE_DIR}/cmake/acecode_bin2cpp.cmake"
+        COMMENT "Embedding web/src/${_file} for annotated pages"
+        VERBATIM)
+    target_sources(acecode_desktop_support PRIVATE "${CMAKE_BINARY_DIR}/generated/${_symbol}.cpp")
+endforeach()
 if(APPLE)
     set_source_files_properties(${ACECODE_DESKTOP_OBJCXX_SOURCES} PROPERTIES LANGUAGE OBJCXX)
     set_source_files_properties(${ACECODE_DESKTOP_WEB_HOST_SOURCE}

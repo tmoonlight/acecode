@@ -6,7 +6,7 @@ namespace acecode::desktop {
 // 保存交给主界面(见 page_annotation_chrome_runtime.hpp 的 emit)。
 inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
 (ui => {
-  const {env, h, svg, layer, shadow, frame, box, clamp, put, attribute} = ui;
+  const {env, h, svg, icon, colour, layer, shadow, frame, box, clamp, put, attribute} = ui;
   const rows = [['color', 'color'], ['background-color', 'color'], ['font-family', 'font'], ['font-size', 'px'],
     ['font-weight', 'weight'], ['border-radius', 'px'], ['border-color', 'color'], ['border-width', 'px'],
     ['opacity', 'opacity'], ['letter-spacing', 'px'], ['word-spacing', 'px']];
@@ -16,16 +16,6 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
   const weights = ['100', '200', '300', '400', '500', '600', '700', '800', '900'];
   const spacing = ['padding', 'margin'];
   const pairs = field => [['vertical', `${field}-top`, `${field}-bottom`], ['horizontal', `${field}-left`, `${field}-right`]];
-  const icons = {
-    reset:() => svg('0 0 16 16', 13, ['M3.2 8a4.8 4.8 0 1 0 1.5-3.5M3.1 2.9v2.9h2.9']),
-    chevron:() => svg('0 0 16 16', 12, ['M4.5 6.2 8 9.7l3.5-3.5']),
-    check:() => svg('0 0 16 16', 13, ['M3.4 8.6 6.3 11.5l6.3-7', 1.5]),
-    expand:() => svg('0 0 16 16', 12, ['M6 4.2 9.8 8 6 11.8', 1.5]),
-    link:locked => locked
-      ? svg('0 0 24 24', 12, ['M9 17H7A5 5 0 0 1 5.9 7', 1.8], ['M15 7h2a5 5 0 0 1 4.1 7.9', 1.8], ['M8 12h8', 1.8],
-        ['M3 3l18 18', 1.8])
-      : svg('0 0 24 24', 12, ['M9 17H7A5 5 0 0 1 7 7h2', 1.8], ['M15 7h2a5 5 0 1 1 0 10h-2', 1.8], ['M8 12h8', 1.8]),
-  };
   let root = null;
   let parts = null;
   let controls = new Map();
@@ -47,21 +37,15 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
     const number = Number(String(value ?? '').trim() || NaN);
     return Number.isFinite(number) ? String(Math.round(clamp(number, 0, 1) * 100)) : '';
   };
-  const hex = value => {
-    const source = String(value || '').trim();
-    const short = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(source)?.[1];
-    if (short) return `#${short.length === 3 ? short.replace(/./g, digit => digit + digit) : short}`;
-    const channels = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(source);
-    return channels ? `#${channels.slice(1, 4).map(part => Math.min(255, Number(part)).toString(16).padStart(2, '0')).join('')}` : '#000000';
-  };
   const same = (first, second) => {
     const a = String(first ?? '').trim();
     const b = String(second ?? '').trim();
     const length = /^-?\d+(?:\.\d+)?(?:px|em|rem|%)?$/i;
     return a === b || length.test(a) && length.test(b) && parseFloat(a) === parseFloat(b);
   };
-  // 控件里显示的写法(去掉 px、不透明度按百分比)与 CSS 写法互转。
-  const shown = (kind, value) => kind === 'px' ? pixels(value) : kind === 'opacity' ? percent(value) : String(value ?? '');
+  // 控件里显示的写法(去掉 px、不透明度按百分比、颜色用十六进制)与 CSS 写法互转。
+  const shown = (kind, value) => kind === 'px' ? pixels(value) : kind === 'opacity' ? percent(value)
+    : kind === 'color' ? colour(value).text : String(value ?? '');
   const hint = (kind, value) => shown(kind, value) || (kind === 'px' && String(value ?? '').trim() === 'normal' ? '0' : '');
   const written = (kind, raw) => {
     const value = String(raw ?? '').trim();
@@ -95,7 +79,12 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
       attribute(control.input, 'aria-invalid', invalid.has(name));
       put(control.input, 'placeholder', hint(control.kind, before(name)));
       if (control.input !== focused) put(control.input, 'value', shown(control.kind, value));
-      if (control.swatch) put(control.swatch, 'value', hex(value));
+      if (control.swatch) {
+        const {hex, none} = colour(value);
+        put(control.swatch, 'value', hex);
+        control.swatch.parentNode.classList.toggle('is-none', none);
+        control.swatch.parentNode.style.background = none ? '' : value;
+      }
     }
     if (parts.ratio) lockButton(parts.ratio, !!preview?.ratio_locked, text().ratio);
     if (parts.fieldset) put(parts.fieldset, 'disabled', busy || state.original);
@@ -116,7 +105,6 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
     const name = label?.[locked ? 1 : 0] || '';
     for (const key of ['title', 'aria-label']) button.setAttribute(key, name);
     button.setAttribute('aria-pressed', String(locked));
-    button.replaceChildren(icons.link(locked));
   };
   // 每次输入立即预览;无效值只标红、不写进网页,保存时再拦。
   const write = (values, ratio) => {
@@ -161,14 +149,14 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
     }
     const at = box(anchor);
     const size = frame();
-    const list = h('div', {class:'ace-annotation-select-menu', role:'listbox', 'aria-label':field(name).options},
+    const list = h('div', {class:'ace-slide-popover ace-annotation-select-menu', role:'listbox', 'aria-label':field(name).options},
       options.map(([label, option]) => h('button', {type:'button', role:'option', class:'ace-annotation-select-option',
         'aria-selected':String(option === value), tabindex:-1, on:{click() {
           closeMenu();
           const input = controls.get(name)?.input;
           write({[name]:option});
           if (input) put(input, 'value', option);
-        }}}, h('span', {text:label}), option === value && icons.check())));
+        }}}, h('span', {text:label}), option === value && icon('check'))));
     Object.assign(list.style, {width:'220px', left:`${Math.max(8, Math.min(at.right - 220, size.width - 228))}px`,
       top:`${Math.max(8, Math.min(at.bottom + 4, size.height - 228))}px`});
     menu = {root:list, box:holder};
@@ -194,38 +182,38 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
       if (kind === 'opacity' && (Number(input.value) > 100 || Number(input.value) < 0)) put(input, 'value', shown(kind, written(kind, input.value)));
       change(input.value);
     });
-    const holder = h('span', {class:`ace-annotation-value-box${select ? ' has-select' : ''}${options.compact ? ' is-compact' : ''}`}, input,
+    const holder = h('span', {class:`ace-slide-number ace-annotation-value-box${options.compact ? ' is-compact' : ''}`}, input,
       select && h('button', {type:'button', class:'ace-annotation-select-trigger', 'aria-label':label.options, title:label.options,
-        'aria-haspopup':'listbox', 'aria-expanded':'false', on:{click:toggle}}, icons.chevron()),
-      numeric && h('span', {class:`ace-annotation-value-unit${options.compact ? ' is-compact' : ''}`, text:kind === 'opacity' ? '%' : 'px'}));
-    const swatch = kind === 'color' && h('input', {type:'color', class:'ace-annotation-color-swatch', 'aria-label':label.swatch});
+        'aria-haspopup':'listbox', 'aria-expanded':'false', on:{click:toggle}}, icon('open')),
+      numeric && h('span', {text:kind === 'opacity' ? '%' : 'px'}));
+    const swatch = kind === 'color' && h('input', {type:'color', 'aria-label':label.swatch});
     if (swatch) swatch.addEventListener('input', () => { put(input, 'value', swatch.value); change(swatch.value); });
     const back = h('button', {type:'button', class:'ace-annotation-reset', 'aria-label':label.reset, title:label.reset, tabindex:-1,
-      on:{click:() => reset(names())}}, icons.reset());
-    const holderCell = h('span', {class:['ace-annotation-value-cell', kind === 'color' && 'has-swatch', options.compact && 'is-compact',
-      options.kind].filter(Boolean).join(' ')}, back, swatch, holder);
+      on:{click:() => reset(names())}}, icon('reset'));
+    const holderCell = h('span', {class:['ace-annotation-value-cell', options.compact && 'is-compact', options.kind].filter(Boolean).join(' ')},
+      back, swatch && h('label', {class:'ace-slide-swatch ace-annotation-colour'}, swatch), holder);
     controls.set(name, {input, swatch, box:holder, cell:holderCell, reset:back, kind});
     return holderCell;
   };
 )ACECARD" R"ACECARD(
   const row = (label, ...content) => h('div', {class:'ace-annotation-row'}, h('span', {text:label}), ...content);
   const bracket = click => {
-    const button = h('button', {type:'button', class:'ace-annotation-pair-lock-button', on:{click}});
-    const mark = svg('0 0 26 62', [26, 62], ['M4 3H23V21M23 41V59H4', 1.6]);
-    mark.setAttribute('class', 'ace-annotation-pair-bracket');
+    const button = h('button', {type:'button', class:'ace-annotation-pair-lock-button', on:{click}}, icon('link'));
+    const mark = svg('0 0 26 62', {class:'ace-annotation-pair-bracket', width:26, height:62, fill:'none', stroke:'currentColor',
+      'stroke-linecap':'round', 'stroke-linejoin':'round'}, [['path', {d:'M4 3H20Q23 3 23 6V20M23 42V56Q23 59 20 59H4'}]]);
     return {button, node:h('span', {class:'ace-annotation-pair-lock'}, mark, button)};
   };
   const spacingBlock = name => {
     const label = text().spacing?.[name] || {};
     const open = !!expanded[name];
-    const icon = icons.expand();
-    if (open) icon.setAttribute('class', 'is-open');
+    const chevron = icon('expand');
+    if (open) chevron.setAttribute('class', 'is-open');
     const toggle = h('button', {type:'button', class:'ace-annotation-expand', 'aria-label':open ? label.collapse : label.expand,
       'aria-expanded':String(open), 'data-spacing':name, on:{click() {
         expanded[name] = !open;
         renderDesign();
         parts.editor.querySelector(`[data-spacing="${name}"]`)?.focus({preventScroll:true});
-      }}}, h('span', {text:label.name}), icon);
+      }}}, h('span', {text:label.name}), chevron);
     const sides = ['top', 'right', 'bottom', 'left'].map(side => `${name}-${side}`);
     return h('div', {class:'ace-annotation-spacing'},
       h('div', {class:'ace-annotation-row'}, toggle,
@@ -280,20 +268,18 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
       // 展开后左上角不动,尺寸按剩余空间收,免得卡片自己跳走。
       const at = box(root);
       const size = frame();
-      const width = Math.min(300, Math.round(size.width - 16));
       const height = Math.min(260, Math.round(size.height - 16));
-      manual = {left:Math.round(clamp(at.left, 8, Math.max(8, size.width - width - 8))),
+      manual = {left:Math.round(at.left),
         top:Math.round(clamp(at.top, 8, Math.max(8, size.height - height - 8)))};
-      root.style.setProperty('--ace-annotation-adjust-width', `${Math.max(width, Math.min(380, Math.round(size.width - manual.left - 8)))}px`);
       root.style.setProperty('--ace-annotation-adjust-height', `${Math.max(height, Math.min(460, Math.round(size.height - manual.top - 8)))}px`);
     }
     root.classList.toggle('is-adjusting', adjusting);
     parts.adjust.setAttribute('aria-expanded', String(adjusting));
     parts.comment.placeholder = adjusting ? text().placeholder_adjust || '' : text().placeholder || '';
-    for (const node of [parts.handle, parts.editor, parts.cancel]) node.hidden = !adjusting;
+    for (const node of [parts.handle, parts.editor]) node.hidden = !adjusting;
     if (adjusting) renderDesign();
     else { closeMenu(); refresh(); }
-    place();
+    env.layout();
   };
   const submit = send => {
     if (ui.busy() || env.state().original || !dirty()) return;
@@ -327,12 +313,11 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
     description = state.description;
     adjusting = false;
     manual = null;
-    const tip = (name, keys) => () => ({label:name, keys, below:true});
     parts = {};
-    parts.adjust = h('button', {type:'button', class:'ace-annotation-adjust', 'aria-label':label.adjust, 'aria-expanded':'false',
-      on:{tip:tip(label.adjust), click:adjust}}, svg('0 0 16 16', 14, ['M2 4.5h12M2 8h12M2 11.5h12'], [5.5, 4.5, 1.5], [10.5, 8, 1.5], [7, 11.5, 1.5]));
+    parts.adjust = h('button', {type:'button', class:'ace-slide-btn ace-annotation-adjust', 'aria-label':label.adjust,
+      'aria-expanded':'false', on:{click:adjust}}, icon('adjust'), h('span', {text:label.adjust}));
     parts.comment = h('textarea', {class:'ace-annotation-comment', 'aria-label':label.description, placeholder:label.placeholder,
-      maxlength:4096, rows:1});
+      maxlength:4096, rows:2});
     put(parts.comment, 'value', description);
     parts.comment.addEventListener('input', () => { description = parts.comment.value; refresh(); });
     parts.tag = h('div', {class:'ace-annotation-target-tag', title:label.tag});
@@ -345,16 +330,18 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
             top:clamp(from.top + y, 8, Math.max(8, size.height - root.offsetHeight - 8))};
           closeMenu();
           place();
-        }}}}, svg('0 0 16 16', 16, ...[4.5, 8, 11.5].flatMap(y => [5.25, 10.75].map(x => [x, y, 1.15])))));
+        }}}}, icon('grip')));
     parts.editor = h('div', {class:'ace-annotation-editor', hidden:true});
     parts.editor.addEventListener('scroll', closeMenu);
     parts.error = h('div', {class:'ace-annotation-card-error', role:'alert', hidden:true});
-    parts.cancel = h('button', {type:'button', class:'ace-annotation-cancel', text:label.cancel, hidden:true, on:{click:() => env.cancel()}});
-    parts.submit = h('button', {type:'button', class:'ace-annotation-submit', 'aria-label':label.save, disabled:true,
-      on:{tip:tip(label.add, label.keys), click:() => submit(false)}}, svg('0 0 16 16', 16, ['M8 12.5V3.5M4.5 7 8 3.5 11.5 7', 1.6]));
-    root = h('div', {class:'ace-annotation-card', role:'dialog', 'aria-label':label.title, tabindex:-1},
-      h('div', {class:'ace-annotation-card-header'}, parts.adjust, parts.comment), parts.handle, parts.editor, parts.error,
-      h('div', {class:'ace-annotation-actions'}, parts.cancel, parts.submit));
+    parts.cancel = h('button', {type:'button', text:label.cancel, on:{click:() => env.cancel()}});
+    parts.submit = h('button', {type:'button', class:'is-primary ace-annotation-submit', 'aria-label':label.save, disabled:true,
+      on:{tip:() => ({label:label.keys, below:true}), click:() => submit(false)}},
+      h('span', {text:state.editing ? label.update : label.add}), h('kbd', {text:'Enter'}));
+    root = h('div', {class:'ace-selection-annotation-editor ace-annotation-card', role:'dialog', 'aria-label':label.title, tabindex:-1},
+      parts.comment, parts.handle, parts.editor, parts.error,
+      h('div', {class:'ace-selection-annotation-footer'}, parts.adjust,
+        h('div', {class:'ace-selection-annotation-actions'}, parts.cancel, parts.submit)));
     layer.append(root);
     sizes.observe(root);
   };
@@ -385,6 +372,7 @@ inline constexpr const char kPageAnnotationCardRuntime[] = R"ACECARD(
   const sizes = new ResizeObserver(() => place());
   return {
     open:() => !!root,
+    adjusting:() => !!root && adjusting,
     root:() => root,
     place, refresh, closeMenu,
     fail(value) { message(value); refresh(); parts.comment.focus({preventScroll:true}); },

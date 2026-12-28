@@ -87,7 +87,7 @@ run('composer and sent selection cards share passage numbers and grouped annotat
   const input = source('components/InputBar.jsx');
   const sent = source('components/AttachmentStrip.jsx');
   const badge = source('components/SelectionAnnotationBadge.jsx');
-  const styles = source('styles/globals.css');
+  const styles = source('styles/annotations.css');
   assert.match(input, /number=\{presentation\.annotationNumber\}/);
   assert.match(input, /annotations=\{presentation\.annotations\}/);
   assert.match(sent, /number=\{presentation\.annotationNumber\}/);
@@ -105,7 +105,7 @@ run('every reference gets the same marks and bubbles', () => {
   const overlay = source('components/SelectionAnnotationOverlay.jsx');
   const decorations = source('lib/selectionSourceDecorations.js');
   const contexts = source('lib/selectionChatContext.js');
-  const styles = source('styles/globals.css');
+  const styles = source('styles/annotations.css');
   assert.match(decorations, /SELECTION_REFERENCE_MARK_CLASS/);
   assert.doesNotMatch(decorations + overlay + styles, /annotated/i);
   assert.match(overlay, /contentRevision/);

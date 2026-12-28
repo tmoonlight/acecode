@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { VsIcon } from './Icon.jsx';
+import { SelectionAnnotationBadge } from './SelectionAnnotationBadge.jsx';
 import { ANNOTATION_UNDO_WINDOW_MS } from '../lib/annotationOutbox.js';
 
 // 待发批注卡片：输入框正上方，按页面分组。会话级视图——已关闭页签的记录
@@ -54,6 +55,7 @@ export function PageAnnotationPendingCard({ pages, onEdit, onDelete, onRestore, 
             </div>
             {page.records.map((record) => (
               <div key={record.id} className="ace-annotation-pending-row">
+                <SelectionAnnotationBadge number={record.number} label={`批注 ${record.number}`} />
                 {record.thumbnail ? (
                   <img className="ace-annotation-pending-thumb" src={record.thumbnail} alt="" />
                 ) : (
@@ -68,12 +70,12 @@ export function PageAnnotationPendingCard({ pages, onEdit, onDelete, onRestore, 
                 <button type="button" className="ace-annotation-pending-action"
                   aria-label={`编辑第 ${record.number} 条批注`}
                   onClick={() => onEdit?.(record)}>
-                  <PencilIcon />
+                  <VsIcon name="edit" size={14} />
                 </button>
                 <button type="button" className="ace-annotation-pending-action"
                   aria-label={`删除第 ${record.number} 条批注`}
                   onClick={() => remove(record)}>
-                  <TrashIcon />
+                  <VsIcon name="delete" size={14} />
                 </button>
               </div>
             ))}
@@ -81,23 +83,5 @@ export function PageAnnotationPendingCard({ pages, onEdit, onDelete, onRestore, 
         ))}
       </div>
     </section>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M10.8 2.6 13.4 5.2 5.6 13H3v-2.6l7.8-7.8Z" fill="none" stroke="currentColor"
-        strokeWidth="1.3" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M3.4 4.6h9.2M6.3 4.5V3.3h3.4v1.2M4.7 4.6l.45 8.1h5.7l.45-8.1"
-        fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" />
-    </svg>
   );
 }

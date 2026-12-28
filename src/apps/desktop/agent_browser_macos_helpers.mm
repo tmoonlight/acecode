@@ -304,7 +304,7 @@ const char* element_picker_expression() {
     let current = null;
     let finished = false;
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'display:none;position:fixed;box-sizing:border-box;border:2px solid #0e70c0;background:rgba(14,112,192,.14);pointer-events:none;z-index:2147483647';
+    overlay.style.cssText = 'display:none;position:fixed;box-sizing:border-box;border:2px solid #2563eb;border-radius:4px;background:rgba(37,99,235,.16);pointer-events:none;z-index:2147483647';
     root.appendChild(overlay);
     const elementAt = (x, y) => document.elementsFromPoint(x, y)
       .find((value) => value !== overlay && !overlay.contains(value));

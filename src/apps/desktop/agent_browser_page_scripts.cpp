@@ -101,9 +101,10 @@ const char* agent_browser_element_picker_expression() {
     const shadow = host.attachShadow({ mode: 'closed' });
     const styleNode = document.createElement('style');
     styleNode.textContent = `
-      .box{display:none;position:fixed;box-sizing:border-box;border:2px solid #0e70c0;background:rgba(14,112,192,.14);pointer-events:none;z-index:2}
-      .label{display:none;position:fixed;max-width:70vw;padding:3px 6px;border-radius:3px;background:#0e70c0;color:#fff;font:11px/16px "Segoe UI",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:3;box-shadow:0 2px 8px rgba(0,0,0,.22)}
-      .drag{display:none;position:fixed;box-sizing:border-box;border:1px dashed #0e70c0;background:rgba(14,112,192,.08);pointer-events:none;z-index:1}
+      .box,.label,.drag{display:none;position:fixed;box-sizing:border-box;pointer-events:none}
+      .box{border:2px solid #2563eb;border-radius:4px;background:rgba(37,99,235,.16);z-index:2}
+      .label{max-width:70vw;padding:3px 7px;border-radius:6px;background:#2563eb;color:#fff;font:500 11px/16px system-ui,"Segoe UI",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.28)}
+      .drag{border:1px dashed #2563eb;border-radius:6px;background:rgba(37,99,235,.1);z-index:1}
     `;
     const box = document.createElement('div'); box.className = 'box';
     const label = document.createElement('div'); label.className = 'label';
