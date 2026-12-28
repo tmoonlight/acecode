@@ -44,7 +44,7 @@ function finiteNumber(value, fallback = 0) {
 }
 
 export function nativeSurfaceSupportsLocalOcclusion(os = '') {
-  return os === 'windows' || os === 'macos';
+  return os === 'windows' || os === 'macos' || os === 'linux';
 }
 
 function occlusionRectRight(rect) {

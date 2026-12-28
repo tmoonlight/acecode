@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -23,7 +24,8 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
-#elif defined(__APPLE__)
+#else
+#  include "ipc/unix_socket_peer.hpp"
 #  include <cerrno>
 #  include <fcntl.h>
 #  include <poll.h>
@@ -151,7 +153,7 @@ bool pipe_transfer(HANDLE pipe,
     }
     return true;
 }
-#elif defined(__APPLE__)
+#else
 int bounded_poll_timeout(
     std::chrono::steady_clock::time_point deadline) {
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -215,7 +217,9 @@ int open_proxy_socket(const std::string& socket_path,
 
         sockaddr_un address{};
         address.sun_family = AF_UNIX;
+#ifdef __APPLE__
         address.sun_len = sizeof(address);
+#endif
         std::memcpy(address.sun_path, socket_path.c_str(), socket_path.size() + 1);
         int connected = ::connect(
             socket_fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
@@ -240,10 +244,7 @@ int open_proxy_socket(const std::string& socket_path,
             }
         }
         if (connected == 0) {
-            uid_t peer_uid = static_cast<uid_t>(-1);
-            gid_t peer_gid = static_cast<gid_t>(-1);
-            if (::getpeereid(socket_fd, &peer_uid, &peer_gid) != 0 ||
-                peer_uid != ::geteuid()) {
+            if (!unix_socket_peer_is_current_user(socket_fd)) {
                 error = "Agent Browser proxy socket owner mismatch";
                 ::close(socket_fd);
                 return -1;
@@ -314,12 +315,10 @@ bool socket_transfer(int socket_fd,
 struct AgentBrowserCdpClient::Impl {
 #ifdef _WIN32
     std::wstring pipe_name;
-#elif defined(__APPLE__)
+#else
     std::string socket_path;
 #endif
-#if defined(_WIN32) || defined(__APPLE__)
     std::string auth_token;
-#endif
     std::string page_id;
     std::string acecode_dir;
     // 调用方会话身份;对象 = 随每个请求透传给 Desktop,null = 旧式未绑定请求。
@@ -345,6 +344,19 @@ std::optional<AgentBrowserElementRef> parse_agent_browser_element_ref(
         : std::nullopt;
 }
 
+bool agent_browser_desktop_available(const std::string& acecode_dir) {
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)acecode_dir;
+    return true;
+#else
+    if (std::getenv(desktop::kAgentBrowserDesktopEnvironment)) return true;
+    const auto manifest = desktop::read_agent_browser_runtime_manifest(acecode_dir);
+    return manifest && desktop::validate_agent_browser_runtime_manifest(
+                           *manifest, [](std::int64_t pid) { return daemon::is_pid_alive(pid); })
+                           .empty();
+#endif
+}
+
 AgentBrowserCdpClient::AgentBrowserCdpClient(std::string acecode_dir)
     : impl_(std::make_unique<Impl>()) {
     impl_->acecode_dir = std::move(acecode_dir);
@@ -359,12 +371,11 @@ bool AgentBrowserCdpClient::connect(
     const std::atomic<bool>* abort_flag,
     std::string& error) {
     close();
-#if !defined(_WIN32) && !defined(__APPLE__)
-    (void)timeout;
-    (void)abort_flag;
-    error = "Agent Browser tools are available on Windows and macOS Desktop only";
-    return false;
-#else
+    if (!agent_browser_desktop_available(impl_->acecode_dir)) {
+        // 不会有人来启动它,别让网页搜索在这里干等。
+        error = "Open ACECode Desktop to use Agent Browser tools";
+        return false;
+    }
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::string last_error = "ACECode Desktop Agent Browser is not running";
     while (std::chrono::steady_clock::now() < deadline) {
@@ -415,19 +426,16 @@ bool AgentBrowserCdpClient::connect(
     }
     error = last_error;
     return false;
-#endif
 }
 
 void AgentBrowserCdpClient::close() {
     if (!impl_) return;
 #ifdef _WIN32
     impl_->pipe_name.clear();
-#elif defined(__APPLE__)
+#else
     impl_->socket_path.clear();
 #endif
-#if defined(_WIN32) || defined(__APPLE__)
     impl_->auth_token.clear();
-#endif
     impl_->page_id.clear();
     impl_->ready = false;
 }
@@ -547,15 +555,6 @@ nlohmann::json AgentBrowserCdpClient::request(
         error = "Agent Browser proxy is not connected";
         return {};
     }
-#if !defined(_WIN32) && !defined(__APPLE__)
-    (void)operation;
-    (void)method;
-    (void)params;
-    (void)timeout;
-    (void)abort_flag;
-    error = "Agent Browser tools are available on Windows and macOS Desktop only";
-    return {};
-#else
     const auto deadline = std::chrono::steady_clock::now() + timeout;
 #ifdef _WIN32
     HANDLE pipe = open_proxy_pipe(
@@ -651,7 +650,6 @@ nlohmann::json AgentBrowserCdpClient::request(
     if (!response_page_id.empty()) impl_->page_id = response_page_id;
     error.clear();
     return response.value("result", nlohmann::json::object());
-#endif
 }
 
 std::optional<std::vector<unsigned char>> decode_agent_browser_base64(

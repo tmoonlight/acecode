@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { DOMParser } from '@xmldom/xmldom';
+import { viewOnlyChrome } from './pageAnnotationBrowserHarness.js';
 
 const header = name => fs.readFileSync(new URL(`../../../src/apps/desktop/${name}.hpp`, import.meta.url), 'utf8');
 const textRuntime = header('page_annotation_text_runtime').split('R"ACETEXT(')[1].split(')ACETEXT"')[0];
@@ -54,10 +55,10 @@ function fixture(markup = '<button id="target">Hello <strong>world</strong>!<spa
   const run = (action, fields = {}) => {
     const current = action === 'save' ? run('read') : null;
     return JSON.parse(JSON.stringify(vm.runInContext(
-      `${runtime}(${JSON.stringify({action, document_id:'doc',
+      `${runtime}(${JSON.stringify({action, document_id:'doc', ...(action === 'start' ? {chrome:{}} : {}),
         ...(current ? {target_ids:current.targets.map(item => item.id), region:current.region} : {}),
         ...fields})}, ${textRuntime}, () => ({describe:() => ({}), differences:() => [],
-          select() {}, save:() => [], cancel() {}, setOriginal() {}, dispose() {}}))`, context,
+          select() {}, save:() => [], cancel() {}, setOriginal() {}, dispose() {}}), ${viewOnlyChrome})`, context,
     )));
   };
   const click = node => listeners.get(document).get('click')({
@@ -67,7 +68,7 @@ function fixture(markup = '<button id="target">Hello <strong>world</strong>!<spa
     click(target);
     return run('read').target.id;
   };
-  return {document, target, text, run, select, listeners};
+  return {document, target, text, run, select, listeners, view:() => context.annotationView()};
 }
 
 for (const action of ['save', 'cancel', 'exit']) {
@@ -269,7 +270,7 @@ for (const childFirst of [true, false]) {
 }
 
 {
-  const {target, run, select, listeners} = fixture();
+  const {target, run, select, listeners, view} = fixture();
   const child = target.childNodes[1];
   let clicked = 0;
   child.addEventListener('click', () => { ++clicked; });
@@ -287,9 +288,7 @@ for (const childFirst of [true, false]) {
   run('original', {enabled:false});
   run('cancel');
   assert.equal(target.firstChild.data, 'Saved ');
-  const pin = Array.from(target.ownerDocument.documentElement.lastChild.shadow.childNodes)
-    .find(node => node.getAttribute?.('data-ace-annotation-pin') === '1');
-  assert.equal(pin.textContent, '1');
+  assert.deepEqual([...view().pins].map(pin => pin.number), [1]);
   select();
   run('preview_text', {target_id:id, text:'Unsaved world!'});
   run('exit');

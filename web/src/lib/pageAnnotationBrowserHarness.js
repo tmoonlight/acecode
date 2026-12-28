@@ -10,6 +10,25 @@ import { once } from 'node:events';
 export const extractRuntime = (name, delimiter) => fs.readFileSync(new URL(`../../../src/apps/desktop/${name}`, import.meta.url), 'utf8')
   .split(`R"${delimiter}(`).slice(1).map(part => part.split(`)${delimiter}"`)[0]).join('');
 
+const webFile = (name) => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8').replaceAll('\r', '');
+// 与主界面共用、编译时嵌进桌面壳的样式和气泡代码,拼法同 page_annotation_shared.cpp。
+export const sharedAnnotationStyles = () => webFile('styles/slide-controls.css') + webFile('styles/annotations.css');
+const bubbleModule = () => `(() => {${`\n${webFile('lib/annotationBubble.js')}`.replaceAll('\nexport ', '\n')
+}return {path:ANNOTATION_BUBBLE_PATH, size:ANNOTATION_BUBBLE_SIZE, place:placeAnnotationMarks};})()`;
+// 页内界面的完整源码,拼法同 page_annotation_session.hpp::page_annotation_runtime_expression。
+export const annotationChromeSource = () => `${extractRuntime('page_annotation_chrome_runtime.hpp', 'ACECHROME')}(${
+  JSON.stringify(sharedAnnotationStyles())}+${extractRuntime('page_annotation_chrome_styles.hpp', 'ACECSS')},${
+  extractRuntime('page_annotation_card_runtime.hpp', 'ACECARD')},${
+  extractRuntime('page_annotation_marks_runtime.hpp', 'ACEMARKS')}(${bubbleModule()}))`;
+
+// 不起浏览器的测试用它代替页内界面:不画,只把「该画什么」留在 globalThis.annotationView。
+export const viewOnlyChrome = `(env => {
+  globalThis.annotationView = env.view;
+  const nothing = () => {};
+  return {configure:nothing, sync:nothing, refresh:nothing, settle:nothing, hold:nothing, leave:nothing, dispose:nothing,
+    intent:() => null, escape:() => false, pointed:() => false};
+})`;
+
 export async function openAnnotationBrowser() {
   const executable = process.env.ACECODE_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
   assert.ok(fs.existsSync(executable), 'Set ACECODE_TEST_BROWSER to a Chromium-compatible browser executable');

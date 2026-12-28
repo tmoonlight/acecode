@@ -11,7 +11,7 @@
 - 页面照常加载、能执行脚本,只是 `document.visibilityState` 一直是 `hidden`;
 - 用完由调用方关掉。
 
-只有 Windows 桌面版认这个参数。macOS 桌面版会把它当普通页显示出来,所以 `kAgentBrowserBackgroundPages` 为假时调用方跳过「后台读」这一步(360 直接给用户看,`fetch_pages` 不用浏览器兜底)。
+Windows 桌面版和用 Chromium 显示界面的 Linux 桌面版认这个参数。macOS 桌面版会把它当普通页显示出来,所以 `kAgentBrowserBackgroundPages` 为假时调用方跳过「后台读」这一步(360 直接给用户看,`fetch_pages` 不用浏览器兜底)。
 
 ## 360 被拦时
 

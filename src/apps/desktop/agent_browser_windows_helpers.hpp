@@ -20,14 +20,9 @@
 #include <nlohmann/json.hpp>
 #include "agent_browser_cookie_jars.hpp"
 #include "agent_browser_host.hpp"
+#include "agent_browser_page_scripts.hpp"
 
 namespace acecode::desktop::agent_browser_windows {
-inline constexpr std::size_t kAgentBrowserMaxConsoleEntries = 1000;
-inline constexpr std::size_t kAgentBrowserMaxConsoleEntryBytes = 16 * 1024;
-inline constexpr std::size_t kAgentBrowserMaxFaviconBytes = 256 * 1024;
-inline constexpr char kAgentBrowserElementPickerKey[] =
-    "__acecodeAgentBrowserElementPickerV1";
-
 // 隐藏的临时 controller:没有页面时借它拿到某个 Profile(清空、删除、复制
 // cookie);最后一个引用释放时关闭。
 struct ProfileLease {
@@ -47,19 +42,12 @@ using ProfileCallback = std::function<void(
     const std::shared_ptr<ProfileLease>& lease)>;
 using StoreDone = std::function<void(bool ok, const std::string& error)>;
 
-
-bool valid_agent_browser_favicon(const std::string& value);
-const char* agent_browser_favicon_expression();
 bool agent_browser_external_handoff_candidate(const std::string& uri);
 const char* agent_browser_web_error_kind(
     COREWEBVIEW2_WEB_ERROR_STATUS status);
 const char* agent_browser_process_failure_kind(
     COREWEBVIEW2_PROCESS_FAILED_KIND kind,
     COREWEBVIEW2_PROCESS_FAILED_REASON reason);
-std::string clip_agent_browser_text(std::string value,
-                                    std::size_t max_bytes);
-std::string cdp_remote_object_text(const nlohmann::json& object);
-const char* agent_browser_element_picker_expression();
 HWND create_agent_browser_widget(HWND parent);
 void park_agent_browser_widget(HWND widget);
 void hide_agent_browser_widget(HWND widget);

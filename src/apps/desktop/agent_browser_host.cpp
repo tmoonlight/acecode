@@ -35,7 +35,6 @@
 
 #include <nlohmann/json.hpp>
 
-#ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -48,7 +47,6 @@
 #  include <WebView2.h>
 #  include <WebView2EnvironmentOptions.h>
 #  include <webview/webview.h>
-#endif
 
 #include "agent_browser_windows_helpers.hpp"
 #include "agent_browser_native_commands_win.hpp"
@@ -56,9 +54,7 @@
 
 namespace acecode::desktop {
 using namespace agent_browser_common;
-#ifdef _WIN32
 using namespace agent_browser_windows;
-#endif
 struct AgentBrowserHost::Impl
     : public std::enable_shared_from_this<AgentBrowserHost::Impl> {
     void* parent_window = nullptr;
@@ -79,7 +75,6 @@ struct AgentBrowserHost::Impl
     // 所以存储挂在宿主上、按 owner.session_id 分桶，由 UI 线程读写。
     SessionAnnotationStoreRegistry annotation_store_registry;
 
-#ifdef _WIN32
     struct QueuedCdpCall {
         std::string method;
         nlohmann::json params;
@@ -163,7 +158,6 @@ struct AgentBrowserHost::Impl
     // 启动时状态文件里还挂着「共享存储待清空」,environment 就绪后补清。
     bool startup_shared_wipe_pending = false;
     acecode::JoiningThread proxy_thread;
-#endif
 
     Impl(void* parent,
          std::int64_t pid,
@@ -177,16 +171,10 @@ struct AgentBrowserHost::Impl
           acecode_dir(std::move(data_dir)),
           state_handler(std::move(handler)),
           dispatch_handler(std::move(dispatcher)) {
-#ifdef _WIN32
         host_state.supported = parent_window != nullptr;
-#else
-        host_state.error =
-            "Agent Browser is available on Windows and macOS 14+ Desktop only";
-#endif
     }
 
     ~Impl() {
-#ifdef _WIN32
         proxy_stopping.store(true);
         if (proxy_thread.joinable()) proxy_thread.join();
         std::vector<std::shared_ptr<Page>> remaining;
@@ -204,7 +192,6 @@ struct AgentBrowserHost::Impl
             ::DestroyWindow(browser_widget);
         }
         browser_widget = nullptr;
-#endif
         cleanup_agent_browser_runtime_manifest(desktop_instance_id, acecode_dir);
     }
 
@@ -221,14 +208,10 @@ struct AgentBrowserHost::Impl
 
     AgentBrowserState state(const std::string& requested_page = {}) const {
         std::lock_guard<std::mutex> lock(state_mutex);
-#ifdef _WIN32
         const std::string id = requested_page.empty()
             ? directory.displayed_page_id() : requested_page;
         const auto found = pages.find(id);
         if (found != pages.end()) return found->second->state;
-#else
-        (void)requested_page;
-#endif
         return host_state;
     }
 
@@ -236,7 +219,6 @@ struct AgentBrowserHost::Impl
         const std::string& owner_session_id = {}) const {
         std::vector<AgentBrowserState> result;
         std::lock_guard<std::mutex> lock(state_mutex);
-#ifdef _WIN32
         result.reserve(directory.size());
         for (const std::string& id : directory.ordered_page_ids()) {
             const auto found = pages.find(id);
@@ -247,19 +229,12 @@ struct AgentBrowserHost::Impl
             }
             result.push_back(found->second->state);
         }
-#else
-        (void)owner_session_id;
-#endif
         return result;
     }
 
     std::string active_page_id() const {
         std::lock_guard<std::mutex> lock(state_mutex);
-#ifdef _WIN32
         return directory.displayed_page_id();
-#else
-        return {};
-#endif
     }
 
     void update_host_state(
@@ -273,7 +248,6 @@ struct AgentBrowserHost::Impl
         emit_state(snapshot);
     }
 
-#ifdef _WIN32
     std::shared_ptr<Page> find_page(const std::string& requested_page) const {
         std::lock_guard<std::mutex> lock(state_mutex);
         const std::string id = requested_page.empty()
@@ -356,7 +330,6 @@ struct AgentBrowserHost::Impl
         }
         emit_state(snapshot);
     }
-#endif
 
     void fail(const std::string& message) {
         LOG_ERROR("[agent-browser] " + message);
@@ -365,7 +338,6 @@ struct AgentBrowserHost::Impl
             state.loading = false;
             state.error = message;
         });
-#ifdef _WIN32
         for (const auto& page_state : states()) {
             if (auto page = find_page(page_state.page_id)) {
                 update_page(page, [&](AgentBrowserState& state) {
@@ -375,10 +347,8 @@ struct AgentBrowserHost::Impl
                 });
             }
         }
-#endif
     }
 
-#ifdef _WIN32
     void start() {
         if (!parent_window || !::IsWindow(static_cast<HWND>(parent_window))) {
             fail("Agent Browser parent window is unavailable");
@@ -2510,7 +2480,6 @@ struct AgentBrowserHost::Impl
         }
     }
 
-#endif
 };
 
 AgentBrowserHost::AgentBrowserHost(void* parent_window,
@@ -2525,9 +2494,7 @@ AgentBrowserHost::AgentBrowserHost(void* parent_window,
                                   std::move(state_handler),
                                   std::move(dispatch_handler),
                                   std::move(acecode_dir))) {
-#ifdef _WIN32
     impl_->start();
-#endif
 }
 
 AgentBrowserHost::~AgentBrowserHost() = default;
@@ -2552,38 +2519,22 @@ std::string AgentBrowserHost::active_page_id() const {
 
 std::string AgentBrowserHost::create_page(std::string* error,
                                           const AgentBrowserPageOwner& owner) {
-#ifdef _WIN32
     if (impl_ && impl_->state().supported) {
         return impl_->create_page_on_ui(false, owner, false);
     }
-#else
-    (void)owner;
-#endif
     assign_error(error, "Agent Browser is unavailable on this platform");
     return {};
 }
 
 bool AgentBrowserHost::close_page(const std::string& page_id,
                                   std::string* error) {
-#ifdef _WIN32
     std::string ignored;
     return impl_ && impl_->close_page_on_ui(page_id, &ignored, error);
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 bool AgentBrowserHost::select_page(const std::string& page_id,
                                    std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->select_page_on_ui(page_id, error);
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 bool AgentBrowserHost::set_bounds(const std::string& page_id,
@@ -2594,7 +2545,6 @@ bool AgentBrowserHost::set_bounds(const std::string& page_id,
         return false;
     }
     if (!valid_agent_browser_bounds(bounds, error)) return false;
-#ifdef _WIN32
     auto page = impl_->find_page(page_id);
     if (!page) {
         assign_error(error, "Agent Browser page was not found");
@@ -2605,152 +2555,92 @@ bool AgentBrowserHost::set_bounds(const std::string& page_id,
     if (route.move) move_surface(route.target);
     page->requested_bounds = bounds;
     impl_->apply_bounds(page);
-#endif
     return true;
 }
 
 bool AgentBrowserHost::navigate(const std::string& page_id,
                                 const std::string& input,
                                 std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->navigate_on_ui(page_id, input, error);
-#else
-    (void)page_id;
-    (void)input;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 bool AgentBrowserHost::go_back(const std::string& page_id,
                                std::string* error) {
-#ifdef _WIN32
     auto page = impl_ ? impl_->find_page(page_id) : nullptr;
     if (page && page->webview && page->state.can_go_back) {
         if (SUCCEEDED(page->webview->GoBack())) return true;
     }
     assign_error(error, "Agent Browser cannot go back");
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-#endif
     return false;
 }
 
 bool AgentBrowserHost::go_forward(const std::string& page_id,
                                   std::string* error) {
-#ifdef _WIN32
     auto page = impl_ ? impl_->find_page(page_id) : nullptr;
     if (page && page->webview && page->state.can_go_forward) {
         if (SUCCEEDED(page->webview->GoForward())) return true;
     }
     assign_error(error, "Agent Browser cannot go forward");
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-#endif
     return false;
 }
 
 bool AgentBrowserHost::reload(const std::string& page_id,
                               std::string* error) {
-#ifdef _WIN32
     auto page = impl_ ? impl_->find_page(page_id) : nullptr;
     if (page && page->webview) {
         if (SUCCEEDED(page->webview->Reload())) return true;
     }
     assign_error(error, "Agent Browser page is still starting");
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-#endif
     return false;
 }
 
 bool AgentBrowserHost::focus(const std::string& page_id,
                              std::string* error) {
-#ifdef _WIN32
     auto page = impl_ ? impl_->find_page(page_id) : nullptr;
     if (page && page->controller &&
         SUCCEEDED(page->controller->MoveFocus(
             COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC))) return true;
     assign_error(error, "Agent Browser page is still starting");
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-#endif
     return false;
 }
 
 bool AgentBrowserHost::set_shared_with_agent(const std::string& page_id,
                                               bool shared,
                                               std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->set_shared_with_agent_on_ui(page_id, shared, error);
-#else
-    (void)page_id;
-    (void)shared;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 bool AgentBrowserHost::toggle_element_selection(const std::string& page_id,
                                                  std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->toggle_element_selection_on_ui(page_id, error);
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 void AgentBrowserHost::annotation_command(
     const std::string& page_id, const std::string& command_json,
     std::function<void(std::string)> completion) {
-#ifdef _WIN32
     annotation_dispatch(impl_, page_id, command_json, std::move(completion));
-#else
-    (void)page_id;
-    (void)command_json;
-    completion("{\"ok\":false,\"error\":\"Annotations unavailable\"}");
-#endif
 }
 
 std::string AgentBrowserHost::console_logs(const std::string& page_id,
                                             std::string* error) const {
-#ifdef _WIN32
     const auto page = impl_ ? impl_->find_page(page_id) : nullptr;
     if (page && !page->closing) return impl_->console_logs_for_page(page);
     assign_error(error, "Agent Browser page was not found");
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-#endif
     return {};
 }
 
 bool AgentBrowserHost::open_developer_tools(const std::string& page_id,
                                              std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->open_developer_tools_on_ui(page_id, error);
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 void AgentBrowserHost::refresh_layout() {
     if (!impl_) return;
-#ifdef _WIN32
     for (const auto& state : impl_->states()) {
         if (auto page = impl_->find_page(state.page_id)) {
             impl_->apply_bounds(page);
         }
     }
-#endif
 }
 
 void AgentBrowserHost::set_parent_visible(bool visible) {
@@ -2761,7 +2651,6 @@ void AgentBrowserHost::set_parent_visible(bool visible) {
 
 void AgentBrowserHost::hide(const std::string& page_id, void* caller) {
     if (!impl_ || !impl_->surface.accepts_hide(caller)) return;
-#ifdef _WIN32
     if (!page_id.empty()) {
         if (auto page = impl_->find_page(page_id)) {
             page->requested_bounds.visible = false;
@@ -2775,16 +2664,11 @@ void AgentBrowserHost::hide(const std::string& page_id, void* caller) {
             impl_->apply_bounds(page);
         }
     }
-#else
-    (void)page_id;
-#endif
 }
 
 void AgentBrowserHost::move_surface(void* target) {
     hide({}, impl_->surface.current());  // 旧窗口送来的布局全部作废
-#ifdef _WIN32
     move_agent_browser_widget(impl_->browser_widget, static_cast<HWND>(target ? target : impl_->surface.main_window()));
-#endif
     impl_->surface.moved(target);
 }
 
@@ -2798,30 +2682,16 @@ std::string AgentBrowserHost::cookie_mode() const {
 }
 
 bool AgentBrowserHost::set_cookie_mode(const std::string& mode, std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->set_cookie_mode_on_ui(mode, error);
-#else
-    (void)mode;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 bool AgentBrowserHost::clear_browsing_data(const std::string& page_id,
                                            std::string* error) {
-#ifdef _WIN32
     return impl_ && impl_->clear_browsing_data_on_ui(page_id, error);
-#else
-    (void)page_id;
-    assign_error(error, "Agent Browser is unavailable on this platform");
-    return false;
-#endif
 }
 
 void AgentBrowserHost::process_store_tasks() {
-#ifdef _WIN32
     if (impl_) impl_->process_store_tasks_on_ui();
-#endif
 }
 
 void AgentBrowserHost::set_storage_event_handler(StorageEventHandler handler) {

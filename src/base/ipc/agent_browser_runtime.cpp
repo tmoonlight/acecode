@@ -224,7 +224,7 @@ std::string validate_agent_browser_runtime_manifest(
         !path_from_utf8(manifest.user_data_dir).is_absolute()) {
         return "agent browser user data directory is invalid";
     }
-#ifdef __APPLE__
+#ifndef _WIN32
     const std::filesystem::path socket_path =
         path_from_utf8(manifest.pipe_name);
     if (!socket_path.is_absolute() ||

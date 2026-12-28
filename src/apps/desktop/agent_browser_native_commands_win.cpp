@@ -150,21 +150,9 @@ void proxy_command(const NativeView& webview, std::string page_id,
 }
 
 nlohmann::json selected_element(HRESULT result, LPCWSTR raw) {
-    nlohmann::json selected;
-    if (SUCCEEDED(result) && raw) {
-        auto response = nlohmann::json::parse(acecode::wide_to_utf8(raw), nullptr, false);
-        if (!response.is_discarded() && response.is_object()) {
-            const auto remote = response.value("result", nlohmann::json::object());
-            if (remote.is_object() && remote.contains("value") && remote["value"].is_object()) {
-                const auto& value = remote["value"];
-                if (!value.value("cancelled", true) && value.contains("element") &&
-                    value["element"].is_object()) {
-                    selected = value["element"];
-                }
-            }
-        }
-    }
-    return selected;
+    if (FAILED(result) || !raw) return {};
+    return agent_browser_common::agent_browser_selected_element(
+        nlohmann::json::parse(acecode::wide_to_utf8(raw), nullptr, false));
 }
 
 }

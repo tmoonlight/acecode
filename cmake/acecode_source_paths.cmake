@@ -25,6 +25,13 @@ set(ACECODE_DESKTOP_LINUX_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_des
 set(ACECODE_AGENT_BROWSER_HOST_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_native_commands_win.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_windows_helpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_page_scripts.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_common.cpp")
+set(ACECODE_AGENT_BROWSER_HOST_LINUX_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_linux.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_linux_page.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_linux_store.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_linux_proxy.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_page_scripts.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_common.cpp")
 set(ACECODE_AGENT_BROWSER_HOST_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host_mac.mm"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_capture_mac.mm"
@@ -173,6 +180,7 @@ acecode_require_sources("shared target source paths"
     ${ACECODE_DESKTOP_LINUX_SOURCE}
     ${ACECODE_AGENT_BROWSER_HOST_SOURCE}
     ${ACECODE_AGENT_BROWSER_HOST_MAC_SOURCE}
+    ${ACECODE_AGENT_BROWSER_HOST_LINUX_SOURCE}
     ${ACECODE_IOS_SIMULATOR_VIEW_SOURCE}
     ${ACECODE_IOS_SIMULATOR_VIEW_MAC_SOURCE}
     ${ACECODE_IOS_SIMULATOR_VIEW_BRIDGE_SOURCE}

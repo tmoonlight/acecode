@@ -152,6 +152,17 @@ await run('Agent Browser desktop bridge detection and JSON parsing are defensive
     aceDesktop_agentBrowserSetLayout() {},
     aceDesktop_agentBrowserCreatePage() {},
   }), false);
+  // Linux 只有用 Chromium 显示界面时才有,用 WebKitGTK 时桌面壳明确说不支持。
+  const linuxPage = {
+    __ACECODE_DESKTOP_SHELL__: true,
+    __ACECODE_OS__: 'linux',
+    __ACECODE_AGENT_BROWSER_SUPPORTED__: true,
+    aceDesktop_agentBrowserGetState() {},
+    aceDesktop_agentBrowserSetLayout() {},
+    aceDesktop_agentBrowserCreatePage() {},
+  };
+  assert.equal(hasNativeAgentBrowser(linuxPage), true);
+  assert.equal(hasNativeAgentBrowser({ ...linuxPage, __ACECODE_AGENT_BROWSER_SUPPORTED__: false }), false);
   assert.equal(hasNativeAgentBrowser({}), false);
   // 面板窗口不是桌面壳主页面,桌面壳给它装了内嵌浏览器转发时也算。
   const panelPage = {

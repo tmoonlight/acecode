@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_support/desktop/scoped_agent_browser_desktop.hpp"
+
 #include <algorithm>
 #include <iterator>
 
@@ -94,7 +96,7 @@ TEST(AgentBrowserTools, EvaluatePointerObserverCapturesOnlySyntheticMouseEvents)
 }
 
 TEST(AgentBrowserTools, RejectsAmbiguousInteractionTargetsBeforeConnecting) {
-#if defined(_WIN32) || defined(__APPLE__)
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop;
     ToolExecutor tools;
     register_agent_browser_tools(tools);
 
@@ -108,13 +110,12 @@ TEST(AgentBrowserTools, RejectsAmbiguousInteractionTargetsBeforeConnecting) {
     EXPECT_FALSE(wait.success);
     const auto wait_output = nlohmann::json::parse(wait.output);
     EXPECT_EQ(wait_output["error"]["code"], "invalid_arguments");
-#endif
 }
 
 TEST(AgentBrowserTools, RegistersStructuredDesktopToolSet) {
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop;
     ToolExecutor tools;
     register_agent_browser_tools(tools);
-#if defined(_WIN32) || defined(__APPLE__)
     for (const auto& name : agent_browser_tool_names()) {
         EXPECT_TRUE(tools.has_tool(name)) << name;
     }
@@ -159,15 +160,26 @@ TEST(AgentBrowserTools, RegistersStructuredDesktopToolSet) {
         EXPECT_FALSE(properties.contains("input_mode")) << name;
 #endif
     }
-#else
+}
+
+#ifdef __linux__
+// 触发场景:没有桌面壳,或桌面壳用 WebKitGTK 显示界面(两者都没有内嵌浏览器)。
+// 期望行为:一个 browser_* 工具都不注册,不让模型看到用不了的工具。
+TEST(AgentBrowserTools, HiddenOnLinuxWithoutChromiumDesktop) {
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop(false);
+    if (acecode::desktop::read_agent_browser_runtime_manifest()) {
+        GTEST_SKIP() << "a desktop with the embedded browser is running";
+    }
+    ToolExecutor tools;
+    register_agent_browser_tools(tools);
     for (const auto& name : agent_browser_tool_names()) {
         EXPECT_FALSE(tools.has_tool(name)) << name;
     }
-#endif
 }
+#endif
 
 TEST(AgentBrowserTools, RejectsInvalidCanvasExportsBeforeConnecting) {
-#if defined(_WIN32) || defined(__APPLE__)
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop;
     ToolExecutor tools;
     register_agent_browser_tools(tools);
     for (const auto& arguments : {
@@ -180,7 +192,6 @@ TEST(AgentBrowserTools, RejectsInvalidCanvasExportsBeforeConnecting) {
         EXPECT_EQ(nlohmann::json::parse(result.output)["error"]["code"], "invalid_arguments");
         EXPECT_TRUE(result.attachments.empty());
     }
-#endif
 }
 
 TEST(AgentBrowserTools, DecodesScreenshotPayloadsDefensively) {

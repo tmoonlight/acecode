@@ -514,15 +514,15 @@ export function AgentBrowserPanel({
         <div className="ace-agent-browser-toolbar-actions">
           <button
             type="button"
-            className={clsx('ace-agent-browser-annotation-toggle', annotations.snapshot.active && 'is-active')}
+            className={clsx('ace-agent-browser-toolbar-button', annotations.snapshot.active && 'is-checked')}
             disabled={!nativePageVisible || state.element_selection_active || annotations.working}
             aria-pressed={!!annotations.snapshot.active}
             aria-label={annotations.snapshot.active ? '退出批注' : '批注'}
             title={annotations.snapshot.active ? '退出批注' : '批注'}
             onClick={() => annotations.command(annotations.snapshot.active ? 'exit' : 'start')}
           >
-            <VsIcon name="edit" size={16} />
-            </button>
+            <VsIcon name="CommentAdd" size={16} />
+          </button>
           <button
             type="button"
             className={clsx(

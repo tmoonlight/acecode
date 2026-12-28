@@ -3,7 +3,9 @@
 #include "page_annotation_card_runtime.hpp"
 #include "page_annotation_chrome_runtime.hpp"
 #include "page_annotation_chrome_styles.hpp"
+#include "page_annotation_marks_runtime.hpp"
 #include "page_annotation_runtime.hpp"
+#include "page_annotation_shared.hpp"
 #include "page_annotation_text_runtime.hpp"
 #include "page_annotation_targets.hpp"
 #include "page_annotation_style_runtime.hpp"
@@ -28,7 +30,9 @@ inline std::string page_annotation_runtime_expression(const nlohmann::json& payl
         kPageAnnotationTextRuntime + "," + kPageAnnotationStyleRuntime;
     if (payload.contains("chrome")) {
         expression += std::string(",") + kPageAnnotationChromeRuntime + "(" +
-            kPageAnnotationChromeStyles + "," + kPageAnnotationCardRuntime + ")";
+            page_annotation_shared_styles() + "+" + kPageAnnotationChromeStyles + "," +
+            kPageAnnotationCardRuntime + "," + kPageAnnotationMarksRuntime + "(" +
+            page_annotation_bubble_module() + "))";
     }
     return expression + ")";
 }

@@ -49,10 +49,10 @@ void annotation_evaluate(const std::shared_ptr<Host>& host, const std::shared_pt
     const auto finish = [pending](bool ok, nlohmann::json result) {
         pending->finish({{"ok", ok}, {"result", std::move(result)}});
     };
-#ifdef _WIN32
+#ifndef __APPLE__
     host->evaluate_annotation(page, sequence, script, finish,
         [pending] { return !pending->completed(); });
-#elif defined(__APPLE__)
+#else
     const auto incarnation = page->annotation_incarnation;
     const std::weak_ptr<Host> weak = host;
     const std::weak_ptr<Page> weak_page = page;

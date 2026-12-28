@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { extractRuntime, openAnnotationBrowser } from './pageAnnotationBrowserHarness.js';
+import { annotationChromeSource, extractRuntime, openAnnotationBrowser } from './pageAnnotationBrowserHarness.js';
 import { pageAnnotationChromeConfig } from './pageAnnotationChrome.js';
 
 const PARTS = 4;
@@ -27,9 +27,8 @@ const scenario = async (body) => {
 const runtime = extractRuntime('page_annotation_runtime.hpp', 'ACEANNOTATION');
 const text = extractRuntime('page_annotation_text_runtime.hpp', 'ACETEXT');
 const styles = extractRuntime('page_annotation_style_runtime.hpp', 'ACESTYLES');
-const chrome = `${extractRuntime('page_annotation_chrome_runtime.hpp', 'ACECHROME')}(${
-  extractRuntime('page_annotation_chrome_styles.hpp', 'ACECSS')},${extractRuntime('page_annotation_card_runtime.hpp', 'ACECARD')})`;
-const theme = { theme: { '--ace-surface': '#ffffff', '--ace-fg': '#1a1a1a', '--ace-fg-rgb': '26, 26, 26' }, font: 'sans-serif', color_scheme: 'light', pixel_ratio: 1 };
+const chrome = annotationChromeSource();
+const theme = { theme: { '--ace-surface': '#ffffff', '--ace-fg': '#1a1a1a', '--ace-accent': '#2563eb', '--ace-accent-rgb': '37, 99, 235' }, font: 'sans-serif', color_scheme: 'light', pixel_ratio: 1 };
 const config = (count = 0, extra = {}) => ({
   client: 'client-1', ...pageAnnotationChromeConfig({ snapshot: { pending_count: count }, sessionId: 'session-1', theme }), ...extra,
 });
@@ -448,7 +447,7 @@ try {
   await scenario(async () => {
     await open({ html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; require-trusted-types-for 'script'"><p id="target">x</p>` });
     assert.equal(await visible('.ace-annotation-toolbar'), true);
-    assert.equal(await inside("getComputedStyle($('.ace-annotation-toolbar')).backgroundColor"), 'rgb(58, 58, 58)');
+    assert.equal(await inside("getComputedStyle($('.ace-annotation-toolbar')).backgroundColor"), 'rgb(255, 255, 255)');
     await click(20, 24); await settle(); await tap(labelled('调整'));
     assert.equal(await visible('.ace-annotation-editor'), true);
     console.log('[pass] 严格安全策略的网页上照常显示');
@@ -460,7 +459,7 @@ try {
     await request('Emulation.setDeviceMetricsOverride', { width: 400, height: 300, deviceScaleFactor: 2, mobile: false });
     await open({ chromeConfig: config(1) });
     const [, , left, top, right, bottom] = await center('.ace-annotation-toolbar');
-    assert.ok(Math.abs(bottom - top - 26) < 0.6, `工具条高 ${bottom - top} 个网页像素,应为 26(= 52 / 2)`);
+    assert.ok(Math.abs(bottom - top - 20) < 0.6, `工具条高 ${bottom - top} 个网页像素,应为 20(= 40 / 2)`);
     assert.ok(left > 0 && right < 400);
     await tap(labelled('隐藏标记'));
     assert.equal((await run('read')).markers_hidden, true);
@@ -531,6 +530,106 @@ try {
     await press('Enter'); await settle();
     assert.equal((await run('read')).intent.description, '用户写的，粘贴拼音');
     console.log('[pass] 网页脚本不能替用户提交,也不能改描述');
+  });
+
+  const boxOf = selector => inside(`(({ left, top, width, height }) => ({ left, top, width, height }))($(${JSON.stringify(selector)}).getBoundingClientRect())`);
+  const styleOf = (selector, property) => inside(`getComputedStyle($(${JSON.stringify(selector)})).${property}`);
+  const pinArea = number => `[data-ace-annotation-pin-area="${number}"]`;
+  const saveAt = async (x, y, number) => {
+    await click(x, y); await settle();
+    assert.equal((await run('save', { number })).error, undefined);
+    await run('set_chrome', { chrome: { captured: true } }); await settle();
+  };
+
+  // 触发场景:悬停、选中、保存一条批注,指针移到编号上。
+  // 期望行为:样子与主界面的批注一致:主题色圆角外框,气泡在元素外面、尖角落在元素边上,元素上铺淡色;
+  //          指着编号显示写的话,而且编号不挡住下面的网页。
+  // 回归表现:编号压住元素的字、用系统蓝和衬线字体,深色主题下信息卡仍是白底。
+  await scenario(async () => {
+    const colours = { '--ace-surface': '#101010', '--ace-accent': '#ea5504', '--ace-accent-rgb': '234, 85, 4', '--ace-border': '#333333' };
+    await open({ chromeConfig: config(0, { theme: { ...theme.theme, ...colours }, notes: { 1: '改短一点\n再大一点' } }) });
+    await move(60, 440); await settle();
+    assert.equal(await styleOf('.ace-annotation-info', 'backgroundColor'), 'rgb(16, 16, 16)');
+    assert.equal(await inside("$('.ace-annotation-info').textContent"), 'section200 × 40#22222216px Arial');
+    assert.equal(await styleOf('.ace-annotation-box.is-hover', 'borderTopColor'), 'rgb(234, 85, 4)');
+    assert.deepEqual(await boxOf('.ace-annotation-box.is-hover'), { left: 18, top: 418, width: 204, height: 44 });
+    await saveAt(60, 440, 1);
+    assert.deepEqual(await boxOf(pinArea(1)), { left: 20, top: 420, width: 200, height: 40 });
+    assert.equal(await styleOf(pinArea(1), 'backgroundColor'), 'rgba(234, 85, 4, 0.16)');
+    const tip = await inside(`(() => { const path = $('[data-ace-annotation-pin="1"] path'); const { x, y } = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()); return [Math.round(x), Math.round(y)]; })()`);
+    assert.deepEqual(tip, [220, 420], '尖角落在元素的右上角');
+    const [x, y] = await center('[data-ace-annotation-pin="1"]');
+    assert.ok(x > 220 && y < 420, '圆在元素外面');
+    assert.equal(await styleOf('.ace-annotation-note', 'visibility'), 'hidden');
+    await move(x, y); await settle();
+    assert.equal(await styleOf('.ace-annotation-note', 'visibility'), 'visible');
+    assert.equal(await inside("$('.ace-annotation-note').textContent"), '改短一点\n再大一点');
+    assert.equal(await visible('.ace-annotation-info'), false, '看批注的说明时不显示下面元素的信息');
+    await run('exit');
+    await page(`(() => { const under = document.createElement('button'); under.id = 'under'; under.style.cssText = 'position:absolute;left:${x - 10}px;top:${y - 10}px;width:20px;height:20px'; under.onclick = () => { window.pressedUnder = true; }; document.body.append(under); })()`);
+    await click(x, y); await settle();
+    assert.equal(await page('window.pressedUnder'), true, '编号不挡住下面的按钮');
+    console.log('[pass] 标记与主界面的批注一致:气泡在元素外、淡色高亮、跟随主题,悬停看说明且不挡网页');
+  });
+
+  // 触发场景:网页滚动、元素被删、隐藏标记、元素铺满整页、给改过颜色的元素存批注。
+  // 期望行为:标记跟着走、跟着消失;铺满的元素外框和气泡留在网页里;改过样式的只留细框,看得到真实颜色。
+  await scenario(async () => {
+    await open();
+    await saveAt(60, 440, 1);
+    await click(60, 40); await settle(); await tap(labelled('调整'));
+    assert.equal(await styleOf(pinArea(1), 'backgroundColor'), 'rgba(0, 0, 0, 0)', '调样式时不铺底色');
+    await tap(labelled('背景颜色')); await press('a', { modifiers: CTRL }); await type('#ffff00'); await settle();
+    assert.equal((await run('save', { number: 2 })).error, undefined);
+    await run('set_chrome', { chrome: { captured: true } }); await settle();
+    assert.notEqual(await styleOf(pinArea(1), 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+    assert.equal(await styleOf(pinArea(2), 'backgroundColor'), 'rgba(0, 0, 0, 0)', '改过样式的批注不盖住新颜色');
+    await page('scrollTo(0, 300)'); await settle();
+    assert.equal((await boxOf(pinArea(1))).top, 120);
+    assert.equal(await inside(`!!$('${pinArea(2)}')`), false, '滚出网页的不画');
+    await page("document.getElementById('other').remove()"); await settle();
+    assert.equal(await inside(`!!$('${pinArea(1)}')`), false);
+    await page('scrollTo(0, 0)'); await settle();
+    await tap(labelled('隐藏标记'));
+    assert.equal(await inside("root.querySelectorAll('[data-ace-annotation-pin]').length"), 0);
+    await tap(labelled('隐藏标记'));
+    await saveAt(400, 300, 3); // body 铺满整页
+    const [, , left, top, right, bottom] = await center('[data-ace-annotation-pin="3"]');
+    assert.ok(left >= 0 && top >= 0 && right <= 800 && bottom <= 600, JSON.stringify([left, top, right, bottom]));
+    await move(400, 320); await settle();
+    const whole = await boxOf('.ace-annotation-box.is-hover');
+    assert.ok(whole.left === 0 && whole.top === 0, JSON.stringify(whole));
+    console.log('[pass] 标记跟随滚动、删除和隐藏,铺满整页的元素也看得到,改过样式的不盖颜色');
+  });
+
+  // 触发场景:展开「调整」,网页分别是 800px 和 300px 宽。
+  // 期望行为:数值列够宽、单位看得见,四个边距放不下时换行;比例锁在两行正中;没有横向滚动条。
+  await scenario(async () => {
+    for (const width of [800, 300]) {
+      await request('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: 1, mobile: false });
+      await open();
+      await click(60, 40); await settle(); await tap(labelled('调整'));
+      const layout = await inside(`(() => {
+        const rect = node => { const { left, right, top, bottom, width } = node.getBoundingClientRect(); return { left, right, top, bottom, width }; };
+        const all = selector => [...root.querySelectorAll(selector)].map(rect);
+        const editor = $('.ace-annotation-editor');
+        return { card: rect($('.ace-annotation-card')), scroll: [editor.scrollWidth, editor.clientWidth],
+          value: rect($('.ace-annotation-value-cell')), compact: all('.ace-annotation-value-cell.is-compact'),
+          clipped: [...root.querySelectorAll('.ace-slide-number')].filter(node => node.scrollWidth > node.clientWidth).length,
+          rows: all('.ace-annotation-dimensions .ace-annotation-row'), lock: rect($('.ace-annotation-dimensions .ace-annotation-pair-lock-button')) };
+      })()`);
+      const detail = JSON.stringify({ width, ...layout });
+      assert.ok(layout.card.left >= 8 && layout.card.right <= width - 8, detail);
+      assert.ok(layout.scroll[0] <= layout.scroll[1], detail);
+      assert.ok(layout.value.width >= (width === 800 ? 170 : 130), detail);
+      assert.equal(layout.clipped, 0, detail);
+      assert.ok(layout.compact.length === 8 && layout.compact.every(cell => cell.width >= 45), detail);
+      assert.equal(layout.compact[3].top > layout.compact[0].top, width === 300, detail);
+      const middle = (layout.rows[0].top + layout.rows[1].bottom) / 2;
+      assert.ok(Math.abs((layout.lock.top + layout.lock.bottom) / 2 - middle) <= 1, detail);
+    }
+    await request('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    console.log('[pass] 调整面板在宽窄网页里都排得下');
   });
 } finally {
   await browser.close();

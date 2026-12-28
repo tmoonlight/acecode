@@ -33,7 +33,7 @@ export function parseAgentBrowserBridgeResult(raw) {
 // 函数(lib/panelAgentBrowserBridge.js),浏览器页签可以跟着面板过去。
 export function hasNativeAgentBrowser(win = globalThis.window) {
   return (win?.__ACECODE_DESKTOP_SHELL__ === true || win?.__ACECODE_PANEL_AGENT_BROWSER__ === true)
-    && (win?.__ACECODE_OS__ === 'windows' || win?.__ACECODE_OS__ === 'macos')
+    && ['windows', 'macos', 'linux'].includes(win?.__ACECODE_OS__)
     && win?.__ACECODE_AGENT_BROWSER_SUPPORTED__ !== false
     && typeof win.aceDesktop_agentBrowserGetState === 'function'
     && typeof win.aceDesktop_agentBrowserSetLayout === 'function'

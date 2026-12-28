@@ -21,7 +21,7 @@ if(NOT ACECODE_BUILD_DESKTOP)
 endif()
 
 # github.com/tmoonlight/webview 的 chromium-backend 分支,只有 Linux 用。
-set(ACECODE_WEBVIEW_CHROMIUM_COMMIT 194ef525a1cbaa09b9c8b745aaf10d23e062eecf)
+set(ACECODE_WEBVIEW_CHROMIUM_COMMIT 9783a3c453facae250d1844442bd18ac038d4ea7)
 
 if(UNIX AND NOT APPLE)
     # The entry names an icon by id; install the artwork where the icon theme
@@ -94,6 +94,8 @@ if(APPLE)
     set_source_files_properties(${ACECODE_DESKTOP_PET_MAC_SOURCE} ${ACECODE_IOS_SIMULATOR_VIEW_MAC_SOURCE}
         ${ACECODE_DESKTOP_PANEL_WINDOW_MAC_SOURCE}
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(UNIX)
+    set(ACECODE_AGENT_BROWSER_HOST_SOURCE ${ACECODE_AGENT_BROWSER_HOST_LINUX_SOURCE})
 endif()
 
 set(ACECODE_DESKTOP_SOURCES

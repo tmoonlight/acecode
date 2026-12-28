@@ -88,6 +88,14 @@ public:
         schedule(state_);
 #endif
     }
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Linux 的宿主自己有定时器(这个头文件不依赖 GLib),每 250 毫秒调一次。
+    // 返回 false 表示已经停下,或者还没开始。
+    bool tick() {
+        const auto state = state_;
+        return state && invoke(state);
+    }
+#endif
 };
 
 }

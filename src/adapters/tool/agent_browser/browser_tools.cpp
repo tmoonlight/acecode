@@ -1390,7 +1390,7 @@ std::vector<std::string> agent_browser_tool_names() {
 }
 
 void register_agent_browser_tools(ToolExecutor& tools) {
-#if defined(_WIN32) || defined(__APPLE__)
+    if (!agent_browser_desktop_available()) return;
     tools.register_tool(open_tool());
     tools.register_tool(navigate_tool());
     tools.register_tool(read_page_tool());
@@ -1406,9 +1406,6 @@ void register_agent_browser_tools(ToolExecutor& tools) {
     tools.register_tool(dialog_tool());
     tools.register_tool(evaluate_tool());
     tools.register_tool(close_tool());
-#else
-    (void)tools;
-#endif
 }
 
 std::size_t unregister_agent_browser_tools(ToolExecutor& tools) {

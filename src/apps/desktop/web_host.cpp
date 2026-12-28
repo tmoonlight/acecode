@@ -2876,6 +2876,8 @@ void WebHost::run() {
     impl_->w->run();
 }
 
+void* WebHost::agent_browser_parent() const { return browser_parent_of(*impl_->w); }
+
 void* WebHost::native_window() const {
     // basic_result<void*>: ok()/value() 接口。失败时返回 nullptr 让 folder picker
     // 用 NULL parent(对 IFileOpenDialog 是合法的,弹窗 modal 关系会缺失)。

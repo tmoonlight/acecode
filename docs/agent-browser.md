@@ -1,10 +1,11 @@
-# Agent Browser（Windows / macOS Desktop）
+# Agent Browser（Windows / macOS / Linux Desktop）
 
 ACECode Agent Browser 是一组由用户和 Agent 共享的可见浏览器页面。Windows
 使用 WebView2；macOS 14+ 使用系统 WebKit 的 `WKWebView`。两个平台都为每个 Browser
 页签创建独立页面，并让用户与 Agent 操作同一个可见页面。Agent 通过 Desktop 内部的
 鉴权本地代理控制指定页面，不启动 Chrome/Chromium、不创建替代隐藏页，也不需要扩展、
-外部调试端口、Safari Remote Inspector 或独立 host 进程。Linux 目前不启用该功能。
+外部调试端口、Safari Remote Inspector 或独立 host 进程。Linux 只有桌面壳用已安装的
+Chromium 显示界面时才有，见「Linux」；用 WebKitGTK 时不启用。
 
 ```mermaid
 flowchart LR
@@ -305,9 +306,50 @@ Agent 浏览器」都能切换三档，默认**共享**：
 - native 在成功加载后以有界脚本读取文档 icon，只上报经过 HTTP(S)/data scheme 和大小
   校验的值。每次新导航清空旧 icon，generation 校验会丢弃上一文档迟到的异步结果。
 
+## Linux
+
+用已安装的 Chromium 显示界面时可用（[linux-chromium.md](desktop-shell/linux-chromium.md)），
+界面与行为以 Windows 版为准。用 WebKitGTK 时没有入口，daemon 也不注册 `browser_*` 工具。
+
+- **每一页是 Chromium 自己的一个窗口**，作为子窗口盖在界面之上，与界面在同一个浏览器进程、
+  不同的身份目录（profile）里。菜单要露出来时在上面挖孔。控制全部走 DevTools 协议，与界面
+  共用那条管道，不开端口。
+- **加载状态靠协议事件推算**（`src/apps/desktop/agent_browser_page_load.cpp`，纯逻辑有单测）：
+  没有 WebView2 那样的导航事件，而且不同版本的事件先后不同（失败的请求与错误页、load 与
+  DOMContentLoaded）。网页有了内容（DOMContentLoaded）就显示，不等图片和脚本全部加载完，
+  这一点比 Windows 早。
+- 刚换文档的一小段时间里新版 Chromium 对页面命令报「Not attached to an active page」，所以
+  新页等初始的空白页加载完才算就绪，查历史失败会重试。
+- **标题**没有事件，由隔离世界里的脚本观察后经 `Runtime.addBinding` 回报，网页看不到它。
+- **看不见的页面默认不画**，截图和点击会一直等不到画面（Chromium 111 / 127 实测）。智能体用着
+  一页时让它照常画，最后一条命令 5 秒后停；从没显示过的页面按 1280×800 排版。
+- **Cookie 存储 = 身份目录** `<用户数据目录>/acecode-browser-<shared|until-quit|s-哈希>-<序号>`
+  （`src/apps/desktop/agent_browser_linux_profiles.cpp`）。「清空」是换一个序号更大的新目录再删旧的：协议的整体
+  清除（`Storage.clearDataForOrigin` 的 `*`）新版已经不支持。删之前先改名，因为浏览器可能一边
+  还在往里写；「退出时清除」的目录等浏览器进程退出后才删，启动时再补清一次。清空后用着它的
+  页面会重新打开，后退历史会丢。
+- 复制 Cookie（分叉会话）用 `Network.getAllCookies` / `Network.setCookies`。**不要**换成
+  `Storage.getCookies` / `Storage.setCookies`：它们操作最近活动的那个身份，不是这一页的。
+- 界面必须显式用 `Default` 身份启动，否则浏览器会沿用上次最后用过的那个，可能是网页的身份。
+- 网页请求全屏时只铺满自己的区域（与 WebView2 相同）；界面自己请求全屏（幻灯片放映）时整个
+  窗口全屏。
+- 开发者工具在单独的窗口里打开。协议命令 `Target.openDevTools` 较新，旧版由外壳向那一页的窗口
+  发一个 F12。
+- 代理是 `<acecode-dir>/run/agent-browser.sock`（`0600`，只接受当前用户的进程），服务端在
+  `src/apps/desktop/agent_browser_proxy_socket.cpp`，daemon 端与 macOS 共用。
+- daemon 注不注册工具看环境变量 `ACECODE_DESKTOP_AGENT_BROWSER`（桌面壳选定 Chromium 后设）或者
+  有没有活着的 manifest：服务器、安卓和 WebKitGTK 上不给模型看用不了的工具。
+
+与 Windows 不同的地方：
+
+- `navigator.webdriver` 是 `true`（浏览器由管道控制时自己设的）。关掉它的启动参数会在界面顶部
+  弹一条「不受支持的命令行标记」，所以没有用；个别会检查它的网站可能要求额外验证。
+- 外部应用链接（`mailto:` 之外的）由 Chromium 自己弹确认框，不是静默交给系统。
+- 没有面板窗口，浏览器页签始终在主窗口里。
+
 ## macOS 首版能力边界
 
-- 只在 macOS 14+ 激活；更低系统版本、Linux 或没有完整 Desktop bridge 时前端不会把它
+- 只在 macOS 14+ 激活；更低系统版本或没有完整 Desktop bridge 时前端不会把它
   视为可用 backend。
 - `browser_screenshot` 默认使用 `takeSnapshotWithConfiguration` 返回可见 viewport；
   显式整页请求使用上述 PDF 捕获/PNG 栅格化边界，失败时不降级为 viewport。
@@ -335,6 +377,10 @@ Agent 浏览器」都能切换三档，默认**共享**：
   `src/apps/desktop/panel_agent_browser_bridge.{hpp,cpp}`、`web/src/lib/panelAgentBrowserBridge.js`
 - Windows WebView2 host：`src/apps/desktop/agent_browser_host.cpp`
 - macOS WKWebView host：`src/apps/desktop/agent_browser_host_mac.mm`
+- Linux Chromium host：`src/apps/desktop/agent_browser_host_linux.{hpp,cpp}`（页面簿记）与同名的
+  `_page.cpp`（视图、事件）、`_store.cpp`（Cookie 存储）、`_proxy.cpp`（智能体代理）；视图接口
+  `src/apps/desktop/linux_chromium_view.hpp`
+- Windows 与 Linux 共用的页面脚本（图标、选取元素）：`src/apps/desktop/agent_browser_page_scripts.cpp`
 - runtime manifest 与 URL policy：`src/base/ipc/agent_browser_runtime.{hpp,cpp}`
 - 鉴权代理 client：`src/adapters/tool/agent_browser/cdp_client.{hpp,cpp}`
 - 工具 schema/动作：`src/adapters/tool/agent_browser/browser_tools.{hpp,cpp}`
@@ -414,9 +460,22 @@ renderer failure 时显示对应 ACECode 状态并隐藏 controller。
 
 - 工具条、卡片等挂在批注层自己的 closed shadow root 里,由宿主在隔离世界中执行,
   网页脚本拿不到这些元素,网页的样式也进不来。代码在 `src/apps/desktop/`:
-  `page_annotation_chrome_runtime.hpp`(工具条、确认框、气泡)、
+  `page_annotation_chrome_runtime.hpp`(工具条、确认框、事件)、
+  `page_annotation_marks_runtime.hpp`(外框、信息卡、编号气泡和高亮)、
   `page_annotation_card_runtime.hpp`(卡片)、`page_annotation_chrome_styles.hpp`(样式)。
-- 文案、主题颜色、字体、缩放由主界面随 `start` / `set_chrome` 的 `chrome` 字段送进去
+  `page_annotation_runtime.hpp` 只管选中了什么、存了什么,该画的东西由它的 `view()` 给出,自己不碰样子。
+- **样子与主界面(文件、网页、幻灯片、Word、Excel 预览)的批注是同一份,不在这里另写**
+  (2026-12-28 用户要求;以前各写各的,编号压着正文、图标是手画的细线、深色主题下信息卡还是白的):
+  - 气泡的轮廓和落点是 [annotationBubble.js](../web/src/lib/annotationBubble.js),批注框、气泡、高亮是
+    [annotations.css](../web/src/styles/annotations.css),浮动条和按钮是
+    [slide-controls.css](../web/src/styles/slide-controls.css)。这三个文件编译时嵌进桌面壳
+    (`cmake/acecode_layer_libraries.cmake` → [page_annotation_shared.cpp](../src/apps/desktop/page_annotation_shared.cpp)),
+    改了它们要重新编译桌面壳。它们只能用 `--ace-*` 变量,新用到的变量要加进
+    `pageAnnotationChrome.js::THEME_TOKENS`,否则网页里没有颜色。
+  - 图标从主界面的图标表取(`pageAnnotationChrome.js::ICONS`),随 `chrome.icons` 送进去。**不要**在页内代码里画 SVG 图标。
+  - 编号气泡**不接鼠标**(下面的网页照常能点),悬停说明是自己按坐标判断的;说明的文字随 `chrome.notes` 送进去。
+  - 正在「调整」样式、或存下的批注改过样式时,高亮只留细框,不铺底色,否则看到的颜色不对。
+- 文案、主题颜色、图标、字体、缩放由主界面随 `start` / `set_chrome` 的 `chrome` 字段送进去
   (`web/src/lib/pageAnnotationChrome.js`),只送变化的部分;换了文档整份重送。
   页内代码不写中文。只有命令带 `chrome` 时才附上这部分源码,轮询用的 `read` 不带。
 - 页内界面没有通往主界面的消息通道。选区、撤销、隐藏标记、退出等在页内直接完成;
@@ -532,30 +591,30 @@ Windows 翻译单元编译通过，`openspec validate add-html-page-annotations 
 胜出时，不报错、不记录未生效差异、不上用户层扩展；`style_preview.errors` 保持空数组。
 任务 2.1 仍未完成：这不是任意页面的完整层叠覆盖，Windows / macOS 桌面人工验收也未完成。
 
-**批注卡片与工具栏：** 外观对齐 Codex 桌面控件，不拷贝其源码。开启批注后，悬停页面
-元素会显示外框和包含标签、渲染尺寸、颜色、字体的信息卡；单击元素会立即打开批注卡片。
-卡片收起 294px、打开最多 380px。左上 `调整` 使用 `aria-expanded`，没有 `aria-pressed`。
-卡片头部和底部操作区固定，属性编辑区最多滚动 230px；卡片内不再重复目标元素标签。
+**批注卡片与工具栏：** 外观沿用主界面的批注框和浮动条（见上文「批注界面画在网页里」）。
+开启批注后，悬停页面元素会显示虚线外框和包含标签、渲染尺寸、颜色、字体的信息卡；单击元素会立即打开批注卡片。
+卡片宽 360px，展开「调整」后宽度不变。左下 `调整` 使用 `aria-expanded`，没有 `aria-pressed`。
+描述框和底部操作区固定，属性编辑区最多滚动 240px；卡片内不再重复目标元素标签。
 属性标签按文字内容左对齐，数值与单位分开，字体和字重提供下拉选择，已修改值提供恢复
 按钮，任何有效修改都会实时预览。不透明度使用 `0..100%` 输入并夹取越界值。宽高及
 上下/左右内、外边距的锁定按钮显示在上下两条 T 形连线之间；按钮有默认、悬停和锁定
 状态，同组锁定会同步各自的成对值。折叠的内边距、外边距保留四个可编辑值。
-属性值列保持 176px 宽，两个间隙值的 `px` 在未编辑与编辑后都留在输入框内；四联
-内、外边距的每个输入框至少保留 45px，可用宽度不足时自动换行。比例锁使用清晰居中的
-链形图标，并以加粗中段区分锁定状态。
+属性值列 176px 宽（网页很窄时占六成），两个间隙值的 `px` 在未编辑与编辑后都留在输入框内；四联
+内、外边距的每个输入框至少保留 45px，可用宽度不足时自动换行。比例锁使用居中的
+链形图标，锁定时是主题色。颜色显示成十六进制，透明显示为带斜线的色块。
 
-工具栏是深色圆角条：可拖动握把、`正在批注 · {count}`、截图并复制、隐藏标记、按住
-查看原页面、丢弃全部、蓝色 `发送`、退出。计数列宽度固定。丢弃前询问
+工具栏是跟随主题的浮动条：可拖动握把、`正在批注 · {count}`、隐藏标记、按住
+查看原页面、丢弃全部、主题色 `发送`、退出。发送失败的原因和「请先选择对话」只显示一个。丢弃前询问
 `丢弃所有待处理标注?`，正文为 `页面上的所有编辑都将被移除` 和
 `放弃后所有标记和修改都被清空`，操作为 `取消` / `放弃。`。卡片或选区模式打开时
 工具栏隐藏，退出批注后也不保留孤立发送按钮。点击卡片外会取消当前草稿但保留批注模式。
-`调整` 和提交按钮都有气泡说明，提交气泡同时显示 `Enter 发送 · Ctrl+Enter`。
+提交按钮的气泡说明是 `Enter 添加 · Ctrl+Enter 发送`。
 
 发送时正文只保留用户输入，批注通过 `contexts[].type = "page_annotations"` 随消息
 提交，并附每页截图。daemon 净化并展开为带来源标记的正文后送给模型；会话里保存
 `page_annotations_context` 部件，只显示卡片，顶部是整页图裁切，下面是页面标题和
 有内容的描述；多条才显示编号。
-地址栏按钮固定 30×30，开启后不追加“批注”文字，避免工具栏宽度变化。
+地址栏按钮与旁边的按钮同一样式，图标是「添加批注」那枚，开启后不追加“批注”文字，避免工具栏宽度变化。
 
 新增验证：`pnpm --dir web test:annotations:browser` 启动独立临时 headless Chromium
 profile，覆盖全部属性、简写展开、真实差异、比例锁、同目标保存/取消、原始比较、
@@ -593,8 +652,8 @@ integration 全部通过，覆盖 trusted 输入、目标/区域保存、HTTP �
 
 ## 常见故障
 
-- “Open ACECode Desktop”：工具运行在 daemon，但没有兼容的 Windows Desktop 或
-  macOS 14+ Desktop。
+- “Open ACECode Desktop”：工具运行在 daemon，但没有兼容的 Windows Desktop、
+  macOS 14+ Desktop 或用 Chromium 显示界面的 Linux Desktop。
 - “Agent Browser proxy is still starting”：native 页面环境或 Desktop 本地 endpoint
   正在初始化；工具会在有界时间内轮询，持续失败时检查 `[agent-browser]` 日志以及
   `<acecode-dir>/run/agent-browser.json`。macOS 还应确认 socket 路径没有超过系统 Unix
