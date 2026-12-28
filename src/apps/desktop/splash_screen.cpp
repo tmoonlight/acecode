@@ -29,6 +29,7 @@
 #elif !defined(__APPLE__)
 #  include "application_icon.hpp"
 #  include "linux_desktop.hpp"
+#  include "splash_window_linux.hpp"
 #  include <gtk/gtk.h>
 #  ifdef GDK_WINDOWING_WAYLAND
 #    include <gdk/gdkwayland.h>
@@ -586,6 +587,8 @@ struct SplashScreen::Impl {
 #elif !defined(__APPLE__)
 
 struct SplashScreen::Impl {
+    // 能用 X11(含 XWayland)时由独立线程播动画;否则退回下面的 GTK 静态图标。
+    std::unique_ptr<LinuxSplashWindow> animated;
     GtkWidget* window = nullptr;
     GtkWidget* status_label = nullptr;
 
@@ -599,7 +602,9 @@ struct SplashScreen::Impl {
     }
 
     void show() {
-        if (window || !gtk_init_check(nullptr, nullptr)) return;
+        if (animated || window || !gtk_init_check(nullptr, nullptr)) return;
+        animated = LinuxSplashWindow::create();
+        if (animated) return;
         const auto area = linux_active_work_area();
         const int icon_size = std::clamp(
             std::min(area.right - area.left, area.bottom - area.top) / 6,
@@ -672,16 +677,22 @@ struct SplashScreen::Impl {
     }
 
     void set_status(const std::string& message, std::uint64_t) {
+        if (animated) animated->set_status(message);
         if (!status_label) return;
         gtk_label_set_text(GTK_LABEL(status_label), message.c_str());
         flush_events();
     }
 
     void close() {
+        animated.reset();
         if (window) gtk_widget_destroy(window);
     }
 
     void finish(std::function<void()> on_reveal) {
+        if (animated) {
+            animated->finish(std::move(on_reveal));
+            return;
+        }
         close();
         if (on_reveal) on_reveal();
     }

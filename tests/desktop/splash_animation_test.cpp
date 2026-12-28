@@ -1,4 +1,5 @@
 #include "desktop/splash_animation.hpp"
+#include "desktop/splash_icon_painter_linux.hpp"
 #include "desktop/splash_icon_painter_win.hpp"
 
 #include <gtest/gtest.h>
@@ -7,7 +8,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <optional>
 #include <string>
 #include <utility>
@@ -20,6 +20,8 @@
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#elif defined(ACECODE_SPLASH_CAIRO)
+#include <cairo.h>
 #endif
 
 using namespace acecode::desktop;
@@ -188,10 +190,16 @@ TEST(SplashAnimation, ChevronPathFollowsIconPolyline) {
     EXPECT_EQ(chevron_point_at(1.0), (std::array<double, 2>{348.0, 309.0}));
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(ACECODE_SPLASH_CAIRO)
 namespace {
 
 constexpr int kIcon = 256;
+#ifndef _WIN32
+// Windows 画图标前要先启动 GDI+,cairo 不用。
+struct SplashGraphicsRuntime {
+    bool ok() const { return true; }
+};
+#endif
 
 struct Pixel {
     int r, g, b, a;
@@ -213,6 +221,7 @@ Pixel pixel_at(const std::vector<std::uint32_t>& pixels, double vx, double vy) {
             static_cast<int>(p & 0xFF), static_cast<int>(p >> 24)};
 }
 
+#ifdef _WIN32
 bool png_encoder(CLSID* clsid) {
     UINT count = 0, bytes = 0;
     if (Gdiplus::GetImageEncodersSize(&count, &bytes) != Gdiplus::Ok || bytes == 0) return false;
@@ -228,12 +237,32 @@ bool png_encoder(CLSID* clsid) {
     return false;
 }
 
+bool save_png(const std::string& dir, std::vector<std::uint32_t>& pixels, int width, int height) {
+    Gdiplus::Bitmap bitmap(width, height, width * 4, PixelFormat32bppPARGB,
+                           reinterpret_cast<BYTE*>(pixels.data()));
+    CLSID png{};
+    if (!png_encoder(&png)) return false;
+    const std::wstring path = std::wstring(dir.begin(), dir.end()) + L"\\splash_frames.png";
+    return bitmap.Save(path.c_str(), &png, nullptr) == Gdiplus::Ok;
+}
+#else
+bool save_png(const std::string& dir, std::vector<std::uint32_t>& pixels, int width, int height) {
+    cairo_surface_t* surface = cairo_image_surface_create_for_data(
+        reinterpret_cast<unsigned char*>(pixels.data()), CAIRO_FORMAT_ARGB32, width, height,
+        width * 4);
+    const bool saved = cairo_surface_write_to_png(
+        surface, (dir + "/splash_frames.png").c_str()) == CAIRO_STATUS_SUCCESS;
+    cairo_surface_destroy(surface);
+    return saved;
+}
+#endif
+
 }  // namespace
 
 // 场景:开场三个时刻与读取中各画一帧。
 // 期望:刚出现时方砖还小,左侧仍是底色;方砖长成、'A' 未出现时,'A' 左腿与 '>' 的位置是方砖蓝;
 // 读取中 'A' 左腿接近白色、'>' 是浅青色,'A' 的三角镂空露出方砖蓝,圆角外保持底色。
-// 回归:GDI+ 渐变 / 裁切 / evenodd / 缩放任一处写错,都会让组装出的 'A>' 与应用图标对不上。
+// 回归:GDI+ / cairo 的渐变 / 裁切 / evenodd / 缩放任一处写错,都会让组装出的 'A>' 与应用图标对不上。
 TEST(SplashIconPainter, DrawsIntroStagesAndFullMark) {
     SplashGraphicsRuntime runtime;
     ASSERT_TRUE(runtime.ok());
@@ -289,11 +318,6 @@ TEST(SplashIconPainter, DumpsContactSheetWhenRequested) {
             }
         }
     }
-    Gdiplus::Bitmap bitmap(width, height, width * 4, PixelFormat32bppPARGB,
-                           reinterpret_cast<BYTE*>(sheet.data()));
-    CLSID png{};
-    ASSERT_TRUE(png_encoder(&png));
-    const std::wstring path = std::wstring(dir, dir + std::strlen(dir)) + L"\\splash_frames.png";
-    EXPECT_EQ(bitmap.Save(path.c_str(), &png, nullptr), Gdiplus::Ok);
+    EXPECT_TRUE(save_png(dir, sheet, width, height));
 }
 #endif

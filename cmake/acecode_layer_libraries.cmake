@@ -208,6 +208,13 @@ if(APPLE)
     target_link_libraries(acecode_desktop_support PRIVATE "-framework AppKit")
 elseif(UNIX)
     target_link_libraries(acecode_desktop_support PRIVATE ${CMAKE_DL_LIBS})
+    if(ACECODE_BUILD_DESKTOP)
+        # 启动浮窗的图标用 cairo 画(GTK 本来就依赖它);不编桌面壳的构建不需要。
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(ACECODE_CAIRO REQUIRED IMPORTED_TARGET cairo)
+        target_link_libraries(acecode_desktop_support PUBLIC PkgConfig::ACECODE_CAIRO)
+        target_compile_definitions(acecode_desktop_support PUBLIC ACECODE_SPLASH_CAIRO)
+    endif()
 endif()
 if(WIN32)
     target_link_libraries(acecode_desktop_support PRIVATE
