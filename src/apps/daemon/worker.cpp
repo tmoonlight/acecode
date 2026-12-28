@@ -1,5 +1,8 @@
 #include "utils/abandonable_call.hpp"
 #include "worker.hpp"
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+#include "daemon/mobile/host.hpp"
+#endif
 #include "peers/peer_tools.hpp"
 #include "daemon_shutdown_sequence.hpp"
 #include "im_channels.hpp"
@@ -726,12 +729,20 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     ReapingThreadSet connector_first_start_threads;
     JoiningThread desktop_owner_monitor;
     JoiningThread watcher;
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+    MobileHost mobile(registry, client, get_acecode_dir(), opts.dangerous);
+#endif
     DaemonShutdownSequence shutdown;
     const DaemonShutdownSequence::Action shutdown_step = [&](DaemonShutdownStep step) {
         switch (step) {
         case DaemonShutdownStep::Channels: channel_runtime.stop(); break;
         case DaemonShutdownStep::ImChannels: im_platform_sync.stop(); im_channels->stop(); break;
-        case DaemonShutdownStep::RemoteWeb: remote_web_proxy.stop(); break;
+        case DaemonShutdownStep::RemoteWeb:
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+            mobile.stop();
+#endif
+            remote_web_proxy.stop();
+            break;
         case DaemonShutdownStep::ConnectorWorkers:
             connector_first_start_threads.join_all();
             break;

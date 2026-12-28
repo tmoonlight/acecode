@@ -49,6 +49,9 @@ public:
 
     // 建立连接并完成 HTTP Upgrade。失败时 error 含 curl 错误与 HTTP 状态码。
     bool connect(const WebSocketConnectOptions& options, std::string* error);
+    // Available on the opt-in mobile host. Empty bundle uses system trust.
+    bool connect_verified(const WebSocketConnectOptions& options,
+                          const std::string& ca_bundle, std::string* error);
     bool send_text(const std::string& payload, std::chrono::milliseconds timeout,
                    std::string* error);
     // 发送一条二进制消息(飞书长连接的 protobuf 帧)。语义同 send_text。
@@ -65,6 +68,7 @@ public:
     std::string close_reason() const;
 
 private:
+    bool connect_impl(const WebSocketConnectOptions&, const std::string* ca_bundle, std::string*);
     bool send_frame(const std::string& payload, std::chrono::milliseconds timeout, std::string* error,
                     bool binary);
 

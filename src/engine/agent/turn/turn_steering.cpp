@@ -63,6 +63,14 @@ TurnSteerResult AgentLoop::withdraw_steer(const std::string& client_message_id) 
     return active_turn_gate_->withdraw(client_message_id);
 }
 
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+bool AgentLoop::stop_turn(const std::string& expected) {
+    if (!active_turn_gate_->stop(expected)) return false;
+    wake_active_provider_retry();
+    return true;
+}
+#endif
+
 std::string AgentLoop::active_turn_id() const {
     return active_turn_gate_->id();
 }

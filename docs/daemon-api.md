@@ -23,6 +23,44 @@ Run `acecode daemon` to start a detached daemon; `acecode daemon start` remains
 an explicit compatibility alias. Without `--cwd`, the worker uses the directory
 from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
+### Optional iPhone session transport
+
+The macOS build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
+Enabling it requires the sibling `acecode-mobile` checkout and its verified
+dependencies. The worker still waits for a local administrator to configure
+a relay and issue an invitation. The existing loopback listener, remote Web
+proxy and sharing endpoints retain their own credentials and policies.
+No mobile management HTTP route is added.
+
+The phone and host make outbound WebSocket connections to
+`wss://<relay>/mobile/v1`. The host requires peer and hostname verification.
+Both endpoints authenticate a fresh libhydrogen KK channel with pinned keys.
+Routing envelopes carry opaque connection IDs and delivery receipts. Only
+the endpoints can read the session records. The administrator chooses one
+or more actual workspace directories, compares the six digits shown on
+the phone and locally approves the encrypted pairing. Dangerous mode,
+Yolo sessions, subagents, loop executions and workspace-less sessions
+are outside the mobile session catalog.
+
+The version 1 record contract is maintained in the companion checkout at
+`protocol/v1/README.md`. The client negotiates features, requests a filtered
+catalog and watches one session per connection. History pages and event
+batches use the original dispatcher epoch and cursor. A discontinuity
+requires a fresh snapshot. Permission and question responses carry the
+pending request ID. Only a single approval or denial is accepted.
+Stop and steer carry the expected active turn ID. Mutation receipts are
+scoped to one device grant. Query an uncertain operation by its original
+ID. Reusing it with changed parameters fails. Remote turn reviews come
+from the recorded user-message diff.
+
+The owner-only directory `<data_dir>/mobile/` contains host identity,
+device grants and operation receipts in `host.sqlite`. The local
+`ace-mobile-admin` commands are `enable`, `invite`, `pending`, `approve`,
+`cancel`, `list`, `revoke`, `disable` and `rotate`. Revoking a device drops its
+active channels. Disabling remote access leaves local sessions running.
+Optional APNs delivery uses a separate local provider process. Its push
+payload contains a generic alert and opaque routing identifiers.
+
 ### Runtime files
 
 After the daemon starts, runtime files are written to `<data_dir>/run/`:

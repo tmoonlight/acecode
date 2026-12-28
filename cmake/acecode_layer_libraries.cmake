@@ -180,6 +180,20 @@ target_link_libraries(acecode_headless PUBLIC acecode_host)
 acecode_collect_group_sources(_daemon apps/daemon)
 acecode_add_layer_library(acecode_daemon apps ${_daemon})
 target_link_libraries(acecode_daemon PUBLIC acecode_web)
+if(ACECODE_ENABLE_MOBILE_REMOTE)
+    if(NOT APPLE)
+        message(FATAL_ERROR "The first mobile session host targets macOS")
+    endif()
+    set(ACECODE_MOBILE_ROOT "${CMAKE_SOURCE_DIR}/../acecode-mobile" CACHE PATH "ACECode Mobile checkout")
+    add_subdirectory("${ACECODE_MOBILE_ROOT}/host" "${CMAKE_BINARY_DIR}/mobile-host" EXCLUDE_FROM_ALL)
+    target_link_libraries(acecode_daemon PRIVATE ace_mobile_host)
+    set_source_files_properties(
+        src/apps/daemon/worker.cpp
+        src/base/network/websocket_client.cpp
+        src/engine/agent/turn/active_turn_gate.cpp
+        src/engine/agent/turn/turn_steering.cpp
+        PROPERTIES COMPILE_DEFINITIONS "ACECODE_ENABLE_MOBILE_REMOTE=1")
+endif()
 
 acecode_collect_group_sources(_cli apps/cli)
 list(REMOVE_ITEM _cli ${ACECODE_MAIN_SOURCE})

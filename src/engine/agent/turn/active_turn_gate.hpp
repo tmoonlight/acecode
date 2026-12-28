@@ -45,6 +45,7 @@ public:
     // 撤回 pending_ 里 client_message_id 对应的插话;已被读到 / 不存在 → NotPending。
     TurnSteerResult withdraw(const std::string& client_message_id);
     std::string id() const;
+    bool stop(const std::string& expected);
     bool has_pending() const;
     void begin(const std::string& id);
     DrainedInputs drain(bool close_if_empty);

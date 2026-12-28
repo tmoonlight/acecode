@@ -136,6 +136,8 @@ public:
     // Abort the current inference. Safe to call from any thread. This only ends
     // the turn; a person stopping the session goes through stop_work().
     void abort();
+    // Conditional cancellation, linked only by the mobile-enabled host.
+    bool stop_turn(const std::string& expected_turn_id);
     // 停止这个会话手上的工作(线程安全,不等待结束):中止回合,停掉后台子代理,并且在下一个
     // 回合开始之前,后台任务的通知只写进记录、不再叫醒会话。
     //   MainSession:用户停止主会话。后台命令继续跑。

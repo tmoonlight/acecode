@@ -1,0 +1,231 @@
+#include "present.hpp"
+#include "agent/agent_loop.hpp"
+#include "agent/event_payload/message_payload.hpp"
+#include "session/session_manager.hpp"
+#include "session_host/local_session_client.hpp"
+#include <algorithm>
+
+namespace acecode::daemon {
+using namespace ace::mobile;
+using Kind = SessionEventKind;
+
+void SessionBridge::Inbox::accept(const SessionEvent& event) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (overflow) return;
+    bytes += event.payload.dump(-1,' ',false,Json::error_handler_t::replace).size();
+    if (events.size() >= 1024 || bytes > 2 * maxMessageBytes) overflow = true;
+    else events.push_back(event);
+}
+
+void SessionBridge::leave() {
+    subscription_.reset();
+    inbox_.reset();
+    watched_.reset();
+    epoch_.clear();
+    session_.clear();
+    workspace_.clear();
+    before_.clear();
+    stream_.clear();
+    watch_.clear();
+    history_.clear();
+    message_scope_.clear();
+    cursor_ = 0;
+}
+
+Json SessionBridge::page(size_t end) {
+    auto first = end;
+    size_t budget = maxMessageBytes * 3 / 4;
+    while (first > 0 && end - first < 64) {
+        const auto size = history_.at(first-1).dump().size();
+        if (size > budget) break;
+        budget -= size;
+        --first;
+    }
+    if (first && first == end) throw std::runtime_error("oversize row");
+    Json items = Json::array();
+    for (auto i = first; i < end; ++i) items.push_back(history_.at(i));
+    auto previous = before_;
+    before_ = first ? std::to_string(first) : "";
+    return {{"type","page"},{"cursor",previous},{"watch",watch_},{"before",before_},
+            {"epoch",epoch_},{"items",std::move(items)}};
+}
+
+Json SessionBridge::scoped(Json row) {
+    // Web assistant IDs are content-derived. A repeated answer in two
+    // different user turns must remain two separately selectable rows.
+    if (text(row,"kind") == "user") message_scope_ = text(row,"id");
+    if (text(row,"kind") == "assistant" || text(row,"kind") == "tool")
+        row["id"] = message_scope_ + "/" + text(row,"id");
+    return row;
+}
+
+void SessionBridge::read_history(SessionEntry& entry) {
+    history_.clear();
+    message_scope_.clear();
+    if (!entry.sm) return;
+    for (const auto& message : entry.sm->load_active_messages()) {
+        if (web::is_hidden_goal_context_message(message)) continue;
+        auto row = presentation::message(web::chat_message_to_payload_json(message));
+        if (!row.empty()) history_.push_back(scoped(std::move(row)));
+    }
+}
+
+Json SessionBridge::snapshot(SessionEntry& entry) {
+    cursor_ = entry.loop->events().current_seq();
+    stream_.clear();
+    before_.clear();
+    read_history(entry);
+    auto result = page(history_.size());
+    result.update({{"type","snapshot"},{"seq",cursor_},{"turn",entry.loop->active_turn_id()},
+                   {"busy",entry.loop->is_busy()},{"pending",pending(entry)}});
+    return result;
+}
+
+Json SessionBridge::watch(const Json& request) {
+    leave();
+    const auto session = text(request,"session"), workspace = text(request,"workspace");
+    auto entry = open(workspace,session);
+    if (!entry || text(request,"watch").empty())
+        return Json::array({{{"type","error"},{"watch",text(request,"watch")},{"error","denied"}}});
+    workspace_ = workspace;
+    session_ = session;
+    watched_ = entry;
+    watch_ = text(request,"watch");
+    epoch_ = entry->loop->events().instance_id();
+    cursor_ = request.value("since",uint64_t(0));
+    auto& dispatcher = entry->loop->events();
+    const auto high = dispatcher.current_seq();
+    const bool resume = text(request,"epoch") == epoch_ && cursor_ && cursor_ <= high && high-cursor_ <= 1024;
+    inbox_ = std::make_shared<Inbox>();
+    auto listener = [weak = std::weak_ptr<Inbox>(inbox_)](const SessionEvent& event) {
+        if (auto inbox = weak.lock()) inbox->accept(event);
+    };
+    const auto id = resume ? client_.subscribe_replay(session_,listener,cursor_) :
+                             client_.subscribe(session_,listener,0);
+    if (!id || registry_.acquire(session_) != entry) {
+        if (id) client_.unsubscribe_and_wait(session_,id);
+        leave();
+        throw std::runtime_error("session lost");
+    }
+    subscription_ = ScopedSubscription(client_,session_,id);
+    auto out = Json::array();
+    if (resume) {
+        read_history(*entry);
+        stream_ = text(request,"partial");
+        if (stream_.rfind("partial:",0) != 0 || stream_.size() > 48) stream_.clear();
+        drain(*entry,out);
+        if (cursor_ >= high && !out.empty() && text(out.back(),"type") == "snapshot") return out;
+        if (cursor_ >= high) {
+            // Recover pagination for a connection whose host-side cursor was released.
+            if (!history_.empty()) {
+                const auto cursor = text(request,"before");
+                if (!cursor.empty() && cursor.size() <= 12 &&
+                    cursor.find_first_not_of("0123456789") == std::string::npos &&
+                    std::stoull(cursor) <= history_.size()) before_ = cursor;
+            }
+            out.push_back({{"type","synced"},{"watch",watch_},{"epoch",epoch_},{"seq",cursor_},
+                          {"turn",entry->loop->active_turn_id()},{"busy",entry->loop->is_busy()},
+                          {"pending",pending(*entry)}});
+            return out;
+        }
+        out.clear();
+    }
+    out.push_back(snapshot(*entry));
+    return out;
+}
+
+void SessionBridge::drain(SessionEntry& entry, Json& out) {
+    std::deque<SessionEvent> queued;
+    bool overflow;
+    {
+        std::lock_guard<std::mutex> lock(inbox_->mutex);
+        queued.swap(inbox_->events);
+        overflow = std::exchange(inbox_->overflow,false);
+        inbox_->bytes = 0;
+    }
+    auto reset = [&] {
+        out.clear();
+        out.push_back(snapshot(entry));
+    };
+    if (overflow) return reset();
+    auto data = Json::array();
+    size_t bytes = 0;
+    for (const auto& event : queued) {
+        if (event.seq <= cursor_) continue;
+        if (event.seq != cursor_ + 1 || event.kind == Kind::TranscriptReplace ||
+            event.kind == Kind::TranscriptRewound) return reset();
+        const auto& payload = event.payload;
+        Json frame = {{"type","event"},{"watch",watch_},{"seq",event.seq},{"epoch",epoch_},{"kind","noop"}};
+        Json row;
+        switch (event.kind) {
+        case Kind::Message:
+            row = scoped(presentation::message(payload));
+            if (!row.empty() && text(row,"kind") == "assistant" && !stream_.empty()) {
+                frame["replaces"] = stream_;
+                stream_.clear();
+            }
+            break;
+        case Kind::Token:
+            if (stream_.empty()) stream_ = "partial:" + std::to_string(event.seq);
+            row = {{"kind","assistant"},{"id",stream_},{"text",text(payload,"text")}};
+            frame["kind"] = "delta";
+            break;
+        case Kind::ToolStart:
+            row = {{"kind","tool"},{"id","tool:"+text(payload,"tool_call_id",std::to_string(event.seq))},
+                   {"title",text(payload,"tool","工具")},{"text",text(payload,"command_preview")}};
+            break;
+        case Kind::TurnDiff: row = presentation::review(payload); break;
+        case Kind::PermissionRequest:
+            row = presentation::approval(payload,entry.loop->cwd());
+            frame["kind"] = "request";
+            break;
+        case Kind::QuestionRequest:
+            row = presentation::question(payload);
+            frame["kind"] = "request";
+            break;
+        case Kind::PermissionClosed:
+        case Kind::QuestionClosed:
+            frame.update({{"kind","close"},{"request",text(payload,"request_id")},
+                          {"result",text(payload,"choice",text(payload,"reason","closed"))}});
+            break;
+        case Kind::BusyChanged:
+        case Kind::Done:
+            frame.update({{"kind","status"},{"busy",flag(payload,"busy")},
+                          {"turn",text(payload,"turn_id",entry.loop->active_turn_id())}});
+            if (!flag(payload,"busy")) stream_.clear();
+            break;
+        default: break;
+        }
+        if (!row.empty()) {
+            if (text(frame,"kind") == "noop") frame["kind"] = "item";
+            frame["item"] = std::move(row);
+        }
+        cursor_ = event.seq;
+        bytes += frame.dump().size();
+        if (bytes > maxMessageBytes - 2048) return reset();
+        data.push_back(std::move(frame));
+    }
+    if (!data.empty()) out.push_back({{"type","batch"},{"frames",std::move(data)}});
+}
+
+Json SessionBridge::poll() {
+    auto result = Json::array();
+    if (!watch_.empty()) {
+        auto entry = watched_.lock();
+        if (!entry || registry_.acquire(session_) != entry || !presentation::accessible(*entry,path(workspace_))) {
+            result.push_back({{"type","error"},{"watch",watch_},{"error","denied"}});
+            leave();
+        } else {
+            drain(*entry,result);
+        }
+    }
+    if (refresh_ <= Clock::now()) {
+        auto list = catalog();
+        if (list != last_catalog_) {
+            last_catalog_ = list;
+            result.push_back(std::move(list));
+        }
+    }
+    return result;
+}
+} // namespace acecode::daemon

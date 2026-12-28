@@ -312,6 +312,17 @@ TurnSteerResult ActiveTurnGate::promise_pending_and_abort_locked(
     });
 }
 
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+bool ActiveTurnGate::stop(const std::string& expected) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (reject_inactive_locked(expected)) return false;
+    // AbortSignal has a leaf mutex. A later begin() cannot acquire this gate
+    // between validating the turn and publishing cancellation.
+    abort_.request();
+    return true;
+}
+#endif
+
 std::string ActiveTurnGate::id() const {
     std::lock_guard<std::mutex> lk(mu_);
     return accepting_ ? id_ : std::string{};

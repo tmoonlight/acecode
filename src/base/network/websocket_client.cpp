@@ -92,7 +92,25 @@ WebSocketClient::~WebSocketClient() {
     impl_->release_locked();
 }
 
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+bool WebSocketClient::connect_verified(const WebSocketConnectOptions& options,
+                                       const std::string& ca_bundle, std::string* error) {
+    if (options.url.rfind("wss://", 0) != 0) {
+        if (error) *error = "verified WebSockets require wss";
+        return false;
+    }
+    return connect_impl(options, &ca_bundle, error);
+}
+
 bool WebSocketClient::connect(const WebSocketConnectOptions& options, std::string* error) {
+    return connect_impl(options, nullptr, error);
+}
+
+bool WebSocketClient::connect_impl(const WebSocketConnectOptions& options,
+                                   const std::string* ca_bundle, std::string* error) {
+#else
+bool WebSocketClient::connect(const WebSocketConnectOptions& options, std::string* error) {
+#endif
     auto& s = *impl_;
     std::lock_guard<std::mutex> lock(s.mu);
     s.release_locked();
@@ -115,11 +133,26 @@ bool WebSocketClient::connect(const WebSocketConnectOptions& options, std::strin
                      static_cast<long>(options.connect_timeout.count()));
     // 只约束握手阶段;握手完成后清零,后续收发由各自的超时控制。
     curl_easy_setopt(s.curl, CURLOPT_TIMEOUT_MS, static_cast<long>(options.connect_timeout.count()));
-    curl_easy_setopt(s.curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NO_REVOKE));
-    // 与 build_ssl_options 同一口径:不校验服务器证书、不核对主机名
-    // (openspec permissive-outbound-tls)。
-    curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYHOST, 0L);
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+    if (ca_bundle) {
+        if (curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+            curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
+            curl_easy_setopt(s.curl, CURLOPT_PROTOCOLS_STR, "wss") != CURLE_OK ||
+            curl_easy_setopt(s.curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)) != CURLE_OK ||
+            (!ca_bundle->empty() &&
+             curl_easy_setopt(s.curl, CURLOPT_CAINFO, ca_bundle->c_str()) != CURLE_OK)) {
+            if (error) *error = "cannot enforce WebSocket TLS policy";
+            s.release_locked();
+            return false;
+        }
+    } else
+#endif
+    {
+        // Retain the existing permissive profile only for legacy callers.
+        curl_easy_setopt(s.curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NO_REVOKE));
+        curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
 
     // 代理:与 cpr 调用点同源。直连时必须显式置空,否则 libcurl 会自行读取环境变量。
     std::string proxy;

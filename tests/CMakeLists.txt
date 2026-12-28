@@ -533,3 +533,9 @@ gtest_discover_tests(acecode_unit_tests
 
 # 预编译依赖包:测试程序和它拉起的各个辅助进程旁边都要有依赖的 DLL。
 acecode_devkit_deploy_runtime()
+
+if(ACECODE_ENABLE_MOBILE_REMOTE)
+    set_source_files_properties(daemon/mobile/session_bridge_test.cpp daemon/mobile/transport_test.cpp
+        PROPERTIES COMPILE_DEFINITIONS "ACECODE_ENABLE_MOBILE_REMOTE=1")
+    target_link_libraries(acecode_unit_tests PRIVATE ace_mobile_host)
+endif()
