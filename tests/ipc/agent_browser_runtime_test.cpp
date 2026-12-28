@@ -45,7 +45,7 @@ AgentBrowserRuntimeManifest valid_manifest(const fs::path& root) {
         kAgentBrowserRuntimeProtocolVersion,
         4242,
         "desktop-instance-a",
-#ifdef __APPLE__
+#ifndef _WIN32
         acecode::path_to_utf8(root / "agent-browser"),
         acecode::path_to_utf8(root / "run" / "agent-browser.sock"),
 #else
@@ -159,7 +159,7 @@ TEST(AgentBrowserRuntime, ValidationRejectsStaleOrMalformedEndpoint) {
 
     manifest = valid_manifest(dir.path());
     manifest.pipe_name = "not-a-pipe";
-#ifdef __APPLE__
+#ifndef _WIN32
     EXPECT_NE(validate_agent_browser_runtime_manifest(
                   manifest, [](std::int64_t) { return true; })
                   .find("proxy socket"),

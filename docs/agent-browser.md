@@ -1,10 +1,11 @@
-# Agent Browser（Windows / macOS Desktop）
+# Agent Browser（Windows / macOS / Linux Desktop）
 
 ACECode Agent Browser 是一组由用户和 Agent 共享的可见浏览器页面。Windows
 使用 WebView2；macOS 14+ 使用系统 WebKit 的 `WKWebView`。两个平台都为每个 Browser
 页签创建独立页面，并让用户与 Agent 操作同一个可见页面。Agent 通过 Desktop 内部的
 鉴权本地代理控制指定页面，不启动 Chrome/Chromium、不创建替代隐藏页，也不需要扩展、
-外部调试端口、Safari Remote Inspector 或独立 host 进程。Linux 目前不启用该功能。
+外部调试端口、Safari Remote Inspector 或独立 host 进程。Linux 只有桌面壳用已安装的
+Chromium 显示界面时才有，见「Linux」；用 WebKitGTK 时不启用。
 
 ```mermaid
 flowchart LR
@@ -305,9 +306,50 @@ Agent 浏览器」都能切换三档，默认**共享**：
 - native 在成功加载后以有界脚本读取文档 icon，只上报经过 HTTP(S)/data scheme 和大小
   校验的值。每次新导航清空旧 icon，generation 校验会丢弃上一文档迟到的异步结果。
 
+## Linux
+
+用已安装的 Chromium 显示界面时可用（[linux-chromium.md](desktop-shell/linux-chromium.md)），
+界面与行为以 Windows 版为准。用 WebKitGTK 时没有入口，daemon 也不注册 `browser_*` 工具。
+
+- **每一页是 Chromium 自己的一个窗口**，作为子窗口盖在界面之上，与界面在同一个浏览器进程、
+  不同的身份目录（profile）里。菜单要露出来时在上面挖孔。控制全部走 DevTools 协议，与界面
+  共用那条管道，不开端口。
+- **加载状态靠协议事件推算**（`src/apps/desktop/agent_browser_page_load.cpp`，纯逻辑有单测）：
+  没有 WebView2 那样的导航事件，而且不同版本的事件先后不同（失败的请求与错误页、load 与
+  DOMContentLoaded）。网页有了内容（DOMContentLoaded）就显示，不等图片和脚本全部加载完，
+  这一点比 Windows 早。
+- 刚换文档的一小段时间里新版 Chromium 对页面命令报「Not attached to an active page」，所以
+  新页等初始的空白页加载完才算就绪，查历史失败会重试。
+- **标题**没有事件，由隔离世界里的脚本观察后经 `Runtime.addBinding` 回报，网页看不到它。
+- **看不见的页面默认不画**，截图和点击会一直等不到画面（Chromium 111 / 127 实测）。智能体用着
+  一页时让它照常画，最后一条命令 5 秒后停；从没显示过的页面按 1280×800 排版。
+- **Cookie 存储 = 身份目录** `<用户数据目录>/acecode-browser-<shared|until-quit|s-哈希>-<序号>`
+  （`src/apps/desktop/agent_browser_linux_profiles.cpp`）。「清空」是换一个序号更大的新目录再删旧的：协议的整体
+  清除（`Storage.clearDataForOrigin` 的 `*`）新版已经不支持。删之前先改名，因为浏览器可能一边
+  还在往里写；「退出时清除」的目录等浏览器进程退出后才删，启动时再补清一次。清空后用着它的
+  页面会重新打开，后退历史会丢。
+- 复制 Cookie（分叉会话）用 `Network.getAllCookies` / `Network.setCookies`。**不要**换成
+  `Storage.getCookies` / `Storage.setCookies`：它们操作最近活动的那个身份，不是这一页的。
+- 界面必须显式用 `Default` 身份启动，否则浏览器会沿用上次最后用过的那个，可能是网页的身份。
+- 网页请求全屏时只铺满自己的区域（与 WebView2 相同）；界面自己请求全屏（幻灯片放映）时整个
+  窗口全屏。
+- 开发者工具在单独的窗口里打开。协议命令 `Target.openDevTools` 较新，旧版由外壳向那一页的窗口
+  发一个 F12。
+- 代理是 `<acecode-dir>/run/agent-browser.sock`（`0600`，只接受当前用户的进程），服务端在
+  `src/apps/desktop/agent_browser_proxy_socket.cpp`，daemon 端与 macOS 共用。
+- daemon 注不注册工具看环境变量 `ACECODE_DESKTOP_AGENT_BROWSER`（桌面壳选定 Chromium 后设）或者
+  有没有活着的 manifest：服务器、安卓和 WebKitGTK 上不给模型看用不了的工具。
+
+与 Windows 不同的地方：
+
+- `navigator.webdriver` 是 `true`（浏览器由管道控制时自己设的）。关掉它的启动参数会在界面顶部
+  弹一条「不受支持的命令行标记」，所以没有用；个别会检查它的网站可能要求额外验证。
+- 外部应用链接（`mailto:` 之外的）由 Chromium 自己弹确认框，不是静默交给系统。
+- 没有面板窗口，浏览器页签始终在主窗口里。
+
 ## macOS 首版能力边界
 
-- 只在 macOS 14+ 激活；更低系统版本、Linux 或没有完整 Desktop bridge 时前端不会把它
+- 只在 macOS 14+ 激活；更低系统版本或没有完整 Desktop bridge 时前端不会把它
   视为可用 backend。
 - `browser_screenshot` 默认使用 `takeSnapshotWithConfiguration` 返回可见 viewport；
   显式整页请求使用上述 PDF 捕获/PNG 栅格化边界，失败时不降级为 viewport。
@@ -335,6 +377,10 @@ Agent 浏览器」都能切换三档，默认**共享**：
   `src/apps/desktop/panel_agent_browser_bridge.{hpp,cpp}`、`web/src/lib/panelAgentBrowserBridge.js`
 - Windows WebView2 host：`src/apps/desktop/agent_browser_host.cpp`
 - macOS WKWebView host：`src/apps/desktop/agent_browser_host_mac.mm`
+- Linux Chromium host：`src/apps/desktop/agent_browser_host_linux.{hpp,cpp}`（页面簿记）与同名的
+  `_page.cpp`（视图、事件）、`_store.cpp`（Cookie 存储）、`_proxy.cpp`（智能体代理）；视图接口
+  `src/apps/desktop/linux_chromium_view.hpp`
+- Windows 与 Linux 共用的页面脚本（图标、选取元素）：`src/apps/desktop/agent_browser_page_scripts.cpp`
 - runtime manifest 与 URL policy：`src/base/ipc/agent_browser_runtime.{hpp,cpp}`
 - 鉴权代理 client：`src/adapters/tool/agent_browser/cdp_client.{hpp,cpp}`
 - 工具 schema/动作：`src/adapters/tool/agent_browser/browser_tools.{hpp,cpp}`
@@ -593,8 +639,8 @@ integration 全部通过，覆盖 trusted 输入、目标/区域保存、HTTP �
 
 ## 常见故障
 
-- “Open ACECode Desktop”：工具运行在 daemon，但没有兼容的 Windows Desktop 或
-  macOS 14+ Desktop。
+- “Open ACECode Desktop”：工具运行在 daemon，但没有兼容的 Windows Desktop、
+  macOS 14+ Desktop 或用 Chromium 显示界面的 Linux Desktop。
 - “Agent Browser proxy is still starting”：native 页面环境或 Desktop 本地 endpoint
   正在初始化；工具会在有界时间内轮询，持续失败时检查 `[agent-browser]` 日志以及
   `<acecode-dir>/run/agent-browser.json`。macOS 还应确认 socket 路径没有超过系统 Unix

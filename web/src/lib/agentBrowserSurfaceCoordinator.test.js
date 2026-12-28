@@ -32,10 +32,10 @@ function run(name, fn) {
 const browserRect = { left: 600, top: 120, width: 700, height: 500 };
 const viewportRect = { left: 0, top: 0, width: 1600, height: 900 };
 
-run('Windows and macOS native surfaces support local occlusion', () => {
+run('native surfaces of all desktop platforms support local occlusion', () => {
   assert.equal(nativeSurfaceSupportsLocalOcclusion('windows'), true);
   assert.equal(nativeSurfaceSupportsLocalOcclusion('macos'), true);
-  assert.equal(nativeSurfaceSupportsLocalOcclusion('linux'), false);
+  assert.equal(nativeSurfaceSupportsLocalOcclusion('linux'), true);
   assert.equal(nativeSurfaceSupportsLocalOcclusion(''), false);
 });
 

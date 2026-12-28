@@ -259,6 +259,8 @@ public:
 
     // Windows: HWND;否则 nullptr。MVP 暴露给 folder picker。
     void* native_window() const;
+    // AgentBrowserHost 的 parent_window,含义见 host_webview.hpp。
+    void* agent_browser_parent() const;
 
 private:
     struct Impl;

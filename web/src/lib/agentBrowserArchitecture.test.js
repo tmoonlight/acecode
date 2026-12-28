@@ -11,7 +11,8 @@ const repoRoot = path.resolve(srcRoot, '..', '..');
 function readCppSource(relativePath) {
   const helpers = {
     'desktop/main.cpp': ['desktop/agent_browser_cookie_bridge.cpp'],
-    'desktop/agent_browser_host.cpp': ['desktop/agent_browser_windows_helpers.cpp', 'desktop/agent_browser_windows_helpers.hpp'],
+    'desktop/agent_browser_host.cpp': ['desktop/agent_browser_windows_helpers.cpp', 'desktop/agent_browser_windows_helpers.hpp', 'desktop/agent_browser_page_scripts.cpp', 'desktop/agent_browser_page_scripts.hpp'],
+    'desktop/agent_browser_host_linux.cpp': ['desktop/agent_browser_host_linux_page.cpp', 'desktop/linux_chromium_webview.cpp'],
     'desktop/agent_browser_host_mac.mm': ['desktop/agent_browser_macos_helpers.mm', 'desktop/agent_browser_macos_helpers.hpp'],
   };
   return [relativePath, ...(helpers[relativePath] || [])].map(readSingleCppSource).join('\n');
@@ -46,6 +47,18 @@ run('Agent Browser keeps the native webpage context menu enabled', () => {
   assert.doesNotMatch(host, /put_AreDefaultContextMenusEnabled\(FALSE\)/);
   assert.match(macHost, /addEventListener\('contextmenu', suppress, true\)/);
   assert.match(macHost, /removeEventListener\('contextmenu', suppress, true\)/);
+});
+
+// Linux 与 Windows 一样是开发用的宽松浏览器:证书放行、本机文件可互相引用、网页没有任何桥接。
+run('Agent Browser on Linux follows the Windows policies', () => {
+  const host = readCppSource('desktop/agent_browser_host_linux.cpp');
+  assert.match(host, /Security\.setIgnoreCertificateErrors", \{\{"ignore", true\}\}/);
+  assert.match(host, /--allow-file-access-from-files/);
+  assert.match(host, /normalize_agent_browser_url\(input, &invalid\)/);
+  assert.match(host, /agent_browser_favicon_expression\(\)/);
+  assert.match(host, /agent_browser_element_picker_expression\(\)/);
+  assert.match(host, /"executionContextName", kTitleWorld/);
+  assert.doesNotMatch(readSingleCppSource('desktop/agent_browser_host_linux_page.cpp'), /aceDesktop_/);
 });
 
 run('Agent Browser grants local file navigation on macOS and Windows', () => {
@@ -654,7 +667,7 @@ run('local overlays use declared blocking and overlap semantics', () => {
   assert.match(panel, /supportsLocalOcclusion/);
   assert.match(panel, /nativeSurfaceSupportsLocalOcclusion/);
   assert.match(panel, /desiredLayout\.occlusion_rects/);
-  assert.match(coordinator, /os === 'windows' \|\| os === 'macos'/);
+  assert.match(coordinator, /os === 'windows' \|\| os === 'macos' \|\| os === 'linux'/);
   assert.match(coordinator, /\[role="menu"\]/);
   assert.match(coordinator, /NATIVE_SURFACE_IMPLICIT_OVERLAY_SELECTOR/);
   assert.match(coordinator, /NATIVE_SURFACE_INTERACTION_SELECTOR/);

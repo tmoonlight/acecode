@@ -17,6 +17,10 @@ inline constexpr std::uint32_t kAgentBrowserProxyMaxResponseBytes =
     64u * 1024u * 1024u;
 inline constexpr std::uint8_t kAgentBrowserProxyResponseAck = 0xA5;
 
+// Linux:桌面壳用 Chromium 显示界面时才有内嵌浏览器,启动 daemon 之前用这个环境变量告诉它。
+// 没有它(WebKitGTK、纯命令行、服务器、安卓)就不注册 browser_* 工具。
+inline constexpr char kAgentBrowserDesktopEnvironment[] = "ACECODE_DESKTOP_AGENT_BROWSER";
+
 struct AgentBrowserRuntimeManifest {
     int protocol_version = kAgentBrowserRuntimeProtocolVersion;
     std::int64_t desktop_pid = 0;

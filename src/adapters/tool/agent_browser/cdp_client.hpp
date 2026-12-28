@@ -20,13 +20,17 @@ struct AgentBrowserElementRef {
 std::optional<AgentBrowserElementRef> parse_agent_browser_element_ref(
     const std::string& value);
 
-// create_page 的 background 只有 Windows 桌面版认;macOS 桌面版会把它当普通页显示出来,
-// 调用方在那里跳过「后台读」这一步。
-#ifdef _WIN32
-inline constexpr bool kAgentBrowserBackgroundPages = true;
-#else
+// create_page 的 background:macOS 桌面版不认,会把它当普通页显示出来,调用方在那里跳过
+// 「后台读」这一步。
+#ifdef __APPLE__
 inline constexpr bool kAgentBrowserBackgroundPages = false;
+#else
+inline constexpr bool kAgentBrowserBackgroundPages = true;
 #endif
+
+// 要不要给模型看 browser_* 工具。Windows / macOS 恒为真(没开桌面壳时工具自己提示去打开);
+// Linux 只有桌面壳用 Chromium 显示界面时才有内嵌浏览器,其余情况这组工具用不了。
+bool agent_browser_desktop_available(const std::string& acecode_dir = {});
 
 class AgentBrowserCdpClient {
 public:

@@ -1,5 +1,6 @@
 #include "linux_chromium_webview.hpp"
 
+#include "agent_browser_host.hpp"
 #include "external_url.hpp"
 #include "linux_chromium_page_script.hpp"
 #include "linux_web_engine_policy.hpp"
@@ -7,6 +8,7 @@
 #include "renderer_recovery.hpp"
 #include "window_background.hpp"
 
+#include "ipc/agent_browser_runtime.hpp"
 #include "utils/logger.hpp"
 #include "utils/state_file.hpp"
 
@@ -143,6 +145,64 @@ void watch_client_messages(GdkWindow* window) {
     tap.previous = XESetWireToEvent(display, ClientMessage, tap_client_message);
 }
 
+class ChromiumView final : public LinuxChromiumView {
+public:
+    using View = acecode_chromium_webview::detail::chromium_view;
+
+    explicit ChromiumView(std::shared_ptr<View> view) : view_(std::move(view)) {}
+    ~ChromiumView() override { close(); }
+
+    void send_command(const std::string& method, const std::string& params_json,
+                      CommandHandler handler) override {
+        const auto sent = view_->send_cdp_command(method, params_json,
+            [handler](const chromium::cdp_response& response) {
+                if (handler) handler(response.ok, response.result);
+            });
+        if (!sent.ok() && handler) handler(false, "the page is closed");
+    }
+    void set_event_handler(
+        std::function<void(const std::string&, const std::string&)> handler) override {
+        view_->set_event_handler(std::move(handler));
+    }
+    void set_new_window_handler(std::function<void(const std::string&)> handler) override {
+        view_->set_new_window_handler(std::move(handler));
+    }
+    void set_closed_handler(std::function<void()> handler) override {
+        view_->set_closed_handler(std::move(handler));
+    }
+    void set_bounds(int x, int y, int width, int height) override {
+        view_->set_bounds(x, y, width, height);
+    }
+    void set_occlusions(const std::vector<AgentBrowserOcclusionRect>& occlusions) override {
+        std::vector<chromium::cutout> cutouts;
+        for (const auto& rect : occlusions) {
+            cutouts.push_back({{rect.x, rect.y, rect.width, rect.height}, rect.radius,
+                               rect.square_corners});
+        }
+        view_->set_cutouts(cutouts);
+    }
+    void set_visible(bool visible) override { view_->set_visible(visible); }
+    void set_drawing_while_hidden(bool enabled) override {
+        view_->set_drawing_while_hidden(enabled);
+    }
+    void set_input_enabled(bool enabled) override { view_->set_input_enabled(enabled); }
+    void focus() override { view_->focus(); }
+    void open_developer_tools() override { view_->open_devtools(); }
+    void close() override {
+        if (std::exchange(closed_, true)) return;
+        view_->set_event_handler({});
+        view_->set_closed_handler({});
+        view_->set_new_window_handler([](const std::string&) {});
+        view_->set_visible(false);
+        view_->close();
+    }
+    std::string target_id() const override { return view_->target_id(); }
+
+private:
+    std::shared_ptr<View> view_;
+    bool closed_ = false;
+};
+
 } // namespace
 
 struct LinuxChromiumWebview::Impl {
@@ -154,6 +214,7 @@ struct LinuxChromiumWebview::Impl {
         }
         // 先等浏览器退出再销毁它所在的窗口。
         engine.reset();
+        if (after_exit) after_exit();
         if (window) gtk_widget_destroy(window);
     }
 
@@ -199,11 +260,13 @@ struct LinuxChromiumWebview::Impl {
     // 引擎持有的回调都借用这个 Impl;析构函数先放掉引擎,之后不会再有回调。
     std::unique_ptr<Engine> engine;
     std::function<void()> browser_gone;
+    std::function<void()> after_exit;
     RendererRecoveryTracker recovery;
 };
 
 void prepare_linux_web_engine(const std::string& configured_engine) {
     g_try_chromium = false;
+    ::unsetenv(kAgentBrowserDesktopEnvironment);
     const auto wanted = effective_linux_web_engine(
         configured_engine, environment_value("ACECODE_LINUX_WEB_ENGINE"));
     const auto use_webkit = [](const std::string& reason) {
@@ -226,6 +289,7 @@ void prepare_linux_web_engine(const std::string& configured_engine) {
                                            : "installed Chromium-based browsers are too old");
     }
     gdk_set_allowed_backends("x11");
+    ::setenv(kAgentBrowserDesktopEnvironment, "1", 1);
     g_try_chromium = true;
 }
 
@@ -241,9 +305,11 @@ std::unique_ptr<LinuxChromiumWebview> LinuxChromiumWebview::create(bool debug) {
     options.min_browser_version = kMinimumChromiumVersion;
     options.frameless = true;
     options.disable_browser_shortcuts = true;
-    // 只显示本机页面,不需要浏览器自己的联网更新、同步和扩展。
+    // 不需要浏览器自己的联网更新、同步和扩展。内嵌浏览器打开本机网页时,页面要能读它旁边的
+    // 文件;界面是 http 页面,不受这一条影响。
     options.arguments = {"--disable-background-networking", "--disable-component-update",
                          "--disable-sync", "--disable-extensions", "--disable-default-apps",
+                         "--allow-file-access-from-files",
                          "--disable-features=MediaRouter,OptimizationHints"};
     options.filter = [state = read_state_json()](const chromium::installation& browser) {
         return is_usable(state, browser);
@@ -350,6 +416,28 @@ void LinuxChromiumWebview::set_background_color(std::uint32_t rgb) {
 
 void LinuxChromiumWebview::set_browser_gone_handler(std::function<void()> handler) {
     impl_->browser_gone = std::move(handler);
+}
+
+void LinuxChromiumWebview::create_view(
+    const std::string& profile,
+    std::function<void(std::shared_ptr<LinuxChromiumView>)> handler) {
+    acecode_chromium_webview::detail::chromium_view_options options;
+    options.profile = profile;
+    options.disable_browser_shortcuts = true;
+    const auto created = impl_->engine->create_view(options,
+        [handler](const std::shared_ptr<ChromiumView::View>& view) {
+            if (view) view->set_visible(false);
+            handler(view ? std::make_shared<ChromiumView>(view) : nullptr);
+        });
+    if (!created.ok()) handler(nullptr);
+}
+
+std::string LinuxChromiumWebview::user_data_path() const {
+    return impl_->engine->user_data_path();
+}
+
+void LinuxChromiumWebview::run_after_browser_exit(std::function<void()> task) {
+    impl_->after_exit = std::move(task);
 }
 
 std::string LinuxChromiumWebview::browser_version() const {

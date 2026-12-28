@@ -25,6 +25,11 @@
   "desktop/agent_browser_windows_helpers.cpp": "src/apps/desktop/agent_browser_windows_helpers.cpp",
   "desktop/agent_browser_surface_window.cpp": "src/apps/desktop/agent_browser_surface_window.cpp",
   "desktop/agent_browser_windows_helpers.hpp": "src/apps/desktop/agent_browser_windows_helpers.hpp",
+  "desktop/agent_browser_page_scripts.cpp": "src/apps/desktop/agent_browser_page_scripts.cpp",
+  "desktop/agent_browser_page_scripts.hpp": "src/apps/desktop/agent_browser_page_scripts.hpp",
+  "desktop/agent_browser_host_linux.cpp": "src/apps/desktop/agent_browser_host_linux.cpp",
+  "desktop/agent_browser_host_linux_page.cpp": "src/apps/desktop/agent_browser_host_linux_page.cpp",
+  "desktop/linux_chromium_webview.cpp": "src/apps/desktop/linux_chromium_webview.cpp",
   "desktop/agent_browser_macos_helpers.mm": "src/apps/desktop/agent_browser_macos_helpers.mm",
   "desktop/agent_browser_macos_helpers.hpp": "src/apps/desktop/agent_browser_macos_helpers.hpp"
 }

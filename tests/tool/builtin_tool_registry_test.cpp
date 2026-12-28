@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "config/config.hpp"
+#include "test_support/desktop/scoped_agent_browser_desktop.hpp"
 #include "tool/agent_browser/browser_tools.hpp"
 #include "tool/builtin_tool_registry.hpp"
 #include "tool/tool_executor.hpp"
@@ -8,6 +9,7 @@
 using namespace acecode;
 
 TEST(BuiltinToolRegistry, RegistersSharedCoreAndPlatformBrowserTools) {
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop;
     AppConfig config;
     config.web_search.enabled = false;
     ToolExecutor tools;
@@ -32,18 +34,14 @@ TEST(BuiltinToolRegistry, RegistersSharedCoreAndPlatformBrowserTools) {
     EXPECT_FALSE(tools.is_read_only("ExitPlanMode"));
     EXPECT_TRUE(tools.is_read_only("show_image"));
     EXPECT_FALSE(tools.has_tool("browser_start"));
-    // Agent Browser 有 Windows(WebView2)与 macOS(WKWebView)两个原生宿主。
-#if defined(_WIN32) || defined(__APPLE__)
     EXPECT_TRUE(tools.has_tool("browser_open"));
     EXPECT_TRUE(tools.has_tool("browser_read_page"));
     EXPECT_TRUE(tools.has_tool("browser_click"));
     EXPECT_TRUE(tools.has_tool("browser_screenshot"));
-#else
-    EXPECT_FALSE(tools.has_tool("browser_open"));
-#endif
 }
 
 TEST(BuiltinToolRegistry, NativeBrowserToolsCanBeUnregisteredAsOneGroup) {
+    const acecode::test_support::ScopedAgentBrowserDesktop desktop;
     AppConfig config;
     config.web_search.enabled = false;
     ToolExecutor tools;
@@ -51,11 +49,7 @@ TEST(BuiltinToolRegistry, NativeBrowserToolsCanBeUnregisteredAsOneGroup) {
     register_session_builtin_tools(tools, config);
     const std::size_t removed = agent_browser::unregister_agent_browser_tools(tools);
 
-#if defined(_WIN32) || defined(__APPLE__)
     EXPECT_GT(removed, 0u);
-#else
-    EXPECT_EQ(removed, 0u);
-#endif
     EXPECT_FALSE(tools.has_tool("browser_open"));
     EXPECT_FALSE(tools.has_tool("browser_click"));
     EXPECT_TRUE(tools.has_tool("bash"));

@@ -1026,7 +1026,7 @@ int main(int argc, char** argv) {
     startup_progress_host = &host;
     mark_startup("webhost_create_end");
     AgentBrowserHost agent_browser(
-        host.native_window(),
+        host.agent_browser_parent(),
         desktop_owner_pid,
         desktop_owner_instance,
         [&host](const AgentBrowserState& state) {
@@ -1540,7 +1540,6 @@ int main(int argc, char** argv) {
         return "null";
     });
 
-#if defined(_WIN32) || defined(__APPLE__)
     host.bind("aceDesktop_agentBrowserGetState",
               [&](const std::string& req) -> std::string {
         std::string page_id;
@@ -1850,7 +1849,6 @@ int main(int argc, char** argv) {
         agent_browser.hide(page_id, host.binding_caller());
         return nlohmann::json{{"ok", true}}.dump();
     });
-#endif
 
     host.bind("aceDesktop_openDevTools", [&](const std::string& /*req*/) -> std::string {
         return nlohmann::json{{"ok", host.open_dev_tools()}}.dump();

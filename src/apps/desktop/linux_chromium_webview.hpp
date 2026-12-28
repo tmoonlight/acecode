@@ -9,6 +9,8 @@
 //
 // 全文 docs/desktop-shell/linux-chromium.md。
 
+#include "linux_chromium_view.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -52,6 +54,15 @@ public:
 
     // 浏览器进程没了(崩溃或被杀),这个对象此后不能再显示页面。
     void set_browser_gone_handler(std::function<void()> handler);
+
+    // 在窗口里加一个网页视图,一开始不显示。profile 是用户数据目录下的目录名,不同名字的
+    // Cookie 等数据互不相通。没建成时 handler 收到空指针。
+    void create_view(const std::string& profile,
+                     std::function<void(std::shared_ptr<LinuxChromiumView>)> handler);
+    // 放各个 profile 的目录。
+    std::string user_data_path() const;
+    // 析构时,浏览器进程退出之后执行。
+    void run_after_browser_exit(std::function<void()> task);
 
     std::string browser_version() const;     // 例如 "Chrome/136.0.7103.59"
     std::string browser_executable() const;
