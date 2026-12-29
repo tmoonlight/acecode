@@ -488,3 +488,19 @@ TEST(EventDispatcher, InstanceIdIsStableWithinAndDistinctAcrossInstances) {
     EXPECT_EQ(first.instance_id(), before);
     EXPECT_NE(first.instance_id(), second.instance_id());
 }
+
+TEST(EventDispatcher, LiveReplySharesCursorAndExcludesCompletedAndPrivateContent) {
+    EventDispatcher dispatcher;
+    dispatcher.emit(SessionEventKind::Token, {{"text", "first"}});
+    dispatcher.emit(SessionEventKind::Message, {{"role", "assistant"}});
+    dispatcher.emit(SessionEventKind::Reasoning, {{"text", "private"}});
+    EXPECT_TRUE(dispatcher.live_reply_snapshot().second.empty());
+    dispatcher.emit(SessionEventKind::Token, {{"text", "hel"}});
+    dispatcher.emit(SessionEventKind::AgentProgress, {{"phase", "responding"}});
+    const auto seq = dispatcher.emit(SessionEventKind::Token, {{"text", "lo"}});
+    const auto reply = dispatcher.live_reply_snapshot();
+    EXPECT_EQ(reply.first, seq);
+    EXPECT_EQ(reply.second, "hello");
+    dispatcher.emit(SessionEventKind::Done, {});
+    EXPECT_TRUE(dispatcher.live_reply_snapshot().second.empty());
+}

@@ -730,7 +730,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     JoiningThread desktop_owner_monitor;
     JoiningThread watcher;
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
-    MobileHost mobile(registry, client, get_acecode_dir(), opts.dangerous);
+    MobileHost mobile(registry, client, get_acecode_dir(), opts.dangerous, opts.desktop_managed);
 #endif
     DaemonShutdownSequence shutdown;
     const DaemonShutdownSequence::Action shutdown_step = [&](DaemonShutdownStep step) {

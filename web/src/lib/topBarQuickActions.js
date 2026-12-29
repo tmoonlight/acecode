@@ -66,6 +66,14 @@ export const TOPBAR_QUICK_ACTIONS = Object.freeze([
     group: 'application',
   }),
   Object.freeze({
+    id: 'feedback',
+    label: '意见反馈',
+    icon: 'help',
+    iconSize: 16,
+    callback: 'onOpenFeedback',
+    group: 'application',
+  }),
+  Object.freeze({
     id: 'check-updates',
     label: '检查更新',
     icon: 'refresh',

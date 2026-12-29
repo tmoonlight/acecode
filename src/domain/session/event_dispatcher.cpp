@@ -295,6 +295,36 @@ nlohmann::json EventDispatcher::activity_snapshot() const {
     return activity_.snapshot();
 }
 
+std::pair<std::uint64_t, std::string> EventDispatcher::live_reply_snapshot() const {
+    constexpr std::size_t limit = 128 * 1024;
+    std::lock_guard<std::mutex> lock(mu_);
+    auto first = buffer_.end();
+    std::size_t bytes = 0;
+    for (auto it = buffer_.rbegin(); it != buffer_.rend(); ++it) {
+        const auto kind = it->event.kind;
+        if (kind == SessionEventKind::Message || kind == SessionEventKind::Done ||
+            kind == SessionEventKind::BusyChanged || kind == SessionEventKind::ToolStart ||
+            kind == SessionEventKind::TranscriptReplace || kind == SessionEventKind::TranscriptRewound)
+            break;
+        if (kind != SessionEventKind::Token) continue;
+        const auto text = it->event.payload.find("text");
+        if (text == it->event.payload.end() || !text->is_string()) continue;
+        auto size = text->get_ref<const std::string&>().size();
+        if (size > limit - bytes) break;
+        bytes += size;
+        first = it.base() - 1;
+    }
+    std::string reply;
+    reply.reserve(bytes);
+    for (auto it = first; it != buffer_.end(); ++it) {
+        if (it->event.kind != SessionEventKind::Token) continue;
+        const auto text = it->event.payload.find("text");
+        if (text != it->event.payload.end() && text->is_string())
+            reply += text->get_ref<const std::string&>();
+    }
+    return {seq_counter_.load(), std::move(reply)};
+}
+
 std::size_t EventDispatcher::listener_count() const {
     std::lock_guard<std::mutex> lk(mu_);
     const std::size_t observer_count =

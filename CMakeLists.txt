@@ -32,6 +32,7 @@ endif()
 # disable it with -DBUILD_TESTING=OFF to skip the test binary and the gtest
 # lookup that `tests/` performs.
 include(CTest)
+option(ACECODE_ENABLE_MOBILE_REMOTE "Build the opt-in iPhone session host" OFF)
 include(${CMAKE_SOURCE_DIR}/cmake/acecode_source_paths.cmake)
 
 # The daemon needs the package identity, but must not acquire Qt/DTK linkage.
@@ -202,8 +203,8 @@ file(GLOB_RECURSE ACECODE_HEADER_FILES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/src/*.hpp
     ${CMAKE_SOURCE_DIR}/src/*.h
 )
-option(ACECODE_ENABLE_MOBILE_REMOTE "Build the opt-in iPhone session host" OFF)
 if(NOT ACECODE_ENABLE_MOBILE_REMOTE)
+    list(FILTER ACECODE_ALL_SOURCES EXCLUDE REGEX "/apps/desktop/mobile_pairing_bridge[.]cpp$")
     list(FILTER ACECODE_ALL_SOURCES EXCLUDE REGEX "/apps/daemon/mobile/")
     list(FILTER ACECODE_HEADER_FILES EXCLUDE REGEX "/apps/daemon/mobile/")
 endif()

@@ -27,8 +27,21 @@ from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
 The macOS build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
-dependencies. The worker still waits for a local administrator to configure
-a relay and issue an invitation. The existing loopback listener, remote Web
+dependencies. A desktop-managed daemon can serve a local invitation without
+a relay. The desktop bridge issues a single-use 180-second invitation for a
+registered workspace after the daemon binds a private IPv4 interface. The
+`ace-lan://<address>:<port>/mobile/v1` transport accepts same-subnet peers and
+frames the authenticated handshake and encrypted records with a four-byte
+big-endian length. The first authenticated phone that presents the valid invitation receives
+the selected workspace immediately. Closing the QR cancels any unused
+invitation. The desktop lists grants and can revoke them individually.
+Local grants live in `mobile/lan.sqlite`. A desktop default
+of Yolo does not prevent local pairing. Phone-created sessions explicitly use
+default approvals. The actual session mode is checked on access, and launching
+with `--dangerous` disables the mobile host.
+
+For public relay connections a local administrator must configure a relay
+and issue an invitation. The existing loopback listener, remote Web
 proxy and sharing endpoints retain their own credentials and policies.
 No mobile management HTTP route is added.
 

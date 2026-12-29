@@ -5,7 +5,7 @@ import { imageGenerationCanTest } from './imageGenerationSettings.js';
 import { desktopLoginPhase, desktopPickerPhase } from './desktopLogin.js';
 
 const desktop = signedIn => topBarQuickActionsForShell({ desktop: true, signedIn }).map(a => a.id);
-assert.deepEqual(desktop(false), ['settings', 'virtual-office', 'appearance', 'about', 'check-updates', 'existing-links']);
+assert.deepEqual(desktop(false), ['settings', 'virtual-office', 'appearance', 'about', 'feedback', 'check-updates', 'existing-links']);
 assert.deepEqual(desktop(true), ['balance', 'wallet', 'switch-account', ...desktop(false), 'logout']);
 const menu = options => topBarQuickActionsForShell({ desktop: true, loginAvailable: true, ...options });
 assert.deepEqual(menu().map(a => a.id), [...desktop(false), 'login']);

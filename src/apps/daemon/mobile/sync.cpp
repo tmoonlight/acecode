@@ -71,11 +71,17 @@ void SessionBridge::read_history(SessionEntry& entry) {
 }
 
 Json SessionBridge::snapshot(SessionEntry& entry) {
-    cursor_ = entry.loop->events().current_seq();
+    auto [sequence, visible] = entry.loop->events().live_reply_snapshot();
+    cursor_ = sequence;
     stream_.clear();
     before_.clear();
     read_history(entry);
     auto result = page(history_.size());
+    if (!visible.empty() && entry.loop->is_busy()) {
+        stream_ = "partial:" + std::to_string(sequence);
+        result["items"].push_back({{"kind","assistant"},{"id",stream_},
+                                   {"streaming",true},{"text",std::move(visible)}});
+    }
     result.update({{"type","snapshot"},{"seq",cursor_},{"turn",entry.loop->active_turn_id()},
                    {"busy",entry.loop->is_busy()},{"pending",pending(entry)}});
     return result;
@@ -167,8 +173,13 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             break;
         case Kind::Token:
             if (stream_.empty()) stream_ = "partial:" + std::to_string(event.seq);
-            row = {{"kind","assistant"},{"id",stream_},{"text",text(payload,"text")}};
+            row = {{"kind","assistant"},{"id",stream_},{"streaming",true},{"text",text(payload,"text")}};
             frame["kind"] = "delta";
+            break;
+        case Kind::Reasoning:
+            // Indicate work before the first visible token, never forward the
+            // provider's private reasoning or insert it into the transcript.
+            frame["kind"] = "thinking";
             break;
         case Kind::ToolStart:
             row = {{"kind","tool"},{"id","tool:"+text(payload,"tool_call_id",std::to_string(event.seq))},

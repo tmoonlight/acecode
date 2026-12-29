@@ -1,4 +1,5 @@
 #include "host.hpp"
+#include "lan.hpp"
 #include "notifications.hpp"
 #include "sessions.hpp"
 #include "network/websocket_client.hpp"
@@ -66,10 +67,15 @@ void connect_host(StopToken stop, SessionRegistry& registry, LocalSessionClient&
 } // namespace
 
 MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client,
-                       std::string home, bool dangerous) {
+                       std::string home, bool dangerous, bool desktop_managed) {
     if (dangerous) return;
     // Both injected services are owned by run_worker. Shutdown joins this
     // thread before the registry stops sessions or destroys the client.
+    if (desktop_managed) {
+        local_ = JoiningThread([&registry, &client, home](StopToken stop) {
+            serve_local_phones(stop, registry, client, home);
+        });
+    }
     worker_ = JoiningThread([&registry, &client, home = std::move(home)](StopToken stop) {
         while (!stop.stop_requested()) {
             try {
@@ -88,6 +94,8 @@ MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client,
 }
 void MobileHost::stop() {
     worker_.request_stop();
+    local_.request_stop();
+    local_.join();
     worker_.join();
 }
 } // namespace acecode::daemon

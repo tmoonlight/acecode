@@ -36,6 +36,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace acecode {
@@ -100,6 +101,10 @@ public:
 
     // Coherent presentation snapshot even when transient events are not replayed.
     nlohmann::json activity_snapshot() const;
+
+    // Return the cursor and the buffered, uncommitted visible text at that
+    // cursor under one lock. Only text tokens belong to the live reply.
+    std::pair<std::uint64_t, std::string> live_reply_snapshot() const;
 
 private:
     struct BufferedEvent {

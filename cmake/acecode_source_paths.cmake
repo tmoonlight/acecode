@@ -8,6 +8,9 @@ set(ACECODE_DESKTOP_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/main.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_cookie_bridge.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/page_annotation_bridge.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/open_in_explorer_bridge.cpp")
+if(ACECODE_ENABLE_MOBILE_REMOTE)
+    list(APPEND ACECODE_DESKTOP_MAIN_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/mobile_pairing_bridge.cpp")
+endif()
 set(ACECODE_MACOS_CLI_LAUNCHER_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/macos_cli_launcher.cpp")
 set(ACECODE_DESKTOP_SPLASH_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/splash_screen.cpp")
 # 面板窗口的 Windows 实现依赖 WebView2,与 web_host.cpp 同进同出(各冒烟目标一并带上)。

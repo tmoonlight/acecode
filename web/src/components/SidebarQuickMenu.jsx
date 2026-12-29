@@ -25,6 +25,7 @@ export function SidebarQuickMenu({
   office,
   onAppearance,
   onAbout,
+  onOpenFeedback,
   onCheckUpdates,
   onExit,
   ...buttonProps
@@ -48,7 +49,7 @@ export function SidebarQuickMenu({
     invokeTopBarQuickAction(actionId, {
       onNewSession, onOpenLoop, onOpenSearch, onSettings, onAppearance,
       onToggleOffice: () => office?.setEnabled(!office.enabled),
-      onAbout, onCheckUpdates, onExit,
+      onAbout, onOpenFeedback, onCheckUpdates, onExit,
       onOpenSharingLinks: () => openSessionSharing({}),
     });
   };

@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { beginSessionOpen } from '../lib/sessionOpenDiagnostics.js';
+import { MobilePairing } from './mobilePairing/MobilePairing.jsx';
 import { SidebarQuickMenu } from './SidebarQuickMenu.jsx';
 import { SidebarExtensions } from './SidebarExtensions.jsx';
 import { Modal } from './Modal.jsx';
@@ -4729,6 +4730,7 @@ export function Sidebar({
               office={office}
               onAppearance={() => onOpenSettingsSection?.('appearance')}
               onAbout={onAbout}
+              onOpenFeedback={onOpenFeedback}
               onCheckUpdates={onCheckUpdates}
               onExit={onExit}
             />
@@ -4777,19 +4779,8 @@ export function Sidebar({
               )}
             </button>
           )}
-          <button
-            data-tour-target="sidebar-feedback"
-            type="button"
-            title="问题反馈"
-            aria-label="问题反馈"
-            onClick={() => {
-              cancelSessionSelection();
-              onOpenFeedback?.();
-            }}
-            className="w-8 h-8 shrink-0 flex items-center justify-center rounded-md text-fg-mute hover:text-fg hover:bg-surface-hi transition"
-          >
-            <VsIcon name="bug" size={18} />
-          </button>
+          {!collapsed && <MobilePairing workspaces={workspaces} activeHash={activeWorkspaceHash}
+            onAddWorkspace={onAddWorkspace} onBeforeOpen={cancelSessionSelection} />}
         </div>
       </div>
       </aside>

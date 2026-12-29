@@ -39,6 +39,9 @@
 #include "last_session.hpp"
 #include "legacy_workspace_diagnostics.hpp"
 #include "open_in_explorer_bridge.hpp"
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+#include "mobile_pairing_bridge.hpp"
+#endif
 #include "pick_active.hpp"
 #include "single_instance.hpp"
 #include "instance_startup.hpp"
@@ -1023,6 +1026,9 @@ int main(int argc, char** argv) {
     WebHost& host = *host_storage;
     acecode::LifetimeToken host_lifetime;
     acecode::desktop::OpenInExplorerBridge open_in_explorer_bridge(host);
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+    MobilePairingBridge mobile_pairing(host, acecode::get_acecode_dir());
+#endif
     startup_progress_host = &host;
     mark_startup("webhost_create_end");
     AgentBrowserHost agent_browser(

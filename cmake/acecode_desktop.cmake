@@ -132,6 +132,11 @@ elseif(APPLE)
 else()
     add_executable(acecode-desktop ${ACECODE_DESKTOP_SOURCES})
 endif()
+if(ACECODE_ENABLE_MOBILE_REMOTE)
+    target_link_libraries(acecode-desktop PRIVATE ace_mobile_host)
+    set_source_files_properties(src/apps/desktop/main.cpp
+        PROPERTIES COMPILE_DEFINITIONS "ACECODE_ENABLE_MOBILE_REMOTE=1")
+endif()
 
 if(UNIX AND NOT APPLE)
     # 用已安装的 Chromium 显示界面(docs/desktop-shell/linux-chromium.md)。只取它的头文件,
