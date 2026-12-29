@@ -7,6 +7,10 @@
 // 后面照常写 WebKitGTK 的函数名,由宏转成运行时查找。用到新函数时在下面加一行,
 // 漏加会在链接时报错。
 
+#ifdef WEBVIEW_H
+#  error "linux_webkit_lazy.hpp has to come before webview/webview.h"
+#endif
+
 #include <webkit2/webkit2.h>
 
 namespace acecode::desktop {

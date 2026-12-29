@@ -264,6 +264,16 @@ struct LinuxChromiumWebview::Impl {
     RendererRecoveryTracker recovery;
 };
 
+// GTK 初始化时会去问显卡支持哪些 3D 显示格式,为此加载整套显卡驱动(软件渲染时还有 LLVM)。
+// 界面由浏览器自己画,壳用不到,省下十几兆。变量只在这一刻设着,不能传给之后启动的程序。
+static void initialize_gtk_without_gl() {
+    constexpr const char* variable = "GDK_GL";
+    const bool ours = std::getenv(variable) == nullptr;
+    if (ours) ::setenv(variable, "disable", 1);
+    gtk_init_check(nullptr, nullptr);
+    if (ours) ::unsetenv(variable);
+}
+
 void prepare_linux_web_engine(const std::string& configured_engine) {
     g_try_chromium = false;
     ::unsetenv(kAgentBrowserDesktopEnvironment);
@@ -289,6 +299,7 @@ void prepare_linux_web_engine(const std::string& configured_engine) {
                                            : "installed Chromium-based browsers are too old");
     }
     gdk_set_allowed_backends("x11");
+    initialize_gtk_without_gl();
     ::setenv(kAgentBrowserDesktopEnvironment, "1", 1);
     g_try_chromium = true;
 }

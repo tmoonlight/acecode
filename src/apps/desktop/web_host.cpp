@@ -33,7 +33,7 @@
 #  endif
 #endif
 
-#include <webview/webview.h>
+#include "host_webview.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -64,7 +64,6 @@
 #  include <glib-unix.h>
 #  include <sys/socket.h>
 #  include "single_instance.hpp"
-#  include <webkit2/webkit2.h>
 #  ifdef GDK_WINDOWING_X11
 #    include <gdk/gdkx.h>
 #  endif
