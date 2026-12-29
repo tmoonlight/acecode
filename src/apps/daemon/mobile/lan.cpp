@@ -1,53 +1,22 @@
 #include "lan.hpp"
+#include "lan_identity.hpp"
 #include "sessions.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
 #include "utils/logger.hpp"
 #include <ace_host/local_pairing.hpp>
 #include <asio.hpp>
-#include <ifaddrs.h>
-#include <net/if.h>
 #include <array>
 #include <chrono>
 #include <map>
-#include <optional>
 
 namespace acecode::daemon {
 namespace {
 using namespace ace::mobile;
 using namespace std::chrono_literals;
 using asio::ip::tcp;
-using IPv4 = asio::ip::address_v4;
 using Clock = std::chrono::steady_clock;
 constexpr size_t frame_limit = maxMessageBytes * 2 + 2048;
-
-bool private_ip(uint32_t ip) {
-    return ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8;
-}
-
-struct Network {
-    IPv4 ip;
-    uint32_t mask;
-
-    bool contains(IPv4 address) const {
-        return private_ip(address.to_uint()) && (address.to_uint() & mask) == (ip.to_uint() & mask);
-    }
-};
-
-std::optional<Network> network_interface() {
-    ifaddrs* raw = nullptr;
-    if (getifaddrs(&raw) != 0) return {};
-    std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> list(raw, freeifaddrs);
-    for (auto* item = list.get(); item; item = item->ifa_next) {
-        if (!item->ifa_addr || !item->ifa_netmask || item->ifa_addr->sa_family != AF_INET ||
-            !(item->ifa_flags & IFF_UP) || !(item->ifa_flags & IFF_RUNNING) ||
-            std::string_view(item->ifa_name).substr(0,2) != "en") continue;
-        const auto ip = ntohl(reinterpret_cast<sockaddr_in*>(item->ifa_addr)->sin_addr.s_addr);
-        const auto mask = ntohl(reinterpret_cast<sockaddr_in*>(item->ifa_netmask)->sin_addr.s_addr);
-        if (mask && private_ip(ip)) return Network{IPv4(ip),mask};
-    }
-    return {};
-}
 
 bool blocked(const asio::error_code& ec) {
     return ec == asio::error::would_block || ec == asio::error::try_again;
@@ -117,8 +86,8 @@ struct Peer {
     }
 };
 
-void listen_local(StopToken stop, SessionRegistry& registry, LocalSessionClient& client,
-                  Database& db, const Network& network) {
+void listen_local(StopToken stop, const BridgeServices& services, const LanNetwork& network) {
+    auto& db = services.database;
     LocalPairing local(db);
     const auto config = db.get("config");
     const auto host = text(config,"host");
@@ -130,10 +99,14 @@ void listen_local(StopToken stop, SessionRegistry& registry, LocalSessionClient&
     listener.listen(8);
     listener.non_blocking(true);
     const auto port = listener.local_endpoint().port();
-    const auto url = "ace-lan://" + network.ip.to_string() + ":" + std::to_string(port) + "/mobile/v1";
-    HostRouter router(db,config,[registry_ref = std::ref(registry), client_ref = std::ref(client),
-                                 db_ref = std::ref(db)](const Json& projects, const std::string& grant) {
-        return std::make_unique<SessionBridge>(registry_ref.get(),client_ref.get(),db_ref.get(),projects,grant);
+    const auto url = [port](const std::string& address) {
+        return address.empty() ? address : "ace-lan://" + address + ":" + std::to_string(port) + "/mobile/v1";
+    };
+    local.announce({{"relay",url(network.ip.to_string())},{"alias",url(lan_host_name())},
+                    {"port",port},{"name",computer_name()}});
+    LOG_INFO("[mobile] listening on the local network port=" + std::to_string(port));
+    HostRouter router(db,config,[services](const Json& grant) {
+        return std::make_unique<SessionBridge>(services,grant);
     });
     std::map<std::string,Peer> peers;
     auto check = Clock::now(), scan = check, poll = check;
@@ -141,12 +114,12 @@ void listen_local(StopToken stop, SessionRegistry& registry, LocalSessionClient&
         const auto tick = Clock::now();
         if (tick >= check) {
             if (!local.needed(now()) || text(db.get("config"),"host") != host) return;
-            local.publish(url,port,now());
+            local.publish(now());
             check = tick + 200ms;
         }
         if (tick >= scan) {
-            auto current = network_interface();
-            if (!current || current->ip != network.ip || current->mask != network.mask) return;
+            const auto current = lan_network();
+            if (!current || !(*current == network)) return;
             scan = tick + 2s;
         }
         if (peers.size() < 8) {
@@ -182,24 +155,28 @@ void listen_local(StopToken stop, SessionRegistry& registry, LocalSessionClient&
 } // namespace
 
 void serve_local_phones(StopToken stop, SessionRegistry& registry, LocalSessionClient& client,
-                        const std::string& home) {
+                        web::WebServer& server, const std::string& home) {
     constexpr auto scope = Database::Scope::LocalNetwork;
+    std::string failure;
     while (!stop.stop_requested()) {
         try {
             if (std::filesystem::is_regular_file(Database::file(home,scope))) {
                 Database db(home,scope);
                 while (!stop.stop_requested()) {
-                    // MobileHost already rejected --dangerous. The desktop's
-                    // default for new sessions does not apply to phones, which
-                    // create in Default and check the actual session on access.
+                    // MobileHost already rejected --dangerous. Phones choose the
+                    // mode of the sessions they create, see SessionBridge::create.
                     if (LocalPairing(db).needed(now())) {
-                        if (auto network = network_interface()) listen_local(stop,registry,client,db,*network);
+                        if (const auto network = lan_network())
+                            listen_local(stop,{registry,client,server,db},*network);
                     }
                     if (stop.wait_for(300ms)) return;
                 }
             }
-        } catch (...) {
-            LOG_WARN("[mobile] local connection unavailable");
+        } catch (const std::exception& error) {
+            // Retried every two seconds. Another ACECode may own the port for
+            // hours, so record each distinct cause once.
+            if (failure != error.what()) LOG_WARN(std::string("[mobile] local connection unavailable: ") + error.what());
+            failure = error.what();
             if (stop.wait_for(2s)) return;
         }
         if (stop.wait_for(400ms)) break;

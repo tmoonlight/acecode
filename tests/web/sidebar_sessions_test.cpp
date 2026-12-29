@@ -13,8 +13,10 @@
 #include "utils/cwd_hash.hpp"
 #include "utils/joining_thread.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <string>
 #include <thread>
@@ -281,6 +283,62 @@ TEST_F(SidebarSessionsHttp, NoWorkspaceIsIsolatedAndLiveOriginsArePreserved) {
         if (member.value("id", std::string{}) == first) EXPECT_EQ(member["manual_unread"], true);
     }
     EXPECT_EQ(get()["total"], 1);
+}
+
+// 触发场景:手机连接模块取会话总览。
+// 期望行为:项目与「任务」各成一组,行与电脑侧栏接口给出的完全相同(顺序、定时任务分组、
+// 置顶),手机不另有一套筛选;每组的行数上限按顶层行算。
+TEST_F(SidebarSessionsHttp, OutlineMirrorsTheSidebarOfEveryGroup) {
+    record("a-old"); record("b-new"); record("run-1", "nightly"); record("run-2", "nightly");
+    store_task("task-1"); store_task("task-2");
+    // 每行带「这一刻」的时间戳,前后两次取的不会相同,比较前去掉。
+    const std::function<json(json)> still = [&still](json value) {
+        if (value.is_object()) value.erase("timestamp_ms");
+        if (value.is_structured()) for (auto& item : value) item = still(item);
+        return value;
+    };
+    const auto outline = still(server->session_outline(10));
+    ASSERT_EQ(outline.size(), 2u);
+    EXPECT_EQ(outline[0]["workspace_hash"], compute_cwd_hash(cwd));
+    EXPECT_FALSE(outline[0]["no_workspace"].get<bool>());
+    EXPECT_EQ(outline[0]["sessions"], still(get({{"limit", "10"}})["sessions"]));
+    EXPECT_TRUE(outline[1]["no_workspace"].get<bool>());
+    EXPECT_EQ(outline[1]["sessions"], still(tasks({{"limit", "10"}})["sessions"]));
+    const auto grouped = std::count_if(outline[0]["sessions"].begin(), outline[0]["sessions"].end(),
+        [](const json& row) { return row.value("sidebar_group", false); });
+    EXPECT_EQ(grouped, 1);
+
+    const auto short_outline = server->session_outline(1);
+    EXPECT_EQ(short_outline[1]["sessions"].size(), 1u);
+    EXPECT_TRUE(short_outline[1]["has_more"].get<bool>());
+}
+
+// 触发场景:手机按「分组 + 会话 id」打开会话。
+// 期望行为:只在它自己的分组里找得到;拿项目的 hash 去要一个「任务」会话、拿不认识的项目去要
+// 会话都得不到 —— 授权是按分组给的,串组就等于绕过授权。
+TEST_F(SidebarSessionsHttp, OutlinedSessionIsOnlyFoundInItsOwnGroup) {
+    record("project-session");
+    store_task("task-1");
+    const auto hash = compute_cwd_hash(cwd);
+    ASSERT_TRUE(server->outlined_session(hash, "project-session"));
+    EXPECT_EQ(server->outlined_session(hash, "project-session")->cwd, cwd);
+    ASSERT_TRUE(server->outlined_session("", "task-1"));
+    EXPECT_FALSE(server->outlined_session("", "project-session"));
+    EXPECT_FALSE(server->outlined_session(hash, "task-1"));
+    EXPECT_FALSE(server->outlined_session("0123456789abcdef", "project-session"));
+    EXPECT_FALSE(server->outlined_session(hash, ""));
+}
+
+// 触发场景:用户在手机上打开了一个电脑上还显示未读点的会话。
+// 期望行为:电脑侧栏里它变成已读。
+TEST_F(SidebarSessionsHttp, ReadingOnThePhoneClearsTheDesktopUnreadDot) {
+    store_task("task-1");
+    mark_task_unread("task-1");
+    ASSERT_EQ(tasks()["sessions"][0]["attention_state"], "unread");
+    const auto meta = server->outlined_session("", "task-1");
+    ASSERT_TRUE(meta);
+    server->mark_outlined_session_read("", "task-1", meta->cwd);
+    EXPECT_EQ(tasks()["sessions"][0]["attention_state"], "read");
 }
 
 // 场景:侧栏每 5 秒取一次列表。页面带上它上次拿到的内容指纹(if_revision)再来取:

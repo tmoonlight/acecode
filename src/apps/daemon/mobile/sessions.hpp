@@ -4,18 +4,37 @@
 #include "session/scoped_subscription.hpp"
 #include <chrono>
 #include <deque>
+#include <map>
 #include <mutex>
+#include <optional>
 
 namespace acecode {
 class LocalSessionClient;
 class SessionRegistry;
 struct SessionEntry;
+namespace web { class WebServer; }
 namespace daemon {
 using ace::mobile::Json;
 
+// One section of the desktop sidebar: a project, or the tasks without one.
+struct SessionGroup {
+    std::string id;     // What the phone calls it.
+    std::string hash;   // Workspace hash, empty for tasks.
+    std::string cwd;    // Empty for tasks: each has its own directory.
+    bool tasks = false;
+};
+
+// Everything a bridge borrows from run_worker, which outlives the host threads.
+struct BridgeServices {
+    SessionRegistry& registry;
+    LocalSessionClient& client;
+    web::WebServer& server;
+    ace::mobile::Database& database;
+};
+
 class SessionBridge final : public ace::mobile::Sessions {
 public:
-    SessionBridge(SessionRegistry&, LocalSessionClient&, ace::mobile::Database&, Json projects, std::string grant);
+    SessionBridge(const BridgeServices&, const Json& grant);
     ~SessionBridge() override;
     Json handle(const Json&) override;
     Json poll() override;
@@ -30,10 +49,16 @@ private:
     };
     SessionRegistry& registry_;
     LocalSessionClient& client_;
+    web::WebServer& server_;
     ace::mobile::Ledger ledger_;
-    Json projects_;
+    // The local network mirrors the desktop: every permission mode, scheduled
+    // runs and all. A public relay keeps the narrower first-release policy.
+    const bool local_;
+    const bool everything_;
     std::string grant_;
-    std::string workspace_, session_, watch_, epoch_, stream_, before_;
+    std::map<std::string,std::string> granted_; // Workspace hash to phone id, unless everything_.
+    std::map<std::string,SessionGroup> groups_;
+    std::string workspace_, session_, watch_, epoch_, stream_, before_, mode_;
     ScopedSubscription subscription_;
     // Inbox shared with the dispatcher callback, which only holds a weak ref.
     std::shared_ptr<Inbox> inbox_;
@@ -42,10 +67,15 @@ private:
     Clock::time_point refresh_{};
     Json last_catalog_;
     std::vector<Json> history_;
-    std::string path(const std::string&) const;
+    std::optional<SessionGroup> group(const std::string& workspace);
+    bool accessible(const SessionEntry&, const SessionGroup&) const;
     Json catalog();
+    Json row(const Json& item, const SessionGroup&);
     Json pending(SessionEntry&) const;
     Json action(const Json&);
+    std::string create(const SessionGroup&, const Json& request, const std::string& id);
+    void set_mode(const Json&);
+    void mark_read(const SessionEntry&);
     std::string message_scope_;
     Json scoped(Json row);
     void read_history(SessionEntry&);

@@ -29,16 +29,27 @@ The macOS build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
 dependencies. A desktop-managed daemon can serve a local invitation without
 a relay. The desktop bridge issues a single-use 180-second invitation for a
-registered workspace after the daemon binds a private IPv4 interface. The
+registered workspace, or for the whole sidebar, after the daemon binds a private IPv4 interface. The
 `ace-lan://<address>:<port>/mobile/v1` transport accepts same-subnet peers and
 frames the authenticated handshake and encrypted records with a four-byte
 big-endian length. The first authenticated phone that presents the valid invitation receives
-the selected workspace immediately. Closing the QR cancels any unused
+the selected scope immediately. Closing the QR cancels any unused
 invitation. The desktop lists grants and can revoke them individually.
-Local grants live in `mobile/lan.sqlite`. A desktop default
-of Yolo does not prevent local pairing. Phone-created sessions explicitly use
-default approvals. The actual session mode is checked on access, and launching
-with `--dangerous` disables the mobile host.
+Local grants live in `mobile/lan.sqlite`. The port is kept, and every
+connection tells the phone the computer's name, current address and
+`<host>.local` address, so a new IP address does not require another scan.
+
+A phone on the local network sees what the desktop sidebar shows: the session
+catalog is `WebServer::session_outline` (`src/apps/web/session_outline.cpp`),
+built from the same pages as `/session-sidebar`, with projects, tasks without a
+project, pinned rows, scheduled tasks and full-access (Yolo) sessions in the
+same order. Opening a session there marks it read on the desktop. Phones can
+switch a session between default, Auto and Yolo, and choose the mode of the
+sessions they create, Auto unless told otherwise. Approvals can be answered on
+the phone when it received the complete request. Launching with `--dangerous`
+disables the mobile host. Phones that connect through a public relay keep the
+narrower first-release policy: no Yolo or scheduled sessions, new sessions in
+default mode.
 
 For public relay connections a local administrator must configure a relay
 and issue an invitation. The existing loopback listener, remote Web
@@ -60,7 +71,8 @@ The version 1 record contract is maintained in the companion checkout at
 catalog and watches one session per connection. History pages and event
 batches use the original dispatcher epoch and cursor. A discontinuity
 requires a fresh snapshot. Permission and question responses carry the
-pending request ID. Only a single approval or denial is accepted.
+pending request ID. Only a single approval or denial is accepted, or, on the
+local network, approval for the session where the desktop offers it.
 Stop and steer carry the expected active turn ID. Mutation receipts are
 scoped to one device grant. Query an uncertain operation by its original
 ID. Reusing it with changed parameters fails. Remote turn reviews come

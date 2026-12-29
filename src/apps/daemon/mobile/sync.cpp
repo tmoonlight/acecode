@@ -29,6 +29,7 @@ void SessionBridge::leave() {
     watch_.clear();
     history_.clear();
     message_scope_.clear();
+    mode_.clear();
     cursor_ = 0;
 }
 
@@ -114,6 +115,7 @@ Json SessionBridge::watch(const Json& request) {
         throw std::runtime_error("session lost");
     }
     subscription_ = ScopedSubscription(client_,session_,id);
+    mark_read(*entry);
     auto out = Json::array();
     if (resume) {
         read_history(*entry);
@@ -204,6 +206,8 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             frame.update({{"kind","status"},{"busy",flag(payload,"busy")},
                           {"turn",text(payload,"turn_id",entry.loop->active_turn_id())}});
             if (!flag(payload,"busy")) stream_.clear();
+            // The phone is showing this result. The desktop need not flag it.
+            if (event.kind == Kind::Done) mark_read(entry);
             break;
         default: break;
         }
@@ -223,11 +227,19 @@ Json SessionBridge::poll() {
     auto result = Json::array();
     if (!watch_.empty()) {
         auto entry = watched_.lock();
-        if (!entry || registry_.acquire(session_) != entry || !presentation::accessible(*entry,path(workspace_))) {
+        const auto target = groups_.find(workspace_);
+        if (!entry || registry_.acquire(session_) != entry || target == groups_.end() ||
+            !accessible(*entry,target->second)) {
             result.push_back({{"type","error"},{"watch",watch_},{"error","denied"}});
             leave();
         } else {
             drain(*entry,result);
+            // The desktop may change it too. This frame has no sequence number.
+            const std::string mode = PermissionManager::mode_name(entry->perm->mode());
+            if (local_ && mode != mode_) {
+                mode_ = mode;
+                result.push_back({{"type","mode"},{"watch",watch_},{"mode",mode}});
+            }
         }
     }
     if (refresh_ <= Clock::now()) {

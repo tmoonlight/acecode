@@ -43,6 +43,7 @@ function PairingPanel({ workspace, projects, onSelect }) {
       <select className="min-w-0 flex-1 truncate bg-transparent text-fg" value={workspace}
         aria-label={tr('授权工作区')} disabled={busy}
         onChange={(event) => onSelect(event.target.value)}>
+        <option value="">{tr('全部项目')}</option>
         {projects.map((ws) => <option key={ws.hash} value={ws.hash}>{ws.name || ws.cwd}</option>)}
       </select>
     </label>
@@ -65,7 +66,7 @@ function PairingPanel({ workspace, projects, onSelect }) {
       <summary className="cursor-pointer text-fg-2">{tr('已授权设备')} ({devices.length})</summary>
       {devices.map((device) => <div key={device.ref} className="mt-2 flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate">iPhone · {device.project}</div>
+          <div className="truncate">iPhone · {device.everything ? tr('全部项目') : device.projects.join('、')}</div>
           <time className="text-fg-mute">{new Date(device.since * 1000).toLocaleString()}</time>
         </div>
         <button type="button" className={secondary} disabled={busy} onClick={() => revoke(device.ref)}>
@@ -85,7 +86,8 @@ function PairingPanel({ workspace, projects, onSelect }) {
   </>;
 }
 
-export function MobilePairing({ workspaces, activeHash, onAddWorkspace, onBeforeOpen }) {
+// 空的授权范围 = 电脑侧栏里的全部项目与任务,以后新增的项目也包括在内。
+export function MobilePairing({ workspaces, onBeforeOpen }) {
   const anchorRef = useRef(null);
   const available = useRemoteAvailable();
   const [open, setOpen] = useState(false);
@@ -93,13 +95,13 @@ export function MobilePairing({ workspaces, activeHash, onAddWorkspace, onBefore
   useEffect(() => { if (!available) setOpen(false); }, [available]);
   if (!available) return null;
   const projects = workspaces.filter((ws) => ws.hash && ws.hash !== '__local__' && ws.cwd !== '/');
-  const workspace = projects.find((ws) => ws.hash === selected)?.hash || projects[0]?.hash;
+  const workspace = projects.find((ws) => ws.hash === selected)?.hash || '';
   return <>
     <button ref={anchorRef} type="button" aria-label={tr('手机远程控制')} aria-haspopup="dialog" aria-expanded={open}
       className="w-8 h-8 shrink-0 rounded-md flex items-center justify-center text-fg-mute hover:text-fg hover:bg-surface-hi aria-expanded:bg-surface-hi aria-expanded:text-fg transition focus-visible:ring-2 focus-visible:ring-accent/20"
       onClick={() => {
         onBeforeOpen?.();
-        setSelected(activeHash);
+        setSelected('');
         setOpen(!open);
       }}>
       <VsIcon name="remoteControl" size={20} />
@@ -107,8 +109,7 @@ export function MobilePairing({ workspaces, activeHash, onAddWorkspace, onBefore
     {open && <AnchoredMenu anchorRef={anchorRef} onClose={() => setOpen(false)} preferredPlacement="above"
       role="dialog" aria-label={tr('手机配对')} width={310}
       className="rounded-2xl border border-border bg-surface text-fg p-5 ace-shadow-lg overflow-y-auto">
-      {workspace ? <PairingPanel key={workspace} workspace={workspace} projects={projects} onSelect={setSelected} />
-        : <button type="button" className={secondary + ' w-full'} onClick={onAddWorkspace}>{tr('添加工作区')}</button>}
+      <PairingPanel key={workspace} workspace={workspace} projects={projects} onSelect={setSelected} />
     </AnchoredMenu>}
   </>;
 }

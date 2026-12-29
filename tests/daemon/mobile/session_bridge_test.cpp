@@ -31,8 +31,34 @@ TEST(MobileSessionBridge, ApprovalRequiresKnownCompleteAction) {
     input["args"]["truncated"] = false;
     input["args"]["permission"]["request"] = "future";
     EXPECT_EQ(presentation::approval(input,"/project").at("safe"),false);
-    input["tool"] = "other";
-    EXPECT_EQ(presentation::approval(input,"/project").at("safe"),false);
+}
+
+// 触发场景:命令以外的确认请求(改文件、打补丁、计划、MCP 等其它工具)送到手机。
+// 期望行为:手机拿到完整内容才可批准;内容超过上限、参数不是对象、带截断标记时不可批准。
+// 「本次会话允许」只在电脑上也有这个选项时给:计划没有,bash 要有可记的前缀。
+TEST(MobileSessionBridge, FileAndToolRequestsShowTheirWholeContent) {
+    const auto show = [](const std::string& tool, const Json& args) {
+        return presentation::approval({{"request_id","one"},{"tool",tool},{"args",args}},"/project");
+    };
+    auto row = show("file_edit",{{"file_path","/project/a.cpp"},{"old_string","one\ntwo\n"},{"new_string","three"}});
+    EXPECT_EQ(row.at("safe"),true);
+    EXPECT_EQ(row.at("repeatable"),true);
+    EXPECT_EQ(row.at("directory"),"/project/a.cpp");
+    EXPECT_EQ(row.at("text"),"- one\n- two\n+ three\n");
+    EXPECT_EQ(show("file_write",{{"file_path","/project/empty"},{"content",""}}).at("safe"),true);
+    EXPECT_EQ(show("apply_patch",{{"input","*** Begin Patch\n*** End Patch"}}).at("style"),"file");
+    row = show("ExitPlanMode",{{"plan","1. Read"},{"kind","plan_approval"}});
+    EXPECT_EQ(row.at("safe"),true);
+    EXPECT_EQ(row.at("repeatable"),false);
+    row = show("mcp_tracker_create",{{"title","Bug"},{"permission",{{"auto_review",
+        {{"why","denial_limit"},{"reason","outside the project"}}}}}});
+    EXPECT_EQ(row.at("safe"),true);
+    EXPECT_NE(row.at("note").get<std::string>().find("outside the project"),std::string::npos);
+    EXPECT_EQ(row.at("text").get<std::string>().find("auto_review"),std::string::npos);
+    EXPECT_EQ(show("file_write",{{"file_path","/project/a"},{"content",std::string(128*1024+1,'x')}}).at("safe"),false);
+    EXPECT_EQ(show("file_write",{{"content","no path"}}).at("safe"),false);
+    EXPECT_EQ(show("other",{{"truncated",true}}).at("safe"),false);
+    EXPECT_EQ(presentation::approval({{"request_id","one"},{"tool","other"},{"args","raw"}},"/project").at("safe"),false);
 }
 
 TEST(MobileSessionBridge, QuestionIdentityAndAllowedLabels) {
@@ -65,8 +91,9 @@ TEST(MobileSessionBridge, SameFileDistinctTurnsAndPartialReview) {
     EXPECT_EQ(second["files"][0]["additions"],2);
     EXPECT_EQ(second["complete"],false);
     record["files"] = Json::array();
+    EXPECT_FALSE(presentation::review(record).empty()) << "an incomplete record must still be reported";
     record["complete"] = true;
-    EXPECT_TRUE(presentation::review(record).at("files").empty());
+    EXPECT_TRUE(presentation::review(record).empty());
 }
 } // namespace acecode::daemon
 #endif

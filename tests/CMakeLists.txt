@@ -536,6 +536,7 @@ acecode_devkit_deploy_runtime()
 
 if(ACECODE_ENABLE_MOBILE_REMOTE)
     set_source_files_properties(daemon/mobile/session_bridge_test.cpp daemon/mobile/transport_test.cpp
+        daemon/mobile/local_host_test.cpp
         PROPERTIES COMPILE_DEFINITIONS "ACECODE_ENABLE_MOBILE_REMOTE=1")
-    target_link_libraries(acecode_unit_tests PRIVATE ace_mobile_host)
+    target_link_libraries(acecode_unit_tests PRIVATE ace_mobile_host ace_mobile_core)
 endif()

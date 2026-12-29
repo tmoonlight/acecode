@@ -6,7 +6,8 @@ using namespace ace::mobile;
 
 Json review(const Json& payload) {
     const auto diff = decode_turn_net_diff(payload);
-    if (!diff) return {};
+    // Like the desktop, say nothing about a turn that changed no files.
+    if (!diff || (diff->complete && diff->files.empty())) return {};
     Json files = Json::array();
     bool complete = diff->complete;
     size_t remaining = 512 * 1024;

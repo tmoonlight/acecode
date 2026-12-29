@@ -3,58 +3,73 @@
 #include "session/permission_prompter.hpp"
 #include "session/session_storage.hpp"
 #include "session_host/local_session_client.hpp"
+#include "session_host/session_registry.hpp"
+#include "utils/cwd_hash.hpp"
+#include "web/server.hpp"
 #include <algorithm>
-#include <filesystem>
-#include <set>
 
 namespace acecode::daemon {
 using namespace ace::mobile;
-namespace fs = std::filesystem;
 namespace {
-bool eligible(const SessionMeta& meta, const std::string& dir) {
-    return meta.cwd == dir && !meta.no_workspace && !meta.archived &&
-        meta.loop_id.empty() && meta.parent_session_id.empty() && meta.permission_mode != "yolo";
+constexpr int rows_per_group = 40;
+constexpr const char* tasks_id = "tasks";
+
+bool session_id(const std::string& id) {
+    return !id.empty() && id.size() <= 128 &&
+        id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") == std::string::npos;
 }
 } // namespace
+
 bool presentation::accessible(const SessionEntry& entry, const std::string& dir) {
     return !dir.empty() && entry.cwd == dir && !entry.no_workspace && !entry.loop_execution &&
         entry.parent_session_id.empty() && entry.loop && entry.perm &&
         !entry.perm->is_dangerous() && entry.perm->mode() != PermissionMode::Yolo;
 }
 
-SessionBridge::SessionBridge(SessionRegistry& registry, LocalSessionClient& client,
-                             Database& database, Json projects, std::string grant)
-    : registry_(registry), client_(client), ledger_(database),
-      projects_(std::move(projects)), grant_(std::move(grant)) {}
+SessionBridge::SessionBridge(const BridgeServices& services, const Json& grant)
+    : registry_(services.registry), client_(services.client), server_(services.server),
+      ledger_(services.database),
+      local_(services.database.scope() == Database::Scope::LocalNetwork),
+      everything_(local_ && flag(grant,"everything")), grant_(text(grant,"grant")) {
+    for (const auto& [id, dir] : grant.at("projects").items())
+        granted_[compute_cwd_hash(dir.get<std::string>())] = id;
+}
 
 SessionBridge::~SessionBridge() { leave(); }
 
-std::string SessionBridge::path(const std::string& workspace) const {
-    if (!projects_.contains(workspace)) return {};
-    auto dir = projects_.at(workspace).get<std::string>();
-    std::error_code ec;
-    if (!fs::is_directory(dir,ec) || fs::canonical(dir,ec).string() != dir || ec) return {};
-    return dir;
+// Phones name a group by the id in the last catalog. The desktop may have
+// added a project since, so look again before refusing.
+std::optional<SessionGroup> SessionBridge::group(const std::string& workspace) {
+    if (!groups_.count(workspace)) catalog();
+    const auto it = groups_.find(workspace);
+    return it == groups_.end() ? std::nullopt : std::optional<SessionGroup>(it->second);
+}
+
+bool SessionBridge::accessible(const SessionEntry& entry, const SessionGroup& group) const {
+    if (!entry.loop || !entry.perm || entry.perm->is_dangerous() || !entry.parent_session_id.empty()) return false;
+    if (!local_ && (entry.loop_execution || entry.perm->mode() == PermissionMode::Yolo)) return false;
+    if (group.tasks) return entry.no_workspace;
+    return !entry.no_workspace && (entry.workspace_hash == group.hash || entry.cwd == group.cwd);
 }
 
 std::shared_ptr<SessionEntry> SessionBridge::open(const std::string& workspace, const std::string& session) {
-    auto dir = path(workspace);
-    if (dir.empty() || session.empty() || session.size() > 128 ||
-        session.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") != std::string::npos)
-        return {};
+    const auto target = group(workspace);
+    if (!target || !session_id(session)) return {};
     auto entry = registry_.acquire(session);
     if (!entry) {
-        const auto stored = SessionStorage::list_sessions(SessionStorage::get_project_dir(dir));
-        if (std::none_of(stored.begin(),stored.end(),[&](const auto& meta) {
-            return session == meta.id && eligible(meta,dir);
-        })) return {};
+        const auto meta = server_.outlined_session(target->hash,session);
+        if (!meta || meta->archived || !meta->parent_session_id.empty() ||
+            (!local_ && (!meta->loop_id.empty() || meta->permission_mode == "yolo"))) return {};
         SessionOptions options;
-        options.cwd = dir;
+        options.cwd = !target->tasks ? target->cwd :
+            meta->cwd.empty() ? no_workspace_session_cwd(session) : meta->cwd;
+        options.workspace_hash = target->hash;
+        options.no_workspace = target->tasks;
         options.inherit_dangerous_mode = false;
         if (!client_.resume_session(session,options)) return {};
         entry = registry_.acquire(session);
     }
-    return entry && presentation::accessible(*entry,dir) ? entry : nullptr;
+    return entry && accessible(*entry,*target) ? entry : nullptr;
 }
 
 Json SessionBridge::pending(SessionEntry& entry) const {
@@ -70,42 +85,63 @@ Json SessionBridge::pending(SessionEntry& entry) const {
     return rows;
 }
 
+// One sidebar row. A scheduled task collapses its runs into a single row there,
+// and opening it opens the newest run, so the phone gets that run directly.
+Json SessionBridge::row(const Json& item, const SessionGroup& group) {
+    const bool scheduled = flag(item,"sidebar_group");
+    const auto& session = scheduled ? item.at("sidebar_latest_session") : item;
+    const auto id = text(session,"id");
+    auto title = scheduled ? text(item,"title") : text(session,"title");
+    if (title.empty()) title = text(session,"title");
+    if (title.empty()) title = text(session,"summary");
+    Json out = {{"id",id},{"workspace",group.id},{"title",title},{"updated",text(session,"updated_at")},
+                {"busy",flag(session,"busy")},{"attention",""},{"mode",text(session,"permission_mode")},
+                {"unread",text(item,"attention_state") == "unread"},{"pinned",!item.contains("sidebar_key")},
+                {"scheduled",scheduled || !text(session.value("loop_execution",Json::object()),"loop_id").empty()},
+                {"alert",text(item,"loop_run_attention")},
+                {"locator",digest(grant_ + "/" + group.id + "/" + id)}};
+    if (!flag(session,"active")) return local_ || out["mode"] != "yolo" ? out : Json();
+    const auto entry = registry_.acquire(id);
+    if (!entry || !accessible(*entry,group)) return {};
+    const auto requests = pending(*entry);
+    if (!requests.empty()) out["attention"] = requests.front().at("kind");
+    return out;
+}
+
 Json SessionBridge::catalog() {
-    auto projects = Json::array(), sessions = Json::array();
-    auto active = client_.list_sessions();
-    std::set<std::string> seen;
-    for (const auto& [workspace,value] : projects_.items()) {
-        auto dir = path(workspace);
-        if (dir.empty()) continue;
-        projects.push_back({{"id",workspace},{"name",fs::path(dir).filename().string()}});
-        for (auto& item : active) {
-            if (item.cwd != dir) continue;
-            seen.insert(item.id);
-            auto entry = registry_.acquire(item.id);
-            if (!entry || !presentation::accessible(*entry,dir)) continue;
-            auto requests = pending(*entry);
-            sessions.push_back({{"id",item.id},{"workspace",workspace},
-                {"title",item.title.empty() ? item.summary : item.title},{"updated",item.updated_at},
-                {"busy",item.busy},{"attention",requests.empty() ? "" : text(requests.front(),"kind")}});
+    auto workspaces = Json::array(), sessions = Json::array();
+    std::map<std::string,SessionGroup> groups;
+    const auto began = Clock::now();
+    for (const auto& section : server_.session_outline(rows_per_group)) {
+        SessionGroup group;
+        group.hash = text(section,"workspace_hash");
+        group.cwd = text(section,"cwd");
+        group.tasks = flag(section,"no_workspace");
+        const auto granted = granted_.find(group.hash);
+        if (everything_) group.id = group.tasks ? std::string(tasks_id) : digest(group.cwd).substr(0,32);
+        else if (!group.tasks && granted != granted_.end()) group.id = granted->second;
+        else continue;
+        workspaces.push_back({{"id",group.id},{"name",group.tasks ? std::string("任务") : text(section,"name")},
+                              {"tasks",group.tasks}});
+        for (const auto& item : section.at("sessions")) {
+            if (!local_ && item.contains("loop_execution") &&
+                !text(item.at("loop_execution"),"loop_id").empty()) continue;
+            auto entry = row(item,group);
+            if (!entry.is_null()) sessions.push_back(std::move(entry));
         }
-        for (const auto& meta : SessionStorage::list_sessions(SessionStorage::get_project_dir(dir))) {
-            if (!eligible(meta,dir) || !seen.insert(meta.id).second) continue;
-            sessions.push_back({{"id",meta.id},{"workspace",workspace},
-                {"title",meta.title.empty() ? meta.summary : meta.title},{"updated",meta.updated_at},
-                {"busy",false},{"attention",""}});
-        }
+        groups[group.id] = std::move(group);
     }
-    for (auto& item : sessions) {
-        item["locator"] = digest(grant_ + "/" + text(item,"workspace") + "/" + text(item,"id"));
-    }
-    std::sort(sessions.begin(),sessions.end(),[](const Json& a, const Json& b) {
-        bool x = !text(a,"attention").empty(), y = !text(b,"attention").empty();
-        if (x != y) return x;
-        if (a.at("updated") == b.at("updated")) return a.at("id") < b.at("id");
-        return a.at("updated") > b.at("updated");
-    });
-    refresh_ = Clock::now() + std::chrono::seconds(watch_.empty() ? 3 : 12);
-    return {{"type","catalog"},{"workspaces",projects},{"sessions",sessions}};
+    groups_ = std::move(groups);
+    // This thread also carries the phone's traffic, so a sidebar that is slow to
+    // read is read less often and never takes more than a tenth of its time.
+    const auto pause = std::chrono::seconds(watch_.empty() ? 3 : 12);
+    refresh_ = Clock::now() + std::max<Clock::duration>(pause,10 * (Clock::now() - began));
+    return {{"type","catalog"},{"ordered",local_},{"workspaces",workspaces},{"sessions",sessions}};
+}
+
+void SessionBridge::mark_read(const SessionEntry& entry) {
+    if (local_) server_.mark_outlined_session_read(entry.no_workspace ? std::string() : entry.workspace_hash,
+                                                   entry.id,entry.cwd);
 }
 
 Json SessionBridge::handle(const Json& request) {
@@ -119,6 +155,8 @@ Json SessionBridge::handle(const Json& request) {
             return watch(request);
         } else if (kind == "leave") {
             if (text(request,"watch") == watch_) leave();
+        } else if (kind == "permission") {
+            set_mode(request);
         } else if (kind == "older") {
             if (watch_.empty() || text(request,"watch") != watch_ || text(request,"before") != before_ ||
                 text(request,"workspace") != workspace_ || text(request,"session") != session_ ||

@@ -65,7 +65,6 @@ export function useMobilePairing(workspace) {
   const current = useRef(null);
   const enable = useRef(false);
   useEffect(() => {
-    if (!workspace) return;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       (byte) => byte.toString(16).padStart(2, '0')).join('');
     invitation.current = id;

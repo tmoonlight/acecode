@@ -1,15 +1,50 @@
 #include "present.hpp"
 #include "agent/agent_loop.hpp"
 #include "session_host/local_session_client.hpp"
-#include "session/session_manager.hpp"
+#include "session_host/session_registry.hpp"
 #include "utils/uuid.hpp"
-#include <set>
+#include "web/server.hpp"
 
 namespace acecode::daemon {
 using namespace ace::mobile;
+namespace {
+// The modes the desktop composer offers. Plan is entered by the model.
+std::optional<PermissionMode> selectable_mode(const std::string& name) {
+    const auto mode = PermissionManager::parse_mode_name(name);
+    if (!mode || *mode == PermissionMode::Plan) return std::nullopt;
+    return mode;
+}
+} // namespace
+
+void SessionBridge::set_mode(const Json& request) {
+    const auto mode = selectable_mode(text(request,"mode"));
+    if (!local_ || !mode || watch_.empty() || text(request,"watch") != watch_ ||
+        text(request,"workspace") != workspace_ || text(request,"session") != session_ ||
+        !open(workspace_,session_) || !registry_.set_permission_mode(session_,*mode))
+        throw std::runtime_error("mode unavailable");
+    mode_.clear(); // The next poll confirms the mode now in force.
+}
+
+std::string SessionBridge::create(const SessionGroup& target, const Json& request, const std::string& id) {
+    SessionOptions options;
+    options.cwd = target.cwd;
+    options.workspace_hash = target.hash;
+    options.no_workspace = target.tasks;
+    options.inherit_dangerous_mode = false;
+    // Phones start in Auto: edits inside the project proceed, and only what
+    // leaves it comes back as a confirmation the phone can answer.
+    const auto mode = selectable_mode(text(request,"mode","auto"));
+    options.permission_mode = local_ ? PermissionManager::mode_name(mode.value_or(PermissionMode::Auto)) : "default";
+    options.preset_session_id = generate_uuid_v7();
+    server_.prepare_new_session(options);
+    ledger_.finish(grant_,id,"unknown",options.preset_session_id);
+    return client_.create_session(options);
+}
+
 Json SessionBridge::action(const Json& request) {
     const auto kind = text(request,"type"), id = text(request,"operation");
-    const auto workspace = text(request,"workspace"), directory = path(workspace);
+    const auto workspace = text(request,"workspace");
+    const auto target = group(workspace);
     auto session = text(request,"session");
     const auto content = text(request,"text");
     const bool create = kind == "create";
@@ -18,7 +53,7 @@ Json SessionBridge::action(const Json& request) {
     auto reject = [&](const std::string& error) {
         return Json{{"type","ack"},{"operation",id},{"state","rejected"},{"error",error}};
     };
-    if (id.empty() || (!chat && !respond && kind != "stop") || directory.empty() ||
+    if (id.empty() || (!chat && !respond && kind != "stop") || !target ||
         request.contains("cwd") || request.contains("path") || request.contains("permission_mode") ||
         request.contains("dangerous") || request.contains("command") || (create && !session.empty()))
         return reject("denied");
@@ -30,16 +65,7 @@ Json SessionBridge::action(const Json& request) {
     auto finish = [&](const std::string& state, const std::string& error = "") {
         return ledger_.finish(grant_,id,state,session,error);
     };
-    if (create) {
-        SessionOptions opts;
-        opts.cwd = directory;
-        opts.inherit_dangerous_mode = false;
-        opts.permission_mode = "default";
-        opts.preset_session_id = generate_uuid_v7();
-        session = opts.preset_session_id;
-        finish("unknown");
-        session = client_.create_session(opts);
-    }
+    if (create) session = this->create(*target,request,id);
     auto entry = open(workspace,session);
     if (!entry) return finish("rejected","denied");
     if (chat) {
@@ -69,9 +95,11 @@ Json SessionBridge::action(const Json& request) {
         if (text(item,"request") != key) continue;
         if (kind == "decision" && text(item,"kind") == "approval") {
             const auto choice = text(request,"choice");
-            if (!flag(item,"safe") || (choice != "allow" && choice != "deny")) return finish("rejected","denied");
-            client_.respond_permission(session,{key,choice == "allow" ?
-                PermissionDecisionChoice::Allow : PermissionDecisionChoice::Deny});
+            const bool always = choice == "allow_session" && local_ && flag(item,"repeatable");
+            if (choice != "deny" && (!flag(item,"safe") || (choice != "allow" && !always)))
+                return finish("rejected","denied");
+            client_.respond_permission(session,{key,always ? PermissionDecisionChoice::AllowSession :
+                choice == "allow" ? PermissionDecisionChoice::Allow : PermissionDecisionChoice::Deny});
             // The prompter emits the winning decision, including a desktop race.
             return finish("accepted");
         }

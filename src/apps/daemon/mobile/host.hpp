@@ -5,10 +5,12 @@
 namespace acecode {
 class SessionRegistry;
 class LocalSessionClient;
+namespace web { class WebServer; }
 namespace daemon {
 class MobileHost final {
 public:
-    MobileHost(SessionRegistry&, LocalSessionClient&, std::string home, bool dangerous, bool desktop_managed);
+    MobileHost(SessionRegistry&, LocalSessionClient&, web::WebServer&, std::string home,
+               bool dangerous, bool desktop_managed);
     ~MobileHost() { stop(); }
     void stop();
 private:

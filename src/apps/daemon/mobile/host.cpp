@@ -8,14 +8,17 @@
 #include "utils/logger.hpp"
 #include <ace_host/router.hpp>
 #include <chrono>
+#include <cstdlib>
 
 namespace acecode::daemon {
 namespace {
 using namespace std::chrono_literals;
 using namespace ace::mobile;
 
-void connect_host(StopToken stop, SessionRegistry& registry, LocalSessionClient& client,
-                  Database& db, const Json& config) {
+void connect_host(StopToken stop, const BridgeServices& services, const Json& config) {
+    auto& registry = services.registry;
+    auto& client = services.client;
+    auto& db = services.database;
     network::WebSocketClient socket;
     network::WebSocketConnectOptions opts;
     opts.url = text(config,"relay");
@@ -23,8 +26,8 @@ void connect_host(StopToken stop, SessionRegistry& registry, LocalSessionClient&
     opts.max_message_bytes = maxMessageBytes * 2 + 2048;
     opts.connect_timeout = 1500ms;
     if (!socket.connect_verified(opts,text(config,"ca"),nullptr)) return;
-    HostRouter router(db,config,[registry_ref = std::ref(registry), client_ref = std::ref(client), db_ref = std::ref(db)](const Json& projects, const std::string& grant) {
-        return std::make_unique<SessionBridge>(registry_ref.get(),client_ref.get(),db_ref.get(),projects,grant);
+    HostRouter router(db,config,[services](const Json& grant) {
+        return std::make_unique<SessionBridge>(services,grant);
     });
     auto send = [&](const Json& packet) {
         return socket.send_text(packet.dump(),1000ms,nullptr);
@@ -66,24 +69,27 @@ void connect_host(StopToken stop, SessionRegistry& registry, LocalSessionClient&
 }
 } // namespace
 
-MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client,
+MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client, web::WebServer& server,
                        std::string home, bool dangerous, bool desktop_managed) {
     if (dangerous) return;
-    // Both injected services are owned by run_worker. Shutdown joins this
-    // thread before the registry stops sessions or destroys the client.
-    if (desktop_managed) {
-        local_ = JoiningThread([&registry, &client, home](StopToken stop) {
-            serve_local_phones(stop, registry, client, home);
+    // The injected services are owned by run_worker. Shutdown joins these
+    // threads before the registry stops sessions or the web server goes away.
+    // Only the desktop has a pairing screen. The integration rig
+    // (acecode-mobile/tests/integration/lan.sh) pairs with a plain daemon,
+    // which never touches the signed-in desktop account.
+    if (desktop_managed || std::getenv("ACECODE_MOBILE_LAN_RIG")) {
+        local_ = JoiningThread([&registry, &client, &server, home](StopToken stop) {
+            serve_local_phones(stop, registry, client, server, home);
         });
     }
-    worker_ = JoiningThread([&registry, &client, home = std::move(home)](StopToken stop) {
+    worker_ = JoiningThread([&registry, &client, &server, home = std::move(home)](StopToken stop) {
         while (!stop.stop_requested()) {
             try {
                 if (std::filesystem::is_regular_file(Database::file(home)) &&
                     registry.default_permission_mode() != PermissionMode::Yolo) {
                     Database db(home);
                     const auto config = db.get("config");
-                    if (flag(config,"enabled")) connect_host(stop,registry,client,db,config);
+                    if (flag(config,"enabled")) connect_host(stop,{registry,client,server,db},config);
                 }
             } catch (...) {
                 LOG_WARN("[mobile] connection ended");

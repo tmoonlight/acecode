@@ -45,6 +45,8 @@ class SkillRegistry;
 class SkillUsageStore;
 class ExpertRegistry;
 class ToolExecutor;
+struct SessionMeta;
+struct SessionOptions;
 } // namespace acecode
 
 namespace acecode::loop {
@@ -205,6 +207,19 @@ public:
     // 消息通道的 channels_state / channels_bind / channels_request 带二维码与联系人信息。
     // 线程安全。
     void broadcast_local_event(const std::string& type, const nlohmann::json& payload);
+
+    // 给手机连接模块(src/apps/daemon/mobile)用,实现在 session_outline.cpp;都是线程安全的。
+    // 电脑侧栏此刻的全部分组:项目按侧栏顺序,最后一组是「任务」(no_workspace)。
+    // 每组至多 limit 个顶层行,行的内容与 /session-sidebar 相同。
+    nlohmann::json session_outline(int limit) const;
+    // 某个分组里的一个会话(workspace_hash 为空 = 「任务」);不属于这个分组时返回空。
+    std::optional<SessionMeta> outlined_session(const std::string& workspace_hash,
+                                                const std::string& id) const;
+    // 在手机上打开过的会话,电脑上的未读点也要消掉。
+    void mark_outlined_session_read(const std::string& workspace_hash, const std::string& id,
+                                    const std::string& cwd);
+    // 新建会话前补上默认模型等偏好,与首页、Alt+N 建会话同一条路。
+    void prepare_new_session(SessionOptions& options);
 
 private:
     struct Impl;
