@@ -1,0 +1,33 @@
+name: linux-memory-probe
+# Temporary: can an ordinary user push the cold memory of its own programs out?
+on:
+  push:
+    branches: [shz_vide/modest-dijkstra-tm1ccr]
+    paths: [.github/workflows/linux-memory-probe.yml]
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          uname -mr; systemctl --version | head -1; stat -fc %T /sys/fs/cgroup; cat /proc/swaps; free -m
+          sudo loginctl enable-linger "$USER"; export XDG_RUNTIME_DIR=/run/user/$(id -u); sleep 2; id -u
+          cat > /tmp/p.sh <<'S'
+          d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo "$d"; ls -ln $d/memory.reclaim $d/memory.high $d/memory.current
+          python3 - "$d" <<'P'
+          import os,sys,time,random
+          d=sys.argv[1]; a=bytearray(300<<20)
+          for i in range(0,len(a),4096): a[i:i+64]=os.urandom(64)
+          show=lambda t:print(t,'current',int(open(d+'/memory.current').read())>>20,'MB swap',open(d+'/memory.swap.current').read().strip(), [l.strip() for l in open('/proc/self/status') if l.startswith(('VmRSS','VmSwap'))])
+          show('before')
+          for amount in ('400M',):
+              t=time.time()
+              try: open(d+'/memory.reclaim','w').write(amount)
+              except OSError as e: print('reclaim',amount,e)
+              print('took',round(time.time()-t,3),'s'); show('after')
+          t=time.time(); s=sum(a[i] for i in range(0,len(a),4096)); print('touching everything again took',round(time.time()-t,3),'s'); show('used again')
+          P
+          S
+          systemd-run --user --scope -q bash /tmp/p.sh
