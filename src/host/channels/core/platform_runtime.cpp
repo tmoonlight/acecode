@@ -464,6 +464,10 @@ nlohmann::json PlatformRuntime::action(const std::string& name, const nlohmann::
     return result;
 }
 
+void PlatformRuntime::set_commands(const nlohmann::json& commands) {
+    if (const auto transport = slot_->get()) transport->set_commands(commands);
+}
+
 im::TransportStatus PlatformRuntime::transport_status() const {
     const auto transport = slot_->get();
     return transport ? transport->status() : im::TransportStatus{};

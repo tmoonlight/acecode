@@ -403,6 +403,53 @@ TEST_F(ImChannelPluginEndToEnd, PluginBundledChannelFollowsInstallOptionsAndEnab
     EXPECT_FALSE(host->has_platform("example"));
 }
 
+// 场景:外部平台已连接(连接程序声明了 commands);用户装一个带命令的插件,过一会儿停用它。
+// 期望:装好对账后连接程序收到带 /demo:fix 的新命令表,停用后收到不带它的表;没有变化的对账不发;
+// 全程不重启连接程序。
+// 回归:命令表只在连接程序启动时发一次,插件指令加进去后装卸插件都会过期。
+TEST_F(ImChannelPluginEndToEnd, CommandTableFollowsInstalledPlugins) {
+    plugins::ScopedProcessPluginCatalog catalog({get_acecode_dir(), {}, std::nullopt});
+    install_plugin({"--rich", "--no-inbound"});
+    start_host();
+    ImChannelPlatformSync sync(*host, im_channel_plugins_root(), std::chrono::hours(1));
+    host->platform("example").set_enabled(true);
+    ASSERT_TRUE(wait_until([&] { return connected(); })) << platform().dump();
+    // 每次收到的命令表里有没有 /demo:fix。
+    const auto tables = [this] {
+        std::vector<bool> out;
+        std::ifstream in(log, std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            const auto frame = json::parse(line, nullptr, false);
+            if (!frame.is_object() || frame.value("method", "") != "set_commands") continue;
+            bool found = false;
+            for (const auto& item : frame["params"]["commands"]) found = found || item.value("fill", "") == "/demo:fix ";
+            out.push_back(found);
+        }
+        return out;
+    };
+    ASSERT_TRUE(wait_until([&] { return tables().size() == 1; })) << frames();
+
+    const auto src = home / "demo-src";
+    fs::create_directories(src / ".acecode-plugin");
+    fs::create_directories(src / "commands");
+    std::ofstream(src / ".acecode-plugin" / "plugin.json", std::ios::binary) << R"({"name":"demo","version":"1.0.0"})";
+    std::ofstream(src / "commands" / "fix.md", std::ios::binary) << "---\ndescription: Fix\n---\nFix $ARGUMENTS\n";
+    const auto installed = plugins::install_plugin_from_directory(get_acecode_dir(), src, {});
+    ASSERT_TRUE(installed.ok) << installed.error;
+    plugins::invalidate_process_plugin_catalog();
+    sync.sync_now();
+    ASSERT_TRUE(wait_until([&] { return tables().size() == 2; })) << frames();
+    sync.sync_now();
+
+    ASSERT_TRUE(plugins::set_plugin_enabled(get_acecode_dir(), "demo", false));
+    plugins::invalidate_process_plugin_catalog();
+    sync.sync_now();
+    ASSERT_TRUE(wait_until([&] { return tables().size() == 3; })) << frames();
+    EXPECT_EQ(tables(), (std::vector<bool>{false, true, false}));
+    EXPECT_FALSE(logged(R"("method":"shutdown")"));
+}
+
 // 场景:插件的通道清单把卡片名与说明交给插件选项;装好后不改选项,再在插件详情里把名称改成「内部消息」。
 // 期望:一开始卡片名是选项默认值「示例频道」、说明取清单;改选项后不重启宿主,卡片名跟着变;
 // 被清单点名的显示名称出现在快照里,其它选项(token)仍然不出现。

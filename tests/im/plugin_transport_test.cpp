@@ -341,6 +341,46 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
     EXPECT_TRUE(final_has_stream);
 }
 
+// 场景:连接程序运行期间命令表变了(用户装了插件),随后又用同一张表重复调用几次。
+// 期望:不重启连接程序,新表再发一次;内容没变时不重复发。
+TEST_F(PluginTransportTest, CommandTableIsSentAgainOnlyWhenItChanges) {
+    const auto table = [](const std::string& name) {
+        return nlohmann::json::array({{{"name", name}, {"command", name}}});
+    };
+    const auto received = [this] {
+        std::vector<std::string> names;
+        for (const auto& frame : read_log(dir / "frames.log"))
+            if (frame.value("method", "") == "set_commands")
+                names.push_back(frame["params"]["commands"][0].value("name", ""));
+        return names;
+    };
+    start({"--rich", "--no-inbound"}, nlohmann::json::object(), table("/old"));
+    ASSERT_TRUE(wait_until([&] { return received().size() == 1; }));
+    transport->set_commands(table("/old"));
+    transport->set_commands(table("/new"));
+    transport->set_commands(table("/new"));
+    transport->set_commands(table("/newer"));
+    ASSERT_TRUE(wait_until([&] { return received().size() == 3; }));
+    EXPECT_EQ(received(), (std::vector<std::string>{"/old", "/new", "/newer"}));
+    EXPECT_EQ(start_count(), 1);
+}
+
+// 场景:没声明 commands 能力的连接程序,命令表变了。
+// 期望:它从头到尾收不到 set_commands(收到不认识的方法可能会出错)。
+TEST_F(PluginTransportTest, CommandTableIsNotSentWithoutTheCapability) {
+    start({"--no-inbound"}, nlohmann::json::object(), nlohmann::json::array({{{"name", "/old"}}}));
+    ASSERT_TRUE(wait_until([this] { return transport->status().state == LinkState::Connected; }));
+    transport->set_commands(nlohmann::json::array({{{"name", "/new"}}}));
+    Address to;
+    to.platform = "example";
+    to.account = "me";
+    to.chat = "me";
+    to.sender = "me";
+    // 同一条队列里后发的消息已经送达,说明前面没有漏看的 set_commands。
+    ASSERT_TRUE(transport->send_text(to, "hi", nlohmann::json::object()).ok());
+    EXPECT_FALSE(logged(dir / "frames.log", "set_commands"));
+}
+
 // 场景:各种写法的 capabilities:cards 为数组(含未知类型与重复)、为 true、缺省;间隔越界;
 // 图片上限声明得比一帧还大、或者不声明。
 // 期望:只留认识的类型、按定义顺序不重复;true 使用通用提问;缺省没有卡片也没有流式;间隔夹在 100–5000;

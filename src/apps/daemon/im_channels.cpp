@@ -457,6 +457,7 @@ void ImChannelPlatformSync::sync_now() {
     }
     channels::core::register_plugin_platforms(std::move(scanned.platforms));
     host_.sync_platforms();
+    host_.sync_commands();
     // liveOptions 的值变了而连接程序没重启:经 configure 的 options 告诉正在运行的连接程序。
     for (const auto& spec : channels::core::platform_specs()) {
         if (!spec.plugin || !spec.plugin->live) continue;

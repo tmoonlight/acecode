@@ -128,6 +128,15 @@ void ChannelHost::sync_platforms() {
     if (services_.broadcast) services_.broadcast("channels_platforms", nlohmann::json::object());
 }
 
+void ChannelHost::sync_commands() {
+    const auto specs = platform_specs();
+    // 内置平台没有补全;一个外部平台都没有时不必去读插件与技能目录。
+    if (std::none_of(specs.begin(), specs.end(), [](const PlatformSpec& spec) { return spec.plugin.has_value(); }))
+        return;
+    const auto commands = im_command_table(services_);
+    for (auto* runtime : active_runtimes()) runtime->set_commands(commands);
+}
+
 std::vector<PlatformRuntime*> ChannelHost::active_runtimes() const {
     std::vector<PlatformRuntime*> runtimes;
     const auto names = platform_names();

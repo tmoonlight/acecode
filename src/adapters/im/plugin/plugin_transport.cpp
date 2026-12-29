@@ -183,7 +183,8 @@ nlohmann::json attachment_to_plugin_json(const Attachment& attachment) {
 }
 
 PluginTransport::PluginTransport(PluginTransportOptions options)
-    : options_(std::move(options)), settings_(options_.settings), live_options_(options_.live_options) {}
+    : options_(std::move(options)), settings_(options_.settings), live_options_(options_.live_options),
+      commands_(options_.commands) {}
 
 PluginTransport::~PluginTransport() { stop(); }
 
@@ -334,8 +335,10 @@ bool PluginTransport::run_process_once() {
             initialized_ = alive_;
         }
         // 命令表先于积压的入站事件交出去:插件的输入框补全不必等第一条消息。
-        if (caps.commands && options_.commands.is_array() && !options_.commands.empty())
-            notify("set_commands", {{"commands", options_.commands}});
+        {
+            std::lock_guard<std::mutex> lock(commands_mu_);
+            send_commands_locked();
+        }
         flush_early_events();
     } catch (const std::exception& e) {
         fail_process(std::string("插件初始化失败:") + e.what());
@@ -575,15 +578,16 @@ nlohmann::json PluginTransport::request(const std::string& method, const nlohman
     return pending->result;
 }
 
-void PluginTransport::notify(const std::string& method, const nlohmann::json& params) {
+bool PluginTransport::notify(const std::string& method, const nlohmann::json& params) {
     std::lock_guard<std::mutex> lock(io_mu_);
-    if (!alive_ || !initialized_ || writes_.size() >= kMaxPending) return;
+    if (!alive_ || !initialized_ || writes_.size() >= kMaxPending) return false;
     auto frame = nlohmann::json{{"method", method}, {"params", params}}.dump(
                      -1, ' ', false, nlohmann::json::error_handler_t::replace) +
                  '\n';
-    if (frame.size() > kMaxFrameBytes) return;
+    if (frame.size() > kMaxFrameBytes) return false;
     writes_.push_back(std::move(frame));
     io_cv_.notify_all();
+    return true;
 }
 
 SendResult PluginTransport::send_result(const nlohmann::json& result) const {
@@ -680,6 +684,18 @@ SendResult PluginTransport::update_card(const Address& to, const nlohmann::json&
 
 void PluginTransport::set_typing(const Address& to, bool on) {
     notify("set_typing", {{"address", address_json(to)}, {"on", on}});
+}
+
+void PluginTransport::set_commands(const nlohmann::json& commands) {
+    std::lock_guard<std::mutex> lock(commands_mu_);
+    if (commands_sent_ && commands == commands_) return;
+    commands_ = commands;
+    send_commands_locked();
+}
+
+void PluginTransport::send_commands_locked() {
+    commands_sent_ = commands_.is_array() && !commands_.empty() && capabilities().commands &&
+                     notify("set_commands", {{"commands", commands_}});
 }
 
 bool PluginTransport::download(const Attachment& attachment, const std::filesystem::path& dest, std::string* error) {

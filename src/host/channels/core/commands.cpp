@@ -250,11 +250,14 @@ std::string plugin_commands_overflow(std::size_t count) {
     return "还有 " + std::to_string(count - kMaxHelpPluginCommands) + " 条插件指令,在会话里发送 /sk 查看。";
 }
 
-nlohmann::json command_menu_json() {
+nlohmann::json command_menu_json(const std::vector<PluginCommandEntry>& plugin_commands) {
     nlohmann::json commands = nlohmann::json::array();
     commands.push_back({{"name", "/help"}, {"short", "/h"}, {"args", ""}, {"description", "查看全部命令"},
                         {"group", "会话"}, {"command", "/help"}});
-    for (const auto& entry : command_menu()) {
+    auto entries = command_menu();
+    for (std::size_t i = 0; i < plugin_commands.size() && i < kMaxMenuPluginCommands; ++i)
+        entries.push_back(plugin_menu_entry(plugin_commands[i]));
+    for (const auto& entry : entries) {
         nlohmann::json item{{"name", entry.name},
                             {"short", entry.short_name},
                             {"args", entry.args},

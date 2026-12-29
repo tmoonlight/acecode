@@ -266,7 +266,7 @@ forwards both to a browser over SSE.
 | `text_stream` | Stream the model's reply while it is written. |
 | `stream_interval_ms` | 100–5000, default 300: the shortest gap between two deltas of one stream. |
 | `cards` | List the card types the plugin renders. Boolean `true` enables all standard cards with generic `question` prompts. Unsupported cards use `send_text` with `fallback_text`. |
-| `commands` | Send `set_commands` after every successful `initialize`. |
+| `commands` | Send `set_commands` after every successful `initialize`, and again whenever the table changes. |
 | `max_image_base64_bytes` | Optional. The largest `image` card picture the IM accepts, counted as base64 text. ACECode uses the smaller of this and its own setting (300 KB by default), and never more than 960 KB, so that the whole `send_card` line stays within the 1 MiB frame limit. |
 
 ### Text streams
@@ -362,12 +362,17 @@ next to it. A plugin that ignores `update_card` must still answer it.
 
 The `menu` card of `/help` ends with a `插件` group when enabled ACECode plugins
 bring commands or skills. These items have an empty `short` and always use
-`fill`. They depend on the chat's session, so `set_commands` does not carry them.
+`fill`. The card lists what works in the chat's session.
 
 `set_commands` carries the IM command table, `{"commands": [{"name": "/status",
 "short": "/st", "args": "", "description": "...", "group": "会话", "command":
 "/status"}, ...]}` (`fill` instead of `command` when an argument is required),
-for an input box that completes `/`.
+for an input box that completes `/`. Plugin commands come last, in the `插件`
+group. There is one table for the whole plugin, so it holds the commands of
+globally enabled ACECode plugins (at most 200) and ignores per-workspace
+settings. Installing, removing, enabling or disabling an ACECode plugin sends a
+new table within a few seconds while your program keeps running: replace the old
+table with it.
 
 ### Figures and images
 
