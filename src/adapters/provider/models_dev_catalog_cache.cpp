@@ -1,17 +1,18 @@
 #include "models_dev_catalog_cache.hpp"
 
 #include "models_dev_registry.hpp"
+#include "utils/free_memory.hpp"
 
 #include <algorithm>
-#include <memory>
 #include <mutex>
+#include <optional>
 
 namespace acecode {
 
 namespace {
 
 struct CatalogCache {
-    std::shared_ptr<const nlohmann::json> source;
+    std::optional<unsigned long long> generation;  // providers 是从哪一代 registry 建的
     std::vector<ProviderEntry> providers;
     unsigned long long version = 0;
 };
@@ -28,13 +29,14 @@ CatalogCache& cache_storage() {
 
 const std::vector<ProviderEntry>& refresh_cache_if_stale() {
     std::lock_guard<std::mutex> lk(cache_mutex());
-    auto current = current_registry();
     auto& cache = cache_storage();
-    if (cache.source.get() == current.get() && cache.source) {
-        return cache.providers;
-    }
-    cache.source = current;
-    cache.providers = current ? build_catalog(*current) : std::vector<ProviderEntry>{};
+    if (cache.generation == current_registry_generation()) return cache.providers;
+    auto current = current_registry_snapshot();
+    cache.generation = current.generation;
+    cache.providers = build_catalog(*current.registry);
+    // 展开的整份目录只在建这张表时用一下。
+    current.registry.reset();
+    return_free_memory_to_system();
     std::sort(cache.providers.begin(), cache.providers.end(),
               [](const ProviderEntry& a, const ProviderEntry& b) {
                   return a.name < b.name;

@@ -4,6 +4,7 @@
 // WebHost 里三个平台共用的代码不用区分。
 
 #include "linux_chromium_webview.hpp"
+#include "linux_webkit_lazy.hpp"
 
 #include <webview/webview.h>
 
@@ -18,7 +19,17 @@ class LinuxWebview {
 public:
     explicit LinuxWebview(bool debug)
         : chromium_(LinuxChromiumWebview::create(debug)),
-          webkit_(chromium_ ? nullptr : std::make_unique<webview::webview>(debug, nullptr)) {}
+          webkit_(chromium_ ? nullptr : create_webkit(debug)) {}
+
+    // 两种内核都用不了时抛 Error(主程序据此改用系统浏览器打开界面)。
+    template <typename Error>
+    static std::unique_ptr<LinuxWebview> create(bool debug) {
+        try {
+            return std::make_unique<LinuxWebview>(debug);
+        } catch (const webview::exception& error) {
+            throw Error(error.what());
+        }
+    }
 
     LinuxWebview(const LinuxWebview&) = delete;
     LinuxWebview& operator=(const LinuxWebview&) = delete;
@@ -81,6 +92,14 @@ public:
     }
 
 private:
+    static std::unique_ptr<webview::webview> create_webkit(bool debug) {
+        if (!load_webkitgtk()) {
+            throw webview::exception{WEBVIEW_ERROR_MISSING_DEPENDENCY,
+                                     "neither a recent Chromium nor WebKitGTK is installed"};
+        }
+        return std::make_unique<webview::webview>(debug, nullptr);
+    }
+
     std::unique_ptr<LinuxChromiumWebview> chromium_;
     std::unique_ptr<webview::webview> webkit_;
 };

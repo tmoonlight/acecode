@@ -1,11 +1,13 @@
 // 覆盖 src/provider/models_dev_registry.{hpp,cpp}：
 // - validate_registry_schema 的最小校验语义（顶层 object + 至少一个 provider 含 models）
-// - find_provider_entry 大小写不敏感
+// - 压缩存放：整份与单个厂商都原样还原，厂商 id 大小写不敏感，展开的整份不常驻
 // - initialize_registry/reload_registry_from_disk：user_override > bundled > empty
 // - 损坏 JSON 不抛异常并降级到 empty 源
 
 #include <gtest/gtest.h>
 
+#include "provider/models_dev_archive.hpp"
+#include "provider/models_dev_catalog_cache.hpp"
 #include "provider/models_dev_registry.hpp"
 #include "provider/models_dev_paths.hpp"
 #include "config/config.hpp"
@@ -60,13 +62,47 @@ TEST(ModelsDevRegistry, ValidateRejectsBadShapes) {
     EXPECT_FALSE(acecode::validate_registry_schema(empty_models));
 }
 
-// 场景：find_provider_entry 应忽略大小写差异。
-TEST(ModelsDevRegistry, FindProviderIsCaseInsensitive) {
+// 场景：压缩存放再取出来与原来一样，包括中文、数组形式的 models 和不是对象的条目。
+TEST(ModelsDevRegistry, ArchiveKeepsEveryEntry) {
     auto j = nlohmann::json::parse(kMinimalRegistry);
-    EXPECT_NE(nullptr, acecode::find_provider_entry(j, "ANTHROPIC"));
-    EXPECT_NE(nullptr, acecode::find_provider_entry(j, "Anthropic"));
-    EXPECT_EQ(nullptr, acecode::find_provider_entry(j, "openai"));
-    EXPECT_EQ(nullptr, acecode::find_provider_entry(j, ""));
+    j["中文"] = {{"name", "智谱 \"GLM\""}, {"models", nlohmann::json::array({{{"id", "glm"}, {"cost", 0.25}}})}};
+    j["padding"] = nlohmann::json::array({1, 2, 3});
+    const acecode::ModelsDevArchive archive(j);
+    EXPECT_EQ(archive.all(), j);
+    EXPECT_EQ(archive.provider("中文"), j["中文"]);
+    EXPECT_FALSE(archive.provider("padding").has_value());
+    EXPECT_EQ(acecode::ModelsDevArchive().all(), nlohmann::json::object());
+}
+
+// 场景：按厂商取时忽略大小写差异。
+TEST(ModelsDevRegistry, ArchiveFindsProviderCaseInsensitively) {
+    const auto j = nlohmann::json::parse(kMinimalRegistry);
+    const acecode::ModelsDevArchive archive(j);
+    EXPECT_EQ(archive.provider("ANTHROPIC"), j["anthropic"]);
+    EXPECT_EQ(archive.provider("Anthropic"), j["anthropic"]);
+    EXPECT_FALSE(archive.provider("openai").has_value());
+    EXPECT_FALSE(archive.provider("").has_value());
+}
+
+// 场景：展开后的整份目录要四十多兆，没人用着就必须释放；同时用着的人共用一份。
+TEST(ModelsDevRegistry, ExpandedRegistryIsNotKept) {
+    auto seed = tmp_dir("not_kept");
+    write_file(seed / "api.json", kMinimalRegistry);
+    set_env("ACECODE_MODELS_DEV_DIR", seed.string().c_str());
+    acecode::initialize_registry(acecode::AppConfig{}, "");
+    auto first = acecode::current_registry();
+    EXPECT_EQ(acecode::current_registry().get(), first.get());
+    const std::weak_ptr<const nlohmann::json> watched = first;
+    first.reset();
+    EXPECT_TRUE(watched.expired());
+
+    const auto generation = acecode::current_registry_generation();
+    EXPECT_EQ(acecode::all_providers().size(), 1u);
+    EXPECT_EQ(acecode::current_registry_snapshot().generation, generation);
+    EXPECT_EQ(acecode::current_provider_entry("anthropic")->at("name"), "Anthropic");
+    acecode::initialize_registry(acecode::AppConfig{}, "");
+    EXPECT_GT(acecode::current_registry_generation(), generation);
+    set_env("ACECODE_MODELS_DEV_DIR", nullptr);
 }
 
 // 场景：initialize_registry 命中 user_override 时跳过 bundled。

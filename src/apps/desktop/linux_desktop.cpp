@@ -1,13 +1,13 @@
 #include "linux_desktop.hpp"
 
 #include "application_icon.hpp"
+#include "linux_webkit_lazy.hpp"
 #include "microphone_permission.hpp"
 #include "platform/linux_desktop_entry.hpp"
 #include "platform/native_ui/strings.hpp"
 #include "utils/logger.hpp"
 
 #include <gtk/gtk.h>
-#include <webkit2/webkit2.h>
 
 #include <vector>
 

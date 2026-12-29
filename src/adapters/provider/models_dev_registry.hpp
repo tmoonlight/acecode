@@ -57,21 +57,24 @@ void refresh_registry_in_background();
 bool install_registry_refresh_candidate(nlohmann::json candidate,
                                         const std::string& source_url);
 
-// Current shared registry. Always non-null after initialize_registry() ran.
+// The whole registry. Always non-null after initialize_registry() ran. Expanding it
+// takes about 0.1 s and 40 MB, so drop the pointer when done and never keep it around;
+// callers that hold it at the same time share one copy.
 std::shared_ptr<const nlohmann::json> current_registry();
+
+// One provider of the current registry, by id (case-insensitive). Prefer this to
+// current_registry(): only this provider is expanded.
+std::optional<nlohmann::json> current_provider_entry(const std::string& provider_id);
 
 // Provenance of the currently-loaded registry.
 RegistrySource current_registry_source();
 
-// Atomically capture registry, source, and monotonic generation under the same
-// lock. The shared registry remains alive across later refreshes.
+// Atomically capture registry, source, and monotonic generation of one load. The
+// shared registry remains alive across later refreshes.
 RegistrySnapshot current_registry_snapshot();
 
-// Helper for tests / `/models lookup` — find a provider object in the supplied
-// registry JSON by id (case-insensitive match against top-level keys). Returns
-// nullptr when not found.
-const nlohmann::json* find_provider_entry(const nlohmann::json& registry,
-                                          const std::string& provider_id);
+// Generation of the current registry, without expanding it.
+unsigned long long current_registry_generation();
 
 // Apply minimal schema validation. Returns true when the JSON is acceptable
 // (top-level object, at least one provider with a non-empty `models` field).

@@ -20,6 +20,7 @@ set(ACECODE_DESKTOP_PET_MAC_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/desktop
 set(ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_chromium_webview.cpp")
 set(ACECODE_DESKTOP_LINUX_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_desktop.cpp"
+    "${CMAKE_SOURCE_DIR}/src/apps/desktop/linux_webkit_lazy.cpp"
     "${CMAKE_SOURCE_DIR}/src/apps/desktop/splash_window_linux.cpp"
     ${ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE})
 set(ACECODE_AGENT_BROWSER_HOST_SOURCE "${CMAKE_SOURCE_DIR}/src/apps/desktop/agent_browser_host.cpp"

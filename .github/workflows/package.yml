@@ -1124,15 +1124,15 @@ jobs:
 
           if [ "${{ matrix.build_desktop }}" = "true" ]; then
             ldd build/acecode-desktop | tee build/acecode-desktop.ldd
-            grep -E 'libwebkit2gtk-4\.0\.so\.37' build/acecode-desktop.ldd
             grep -E 'libdtkwidget\.so\.5' build/acecode-desktop.ldd
             grep -E 'libdtkgui\.so\.5' build/acecode-desktop.ldd
             if grep -F 'not found' build/acecode-desktop.ldd; then
               echo "Deepin desktop has unresolved runtime dependencies" >&2
               exit 1
             fi
-            if grep -E 'libwebkit2gtk-4\.1|libwebkitgtk-6' build/acecode-desktop.ldd; then
-              echo "Deepin desktop linked against a newer WebKitGTK ABI" >&2
+            # Loaded only when it shows the interface (linux_webkit_lazy.cpp).
+            if grep -iE 'webkit' build/acecode-desktop.ldd; then
+              echo "Deepin desktop must not link WebKitGTK" >&2
               exit 1
             fi
           fi

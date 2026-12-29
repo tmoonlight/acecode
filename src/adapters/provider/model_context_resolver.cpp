@@ -108,10 +108,7 @@ int lookup_models_dev_context(const std::string& provider_id, const std::string&
         return *entry->context;
     }
 
-    auto registry = current_registry();
-    if (!registry) return 0;
-
-    const nlohmann::json* provider = find_provider_entry(*registry, provider_id);
+    const auto provider = current_provider_entry(provider_id);
     if (!provider) return 0;
 
     auto models_it = provider->find("models");

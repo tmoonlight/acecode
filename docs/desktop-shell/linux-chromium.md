@@ -26,6 +26,7 @@ WebKitGTK 在 Linux 上画得慢。系统里装了合适的 Chromium 系浏览�
 - 底层是 webview 的 fork:`github.com/tmoonlight/webview` 的 `chromium-backend` 分支,提交钉在 [acecode_desktop.cmake](../../cmake/acecode_desktop.cmake) 的 `ACECODE_WEBVIEW_CHROMIUM_COMMIT`,只取头文件。浏览器用独立的用户数据目录(`~/.local/share/acecode/webview/`),经管道用 DevTools 协议控制,不开端口。
 - 主程序还链着 webview 0.12.0,两份的类名相同、内容不同。只有 `linux_chromium_webview.cpp` 能包含 fork 的头文件,包含之前用宏把命名空间改名,**不要**在别的文件里包含它。
 - [linux_webview.hpp](../../src/apps/desktop/linux_webview.hpp) 的 `LinuxWebview` 与 `webview::webview` 成员同名,`WebHost` 经 `HostWebview`([host_webview.hpp](../../src/apps/desktop/host_webview.hpp))使用,另外两个平台上它就是 `webview::webview`。
+- WebKitGTK 不链接,真要用它显示界面时才加载([linux_webkit_lazy.hpp](../../src/apps/desktop/linux_webkit_lazy.hpp)),用到新的 `webkit_*` 函数要在那里加一行。为什么,以及内存实际花在哪里,见 [memory-usage.md](../memory-usage.md)。
 - 窗口仍是我们自己的 GtkWindow,位置记忆、启动隐藏、图标、Deepin 圆角沿用原来的代码,浏览器窗口作为子窗口铺满它。
 
 ## Wayland

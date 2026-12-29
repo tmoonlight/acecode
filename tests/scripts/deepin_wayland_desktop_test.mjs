@@ -51,12 +51,23 @@ function buildSystem() {
   { stdio: ['ignore', 'ignore', fs.openSync(path.join(out, 'system.log'), 'w')] });
 }
 
+function stopLeftovers() {
+  // 后台服务自成一组,只结束进程组会漏掉它,留到下一次运行里捣乱。
+  for (const pid of fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+    try {
+      if (fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`HOME=${user.home}`)
+        && fs.readlinkSync(`/proc/${pid}/root`) === root) process.kill(Number(pid), 'SIGKILL');
+    } catch { /* 已经退出 */ }
+  }
+}
+
 function prepareSystem() {
+  stopLeftovers();
   // 复制出来的文件不带 cap_sys_resource,容器里才能执行;合成器认自己的文件名,不能改名。
   fs.mkdirSync(path.join(root, 'opt/kwin'), { recursive: true });
   fs.copyFileSync(path.join(root, 'usr/bin/kwin_wayland'), path.join(root, 'opt/kwin/kwin_wayland'));
   fs.chmodSync(path.join(root, 'opt/kwin/kwin_wayland'), 0o755);
-  fs.rmSync(path.join(root, user.home), { recursive: true, force: true });
+  fs.rmSync(path.join(root, user.home), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   const accounts = path.join(root, 'etc/passwd');
   if (!/^tester:/m.test(fs.readFileSync(accounts, 'utf8'))) {
     fs.appendFileSync(accounts, `tester:x:${user.id}:${user.id}::${user.home}:/bin/bash\n`);
@@ -287,6 +298,7 @@ try {
   }
 } finally {
   for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已经退出 */ } }
+  stopLeftovers();
   await sleep(500);
   const logs = path.join(root, user.home, '.acecode/logs');
   if (fs.existsSync(logs)) fs.cpSync(logs, path.join(out, 'acecode-logs'), { recursive: true });

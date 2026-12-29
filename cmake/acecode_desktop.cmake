@@ -159,6 +159,17 @@ if(UNIX AND NOT APPLE)
         COMPILE_DEFINITIONS WEBVIEW_CHROMIUM)
     target_link_libraries(acecode-desktop PRIVATE
         ${ACECODE_XCB_SHAPE_LIBRARY} PkgConfig::ACECODE_LINUX_CHROMIUM)
+
+    # WebKitGTK 只取头文件,真的用它显示界面时才由 linux_webkit_lazy.cpp 加载。webview 库
+    # 自带的链接项要去掉:留着的话,漏包一个函数就会悄悄变回每次启动都加载。
+    if(WEBVIEW_WEBKITGTK_API)
+        pkg_check_modules(ACECODE_WEBKITGTK REQUIRED "webkit2gtk-${WEBVIEW_WEBKITGTK_API}")
+    else()
+        pkg_search_module(ACECODE_WEBKITGTK REQUIRED webkit2gtk-4.1 webkit2gtk-4.0)
+    endif()
+    target_include_directories(acecode-desktop SYSTEM PRIVATE ${ACECODE_WEBKITGTK_INCLUDE_DIRS})
+    set_property(TARGET webview_core_headers PROPERTY INTERFACE_LINK_LIBRARIES "")
+    target_link_libraries(acecode-desktop PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # webview::core_static 提供 WebView2 wrapper(Windows 路径)。

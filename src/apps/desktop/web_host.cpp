@@ -1859,10 +1859,10 @@ WebHost::WebCoreInfo detect_platform_web_core_info() {
     auto info = make_web_core_info_base();
     info.backend = "webkitgtk";
     info.name = "WebKitGTK";
-    info.version = join_version(
-        webkit_get_major_version(),
-        webkit_get_minor_version(),
-        webkit_get_micro_version());
+    if (webkitgtk_loaded()) {
+        info.version = join_version(webkit_get_major_version(), webkit_get_minor_version(),
+                                    webkit_get_micro_version());
+    }
     info.detail = "GTK " + join_version(
         gtk_get_major_version(),
         gtk_get_minor_version(),
@@ -2037,7 +2037,7 @@ struct WebHost::Impl {
         install_mac_close_handler(*w);
         install_mac_application_reopen_handler(mac_window_from_host(*w));
 #else
-        w = std::make_unique<HostWebview>(debug);
+        w = HostWebview::create<WebHostInitializationError>(debug);
         auto native_window = w->window();
         configure_linux_native_services(w->widget().ok() ? w->widget().value() : nullptr);
         linux_focus_receiver = std::make_unique<detail::LinuxInviteFocusReceiver>(
