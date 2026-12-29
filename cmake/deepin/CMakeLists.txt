@@ -18,4 +18,4 @@ target_compile_definitions(acecode_deepin_window_effects PRIVATE
 # Window effects use the desktop scale policy and base logging helpers.
 target_link_libraries(acecode_deepin_window_effects PRIVATE acecode_desktop_support)
 target_link_libraries(acecode_deepin_window_effects PRIVATE
-    ${_acecode_dtk_target} Qt5::Widgets X11::X11 webview::core)
+    ${_acecode_dtk_target} Qt5::Widgets X11::X11 PkgConfig::ACECODE_LINUX_CHROMIUM)

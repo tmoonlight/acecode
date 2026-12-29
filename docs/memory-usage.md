@@ -19,9 +19,11 @@
 - **不链接 WebKitGTK**:界面用 Chromium 显示时用不到它,链接着却会连同 GStreamer、LLVM 一起加载,白占二十多兆。现在真要用它显示界面时才加载([linux_webkit_lazy.hpp](../src/apps/desktop/linux_webkit_lazy.hpp)),两种内核都没有时改用系统浏览器打开界面。
 - 在 glibc 上放掉一大批零碎对象之后要调 `return_free_memory_to_system()`([free_memory.hpp](../src/base/utils/free_memory.hpp)),否则进程占用降不下来。
 
+前两项做完,同样停在首页时从 506 MB 降到 441 MB:后台服务 79 → 45,桌面壳 64 → 37。
+
 ## 试过、不值得做的
 
-都是在 Chromium 的启动参数上做文章,每一项的测量误差约 6 MB:
+每一项的测量误差约 6 MB:
 
 | 做法 | 结果 |
 | --- | --- |
@@ -29,6 +31,7 @@
 | 网络服务并进主进程(`NetworkServiceInProcess2`) | 少 15 MB,它崩溃会带走整个界面,也失去沙箱 |
 | 显卡进程并进主进程(`--in-process-gpu`) | 没有减少 |
 | 最小化时通知页面「内存紧张」并回收脚本内存 | 少 15 MB |
+| 桌面壳初始化 GTK 时不探测 3D(`GDK_GL=disable`),不加载显卡驱动 | 壳少 17 MB,但 Chromium 主进程自己也要加载同一套,总数不变;退回 WebKitGTK 时还会失去硬件加速 |
 
 ## 冷内存
 
