@@ -37,6 +37,11 @@ function App() {
 }
 createRoot(document.getElementById('root')).render(<App/>);
 window.activate = () => window.dispatchEvent(new Event('acecode:desktop-window-focus'));
+window.comeBack = async () => {
+  window.dispatchEvent(new Event('blur'));
+  await new Promise(resolve => setTimeout(resolve, 600));
+  window.activate();
+};
 if (window.aceFocusTest) {
   (async () => {
     const checks = [];
@@ -132,6 +137,10 @@ try {
         await page.locator('#terminal').click();
         await page.evaluate(() => window.activate());
         await page.waitForTimeout(150);
+        await page.keyboard.type('Q');
+        assert.equal(await editor.innerText(), 'draft test', 'an activation that arrives after the click does not take the caret');
+        await page.evaluate(() => window.comeBack());
+        await page.waitForTimeout(150);
         await page.keyboard.type('Z');
         assert.equal(await editor.innerText(), 'draft testZ');
         assert.equal(await page.evaluate(() => window.nativeFocusCalls), 0, 'focused pages do not repeat the native focus handoff');
@@ -139,7 +148,7 @@ try {
         await page.evaluate(() => window.editor.current.setSelectionRange(1, 3));
         await page.waitForTimeout(40);
         await page.locator('#other').focus();
-        await page.evaluate(() => window.activate());
+        await page.evaluate(() => window.comeBack());
         await page.waitForTimeout(150);
         assert.equal(await page.evaluate(() => window.getSelection().toString()), 'ra');
         await page.keyboard.type('X');

@@ -135,6 +135,12 @@ const FOCUS_RETURN_REGION_SELECTOR = '[data-ace-focus-return]';
 // 侧边聊天悬浮窗口是 role="dialog" aria-modal="false",不挡主输入框。
 const BLOCKING_SURFACE_SELECTOR = '[role="dialog"]:not([aria-modal="false"]), .ace-global-find';
 
+// 刚点进或正在用别的输入框(地址栏、搜索框、终端)之后这么久之内,窗口获得焦点不移动光标;
+// 离开窗口超过这么久再回来,就是真的切走过,照常处理。
+const FIELD_IN_USE_MS = 2000;
+const WINDOW_LEFT_MS = 500;
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
 function focusReturnRegion(element) {
   if (!element || typeof element.closest !== 'function') return null;
   try {
@@ -165,6 +171,8 @@ export function bindDesktopComposerAutoFocus({
   let frame = 0;
   let timer = 0;
   let returnTarget = null;
+  let usedAt = -Infinity;
+  let blurredAt = -Infinity;
   const rememberFocus = () => {
     const active = documentRef.activeElement;
     returnTarget = focusReturnRegion(active) ? active : null;
@@ -189,12 +197,21 @@ export function bindDesktopComposerAutoFocus({
     win.clearTimeout(timer);
     frame = timer = 0;
   };
+  const onUserInput = () => {
+    usedAt = Date.now();
+    cancel();
+  };
+  // 点一下就让窗口获得焦点时,「获得焦点」可能比这一下点击晚到(慢机器上),
+  // 照常把光标放回主输入框的话,正在往地址栏打的网址就会进聊天框。
+  const fieldInUse = () => Date.now() - usedAt < FIELD_IN_USE_MS
+    && !(blurredAt >= usedAt && Date.now() - blurredAt > WINDOW_LEFT_MS)
+    && documentRef.activeElement?.matches?.(EDITABLE_SELECTOR) === true;
   const available = () => (
     !disposed && !composing && documentRef.visibilityState !== 'hidden'
     && !documentRef.querySelector?.(BLOCKING_SURFACE_SELECTOR)
   );
   const focusIfCurrentWindow = (event) => {
-    if (pending) return;
+    if (pending || fieldInUse()) return;
     const native = event?.type === DESKTOP_WINDOW_FOCUS_EVENT || nativeActivationPending;
     if (!available()) {
       // Restore can notify native activation before WebView reports visible.
@@ -259,6 +276,7 @@ export function bindDesktopComposerAutoFocus({
     cancel();
   };
   const onWindowBlur = () => {
+    blurredAt = Date.now();
     rememberFocus();
     onCompositionEnd();
   };
@@ -266,12 +284,12 @@ export function bindDesktopComposerAutoFocus({
   // A native blur can end composition without delivering compositionend to a
   // disappearing editor. Do not leave the next window activation blocked.
   win.addEventListener('blur', onWindowBlur);
-  documentRef.addEventListener('pointerdown', cancel, true);
-  documentRef.addEventListener('keydown', cancel, true);
+  documentRef.addEventListener('pointerdown', onUserInput, true);
+  documentRef.addEventListener('keydown', onUserInput, true);
   // IMEs and native text services can edit without a keydown. MoveFocus during
   // composition commits the candidate in WebView2, so cancel before the bridge.
-  documentRef.addEventListener('beforeinput', cancel, true);
-  documentRef.addEventListener('input', cancel, true);
+  documentRef.addEventListener('beforeinput', onUserInput, true);
+  documentRef.addEventListener('input', onUserInput, true);
   documentRef.addEventListener('compositionstart', onCompositionStart, true);
   documentRef.addEventListener('compositionend', onCompositionEnd, true);
   win.addEventListener('focus', focusIfCurrentWindow);
@@ -283,10 +301,10 @@ export function bindDesktopComposerAutoFocus({
     cancel();
     returnTarget = null;
     win.removeEventListener('blur', onWindowBlur);
-    documentRef.removeEventListener('pointerdown', cancel, true);
-    documentRef.removeEventListener('keydown', cancel, true);
-    documentRef.removeEventListener('beforeinput', cancel, true);
-    documentRef.removeEventListener('input', cancel, true);
+    documentRef.removeEventListener('pointerdown', onUserInput, true);
+    documentRef.removeEventListener('keydown', onUserInput, true);
+    documentRef.removeEventListener('beforeinput', onUserInput, true);
+    documentRef.removeEventListener('input', onUserInput, true);
     documentRef.removeEventListener('compositionstart', onCompositionStart, true);
     documentRef.removeEventListener('compositionend', onCompositionEnd, true);
     win.removeEventListener('focus', focusIfCurrentWindow);

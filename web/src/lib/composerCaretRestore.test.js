@@ -340,6 +340,40 @@ run('activation always returns to chat even after using the terminal', () => {
   f.cleanup();
 });
 
+// 场景:点进侧边栏浏览器的地址栏,「窗口获得焦点」比这一下点击晚到(慢机器),或者中间窗口焦点闪了一下。
+// 期望:光标留在地址栏。回归:网址打进了聊天框,还被当成消息发出去。
+run('a late activation leaves the field the user has just chosen', () => {
+  const now = Date.now;
+  let time = 10000;
+  Date.now = () => time;
+  try {
+    const field = Object.assign(element('address'), { matches: (selector) => selector.includes('input') });
+    const activated = (prepare) => {
+      const f = focusFixture();
+      f.documentRef.activeElement = field;
+      prepare(f);
+      f.win.dispatch('focus');
+      f.win.dispatch('acecode:desktop-window-focus');
+      f.restore();
+      f.cleanup();
+      return f.calls.length;
+    };
+    const after = (ms) => { time += ms; };
+    assert.equal(activated((f) => { f.documentRef.dispatch('pointerdown'); after(60); }), 0);
+    assert.equal(activated((f) => { f.documentRef.dispatch('keydown'); after(60); }), 0);
+    assert.equal(activated((f) => { f.documentRef.dispatch('pointerdown'); f.win.dispatch('blur'); after(100); }), 0);
+    // 真的切走过,或者点的不是输入框,照旧回主输入框。
+    assert.equal(activated((f) => { f.documentRef.dispatch('keydown'); f.win.dispatch('blur'); after(900); }), 1);
+    assert.equal(activated((f) => { f.documentRef.dispatch('pointerdown'); after(5000); }), 1);
+    assert.equal(activated((f) => {
+      f.documentRef.activeElement = Object.assign(element('button'), { matches: () => false });
+      f.documentRef.dispatch('pointerdown'); after(60);
+    }), 1);
+  } finally {
+    Date.now = now;
+  }
+});
+
 // 侧边聊天里的输入框:closest 只认 data-ace-focus-return 区域;focus() 成功时成为 activeElement。
 function sideChatFocusTarget(documentRef, { connected = true, focusable = true } = {}) {
   const region = { isConnected: connected };
