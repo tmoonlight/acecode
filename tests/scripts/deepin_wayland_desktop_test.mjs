@@ -27,6 +27,7 @@ const root = path.join(work, 'deepin');
 const user = { id: 1000, home: '/home/tester', runtime: '/home/tester/run' };
 const screen = { display: ':171', width: 1600, height: 1000 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+fs.mkdirSync(work, { recursive: true });
 fs.mkdirSync(out, { recursive: true });
 fs.rmSync(path.join(out, 'failed.png'), { force: true });
 
