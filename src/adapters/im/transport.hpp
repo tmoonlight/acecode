@@ -163,6 +163,9 @@ public:
         return {SendOutcome::Failed, "unsupported"};
     }
     virtual void set_typing(const Address& to, bool on) { (void)to; (void)on; }
+    // 当前的 IM 命令表(输入框打 / 的补全)。任意线程可重复调用,内容没变时什么都不做;
+    // 不做补全的平台忽略。
+    virtual void set_commands(const nlohmann::json& commands) { (void)commands; }
     // 把入站附件下载到 dest(完整文件路径)。超出平台或本地上限时返回 false。
     virtual bool download(const Attachment& attachment, const std::filesystem::path& dest,
                           std::string* error) = 0;

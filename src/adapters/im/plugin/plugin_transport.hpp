@@ -36,7 +36,8 @@ struct PluginTransportOptions {
     // 追加给子进程的环境变量(插件自带的平台:插件目录、数据目录与选项)。不写日志。
     std::vector<std::pair<std::string, std::string>> env;
     nlohmann::json settings = nlohmann::json::object();  // initialize 时交给插件
-    // IM 命令表;插件声明 commands 能力时,每次初始化成功后经 set_commands 交给它。
+    // 启动时的 IM 命令表;插件声明 commands 能力时,每次初始化成功后经 set_commands 交给它,
+    // 之后内容变了(PluginTransport::set_commands)再发一次。
     nlohmann::json commands = nlohmann::json::array();
     // 清单 liveOptions 的当前值(null = 清单没写):configure 时作为 options 交给插件。
     nlohmann::json live_options;
@@ -92,6 +93,7 @@ public:
     SendResult update_card(const Address& to, const nlohmann::json& update) override;
     // 单向通知(不带 id、不等响应):调用方是会话事件线程,不能被插件拖慢。
     void set_typing(const Address& to, bool on) override;
+    void set_commands(const nlohmann::json& commands) override;
     bool download(const Attachment& attachment, const std::filesystem::path& dest, std::string* error) override;
     // 转发给插件的 action 方法("login" 等);"configure" 额外记下设置,重启子进程时沿用。
     nlohmann::json action(const std::string& name, const nlohmann::json& args) override;
@@ -115,7 +117,9 @@ private:
     void fail_process(const std::string& reason);
     // 失败时抛 std::runtime_error(消息可直接展示)。
     nlohmann::json request(const std::string& method, const nlohmann::json& params, std::chrono::milliseconds timeout);
-    void notify(const std::string& method, const nlohmann::json& params);
+    // 放进发送队列返回 true;进程没就绪、队列满或帧太大时丢弃并返回 false。
+    bool notify(const std::string& method, const nlohmann::json& params);
+    void send_commands_locked();  // 持 commands_mu_ 调用
     SendResult send_result(const nlohmann::json& result) const;
     void set_local_status(LinkState state, const std::string& detail);
     void emit_status();
@@ -150,6 +154,11 @@ private:
     nlohmann::json settings_;
     nlohmann::json live_options_;  // null = 清单没写 liveOptions
     bool user_initiated_ = false;
+
+    // 命令表:取值与入队在同一把锁里,初始化那次与更新那次才不会让旧表后到。先于 mu_、io_mu_ 取。
+    std::mutex commands_mu_;
+    nlohmann::json commands_;
+    bool commands_sent_ = false;  // commands_ 已交给当前(或上一个)连接程序
 };
 
 } // namespace acecode::im::plugin

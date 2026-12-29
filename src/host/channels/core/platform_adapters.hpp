@@ -43,6 +43,9 @@ struct BindOutcome {
 using BindRunner = std::function<BindOutcome(const std::atomic<bool>& cancelled,
                                              const std::function<void(const BindProgress&)>& progress)>;
 
+// 当前的 IM 命令表:内置命令加上全局启用的插件带来的指令(一个连接程序只有一张表,不分会话)。
+nlohmann::json im_command_table(const HostServices& services);
+
 // 没有扫码流程的平台返回空函数。
 BindRunner make_bind_runner(const std::string& platform, const HostServices& services);
 

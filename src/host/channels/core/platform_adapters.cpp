@@ -437,12 +437,17 @@ std::shared_ptr<im::Transport> make_plugin(const PlatformSpec& spec, const Platf
         };
     }
     options.settings = plugin_settings_payload(config);
-    options.commands = command_menu_json();
+    options.commands = im_command_table(services);
     if (services.tune_plugin) services.tune_plugin(options);
     return std::make_shared<im::plugin::PluginTransport>(std::move(options));
 }
 
 } // namespace
+
+nlohmann::json im_command_table(const HostServices& services) {
+    const auto& plugin_commands = services.conversation.plugin_commands;
+    return command_menu_json(plugin_commands ? plugin_commands(std::string{}) : std::vector<PluginCommandEntry>{});
+}
 
 nlohmann::json plugin_settings_payload(const PlatformConfig& config) {
     return {{"watched_groups", config.group_watch.groups}};

@@ -39,10 +39,6 @@ struct CommandMenuEntry {
     bool needs_argument = false;
 };
 std::vector<CommandMenuEntry> command_menu();
-// 交给插件的命令表(set_commands):在 command_menu 前面加上 /help,
-// 每条带 command(直接发送)或 fill(需要参数,放进输入框)。
-nlohmann::json command_menu_json();
-
 // 已启用插件带来的一条指令(命令或技能),以 /插件名:名称 调用。
 struct PluginCommandEntry {
     std::string name;         // 不带斜杠,如 "demo:fix"
@@ -55,6 +51,12 @@ constexpr std::size_t kMaxHelpPluginCommands = 20;
 CommandMenuEntry plugin_menu_entry(const PluginCommandEntry& command);
 // 超出条数上限时的提示;没超出时为空。
 std::string plugin_commands_overflow(std::size_t count);
+
+// 命令表里最多带的插件指令条数(一帧有大小上限,超了整张表都发不出去)。
+constexpr std::size_t kMaxMenuPluginCommands = 200;
+// 交给连接程序的命令表(set_commands,输入框打 / 的补全):/help、command_menu,最后是插件指令。
+// 每条带 command(直接发送)或 fill(需要参数,放进输入框)。
+nlohmann::json command_menu_json(const std::vector<PluginCommandEntry>& plugin_commands = {});
 
 // 日志与提示里用的全名(带斜杠,@ref 为 "@ref")。
 const char* command_name(CommandKind kind);

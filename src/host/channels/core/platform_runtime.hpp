@@ -77,6 +77,8 @@ public:
     void open_owner_window();
     void set_owner(const std::string& principal, const std::string& name);
     nlohmann::json action(const std::string& name, const nlohmann::json& args);
+    // 命令表交给正在运行的传输层;没连接时什么都不做(连接时会用当时的表)。
+    void set_commands(const nlohmann::json& commands);
     im::TransportStatus transport_status() const;
     // 群聊代答设置(D5):校验后保存,刷新代答会话,群列表变了就通知插件。不支持时抛异常。
     void set_settings(const nlohmann::json& body);

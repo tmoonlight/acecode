@@ -38,6 +38,8 @@ public:
     //   消失的平台     停掉并从快照里隐藏;配置留在磁盘上,平台回来时接着用
     // 有变化时广播 channels_platforms,设置页据此重新取整份快照。
     void sync_platforms();
+    // 装卸、启停插件之后:把最新的命令表交给外部平台的连接程序。任意线程可调,表没变时不发。
+    void sync_commands();
 
     // {"platforms":[平台快照...], "binds":{"qq":{扫码状态}, "weixin":{...}}, "settings":{"verbose":false}}
     nlohmann::json snapshot() const;

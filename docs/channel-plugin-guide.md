@@ -281,7 +281,7 @@ ACECode 发来:
 | `text_stream` | 要流式回复(打字机效果),见第 6 节 |
 | `stream_interval_ms` | 两段草稿之间最短间隔,100–5000,默认 300 |
 | `cards` | 插件支持的卡片类型列表。填 `true` 启用全部常规卡片，提问沿用 `question`。未支持的卡片改发文字。见第 7、8 节 |
-| `commands` | 要命令表(用来做 `/` 补全),每次 `initialize` 成功后收到一条 `set_commands` |
+| `commands` | 要命令表(用来做 `/` 补全),每次 `initialize` 成功后收到一条 `set_commands`,之后表变了再收一条 |
 | `max_image_base64_bytes` | 你的 IM 一条图片消息能收多大(按 base64 后的长度算)。ACECode 取它和自己的设置(默认 300 KB)中较小的,最多 960 KB |
 
 `reason`:`user` 是用户刚点了「连接」;`auto` 是 ACECode 启动时自动恢复、或连接程序崩溃后重启。如果账号同时只能在一处登录,`auto` 时不要去抢别人正在用的连接,改报 `login_required`(见 4.4)。
@@ -567,17 +567,19 @@ AI 用工具看了图片时(浏览器截图、桌面截图、`show_image` 打开
 
 ## 9. 命令表
 
-声明 `commands: true` 后,每次 `initialize` 成功都会收到:
+声明 `commands: true` 后,每次 `initialize` 成功都会收到下面这条;用户在 ACECode 里装卸、启停插件后,几秒内会再收到一条,用新表整份换掉旧表:
 
 ```json
 {"method": "set_commands", "params": {"commands": [
   {"name": "/status", "short": "/st", "args": "", "description": "当前会话、模型和待处理事项",
    "group": "会话", "command": "/status"},
   {"name": "/resume", "short": "/r", "args": "<编号|会话 ID>", "description": "切换会话",
-   "group": "会话", "fill": "/resume "}]}}
+   "group": "会话", "fill": "/resume "},
+  {"name": "/plan-review:review", "short": "", "args": "", "description": "对一个方案逐题做设计审查",
+   "group": "插件", "fill": "/plan-review:review "}]}}
 ```
 
-用它做输入框里的 `/` 补全:有 `command` 的选中即发送,有 `fill` 的只放进输入框让用户补参数。这张表和 `/help` 的内容是同一份,只少了 `/help` 末尾的【插件】一组:那是已启用插件带来的指令,随会话和插件启停变化,只在 `/help` 的菜单卡片里给出(`short` 为空,一律用 `fill`)。
+用它做输入框里的 `/` 补全:有 `command` 的选中即发送,有 `fill` 的只放进输入框让用户补参数。这张表和 `/help` 的内容是同一份,最后是「插件」一组:ACECode 里全局启用的插件带来的指令,`short` 为空,一律用 `fill`。一个连接程序只有一张表,所以某个工作区单独启停的插件不反映在这里;用户发 `/help` 看到的才是当前会话实际能用的。
 
 ## 10. AI 回复时用户又发消息
 

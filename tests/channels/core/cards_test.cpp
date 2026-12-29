@@ -268,5 +268,23 @@ TEST(ChannelCards, CommandMenuJsonMarksCommandsThatNeedArguments) {
     EXPECT_TRUE(status);
 }
 
+// 场景:装了插件后交给连接程序的命令表;另外插件指令多到超过上限。
+// 期望:插件指令排在最后、归「插件」一组,没有简写,一律用 fill 放进输入框;内置命令一条不少;
+// 超过上限的部分不带(表太大整帧会被丢掉,连内置命令的补全都没有)。
+TEST(ChannelCards, CommandMenuJsonAppendsPluginCommands) {
+    const auto plain = command_menu_json();
+    const auto commands = command_menu_json({{"demo:fix", "<文件>", "修一个\n文件"}});
+    ASSERT_EQ(commands.size(), plain.size() + 1);
+    for (std::size_t i = 0; i < plain.size(); ++i) EXPECT_EQ(commands[i], plain[i]);
+    EXPECT_EQ(commands.back(), (nlohmann::json{{"name", "/demo:fix"},
+                                               {"short", ""},
+                                               {"args", "<文件>"},
+                                               {"description", "修一个 文件"},
+                                               {"group", "插件"},
+                                               {"fill", "/demo:fix "}}));
+    EXPECT_EQ(command_menu_json(std::vector<PluginCommandEntry>(kMaxMenuPluginCommands + 5, {"demo:x", "", ""})).size(),
+              plain.size() + kMaxMenuPluginCommands);
+}
+
 } // namespace
 } // namespace acecode::channels::core
