@@ -19,8 +19,8 @@ Deepin 包使用系统 WebKit2GTK **4.0**、Qt **5.11 或更新的 Qt 5**、DTK 
 - x64、ARM64：归档包含 `acecode` 和 `acecode-desktop`。
 - ARMv7：1.0.7 是最后一个 Deepin ARMv7 包（终端/daemon，不含 Desktop）。已下载的版本仍可使用，但不会再有新版本。普通 `acecode-linux-armv7.tar.gz` 按较新的 glibc 构建，不保证能在 GLIBC 2.28 的旧 UOS / Deepin 上运行。
 - 桌面依赖系统 `libwebkit2gtk-4.0.so.37`、`libdtkwidget.so.5`、`libdtkgui.so.5`、Qt 5 及 Deepin `dxcb` 平台插件。使用系统随附的对应运行库，归档不捆绑 Qt、DTK 或 WebKit。
-- 系统里另装了内核 111 以上的 Chrome / Chromium 时，界面改用它显示；Deepin 20 自带浏览器是 93，低于要求，仍用 WebKitGTK。见 [Linux 桌面壳：用已安装的 Chromium 显示界面](desktop-shell/linux-chromium.md)。
-- 原生窗框效果还要求 `XDG_CURRENT_DESKTOP` 或 `XDG_SESSION_DESKTOP` 含有 `Deepin` 桌面名称，并且窗口实际使用 GDK X11 后端。XWayland 满足这一后端条件，CPU 架构不参与判断。原生 Wayland 跳过 X11 窗框适配。
+- 系统里另装了内核 111 以上的 Chrome / Chromium 时，界面改用它显示；Deepin 20 自带浏览器是 93，低于要求，仍用 WebKitGTK；Deepin 25（x64 与 ARM64）执行 `sudo apt install chromium` 即可。Wayland 会话同样适用。侧边栏里的网页也只有这时才有。见 [Linux 桌面壳：用已安装的 Chromium 显示界面](desktop-shell/linux-chromium.md)。
+- 原生窗框效果还要求 `XDG_CURRENT_DESKTOP` 或 `XDG_SESSION_DESKTOP` 含有 `Deepin` 桌面名称，并且窗口实际使用 GDK X11 后端。XWayland 满足这一后端条件，CPU 架构不参与判断。原生 Wayland 跳过 X11 窗框适配；在 Deepin 的 Wayland 会话里经 XWayland 运行时，合成器不提供圆角，窗口是直角。
 - Deepin 的 DPI 修正也受编译开关和上述运行条件限制；有效字体 DPI 大于 96 且缩放参数有效时启用，显示设置改变后实时刷新。
 - 这些设置只作用于 ACECode 进程，不修改系统显示设置。
 - 专用版本在 GTK 创建窗口之前初始化 X11 线程支持，避免旧版 Xlib 在 GTK 与 Qt 混用时因线程锁初始化过晚而崩溃；初始化失败时保留 GTK 窗口，不启用 DTK。

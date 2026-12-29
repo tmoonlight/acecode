@@ -225,7 +225,7 @@ async function main() {
   await until(() => ui("!!document.querySelector('[contenteditable=true]')"), 'the interface', 60000);
   await sleep(3000);
   const version = await ui("navigator.userAgent.match(/Chrome\\/(\\d+)/)?.[1]");
-  check('Chromium shows the interface', Number(version) >= 111, `Chromium ${version}, ${await ui('navigator.userAgentData?.architecture ?? navigator.platform')}`);
+  check('Chromium shows the interface', Number(version) >= 111, `Chromium ${version}, ${run({}, 'uname', '-m')}`);
   const home = screenshot('1-home');
   const colors = Number(run({}, 'convert', home, '-format', '%k', 'info:'));
   check('the window is painted', colors > 500, `${colors} colors`);

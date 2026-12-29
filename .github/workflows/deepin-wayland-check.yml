@@ -10,9 +10,6 @@ on:
       run:
         description: package 流水线的运行编号,不填就用最近一次成功的
         required: false
-  push: # temporary, removed after the first ARM run
-    branches: [shz_vide/modest-dijkstra-tm1ccr]
-    paths: [.github/workflows/deepin-wayland-check.yml, tests/scripts/deepin_wayland_desktop_test.mjs]
 
 permissions:
   actions: read

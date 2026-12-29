@@ -17,9 +17,9 @@ WebKitGTK 在 Linux 上画得慢。系统里装了合适的 Chromium 系浏览�
 
 下面几种情况用 WebKitGTK:没装浏览器、浏览器启动不了(例如用 root 运行)、内核低于 111、没有 X11 / XWayland、`GDK_BACKEND` 排除了 x11。
 
-- **最低 111**:前端用的 Tailwind v4 依赖 `@layer` 与 `color-mix`,更旧的内核上样式整套不生效。Deepin 20 自带浏览器是 93,所以那里默认仍是 WebKitGTK,另装新版 Chrome / Chromium 后自动切换。
+- **最低 111**:前端用的 Tailwind v4 依赖 `@layer` 与 `color-mix`,更旧的内核上样式整套不生效。Deepin 20 自带浏览器是 93,所以那里默认仍是 WebKitGTK,另装新版 Chrome / Chromium 后自动切换。Deepin 25 的软件源里就有 139(x64 与 ARM64 都有),`sudo apt install chromium` 之后即可。
 - 要启动浏览器才知道内核版本(约一秒)。太旧的按「路径 + 大小 + 修改时间」记在 state.json 的 `linux_chromium_too_old`,文件没变就不再试。snap / flatpak 的入口文件不随更新变化,不记。判断逻辑在 [linux_web_engine_policy.cpp](../../src/apps/desktop/linux_web_engine_policy.cpp)。
-- Wayland 会话里走 XWayland(别的进程的窗口只有 X11 放得进来)。非整数缩放时 GNOME 会把 XWayland 窗口拉伸,文字可能发虚,介意的话选 `webkitgtk`。
+- Wayland 会话里走 XWayland,见下面的「Wayland」。
 
 ## 结构
 
@@ -27,6 +27,23 @@ WebKitGTK 在 Linux 上画得慢。系统里装了合适的 Chromium 系浏览�
 - 主程序还链着 webview 0.12.0,两份的类名相同、内容不同。只有 `linux_chromium_webview.cpp` 能包含 fork 的头文件,包含之前用宏把命名空间改名,**不要**在别的文件里包含它。
 - [linux_webview.hpp](../../src/apps/desktop/linux_webview.hpp) 的 `LinuxWebview` 与 `webview::webview` 成员同名,`WebHost` 经 `HostWebview`([host_webview.hpp](../../src/apps/desktop/host_webview.hpp))使用,另外两个平台上它就是 `webview::webview`。
 - 窗口仍是我们自己的 GtkWindow,位置记忆、启动隐藏、图标、Deepin 圆角沿用原来的代码,浏览器窗口作为子窗口铺满它。
+
+## Wayland
+
+Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口只有 X11 放得进来。桌面壳让 GTK 用 X11,给浏览器带 `--ozone-platform=x11`(新版 Chromium 在 Wayland 会话里默认不用 X11),两者缺一不可。
+
+- Deepin 23 / 25 的合成器(`deepin-kwin-wayland`,25 起还有 `treeland`)把 `xwayland` 列为必装依赖,会话也不设 `GDK_BACKEND`,所以这条路总是可用。真没有 XWayland 时退回 WebKitGTK,侧边栏浏览器随之没有。
+- **缩放不是整数倍时**,看系统怎么对待 X11 程序:让程序自己缩放(`Xft.dpi` 随之改变)时清晰;由系统拉伸时文字发虚,这是 XWayland 的限制,介意的话选 `webkitgtk`。两种方式下位置和点击都对。
+- 中文输入经 `GTK_IM_MODULE=fcitx` 和 D-Bus,与 X11 会话相同,候选窗跟着光标。和 Wayland 程序之间的复制粘贴由合成器转接。
+- Deepin 的原生圆角在它的 Wayland 合成器里不生效,窗口是直角,其余不受影响。
+
+### 验收
+
+[deepin_wayland_desktop_test.mjs](../../tests/scripts/deepin_wayland_desktop_test.mjs) 从官方源装一套 Deepin 25,在它自己的合成器里装上我们的 Deepin 包,用它的 Chromium 跑一遍界面、侧边栏网页、打字、最大化、退出。手头没有 ARM 机器时,手动触发流水线 `deepin-wayland-check`:x64 与真 ARM64 各跑一次,截图和日志在产物里。
+
+- 合成器嵌在虚拟屏幕里运行,要关掉它的几个特效,否则任何程序一最大化它就退出;复制出来的合成器不能改文件名,它会检查。
+- 同一个用户同时跑两份 ACECode 时,「再次启动唤回窗口」会送到先启动的那一份(地址只按用户区分),并行测试要避开。
+- 用 root 起的 Chromium 若套了额外的沙箱外壳,输入法会连不上,先拿普通 Chromium 窗口对照。
 
 ## 改这一块之前要知道的
 
@@ -56,4 +73,4 @@ WebKitGTK 在 Linux 上画得慢。系统里装了合适的 Chromium 系浏览�
 ## 还没做
 
 - 面板窗口在 Linux 上仍不可用。
-- 没有在真实显卡、Wayland 会话、snap / flatpak 浏览器上实测过。已测:Xvfb 软件渲染下的 openbox、mutter、kwin、xfwm4,Chromium 111 / 127 / 159,1 倍与 2 倍缩放。
+- 没有在真实显卡、snap / flatpak 浏览器上实测过,`treeland` 也没有。已测(都是软件渲染):X11 下的 openbox、mutter、kwin、xfwm4,Wayland 下的 deepin-kwin、kwin、mutter、sway;Chromium 111 / 127 / 139 / 159;1、1.5、2 倍缩放。
