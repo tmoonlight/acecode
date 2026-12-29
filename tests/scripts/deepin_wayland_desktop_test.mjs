@@ -128,7 +128,7 @@ async function startSession() {
   const told = await until(() => fs.readFileSync(path.join(root, user.home, 'session'), 'utf8').trim(), 'the compositor');
   const [display, wayland, authority] = told.split(' ');
   Object.assign(session, { DISPLAY: display, WAYLAND_DISPLAY: wayland, XDG_SESSION_TYPE: 'wayland',
-    XDG_CURRENT_DESKTOP: 'DDE', ...(authority ? { XAUTHORITY: authority } : {}) });
+    XDG_CURRENT_DESKTOP: 'DDE', XDG_SESSION_DESKTOP: 'deepin', ...(authority ? { XAUTHORITY: authority } : {}) });
 }
 
 // ---- 操作界面 ----
@@ -280,6 +280,10 @@ try {
 } catch (error) {
   check('finished', false, error.message);
   if (windows().length) screenshot('failed');
+  for (const name of ['system', 'compositor', 'desktop']) {
+    const file = path.join(out, `${name}.log`);
+    if (fs.existsSync(file)) console.log(`--- ${name}.log\n${fs.readFileSync(file, 'utf8').trim().split('\n').slice(-12).join('\n')}`);
+  }
 } finally {
   for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已经退出 */ } }
   await sleep(500);
