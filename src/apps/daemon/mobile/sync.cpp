@@ -33,6 +33,10 @@ void SessionBridge::leave() {
     files_.clear();
     last_outputs_ = Json();
     outputs_due_ = false;
+    controls_.clear();
+    controls_due_ = {};
+    goal_ = Json();
+    goal_due_ = true;
     cursor_ = 0;
 }
 
@@ -206,8 +210,18 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             frame.update({{"kind","close"},{"request",text(payload,"request_id")},
                           {"result",text(payload,"choice",text(payload,"reason","closed"))}});
             break;
+        case Kind::GoalUpdated:
+        case Kind::GoalCleared:
+            goal_due_ = true;
+            controls_due_ = {};
+            break;
+        case Kind::Usage:
+        case Kind::SessionUpdated:
+            controls_due_ = {};
+            break;
         case Kind::BusyChanged:
         case Kind::Done:
+            controls_due_ = {};
             frame.update({{"kind","status"},{"busy",flag(payload,"busy")},
                           {"turn",text(payload,"turn_id",entry.loop->active_turn_id())}});
             if (!flag(payload,"busy")) stream_.clear();
@@ -247,6 +261,16 @@ Json SessionBridge::poll() {
             if (local_ && mode != mode_) {
                 mode_ = mode;
                 result.push_back({{"type","mode"},{"watch",watch_},{"mode",mode}});
+            }
+            if (local_ && controls_due_ <= Clock::now()) {
+                // Events ask for it at once. The rest, such as a model renamed
+                // in the settings, is noticed within a second.
+                controls_due_ = Clock::now() + std::chrono::seconds(1);
+                auto frame = controls(*entry);
+                if (auto shown = frame.dump(); shown != controls_) {
+                    controls_ = std::move(shown);
+                    result.push_back(std::move(frame));
+                }
             }
             if (local_ && std::exchange(outputs_due_,false)) {
                 auto list = outputs(*entry);

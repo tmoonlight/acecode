@@ -2,6 +2,7 @@
 #include "agent/agent_loop.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
+#include "utils/logger.hpp"
 #include "utils/uuid.hpp"
 #include "web/server.hpp"
 
@@ -36,6 +37,14 @@ std::string SessionBridge::create(const SessionGroup& target, const Json& reques
     const auto mode = selectable_mode(text(request,"mode","auto"));
     options.permission_mode = local_ ? PermissionManager::mode_name(mode.value_or(PermissionMode::Auto)) : "default";
     options.preset_session_id = generate_uuid_v7();
+    if (local_) {
+        options.model_name = text(request,"model");
+        options.expert_id = text(request,"expert");
+        if (const auto level = text(request,"reasoning"); !level.empty()) options.reasoning_effort = level;
+        // Like the desktop: the next new session starts with this choice.
+        if (!options.model_name.empty())
+            server_.local_request("PUT","/api/config/last-selected-model",{},{{"name",options.model_name}});
+    }
     server_.prepare_new_session(options);
     ledger_.finish(grant_,id,"unknown",options.preset_session_id);
     return client_.create_session(options);
@@ -67,9 +76,22 @@ Json SessionBridge::action(const Json& request) {
     auto finish = [&](const std::string& state, const std::string& error = "") {
         return ledger_.finish(grant_,id,state,session,error);
     };
-    if (create) session = this->create(*target,request,id);
+    if (create) {
+        try {
+            session = this->create(*target,request,id);
+        } catch (const std::exception& error) {
+            LOG_WARN(std::string("[mobile] session not created: ") + error.what());
+            return finish("rejected","setting");
+        }
+    }
     auto entry = open(workspace,session);
     if (!entry) return finish("rejected","denied");
+    if (chat && local_) {
+        const auto sent = submit(*entry,request,id);
+        if (sent.error.empty()) return finish(create || sent.command ? "committed" : "accepted");
+        if (create) registry_.destroy(session,entry.get());
+        return finish("rejected",sent.error);
+    }
     if (chat) {
         UserInput input;
         input.text = content;
@@ -79,10 +101,6 @@ Json SessionBridge::action(const Json& request) {
             return sent.accepted() ? finish("accepted") : finish("rejected","stale_turn");
         }
         if (entry->loop->is_busy() || entry->loop->has_queued_user_work()) return finish("rejected","busy");
-        if (attached && !attach(input,request,*entry)) {
-            if (create) registry_.destroy(session,entry.get());
-            return finish("rejected","bad_request");
-        }
         if (!client_.send_input(session,input)) {
             if (create) registry_.destroy(session,entry.get());
             return finish("rejected","unavailable");

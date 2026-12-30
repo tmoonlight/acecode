@@ -157,6 +157,12 @@ Json SessionBridge::handle(const Json& request) {
             if (text(request,"watch") == watch_) leave();
         } else if (kind == "permission") {
             set_mode(request);
+        } else if (kind == "options") {
+            out.push_back(options(request));
+        } else if (kind == "mention") {
+            out.push_back(mention(request));
+        } else if (kind == "configure") {
+            if (auto refused = configure(request); !refused.is_null()) out.push_back(std::move(refused));
         } else if (kind == "upload") {
             out.push_back(upload(request));
         } else if (kind == "fetch") {
@@ -172,6 +178,9 @@ Json SessionBridge::handle(const Json& request) {
             out.push_back(action(request));
         }
     } catch (...) {
+        // Whoever asked for these waits for this type, not for a conversation error.
+        if (kind == "options") return Json::array({{{"type",kind},{"workspace",text(request,"workspace")},{"error","denied"}}});
+        if (kind == "mention") return Json::array({{{"type","matches"},{"id",text(request,"id")},{"error","denied"}}});
         out.push_back({{"type","error"},{"watch",text(request,"watch")},{"error","bad_request"}});
     }
     return out;

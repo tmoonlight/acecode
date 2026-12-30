@@ -535,8 +535,9 @@ gtest_discover_tests(acecode_unit_tests
 acecode_devkit_deploy_runtime()
 
 if(ACECODE_ENABLE_MOBILE_REMOTE)
-    set_source_files_properties(daemon/mobile/session_bridge_test.cpp daemon/mobile/transport_test.cpp
-        daemon/mobile/local_host_test.cpp
+    # 整个目录都要带上开关:文件里的用例全包在 #ifdef 里,漏一个就悄悄不编。
+    file(GLOB ACECODE_MOBILE_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/daemon/mobile/*_test.cpp)
+    set_source_files_properties(${ACECODE_MOBILE_TEST_SOURCES}
         PROPERTIES COMPILE_DEFINITIONS "ACECODE_ENABLE_MOBILE_REMOTE=1")
     target_link_libraries(acecode_unit_tests PRIVATE ace_mobile_host ace_mobile_core)
 endif()

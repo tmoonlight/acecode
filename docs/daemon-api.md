@@ -46,7 +46,21 @@ project, pinned rows, scheduled tasks and full-access (Yolo) sessions in the
 same order. Opening a session there marks it read on the desktop. Phones can
 switch a session between default, Auto and Yolo, and choose the mode of the
 sessions they create, Auto unless told otherwise. Approvals can be answered on
-the phone when it received the complete request. Launching with `--dangerous`
+the phone when it received the complete request.
+
+The phone's composer offers what the desktop composer offers: model and thinking
+depth, permission mode, context usage, `/` commands and skills, `@` files and
+sessions, goals, swarm modes and experts. The host does not keep rules of its
+own for these. `WebServer::local_request` (`src/apps/web/local_request.cpp`) runs
+the same HTTP routes the desktop uses, inside the process: messages go through
+`POST /api/sessions/:id/messages` or `/turn/steer`, commands through `/commands`,
+settings through `/model`, `/reasoning` and `/expert`. The host builds every such
+request itself after checking the grant, and never forwards a path, route or
+key from or to the phone. Model addresses and API keys are left out of what it
+sends. A narrow relay grant is offered none of it, and text such as
+`/sandbox off` from it stays an ordinary message.
+
+Launching with `--dangerous`
 disables the mobile host. Phones that connect through a public relay keep the
 narrower first-release policy: no Yolo or scheduled sessions, new sessions in
 default mode.

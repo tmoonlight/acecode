@@ -30,6 +30,7 @@
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acecode {
@@ -176,6 +177,13 @@ struct WebServerDeps {
     std::function<void()> sync_channel_platforms;
 };
 
+// WebServer::local_request 的结果。没能执行(服务未启动或正在退出)时 status 为 0。
+struct LocalReply {
+    int status = 0;
+    nlohmann::json body;
+    bool ok() const { return status >= 200 && status < 300; }
+};
+
 class WebServer {
 public:
     explicit WebServer(WebServerDeps deps);
@@ -222,6 +230,11 @@ public:
                                     const std::string& cwd);
     // 新建会话前补上默认模型等偏好,与首页、Alt+N 建会话同一条路。
     void prepare_new_session(SessionOptions& options);
+    // 在进程内走一遍本机的某个 HTTP 接口(local_request.cpp),行为与网页调用完全相同。
+    // 路径与参数必须由调用方自己拼好,不能转交外面来的内容。
+    LocalReply local_request(const std::string& method, const std::string& path,
+                             const std::vector<std::pair<std::string, std::string>>& query = {},
+                             const nlohmann::json& body = nullptr);
     // 会话的「产物」,与摘要面板同一份列表(实现在 routes_session_outputs.cpp)。
     std::vector<SessionOutputFile> session_output_files(const SessionEntry& entry);
 

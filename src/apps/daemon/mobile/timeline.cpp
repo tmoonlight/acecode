@@ -2,18 +2,53 @@
 #include "session/turn_net_diff.hpp"
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace acecode::daemon::presentation {
 using namespace ace::mobile;
-namespace {
-std::string one_line(std::string text) {
+std::string one_line(std::string text, size_t limit) {
     std::replace_if(text.begin(),text.end(),[](unsigned char c) { return c < 0x20; },' ');
-    if (text.size() > 160) {
-        size_t count = 160;
+    if (text.size() > limit) {
+        size_t count = limit;
         while (count && (static_cast<uint8_t>(text[count]) & 0xc0) == 0x80) --count;
         text = text.substr(0,count) + "…";
     }
     return text;
+}
+
+namespace {
+// What the desktop says in these situations (web/src/i18n systemNotice.js).
+// Commands report this way, so without it a command would seem to do nothing.
+Json notice(const Json& payload, const Json& meta) {
+    static const std::map<std::string,std::string> lines = {
+        {"goal_started","目标开始"},{"goal_resumed","目标已恢复"},{"goal_continuing","继续执行目标"},{"goal_overview","目标"},
+        {"goal_updated","目标已更新"},{"goal_paused","目标已暂停"},{"goal_cleared","目标已清除"},{"goal_missing","尚未设置目标"},
+        {"goal_inactive","目标当前未运行"},{"goal_complete","目标已完成"},{"goal_budget_reached","目标的 token 预算已用尽，自动继续已停止"},
+        {"goal_usage_limited","服务商用量已达上限，目标已暂停自动继续"},{"goal_blocked","本轮执行出错，目标已停止自动继续"},
+        {"goal_error","目标操作失败"},{"goal_unavailable","目标存储不可用"},{"goal_invalid_budget","目标 token 预算必须是正整数，可使用 K 或 M 后缀"},
+        {"goal_invalid_objective","目标内容无效"},{"plan_enabled","计划模式已启用"},{"iteration_limit","已达到执行轮数上限，自动执行已停止"},
+        {"init_started","正在分析代码库并编写 AGENTS.md"},{"init_exists","AGENTS.md 已存在，未配置模型，无法自动改进"},
+        {"init_created","已创建 AGENTS.md（离线框架）"},{"init_failed","无法写入 AGENTS.md"},{"response_truncated","本回复因长度上限被截断，内容可能不完整"},
+        {"memory_flush_done","记忆整理完成"}};
+    static const std::set<std::string> verbatim = {"lsp_status","sandbox_status","memory_status","swarm_status","advisor_status"};
+    const auto body = text(payload,"content");
+    if (flag(meta,"compact_notice")) {
+        // Every stage of one compaction updates the same row.
+        const auto stage = text(meta,"compact_notice_stage");
+        return {{"id","compact:" + text(meta,"compact_notice_id",text(payload,"id"))},{"kind","status"},
+                {"text",flag(meta,"compact_notice_complete") ? "上下文已压缩" : stage == "error" ? "上下文压缩失败" : "正在压缩上下文"}};
+    }
+    const auto told = meta.value("system_notice",Json::object());
+    const auto code = text(told,"code");
+    const auto line = lines.find(code);
+    if (line == lines.end() && !verbatim.count(code)) return {};
+    auto shown = line == lines.end() ? body : line->second;
+    const auto params = told.is_object() ? told.value("params",Json::object()) : Json::object();
+    auto detail = text(params,"objective",text(params,"error"));
+    if (params.is_object() && params.contains("goal")) detail = text(params.at("goal"),"objective",detail);
+    if (line != lines.end() && !detail.empty()) shown += "：" + one_line(detail,600);
+    if (shown.empty()) return {};
+    return {{"id",text(payload,"id",digest(shown))},{"kind","status"},{"text",shown.substr(0,shown.size() <= 16384 ? shown.size() : 0)}};
 }
 
 // What a finished tool did and to what, on one line: "新建 hello.py".
@@ -65,6 +100,7 @@ Json message(const Json& payload) {
     const auto meta = payload.value("metadata",Json::object());
     if (meta.contains("turn_net_diff")) return review(meta.at("turn_net_diff"));
     if (flag(meta,"hidden_goal_context") || flag(meta,"hidden") || flag(payload,"is_meta")) return {};
+    if (role == "system") return notice(payload,meta);
     const bool tool = role == "tool" || flag(payload,"is_tool");
     if (!tool && role != "assistant" && role != "user" && role != "error") return {};
     auto body = text(meta,"display_text",text(payload,"content"));

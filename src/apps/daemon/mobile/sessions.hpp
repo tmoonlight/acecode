@@ -87,7 +87,18 @@ private:
     struct Upload { std::string name, mime, bytes; uint64_t size = 0; };
     std::map<std::string,Upload> uploads_;
     Json upload(const Json&);
-    bool attach(UserInput&, const Json& request, const SessionEntry&);
+    std::optional<Json> store(const Json& ids, const SessionEntry&);
+    // The bottom of the composer: model, depth, swarm, expert, goal and usage.
+    std::string controls_;
+    Json goal_;
+    bool goal_due_ = true;
+    Clock::time_point controls_due_{};
+    struct Sent { std::string error; bool command = false; };
+    Json options(const Json&);
+    Json mention(const Json&);
+    Json configure(const Json&);
+    Json controls(const SessionEntry&);
+    Sent submit(const SessionEntry&, const Json& request, const std::string& id);
     std::string message_scope_;
     Json scoped(Json row);
     void read_history(SessionEntry&);
