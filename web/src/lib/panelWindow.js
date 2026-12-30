@@ -18,7 +18,7 @@ export const PANEL_WINDOW_CHANNEL = 'acecode.panel-window.v1';
 // 桌面壳在面板窗口被关掉后发给主页面 / 关掉之前发给面板页面的事件。
 export const PANEL_WINDOW_CLOSED_EVENT = 'acecode:panel-window-closed';
 export const PANEL_WINDOW_CLOSING_EVENT = 'acecode:panel-window-closing';
-// 面板页面发给桌面壳的消息(Windows 走 chrome.webview,macOS 走 messageHandlers)。
+// 面板页面发给桌面壳的消息(Windows / Linux 走 chrome.webview,macOS 走 messageHandlers)。
 export const PANEL_WINDOW_NATIVE_CLOSE = 'acecode:panel-window:close:v1';
 export const PANEL_WINDOW_NATIVE_FOCUS = 'acecode:panel-window:focus:v1';
 export { PANEL_WINDOW_MAC_HANDLER };
@@ -142,7 +142,8 @@ export function panelWindowTarget(hostId) {
 }
 
 // 桌面壳要自己声明「会把这种 window.open 承接成独立窗口」才算支持:旧版桌面壳会把新窗口
-// 交给系统浏览器(那边和主窗口不是同一份浏览器数据,通道不通),Linux 桌面壳不承接。
+// 交给系统浏览器(那边和主窗口不是同一份浏览器数据,通道不通),Linux 桌面壳只在用
+// Chromium 显示界面时承接。
 // 安卓 App 只有一个全屏页面。普通浏览器直接用浏览器自己的弹出窗口。
 export function canOpenPanelWindow(win = typeof window !== 'undefined' ? window : undefined) {
   if (!win || isPanelWindow(win)) return false;

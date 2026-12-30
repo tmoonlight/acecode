@@ -9,6 +9,7 @@ import {
   PANEL_WINDOW_STATE_EVENT,
   normalizePanelWindowState,
   panelWindowChromePlatform,
+  panelWindowDragArea,
   postPanelWindowCommand,
 } from '../lib/panelWindowChrome.js';
 import { FramelessResizeHandles } from './FramelessResizeHandles.jsx';
@@ -20,7 +21,7 @@ const PANEL_WINDOW_COMMANDS = Object.freeze({
   toggleMaximize: () => postPanelWindowCommand('toggle-maximize'),
 });
 
-// platform:'windows' | 'macos' | ''(系统标题栏还在,不画);state:窗口是否最大化 / 全屏;
+// platform:'windows' | 'macos' | 'linux' | ''(系统标题栏还在,不画);state:窗口是否最大化 / 全屏;
 // chrome:交给页签栏的拖动接口(没有自绘标题条时为 null)。
 export function usePanelWindowChrome() {
   const platform = useMemo(() => panelWindowChromePlatform(), []);
@@ -32,6 +33,13 @@ export function usePanelWindowChrome() {
     window.addEventListener(PANEL_WINDOW_STATE_EVENT, onState);
     postPanelWindowCommand('state');
     return () => window.removeEventListener(PANEL_WINDOW_STATE_EVENT, onState);
+  }, [platform]);
+
+  useEffect(() => {
+    const shell = platform === 'linux' ? window.__webview__ : null;
+    if (!shell) return undefined;
+    shell.getDragArea = (event) => panelWindowDragArea(event.target, isInteractiveTarget(event.target));
+    return () => { shell.getDragArea = null; };
   }, [platform]);
 
   const chrome = useMemo(() => (platform ? {
@@ -53,7 +61,7 @@ export function PanelWindowControls({ platform, state, onDock }) {
       className="ace-panel-window-controls"
       isMaximized={state.maximized}
       commands={{ ...PANEL_WINDOW_COMMANDS, close: onDock }}
-      captionButtons={platform === 'windows'}
+      captionButtons={platform !== 'macos'}
     >
       <PanelWindowButton action={{ kind: 'dock', onClick: onDock }} className="ace-window-control" size={14} />
     </WindowControls>
@@ -82,7 +90,7 @@ const RESIZE_BRIDGE = Object.freeze({
 });
 
 // Windows:网页控件盖住了整个客户区,顶边和四角的缩放命中要页面自己接(与主窗口同理)。
-// macOS 的窗口边缘由系统处理。
+// macOS 的窗口边缘由系统处理,Linux 由桌面壳处理。
 export function PanelWindowResizeHandles({ platform, state }) {
   if (platform !== 'windows') return null;
   return (

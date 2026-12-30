@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <exception>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -96,9 +97,12 @@ std::int64_t steady_now_ms() {
 //
 // 只在 GTK 主线程读写;钩子装上后不拆(别的代码可能又接在它后面),没有目标时原样放行。
 struct ClientMessageTap {
+    using Target = std::function<void(const xcb_client_message_event_t&)>;
+
     WireToEventHandler previous = nullptr;
     Display* display = nullptr;
-    Window window = 0;
+    // 我们的每个顶层窗口各把消息交给谁。
+    std::map<Window, Target> targets;
     Engine* engine = nullptr;
     Atom protocols = 0;
     Atom take_focus = 0;
@@ -109,7 +113,9 @@ ClientMessageTap g_client_messages;
 Bool tap_client_message(Display* display, XEvent* event, xEvent* wire) {
     auto& tap = g_client_messages;
     if (!tap.previous(display, event, wire)) return False;
-    if (!tap.engine || display != tap.display || event->xclient.window != tap.window) return True;
+    if (!tap.engine || display != tap.display || !tap.targets.count(event->xclient.window)) {
+        return True;
+    }
     const auto& message = event->xclient;
     const bool wanted = message.message_type == tap.protocols
         ? static_cast<Atom>(message.data.l[0]) == tap.take_focus
@@ -126,16 +132,17 @@ Bool tap_client_message(Display* display, XEvent* event, xEvent* wire) {
     }
     // Xlib 正在解码,不能在这里再发请求。
     tap.engine->dispatch([copy] {
-        if (g_client_messages.engine) g_client_messages.engine->handle_client_message(copy);
+        const auto target = g_client_messages.targets.find(copy.window);
+        if (target != g_client_messages.targets.end()) target->second(copy);
     });
     return False;
 }
 
-void watch_client_messages(GdkWindow* window) {
+void watch_client_messages(GdkWindow* window, ClientMessageTap::Target target) {
     auto& tap = g_client_messages;
     Display* display = GDK_WINDOW_XDISPLAY(window);
     const auto atom = [display](const char* name) { return XInternAtom(display, name, False); };
-    tap.window = GDK_WINDOW_XID(window);
+    tap.targets[GDK_WINDOW_XID(window)] = std::move(target);
     tap.protocols = atom("WM_PROTOCOLS");
     tap.take_focus = atom("WM_TAKE_FOCUS");
     tap.drag_and_drop = {atom("XdndEnter"), atom("XdndPosition"), atom("XdndStatus"),
@@ -145,11 +152,48 @@ void watch_client_messages(GdkWindow* window) {
     tap.previous = XESetWireToEvent(display, ClientMessage, tap_client_message);
 }
 
+using NativeWindow = acecode_chromium_webview::detail::chromium_window;
+
+// GtkWindow 交给浏览器用之前的准备。返回 0 表示它不是 X11 窗口。
+xcb_window_t prepare_native_window(GtkWidget* window, ClientMessageTap::Target target) {
+    GdkWindow* native = gtk_widget_get_window(window);
+    if (!GDK_IS_X11_WINDOW(native)) return 0;
+    watch_client_messages(native, std::move(target));
+    // 浏览器用的是另一条 X11 连接,确保它看得到这个窗口。
+    gdk_display_sync(gdk_window_get_display(native));
+    return static_cast<xcb_window_t>(GDK_WINDOW_XID(native));
+}
+
+// 主窗口之外的窗口,按 GtkWindow 查。引擎没了之后 engine 为空。
+struct ChromiumWindows {
+    Engine* engine = nullptr;
+    std::map<void*, std::weak_ptr<NativeWindow>> windows;
+};
+
+class ChromiumWindow final : public LinuxChromiumWindow {
+public:
+    explicit ChromiumWindow(std::shared_ptr<NativeWindow> window) : window_(std::move(window)) {}
+
+    void navigate(const std::string& url) override { window_->navigate(url); }
+    void reload() override { window_->send_cdp_command("Page.reload"); }
+    void eval(const std::string& js) override { window_->eval(js); }
+    void activate() override {
+        window_->show();
+        window_->focus();
+    }
+    void set_background_color(std::uint32_t rgb) override { window_->set_background_color(rgb); }
+    void close() override { window_->close(); }
+
+private:
+    std::shared_ptr<NativeWindow> window_;
+};
+
 class ChromiumView final : public LinuxChromiumView {
 public:
     using View = acecode_chromium_webview::detail::chromium_view;
 
-    explicit ChromiumView(std::shared_ptr<View> view) : view_(std::move(view)) {}
+    ChromiumView(std::shared_ptr<View> view, std::shared_ptr<ChromiumWindows> windows)
+        : view_(std::move(view)), windows_(std::move(windows)) {}
     ~ChromiumView() override { close(); }
 
     void send_command(const std::string& method, const std::string& params_json,
@@ -169,6 +213,14 @@ public:
     }
     void set_closed_handler(std::function<void()> handler) override {
         view_->set_closed_handler(std::move(handler));
+    }
+    void move_to_window(void* window) override {
+        if (!windows_->engine) return;
+        const auto found = windows_->windows.find(window);
+        const auto target =
+            found == windows_->windows.end() ? nullptr : found->second.lock();
+        if (target) target->adopt_view(*view_);
+        else windows_->engine->adopt_view(*view_);
     }
     void set_bounds(int x, int y, int width, int height) override {
         view_->set_bounds(x, y, width, height);
@@ -200,6 +252,7 @@ public:
 
 private:
     std::shared_ptr<View> view_;
+    std::shared_ptr<ChromiumWindows> windows_;
     bool closed_ = false;
 };
 
@@ -208,6 +261,8 @@ private:
 struct LinuxChromiumWebview::Impl {
     ~Impl() {
         g_client_messages.engine = nullptr;
+        g_client_messages.targets.clear();
+        windows->engine = nullptr;
         if (window) {
             gtk_widget_hide(window);
             gdk_display_flush(gtk_widget_get_display(window));
@@ -227,15 +282,17 @@ struct LinuxChromiumWebview::Impl {
             gtk_window_set_accept_focus(GTK_WINDOW(window), FALSE);
             gtk_widget_realize(window);
         }
-        GdkWindow* native = gtk_widget_get_window(window);
-        if (!GDK_IS_X11_WINDOW(native)) return 0;
-        watch_client_messages(native);
-        // 浏览器用的是另一条 X11 连接,确保它看得到这个窗口。
-        gdk_display_sync(gdk_window_get_display(native));
-        return static_cast<xcb_window_t>(GDK_WINDOW_XID(native));
+        return prepare_native_window(window, [windows = windows](const auto& message) {
+            if (windows->engine) windows->engine->handle_client_message(message);
+        });
     }
 
-    void on_page_event(const std::string& method) {
+    void on_page_event(const std::string& method, const std::string& params) {
+        if (method == "Page.frameNavigated" && navigated) {
+            const auto frame = nlohmann::json::parse(params, nullptr, false).value(
+                "frame", nlohmann::json::object());
+            if (!frame.contains("parentId")) navigated(frame.value("url", std::string{}));
+        }
         if (method != "Inspector.targetCrashed") return;
         const auto action =
             recovery.on_failure(RendererFailure::RenderProcessExited, steady_now_ms());
@@ -259,6 +316,8 @@ struct LinuxChromiumWebview::Impl {
     GtkWidget* window = nullptr;
     // 引擎持有的回调都借用这个 Impl;析构函数先放掉引擎,之后不会再有回调。
     std::unique_ptr<Engine> engine;
+    std::shared_ptr<ChromiumWindows> windows = std::make_shared<ChromiumWindows>();
+    std::function<void(const std::string&)> navigated;
     std::function<void()> browser_gone;
     std::function<void()> after_exit;
     RendererRecoveryTracker recovery;
@@ -334,6 +393,7 @@ std::unique_ptr<LinuxChromiumWebview> LinuxChromiumWebview::create(bool debug) {
     }
     auto& engine = *impl->engine;
     g_client_messages.engine = &engine;
+    impl->windows->engine = &engine;
     LOG_INFO("[desktop] using " + engine.browser_version() + " from " +
              engine.browser().executable + ", started in " +
              std::to_string(steady_now_ms() - started) + " ms");
@@ -342,8 +402,8 @@ std::unique_ptr<LinuxChromiumWebview> LinuxChromiumWebview::create(bool debug) {
         const auto opened = open_external_url(url);
         if (!opened.ok) LOG_WARN("[desktop] could not open a new window: " + opened.error);
     });
-    engine.set_cdp_event_handler([self](const std::string& method, const std::string&) {
-        self->on_page_event(method);
+    engine.set_cdp_event_handler([self](const std::string& method, const std::string& params) {
+        self->on_page_event(method, params);
     });
     engine.set_browser_gone_handler([self] {
         LOG_ERROR("[desktop] the Chromium process is gone");
@@ -382,6 +442,8 @@ void LinuxChromiumWebview::navigate(const std::string& url) {
         impl_->set_permission(origin, "microphone", "granted");
         impl_->set_permission(origin, "camera", "denied");
         impl_->set_permission(origin, "clipboard-read", "granted");
+        // 放映幻灯片时要知道第二块屏幕在哪。
+        impl_->set_permission(origin, "window-management", "granted");
     }
     impl_->engine->navigate(url);
 }
@@ -425,11 +487,62 @@ void LinuxChromiumWebview::create_view(
     options.profile = profile;
     options.disable_browser_shortcuts = true;
     const auto created = impl_->engine->create_view(options,
-        [handler](const std::shared_ptr<ChromiumView::View>& view) {
+        [handler, windows = impl_->windows](const std::shared_ptr<ChromiumView::View>& view) {
             if (view) view->set_visible(false);
-            handler(view ? std::make_shared<ChromiumView>(view) : nullptr);
+            handler(view ? std::make_shared<ChromiumView>(view, windows) : nullptr);
         });
     if (!created.ok()) handler(nullptr);
+}
+
+void LinuxChromiumWebview::create_window(
+    const LinuxChromiumWindowOptions& options, LinuxChromiumWindowEvents events,
+    std::function<void(std::shared_ptr<LinuxChromiumWindow>)> handler) {
+    // 窗口建好之前发来的消息没有人要;建好之后一定先于销毁 GtkWindow 收到 closed。
+    const auto current = std::make_shared<std::weak_ptr<NativeWindow>>();
+    acecode_chromium_webview::detail::chromium_window_options native;
+    native.window = prepare_native_window(GTK_WIDGET(options.window),
+        [current](const xcb_client_message_event_t& message) {
+            if (const auto window = current->lock()) window->handle_client_message(message);
+        });
+    if (native.window == 0) return handler(nullptr);
+    native.url = options.url;
+    native.frameless = options.frameless;
+    native.disable_browser_shortcuts = true;
+    // 与另外两个平台一样,拖文件进来什么都不做(里面的网页视图照常接收)。
+    native.accepts_drops = false;
+    native.scripts = options.scripts;
+    const auto forget = [gtk_window = options.window, id = native.window, windows = impl_->windows] {
+        g_client_messages.targets.erase(id);
+        windows->windows.erase(gtk_window);
+    };
+    const auto created = impl_->engine->create_window(native,
+        [current, forget, handler, events = std::move(events), gtk_window = options.window,
+         windows = impl_->windows](const std::shared_ptr<NativeWindow>& window) {
+            if (!window) {
+                forget();
+                return handler(nullptr);
+            }
+            *current = window;
+            windows->windows[gtk_window] = window;
+            window->set_message_handler(events.message);
+            window->set_new_window_handler(events.new_window);
+            window->set_event_handler(events.page_event);
+            window->set_closed_handler([forget, closed = events.closed] {
+                forget();
+                if (closed) closed();
+            });
+            // 关窗由 GTK 的 delete-event 通知,走不到这里。
+            window->set_close_handler([] {});
+            handler(std::make_shared<ChromiumWindow>(window));
+        });
+    if (!created.ok()) {
+        forget();
+        handler(nullptr);
+    }
+}
+
+void LinuxChromiumWebview::set_navigated_handler(std::function<void(const std::string&)> handler) {
+    impl_->navigated = std::move(handler);
 }
 
 std::string LinuxChromiumWebview::user_data_path() const {

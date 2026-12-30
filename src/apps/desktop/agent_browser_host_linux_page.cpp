@@ -154,6 +154,7 @@ void AgentBrowserHost::Impl::start_page(const PagePtr& page,
 
 void AgentBrowserHost::Impl::page_ready(const PagePtr& page) {
     page->webview = std::move(page->starting);
+    page->webview->move_to_window(surface.current());
     page->starting.reset();
     // 视图自带的初始页不算历史。
     page->webview->send_command("Page.resetNavigationHistory", "{}");

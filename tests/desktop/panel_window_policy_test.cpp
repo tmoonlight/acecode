@@ -30,6 +30,7 @@ using acecode::desktop::panel_window_state_script;
 using acecode::desktop::panel_window_title;
 using acecode::desktop::panel_window_is_slide_show;
 using acecode::desktop::panel_window_wants_custom_chrome;
+using acecode::desktop::parse_panel_window_features;
 using acecode::desktop::parse_panel_window_mac_message;
 using acecode::desktop::parse_panel_window_message;
 using acecode::desktop::place_panel_window;
@@ -231,14 +232,36 @@ TEST(PanelWindowChromeTest, OnlyAnExplicitRequestRemovesTheSystemTitleBar) {
     EXPECT_EQ(panel_window_request_id(kMain, base + "?ace_panel=host01&ace_panel_chrome=1"), "host01");
 }
 
+// 场景:Linux 上 window.open 的第三个参数由桌面壳自己解析(把页签拖出窗口时带 left / top)。
+// 期望:取出四个数,允许负坐标和空格;认不出的项、不是整数的值当作没给。
+TEST(PanelWindowFeaturesTest, ParsesTheFeatureString) {
+    const auto features =
+        parse_panel_window_features("popup=1,noopener=1,width=980,height=760,left=-1200,top=40");
+    EXPECT_EQ(features.width, 980);
+    EXPECT_EQ(features.height, 760);
+    EXPECT_EQ(features.left, -1200);
+    EXPECT_EQ(features.top, 40);
+
+    const auto spaced = parse_panel_window_features(" width = 300 , height=12px, top=, left");
+    EXPECT_EQ(spaced.width, 300);
+    EXPECT_FALSE(spaced.height);
+    EXPECT_FALSE(spaced.top);
+    EXPECT_FALSE(spaced.left);
+
+    EXPECT_FALSE(parse_panel_window_features("").width);
+    EXPECT_FALSE(parse_panel_window_features("width=99999999999999999999").width);
+}
+
 // 场景:窗口建成没有标题栏之后,原生告诉页面「可以画自己的标题条」以及窗口当前的状态。
-// 期望:标记脚本只认两个平台名(别的不注入,页面就不画);状态脚本带着最大化 / 全屏两个布尔值。
+// 期望:标记脚本只认三个平台名(别的不注入,页面就不画);状态脚本带着最大化 / 全屏两个布尔值。
 TEST(PanelWindowChromeTest, BuildsTheMarkerAndStateScripts) {
     EXPECT_EQ(panel_window_chrome_init_script("windows"),
               "window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows';");
     EXPECT_EQ(panel_window_chrome_init_script("macos"),
               "window.__ACECODE_PANEL_WINDOW_CHROME__ = 'macos';");
-    EXPECT_TRUE(panel_window_chrome_init_script("linux").empty());
+    EXPECT_EQ(panel_window_chrome_init_script("linux"),
+              "window.__ACECODE_PANEL_WINDOW_CHROME__ = 'linux';");
+    EXPECT_TRUE(panel_window_chrome_init_script("bsd").empty());
     EXPECT_TRUE(panel_window_chrome_init_script("';alert(1);'").empty());
 
     EXPECT_EQ(panel_window_state_script(true, false),

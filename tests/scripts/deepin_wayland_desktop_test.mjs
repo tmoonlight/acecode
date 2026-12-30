@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Deepin 25 的 Wayland 会话里跑桌面版的安装包:界面用 Chromium 显示,侧边栏能开网页。
+// Deepin 25 的 Wayland 会话里跑桌面版的安装包:界面用 Chromium 显示,侧边栏能开网页,详情面板
+// 能拉出成独立窗口。
 //
 // 用法(要 root、mmdebstrap、Node 22 以上;x64 与 ARM64 都行,用本机架构):
 //   sudo node tests/scripts/deepin_wayland_desktop_test.mjs --package acecode-linux-deepin-arm64.tar.gz
@@ -149,8 +150,8 @@ const input = (...argv) => run({ DISPLAY: screen.display }, 'xdotool', ...argv);
 const windows = () => (run(session, 'xprop', '-root', '_NET_CLIENT_LIST').match(/0x[0-9a-f]+/g) || [])
   .filter((id) => /acecode/i.test(run(session, 'xprop', '-id', id, 'WM_CLASS')) && !/SPLASH/.test(run(session, 'xprop', '-id', id, '_NET_WM_WINDOW_TYPE')));
 
-function geometry() {
-  const info = run(session, 'xwininfo', '-id', windows()[0]);
+function geometry(id = windows()[0]) {
+  const info = run(session, 'xwininfo', '-id', id);
   const number = (key) => Number(info.match(new RegExp(`${key}:\\s+(-?\\d+)`))[1]);
   return { x: number('Absolute upper-left X'), y: number('Absolute upper-left Y'), width: number('Width'), height: number('Height') };
 }
@@ -203,29 +204,48 @@ const check = (name, passed, detail = '') => {
   console.log(`${passed ? 'PASS' : 'FAIL'} ${name}${detail === '' ? '' : `  (${detail})`}`);
 };
 
+// 模型服务:什么都答一句,有了会话才能把详情面板拉出去。
+function answer(request, response) {
+  let body = '';
+  request.on('data', (chunk) => { body += chunk; });
+  request.on('end', () => {
+    const message = { role: 'assistant', content: 'fixture answer' };
+    const reply = (choice) => JSON.stringify({ id: 'x', model: 'm', choices: [{ index: 0, ...choice }] });
+    if (!JSON.parse(body).stream) return response.end(reply({ message, finish_reason: 'stop' }));
+    response.setHeader('content-type', 'text/event-stream');
+    return response.end(`data: ${reply({ delta: message, finish_reason: null })}\n\ndata: ${reply({ delta: {}, finish_reason: 'stop' })}\n\ndata: [DONE]\n\n`);
+  });
+}
+
 async function main() {
-  const site = http.createServer((request, response) => response.end(`<!doctype html><title>${request.url.slice(1)}</title>
+  const site = http.createServer((request, response) => (request.method === 'POST' ? answer(request, response) : response.end(`<!doctype html><title>${request.url.slice(1)}</title>
     <body style="margin:0;background:#cde7d0"><button onclick="document.title='clicked '+event.isTrusted"
-    style="margin:40px 20px">button</button><input></body>`));
+    style="margin:40px 20px">button</button><input></body>`)));
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${site.address().port}`;
-  const ui = (expression) => evaluate((url) => /^http:\/\/127\.0\.0\.1/.test(url) && !url.startsWith(origin), expression);
+  write('.acecode/config.json', JSON.stringify({ provider: 'openai',
+    openai: { base_url: `${origin}/v1`, api_key: 'x', model: 'm' }, upgrade: { auto_update: false } }));
+  const ours = (url) => /^http:\/\/127\.0\.0\.1/.test(url) && !url.startsWith(origin);
+  const ui = (expression) => evaluate((url) => ours(url) && !url.includes('ace_panel='), expression);
+  const panel = (expression) => evaluate((url) => ours(url) && url.includes('ace_panel='), expression);
   const page = (expression) => evaluate((url) => url.startsWith(origin), expression);
   // 元素中心在屏幕上的位置。测试用的浏览器在页面上方可能有提示条,用内外高度差减掉。
-  const center = async (selector) => {
-    const spot = await ui(`(() => { const box = (${selector}).getBoundingClientRect();
+  // where 是元素所在的页面,id 是那个页面的窗口。
+  const center = async (selector, where = ui, id = windows()[0]) => {
+    const spot = await where(`(() => { const box = (${selector}).getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 + outerHeight - innerHeight, scale: devicePixelRatio }; })()`);
-    const frame = geometry();
+    const frame = geometry(id);
     return [frame.x + spot.x * spot.scale, frame.y + spot.y * spot.scale];
   };
   const button = (label) => `[...document.querySelectorAll('button')].find((item) => item.offsetParent
     && (item.getAttribute('aria-label') || item.title || '').includes('${label}'))`;
-  const inPage = async (selector) => {
-    const area = await ui(`(() => { const box = document.querySelector('.ace-agent-browser-native-viewport').getBoundingClientRect();
+  const viewport = "document.querySelector('.ace-agent-browser-native-viewport')";
+  const inPage = async (selector, where = ui, id = windows()[0]) => {
+    const area = await where(`(() => { const box = ${viewport}.getBoundingClientRect();
       return { x: box.x, y: box.y + outerHeight - innerHeight, scale: devicePixelRatio }; })()`);
     const spot = await page(`(() => { const box = document.querySelector('${selector}').getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 + outerHeight - innerHeight }; })()`);
-    const frame = geometry();
+    const frame = geometry(id);
     return [frame.x + (area.x + spot.x) * area.scale, frame.y + (area.y + spot.y) * area.scale];
   };
 
@@ -247,6 +267,10 @@ async function main() {
   const typed = await ui("document.querySelector('[contenteditable=true]').innerText");
   check('typing in the composer', typed.includes('hello deepin'), typed);
 
+  input('key', 'Return');
+  await until(() => ui("document.body.innerText.includes('fixture answer')"), 'the conversation');
+  await sleep(1000);
+
   await click(...await center(button('打开浏览器')));
   await until(() => ui("!!document.querySelector('input.ace-agent-browser-address')"), 'the sidebar browser');
   await sleep(1500);
@@ -267,13 +291,48 @@ async function main() {
   const value = await page("document.querySelector('input').value");
   check('typing in the web page', value === 'typed here', value);
 
+  await click(...await center(button('在新窗口中打开')));
+  const pulled = await until(() => windows().length === 2 && windows()[1], 'the panel in its own window');
+  await until(() => panel(`!!${viewport}`), 'the web page in the panel window');
+  await sleep(1500);
+  const [px, py] = await inPage('button', panel, pulled);
+  const separate = screenshot('3-panel');
+  check('the panel window shows the web page', pixel(separate, Math.round(px), Math.round(py) - 30) === 'cde7d0', pixel(separate, Math.round(px), Math.round(py) - 30));
+  await click(...await inPage('input', panel, pulled));
+  input('type', '--delay', '30', ' again');
+  await sleep(400);
+  const more = await page("document.querySelector('input').value");
+  check('typing in the panel window', more === 'typed here again', more);
+  const from = geometry(pulled);
+  const [gx, gy] = await center("document.querySelector('.ace-preview-details-drag-gap')", panel, pulled);
+  input('mousemove', Math.round(gx) - 4, Math.round(gy));
+  await sleep(100);
+  input('mousemove', Math.round(gx), Math.round(gy));
+  await sleep(200);
+  input('mousedown', 1);
+  for (let step = 1; step <= 10; step += 1) {
+    input('mousemove', Math.round(gx) + step * 8, Math.round(gy) + step * 5);
+    await sleep(40);
+  }
+  input('mouseup', 1);
+  await sleep(800);
+  const to = geometry(pulled);
+  check('dragging the panel window', Math.abs(to.x - from.x - 80) < 20 && Math.abs(to.y - from.y - 50) < 20, `${to.x - from.x},${to.y - from.y}`);
+  await click(...await center(button('放回主窗口'), panel, pulled));
+  await until(() => windows().length === 1, 'the panel to go back');
+  await until(() => ui(`!!${viewport}`), 'the web page in the main window');
+  await sleep(1000);
+  await page("document.title = 'back'");
+  await click(...await inPage('button'));
+  check('the web page is back in the main window', await page('document.title') === 'clicked true', await page('document.title'));
+
   const before = geometry();
   await click(...await center("document.querySelectorAll('.ace-window-control')[1]"));
   await sleep(1500);
   const large = geometry();
   const fits = async () => page('innerWidth').then(async (width) => Math.abs(width - await ui("Math.round(document.querySelector('.ace-agent-browser-native-viewport').getBoundingClientRect().width)")) <= 1);
   check('maximize', large.width === screen.width && await fits(), `${large.width}x${large.height}`);
-  screenshot('3-maximized');
+  screenshot('4-maximized');
   await click(...await center("document.querySelectorAll('.ace-window-control')[1]"));
   await sleep(1500);
   check('restore', geometry().width === before.width && await fits(), `${geometry().width}x${geometry().height}`);

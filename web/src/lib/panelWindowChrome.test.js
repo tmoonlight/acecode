@@ -4,6 +4,7 @@ import {
   isPanelWindowCommand,
   normalizePanelWindowState,
   panelWindowChromePlatform,
+  panelWindowDragArea,
   panelWindowNativeMessage,
   postPanelWindowCommand,
 } from './panelWindowChrome.js';
@@ -20,13 +21,14 @@ function run(name, fn) {
 
 // 触发场景:面板页面启动时判断「窗口有没有系统标题栏」。桌面壳把窗口建成无标题栏后才注入标记;
 //           旧桌面壳、普通浏览器的弹出窗口没有这个标记。
-// 期望行为:只认 'windows' / 'macos' 两个值;没有标记或是别的值都当作还带着系统标题栏。
+// 期望行为:只认三个平台名;没有标记或是别的值都当作还带着系统标题栏。
 // 回归表现:窗口上有系统标题栏,页面又画了一排自己的窗口按钮(双标题栏)。
 run('只有桌面壳注入了标记才画自己的标题条', () => {
   assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: 'windows' }), 'windows');
   assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: 'macos' }), 'macos');
   assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: true }), '');
-  assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: 'linux' }), '');
+  assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: 'linux' }), 'linux');
+  assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_CHROME__: 'bsd' }), '');
   // 桌面壳承接了面板窗口、但没有去掉系统标题栏(旧版本)。
   assert.equal(panelWindowChromePlatform({ __ACECODE_PANEL_WINDOW_NATIVE__: true }), '');
   assert.equal(panelWindowChromePlatform({}), '');
@@ -68,6 +70,19 @@ run('窗口命令按平台各走各的通道', () => {
   // 通道自己抛错(页面正在卸载)也不往外抛。
   const broken = { chrome: { webview: { postMessage: () => { throw new Error('gone'); } } } };
   assert.equal(postPanelWindowCommand('drag', broken), false);
+});
+
+// 触发场景:Linux 桌面壳里鼠标移到面板窗口的标题条上(按下之前就要知道能不能拖)。
+// 期望行为:标题条的空白处报出整条标题条;页签、按钮、标题条以外的地方不能拖。
+// 回归表现:按住页签栏空白处拖不动窗口,或者点页签变成了拖窗口。
+run('Linux 上鼠标移到标题条空白处就报出能拖的那一块', () => {
+  const strip = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 36 }) };
+  const inStrip = { closest: (selector) => (selector.includes('.ace-preview-details-tabs[data-window-chrome]') ? strip : null) };
+  assert.deepEqual(panelWindowDragArea(inStrip), { left: 0, top: 0, width: 900, height: 36 });
+  assert.equal(panelWindowDragArea(inStrip, true), null);
+  assert.equal(panelWindowDragArea({ closest: () => null }), null);
+  assert.equal(panelWindowDragArea({ closest: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) }) }), null);
+  assert.equal(panelWindowDragArea(null), null);
 });
 
 // 触发场景:桌面壳推来窗口状态(最大化 / 全屏)。

@@ -43,7 +43,7 @@ function parseReply(raw) {
   try { return JSON.parse(String(raw)); } catch { return null; }
 }
 
-// 两个平台的通道:Windows 是 chrome.webview 的双向消息,macOS 是带回复的 messageHandlers。
+// 各平台的通道:Windows / Linux 是 chrome.webview 的双向消息,macOS 是带回复的 messageHandlers。
 function panelTransport(win) {
   const mac = win?.webkit?.messageHandlers?.[PANEL_AGENT_BROWSER_MAC_HANDLER];
   if (typeof mac?.postMessage === 'function') {

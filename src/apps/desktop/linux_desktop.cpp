@@ -9,6 +9,7 @@
 
 #include <gtk/gtk.h>
 
+#include <memory>
 #include <vector>
 
 // X11 头文件定义了 None / Status 等宏,放在所有 ACECode 头文件之后。
@@ -28,47 +29,6 @@ enum class LinuxWindowPositionSource { Frame, ClientOrigin };
 // 摆放迟迟没生效(窗口管理器另行摆放或用户立刻拖动)时,超过这么多次采样就按框架口径记。
 constexpr int kMaxPositionCalibrationSamples = 10;
 
-// 主窗口位置记忆。只在 GTK 主线程读写;窗口销毁后 window 置空,保留最后一次记下的值。
-struct LinuxWindowBoundsMemory {
-    GtkWindow* window = nullptr;
-    // 只有 X11(含 XWayland)能读写窗口位置;Wayland 由合成器摆放,只记尺寸。
-    bool positionable = false;
-    guint sample_source = 0;
-    std::optional<WindowRect> normal;
-    bool maximized = false;
-    // 首次摆放请求的位置;口径定下来之前不采样,免得把摆放前的旧位置记下。
-    std::optional<WindowRect> requested;
-    int calibration_samples = 0;
-    LinuxWindowPositionSource source = LinuxWindowPositionSource::Frame;
-};
-LinuxWindowBoundsMemory g_window_bounds;
-
-// 返回 false 表示摆放还没生效,这次不记。
-bool calibrate_linux_window_position(GdkWindow* gdk_window, int* x, int* y) {
-    auto& memory = g_window_bounds;
-    int frame_x = 0;
-    int frame_y = 0;
-    int origin_x = 0;
-    int origin_y = 0;
-    gtk_window_get_position(memory.window, &frame_x, &frame_y);
-    gdk_window_get_origin(gdk_window, &origin_x, &origin_y);
-    if (memory.requested) {
-        const WindowRect target = *memory.requested;
-        if (frame_x == target.left && frame_y == target.top) {
-            memory.source = LinuxWindowPositionSource::Frame;
-        } else if (origin_x == target.left && origin_y == target.top) {
-            memory.source = LinuxWindowPositionSource::ClientOrigin;
-        } else if (++memory.calibration_samples < kMaxPositionCalibrationSamples) {
-            return false;
-        }
-        memory.requested.reset();
-    }
-    const bool frame = memory.source == LinuxWindowPositionSource::Frame;
-    *x = frame ? frame_x : origin_x;
-    *y = frame ? frame_y : origin_y;
-    return true;
-}
-
 bool linux_display_supports_window_position(GdkDisplay* display) {
 #ifdef GDK_WINDOWING_X11
     return display && GDK_IS_X11_DISPLAY(display);
@@ -78,58 +38,141 @@ bool linux_display_supports_window_position(GdkDisplay* display) {
 #endif
 }
 
-// 隐藏到托盘、最小化、全屏期间不记,保留之前的普通状态;最大化时只更新标记,
-// 普通状态的位置尺寸留给还原后用。贴边平铺按实际矩形记。
-void sample_linux_window_bounds() {
-    auto& memory = g_window_bounds;
-    if (!memory.window || !gtk_widget_get_visible(GTK_WIDGET(memory.window))) return;
-    GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(memory.window));
-    if (!gdk_window) return;
-    const GdkWindowState state = gdk_window_get_state(gdk_window);
-    if (state & (GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_ICONIFIED |
-                 GDK_WINDOW_STATE_FULLSCREEN)) {
-        return;
+LinuxWindowBoundsTracker g_main_window_bounds;
+
+void move_linux_window(GtkWindow* window, WindowRect rect, bool center_hint) {
+    gtk_window_resize(window, rect.right - rect.left, rect.bottom - rect.top);
+    // Wayland's compositor owns placement; GTK's position hint remains useful
+    // there, while X11/XWayland also supports exact work-area coordinates.
+    if (center_hint) gtk_window_set_position(window, GTK_WIN_POS_CENTER);
+    gtk_window_move(window, rect.left, rect.top);
+}
+} // namespace
+
+// 只在 GTK 主线程读写;窗口销毁后 window 置空,保留最后一次记下的值。
+struct LinuxWindowBoundsTracker::Memory {
+    ~Memory() {
+        if (window) g_signal_handlers_disconnect_by_data(window, this);
+        if (sample_source) g_source_remove(sample_source);
     }
-    memory.maximized = (state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
-    if (memory.maximized) return;
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-    if (memory.positionable) {
-        if (!calibrate_linux_window_position(gdk_window, &x, &y)) return;
-    } else if (memory.normal) {
-        // Wayland 读回的位置恒为 (0, 0),沿用摆放时的位置,只更新尺寸。
-        x = memory.normal->left;
-        y = memory.normal->top;
+
+    // 返回 false 表示摆放还没生效,这次不记。
+    bool calibrate(GdkWindow* gdk_window, int* x, int* y) {
+        int frame_x = 0;
+        int frame_y = 0;
+        int origin_x = 0;
+        int origin_y = 0;
+        gtk_window_get_position(window, &frame_x, &frame_y);
+        gdk_window_get_origin(gdk_window, &origin_x, &origin_y);
+        if (requested) {
+            const WindowRect target = *requested;
+            if (frame_x == target.left && frame_y == target.top) {
+                source = LinuxWindowPositionSource::Frame;
+            } else if (origin_x == target.left && origin_y == target.top) {
+                source = LinuxWindowPositionSource::ClientOrigin;
+            } else if (++calibration_samples < kMaxPositionCalibrationSamples) {
+                return false;
+            }
+            requested.reset();
+        }
+        const bool frame = source == LinuxWindowPositionSource::Frame;
+        *x = frame ? frame_x : origin_x;
+        *y = frame ? frame_y : origin_y;
+        return true;
     }
-    gtk_window_get_size(memory.window, &width, &height);
-    if (width > 0 && height > 0) memory.normal = WindowRect{x, y, x + width, y + height};
-}
 
-gboolean sample_linux_window_bounds_when_idle(gpointer) {
-    g_window_bounds.sample_source = 0;
-    sample_linux_window_bounds();
-    return G_SOURCE_REMOVE;
-}
-
-// configure-event 与 window-state-event 谁先到取决于窗口管理器,刚最大化时尺寸
-// 可能先到;合并到空闲时再按最新状态读一次。返回 FALSE,不拦 GTK 自己的处理。
-gboolean schedule_linux_window_bounds_sample(GtkWidget*, GdkEvent*, gpointer) {
-    if (!g_window_bounds.sample_source) {
-        g_window_bounds.sample_source =
-            g_idle_add(sample_linux_window_bounds_when_idle, nullptr);
+    // 隐藏到托盘、最小化、全屏期间不记,保留之前的普通状态;最大化时只更新标记,
+    // 普通状态的位置尺寸留给还原后用。贴边平铺按实际矩形记。
+    void sample() {
+        if (!window || !gtk_widget_get_visible(GTK_WIDGET(window))) return;
+        GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(window));
+        if (!gdk_window) return;
+        const GdkWindowState state = gdk_window_get_state(gdk_window);
+        if (state & (GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_ICONIFIED |
+                     GDK_WINDOW_STATE_FULLSCREEN)) {
+            return;
+        }
+        maximized = (state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+        if (maximized) return;
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        if (positionable) {
+            if (!calibrate(gdk_window, &x, &y)) return;
+        } else {
+            // Wayland 读回的位置恒为 (0, 0),沿用摆放时的位置,只更新尺寸。
+            x = normal.left;
+            y = normal.top;
+        }
+        gtk_window_get_size(window, &width, &height);
+        if (width > 0 && height > 0) normal = WindowRect{x, y, x + width, y + height};
     }
-    return FALSE;
+
+    // configure-event 与 window-state-event 谁先到取决于窗口管理器,刚最大化时尺寸
+    // 可能先到;合并到空闲时再按最新状态读一次。返回 FALSE,不拦 GTK 自己的处理。
+    static gboolean schedule_sample(GtkWidget*, GdkEvent*, gpointer data) {
+        auto* self = static_cast<Memory*>(data);
+        if (!self->sample_source) {
+            self->sample_source = g_idle_add(+[](gpointer data) -> gboolean {
+                auto* self = static_cast<Memory*>(data);
+                self->sample_source = 0;
+                self->sample();
+                return G_SOURCE_REMOVE;
+            }, self);
+        }
+        return FALSE;
+    }
+
+    GtkWindow* window = nullptr;
+    // 只有 X11(含 XWayland)能读写窗口位置;Wayland 由合成器摆放,只记尺寸。
+    bool positionable = false;
+    guint sample_source = 0;
+    WindowRect normal;
+    bool maximized = false;
+    // 首次摆放请求的位置;口径定下来之前不采样,免得把摆放前的旧位置记下。
+    std::optional<WindowRect> requested;
+    int calibration_samples = 0;
+    LinuxWindowPositionSource source = LinuxWindowPositionSource::Frame;
+};
+
+LinuxWindowBoundsTracker::LinuxWindowBoundsTracker() = default;
+LinuxWindowBoundsTracker::~LinuxWindowBoundsTracker() = default;
+
+void LinuxWindowBoundsTracker::start(void* native_window, WindowRect placed, bool maximized) {
+    auto* window = GTK_WINDOW(native_window);
+    if (!memory_) memory_ = std::make_unique<Memory>();
+    auto& memory = *memory_;
+    memory.normal = placed;
+    memory.maximized = maximized;
+    memory.positionable =
+        linux_display_supports_window_position(gtk_widget_get_display(GTK_WIDGET(window)));
+    memory.requested =
+        memory.positionable ? std::optional<WindowRect>(placed) : std::nullopt;
+    memory.calibration_samples = 0;
+    if (memory.window == window) return;
+    memory.window = window;
+    g_signal_connect(window, "configure-event", G_CALLBACK(Memory::schedule_sample), &memory);
+    g_signal_connect(window, "window-state-event", G_CALLBACK(Memory::schedule_sample), &memory);
+    g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+        auto* self = static_cast<Memory*>(data);
+        if (self->sample_source) g_source_remove(self->sample_source);
+        self->sample_source = 0;
+        self->window = nullptr;
+    }), &memory);
 }
 
-void forget_linux_window(GtkWidget*, gpointer) {
-    if (g_window_bounds.sample_source) g_source_remove(g_window_bounds.sample_source);
-    g_window_bounds.sample_source = 0;
-    g_window_bounds.window = nullptr;
+std::optional<SavedDesktopWindowBounds> LinuxWindowBoundsTracker::bounds() const {
+    if (!memory_) return std::nullopt;
+    SavedDesktopWindowBounds bounds;
+    bounds.rect = memory_->normal;
+    bounds.dpi = kLogicalDesktopWindowDpi;
+    bounds.maximized = memory_->maximized;
+    return bounds;
 }
 
-std::vector<DesktopWindowMonitor> linux_monitor_work_areas(GdkDisplay* display) {
+std::vector<DesktopWindowMonitor> linux_monitor_work_areas() {
+    GdkDisplay* display = gdk_display_get_default();
     std::vector<DesktopWindowMonitor> monitors;
     const int count = display ? gdk_display_get_n_monitors(display) : 0;
     for (int i = 0; i < count; ++i) {
@@ -143,14 +186,9 @@ std::vector<DesktopWindowMonitor> linux_monitor_work_areas(GdkDisplay* display) 
     return monitors;
 }
 
-void move_linux_window(GtkWindow* window, WindowRect rect, bool center_hint) {
-    gtk_window_resize(window, rect.right - rect.left, rect.bottom - rect.top);
-    // Wayland's compositor owns placement; GTK's position hint remains useful
-    // there, while X11/XWayland also supports exact work-area coordinates.
-    if (center_hint) gtk_window_set_position(window, GTK_WIN_POS_CENTER);
-    gtk_window_move(window, rect.left, rect.top);
+void place_linux_window(void* window, WindowRect rect) {
+    move_linux_window(GTK_WINDOW(window), rect, /*center_hint=*/false);
 }
-} // namespace
 
 void configure_linux_application_identity() {
     // g_get_prgname() is the Wayland xdg_toplevel app_id; GTK also derives the
@@ -258,7 +296,7 @@ void place_linux_window_on_first_show(void* native_window,
     if (saved) {
         const auto placement = place_saved_logical_desktop_window(
             *saved,
-            positionable ? linux_monitor_work_areas(display)
+            positionable ? linux_monitor_work_areas()
                          : std::vector<DesktopWindowMonitor>{},
             linux_active_work_area());
         move_linux_window(window, placement.rect, /*center_hint=*/!placement.restored);
@@ -270,28 +308,11 @@ void place_linux_window_on_first_show(void* native_window,
     }
 
     // 最大化期间采样不更新普通状态,先用摆放结果填上,否则一直最大化到退出时什么也记不下。
-    auto& memory = g_window_bounds;
-    memory.normal = placed;
-    memory.maximized = saved && saved->maximized;
-    memory.positionable = positionable;
-    memory.requested = positionable ? std::optional<WindowRect>(placed) : std::nullopt;
-    memory.calibration_samples = 0;
-    if (memory.window == window) return;
-    memory.window = window;
-    g_signal_connect(window, "configure-event",
-                     G_CALLBACK(schedule_linux_window_bounds_sample), nullptr);
-    g_signal_connect(window, "window-state-event",
-                     G_CALLBACK(schedule_linux_window_bounds_sample), nullptr);
-    g_signal_connect(window, "destroy", G_CALLBACK(forget_linux_window), nullptr);
+    g_main_window_bounds.start(window, placed, saved && saved->maximized);
 }
 
 std::optional<SavedDesktopWindowBounds> linux_window_bounds() {
-    if (!g_window_bounds.normal) return std::nullopt;
-    SavedDesktopWindowBounds bounds;
-    bounds.rect = *g_window_bounds.normal;
-    bounds.dpi = kLogicalDesktopWindowDpi;
-    bounds.maximized = g_window_bounds.maximized;
-    return bounds;
+    return g_main_window_bounds.bounds();
 }
 
 FolderPickOutcome pick_linux_folder(void* parent) {

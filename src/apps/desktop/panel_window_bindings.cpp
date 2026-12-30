@@ -78,7 +78,7 @@ std::string panel_bridge_reply(std::string_view id, std::string_view result_json
 }
 
 std::string panel_agent_browser_init_script(std::string_view os) {
-    if (os != "windows" && os != "macos") return {};
+    if (os != "windows" && os != "macos" && os != "linux") return {};
     return "window.__ACECODE_PANEL_AGENT_BROWSER__ = true;\nwindow.__ACECODE_OS__ = \"" +
            std::string(os) + "\";";
 }

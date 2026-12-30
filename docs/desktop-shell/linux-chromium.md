@@ -62,6 +62,19 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 - **网页打开的新窗口永远不能露面**:浏览器一定会先建出窗口,我们只能随后关掉。露面的那一下窗口管理器会切一次焦点,切回来时聊天框把光标抢走,用户正在地址栏里打的字就进了聊天框。所以这类窗口(角色是 `browser`,或 `WM_CLASS` 里带着打开它的那个窗口的编号)一创建就收走;开发者工具的窗口两条都不占,照常显示。
 - 内嵌浏览器的每一页也是这样一个子窗口,全文见 [agent-browser.md](../agent-browser.md) 的「Linux」。
 
+## 面板窗口
+
+详情面板「在新窗口中打开」的规矩见 [panel-window.md](../web-chat/panel-window.md),这里只记 Linux 一侧([panel_window_linux.cpp](../../src/apps/desktop/panel_window_linux.cpp))。幻灯片放映的观众窗口走同一条路。
+
+- **不让浏览器开那个窗口**。注入主页面的脚本把带 `ace_panel=` 的 `window.open` 改成调 `aceDesktop_openPanelWindow`。浏览器自己开的窗口只能事后关,那时里面的页面已经跑起来,会抢着向主页面报到。
+- 窗口是另一个 GtkWindow,页面与内嵌浏览器的一页一样是浏览器的一个窗口,用默认的用户数据目录,所以和主页面共用数据、广播通道相通,渲染进程各自独立。按下按钮到窗口出现约 0.75 秒,多一个渲染进程。
+- 页面与外壳之间的消息用 Windows 那一套:外壳在面板页面里放一个同形的 `chrome.webview`,网页侧不用区分平台。
+- 窗口大小要在 realize 之前定好,否则 mutter 给带标题栏的窗口留的是最小尺寸。
+- 内嵌浏览器的画面在两个窗口之间搬(`LinuxChromiumView::move_to_window`),网页不重新加载。面板窗口没了时画面先搬回主窗口。
+- 顶层跳转在协议里拦不下来,面板页面跳到别的源之后再拉回来,期间它发的消息不认。
+- `GtkWindow` 要等页面关完才能销毁,浏览器的窗口还在里面。
+- Deepin 的圆角每个窗口各挂一份,面板窗口的要先于主窗口的释放(Qt 的应用对象归主窗口那份所有)。
+
 ## 出故障时
 
 - 页面崩溃:自动重新加载,10 分钟内最多 3 次(与 Windows 共用 `RendererRecoveryTracker`)。
@@ -73,5 +86,4 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 
 ## 还没做
 
-- 面板窗口在 Linux 上仍不可用。
 - 没有在真实显卡、snap / flatpak 浏览器上实测过,`treeland` 也没有。已测(都是软件渲染):X11 下的 openbox、mutter、kwin、xfwm4,Wayland 下的 deepin-kwin、kwin、mutter、sway;Chromium 111 / 127 / 139 / 159;1、1.5、2 倍缩放。

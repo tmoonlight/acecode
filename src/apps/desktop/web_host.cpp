@@ -59,6 +59,7 @@
 #endif
 #if !defined(_WIN32) && !defined(__APPLE__)
 #  include "linux_desktop.hpp"
+#  include "panel_window_linux.hpp"
 #  include <dlfcn.h>
 #  include <gtk/gtk.h>
 #  include <glib-unix.h>
@@ -2068,16 +2069,16 @@ struct WebHost::Impl {
 #endif
         install_linux_close_handler(*w);
         install_linux_window_state_handler(*w);
+        if (w->chromium()) detail::install_linux_panel_windows(*w->chromium(), native_window.value());
 #endif
     }
 #endif
 
     ~Impl() {
         reply_lifetime.revoke();
-#if defined(_WIN32) || defined(__APPLE__)
         detail::install_panel_window_bridge({});  // 接线里捕获的 this 到此作废
-#endif
 #if !defined(_WIN32) && !defined(__APPLE__)
+        detail::shutdown_linux_panel_windows();
         linux_focus_receiver.reset();
 #endif
 #ifdef _WIN32
@@ -2339,9 +2340,7 @@ void WebHost::eval(const std::string& js) {
 }
 void WebHost::eval_all_pages(const std::string& js) {
     eval(js);
-#if defined(_WIN32) || defined(__APPLE__)
     impl_->w->dispatch([js] { detail::eval_in_panel_windows(js); });
-#endif
 }
 void WebHost::dispatch(std::function<void()> task) {
     if (!task) return;
@@ -2427,6 +2426,7 @@ bool WebHost::set_background_color(const std::string& color_text) {
     const auto color = parse_window_background_color(color_text);
     if (!chromium || !color) return false;
     chromium->set_background_color(color->r << 16U | color->g << 8U | color->b);
+    detail::set_linux_panel_window_background(*color);
     return true;
 #endif
 }
@@ -2807,6 +2807,7 @@ void WebHost::request_quit() {
 #else
 #if !defined(__APPLE__)
 #ifdef ACECODE_DEEPIN
+    detail::shutdown_linux_panel_windows();
     // gtk_window_close can destroy the widget before WebHost's destructor.
     // Release foreign handles and GTK signal owners while it is still alive.
     impl_->deepin_effects.reset();
@@ -2843,13 +2844,14 @@ void WebHost::bind_async(const std::string& name, AsyncHandler fn) {
     }, nullptr);
 }
 void WebHost::enable_panel_window_bindings(PanelWindowEvents events) {
-#if defined(_WIN32) || defined(__APPLE__)
     Impl* impl = impl_.get();  // ~Impl 先撤掉接线,下面捕获的 impl 不会悬空
     detail::PanelWindowBridge bridge;
 #ifdef _WIN32
     bridge.init_script = panel_agent_browser_init_script("windows");
-#else
+#elif defined(__APPLE__)
     bridge.init_script = panel_agent_browser_init_script("macos");
+#else
+    bridge.init_script = panel_agent_browser_init_script("linux");
 #endif
     bridge.release = std::move(events.released);
     bridge.restored = std::move(events.restored);
@@ -2858,15 +2860,12 @@ void WebHost::enable_panel_window_bindings(PanelWindowEvents events) {
         // 回复可能来自别的线程:投回 UI 线程再交给面板窗口;WebHost 析构后作废。
         impl->panel_bindings.call(window, name, args,
             [view = impl->reply_lifetime.ref(*impl->w), reply](const std::string& result) {
-                view.with([&reply, &result](webview::webview& w) {
+                view.with([&reply, &result](HostWebview& w) {
                     w.dispatch([reply, result] { reply(result); });
                 });
             });
     };
     detail::install_panel_window_bridge(std::move(bridge));
-#else
-    (void)events;
-#endif
 }
 void* WebHost::binding_caller() const {
     return impl_->panel_bindings.caller();

@@ -1,7 +1,7 @@
 name: deepin-wayland-check
 
 # 手动触发。把 package 流水线打出来的 Deepin 包装进 Deepin 25(官方源),在它自己的 Wayland 合成器里
-# 用它自带的 Chromium 跑一遍:界面、侧边栏网页、打字、最大化、退出。x64 和 ARM64 各跑一次,
+# 用它自带的 Chromium 跑一遍:界面、侧边栏网页、打字、把面板拉出成独立窗口、最大化、退出。x64 和 ARM64 各跑一次,
 # ARM64 是真的 ARM 机器。截图和日志在产物里。
 # 改了 Linux 桌面壳、内嵌浏览器或者换了 webview 的提交之后用。构建机没有显卡,画面是软件渲染。
 on:
