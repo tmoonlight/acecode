@@ -120,6 +120,19 @@ photos and files to a message, which become ordinary session attachments. Both
 move in pieces of at most 384 KB, each sent after the previous one is answered.
 Phones name files by an id from the list, never by path.
 
+The same phones get what the menus and side panels of the desktop offer, as
+questions the host answers once: pin, rename, archive and read state through
+`/api/session-batch` and `/title`, archived sessions, `/api/session-search/*`,
+`/api/files`, `/api/git/changes` and `/api/git/diff` of the session's working
+directory, background tasks, and copies through `/fork`. Editing or retrying the
+last message uses `/messages/edit` and `/messages/retry`, and a new task may
+start in a worktree. Slow ones run on threads of their own (`MobileJobs`), so an
+approval on the same connection never waits for git. Folders and files are named
+by the id of their row. A link in a reply is the exception: the host resolves
+it and refuses whatever lies outside the working directory. Tool rows say which
+kind of work a step was, on what, and how many lines it changed, and a `turn` row
+closes each turn with its duration, uncached tokens and model.
+
 ### Runtime files
 
 After the daemon starts, runtime files are written to `<data_dir>/run/`:

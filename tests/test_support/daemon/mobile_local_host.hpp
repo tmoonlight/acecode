@@ -38,6 +38,7 @@ protected:
     std::unique_ptr<web::WebServer> server;
     std::unique_ptr<Database> database;
     ExpertRegistry experts{home.root() / "experts"};
+    MobileJobs jobs;
     JoiningThread listening;
     // 需要模型配置或专家的用例在这里补。
     virtual void configure(SessionRegistryDeps&) {}
@@ -82,7 +83,16 @@ protected:
         client.reset();
         registry.reset();
     }
-    BridgeServices services() { return {*registry, *client, *server, *database}; }
+    BridgeServices services() { return {*registry, *client, *server, *database, jobs}; }
+    // 手机问一次「侧栏菜单 / 侧面板」类的问题,等到答复为止(有的当场答,有的过一会儿答)。
+    static Json inquire(SessionBridge& bridge, Json request) {
+        static int serial = 0;
+        const auto id = digest("ask" + std::to_string(++serial)).substr(0, 32);
+        request.update({{"type", "ask"}, {"id", id}});
+        const auto mine = [&](const Json& frame) { return text(frame, "type") == "reply" && text(frame, "id") == id; };
+        for (const auto& frame : bridge.handle(request)) if (mine(frame)) return frame;
+        return wait(bridge, mine);
+    }
     static Json everything() { return {{"projects", Json::object()}, {"everything", true}, {"grant", "device"}}; }
     Json only(const std::string& cwd) const {
         return {{"projects", {{digest(cwd).substr(0, 32), cwd}}}, {"grant", "device"}};

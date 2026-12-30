@@ -1,5 +1,6 @@
 #pragma once
 #include <ace_host/router.hpp>
+#include "jobs.hpp"
 #include "session/session_client.hpp"
 #include "session/scoped_subscription.hpp"
 #include <chrono>
@@ -30,6 +31,7 @@ struct BridgeServices {
     LocalSessionClient& client;
     web::WebServer& server;
     ace::mobile::Database& database;
+    MobileJobs& jobs;
 };
 
 class SessionBridge final : public ace::mobile::Sessions {
@@ -51,6 +53,7 @@ private:
     LocalSessionClient& client_;
     web::WebServer& server_;
     ace::mobile::Ledger ledger_;
+    MobileJobs& jobs_;
     // The local network and a cloud computer mirror the desktop: every
     // permission mode, scheduled runs and all. Any other relay grant keeps the
     // narrower first-release policy.
@@ -75,10 +78,32 @@ private:
     Json pending(SessionEntry&) const;
     Json action(const Json&);
     std::string create(const SessionGroup&, const Json& request, const std::string& id);
+    // Work that answers later, from poll(). The answer is given this bridge
+    // again instead of holding on to it.
+    using Answer = std::function<Json(SessionBridge&, Json)>;
+    struct Waiting { std::shared_ptr<MobileJob> job; Answer answer; };
+    std::vector<Waiting> waiting_;
+    bool later(std::function<Json()> work, Answer answer);
+    Json postpone(const std::string& id, std::function<Json()> work, Answer shape = {});
+    void answered(Json& out);
     void set_mode(const Json&);
     void mark_read(const SessionEntry&);
     // Files this conversation produced. The phone names one by id, never by path.
     std::map<std::string,std::string> files_;
+    // Everything else it may read: pictures in the conversation, project files.
+    std::map<std::string,std::string> media_;
+    std::string offer(const std::string& path);
+    // What the sidebar menus and the side panels of the desktop do.
+    Json desk(const Json&);
+    Json browse(const SessionGroup&, const Json&);
+    Json locate(const Json&);
+    Json manage(const SessionGroup&, const Json&);
+    Json background(SessionEntry&, const Json&);
+    std::function<Json()> archive() const;
+    std::function<Json()> found(const std::string& query) const;
+    std::function<Json()> changes(const std::string& cwd, const std::string& path) const;
+    std::function<Json()> copied(SessionEntry&, const Json&);
+    std::string root(const Json&, const SessionGroup&);
     Json last_outputs_;
     bool outputs_due_ = false;
     Json outputs(const SessionEntry&);
@@ -98,7 +123,7 @@ private:
     std::string completion_, suggestion_;
     Clock::time_point suggestion_until_{};
     const std::string& suggestion(const SessionEntry&);
-    struct Sent { std::string error; bool command = false; };
+    struct Sent { std::string error; bool command = false, later = false; };
     Json options(const Json&);
     Json mention(const Json&);
     Json configure(const Json&);
@@ -106,10 +131,14 @@ private:
     Sent submit(const SessionEntry&, const Json& request, const std::string& id);
     std::string message_scope_;
     Json scoped(Json row);
+    Json pictured(Json row);
     void read_history(SessionEntry&);
     Json page(size_t end);
     Json watch(const Json&);
     Json snapshot(SessionEntry&);
+    // When the running turn began, in milliseconds. Zero while nothing runs.
+    int64_t began_ = 0;
+    int64_t elapsed(const SessionEntry&) const;
     void drain(SessionEntry&, Json&);
     void leave();
     std::shared_ptr<SessionEntry> open(const std::string& workspace, const std::string& session);

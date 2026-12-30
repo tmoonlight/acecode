@@ -3,7 +3,11 @@
 #include "agent/event_payload/message_payload.hpp"
 #include "session/session_manager.hpp"
 #include "session_host/local_session_client.hpp"
+#include "skills/skill_usage_store.hpp"
+#include "utils/time.hpp"
+#include "utils/utf8_path.hpp"
 #include <algorithm>
+#include <filesystem>
 
 namespace acecode::daemon {
 using namespace ace::mobile;
@@ -31,6 +35,8 @@ void SessionBridge::leave() {
     message_scope_.clear();
     mode_.clear();
     files_.clear();
+    media_.clear();
+    began_ = 0;
     last_outputs_ = Json();
     outputs_due_ = false;
     controls_.clear();
@@ -59,24 +65,48 @@ Json SessionBridge::page(size_t end) {
             {"epoch",epoch_},{"items",std::move(items)}};
 }
 
+// Pictures leave with an id the phone can fetch, without their path. Which
+// model answered is told only to phones that may choose one.
+Json SessionBridge::pictured(Json row) {
+    if (!local_) for (const auto* key : {"model","tokens","images"}) row.erase(key);
+    if (!row.contains("images")) return row;
+    auto images = Json::array();
+    for (const auto& item : row.at("images")) {
+        std::error_code ec;
+        const auto path = text(item,"path");
+        const auto size = std::filesystem::file_size(path_from_utf8(path),ec);
+        if (local_ && !ec) images.push_back({{"id",offer(path)},{"name",text(item,"name")},{"path",text(item,"name")},{"size",size}});
+    }
+    if (images.empty()) row.erase("images");
+    else row["images"] = std::move(images);
+    return row;
+}
+
 Json SessionBridge::scoped(Json row) {
     // Web assistant IDs are content-derived. A repeated answer in two
     // different user turns must remain two separately selectable rows.
     if (text(row,"kind") == "user") message_scope_ = text(row,"id");
     if (text(row,"kind") == "assistant" || text(row,"kind") == "tool")
         row["id"] = message_scope_ + "/" + text(row,"id");
-    return row;
+    return pictured(std::move(row));
 }
 
 void SessionBridge::read_history(SessionEntry& entry) {
     history_.clear();
     message_scope_.clear();
+    began_ = 0;
     if (!entry.sm) return;
     for (const auto& message : entry.sm->load_active_messages()) {
         if (web::is_hidden_goal_context_message(message)) continue;
+        // Whatever starts a turn is stored in the user's role.
+        if (message.role == "user" && !flag(message.metadata,"turn_steer")) began_ = parse_iso8601_to_epoch_ms(message.timestamp);
         auto row = presentation::message(web::chat_message_to_payload_json(message));
         if (!row.empty()) history_.push_back(scoped(std::move(row)));
     }
+}
+
+int64_t SessionBridge::elapsed(const SessionEntry& entry) const {
+    return entry.loop->is_busy() && began_ > 0 ? std::max<int64_t>(0,utils::now_epoch_ms() - began_) / 1000 : 0;
 }
 
 Json SessionBridge::snapshot(SessionEntry& entry) {
@@ -85,6 +115,8 @@ Json SessionBridge::snapshot(SessionEntry& entry) {
     stream_.clear();
     before_.clear();
     read_history(entry);
+    // The message that started the turn may not be stored yet.
+    if (!began_ && entry.loop->is_busy()) began_ = utils::now_epoch_ms();
     auto result = page(history_.size());
     if (!visible.empty() && entry.loop->is_busy()) {
         stream_ = "partial:" + std::to_string(sequence);
@@ -92,7 +124,7 @@ Json SessionBridge::snapshot(SessionEntry& entry) {
                                    {"streaming",true},{"text",std::move(visible)}});
     }
     result.update({{"type","snapshot"},{"seq",cursor_},{"turn",entry.loop->active_turn_id()},
-                   {"busy",entry.loop->is_busy()},{"pending",pending(entry)}});
+                   {"busy",entry.loop->is_busy()},{"elapsed",elapsed(entry)},{"pending",pending(entry)}});
     return result;
 }
 
@@ -141,7 +173,7 @@ Json SessionBridge::watch(const Json& request) {
                     std::stoull(cursor) <= history_.size()) before_ = cursor;
             }
             out.push_back({{"type","synced"},{"watch",watch_},{"epoch",epoch_},{"seq",cursor_},
-                          {"turn",entry->loop->active_turn_id()},{"busy",entry->loop->is_busy()},
+                          {"turn",entry->loop->active_turn_id()},{"busy",entry->loop->is_busy()},{"elapsed",elapsed(*entry)},
                           {"pending",pending(*entry)}});
             return out;
         }
@@ -195,8 +227,11 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             // provider's private reasoning or insert it into the transcript.
             frame["kind"] = "thinking";
             break;
+        case Kind::AgentProgress: frame.update({{"kind","progress"},{"text",presentation::progress(payload)}}); break;
         case Kind::ToolStart: row = presentation::tool_started(payload); break;
-        case Kind::ToolEnd: row = presentation::tool_finished(payload); break;
+        case Kind::ToolEnd: row = pictured(presentation::tool_finished(payload)); break;
+        case Kind::BackgroundTask:
+        case Kind::TodoUpdated: controls_due_ = {}; break;
         case Kind::TurnDiff: row = presentation::review(payload); break;
         case Kind::PermissionRequest:
             row = presentation::approval(payload,entry.loop->cwd());
@@ -226,6 +261,11 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             frame.update({{"kind","status"},{"busy",flag(payload,"busy")},
                           {"turn",text(payload,"turn_id",entry.loop->active_turn_id())}});
             if (!flag(payload,"busy")) stream_.clear();
+            if (event.kind == Kind::BusyChanged && flag(payload,"busy")) began_ = event.timestamp_ms;
+            if (event.kind == Kind::Done && began_ > 0 && !text(payload,"turn_id").empty())
+                row = presentation::turn_ended(text(payload,"turn_id"),event.timestamp_ms - began_,text(payload,"outcome"),
+                                               payload.value("turn_usage",Json::object()));
+            if (!row.empty()) row = pictured(std::move(row));
             // The phone is showing this result. The desktop need not flag it.
             if (event.kind == Kind::Done) {
                 mark_read(entry);
@@ -249,6 +289,7 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
 
 Json SessionBridge::poll() {
     auto result = Json::array();
+    answered(result);
     if (!watch_.empty()) {
         auto entry = watched_.lock();
         const auto target = groups_.find(workspace_);

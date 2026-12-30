@@ -28,7 +28,7 @@ bool presentation::accessible(const SessionEntry& entry, const std::string& dir)
 
 SessionBridge::SessionBridge(const BridgeServices& services, const Json& grant)
     : registry_(services.registry), client_(services.client), server_(services.server),
-      ledger_(services.database),
+      ledger_(services.database), jobs_(services.jobs),
       local_(services.database.trusted()),
       everything_(local_ && flag(grant,"everything")), grant_(text(grant,"grant")) {
     for (const auto& [id, dir] : grant.at("projects").items())
@@ -100,6 +100,7 @@ Json SessionBridge::row(const Json& item, const SessionGroup& group) {
                 {"scheduled",scheduled || !text(session.value("loop_execution",Json::object()),"loop_id").empty()},
                 {"alert",text(item,"loop_run_attention")},
                 {"locator",digest(grant_ + "/" + group.id + "/" + id)}};
+    if (session.contains("worktree") && session.at("worktree").is_object()) out["branch"] = text(session.at("worktree"),"branch");
     if (!flag(session,"active")) return local_ || out["mode"] != "yolo" ? out : Json();
     const auto entry = registry_.acquire(id);
     if (!entry || !accessible(*entry,group)) return {};
@@ -165,6 +166,8 @@ Json SessionBridge::handle(const Json& request) {
             if (auto refused = configure(request); !refused.is_null()) out.push_back(std::move(refused));
         } else if (kind == "upload") {
             out.push_back(upload(request));
+        } else if (kind == "ask") {
+            if (auto reply = desk(request); !reply.is_null()) out.push_back(std::move(reply));
         } else if (kind == "fetch") {
             out.push_back(file(request));
         } else if (kind == "older") {
@@ -175,11 +178,12 @@ Json SessionBridge::handle(const Json& request) {
         } else if (kind == "query") {
             out.push_back(ledger_.read(grant_,text(request,"operation")));
         } else {
-            out.push_back(action(request));
+            if (auto receipt = action(request); !receipt.is_null()) out.push_back(std::move(receipt));
         }
     } catch (...) {
         // Whoever asked for these waits for this type, not for a conversation error.
         if (kind == "options") return Json::array({{{"type",kind},{"workspace",text(request,"workspace")},{"error","denied"}}});
+        if (kind == "ask") return Json::array({{{"type","reply"},{"id",text(request,"id")},{"error","denied"}}});
         if (kind == "mention") return Json::array({{{"type","matches"},{"id",text(request,"id")},{"error","denied"}}});
         out.push_back({{"type","error"},{"watch",text(request,"watch")},{"error","bad_request"}});
     }

@@ -158,6 +158,7 @@ void serve_local_phones(StopToken stop, SessionRegistry& registry, LocalSessionC
                         web::WebServer& server, const std::string& home) {
     constexpr auto scope = Database::Scope::LocalNetwork;
     std::string failure;
+    MobileJobs jobs; // Outlives every connection below.
     while (!stop.stop_requested()) {
         try {
             if (std::filesystem::is_regular_file(Database::file(home,scope))) {
@@ -167,7 +168,7 @@ void serve_local_phones(StopToken stop, SessionRegistry& registry, LocalSessionC
                     // mode of the sessions they create, see SessionBridge::create.
                     if (LocalPairing(db).needed(now())) {
                         if (const auto network = lan_network())
-                            listen_local(stop,{registry,client,server,db},*network);
+                            listen_local(stop,{registry,client,server,db,jobs},*network);
                     }
                     if (stop.wait_for(300ms)) return;
                 }

@@ -72,7 +72,7 @@ TEST_F(MobileLocalHost, RelayGrantStillHidesFullAccessSessions) {
     store(project, "s2", [](SessionMeta& meta) { meta.permission_mode = "yolo"; });
     store(project, "s3", [](SessionMeta& meta) { meta.loop_id = "nightly"; });
     Database relay(data, Database::Scope::Relay);
-    SessionBridge bridge({*registry, *client, *server, relay}, only(project));
+    SessionBridge bridge({*registry, *client, *server, relay, jobs}, only(project));
     const auto catalog = ask(bridge, {{"type", "list"}});
     ASSERT_EQ(catalog.at("sessions").size(), 1u);
     const auto workspace = text(catalog.at("workspaces").at(0), "id");
@@ -90,7 +90,7 @@ TEST_F(MobileLocalHost, CloudComputerMirrorsTheDesktopThroughTheRelay) {
     store(project, "s2", [](SessionMeta& meta) { meta.permission_mode = "yolo"; });
     store(other, "s3", [](SessionMeta& meta) { meta.loop_id = "nightly"; });
     Database relay(data, Database::Scope::Relay);
-    const BridgeServices through{*registry, *client, *server, relay};
+    const BridgeServices through{*registry, *client, *server, relay, jobs};
     {
         SessionBridge narrow(through, everything());
         EXPECT_TRUE(ask(narrow, {{"type", "list"}}).at("sessions").empty());

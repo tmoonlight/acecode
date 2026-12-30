@@ -260,7 +260,7 @@ TEST_F(MobileComposer, MentionStaysInsideTheProject) {
 TEST_F(MobileComposer, NarrowRelayGrantGetsNoneOfIt) {
     store(project, "s1");
     Database relay(data, Database::Scope::Relay);
-    SessionBridge bridge({*registry, *client, *server, relay}, only(project));
+    SessionBridge bridge({*registry, *client, *server, relay, jobs}, only(project));
     ask(bridge, {{"type", "list"}});
     EXPECT_EQ(text(ask(bridge, {{"type", "options"}, {"workspace", workspace}}), "error"), "denied");
     EXPECT_EQ(text(ask(bridge, {{"type", "mention"}, {"id", "1"}, {"workspace", workspace}, {"query", ""}}), "error"), "denied");

@@ -57,17 +57,19 @@ Json SessionBridge::action(const Json& request) {
     auto session = text(request,"session");
     const auto content = text(request,"text");
     const bool create = kind == "create";
-    const bool chat = create || kind == "send" || kind == "steer";
+    // Rewriting the last message, or asking again with it as it stands.
+    const bool edit = kind == "edit", again = kind == "retry";
+    const bool chat = create || edit || kind == "send" || kind == "steer";
     const bool respond = kind == "decision" || kind == "answer";
     auto reject = [&](const std::string& error) {
         return Json{{"type","ack"},{"operation",id},{"state","rejected"},{"error",error}};
     };
-    if (id.empty() || (!chat && !respond && kind != "stop") || !target ||
+    if (id.empty() || (!chat && !respond && !again && kind != "stop") || !target || ((edit || again) && !local_) ||
         request.contains("cwd") || request.contains("path") || request.contains("permission_mode") ||
         request.contains("dangerous") || request.contains("command") || (create && !session.empty()))
         return reject("denied");
     const bool attached = request.contains("attachments") && !request.at("attachments").empty();
-    if (attached && (!local_ || kind == "steer")) return reject("denied");
+    if (attached && (!local_ || kind == "steer" || edit)) return reject("denied");
     if (chat && (content.size() > 65536 || content.find('\0') != std::string::npos ||
         (!attached && content.find_first_not_of(" \t\r\n") == std::string::npos))) return reject("bad_request");
 
@@ -88,6 +90,7 @@ Json SessionBridge::action(const Json& request) {
     if (!entry) return finish("rejected","denied");
     if (chat && local_) {
         const auto sent = submit(*entry,request,id);
+        if (sent.later) return {};
         if (sent.error.empty()) return finish(create || sent.command ? "committed" : "accepted");
         if (create) registry_.destroy(session,entry.get());
         return finish("rejected",sent.error);
@@ -108,6 +111,11 @@ Json SessionBridge::action(const Json& request) {
         // Session allocation is committed, the actual message has a separate
         // client_message_id in history for subsequent reconciliation.
         return finish(create ? "committed" : "accepted");
+    }
+    if (again) {
+        const auto reply = server_.local_request("POST","/api/sessions/" + session + "/messages/retry",{},
+            {{"expected_user_message_id",text(request,"message")}});
+        return reply.ok() ? finish("accepted") : finish("rejected","not_latest");
     }
     if (kind == "stop") {
         if (!entry->loop->stop_turn(text(request,"turn"))) return finish("rejected","stale_turn");

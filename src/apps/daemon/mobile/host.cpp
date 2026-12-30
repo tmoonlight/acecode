@@ -89,6 +89,7 @@ MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client, we
         });
     }
     worker_ = JoiningThread([&registry, &client, &server, home = std::move(home)](StopToken stop) {
+        MobileJobs jobs; // Outlives every connection below.
         while (!stop.stop_requested()) {
             try {
                 if (std::filesystem::is_regular_file(Database::file(home))) {
@@ -96,7 +97,7 @@ MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client, we
                     const auto config = db.get("config");
                     if (flag(config,"enabled") &&
                         (flag(config,"cloud") || registry.default_permission_mode() != PermissionMode::Yolo))
-                        connect_host(stop,{registry,client,server,db},config);
+                        connect_host(stop,{registry,client,server,db,jobs},config);
                 }
             } catch (...) {
                 LOG_WARN("[mobile] connection ended");

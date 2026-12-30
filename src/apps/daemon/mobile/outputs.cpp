@@ -35,14 +35,16 @@ Json SessionBridge::outputs(const SessionEntry& entry) {
 Json SessionBridge::file(const Json& request) {
     const auto id = text(request,"file");
     const auto offset = request.value("offset",uint64_t(0));
-    const auto known = files_.find(id);
+    const auto produced = files_.find(id), other = media_.find(id);
+    // Ids with a line break name folders and diffs.
+    const auto name = produced != files_.end() ? produced->second : other != media_.end() ? other->second : std::string();
     const auto fail = [&](const char* reason) {
         return Json{{"type","file"},{"watch",watch_},{"file",id},{"error",reason}};
     };
-    if (!local_ || watch_.empty() || text(request,"watch") != watch_ || known == files_.end() ||
+    if (!local_ || watch_.empty() || text(request,"watch") != watch_ || name.empty() || name.find('\n') != std::string::npos ||
         !open(workspace_,session_)) return fail("denied");
     std::error_code ec;
-    const auto path = path_from_utf8(known->second);
+    const auto path = path_from_utf8(name);
     const auto size = std::filesystem::is_regular_file(path,ec) ? std::filesystem::file_size(path,ec) : uintmax_t(-1);
     if (ec || size == uintmax_t(-1) || offset > size) return fail("missing");
     if (size > file_limit) return fail("too_large");

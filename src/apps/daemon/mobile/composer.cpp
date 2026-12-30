@@ -7,6 +7,7 @@
 #include "session/session_storage.hpp"
 #include "session_host/follow_up_prompt.hpp"
 #include "session_host/session_registry.hpp"
+#include "tool/background_tasks.hpp"
 #include "web/handlers/builtin_command_handler.hpp"
 #include "web/server.hpp"
 #include <algorithm>
@@ -234,12 +235,23 @@ Json SessionBridge::controls(const SessionEntry& entry) {
             if (goal->token_budget) goal_["budget"] = *goal->token_budget;
         }
     }
+    int running = 0;
+    for (const auto& task : entry.loop->background_tasks().list()) running += task.state == BackgroundTaskState::Running;
     Json frame = {{"type","controls"},{"watch",watch_},{"model",{{"name",model.name},{"label",model_label(model.name)}}},
         {"reasoning",depths(model.provider,model.reasoning ? model_reasoning_options_to_json(*model.reasoning) : Json(),
                             model.reasoning_effort.value_or(""))},
         {"swarm",shown.swarm_mode.empty() ? "off" : shown.swarm_mode},
         {"expert",{{"id",entry.expert_id},{"name",entry.expert ? entry.expert->display_name : entry.expert_id}}},
-        {"goal",goal_},{"suggestion",suggestion(entry)}};
+        {"goal",goal_},{"suggestion",suggestion(entry)},{"background",running}};
+    if (entry.sm) {
+        if (const auto worktree = entry.sm->active_worktree(); worktree.active()) frame["branch"] = worktree.worktree_branch;
+        auto plan = Json::array();
+        for (const auto& step : entry.sm->current_todos()) {
+            if (plan.size() >= 100) break;
+            plan.push_back({{"text",presentation::one_line(step.content,300)},{"state",step.status}});
+        }
+        if (!plan.empty()) frame["plan"] = std::move(plan);
+    }
     if (shown.last_token_usage.has_data && model.context_window > 0)
         frame["usage"] = {{"used",shown.last_token_usage.prompt_tokens},{"limit",model.context_window}};
     return frame;
@@ -253,13 +265,16 @@ SessionBridge::Sent SessionBridge::submit(const SessionEntry& entry, const Json&
     const auto attachments = request.value("attachments",Json::array());
     const auto references = request.value("references",Json::array());
     if (const auto command = builtin(content)) {
+        // A command changes the session. It cannot stand in for a message.
+        if (text(request,"type") == "edit") return {"plain_command"};
         if (!attachments.empty() || !references.empty()) return {"plain_command"};
         const auto reply = server_.local_request("POST",route + "/commands",{},
             {{"name",command->first},{"args",command->second},{"display_text",content}});
         // Nothing in the conversation answers for a command, so it is done here.
         return {reply.ok() ? "" : "command",true};
     }
-    const auto turn = text(request,"type") == "steer" ? text(request,"turn") : std::string();
+    const auto kind = text(request,"type");
+    const auto turn = kind == "steer" ? text(request,"turn") : std::string();
     if (turn.empty() && (entry.loop->is_busy() || entry.loop->has_queued_user_work())) return {"busy"};
     Json body = {{"text",content},{"client_message_id",id}};
     if (!attachments.empty()) {
@@ -273,6 +288,26 @@ SessionBridge::Sent SessionBridge::submit(const SessionEntry& entry, const Json&
     }
     if (const auto mode = text(request,"swarm"); !mode.empty()) body["swarm_mode"] = mode == "off" ? Json(false) : Json(mode);
     if (!turn.empty()) body["expected_turn_id"] = turn;
+    if (kind == "edit") {
+        body["expected_user_message_id"] = text(request,"message");
+        body["restore_files"] = flag(request,"restore");
+        const auto reply = server_.local_request("POST",route + "/messages/edit",{},body);
+        return {reply.ok() ? "" : text(reply.body,"error") == "FILES_NOT_RESTORED" ? "files_kept" : "not_latest"};
+    }
+    if (kind == "create" && flag(request,"worktree")) {
+        body["worktree"] = {{"create",true},{"base",text(request,"base")}};
+        const bool started = later([web = std::ref(server_), route = route + "/messages", body = std::move(body)] {
+            const auto reply = web.get().local_request("POST",route,{},body);
+            return Json{{"ok",reply.ok()}};
+        },[id, session = entry.id](SessionBridge& bridge, const Json& result) {
+            // The first message waited for the checkout. Without one there is
+            // nothing to keep.
+            if (flag(result,"ok")) return bridge.ledger_.finish(bridge.grant_,id,"committed",session);
+            bridge.registry_.destroy(session,bridge.registry_.acquire(session).get());
+            return bridge.ledger_.finish(bridge.grant_,id,"rejected",session,"worktree");
+        });
+        return {started ? "" : "unavailable",false,started};
+    }
     const auto reply = server_.local_request("POST",route + (turn.empty() ? "/messages" : "/turn/steer"),{},body);
     if (reply.ok()) return {};
     return {!turn.empty() ? "stale_turn" : reply.status == 409 ? "conflict" : reply.status == 400 ? "bad_request" : "unavailable"};
