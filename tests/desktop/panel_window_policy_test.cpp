@@ -272,6 +272,22 @@ TEST(PanelWindowChromeTest, BuildsTheMarkerAndStateScripts) {
               "{detail:{maximized:false,fullscreen:true}}))");
 }
 
+// 场景:Linux 上没有标题栏的窗口,边框和阴影由谁画。Deepin 的合成器用显卡合成时自动画,
+// 退回软件合成或关掉特效时不画;GNOME 会画;KDE 不画,Xfce 只有很淡的阴影,都当作不画。
+// 期望:系统会画的不再自己画边线(否则叠成双线);问不到合成方式时当作会画。
+TEST(PanelWindowChromeTest, KnowsWhichLinuxDesktopsDrawFrames) {
+    using acecode::desktop::linux_desktop_frames_borderless_windows;
+    EXPECT_TRUE(linux_desktop_frames_borderless_windows("DDE", "gl2"));
+    EXPECT_TRUE(linux_desktop_frames_borderless_windows("Deepin", "gles"));
+    EXPECT_TRUE(linux_desktop_frames_borderless_windows("DDE", ""));
+    EXPECT_FALSE(linux_desktop_frames_borderless_windows("DDE", "qpainter"));
+    EXPECT_FALSE(linux_desktop_frames_borderless_windows("DDE", "none"));
+    EXPECT_TRUE(linux_desktop_frames_borderless_windows("ubuntu:GNOME", ""));
+    EXPECT_FALSE(linux_desktop_frames_borderless_windows("KDE", ""));
+    EXPECT_FALSE(linux_desktop_frames_borderless_windows("XFCE", ""));
+    EXPECT_FALSE(linux_desktop_frames_borderless_windows("", ""));
+}
+
 // 场景:面板页面的顶层导航。页面自己重载、在同源内跳转是正常的;被拖进来的文件、
 // 外链、别的端口都不该把面板页面带走。
 // 期望:只有同源地址放行。

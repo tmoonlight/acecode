@@ -10,6 +10,7 @@ import {
   normalizePanelWindowState,
   panelWindowChromePlatform,
   panelWindowDragArea,
+  panelWindowNeedsOutline,
   postPanelWindowCommand,
 } from '../lib/panelWindowChrome.js';
 import { FramelessResizeHandles } from './FramelessResizeHandles.jsx';
@@ -22,7 +23,7 @@ const PANEL_WINDOW_COMMANDS = Object.freeze({
 });
 
 // platform:'windows' | 'macos' | 'linux' | ''(系统标题栏还在,不画);state:窗口是否最大化 / 全屏;
-// chrome:交给页签栏的拖动接口(没有自绘标题条时为 null)。
+// chrome:交给页签栏的拖动接口(没有自绘标题条时为 null);outline:要不要沿窗口画一条边线。
 export function usePanelWindowChrome() {
   const platform = useMemo(() => panelWindowChromePlatform(), []);
   const [state, setState] = useState(() => normalizePanelWindowState(null));
@@ -48,7 +49,8 @@ export function usePanelWindowChrome() {
     onToggleMaximize: PANEL_WINDOW_COMMANDS.toggleMaximize,
   } : null), [platform]);
 
-  return { platform, state, chrome };
+  const outline = panelWindowNeedsOutline() && !state.maximized && !state.fullscreen;
+  return { platform, state, chrome, outline };
 }
 
 // 右上角:就是主窗口顶栏的那组窗口按钮(WindowControls),「放回主窗口」以同样式排在最小化

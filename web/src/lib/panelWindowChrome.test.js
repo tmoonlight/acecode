@@ -5,6 +5,7 @@ import {
   normalizePanelWindowState,
   panelWindowChromePlatform,
   panelWindowDragArea,
+  panelWindowNeedsOutline,
   panelWindowNativeMessage,
   postPanelWindowCommand,
 } from './panelWindowChrome.js';
@@ -83,6 +84,15 @@ run('Linux 上鼠标移到标题条空白处就报出能拖的那一块', () => 
   assert.equal(panelWindowDragArea({ closest: () => null }), null);
   assert.equal(panelWindowDragArea({ closest: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) }) }), null);
   assert.equal(panelWindowDragArea(null), null);
+});
+
+// 触发场景:Linux 上有的系统会给没有标题栏的窗口画边框和阴影(Deepin、GNOME),有的不画。
+// 期望行为:只有桌面壳说系统不画时页面才画边线。
+// 回归表现:Deepin 上系统边框旁边又多一条线,圆角处还断开。
+run('系统不画窗框时才画边线', () => {
+  assert.equal(panelWindowNeedsOutline({ __ACECODE_PANEL_WINDOW_OUTLINE__: true }), true);
+  assert.equal(panelWindowNeedsOutline({ __ACECODE_PANEL_WINDOW_CHROME__: 'linux' }), false);
+  assert.equal(panelWindowNeedsOutline(undefined), false);
 });
 
 // 触发场景:桌面壳推来窗口状态(最大化 / 全屏)。

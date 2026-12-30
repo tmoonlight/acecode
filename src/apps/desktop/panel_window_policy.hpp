@@ -107,6 +107,15 @@ bool panel_window_is_slide_show(std::string_view request_url);
 // 注入面板页面的标记脚本;os 只认 "windows" / "macos" / "linux",其它返回空串。
 std::string panel_window_chrome_init_script(std::string_view os);
 
+// Linux:系统会不会给没有标题栏的窗口画边框和阴影,画的话页面就不用自己画边线。
+// desktop_names 是 XDG_CURRENT_DESKTOP;kwin_compositing 是 Deepin 的合成器报的合成方式
+// (gl2、qpainter、none……),问不到时为空。
+bool linux_desktop_frames_borderless_windows(std::string_view desktop_names,
+                                             std::string_view kwin_compositing);
+// 系统不画时注入面板页面的标记脚本。
+inline constexpr char kPanelWindowOutlineInitScript[] =
+    "window.__ACECODE_PANEL_WINDOW_OUTLINE__ = true;";
+
 // 在面板页面执行的状态通知脚本。
 std::string panel_window_state_script(bool maximized, bool fullscreen);
 

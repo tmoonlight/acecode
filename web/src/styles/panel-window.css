@@ -45,8 +45,8 @@
   padding-right: var(--ace-panel-window-controls-width);
   padding-left: var(--ace-panel-window-leading-inset);
 }
-/* Linux 的窗口管理器大多不给没有标题栏的窗口画阴影和边框,盖在同色的主窗口上看不出边界。 */
-.ace-panel-window-shell[data-window-chrome="linux"]:not([data-window-maximized="true"], [data-window-fullscreen="true"])::after {
+/* 系统不给窗口画边框和阴影时(panelWindowNeedsOutline)自己画一条边线。 */
+.ace-panel-window-shell[data-window-outline="true"]::after {
   content: "";
   position: fixed;
   inset: 0;

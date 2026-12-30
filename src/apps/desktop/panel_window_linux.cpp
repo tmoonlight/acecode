@@ -6,6 +6,7 @@
 #include "external_url.hpp"
 #include "linux_chromium_webview.hpp"
 #include "linux_desktop.hpp"
+#include "linux_webview_scale_policy.hpp"
 #include "panel_window_bindings.hpp"
 #include "panel_window_bridge.hpp"
 #include "panel_window_policy.hpp"
@@ -20,6 +21,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
@@ -314,6 +316,33 @@ PanelWindowPlacement compute_placement(const std::string& url, const PanelWindow
     return place_panel_window(request);
 }
 
+// Deepin 的合成器现在怎么合成;问不到时返回空。
+std::string kwin_compositing_type() {
+    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return {};
+    constexpr int kTimeoutMs = 300;
+    GVariant* reply = g_dbus_connection_call_sync(bus, "org.kde.KWin", "/Compositor",
+        "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", "org.kde.kwin.Compositing", "compositingType"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, kTimeoutMs, nullptr, nullptr);
+    g_object_unref(bus);
+    if (!reply) return {};
+    GVariant* value = nullptr;
+    g_variant_get(reply, "(v)", &value);
+    std::string type;
+    if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) type = g_variant_get_string(value, nullptr);
+    g_variant_unref(value);
+    g_variant_unref(reply);
+    return type;
+}
+
+bool desktop_draws_window_frames() {
+    const char* names = std::getenv("XDG_CURRENT_DESKTOP");
+    const std::string desktop = names ? names : "";
+    return linux_desktop_frames_borderless_windows(
+        desktop, is_deepin_desktop(desktop) ? kwin_compositing_type() : std::string{});
+}
+
 PanelPtr build_window(const std::string& url, const std::string& id,
                       const PanelWindowFeatures& features, OpenerScale scale) {
     auto& state = panel_windows();
@@ -368,7 +397,12 @@ void open_page(const PanelPtr& panel) {
     options.frameless = panel->custom_chrome;
     options.url = panel->url;
     options.scripts = {kPanelScript, kPanelWindowInitScript};
-    if (panel->custom_chrome) options.scripts.push_back(panel_window_chrome_init_script("linux"));
+    if (panel->custom_chrome) {
+        options.scripts.push_back(panel_window_chrome_init_script("linux"));
+        if (!desktop_draws_window_frames()) {
+            options.scripts.push_back(kPanelWindowOutlineInitScript);
+        }
+    }
     if (!state.bridge.init_script.empty()) options.scripts.push_back(state.bridge.init_script);
 
     LinuxChromiumWindowEvents events;

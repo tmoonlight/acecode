@@ -42,6 +42,12 @@ export function panelWindowDragArea(target, interactive = false) {
   return { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
 }
 
+// Linux 桌面壳:系统不给没有标题栏的窗口画边框和阴影(窗口管理器不支持,或者没用显卡合成),
+// 页面自己画一条边线,不然盖在同色的主窗口上看不出边界。
+export function panelWindowNeedsOutline(win = typeof window !== 'undefined' ? window : undefined) {
+  return win?.__ACECODE_PANEL_WINDOW_OUTLINE__ === true;
+}
+
 // 命令是否合法:白名单里的,或 "resize:<方向>"。拼错的一律不发,原生那边也只认这些。
 export function isPanelWindowCommand(command) {
   if (PANEL_WINDOW_COMMANDS.includes(command)) return true;

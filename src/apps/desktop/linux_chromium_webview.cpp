@@ -260,6 +260,7 @@ private:
 
 struct LinuxChromiumWebview::Impl {
     ~Impl() {
+        closing = true;
         g_client_messages.engine = nullptr;
         g_client_messages.targets.clear();
         windows->engine = nullptr;
@@ -313,6 +314,9 @@ struct LinuxChromiumWebview::Impl {
             });
     }
 
+    // 开始收尾了。引擎析构时会把排着队的任务跑完,那时 engine 已经置空,这些任务用到的别的
+    // 对象也已经不在,所以都不再执行。
+    bool closing = false;
     GtkWidget* window = nullptr;
     // 引擎持有的回调都借用这个 Impl;析构函数先放掉引擎,之后不会再有回调。
     std::unique_ptr<Engine> engine;
@@ -451,15 +455,17 @@ void LinuxChromiumWebview::navigate(const std::string& url) {
 void LinuxChromiumWebview::init(const std::string& js) { impl_->engine->init(js); }
 void LinuxChromiumWebview::eval(const std::string& js) { impl_->engine->eval(js); }
 void LinuxChromiumWebview::dispatch(std::function<void()> task) {
-    impl_->engine->dispatch(std::move(task));
+    impl_->engine->dispatch([impl = impl_.get(), task = std::move(task)] {
+        if (!impl->closing) task();
+    });
 }
 void LinuxChromiumWebview::run() { impl_->engine->run(); }
 void LinuxChromiumWebview::terminate() { impl_->engine->terminate(); }
 
 void LinuxChromiumWebview::bind(const std::string& name, BindingHandler handler) {
-    impl_->engine->bind(name, [handler = std::move(handler)](
+    impl_->engine->bind(name, [impl = impl_.get(), handler = std::move(handler)](
                                   const std::string& id, const std::string& args, void*) {
-        handler(id, args);
+        if (!impl->closing) handler(id, args);
     }, nullptr);
 }
 
