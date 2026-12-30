@@ -30,6 +30,8 @@
 
 ACECode is a repository-aware AI coding agent with two first-class interfaces: a visual Desktop app and a keyboard-first terminal TUI. Both use the same agent core, model profiles, permission system, and session storage.
 
+**Project contact:** shaohaozhi286@gmail.com
+
 ## See ACECode
 
 ### Desktop
