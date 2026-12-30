@@ -438,6 +438,11 @@ try {
     const file = path.join(out, `${name}.log`);
     if (fs.existsSync(file)) console.log(`--- ${name}.log\n${fs.readFileSync(file, 'utf8').trim().split('\n').slice(-12).join('\n')}`);
   }
+  // 用了哪个浏览器、为什么退回 WebKitGTK,只有 ACECode 自己的日志里有。
+  const logs = path.join(root, user.home, '.acecode/logs');
+  for (const name of fs.existsSync(logs) ? fs.readdirSync(logs).filter((item) => item.startsWith('desktop')) : []) {
+    console.log(`--- ${name}\n${fs.readFileSync(path.join(logs, name), 'utf8').split('\n').filter((line) => /WRN|ERR|using |too old/.test(line)).slice(-20).join('\n')}`);
+  }
 } finally {
   for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已经退出 */ } }
   stopLeftovers();
