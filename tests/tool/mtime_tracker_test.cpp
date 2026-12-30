@@ -1,10 +1,15 @@
 #include <gtest/gtest.h>
 
+#include "test_support/utils/concurrency_gate.hpp"
+#include "test_support/utils/file_replacement.hpp"
 #include "tool/mtime_tracker.hpp"
+#include "utils/joining_thread.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 
 namespace {
 
@@ -119,5 +124,40 @@ TEST(MtimeTrackerTest, ReadObservationsAreScopedPerSession) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
+
+#ifdef _WIN32
+// 场景:一方拿着文件锁;另一方来取同一个文件的锁,规整路径走到一半时文件被整份替换(旧文件刚改名、新文件已就位、
+// 整个换完三种情形,新文件还没就位时换一种大小写来问)。
+// 期望:后来的一直等到先来的放开。
+// 回归表现:拿到以临时名为键的另一把锁,立刻进来,两边同时改同一份文件。
+TEST(MtimeTrackerTest, AFileBeingReplacedStillHasOneLock) {
+    using Stage = acecode::test::ReplacedWhileResolving::Stage;
+    const auto unique = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto root = std::filesystem::path(testing::TempDir()) / ("acecode_mtime_lock_" + unique);
+    std::filesystem::create_directories(root);
+    const auto file = root / "book.xlsx";
+    auto& tracker = acecode::MtimeTracker::instance();
+    for (const auto& [stage, asked] : {std::pair{Stage::InPlace, file}, std::pair{Stage::Gap, root / "BOOK.xlsx"}, std::pair{Stage::Done, file}}) {
+        std::ofstream(file, std::ios::binary) << "content";
+        acecode::test::ConcurrencyGate entered;
+        acecode::JoiningThread other;
+        {
+            const auto held = tracker.acquire_write_guard(acecode::path_to_utf8(file));
+            acecode::test::ReplacedWhileResolving swap(file, stage);
+            other = acecode::JoiningThread([&tracker, &entered, asked = acecode::path_to_utf8(asked)] {
+                const auto guard = tracker.acquire_write_guard(asked);
+                entered.open();
+            });
+            EXPECT_TRUE(swap.happened(std::chrono::seconds(5)));
+            EXPECT_FALSE(entered.wait(std::chrono::milliseconds(150))) << "stage " << static_cast<int>(stage);
+        }
+        EXPECT_TRUE(entered.wait(std::chrono::seconds(5)));
+        other.join();
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+#endif
 
 } // namespace

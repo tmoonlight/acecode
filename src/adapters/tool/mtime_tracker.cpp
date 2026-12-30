@@ -1,4 +1,5 @@
 #include "mtime_tracker.hpp"
+#include "utils/canonical_path.hpp"
 #include "utils/utf8_path.hpp"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ thread_local bool t_detached_reads = false;
 std::string normalize_tracker_path_key(const std::string& path) {
     std::error_code ec;
     auto fs_path = path_from_utf8(path);
-    auto canonical = std::filesystem::weakly_canonical(fs_path, ec);
+    auto canonical = canonical_file_path(fs_path, ec);
     if (!ec && !canonical.empty()) {
         return path_to_utf8(canonical.lexically_normal());
     }
@@ -358,7 +359,7 @@ std::optional<FileReadEditMetadata> MtimeTracker::read_metadata(const std::strin
 }
 
 MtimeTracker::FileWriteGuard MtimeTracker::acquire_write_guard(const std::string& path) {
-    const std::string key = normalize_tracker_path_key(path);
+    const std::string key = file_lock_key(normalize_tracker_path_key(path));
     std::shared_ptr<std::mutex> file_mutex;
     {
         std::lock_guard<std::mutex> lk(mu_);

@@ -23,7 +23,7 @@ struct DocumentUpdate {
     enum class Status {
         Saved,      // 写好了,或内容没有变化
         IoError,    // 读不了
-        Conflict,   // 磁盘上的内容不是 expected_revision
+        Conflict,   // 磁盘上的内容不是 expected_revision,或者正要换文件时发现别的程序刚存过
         Declined,   // change 自己放弃了,detail 是它给的原因
         Rejected,   // 改完的文件 Office 打不开,detail 是原因
         Busy,       // 换不上去,多半是 Office 正开着
@@ -48,7 +48,6 @@ struct DocumentUpdateRequest {
     // 存盘前的修补和检查,必须给。
     std::function<PreparedDocument(std::string next, const std::string& current)> prepare;
     std::function<void()> before_write;  // 换文件之前,用来存检查点
-    bool recheck_before_replace = false; // 防止外部程序在生成新文稿或等待替换期间改了原文件
 };
 
 DocumentUpdate update_document_file(const DocumentUpdateRequest& request);

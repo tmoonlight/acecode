@@ -92,7 +92,7 @@ void WebServer::Impl::register_slides() {
         if (size > kMaxSlidesBytes) return Target{{}, 415, "file too large"};
         return target;
     };
-    // 替换的那一瞬间,路径可能解析成系统给旧文件起的临时名字(deck.pptx~RF….TMP),所以要从头再找一遍。
+    // 旧文件挪走、新文件还没就位的那一瞬间找不到文件,稍等再找。
     const auto locate = [locate_once](const crow::request& req) {
         return ooxml::settled([&req, &locate_once] { return locate_once(req); },
                               [](const Target& target) { return target.status != 404 && target.status != 415 && target.status != 500; });

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "workspace/files_handler.hpp"
+#include "test_support/utils/file_replacement.hpp"
 #include "utils/encoding.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -257,6 +258,33 @@ TEST(FilesHandler, EditablePathRejectsTraversalAndSiblingWithSharedPrefix) {
     auto inside = acecode::web::resolve_editable_path(path_to_utf8(workspace), "in.txt", allowed);
     ASSERT_TRUE(std::holds_alternative<fs::path>(inside));
 }
+
+#ifdef _WIN32
+// 场景:解析路径走到一半时,存盘把这个文件整份换掉了(旧文件刚改名、新文件已就位、整个换完三种情形)。
+// 期望:三个解析函数给出的都是这个文件原来的位置,扩展名还在,仍在登记的根里。
+// 回归表现:得到 book.xlsx~RF20ae851.TMP,页面存盘回 403「document is read-only here」;整个换完时落到
+// N:\$Extend\$Deleted 下面,说文件不在工作区里。
+TEST(FilesHandler, AFileBeingReplacedResolvesToItsPlace) {
+    using Stage = acecode::test::ReplacedWhileResolving::Stage;
+    TempDir workspace;
+    const auto file = fs::canonical(workspace.path) / "book.xlsx";
+    const std::string cwd = cwd_str(workspace);
+    for (const auto stage : {Stage::InPlace, Stage::Gap, Stage::Done}) {
+        const auto during_a_save = [&file, stage](const auto& resolve) {
+            write_file(file, "content");
+            acecode::test::ReplacedWhileResolving swap(file, stage);
+            const auto resolved = resolve();
+            EXPECT_TRUE(swap.happened());
+            fs::remove(swap.aside());
+            const auto* path = std::get_if<fs::path>(&resolved);
+            return path ? path_to_utf8(*path) : std::get<FileError>(resolved).message;
+        };
+        EXPECT_EQ(during_a_save([&cwd] { return resolve_preview_path(cwd, "book.xlsx"); }), path_to_utf8(file));
+        EXPECT_EQ(during_a_save([&cwd] { return acecode::web::resolve_editable_path(cwd, "book.xlsx", {cwd}); }), path_to_utf8(file));
+        EXPECT_EQ(during_a_save([&cwd] { return validate_path_within(cwd, "book.xlsx", {cwd}); }), path_to_utf8(file));
+    }
+}
+#endif
 
 // API 契约仍要求 cwd 是绝对路径,避免按 daemon 进程目录隐式解析。
 TEST(FilesHandler, PreviewPathRejectsRelativeCwd) {

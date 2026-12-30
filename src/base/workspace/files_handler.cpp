@@ -1,5 +1,6 @@
 #include "files_handler.hpp"
 
+#include "utils/canonical_path.hpp"
 #include "utils/encoding.hpp"
 #include "utils/utf8_path.hpp"
 
@@ -158,7 +159,7 @@ validate_path_within(const std::string& cwd,
                          "cwd '" + cwd + "' not in allowed list"};
     }
 
-    // 2) 拼接 + weakly_canonical(不要求路径存在,允许部分不存在前缀)
+    // 2) 拼接 + 规整(不要求路径存在,允许部分不存在前缀)
     fs::path abs_cwd;
     fs::path abs_target;
     {
@@ -169,7 +170,7 @@ validate_path_within(const std::string& cwd,
     {
         std::error_code ec;
         fs::path joined = path.empty() ? abs_cwd : (abs_cwd / path_from_utf8(path));
-        abs_target = fs::weakly_canonical(joined, ec);
+        abs_target = canonical_file_path(joined, ec);
         if (ec) abs_target = joined.lexically_normal();
     }
 
@@ -200,7 +201,7 @@ resolve_preview_path(const std::string& cwd,
         : (cwd_path / requested);
 
     std::error_code ec;
-    fs::path abs_target = fs::weakly_canonical(joined, ec);
+    fs::path abs_target = canonical_file_path(joined, ec);
     if (ec) abs_target = joined.lexically_normal();
     if (!abs_target.is_absolute()) {
         return FileError{FileErrorKind::PathOutsideWorkspace, 0,

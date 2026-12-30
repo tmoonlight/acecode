@@ -59,7 +59,7 @@ struct FileError {
 // path:用户提供的相对路径(可空 = cwd 根本身)。
 // allowed_cwds:caller 维护的白名单(daemon 进程的 cwd / 已注册 workspace cwd)。
 //
-// 成功:返回解析后的绝对 fs::path(已 weakly_canonical + lexically_normal)。
+// 成功:返回解析后的绝对 fs::path(canonical_file_path 的结果,正被整份替换的文件也不会得到临时名)。
 // 失败:返回 FileError(UnknownWorkspace / PathOutsideWorkspace)。
 //
 // 不验证 path 是否真实存在 — 由 caller(list_directory / read_file_content)处理。
@@ -69,7 +69,7 @@ validate_path_within(const std::string& cwd,
                      const std::vector<std::string>& allowed_cwds);
 
 // 文件详情端点专用:cwd 必须是绝对路径;path 为绝对路径时直接使用,否则
-// 拼到 cwd 下。返回 weakly_canonical 后的目标,不要求目标位于 cwd / workspace。
+// 拼到 cwd 下。返回 canonical_file_path 后的目标,不要求目标位于 cwd / workspace。
 // 目录树 / Git 路由不得调用此函数——它们必须继续使用 validate_path_within。
 std::variant<std::filesystem::path, FileError>
 resolve_preview_path(const std::string& cwd,
@@ -79,7 +79,7 @@ resolve_preview_path(const std::string& cwd,
 // allowed_cwds 根之内。只看文件最终在哪,不要求 cwd 本身在白名单里 ——
 // 详情页签打开绝对路径时 cwd 可能是文件所在的子目录,或同一目录的另一种
 // 写法(Windows 上用户目录常是 junction,C:\Users\x 与 N:\Users\x 指向同处)。
-// 比较两侧都先 weakly_canonical;不在任何根内返回 UnknownWorkspace。
+// 比较两侧都先解析成磁盘上的位置;不在任何根内返回 UnknownWorkspace。
 std::variant<std::filesystem::path, FileError>
 resolve_editable_path(const std::string& cwd,
                       const std::string& path,
