@@ -171,6 +171,9 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
         Json row;
         switch (event.kind) {
         case Kind::Message:
+            // The live transcript also echoes each call and its result as
+            // messages. Tools have their own events, one row per call.
+            if (flag(payload,"is_tool")) break;
             row = scoped(presentation::message(payload));
             if (!row.empty() && text(row,"kind") == "assistant" && !stream_.empty()) {
                 frame["replaces"] = stream_;
@@ -187,10 +190,8 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             // provider's private reasoning or insert it into the transcript.
             frame["kind"] = "thinking";
             break;
-        case Kind::ToolStart:
-            row = {{"kind","tool"},{"id","tool:"+text(payload,"tool_call_id",std::to_string(event.seq))},
-                   {"title",text(payload,"tool","工具")},{"text",text(payload,"command_preview")}};
-            break;
+        case Kind::ToolStart: row = presentation::tool_started(payload); break;
+        case Kind::ToolEnd: row = presentation::tool_finished(payload); break;
         case Kind::TurnDiff: row = presentation::review(payload); break;
         case Kind::PermissionRequest:
             row = presentation::approval(payload,entry.loop->cwd());

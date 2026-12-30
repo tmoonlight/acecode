@@ -6,23 +6,27 @@
 namespace acecode::daemon::presentation {
 using namespace ace::mobile;
 namespace {
+std::string one_line(std::string text) {
+    std::replace_if(text.begin(),text.end(),[](unsigned char c) { return c < 0x20; },' ');
+    if (text.size() > 160) {
+        size_t count = 160;
+        while (count && (static_cast<uint8_t>(text[count]) & 0xc0) == 0x80) --count;
+        text = text.substr(0,count) + "…";
+    }
+    return text;
+}
+
 // What a finished tool did and to what, on one line: "新建 hello.py".
 std::string tool_title(const Json& meta) {
     static const std::map<std::string,std::string> verbs = {
         {"Read","读取"},{"Created","新建"},{"Wrote","写入"},{"Edited","修改"},{"Patched","修改"},{"Deleted","删除"},{"Ran","运行"}};
     const auto summary = meta.value("tool_summary",Json::object());
     const auto verb = verbs.find(text(summary,"verb"));
-    auto object = text(summary,"object");
+    const auto object = text(summary,"object");
     if (verb == verbs.end() || object.empty()) return text(meta,"tool_name",text(meta,"tool","工具输出"));
-    std::replace_if(object.begin(),object.end(),[](unsigned char c) { return c < 0x20; },' ');
-    if (object.size() > 160) {
-        size_t count = 160;
-        while (count && (static_cast<uint8_t>(object[count]) & 0xc0) == 0x80) --count;
-        object = object.substr(0,count) + "…";
-    }
     const auto done = meta.find("tool_success");
     const bool failed = done != meta.end() && done->is_boolean() && !done->get<bool>();
-    return verb->second + " " + object + (failed ? " 失败" : "");
+    return verb->second + " " + one_line(object) + (failed ? " 失败" : "");
 }
 } // namespace
 
@@ -84,5 +88,27 @@ Json message(const Json& payload) {
     if (tool) result["title"] = tool_title(meta);
     if (auto op = text(meta,"client_message_id"); !op.empty()) result["operation"] = op;
     return result;
+}
+
+Json tool_started(const Json& payload) {
+    static const std::map<std::string,std::string> verbs = {
+        {"bash","运行"},{"file_read","读取"},{"file_write","写入"},{"file_edit","修改"}};
+    const auto tool = text(payload,"tool"), preview = text(payload,"command_preview");
+    const auto args = payload.value("args",Json::object());
+    const auto path = args.is_object() ? text(args,"file_path") : std::string();
+    const auto verb = verbs.find(tool);
+    const auto& object = path.empty() ? preview : path;
+    return {{"kind","tool"},{"id","tool:"+text(payload,"tool_call_id")},{"text",preview},
+            {"title",verb == verbs.end() || object.empty() ? (tool.empty() ? std::string("工具") : tool)
+                                                          : verb->second + " " + one_line(object)}};
+}
+
+Json tool_finished(const Json& payload) {
+    Json metadata = {{"tool_name",text(payload,"tool")},{"tool_success",flag(payload,"success")}};
+    if (payload.contains("summary")) metadata["tool_summary"] = payload.at("summary");
+    auto output = text(payload,"output");
+    if (output.empty()) output = "(无输出)";
+    return message({{"id","tool:"+text(payload,"tool_call_id")},{"role","tool"},
+                    {"content",std::move(output)},{"metadata",std::move(metadata)}});
 }
 } // namespace acecode::daemon::presentation

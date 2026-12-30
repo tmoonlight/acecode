@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 #include <chrono>
 #include <fstream>
+#include <map>
 #include <thread>
 
 namespace acecode::daemon {
@@ -262,6 +263,39 @@ TEST_F(MobileLocalHost, NewSessionsUseThePhoneModeAndDefaultToAuto) {
     EXPECT_NE(task->cwd, project);
     EXPECT_EQ(task->perm->mode(), PermissionMode::Yolo);
     EXPECT_FALSE(task->perm->is_dangerous());
+}
+
+// 触发场景:手机开着会话,看着模型连写两个文件再回复。
+// 期望行为:每次工具调用在手机上只有一行,开始时出现、结束后同一行换成「新建 某文件」。以前调用、开始、结果
+// 各占一行,写两个文件显示成六行 file_write。
+TEST_F(MobileLocalHost, EachToolCallIsOneLiveRow) {
+    SessionBridge bridge(services(), everything());
+    ask(bridge, {{"type", "list"}});
+    const auto workspace = digest(project).substr(0, 32);
+    model->push_text("ready");
+    const auto session = text(ask(bridge, {{"type", "create"}, {"operation", randomId()}, {"workspace", workspace},
+                                           {"mode", "yolo"}, {"text", "hello"}}), "created");
+    ask(bridge, {{"type", "watch"}, {"watch", "w"}, {"workspace", workspace}, {"session", session}});
+    const auto idle = [](const Json& frame) { return text(frame, "kind") == "status" && !flag(frame, "busy"); };
+    for (int i = 0; i < 300 && registry->acquire(session)->loop->is_busy(); ++i) std::this_thread::sleep_for(10ms);
+    bridge.poll();
+    for (const auto* name : {"one.md", "two.md"})
+        model->push_tool_call("file_write", Json{{"file_path", (std::filesystem::path(project) / name).string()},
+                                                 {"content", "x\n"}}.dump(), std::string("call-") + name);
+    model->push_text("done");
+    ask(bridge, {{"type", "send"}, {"operation", randomId()}, {"workspace", workspace}, {"session", session}, {"text", "write"}});
+    std::map<std::string, std::vector<std::string>> rows;
+    wait(bridge, [&](const Json& frame) {
+        if (frame.contains("item") && text(frame.at("item"), "kind") == "tool")
+            rows[text(frame.at("item"), "id")].push_back(text(frame.at("item"), "title"));
+        return idle(frame);
+    });
+    ASSERT_EQ(rows.size(), 2u);
+    for (const auto& [id, titles] : rows) {
+        ASSERT_EQ(titles.size(), 2u) << id;
+        EXPECT_EQ(titles.front().rfind("写入 ", 0), 0u) << titles.front();
+        EXPECT_EQ(titles.back().rfind("新建 ", 0), 0u) << titles.back();
+    }
 }
 
 // 触发场景:手机选一张图和一份文件,分段传完后和文字一起发出去建会话。
