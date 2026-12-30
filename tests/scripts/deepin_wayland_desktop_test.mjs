@@ -92,10 +92,13 @@ function prepareSystem() {
   }
 }
 
+// 写到测试用户的主目录里,连同新建的目录都归这个用户:.config 写不进去时 Chromium 起不来。
 function write(name, content) {
-  const file = path.join(root, user.home, name);
+  const home = path.join(root, user.home);
+  const file = path.join(home, name);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
+  for (let item = file; item.startsWith(home); item = path.dirname(item)) fs.chownSync(item, user.id, user.id);
 }
 
 // ---- 在系统里执行 ----
@@ -441,7 +444,8 @@ try {
   // 用了哪个浏览器、为什么退回 WebKitGTK,只有 ACECode 自己的日志里有。
   const logs = path.join(root, user.home, '.acecode/logs');
   for (const name of fs.existsSync(logs) ? fs.readdirSync(logs).filter((item) => item.startsWith('desktop')) : []) {
-    console.log(`--- ${name}\n${fs.readFileSync(path.join(logs, name), 'utf8').split('\n').filter((line) => /WRN|ERR|using |too old/.test(line)).slice(-20).join('\n')}`);
+    console.log(`--- ${name}\n${fs.readFileSync(path.join(logs, name), 'utf8').split('\n')
+      .filter((line) => !/^\d\d:\d\d.* (INF|DBG) /.test(line) || line.includes('using ')).slice(-20).join('\n')}`);
   }
 } finally {
   for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已经退出 */ } }
