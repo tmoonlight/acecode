@@ -29,7 +29,7 @@ bool presentation::accessible(const SessionEntry& entry, const std::string& dir)
 SessionBridge::SessionBridge(const BridgeServices& services, const Json& grant)
     : registry_(services.registry), client_(services.client), server_(services.server),
       ledger_(services.database),
-      local_(services.database.scope() == Database::Scope::LocalNetwork),
+      local_(services.database.trusted()),
       everything_(local_ && flag(grant,"everything")), grant_(text(grant,"grant")) {
     for (const auto& [id, dir] : grant.at("projects").items())
         granted_[compute_cwd_hash(dir.get<std::string>())] = id;
@@ -157,6 +157,10 @@ Json SessionBridge::handle(const Json& request) {
             if (text(request,"watch") == watch_) leave();
         } else if (kind == "permission") {
             set_mode(request);
+        } else if (kind == "upload") {
+            out.push_back(upload(request));
+        } else if (kind == "fetch") {
+            out.push_back(file(request));
         } else if (kind == "older") {
             if (watch_.empty() || text(request,"watch") != watch_ || text(request,"before") != before_ ||
                 text(request,"workspace") != workspace_ || text(request,"session") != session_ ||

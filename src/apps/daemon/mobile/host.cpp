@@ -21,11 +21,16 @@ void connect_host(StopToken stop, const BridgeServices& services, const Json& co
     auto& db = services.database;
     network::WebSocketClient socket;
     network::WebSocketConnectOptions opts;
-    opts.url = text(config,"relay");
+    // A cloud computer may reach the relay by another name than its phones do.
+    const bool cloud = flag(config,"cloud");
+    opts.url = text(config,"dial",text(config,"relay"));
     opts.use_proxy = false;
     opts.max_message_bytes = maxMessageBytes * 2 + 2048;
     opts.connect_timeout = 1500ms;
-    if (!socket.connect_verified(opts,text(config,"ca"),nullptr)) return;
+    // Plain ws:// exists only for a relay on a private network. Records are
+    // sealed between phone and daemon, the relay never sees their content.
+    if (cloud && opts.url.rfind("ws://",0) == 0 ? !socket.connect(opts,nullptr)
+                                                : !socket.connect_verified(opts,text(config,"ca"),nullptr)) return;
     HostRouter router(db,config,[services](const Json& grant) {
         return std::make_unique<SessionBridge>(services,grant);
     });
@@ -43,7 +48,8 @@ void connect_host(StopToken stop, const BridgeServices& services, const Json& co
         const auto now = std::chrono::steady_clock::now();
         if (now - last_input > 50s) return;
         if (now >= check) {
-            if (db.get("config") != config || registry.default_permission_mode() == PermissionMode::Yolo) return;
+            if (db.get("config") != config ||
+                (!cloud && registry.default_permission_mode() == PermissionMode::Yolo)) return;
             check = now + 250ms;
         }
         if (now >= notify) {
@@ -85,11 +91,12 @@ MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client, we
     worker_ = JoiningThread([&registry, &client, &server, home = std::move(home)](StopToken stop) {
         while (!stop.stop_requested()) {
             try {
-                if (std::filesystem::is_regular_file(Database::file(home)) &&
-                    registry.default_permission_mode() != PermissionMode::Yolo) {
+                if (std::filesystem::is_regular_file(Database::file(home))) {
                     Database db(home);
                     const auto config = db.get("config");
-                    if (flag(config,"enabled")) connect_host(stop,{registry,client,server,db},config);
+                    if (flag(config,"enabled") &&
+                        (flag(config,"cloud") || registry.default_permission_mode() != PermissionMode::Yolo))
+                        connect_host(stop,{registry,client,server,db},config);
                 }
             } catch (...) {
                 LOG_WARN("[mobile] connection ended");

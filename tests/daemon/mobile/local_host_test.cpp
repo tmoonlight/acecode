@@ -11,6 +11,7 @@
 #include "test_support/agent/stub_provider.hpp"
 #include "test_support/memory/memory_test_home.hpp"
 #include "tool/file_write_tool.hpp"
+#include "utils/base64.hpp"
 #include "utils/cwd_hash.hpp"
 #include "utils/joining_thread.hpp"
 #include "web/server.hpp"
@@ -21,6 +22,7 @@
 #include <asio.hpp>
 #include <gtest/gtest.h>
 #include <chrono>
+#include <fstream>
 #include <thread>
 
 namespace acecode::daemon {
@@ -184,6 +186,32 @@ TEST_F(MobileLocalHost, RelayGrantStillHidesFullAccessSessions) {
     }
 }
 
+// 触发场景:容器里的 ACECode 当「云电脑」用,手机经中继连上,扫一次码授权全部内容。
+// 期望行为:虽然走的是中继那个授权库,看到的和电脑侧栏一样(含 YOLO 与定时任务),新会话默认自动模式;
+// 同一个库在没有标成云电脑之前仍是窄范围,「全部项目」的授权也不生效。
+TEST_F(MobileLocalHost, CloudComputerMirrorsTheDesktopThroughTheRelay) {
+    store(project, "s1");
+    store(project, "s2", [](SessionMeta& meta) { meta.permission_mode = "yolo"; });
+    store(other, "s3", [](SessionMeta& meta) { meta.loop_id = "nightly"; });
+    Database relay(data, Database::Scope::Relay);
+    const BridgeServices through{*registry, *client, *server, relay};
+    {
+        SessionBridge narrow(through, everything());
+        EXPECT_TRUE(ask(narrow, {{"type", "list"}}).at("sessions").empty());
+    }
+    Grants(relay).cloud({"ws://192.168.1.2:8765/mobile/v1", "ws://relay:8765/mobile/v1", randomId(32), "云电脑"});
+    SessionBridge bridge(through, everything());
+    const auto catalog = ask(bridge, {{"type", "list"}});
+    EXPECT_TRUE(flag(catalog, "ordered"));
+    EXPECT_EQ(catalog.at("sessions").size(), 3u);
+    const auto created = ask(bridge, {{"type", "create"}, {"operation", randomId()},
+                                      {"workspace", digest(project).substr(0, 32)}, {"text", "x"}});
+    ASSERT_EQ(text(created, "state"), "committed") << created.dump();
+    const auto entry = registry->acquire(text(created, "created"));
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(entry->perm->mode(), PermissionMode::Auto);
+}
+
 // 触发场景:手机打开一个 YOLO 的「任务」会话,再把它改成自动模式。
 // 期望行为:能打开并收到当前权限;改完电脑上的会话真的变了,新权限再推回手机;不认识的权限名被拒绝。
 TEST_F(MobileLocalHost, OpensFullAccessTaskAndChangesItsMode) {
@@ -234,6 +262,97 @@ TEST_F(MobileLocalHost, NewSessionsUseThePhoneModeAndDefaultToAuto) {
     EXPECT_NE(task->cwd, project);
     EXPECT_EQ(task->perm->mode(), PermissionMode::Yolo);
     EXPECT_FALSE(task->perm->is_dangerous());
+}
+
+// 触发场景:手机选一张图和一份文件,分段传完后和文字一起发出去建会话。
+// 期望行为:会话收到的用户消息带上这两个附件,磁盘上的内容与手机发的相同,手机那一行也列出文件名;
+// 顺序不对的分段要求从头传,没传完就发送会被拒绝且不留下半个会话;传过的附件只能用一次。
+TEST_F(MobileLocalHost, PhotosAndFilesArriveWithTheMessage) {
+    SessionBridge bridge(services(), everything());
+    ask(bridge, {{"type", "list"}});
+    const auto workspace = digest(project).substr(0, 32);
+    const auto send = [&](const std::string& id, const std::string& name, const std::string& bytes, size_t from, size_t to) {
+        return ask(bridge, {{"type", "upload"}, {"id", id}, {"name", name}, {"mime", "text/plain"}, {"offset", from},
+                            {"size", bytes.size()}, {"data", base64_encode(bytes.substr(from, to - from))}});
+    };
+    const auto create = [&](const Json& ids) {
+        return ask(bridge, {{"type", "create"}, {"operation", randomId()}, {"workspace", workspace},
+                            {"text", "look at these"}, {"attachments", ids}});
+    };
+    const std::string notes = "first line\nsecond line\n", log(700, 'x');
+    const auto one = randomId(), two = randomId();
+    EXPECT_EQ(send(one, "../../notes.txt", notes, 0, 10).at("offset"), 10u);
+    EXPECT_EQ(text(create(Json::array({one})), "error"), "bad_request");
+    EXPECT_TRUE(ask(bridge, {{"type", "list"}}).at("sessions").empty());
+    EXPECT_EQ(send(one, "notes.txt", notes, 10, notes.size()).at("offset"), notes.size());
+    EXPECT_EQ(text(send(two, "run.log", log, 100, 700), "error"), "restart");
+    send(two, "run.log", log, 0, 100);
+    send(two, "run.log", log, 100, 700);
+    model->push_text("seen");
+    const auto created = create(Json::array({one, two}));
+    ASSERT_EQ(text(created, "state"), "committed") << created.dump();
+    EXPECT_EQ(text(create(Json::array({one})), "error"), "bad_request");
+    const auto session = text(created, "created");
+    auto snapshot = ask(bridge, {{"type", "watch"}, {"watch", "w"}, {"workspace", workspace}, {"session", session}});
+    Json row;
+    for (const auto& item : snapshot.at("items")) if (text(item, "kind") == "user") row = item;
+    if (row.is_null()) row = wait(bridge, [](const Json& frame) {
+        return frame.contains("item") && text(frame.at("item"), "kind") == "user"; }).at("item");
+    EXPECT_EQ(text(row, "text"), "look at these");
+    EXPECT_EQ(row.at("attachments"), Json::array({"notes.txt", "run.log"}));
+    const auto stored = std::filesystem::path(SessionStorage::get_project_dir(project)) / "attachments" / session;
+    std::string found;
+    for (const auto& item : std::filesystem::recursive_directory_iterator(stored))
+        if (item.is_regular_file() && item.file_size() == notes.size()) {
+            std::ifstream stream(item.path(), std::ios::binary);
+            found.assign(std::istreambuf_iterator<char>(stream), {});
+        }
+    EXPECT_EQ(found, notes);
+}
+
+// 触发场景:会话写出一份报告(超过一段的大小),手机要把它取回来分享。
+// 期望行为:回合结束后推一份产物列表,内容与摘要面板的「产物」一致,代码文件不算;文件按编号分段取,拼起来
+// 与磁盘上逐字节相同;不在列表里的编号、已经删掉的文件都取不到,手机也不能直接报路径。
+TEST_F(MobileLocalHost, ProducedFilesAreListedAndFetchedInPieces) {
+    SessionBridge bridge(services(), everything());
+    ask(bridge, {{"type", "list"}});
+    const auto report = (std::filesystem::path(project) / "report.md").string();
+    const auto code = (std::filesystem::path(project) / "main.cpp").string();
+    std::string body;
+    while (body.size() < 500 * 1024) body += "第 " + std::to_string(body.size()) + " 行\n";
+    model->push_tool_call("file_write", Json{{"file_path", report}, {"content", body}}.dump());
+    model->push_tool_call("file_write", Json{{"file_path", code}, {"content", "int main() {}\n"}}.dump());
+    model->push_text("done");
+    const auto workspace = digest(project).substr(0, 32);
+    const auto created = ask(bridge, {{"type", "create"}, {"operation", randomId()}, {"workspace", workspace},
+                                      {"mode", "yolo"}, {"text", "write a report"}});
+    const auto session = text(created, "created");
+    ask(bridge, {{"type", "watch"}, {"watch", "w"}, {"workspace", workspace}, {"session", session}});
+    const auto list = wait(bridge, [](const Json& frame) {
+        return text(frame, "type") == "outputs" && !frame.at("files").empty();
+    });
+    ASSERT_EQ(list.at("files").size(), 1u) << list.dump();
+    const auto& row = list.at("files").at(0);
+    EXPECT_EQ(text(row, "name"), "report.md");
+    EXPECT_EQ(row.at("size"), body.size());
+
+    const auto fetch = [&](const std::string& id, size_t offset) {
+        return ask(bridge, {{"type", "fetch"}, {"watch", "w"}, {"file", id}, {"offset", offset}});
+    };
+    std::string received;
+    int pieces = 0;
+    while (received.size() < body.size() && pieces < 10) {
+        const auto piece = fetch(text(row, "id"), received.size());
+        ASSERT_TRUE(text(piece, "error").empty()) << text(piece, "error");
+        received += base64_decode(text(piece, "data")).value_or("");
+        ++pieces;
+    }
+    EXPECT_EQ(pieces, 2);
+    EXPECT_TRUE(received == body);
+    EXPECT_EQ(text(fetch(randomId(), 0), "error"), "denied");
+    EXPECT_EQ(text(fetch(report, 0), "error"), "denied");
+    std::filesystem::remove(report);
+    EXPECT_EQ(text(fetch(text(row, "id"), 0), "error"), "missing");
 }
 
 // 触发场景:默认权限的会话里模型要写文件,用户在手机上点「本次允许」。

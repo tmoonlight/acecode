@@ -25,7 +25,7 @@ from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
 ### Optional iPhone session transport
 
-The macOS build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
+The macOS and Linux build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
 dependencies. A desktop-managed daemon can serve a local invitation without
 a relay. The desktop bridge issues a single-use 180-second invitation for a
@@ -85,6 +85,24 @@ device grants and operation receipts in `host.sqlite`. The local
 active channels. Disabling remote access leaves local sessions running.
 Optional APNs delivery uses a separate local provider process. Its push
 payload contains a generic alert and opaque routing identifiers.
+
+A *cloud computer* is a daemon that exists to be driven from phones, usually in
+a container. `ace-mobile-admin cloud <relay-url> <secret-file> <name>` marks its
+grant database (`mobile/host.sqlite`) as such, after which the daemon keeps one
+outbound connection to that relay and treats paired phones like phones on the
+local network: one scan, no verification code, the whole sidebar, every
+permission mode. A database without that mark keeps the narrow relay policy, and
+neither kind turns into the other without `rotate`. The relay address is
+configuration: changing it keeps the identity and the paired phones. `wss://`
+is verified strictly. `ws://` is accepted only for a cloud computer, and the
+phone only follows it to a private address. Records are sealed between phone
+and daemon in both cases, so a relay sees sizes and times, never content.
+
+Trusted phones (local network or cloud computer) can also read the files a
+session produced, the same list as `GET /api/sessions/:id/outputs`, and attach
+photos and files to a message, which become ordinary session attachments. Both
+move in pieces of at most 384 KB, each sent after the previous one is answered.
+Phones name files by an id from the list, never by path.
 
 ### Runtime files
 

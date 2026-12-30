@@ -76,6 +76,29 @@ TEST(MobileSessionBridge, QuestionIdentityAndAllowedLabels) {
     EXPECT_FALSE(presentation::answer(row,values));
 }
 
+TEST(MobileSessionBridge, ToolRowsSayWhatWasDone) {
+    // 触发场景:手机打开历史会话,工具结果带着桌面那份摘要(动词 + 对象)。
+    // 期望行为:行标题说清做了什么;失败要标出来;多行命令压成一行且不切坏汉字;没有摘要的旧记录仍显示工具名或「工具输出」。
+    const auto title = [](const Json& metadata) {
+        return presentation::message({{"id","t"},{"role","tool"},{"content","ok"},{"metadata",metadata}}).at("title").get<std::string>();
+    };
+    const auto summary = [](const char* verb, const std::string& object) {
+        return Json{{"tool_success",true},{"tool_summary",{{"verb",verb},{"object",object}}}};
+    };
+    EXPECT_EQ(title(summary("Created","hello.py")), "新建 hello.py");
+    EXPECT_EQ(title(summary("Ran","cd web\npnpm test")), "运行 cd web pnpm test");
+    auto failed = summary("Edited","a.cpp");
+    failed["tool_success"] = false;
+    EXPECT_EQ(title(failed), "修改 a.cpp 失败");
+    std::string wide;
+    while (wide.size() < 300) wide += "汉";
+    const auto cut = title(summary("Ran",wide));
+    EXPECT_LT(cut.size(), 180u);
+    EXPECT_NO_THROW(Json(cut).dump());
+    EXPECT_EQ(title({{"tool_name","lsp"}}), "lsp");
+    EXPECT_EQ(title(Json::object()), "工具输出");
+}
+
 TEST(MobileSessionBridge, SameFileDistinctTurnsAndPartialReview) {
     auto record = Json::parse(R"({"user_message_uuid":"first","complete":true,"files":[
         {"file":"main.cpp","additions":1,"deletions":0,"hunks":[]}],"errors":[]})");

@@ -1,8 +1,30 @@
 #include "present.hpp"
 #include "session/turn_net_diff.hpp"
+#include <algorithm>
+#include <map>
 
 namespace acecode::daemon::presentation {
 using namespace ace::mobile;
+namespace {
+// What a finished tool did and to what, on one line: "新建 hello.py".
+std::string tool_title(const Json& meta) {
+    static const std::map<std::string,std::string> verbs = {
+        {"Read","读取"},{"Created","新建"},{"Wrote","写入"},{"Edited","修改"},{"Patched","修改"},{"Deleted","删除"},{"Ran","运行"}};
+    const auto summary = meta.value("tool_summary",Json::object());
+    const auto verb = verbs.find(text(summary,"verb"));
+    auto object = text(summary,"object");
+    if (verb == verbs.end() || object.empty()) return text(meta,"tool_name",text(meta,"tool","工具输出"));
+    std::replace_if(object.begin(),object.end(),[](unsigned char c) { return c < 0x20; },' ');
+    if (object.size() > 160) {
+        size_t count = 160;
+        while (count && (static_cast<uint8_t>(object[count]) & 0xc0) == 0x80) --count;
+        object = object.substr(0,count) + "…";
+    }
+    const auto done = meta.find("tool_success");
+    const bool failed = done != meta.end() && done->is_boolean() && !done->get<bool>();
+    return verb->second + " " + object + (failed ? " 失败" : "");
+}
+} // namespace
 
 Json review(const Json& payload) {
     const auto diff = decode_turn_net_diff(payload);
@@ -42,7 +64,12 @@ Json message(const Json& payload) {
     const bool tool = role == "tool" || flag(payload,"is_tool");
     if (!tool && role != "assistant" && role != "user" && role != "error") return {};
     auto body = text(meta,"display_text",text(payload,"content"));
-    if (body.empty()) return {};
+    Json attached = Json::array();
+    if (role == "user") {
+        for (const auto& item : meta.value("attachments",Json::array()))
+            if (item.is_object() && attached.size() < 16) attached.push_back(text(item,"name"));
+    }
+    if (body.empty() && attached.empty()) return {};
     if (body.size() > 128 * 1024) {
         size_t count = 128 * 1024;
         while (count && (static_cast<uint8_t>(body[count]) & 0xc0) == 0x80) --count;
@@ -53,7 +80,8 @@ Json message(const Json& payload) {
     if (id.empty()) id = digest(role + body);
     auto kind = tool ? "tool" : role == "error" ? "status" : role;
     Json result = {{"id",id},{"kind",kind},{"text",body}};
-    if (tool) result["title"] = text(meta,"tool_name",text(meta,"tool","工具输出"));
+    if (!attached.empty()) result["attachments"] = std::move(attached);
+    if (tool) result["title"] = tool_title(meta);
     if (auto op = text(meta,"client_message_id"); !op.empty()) result["operation"] = op;
     return result;
 }

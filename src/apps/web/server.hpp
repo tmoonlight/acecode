@@ -45,7 +45,9 @@ class SkillRegistry;
 class SkillUsageStore;
 class ExpertRegistry;
 class ToolExecutor;
+struct SessionEntry;
 struct SessionMeta;
+struct SessionOutputFile;
 struct SessionOptions;
 } // namespace acecode
 
@@ -220,6 +222,8 @@ public:
                                     const std::string& cwd);
     // 新建会话前补上默认模型等偏好,与首页、Alt+N 建会话同一条路。
     void prepare_new_session(SessionOptions& options);
+    // 会话的「产物」,与摘要面板同一份列表(实现在 routes_session_outputs.cpp)。
+    std::vector<SessionOutputFile> session_output_files(const SessionEntry& entry);
 
 private:
     struct Impl;

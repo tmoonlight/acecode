@@ -51,8 +51,9 @@ private:
     LocalSessionClient& client_;
     web::WebServer& server_;
     ace::mobile::Ledger ledger_;
-    // The local network mirrors the desktop: every permission mode, scheduled
-    // runs and all. A public relay keeps the narrower first-release policy.
+    // The local network and a cloud computer mirror the desktop: every
+    // permission mode, scheduled runs and all. Any other relay grant keeps the
+    // narrower first-release policy.
     const bool local_;
     const bool everything_;
     std::string grant_;
@@ -76,6 +77,17 @@ private:
     std::string create(const SessionGroup&, const Json& request, const std::string& id);
     void set_mode(const Json&);
     void mark_read(const SessionEntry&);
+    // Files this conversation produced. The phone names one by id, never by path.
+    std::map<std::string,std::string> files_;
+    Json last_outputs_;
+    bool outputs_due_ = false;
+    Json outputs(const SessionEntry&);
+    Json file(const Json&);
+    // Photos and files on their way from the phone, until a message takes them.
+    struct Upload { std::string name, mime, bytes; uint64_t size = 0; };
+    std::map<std::string,Upload> uploads_;
+    Json upload(const Json&);
+    bool attach(UserInput&, const Json& request, const SessionEntry&);
     std::string message_scope_;
     Json scoped(Json row);
     void read_history(SessionEntry&);

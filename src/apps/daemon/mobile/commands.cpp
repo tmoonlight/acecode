@@ -57,8 +57,10 @@ Json SessionBridge::action(const Json& request) {
         request.contains("cwd") || request.contains("path") || request.contains("permission_mode") ||
         request.contains("dangerous") || request.contains("command") || (create && !session.empty()))
         return reject("denied");
-    if (chat && (content.empty() || content.size() > 65536 || content.find('\0') != std::string::npos ||
-        content.find_first_not_of(" \t\r\n") == std::string::npos)) return reject("bad_request");
+    const bool attached = request.contains("attachments") && !request.at("attachments").empty();
+    if (attached && (!local_ || kind == "steer")) return reject("denied");
+    if (chat && (content.size() > 65536 || content.find('\0') != std::string::npos ||
+        (!attached && content.find_first_not_of(" \t\r\n") == std::string::npos))) return reject("bad_request");
 
     auto previous = ledger_.begin(grant_,request,now());
     if (!previous.empty()) return previous;
@@ -77,6 +79,10 @@ Json SessionBridge::action(const Json& request) {
             return sent.accepted() ? finish("accepted") : finish("rejected","stale_turn");
         }
         if (entry->loop->is_busy() || entry->loop->has_queued_user_work()) return finish("rejected","busy");
+        if (attached && !attach(input,request,*entry)) {
+            if (create) registry_.destroy(session,entry.get());
+            return finish("rejected","bad_request");
+        }
         if (!client_.send_input(session,input)) {
             if (create) registry_.destroy(session,entry.get());
             return finish("rejected","unavailable");

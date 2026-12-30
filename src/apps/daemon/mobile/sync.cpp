@@ -30,6 +30,9 @@ void SessionBridge::leave() {
     history_.clear();
     message_scope_.clear();
     mode_.clear();
+    files_.clear();
+    last_outputs_ = Json();
+    outputs_due_ = false;
     cursor_ = 0;
 }
 
@@ -116,6 +119,7 @@ Json SessionBridge::watch(const Json& request) {
     }
     subscription_ = ScopedSubscription(client_,session_,id);
     mark_read(*entry);
+    outputs_due_ = true;
     auto out = Json::array();
     if (resume) {
         read_history(*entry);
@@ -207,7 +211,10 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
                           {"turn",text(payload,"turn_id",entry.loop->active_turn_id())}});
             if (!flag(payload,"busy")) stream_.clear();
             // The phone is showing this result. The desktop need not flag it.
-            if (event.kind == Kind::Done) mark_read(entry);
+            if (event.kind == Kind::Done) {
+                mark_read(entry);
+                outputs_due_ = true;
+            }
             break;
         default: break;
         }
@@ -239,6 +246,13 @@ Json SessionBridge::poll() {
             if (local_ && mode != mode_) {
                 mode_ = mode;
                 result.push_back({{"type","mode"},{"watch",watch_},{"mode",mode}});
+            }
+            if (local_ && std::exchange(outputs_due_,false)) {
+                auto list = outputs(*entry);
+                if (list != last_outputs_) {
+                    last_outputs_ = list;
+                    result.push_back(std::move(list));
+                }
             }
         }
     }

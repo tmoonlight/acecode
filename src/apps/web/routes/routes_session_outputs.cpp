@@ -4,6 +4,32 @@
 
 namespace acecode::web {
 using nlohmann::json;
+namespace {
+
+// 已经在内存里的会话:记录在哪、它在哪些文件夹里干活。
+SessionOutputsQuery live_session_query(const SessionEntry& entry) {
+    SessionOutputsQuery query;
+    query.session_id = entry.id;
+    // entry.cwd 决定记录存在哪;进了 worktree 的会话实际在 loop->cwd() 干活。
+    query.project_dir = SessionStorage::get_project_dir(entry.cwd);
+    query.cwd = entry.cwd;
+    query.folders.push_back(entry.cwd);
+    if (!entry.loop) return query;
+    const std::string working_cwd = entry.loop->cwd();
+    if (!working_cwd.empty()) {
+        query.cwd = working_cwd;
+        query.folders.push_back(working_cwd);
+    }
+    for (auto& folder : entry.loop->workspace_extra_folders()) query.folders.push_back(std::move(folder));
+    return query;
+}
+
+} // namespace
+
+std::vector<SessionOutputFile> WebServer::session_output_files(const SessionEntry& entry) {
+    if (!impl_) return {};
+    return impl_->session_outputs_index.query(live_session_query(entry)).files;
+}
 
 // GET /api/sessions/:id/outputs[?workspace=<hash>]
 // 会话的产物:这次对话生成的文档 / 表格 / 图片等文件,摘要面板的「产物」分组用。
@@ -19,22 +45,7 @@ void WebServer::Impl::register_session_outputs() {
         SessionOutputsQuery query;
         query.session_id = id;
         if (deps.session_registry) {
-            if (auto entry = deps.session_registry->acquire(id)) {
-                // entry->cwd 决定记录存在哪;进了 worktree 的会话实际在 loop->cwd() 干活。
-                query.project_dir = SessionStorage::get_project_dir(entry->cwd);
-                query.cwd = entry->cwd;
-                query.folders.push_back(entry->cwd);
-                if (entry->loop) {
-                    const std::string working_cwd = entry->loop->cwd();
-                    if (!working_cwd.empty()) {
-                        query.cwd = working_cwd;
-                        query.folders.push_back(working_cwd);
-                    }
-                    for (auto& folder : entry->loop->workspace_extra_folders()) {
-                        query.folders.push_back(std::move(folder));
-                    }
-                }
-            }
+            if (auto entry = deps.session_registry->acquire(id)) query = live_session_query(*entry);
         }
         if (query.project_dir.empty()) {
             // 还没恢复到内存的会话:按「工作区提示 → daemon 自己的目录 → 无工作区
