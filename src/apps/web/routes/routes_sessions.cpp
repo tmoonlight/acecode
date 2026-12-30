@@ -2459,6 +2459,9 @@ void WebServer::Impl::register_sessions() {
             }
             const auto key = body["completion_key"].get<std::string>();
             if (key.empty() || key.size() > 256) return reply(400, {{"error", "INVALID_COMPLETION_KEY"}});
+            // A caller that asks again by itself cannot hold its thread here.
+            const auto wait = body.value("wait", json(true)) == json(false) ? std::chrono::seconds(0)
+                                                                         : std::chrono::seconds(20);
             if (!deps.session_registry || !deps.app_config) {
                 return reply(503, {{"error", "FOLLOW_UP_UNAVAILABLE"}});
             }
@@ -2475,7 +2478,7 @@ void WebServer::Impl::register_sessions() {
                 // A turn that just ended may still be generating; wait for it
                 // (15 s model budget plus reading), then read the stored result.
                 const auto prompt = deps.session_registry->follow_up_prompts().lookup(
-                    id, key, std::chrono::seconds(20));
+                    id, key, wait);
                 return reply(200, {{"completion_key", key}, {"prompt", prompt}});
             } catch (const std::exception&) {
                 return reply(200, {{"completion_key", key}, {"prompt", ""}});

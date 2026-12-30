@@ -3,6 +3,9 @@
 // 这些都走网页用的同一批接口,这里验证手机拿到的选项、改动真的作用到会话上,以及授权范围之外的一律拿不到。
 #include "agent/agent_loop.hpp"
 #include "session/session_manager.hpp"
+#include "session/session_serializer.hpp"
+#include "session/turn_timing.hpp"
+#include "session_host/follow_up_prompt_service.hpp"
 #include "test_support/daemon/mobile_local_host.hpp"
 #include "utils/cwd_hash.hpp"
 #include <fstream>
@@ -155,6 +158,36 @@ TEST_F(MobileComposer, GoalRunsAsACommandAndCanBePaused) {
     EXPECT_TRUE(bridge.handle(target({{"type", "configure"}, {"goal", "clear"}}, "s1")).empty());
     controls(bridge, [](const Json& frame) { return frame.at("goal").is_null(); });
     EXPECT_EQ(text(bridge.handle(target({{"type", "configure"}, {"goal", "delete everything"}}, "s1")).at(0), "type"), "error");
+}
+
+// 触发场景:一轮正常结束,手机已经打开这个会话,电脑过一会儿才写好预测的下一句;之后重新打开、
+// 关掉「显示预测消息」再打开、打开开关后发下一条。
+// 期望行为:预测写好后自己推到手机,不用重新打开;重新打开时第一帧就带着;关掉后一个字都不给;
+// 新的一轮开始就收回,手机不会拿着上一轮的预测。
+TEST_F(MobileComposer, SuggestionArrivesAfterTheTurnAndLeavesWithTheNext) {
+    ChatMessage asked, answered;
+    asked.role = "user"; asked.uuid = "u1"; asked.content = "写解析器";
+    answered.role = "assistant"; answered.content = "写好了,还没有测试。";
+    {
+        std::filesystem::create_directories(SessionStorage::get_project_dir(project));
+        std::ofstream out(path_from_utf8(SessionStorage::session_path(SessionStorage::get_project_dir(project), "s1")));
+        for (const auto& message : {asked, answered, make_turn_timing_message({"u1", 100, 200, 100, "completed"}, "")})
+            out << serialize_message(message) << "\n";
+    }
+    SessionBridge bridge(services(), everything());
+    ASSERT_EQ(text(open(bridge, "s1"), "type"), "snapshot");
+    const auto first = [&] { return text(controls(bridge, [](const Json&) { return true; }), "suggestion"); };
+    const auto reopen = [&] { ask(bridge, target({{"type", "watch"}}, "s1")); return first(); };
+    EXPECT_EQ(first(), "");
+    ASSERT_TRUE(FollowUpPromptStore(follow_up_prompt_store_path()).save("s1", "u1:200", "跑一遍解析器的测试", 1));
+    controls(bridge, [](const Json& frame) { return text(frame, "suggestion") == "跑一遍解析器的测试"; });
+    EXPECT_EQ(reopen(), "跑一遍解析器的测试");
+    config.web_ui.follow_up_prompts = false;
+    EXPECT_EQ(reopen(), "");
+    config.web_ui.follow_up_prompts = true;
+    EXPECT_EQ(reopen(), "跑一遍解析器的测试");
+    ask(bridge, target({{"type", "send"}, {"operation", randomId()}, {"text", "先不用"}}, "s1"));
+    controls(bridge, [](const Json& frame) { return text(frame, "suggestion").empty(); });
 }
 
 // 触发场景:在手机上用技能开一个会话,并引用另一个会话。

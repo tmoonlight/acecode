@@ -37,6 +37,7 @@ void SessionBridge::leave() {
     controls_due_ = {};
     goal_ = Json();
     goal_due_ = true;
+    turn_ended_ = true;
     cursor_ = 0;
 }
 
@@ -229,6 +230,7 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             if (event.kind == Kind::Done) {
                 mark_read(entry);
                 outputs_due_ = true;
+                turn_ended_ = true;
             }
             break;
         default: break;

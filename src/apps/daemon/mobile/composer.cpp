@@ -4,6 +4,8 @@
 #include "session/attachment_store.hpp"
 #include "session/session_manager.hpp"
 #include "session/thread_goal_store.hpp"
+#include "session/session_storage.hpp"
+#include "session_host/follow_up_prompt.hpp"
 #include "session_host/session_registry.hpp"
 #include "web/handlers/builtin_command_handler.hpp"
 #include "web/server.hpp"
@@ -197,7 +199,29 @@ Json SessionBridge::configure(const Json& request) {
     return reply.ok() ? Json() : Json{{"type","error"},{"watch",watch_},{"error","setting"}};
 }
 
-// What the bottom of the composer shows for the session now open.
+// The next message the desktop would suggest. It is written up to 15 seconds
+// after the turn has ended, so keep looking for a while without waiting for it.
+const std::string& SessionBridge::suggestion(const SessionEntry& entry) {
+    if (entry.loop->is_busy()) {
+        suggestion_.clear();
+        suggestion_until_ = {};
+        turn_ended_ = true;
+        return suggestion_;
+    }
+    if (std::exchange(turn_ended_,false)) {
+        const auto context = entry.sm ? read_follow_up_context(
+            SessionStorage::session_path(entry.sm->current_project_dir(),session_)) : std::nullopt;
+        completion_ = context ? context->completion_key : std::string();
+        suggestion_.clear();
+        suggestion_until_ = completion_.empty() ? Clock::time_point{} : Clock::now() + std::chrono::seconds(25);
+    }
+    if (suggestion_.empty() && Clock::now() < suggestion_until_)
+        suggestion_ = text(server_.local_request("POST","/api/sessions/" + session_ + "/follow-up-prompt",{},
+            {{"completion_key",completion_},{"wait",false}}).body,"prompt");
+    return suggestion_;
+}
+
+// What the composer shows for the session now open.
 Json SessionBridge::controls(const SessionEntry& entry) {
     const auto model = registry_.current_model_state(session_).value_or(SessionModelState{});
     const auto shown = entry.sm ? entry.sm->display_snapshot() : SessionDisplaySnapshot{};
@@ -215,7 +239,7 @@ Json SessionBridge::controls(const SessionEntry& entry) {
                             model.reasoning_effort.value_or(""))},
         {"swarm",shown.swarm_mode.empty() ? "off" : shown.swarm_mode},
         {"expert",{{"id",entry.expert_id},{"name",entry.expert ? entry.expert->display_name : entry.expert_id}}},
-        {"goal",goal_}};
+        {"goal",goal_},{"suggestion",suggestion(entry)}};
     if (shown.last_token_usage.has_data && model.context_window > 0)
         frame["usage"] = {{"used",shown.last_token_usage.prompt_tokens},{"limit",model.context_window}};
     return frame;

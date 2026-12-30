@@ -88,11 +88,16 @@ private:
     std::map<std::string,Upload> uploads_;
     Json upload(const Json&);
     std::optional<Json> store(const Json& ids, const SessionEntry&);
-    // The bottom of the composer: model, depth, swarm, expert, goal and usage.
+    // The composer: model, depth, swarm, expert, goal, usage and the next
+    // message suggested once a turn has ended.
     std::string controls_;
     Json goal_;
     bool goal_due_ = true;
     Clock::time_point controls_due_{};
+    bool turn_ended_ = true;
+    std::string completion_, suggestion_;
+    Clock::time_point suggestion_until_{};
+    const std::string& suggestion(const SessionEntry&);
     struct Sent { std::string error; bool command = false; };
     Json options(const Json&);
     Json mention(const Json&);

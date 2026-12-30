@@ -54,7 +54,9 @@ sessions, goals, swarm modes and experts. The host does not keep rules of its
 own for these. `WebServer::local_request` (`src/apps/web/local_request.cpp`) runs
 the same HTTP routes the desktop uses, inside the process: messages go through
 `POST /api/sessions/:id/messages` or `/turn/steer`, commands through `/commands`,
-settings through `/model`, `/reasoning` and `/expert`. The host builds every such
+settings through `/model`, `/reasoning` and `/expert`. The suggested next message
+comes from `/follow-up-prompt` with `"wait": false`, looked up once a second for
+25 seconds after a turn. The host builds every such
 request itself after checking the grant, and never forwards a path, route or
 key from or to the phone. Model addresses and API keys are left out of what it
 sends. A narrow relay grant is offered none of it, and text such as
@@ -2463,7 +2465,8 @@ start a turn.
 
 A successful response is `{"completion_key":"...","prompt":"Run the tests."}`.
 If that session is still generating (a turn that just ended) the request waits
-up to 20 seconds for it. The prompt is empty when nothing was stored for that
+up to 20 seconds for it; `"wait": false` answers at once with an empty prompt
+instead (the phone host asks again by itself). The prompt is empty when nothing was stored for that
 completion (an old turn, a different completion, a failed or empty generation)
 or when `web_ui.follow_up_prompts` is `false`, so opening an old session costs
 no model tokens. No transcript/provider text is included

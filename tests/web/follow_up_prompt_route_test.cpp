@@ -60,6 +60,7 @@ protected:
     httplib::Server model;
     json model_request;
     std::atomic<int> model_calls{0};
+    std::atomic<bool> model_held{false}; // 置位时模型一直不回,模拟预测还没写完
     JoiningThread model_worker;
     JoiningThread worker;
 
@@ -67,6 +68,7 @@ protected:
         model.Post("/v1/chat/completions", [this](const httplib::Request& req, httplib::Response& res) {
             model_request = json::parse(req.body);
             ++model_calls;
+            while (model_held.load()) std::this_thread::sleep_for(5ms);
             const json message = {{"role", "assistant"}, {"content", R"({"prompt":"Run the parser tests."})"}};
             const json choices = json::array({{{"index", 0}, {"finish_reason", "stop"}, {"message", message}}});
             res.set_content(json{{"id", "follow-up"}, {"object", "chat.completion"},
@@ -107,6 +109,7 @@ protected:
     void TearDown() override {
         if (server) server->stop();
         worker.join();
+        model_held = false;
         model.stop(); model_worker.join();
         server.reset(); client.reset(); registry.reset();
     }
@@ -177,6 +180,25 @@ TEST_F(FollowUpPromptHttp, GeneratedOnceAtTurnEndAndReopeningReadsStoredPrompt) 
     EXPECT_EQ(model_calls.load(), 1);
     EXPECT_EQ(FollowUpPromptStore(follow_up_prompt_store_path()).find(id, key), "Run the parser tests.");
     EXPECT_EQ(registry->acquire(id)->sm->load_active_messages().size(), before);
+}
+
+// 场景:回合刚结束、预测还在写,手机连接模块带 wait=false 来看一眼;写完后网页照常来取。
+// 期望:wait=false 立刻返回空预测、不占住调用方的线程;不带 wait 的请求仍等到写完拿到结果。
+// 阈值:默认最多等 20 秒,立刻返回以 5 秒为界,给慢机器留余量。
+TEST_F(FollowUpPromptHttp, NoWaitReturnsAtOnceWhileStillGenerating) {
+    model_held = true;
+    std::string id;
+    const auto key = run_turn(id);
+    ASSERT_FALSE(key.empty());
+    const auto asked = std::chrono::steady_clock::now();
+    const auto peek = suggest(id, {{"completion_key", key}, {"wait", false}});
+    EXPECT_LT(std::chrono::steady_clock::now() - asked, 5s);
+    ASSERT_EQ(peek.status_code, 200) << peek.text;
+    EXPECT_EQ(json::parse(peek.text)["prompt"], "");
+    model_held = false;
+    const auto waited = suggest(id, {{"completion_key", key}});
+    EXPECT_EQ(json::parse(waited.text)["prompt"], "Run the parser tests.");
+    EXPECT_EQ(model_calls.load(), 1);
 }
 
 // 场景:点开一个以前完成、当时没生成过预测的历史会话。
