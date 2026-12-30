@@ -1,16 +1,18 @@
 #include "document_file.hpp"
 
 #include "utils/scope_exit.hpp"
+#include "utils/sha256.hpp"
 #include "utils/uuid.hpp"
 #include "utils/utf8_path.hpp"
 
+#include <array>
 #include <cerrno>
-#include <cstdio>
-#include <filesystem>
-#include <memory>
+#include <cstdint>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -45,7 +47,51 @@ std::FILE* open_staging_file(const fs::path& path) {
     return nullptr;
 #endif
 }
+
+// 依次把每一段交给 take;打不开或读到一半出错返回 false。
+template <typename Take>
+bool read_chunks(const fs::path& path, const Take& take) {
+    const auto file = open_document_file(path);
+    if (!file) return false;
+    std::array<char, 64 * 1024> chunk;
+    while (const auto size = std::fread(chunk.data(), 1, chunk.size(), file.get())) take(chunk.data(), size);
+    return std::ferror(file.get()) == 0;
+}
 } // namespace
+
+DocumentFileHandle open_document_file(const fs::path& path) {
+#ifdef _WIN32
+    const HANDLE handle = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return nullptr;
+    const int fd = ::_open_osfhandle(reinterpret_cast<std::intptr_t>(handle), _O_RDONLY | _O_BINARY);
+    if (fd < 0) {
+        ::CloseHandle(handle);
+        return nullptr;
+    }
+    auto* const file = ::_fdopen(fd, "rb");
+    if (!file) ::_close(fd);
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return nullptr;
+    auto* const file = ::fdopen(fd, "rb");
+    if (!file) ::close(fd);
+#endif
+    return DocumentFileHandle(file);
+}
+
+std::optional<std::string> read_document_bytes(const fs::path& path) {
+    std::string bytes;
+    if (!read_chunks(path, [&bytes](const char* data, std::size_t size) { bytes.append(data, size); })) return std::nullopt;
+    return bytes;
+}
+
+std::optional<std::string> hash_document_bytes(const fs::path& path) {
+    Sha256 sha;
+    const auto add = [&sha](const char* data, std::size_t size) { sha.update(reinterpret_cast<const unsigned char*>(data), size); };
+    if (!read_chunks(path, add)) return std::nullopt;
+    return sha.final_hex();
+}
 
 std::error_code write_document_file(const std::string& path, const std::string& bytes, DocumentFileMode mode,
                                     const std::function<bool()>& can_replace) {

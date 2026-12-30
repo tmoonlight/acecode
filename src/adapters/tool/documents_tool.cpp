@@ -13,11 +13,9 @@
 #include "tool_args_parser.hpp"
 #include "tool_errors.hpp"
 #include "utils/sha256.hpp"
-#include "utils/utf8_path.hpp"
 
 #include <algorithm>
 #include <cstdlib>
-#include <filesystem>
 #include <nlohmann/json.hpp>
 
 namespace acecode {
@@ -44,8 +42,7 @@ ResolvedDocumentPath resolve_target(const Format& format, const ToolArgsParser& 
     if (documents::document_kind(lowercase_extension(out.path)) != format.kind) {
         return {{}, std::string("[Error] Only ") + format.accepts + " are supported: " + out.path};
     }
-    std::error_code ec;
-    if (std::filesystem::file_size(path_from_utf8(out.path), ec) > kMaxOfficeBytes) return {{}, "[Error] The file is larger than 200 MB."};
+    if (document_larger_than(out.path, kMaxOfficeBytes)) return {{}, "[Error] The file is larger than 200 MB."};
     return out;
 }
 

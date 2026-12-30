@@ -1,5 +1,6 @@
 #include "web/server_impl.hpp"
 
+#include "ooxml/document_file.hpp"
 #include "slides/chart_parts.hpp"
 #include "slides/deck_edit.hpp"
 #include "slides/deck_merge.hpp"
@@ -75,7 +76,7 @@ void WebServer::Impl::register_slides() {
         int status = 0;
         std::string error;
     };
-    const auto locate = [](const crow::request& req) {
+    const auto locate_once = [](const crow::request& req) {
         Target target;
         const char* cwd = req.url_params.get("cwd");
         const char* path = req.url_params.get("path");
@@ -90,6 +91,11 @@ void WebServer::Impl::register_slides() {
         if (ec) return Target{{}, 500, "io error"};
         if (size > kMaxSlidesBytes) return Target{{}, 415, "file too large"};
         return target;
+    };
+    // 替换的那一瞬间,路径可能解析成系统给旧文件起的临时名字(deck.pptx~RF….TMP),所以要从头再找一遍。
+    const auto locate = [locate_once](const crow::request& req) {
+        return ooxml::settled([&req, &locate_once] { return locate_once(req); },
+                              [](const Target& target) { return target.status != 404 && target.status != 415 && target.status != 500; });
     };
     // 与文本文件编辑同一条规矩:只有桌面版托管的 daemon、且文件在已登记的根里才能写。
     const auto editable = [this](const crow::request& req) {

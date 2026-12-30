@@ -1,5 +1,6 @@
 #include "document_path.hpp"
 
+#include "ooxml/document_file.hpp"
 #include "tool_errors.hpp"
 #include "utils/logger.hpp"
 #include "utils/utf8_path.hpp"
@@ -23,9 +24,15 @@ ResolvedDocumentPath resolve_document_file(const std::string& given, const ToolC
     if (!resolved.error.empty()) return resolved;
     const auto path = path_from_utf8(resolved.path);
     std::error_code ec;
-    if (!fs::exists(path, ec)) return {{}, ToolErrors::file_not_found(resolved.path, ctx.cwd)};
+    if (!ooxml::settled([&path, &ec] { return fs::exists(path, ec); })) return {{}, ToolErrors::file_not_found(resolved.path, ctx.cwd)};
     if (!fs::is_regular_file(path, ec)) return {{}, ToolErrors::path_not_regular_file(resolved.path)};
     return resolved;
+}
+
+bool document_larger_than(const std::string& path, std::uintmax_t limit) {
+    std::error_code ec;
+    const auto size = fs::file_size(path_from_utf8(path), ec);
+    return !ec && size > limit;
 }
 
 void save_document_checkpoint(const ToolContext& ctx, const std::string& path) {

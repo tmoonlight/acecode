@@ -56,7 +56,7 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request);
 // 新建一份,内容是 bytes。已经有同名文件返回 Conflict,不覆盖。
 DocumentUpdate create_document_file(const std::string& path, const std::string& bytes, const std::function<void()>& before_write = {});
 
-// 在文件锁里读整份内容。
+// 在文件锁里读整份内容。正被别的程序整份替换时会稍等再试。
 std::optional<std::string> read_document_file(const std::string& path);
 
 // 小写的扩展名,带点。

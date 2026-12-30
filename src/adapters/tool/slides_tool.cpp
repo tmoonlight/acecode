@@ -34,8 +34,7 @@ ResolvedPath resolve_deck(const ToolArgsParser& parser, const ToolContext& ctx) 
     auto out = resolve_document_file(given, ctx);
     if (!out.error.empty()) return out;
     if (!is_slides_path(out.path)) return {{}, "[Error] Only .pptx files are supported: " + out.path};
-    std::error_code ec;
-    if (fs::file_size(path_from_utf8(out.path), ec) > kMaxSlidesBytes) return {{}, "[Error] The file is larger than 200 MB."};
+    if (document_larger_than(out.path, kMaxSlidesBytes)) return {{}, "[Error] The file is larger than 200 MB."};
     return out;
 }
 

@@ -7,23 +7,10 @@
 #include "utils/utf8_path.hpp"
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <system_error>
 #include <utility>
 
 namespace acecode {
-namespace {
-
-std::optional<std::string> read_bytes(const std::string& path) {
-    std::ifstream in(path_from_utf8(path), std::ios::binary);
-    if (!in) return std::nullopt;
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) return std::nullopt;
-    return bytes;
-}
-
-} // namespace
 
 std::string lowercase_extension(const std::string& path) {
     auto extension = path_to_utf8(path_from_utf8(path).extension());
@@ -32,14 +19,17 @@ std::string lowercase_extension(const std::string& path) {
 }
 
 std::optional<std::string> read_document_file(const std::string& path) {
-    const auto guard = MtimeTracker::instance().acquire_write_guard(path);
-    return read_bytes(path);
+    return ooxml::settled([&path] {
+        const auto guard = MtimeTracker::instance().acquire_write_guard(path);
+        return ooxml::read_document_bytes(path_from_utf8(path));
+    });
 }
 
 DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     const auto guard = MtimeTracker::instance().acquire_write_guard(request.path);
     DocumentUpdate out;
-    const auto current = read_bytes(request.path);
+    const auto file = path_from_utf8(request.path);
+    const auto current = ooxml::settled([&file] { return ooxml::read_document_bytes(file); });
     if (!current) return out;
     out.revision = sha256_hex(*current);
     const auto& expected = request.expected_revision;
@@ -62,9 +52,9 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     if (prepared.bytes != *current) {
         if (request.before_write) request.before_write();
         // 外部程序不共用这把锁。等临时文件完整落盘后再检查，Windows 重试替换时也要检查。
-        const auto can_replace = [&request, &out] {
+        const auto can_replace = [&request, &file, &out] {
             if (!request.recheck_before_replace) return true;
-            auto latest = sha256_file_hex(path_from_utf8(request.path));
+            auto latest = ooxml::hash_document_bytes(file).value_or("");
             if (latest == out.revision) return true;
             out.revision = std::move(latest);
             return false;

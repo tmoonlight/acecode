@@ -1,4 +1,5 @@
-// 覆盖 /api/documents/*(src/apps/web/routes/routes_documents.cpp):Word 和 Excel 预览读内容、问版本号、取段落清单。
+// 覆盖 /api/documents/*(src/apps/web/routes/routes_documents.cpp):Word 和 Excel 预览读内容、问版本号、取段落清单;
+// 以及 /api/slides/* 边存边读的那一部分(routes_slides.cpp),读文件的规矩三种格式是同一套。
 // 一旦回归:
 //   - 预览里选中的段落编号与 docx_edit 用的编号不是同一套,AI 改到别的段落
 //   - 只读的地方显示成能改,或工作区外的文件被当成能改
@@ -25,6 +26,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <vector>
 
 using namespace acecode;
@@ -92,6 +94,41 @@ protected:
     cpr::Response post(const std::string& what, json body, const std::string& root = {}) const {
         body["cwd"] = root.empty() ? cwd : root;
         return cpr::Post(cpr::Url{url("documents/" + what)}, cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{body.dump()});
+    }
+
+    // 两条线程各自不停地读 reads 里的一个地址,同时连着存 40 次(40 次是为了让两边真的撞上)。
+    // 每次存盘都要成功;返回所有读失败的回答,一次都没失败就是空的。edit 给出第几次存盘要做的修改。
+    // 每条线程一直用同一个连接,与浏览器一样;每次新开连接的话,重复跑一两百遍会用光本机的临时端口,失败与读写无关。
+    std::string read_while_saving(const std::string& path, const std::array<std::string, 2>& reads,
+                                  const std::string& save_to, const std::function<json(int)>& edit) const {
+        std::atomic<bool> done{false};
+        std::array<std::string, 2> failures;
+        {
+            std::vector<JoiningThread> readers;
+            for (std::size_t i = 0; i < reads.size(); ++i) {
+                readers.emplace_back([this, &done, &path, &what = reads[i], &failure = failures[i]] {
+                    cpr::Session session;
+                    session.SetUrl(cpr::Url{url(what)});
+                    session.SetParameters(cpr::Parameters{{"cwd", cwd}, {"path", path}});
+                    while (!done) {
+                        const auto read = session.Get();
+                        if (read.status_code != 200) failure += what + ' ' + std::to_string(read.status_code) + ' ' + read.text + '\n';
+                        std::this_thread::sleep_for(5ms);
+                    }
+                });
+            }
+            cpr::Session session;
+            session.SetUrl(cpr::Url{url(save_to)});
+            session.SetHeader(cpr::Header{{"Content-Type", "application/json"}});
+            for (int i = 0; i < 40; ++i) {
+                const json body{{"cwd", cwd}, {"path", path}, {"revision", sha256_hex(bytes_of(root() / path))}, {"edits", json::array({edit(i)})}};
+                session.SetBody(cpr::Body{body.dump()});
+                const auto saved = session.Post();
+                EXPECT_EQ(saved.status_code, 200) << saved.text;
+            }
+            done = true;
+        }
+        return failures[0] + failures[1];
     }
 
     static std::string bytes_of(const std::filesystem::path& path) { return acecode_test::documents::read_bytes(path); }
@@ -295,33 +332,34 @@ TEST_F(DocumentsHttp, SheetSizesComeBackWithTheChange) {
 }
 
 // 场景:页面一边每隔一会儿读内容、查版本号,一边连着存盘(别的页签、杀毒软件也会这样占住文件几毫秒)。
-// 期望:每次读到的都是完整的一份,每次存盘都成功;连存 40 次是为了让两边真的撞上。
-// 回归表现:偶尔回 500 / 415(路径在替换的瞬间解析成系统的临时名字),或存盘报「file is in use」,用户白改一次。
+// 期望:每次读到的都是完整的一份,每次存盘都成功。
+// 回归表现:偶尔回 500(查版本号时打开文件被拒,系统错误码 32:替换占着文件的几毫秒里,不允许别人改名的打开方式必定失败)
+// 或 415(路径在替换的瞬间解析成系统的临时名字),或存盘报「file is in use」,用户白改一次。
 TEST_F(DocumentsHttp, ReadingWhileSavingNeverFails) {
     start(true);
-    const auto path = root() / "book.xlsx";
-    write(path, acecode_test::documents::fixture("features.xlsx"));
-    std::atomic<bool> done{false};
-    std::array<std::string, 2> failures;
-    {
-        std::vector<JoiningThread> readers;
-        for (std::size_t i = 0; i < failures.size(); ++i) {
-            readers.emplace_back([this, &done, &failure = failures[i], kind = i ? "workbook" : "revision"] {
-                while (!done) {
-                    const auto read = get(kind, "book.xlsx");
-                    if (read.status_code != 200) failure += std::to_string(read.status_code) + ' ' + read.text + '\n';
-                    std::this_thread::sleep_for(5ms);
-                }
-            });
-        }
-        for (int i = 0; i < 40; ++i) {
-            const auto saved = post("edit", {{"path", "book.xlsx"}, {"revision", sha256_hex(bytes_of(path))},
-                {"edits", json::array({{{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "K20"}, {"values", i}}})}});
-            EXPECT_EQ(saved.status_code, 200) << saved.text;
-        }
-        done = true;
-    }
-    for (const auto& failure : failures) EXPECT_EQ(failure, "");
+    write(root() / "book.xlsx", acecode_test::documents::fixture("features.xlsx"));
+    EXPECT_EQ(read_while_saving("book.xlsx", {"documents/revision", "documents/workbook"}, "documents/edit", [](int i) {
+        return json{{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "K20"}, {"values", i}};
+    }), "");
+}
+
+// 场景:同上,换成 Word 预览(给页面的副本和段落清单)。期望与回归表现相同。
+TEST_F(DocumentsHttp, ReadingWordWhileSavingNeverFails) {
+    start(true);
+    write(root() / "in.docx", acecode_test::documents::fixture("features.docx"));
+    EXPECT_EQ(read_while_saving("in.docx", {"documents/document", "documents/outline"}, "documents/edit", [](int i) {
+        return json{{"action", "set_text"}, {"paragraph", 27}, {"text", "第 " + std::to_string(i) + " 稿"}};
+    }), "");
+}
+
+// 场景:同上,换成幻灯片(整份内容和版本号)。期望:一次都不失败。
+// 回归表现:这几个接口原来连重试都没有,编辑器自己存盘时查一次版本号就可能得到 500 / 404 / 415。
+TEST_F(DocumentsHttp, ReadingSlidesWhileSavingNeverFails) {
+    start(true);
+    write(root() / "deck.pptx", bytes_of(std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures/slides/features.pptx"));
+    EXPECT_EQ(read_while_saving("deck.pptx", {"slides/revision", "slides/document"}, "slides/edit", [](int i) {
+        return json{{"action", "set_text"}, {"slide", 1}, {"shape", 2}, {"text", "第 " + std::to_string(i) + " 稿"}};
+    }), "");
 }
 
 // 场景:版本过期、位置找不到、不能改的地方。期望:各有各的状态码,文件都不变。

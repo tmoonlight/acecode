@@ -5,6 +5,7 @@
 #include "documents/sheet_view.hpp"
 #include "documents/word_model.hpp"
 #include "documents/word_read.hpp"
+#include "ooxml/document_file.hpp"
 #include "tool/office_document.hpp"
 #include "utils/sha256.hpp"
 #include "web/document_history.hpp"
@@ -12,10 +13,8 @@
 #include "web/preview_check.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <optional>
 #include <system_error>
-#include <thread>
 
 // Word 和 Excel 预览的接口(docs/documents.md、docs/daemon-api.md 的 /api/documents)。
 
@@ -27,26 +26,6 @@ namespace {
 
 // 与 /api/files/blob 相同:再大的文件浏览器里也画不动。
 constexpr std::uint64_t kMaxPreviewBytes = 20ull * 1024 * 1024;
-
-// 存盘是整份替换,换上去的那一瞬间读不到,稍等再试。
-template <typename Attempt, typename Done>
-auto settled(const Attempt& attempt, const Done& done) {
-    auto result = attempt();
-    for (int left = 4; !done(result) && left > 0; --left) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        result = attempt();
-    }
-    return result;
-}
-
-template <typename Attempt>
-auto settled(const Attempt& attempt) {
-    return settled(attempt, [](const auto& result) { return static_cast<bool>(result); });
-}
-
-std::optional<std::string> read_settled(const std::string& path) {
-    return settled([&path] { return read_document_file(path); });
-}
 
 } // namespace
 
@@ -97,8 +76,8 @@ void WebServer::Impl::register_documents() {
     };
     // 替换的那一瞬间,路径可能解析成系统给旧文件起的临时名字(book.xlsx~RF….TMP),所以要从头再找一遍。
     const auto locate = [locate_once](const crow::request& req) {
-        return settled([&req, &locate_once] { return locate_once(req); },
-                       [](const Target& target) { return target.status != 404 && target.status != 415 && target.status != 500; });
+        return ooxml::settled([&req, &locate_once] { return locate_once(req); },
+                              [](const Target& target) { return target.status != 404 && target.status != 415 && target.status != 500; });
     };
     // 与文本文件编辑同一条规矩:只有桌面版托管的 daemon、且文件在已登记的根里才能写。
     const auto editable = [this](const crow::request& req) {
@@ -115,7 +94,7 @@ void WebServer::Impl::register_documents() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
         if (preview_check_only(req)) return with_cors(req, preview_check_passed());
-        auto bytes = read_settled(path_to_utf8(target.path));
+        auto bytes = read_document_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string prefix;
@@ -150,7 +129,7 @@ void WebServer::Impl::register_documents() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
-        const auto revision = settled([&target] { return document_revision(target.path); });
+        const auto revision = document_revision(target.path);
         if (!revision) return respond(req, 500, {{"error", "io error"}});
         return respond(req, 200, {{"revision", *revision}});
     });
@@ -171,7 +150,7 @@ void WebServer::Impl::register_documents() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
         if (target.kind != DocumentKind::Word) return respond(req, 415, {{"error", "unsupported file type"}});
-        auto bytes = read_settled(path_to_utf8(target.path));
+        auto bytes = read_document_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string problem;
@@ -192,7 +171,7 @@ void WebServer::Impl::register_documents() {
         const auto target = locate(req);
         if (target.status) return respond(req, target.status, target.body);
         if (target.kind != DocumentKind::Sheet) return respond(req, 415, {{"error", "unsupported file type"}});
-        auto bytes = read_settled(path_to_utf8(target.path));
+        auto bytes = read_document_file(path_to_utf8(target.path));
         if (!bytes) return respond(req, 500, {{"error", "io error"}});
         const auto revision = sha256_hex(*bytes);
         std::string problem;
