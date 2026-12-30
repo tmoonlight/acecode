@@ -1,4 +1,5 @@
 import { clsx } from './format.js';
+import { forkSourceItemId } from './sessionFork.js';
 import { completionSummaryMarkdown } from './taskCompleteSummary.js';
 
 export const DEFAULT_TRANSCRIPT_CAPABILITIES = Object.freeze({
@@ -59,6 +60,8 @@ export function transcriptMessageContextAttrs(item, { canFork = true } = {}) {
   const messageId = item.messageId || '';
   return {
     'data-desktop-message-id': messageId || undefined,
+    // 右键菜单「分叉」要知道点的是哪一行:messageId 会重复。
+    'data-desktop-message-item-id': messageId ? String(forkSourceItemId(item)) || undefined : undefined,
     'data-desktop-message-role': isCompletionSummary ? 'assistant' : (item.role || undefined),
     'data-desktop-message-text': transcriptMessageText(item) || undefined,
     'data-desktop-message-can-fork': canFork && messageId ? 'true' : undefined,

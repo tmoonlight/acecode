@@ -5452,6 +5452,50 @@ TEST(WebServerHttp, ForkOnAssistantMessageKeepsItWithoutRestoredPrompt) {
     EXPECT_EQ(msgs[1].content, "summary");
 }
 
+// 场景: 三轮提问都以 task_complete 收尾,三条「总结」的工具结果一字不差、id 相同。
+// 页面在第二轮的总结上点分叉,请求带着前后两条提问的 uuid。
+// 期望: 新会话到第二轮为止;位置对不上时返回 409,不建会话。
+// 回归: 以前忽略点的是哪一条,一律取第一条,新会话只剩第一轮。
+TEST(WebServerHttp, ForkOnRepeatedCompletionKeepsTheClickedTurn) {
+    WebServerFixture fx;
+
+    const std::string cwd = (fx.tmp_dir / "fork-repeated-cwd").string();
+    std::filesystem::create_directories(cwd);
+    const std::string sid = create_workspace_session(fx, cwd);
+    ASSERT_FALSE(sid.empty());
+
+    auto* entry = fx.registry->lookup(sid);
+    ASSERT_NE(entry, nullptr);
+    for (const std::string turn : {"1", "2", "3"}) {
+        append_message(entry, "user", "question " + turn, "u" + turn);
+        append_message(entry, "tool", "Shown in the next-step box.", "");
+    }
+    const auto source = entry->sm->load_active_messages();
+    ASSERT_EQ(source.size(), 6u);
+    const std::string receipt_id = acecode::web::compute_message_id(source[3]);
+    ASSERT_EQ(receipt_id, acecode::web::compute_message_id(source[1]));
+
+    const auto fork_at = [&fx, &sid, &receipt_id](const std::string& after, const std::string& before) {
+        return cpr::Post(cpr::Url{fx.url("/api/sessions/" + sid + "/fork")},
+                         cpr::Header{{"Content-Type", "application/json"}},
+                         cpr::Body{json{{"at_message_id", receipt_id},
+                                        {"position", {{"after_user_message_id", after},
+                                                      {"before_user_message_id", before},
+                                                      {"same_id_after", 0}}}}.dump()});
+    };
+    const auto fork = fork_at("u2", "u3");
+    ASSERT_EQ(fork.status_code, 200) << fork.text;
+    auto* forked = fx.registry->lookup(json::parse(fork.text)["session_id"].get<std::string>());
+    ASSERT_NE(forked, nullptr);
+    const auto msgs = forked->sm->load_active_messages();
+    ASSERT_EQ(msgs.size(), 4u);
+    EXPECT_EQ(msgs[2].content, "question 2");
+
+    const auto mismatch = fork_at("not-in-this-session", "");
+    EXPECT_EQ(mismatch.status_code, 409) << mismatch.text;
+    EXPECT_EQ(json::parse(mismatch.text)["error"], "message_position_mismatch");
+}
+
 // 场景: registry 里留着一个已删除/不可访问的 workspace 时,列表仍可返回,
 // 但不允许继续创建新会话,避免工具后续在坏 cwd 上才爆。
 TEST(WebServerHttp, UnavailableWorkspaceRejectsSessionCreate) {

@@ -1,6 +1,6 @@
 // 覆盖 src/web/handlers/fork_handler.cpp 的纯函数:
 //   - compute_fork_title: 命名规则各分支 + UTF-8 截断
-//   - find_message_index_by_id: 找到/找不到/重复 ID 取第一个
+//   - locate_fork_message: 找到/找不到/id 重复时按位置定位
 //
 // fork 操作的命名 + 寻址逻辑都在这两个函数里;其它(IO、registry)在 server.cpp
 // 由 route handler 胶水调用,不在单测覆盖。
@@ -19,7 +19,8 @@ using acecode::ChatMessage;
 using acecode::SessionMeta;
 using acecode::web::compute_fork_title;
 using acecode::web::compute_message_id;
-using acecode::web::find_message_index_by_id;
+using acecode::web::ForkMessagePosition;
+using acecode::web::locate_fork_message;
 
 namespace {
 SessionMeta make_meta(const std::string& id, const std::string& title = "",
@@ -126,49 +127,108 @@ TEST(ForkHandler, EmptyTitleAndSummary) {
     EXPECT_EQ(title, "分叉1:");
 }
 
-// 场景:find_message_index_by_id 命中。
-TEST(ForkHandler, FindMessageById) {
-    std::vector<ChatMessage> msgs(3);
-    msgs[0].role = "user"; msgs[0].uuid = "u-1"; msgs[0].content = "a";
-    msgs[1].role = "assistant"; msgs[1].content = "b"; msgs[1].timestamp = "ts1";
-    msgs[2].role = "user"; msgs[2].uuid = "u-2"; msgs[2].content = "c";
+namespace {
 
-    auto id1 = compute_message_id(msgs[1]);
-    auto idx = find_message_index_by_id(msgs, id1);
-    ASSERT_TRUE(idx.has_value());
-    EXPECT_EQ(*idx, 1u);
-
-    auto idx0 = find_message_index_by_id(msgs, "u-1");
-    ASSERT_TRUE(idx0.has_value());
-    EXPECT_EQ(*idx0, 0u);
+ChatMessage make_message(const std::string& role, const std::string& content, const std::string& uuid = "") {
+    ChatMessage msg;
+    msg.role = role;
+    msg.content = content;
+    msg.uuid = uuid;
+    return msg;
 }
 
-// 场景:找不到 message_id → nullopt。
-TEST(ForkHandler, MessageNotFound) {
-    std::vector<ChatMessage> msgs(2);
-    msgs[0].role = "user"; msgs[0].uuid = "u-1";
-    msgs[1].role = "user"; msgs[1].uuid = "u-2";
-    auto idx = find_message_index_by_id(msgs, "does-not-exist");
-    EXPECT_FALSE(idx.has_value());
+ForkMessagePosition between(const std::string& after, const std::string& before, std::size_t same_id_after = 0) {
+    return ForkMessagePosition{after, before, same_id_after};
 }
 
-// 场景:空 message_id → nullopt(避免回 0 误指第一条)。
-TEST(ForkHandler, EmptyIdReturnsNullopt) {
-    std::vector<ChatMessage> msgs(1);
-    msgs[0].role = "user"; msgs[0].uuid = "u-1";
-    auto idx = find_message_index_by_id(msgs, "");
-    EXPECT_FALSE(idx.has_value());
+// task_complete 的结果是写给模型的固定回执,不带时间戳,每一轮都一样。
+constexpr const char* kReceipt = "Shown in the next-step box.";
+
+// 三轮提问,每轮以 task_complete 收尾:下标 1 / 3 / 5 是三条 id 相同的「总结」。
+std::vector<ChatMessage> three_completed_turns() {
+    return {make_message("user", "q1", "u-1"), make_message("tool", kReceipt),
+            make_message("user", "q2", "u-2"), make_message("tool", kReceipt),
+            make_message("user", "q3", "u-3"), make_message("tool", kReceipt)};
 }
 
-// 场景:重复 id(理论上罕见,但 spec 说 first wins) — 取第一个。
-TEST(ForkHandler, DuplicateIdReturnsFirst) {
-    // 构造两条同 role 同 content 同 ts 的 assistant 消息 → sha1 相同
-    std::vector<ChatMessage> msgs(2);
-    msgs[0].role = "assistant"; msgs[0].content = "ok"; msgs[0].timestamp = "ts";
-    msgs[1].role = "assistant"; msgs[1].content = "ok"; msgs[1].timestamp = "ts";
-    auto id = compute_message_id(msgs[0]);
-    EXPECT_EQ(id, compute_message_id(msgs[1]));  // 前提:确实撞 id
-    auto idx = find_message_index_by_id(msgs, id);
-    ASSERT_TRUE(idx.has_value());
-    EXPECT_EQ(*idx, 0u);  // first wins
+} // namespace
+
+// 场景:id 只对应一条消息(用户消息的 uuid、正文独一无二的回复)。
+// 期望:不带位置也能找到。
+TEST(ForkHandler, LocatesMessageWithUniqueId) {
+    const std::vector<ChatMessage> msgs = {make_message("user", "a", "u-1"),
+        make_message("assistant", "b"), make_message("user", "c", "u-2")};
+    EXPECT_EQ(locate_fork_message(msgs, compute_message_id(msgs[1]), std::nullopt).index, 1u);
+    EXPECT_EQ(locate_fork_message(msgs, "u-1", std::nullopt).index, 0u);
+}
+
+// 场景:记录里没有这个 id,或请求里 id 为空。
+// 期望:找不到,且不算「位置对不上」;空 id 不能误指第一条。
+TEST(ForkHandler, MissingOrEmptyIdIsNotFound) {
+    const std::vector<ChatMessage> msgs = {make_message("user", "a", "u-1")};
+    for (const std::string id : {"does-not-exist", ""}) {
+        const auto lookup = locate_fork_message(msgs, id, std::nullopt);
+        EXPECT_FALSE(lookup.index.has_value());
+        EXPECT_FALSE(lookup.ambiguous);
+    }
+}
+
+// 场景:连续三轮都以 task_complete 收尾,分别在每一轮的「总结」上点分叉。
+// 期望:各自定位到自己那一轮。
+// 回归表现:三条总结 id 相同,以前一律取第一条,点第三轮的总结得到的是第一轮的会话。
+TEST(ForkHandler, RepeatedCompletionReceiptResolvesToTheClickedTurn) {
+    const auto msgs = three_completed_turns();
+    const auto id = compute_message_id(msgs[1]);
+    ASSERT_EQ(id, compute_message_id(msgs[5]));  // 前提:确实撞 id
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-1", "u-2")).index, 1u);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-2", "u-3")).index, 3u);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-3", "")).index, 5u);
+    // 更早的提问还没翻出来时,前面那条用户消息为空。
+    EXPECT_EQ(locate_fork_message(msgs, id, between("", "u-2")).index, 1u);
+}
+
+// 场景:同一轮里模型说了三遍一样的话(后台任务叫醒、目标续跑时也是一轮里好几条总结)。
+// 期望:same_id_after 从后往前数;比实际条数多时停在这一轮最早那条,不越到上一轮。
+TEST(ForkHandler, RepeatedReplyInsideOneTurnCountsFromTheEnd) {
+    const std::vector<ChatMessage> msgs = {make_message("user", "q1", "u-1"), make_message("assistant", "继续"),
+        make_message("user", "q2", "u-2"), make_message("assistant", "继续"),
+        make_message("assistant", "继续"), make_message("assistant", "继续"), make_message("user", "q3", "u-3")};
+    const auto id = compute_message_id(msgs[1]);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-2", "u-3", 0)).index, 5u);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-2", "u-3", 2)).index, 3u);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-2", "u-3", 9)).index, 3u);
+}
+
+// 场景:请求没带位置(别的客户端),而 id 对应好几条。
+// 期望:取最后一条 —— 离用户正在看的末尾最近,不会一下退回到会话开头。
+TEST(ForkHandler, RepeatedIdWithoutPositionTakesTheLast) {
+    const auto msgs = three_completed_turns();
+    EXPECT_EQ(locate_fork_message(msgs, compute_message_id(msgs[1]), std::nullopt).index, 5u);
+}
+
+// 场景:页面里的位置和记录对不上(用户消息已不在、顺序反了、那一轮里没有这条)。
+// 期望:有好几条相同 id 时报告有歧义,不猜;只有一条时没有歧义,照样能分叉。
+TEST(ForkHandler, MismatchedPositionIsAmbiguousOnlyWhenIdRepeats) {
+    const auto msgs = three_completed_turns();
+    const auto id = compute_message_id(msgs[1]);
+    for (const auto& position : {between("gone", ""), between("u-1", "gone"), between("u-3", "u-1")}) {
+        const auto lookup = locate_fork_message(msgs, id, position);
+        EXPECT_FALSE(lookup.index.has_value());
+        EXPECT_TRUE(lookup.ambiguous);
+    }
+    const std::vector<ChatMessage> unique = {make_message("user", "q1", "u-1"), make_message("assistant", "only once")};
+    const auto lookup = locate_fork_message(unique, compute_message_id(unique[1]), between("gone", ""));
+    EXPECT_EQ(lookup.index, 1u);
+    EXPECT_FALSE(lookup.ambiguous);
+}
+
+// 场景:记录里有一条界面不显示的 is_meta 记录,角色和正文与回复相同。
+// 期望:跳过它,否则从后往前数会差一条。
+TEST(ForkHandler, HiddenMetaRecordsAreNotForkTargets) {
+    std::vector<ChatMessage> msgs = {make_message("user", "q1", "u-1"),
+        make_message("assistant", "ok"), make_message("assistant", "ok")};
+    msgs[2].is_meta = true;
+    const auto id = compute_message_id(msgs[1]);
+    EXPECT_EQ(locate_fork_message(msgs, id, between("u-1", "")).index, 1u);
+    EXPECT_EQ(locate_fork_message(msgs, id, std::nullopt).index, 1u);
 }

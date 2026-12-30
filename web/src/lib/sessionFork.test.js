@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { setTimeout as nextTask } from 'node:timers/promises';
 import { parseSync } from '@babel/core';
-import { forkRestoredPrompt } from './sessionFork.js';
+import { forkMessagePosition, forkRestoredPrompt, forkSourceItemId } from './sessionFork.js';
 import { normalizeComposerContent, reconcileComposerContentAttachments } from './composerContent.js';
 import { composerDraftFingerprint } from './composerDraft.js';
 import { legacyFoldUploadPending } from './pastedText.js';
@@ -28,6 +28,48 @@ run('restores nothing when the fork target was not a user message', () => {
   assert.equal(forkRestoredPrompt({ restored_prompt: 42 }), '');
   assert.equal(forkRestoredPrompt(null), '');
   assert.equal(forkRestoredPrompt(undefined), '');
+});
+
+const RECEIPT = 'a'.repeat(40); // 每一轮 task_complete 的结果正文相同,id 也相同
+const question = (id, messageId) => ({ kind: 'msg', id, role: 'user', messageId });
+const summary = (id) => ({ kind: 'tool', id, messageId: RECEIPT, tool: { tool: 'task_complete' } });
+
+run('点哪一轮的总结,位置就落在哪一轮的两条提问之间', () => {
+  // 触发场景:三轮都以 task_complete 收尾,三条总结的 messageId 相同。
+  // 回归表现:请求只带 id,后端取第一条,点第三轮得到的是第一轮的会话。
+  const items = [question(1, 'u-1'), summary(2), question(3, 'u-2'), summary(4), question(5, 'u-3'), summary(6)];
+  assert.deepEqual(forkMessagePosition(items, 2, RECEIPT),
+    { after_user_message_id: 'u-1', before_user_message_id: 'u-2', same_id_after: 0 });
+  // 右键菜单从 DOM 属性里读出来的条目 id 是字符串。
+  assert.deepEqual(forkMessagePosition(items, '4', RECEIPT),
+    { after_user_message_id: 'u-2', before_user_message_id: 'u-3', same_id_after: 0 });
+  assert.deepEqual(forkMessagePosition(items, 6, RECEIPT),
+    { after_user_message_id: 'u-3', before_user_message_id: '', same_id_after: 0 });
+});
+
+run('同一轮里的重复按从后往前数,没有唯一 id 的提问不当边界', () => {
+  // 触发场景:还没收到服务端 id 的提问、旧记录里用正文哈希当 id 的提问夹在中间。
+  // 期望行为:它们不能拿来定位,跨过去的那一段一起数。
+  const items = [question(1, 'u-1'), summary(2), question(3, ''), summary(4), question(5, 'b'.repeat(40)),
+    summary(6), { kind: 'msg', id: 7, role: 'system', messageId: 'notice' }, question(8, 'u-2'), summary(9)];
+  assert.deepEqual(forkMessagePosition(items, 2, RECEIPT),
+    { after_user_message_id: 'u-1', before_user_message_id: 'u-2', same_id_after: 2 });
+  assert.equal(forkMessagePosition(items, 6, RECEIPT).same_id_after, 0);
+});
+
+run('id 唯一或找不到被点的条目时不带位置', () => {
+  const items = [question(1, 'u-1'), summary(2)];
+  assert.equal(forkMessagePosition(items, 1, 'u-1'), null);
+  assert.equal(forkMessagePosition(items, 99, RECEIPT), null);
+  assert.equal(forkMessagePosition(items, undefined, RECEIPT), null);
+  assert.equal(forkMessagePosition(null, 2, RECEIPT), null);
+  assert.equal(forkMessagePosition(items, 2, ''), null);
+});
+
+run('完成总结对应到它包着的原始工具条目', () => {
+  assert.equal(forkSourceItemId({ kind: 'completion_summary', id: 'completion:6', sourceItem: summary(6) }), 6);
+  assert.equal(forkSourceItemId({ kind: 'msg', id: 3 }), 3);
+  assert.equal(forkSourceItemId(null), '');
 });
 
 // Execute the actual callbacks in commit order: render updates shared refs,
@@ -60,7 +102,7 @@ async function verifyForkDraftLifecycle(dirty, activateDestination = true) {
       getSessionDraft: async (sid) => { loaded.push(sid); return { text: 'other draft' }; },
     },
     forkActionGuardRef: { current: { acquire: () => true, release() {} } },
-    FORK_ACTION_KEY: 'fork', setForkingMessageId() {},
+    FORK_ACTION_KEY: 'fork', setForkingItemId() {}, rawItems: [], forkMessagePosition,
     pendingForkComposerRef: { current: null },
     preserveComposerInputOnSessionChangeRef: { current: false },
     composerDirtyRef: { current: dirty }, composerValueRef: { current: composer },

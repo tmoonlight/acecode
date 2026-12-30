@@ -18,6 +18,7 @@ import {
 } from '../lib/backgroundTasks.js';
 import { CONVERSATION_ACTIVITY_KIND } from '../lib/conversationActivity.js';
 import { hasNextStepQuestion } from '../lib/nextStepBox.js';
+import { forkSourceItemId } from '../lib/sessionFork.js';
 import { subagentAgentsOfItem, subagentGroupAvatars } from '../lib/subagentTasks.js';
 import { soleSubagentGroupOfActivity } from '../lib/transcriptProjection.js';
 import { clsx, relativeTime } from '../lib/format.js';
@@ -316,7 +317,7 @@ function TranscriptItem({
   sessionRunning,
   onReviewToggle,
   onFork,
-  forkingMessageId,
+  forkingItemId,
   onOpenFilePreview,
   onLocateInFileTree,
   showAceCodeAvatar,
@@ -326,6 +327,10 @@ function TranscriptItem({
   turnUsage,
 }) {
   const renderKind = transcriptRenderKind(item);
+  // 同一个 messageId 可能有好几行,分叉要连被点的是哪一行一起交上去。
+  const forkItemId = String((nested ? undefined : directives.get(item?.id)?.forkItemId)
+    || forkSourceItemId(item));
+  const forkRow = useCallback((messageId) => onFork?.(messageId, forkItemId), [onFork, forkItemId]);
 
   if (renderKind === 'termination_notice') {
     const directive = nested ? undefined : directives.get(item.id);
@@ -337,9 +342,9 @@ function TranscriptItem({
       >
         <TerminationNoticeBlock
           item={item}
-          onFork={capabilities.forkMessages ? onFork : undefined}
-          forkPending={capabilities.forkMessages && forkingMessageId !== ''}
-          forkLoading={capabilities.forkMessages && forkingMessageId !== '' && forkingMessageId === forkMessageId}
+          onFork={capabilities.forkMessages ? forkRow : undefined}
+          forkPending={capabilities.forkMessages && forkingItemId !== ''}
+          forkLoading={capabilities.forkMessages && forkingItemId !== '' && forkingItemId === forkItemId}
           forkMessageId={forkMessageId}
           showFooter={!nested && capabilities.showMessageFooters && directive?.showFooter === true}
           turnUsage={turnUsage}
@@ -358,11 +363,11 @@ function TranscriptItem({
         <CompletionSummaryBlock
           item={item}
           copyText={directive?.copyText}
-          onFork={capabilities.forkMessages ? onFork : undefined}
-          forkPending={capabilities.forkMessages && forkingMessageId !== ''}
+          onFork={capabilities.forkMessages ? forkRow : undefined}
+          forkPending={capabilities.forkMessages && forkingItemId !== ''}
           forkLoading={capabilities.forkMessages
-            && forkingMessageId !== ''
-            && forkingMessageId === String(item.messageId || '')}
+            && forkingItemId !== ''
+            && forkingItemId === forkItemId}
           showFooter={!nested && capabilities.showMessageFooters && directive?.showFooter === true}
           showQuestion={hasNextStepQuestion(item) && item.id !== activeNextStepItemId}
           turnUsage={turnUsage}
@@ -457,7 +462,7 @@ function TranscriptItem({
                 sessionRunning={sessionRunning}
                 onReviewToggle={onReviewToggle}
                 onFork={onFork}
-                forkingMessageId={forkingMessageId}
+                forkingItemId={forkingItemId}
                 onOpenFilePreview={onOpenFilePreview}
                 onLocateInFileTree={onLocateInFileTree}
                 showAceCodeAvatar={showAceCodeAvatar}
@@ -511,11 +516,11 @@ function TranscriptItem({
           messageId={forkMessageId}
           metadata={item?.metadata}
           composerContent={item?.composerContent}
-          onFork={capabilities.forkMessages ? onFork : undefined}
-          forkPending={capabilities.forkMessages && forkingMessageId !== ''}
+          onFork={capabilities.forkMessages ? forkRow : undefined}
+          forkPending={capabilities.forkMessages && forkingItemId !== ''}
           forkLoading={capabilities.forkMessages
-            && forkingMessageId !== ''
-            && forkingMessageId === String(forkMessageId || '')}
+            && forkingItemId !== ''
+            && forkingItemId === forkItemId}
           onOpenFilePreview={capabilities.navigateFiles ? onOpenFilePreview : undefined}
           onLocateInFileTree={capabilities.navigateFiles ? onLocateInFileTree : undefined}
           continuation={continuation}
@@ -550,7 +555,7 @@ export function TranscriptItems({
   sessionRunning = false,
   onReviewToggle,
   onFork,
-  forkingMessageId = '',
+  forkingItemId = '',
   onOpenFilePreview,
   onLocateInFileTree,
   showAceCodeAvatar = false,
@@ -598,7 +603,7 @@ export function TranscriptItems({
           sessionRunning={sessionRunning}
           onReviewToggle={onReviewToggle}
           onFork={onFork}
-          forkingMessageId={forkingMessageId}
+          forkingItemId={forkingItemId}
           onOpenFilePreview={onOpenFilePreview}
           onLocateInFileTree={onLocateInFileTree}
           showAceCodeAvatar={showAceCodeAvatar}

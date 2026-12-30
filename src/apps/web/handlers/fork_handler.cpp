@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <unordered_set>
+#include <utility>
 
 namespace acecode::web {
 
@@ -55,6 +56,30 @@ std::string strip_existing_fork_prefix(const std::string& title) {
     return title.substr(i + 1);
 }
 
+// 位置里两条用户消息之间的下标区间 [first, second)。任何一条在记录里找不到,
+// 或两条顺序反了,都说明页面和记录对不上,返回空。
+std::optional<std::pair<std::size_t, std::size_t>> user_message_range(
+    const std::vector<ChatMessage>& messages,
+    const ForkMessagePosition& position) {
+    std::size_t begin = 0;
+    std::size_t end = messages.size();
+    bool after_found = position.after_user_message_id.empty();
+    bool before_found = position.before_user_message_id.empty();
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        const auto& msg = messages[i];
+        if (msg.role != "user" || msg.uuid.empty()) continue;
+        if (!after_found && msg.uuid == position.after_user_message_id) {
+            begin = i + 1;
+            after_found = true;
+        } else if (!before_found && msg.uuid == position.before_user_message_id) {
+            end = i;
+            before_found = true;
+        }
+    }
+    if (!after_found || !before_found || begin > end) return std::nullopt;
+    return std::make_pair(begin, end);
+}
+
 } // namespace
 
 std::string compute_fork_title(const SessionMeta& source_meta,
@@ -95,16 +120,41 @@ std::string compute_fork_title(const SessionMeta& source_meta,
     return "分叉" + std::to_string(n) + ":" + truncated;
 }
 
-std::optional<std::size_t> find_message_index_by_id(
+ForkMessageLookup locate_fork_message(
     const std::vector<ChatMessage>& messages,
-    const std::string& message_id) {
-    if (message_id.empty()) return std::nullopt;
-    for (std::size_t i = 0; i < messages.size(); ++i) {
-        if (compute_message_id(messages[i]) == message_id) {
-            return i;
+    const std::string& message_id,
+    const std::optional<ForkMessagePosition>& position) {
+    if (message_id.empty()) return {};
+    const auto matches = [&messages, &message_id](std::size_t i) {
+        return !messages[i].is_meta && compute_message_id(messages[i]) == message_id;
+    };
+
+    if (!position) {
+        for (std::size_t i = messages.size(); i-- > 0;) {
+            if (matches(i)) return {i, false};
         }
+        return {};
     }
-    return std::nullopt;
+
+    if (const auto range = user_message_range(messages, *position)) {
+        std::optional<std::size_t> found;
+        std::size_t seen = 0;
+        for (std::size_t i = range->second; i-- > range->first;) {
+            if (!matches(i)) continue;
+            found = i;
+            if (seen++ == position->same_id_after) break;
+        }
+        if (found) return {found, false};
+    }
+
+    // 位置对不上:整份记录里只有一条是这个 id 就没有歧义,照样可以分叉。
+    ForkMessageLookup lookup;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        if (!matches(i)) continue;
+        if (lookup.index) return {std::nullopt, true};
+        lookup.index = i;
+    }
+    return lookup;
 }
 
 } // namespace acecode::web

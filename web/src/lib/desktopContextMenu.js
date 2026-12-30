@@ -768,6 +768,7 @@ export function messageTargetFromElement(target) {
     type: 'message',
     role,
     messageId: getAttr(el, 'data-desktop-message-id', 'desktopMessageId'),
+    itemId: getAttr(el, 'data-desktop-message-item-id', 'desktopMessageItemId'),
     text: getAttr(el, 'data-desktop-message-text', 'desktopMessageText'),
     canFork: boolAttr(el, 'data-desktop-message-can-fork', 'desktopMessageCanFork'),
   };

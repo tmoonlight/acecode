@@ -142,7 +142,7 @@ import {
   collectAgentBrowserRecentFiles,
   recentFilesSignature,
 } from '../lib/agentBrowserRecentFiles.js';
-import { forkRestoredPrompt } from '../lib/sessionFork.js';
+import { forkMessagePosition, forkRestoredPrompt } from '../lib/sessionFork.js';
 import { stableBySignature } from '../lib/changeReviewStability.js';
 import {
   acceptedQueuedInputEvent,
@@ -959,7 +959,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       pending && pending.sessionId !== sid ? null : pending
     ));
   }, [sid]);
-  const [forkingMessageId, setForkingMessageId] = useState('');
+  const [forkingItemId, setForkingItemId] = useState('');
   const forkActionGuardRef = useRef(createPendingActionGuard());
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const projectAnchorRef = useRef(null);
@@ -5072,13 +5072,16 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
     });
   });
 
-  const forkAndSwitch = useStableCallback(async (messageId) => {
+  // itemId 是被点的那一行(原始条目 id):messageId 会重复,后端要靠它前后的提问定位。
+  const forkAndSwitch = useStableCallback(async (messageId, itemId) => {
     const sourceMessageId = messageId == null ? '' : String(messageId);
+    const sourceItemId = String(itemId || sourceMessageId);
     if (!sid || !sourceMessageId) return;
     if (!forkActionGuardRef.current.acquire(FORK_ACTION_KEY)) return;
-    setForkingMessageId(sourceMessageId);
+    setForkingItemId(sourceItemId);
     try {
-      const r = await api.forkSession(sid, sourceMessageId, '');
+      const position = forkMessagePosition(rawItems, itemId, sourceMessageId);
+      const r = await api.forkSession(sid, sourceMessageId, '', position);
       if (!r || !r.session_id) {
         toast({ kind: 'err', text: '分叉失败:无 session_id' });
         return;
@@ -5107,7 +5110,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       toast({ kind: 'err', text: '分叉失败:' + (e?.message || '') });
     } finally {
       forkActionGuardRef.current.release(FORK_ACTION_KEY);
-      setForkingMessageId((current) => (current === sourceMessageId ? '' : current));
+      setForkingItemId((current) => (current === sourceItemId ? '' : current));
     }
   });
 
@@ -5150,7 +5153,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       if (action !== DESKTOP_CONTEXT_ACTIONS.FORK_MESSAGE) return;
       if (target?.type !== 'message' || !target.messageId) return;
       detail.handled = true;
-      forkAndSwitch(target.messageId);
+      forkAndSwitch(target.messageId, target.itemId);
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
@@ -7832,7 +7835,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
             sessionRunning={status === 'running'}
             onReviewToggle={pauseTailFollowForReview}
             onFork={forkAndSwitch}
-            forkingMessageId={forkingMessageId}
+            forkingItemId={forkingItemId}
             onOpenFilePreview={openTranscriptFile}
             onLocateInFileTree={locateInFileTree}
             showAceCodeAvatar={showAceCodeAvatar}

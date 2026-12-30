@@ -11,25 +11,27 @@
 //   否则归最后一条可见 assistant 消息
 // - 当前末尾 run 尚未结束时,通过 deferLastFooter 延迟整个 footer
 // - termination_notice / error 是显式终止证据,即使 busy 状态滞后也立即结算;
-//   合成终止行从同一 turn 最近的真实消息继承 fork messageId
+//   合成终止行从同一 turn 最近的真实消息继承 fork messageId 和那条消息的条目 id
 
+import { forkSourceItemId } from './sessionFork.js';
 import { completionSummaryMarkdown } from './taskCompleteSummary.js';
 
-function directForkMessageId(item) {
-  if (!item || (item.kind === 'msg' && item.role === 'error')) return '';
-  return typeof item.messageId === 'string' ? item.messageId.trim() : '';
+function directForkTarget(item) {
+  if (!item || (item.kind === 'msg' && item.role === 'error')) return null;
+  const messageId = typeof item.messageId === 'string' ? item.messageId.trim() : '';
+  return messageId ? { messageId, itemId: forkSourceItemId(item) } : null;
 }
 
-function latestForkMessageId(item) {
+function latestForkTarget(item) {
   const nestedLists = [item?.detailItems, item?.collapsedItems];
   for (const list of nestedLists) {
     if (!Array.isArray(list)) continue;
     for (let index = list.length - 1; index >= 0; index -= 1) {
-      const nestedId = latestForkMessageId(list[index]);
-      if (nestedId) return nestedId;
+      const nested = latestForkTarget(list[index]);
+      if (nested) return nested;
     }
   }
-  return directForkMessageId(item);
+  return directForkTarget(item);
 }
 
 export function buildAssistantRunDirectives(items, { deferLastFooter = false } = {}) {
@@ -39,7 +41,7 @@ export function buildAssistantRunDirectives(items, { deferLastFooter = false } =
   let visibleAssistantIds = [];
   let completionSummaryIds = [];
   let terminalIds = [];
-  let latestTurnForkMessageId = '';
+  let latestTurnForkTarget = null;
   let previousAssistantText = '';
 
   const finalizeRun = ({ settled = true } = {}) => {
@@ -61,7 +63,7 @@ export function buildAssistantRunDirectives(items, { deferLastFooter = false } =
     visibleAssistantIds = [];
     completionSummaryIds = [];
     terminalIds = [];
-    latestTurnForkMessageId = '';
+    latestTurnForkTarget = null;
   };
 
   for (const it of items) {
@@ -72,19 +74,19 @@ export function buildAssistantRunDirectives(items, { deferLastFooter = false } =
     if (it.kind === 'msg' && it.role === 'user') {
       finalizeRun();
       headerUsed = false;
-      latestTurnForkMessageId = latestForkMessageId(it);
+      latestTurnForkTarget = latestForkTarget(it);
       continue;
     }
 
-    const forkMessageId = latestForkMessageId(it);
-    if (forkMessageId) latestTurnForkMessageId = forkMessageId;
+    latestTurnForkTarget = latestForkTarget(it) || latestTurnForkTarget;
 
     const isTerminal = it.kind === 'termination_notice'
       || (it.kind === 'msg' && it.role === 'error');
     if (isTerminal) {
       directives.set(it.id, {
         showFooter: false,
-        forkMessageId: latestTurnForkMessageId,
+        forkMessageId: latestTurnForkTarget?.messageId || '',
+        forkItemId: latestTurnForkTarget?.itemId ?? '',
       });
       terminalIds.push(it.id);
       continue;

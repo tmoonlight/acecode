@@ -68,6 +68,7 @@ run('top-level row attributes preserve the main transcript DOM contract', () => 
     'data-chat-kind': 'msg',
     'data-chat-role': 'user',
     'data-desktop-message-id': 'message-42',
+    'data-desktop-message-item-id': '42',
     'data-desktop-message-role': 'user',
     'data-desktop-message-text': 'original',
     'data-desktop-message-can-fork': 'true',
@@ -95,11 +96,14 @@ run('system rows keep the assistant gutter and nested rows do not claim top-leve
 run('completion summary exposes assistant desktop context while respecting read-only fork state', () => {
   const item = {
     kind: 'completion_summary',
+    id: 'completion:7',
     messageId: 'done-1',
+    sourceItem: { kind: 'tool', id: 7 },
     summary: 'all done',
   };
   assert.deepEqual(transcriptMessageContextAttrs(item, { canFork: false }), {
     'data-desktop-message-id': 'done-1',
+    'data-desktop-message-item-id': '7',
     'data-desktop-message-role': 'assistant',
     'data-desktop-message-text': 'all done',
     'data-desktop-message-can-fork': undefined,

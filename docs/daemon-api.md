@@ -2947,8 +2947,19 @@ role. Empty prompt text omits `restored_prompt`; attachments are not restored.
 Body:
 
 ```json
-{"at_message_id":"msg-123","title":"optional title"}
+{"at_message_id":"msg-123","title":"optional title",
+ "position":{"after_user_message_id":"uuid-1","before_user_message_id":"uuid-2","same_id_after":0}}
 ```
+
+Message ids are not unique. Only user and error records have their own uuid; an
+assistant or tool record's id is a hash of its role and text, so equal texts share
+one id. Every `task_complete` result is the same fixed receipt, so all completion
+summaries in a session have the same id. `position` says which record was clicked:
+the nearest user messages before and after it (empty when there is none), and how
+many records with the same id follow it between those two. Without `position` the
+last record with that id is used. When the id repeats and `position` does not match
+the transcript, the reply is `409 {"error":"message_position_mismatch"}` and no
+session is created. The Web client builds it in `web/src/lib/sessionFork.js`.
 
 `{"whole": true}` copies the whole session instead (no `at_message_id`); the
 copy ends at the last complete conversational message, so tool calls of a

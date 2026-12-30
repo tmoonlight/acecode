@@ -2838,9 +2838,11 @@ void WebServer::Impl::register_sessions() {
         // POST /api/sessions/:id/fork: 把 source session 截止到 at_message_id
         // (含此条)的前缀复制到一个新 session id,新 session 立即可用但不
         // 自动启动 turn。源 session 保持不动。
-        // body: {at_message_id: string, title?: string}
+        // body: {at_message_id: string, title?: string, position?: {...}}
+        // position 说明点的是哪一条(助手回复和工具结果的 id 会重复),见 ForkMessagePosition。
         // 200: {session_id, title, forked_from, fork_message_id}
         // 400: at_message_id missing / message_not_found
+        // 409: message_position_mismatch(有几条相同 id 的消息,位置对不上)
         // 404: source session 不在 SessionRegistry
         // 500: IO 异常(已自动清理半个文件)
         CROW_ROUTE(app, "/api/sessions/<string>/fork").methods(crow::HTTPMethod::POST)
@@ -2851,8 +2853,16 @@ void WebServer::Impl::register_sessions() {
             std::string explicit_title;
             // whole=true:复制整个会话(「在分叉会话中发送」),不需要 at_message_id。
             bool whole = false;
+            std::optional<ForkMessagePosition> position;
             try {
                 auto j = json::parse(req.body);
+                if (j.contains("position") && j["position"].is_object()) {
+                    const auto& value = j["position"];
+                    position.emplace();
+                    position->after_user_message_id = value.value("after_user_message_id", std::string{});
+                    position->before_user_message_id = value.value("before_user_message_id", std::string{});
+                    position->same_id_after = value.value("same_id_after", std::size_t{0});
+                }
                 if (j.contains("at_message_id") && j["at_message_id"].is_string()) {
                     at_message_id = j["at_message_id"].get<std::string>();
                 }
@@ -2895,10 +2905,13 @@ void WebServer::Impl::register_sessions() {
             // effective model history held by AgentLoop.
             auto messages = entry->sm->load_active_messages();
 
-            auto idx = whole ? std::optional<size_t>{} : find_message_index_by_id(messages, at_message_id);
+            const auto located = whole ? ForkMessageLookup{}
+                                       : locate_fork_message(messages, at_message_id, position);
+            const auto& idx = located.index;
             if (!whole && !idx.has_value()) {
-                crow::response r(400);
-                r.body = R"({"error":"message_not_found"})";
+                crow::response r(located.ambiguous ? 409 : 400);
+                r.body = located.ambiguous ? R"({"error":"message_position_mismatch"})"
+                                           : R"({"error":"message_not_found"})";
                 r.add_header("Content-Type", "application/json");
                 return with_cors(req, std::move(r));
             }

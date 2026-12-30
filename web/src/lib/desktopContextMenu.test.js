@@ -938,10 +938,13 @@ test('contextTargetsFromElement 提取各类目标', () => {
   const message = elementFor(MESSAGE_TARGET_SELECTOR, {
     'data-desktop-message-role': 'assistant',
     'data-desktop-message-id': 'm1',
+    'data-desktop-message-item-id': '42',
     'data-desktop-message-text': 'hello',
     'data-desktop-message-can-fork': 'true',
   });
   assert.equal(contextTargetsFromElement(message).messageTarget.text, 'hello');
+  // 「分叉」靠它分清 messageId 相同的几行。
+  assert.equal(contextTargetsFromElement(message).messageTarget.itemId, '42');
 
   const tool = elementFor(TOOL_TARGET_SELECTOR, {
     'data-desktop-tool-id': 't1',

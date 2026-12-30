@@ -1078,9 +1078,10 @@ export function createApi(base = null) {
     lspStatus:        (cwd)          => request('GET',    `/api/lsp/status?cwd=${encodeURIComponent(cwd)}`, undefined, base),
     getHistory:       (cwd, max=100) => request('GET',    `/api/history?cwd=${encodeURIComponent(cwd)}&max=${max}`, undefined, base),
     appendHistory:    (text)         => request('POST',   '/api/history', {text}, base),
-    forkSession:      (sid, atMessageId, title) =>
+    // position 说明点的是哪一条(lib/sessionFork.js::forkMessagePosition),id 唯一时为 null。
+    forkSession:      (sid, atMessageId, title, position = null) =>
       request('POST', `/api/sessions/${encodeURIComponent(sid)}/fork`,
-              { at_message_id: atMessageId, title: title || '' }, base),
+              { at_message_id: atMessageId, title: title || '', ...(position ? { position } : {}) }, base),
     // 复制整个会话(「在分叉会话中发送」):回合进行中也可以,还没结果的工具调用不带过去。
     forkWholeSession: (sid) =>
       request('POST', `/api/sessions/${encodeURIComponent(sid)}/fork`, { whole: true }, base),

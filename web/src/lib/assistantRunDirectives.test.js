@@ -7,7 +7,7 @@
 // - 当前 busy run 延迟 footer,已结束历史 run 不受影响
 // - completion_summary 存在时独占 turn footer
 // - 用户中断 / 错误消息在 busy 状态滞后时也成为唯一终态 footer
-// - 合成终止项从同一 turn 最近的真实消息继承 fork messageId
+// - 合成终止项从同一 turn 最近的真实消息继承 fork messageId 与条目 id
 // - 非数组 / null 输入: 返回空 Map
 
 import assert from 'node:assert/strict';
@@ -207,6 +207,7 @@ run('用户中断立即让末端 termination notice 接管唯一 footer', () => 
   assert.deepEqual(d.get('aborted'), {
     showFooter: true,
     forkMessageId: 'assistant-1',
+    forkItemId: 2,
   });
 });
 
@@ -219,6 +220,7 @@ run('错误消息不用合成错误 id 分叉并覆盖滞后的 busy 状态', ()
   assert.deepEqual(d.get('provider-error'), {
     showFooter: true,
     forkMessageId: 'user-2',
+    forkItemId: 1,
   });
 });
 
@@ -238,6 +240,7 @@ run('终止提示继承折叠轨迹中最近的真实工具结果 id', () => {
   assert.deepEqual(d.get('terminated'), {
     showFooter: true,
     forkMessageId: 'tool-result-1',
+    forkItemId: 2,
   });
 });
 
@@ -252,6 +255,7 @@ run('重新打开的历史终止 turn 保留 footer,新 busy turn 仍延迟', ()
   assert.deepEqual(d.get('old-stop'), {
     showFooter: true,
     forkMessageId: 'user-old',
+    forkItemId: 1,
   });
   assert.deepEqual(d.get(3), { showHeader: true, showFooter: false });
 });

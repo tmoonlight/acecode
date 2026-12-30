@@ -49,14 +49,14 @@ test('chat fork is single-flight and the originating message owns persistent loa
   const styles = source('styles/globals.css');
   const forkFlow = section(
     chat,
-    'const forkAndSwitch = useStableCallback(async (messageId) => {',
+    'const forkAndSwitch = useStableCallback(async (messageId, itemId) => {',
     '\n\n  useEffect(() => {',
   );
 
   assert.match(chat, /forkActionGuardRef = useRef\(createPendingActionGuard\(\)\)/);
   assert.match(
     forkFlow,
-    /if \(!forkActionGuardRef\.current\.acquire\(FORK_ACTION_KEY\)\) return;\s*setForkingMessageId\(sourceMessageId\);/,
+    /if \(!forkActionGuardRef\.current\.acquire\(FORK_ACTION_KEY\)\) return;\s*setForkingItemId\(sourceItemId\);/,
   );
   assert.ok(
     forkFlow.indexOf('.acquire(FORK_ACTION_KEY)') < forkFlow.indexOf('api.forkSession'),
@@ -64,15 +64,15 @@ test('chat fork is single-flight and the originating message owns persistent loa
   );
   assert.match(
     forkFlow,
-    /finally \{\s*forkActionGuardRef\.current\.release\(FORK_ACTION_KEY\);\s*setForkingMessageId/,
+    /finally \{\s*forkActionGuardRef\.current\.release\(FORK_ACTION_KEY\);\s*setForkingItemId/,
   );
   assert.match(
     chat,
-    /action !== DESKTOP_CONTEXT_ACTIONS\.FORK_MESSAGE[\s\S]*forkAndSwitch\(target\.messageId\)/,
+    /action !== DESKTOP_CONTEXT_ACTIONS\.FORK_MESSAGE[\s\S]*forkAndSwitch\(target\.messageId, target\.itemId\)/,
   );
-  assert.match(chat, /<TranscriptItems[\s\S]*?onFork=\{forkAndSwitch\}[\s\S]*?forkingMessageId=\{forkingMessageId\}/);
+  assert.match(chat, /<TranscriptItems[\s\S]*?onFork=\{forkAndSwitch\}[\s\S]*?forkingItemId=\{forkingItemId\}/);
   assert.ok(
-    (renderer.match(/forkPending=\{capabilities\.forkMessages && forkingMessageId !== ''\}/g) || []).length >= 3,
+    (renderer.match(/forkPending=\{capabilities\.forkMessages && forkingItemId !== ''\}/g) || []).length >= 3,
     'shared message, completion-summary, and termination paths must disable fork actions while pending',
   );
   assert.ok(
@@ -112,7 +112,7 @@ test('completion summary reuses message actions with raw text and persisted fork
   assert.match(completionBlock, /forkLoading=\{forkLoading\}/);
   assert.match(presentation, /item\?\.kind === 'completion_summary'\) return completionSummaryText\(item\);/);
   assert.match(presentation, /isCompletionSummary \? 'assistant' : \(item\.role \|\| undefined\)/);
-  assert.match(renderer, /<CompletionSummaryBlock[\s\S]*?copyText=\{directive\?\.copyText\}[\s\S]*?onFork=\{capabilities\.forkMessages \? onFork : undefined\}/);
+  assert.match(renderer, /<CompletionSummaryBlock[\s\S]*?copyText=\{directive\?\.copyText\}[\s\S]*?onFork=\{capabilities\.forkMessages \? forkRow : undefined\}/);
   assert.match(renderer, /transcriptRowAttrs\(item, \{ nested, canFork: capabilities\.forkMessages \}\)/);
   assert.match(chat, /<TranscriptItems[\s\S]*?onFork=\{forkAndSwitch\}/);
 });
