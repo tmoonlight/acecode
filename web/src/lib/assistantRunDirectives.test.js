@@ -224,6 +224,25 @@ run('错误消息不用合成错误 id 分叉并覆盖滞后的 busy 状态', ()
   });
 });
 
+run('做过几步之后才出错:错误行用自己的 id 分叉', () => {
+  // 触发场景:回合里只调了工具、没说话,然后模型请求失败;实时的工具行没有 messageId。
+  // 期望行为:交上错误自己的落盘 id,后端保留到它之前最后一步。
+  // 回归表现:以前退到提问本身,分叉后这一轮做过的事全部不见。
+  const error = { kind: 'msg', id: 9, messageId: 'error-uuid', role: 'error', content: 'failed',
+    metadata: { transcript_only: true } };
+  const user = { kind: 'msg', id: 1, messageId: 'user-1', role: 'user', content: 'do it' };
+  const tool = { kind: 'tool', id: 2, messageId: '', tool: { isDone: true } };
+  const target = (items) => {
+    const { forkMessageId, forkItemId } = buildAssistantRunDirectives(items).get(9);
+    return [forkMessageId, forkItemId];
+  };
+  assert.deepEqual(target([user, tool, error]), ['error-uuid', 9]);
+  assert.deepEqual(target([user, { kind: 'activity_summary', id: 'a', collapsedItems: [tool] }, error]), ['error-uuid', 9]);
+  // 什么都没做就失败:仍然退回提问,由后端回填输入框。空的活动行不算做过事。
+  assert.deepEqual(target([user, error]), ['user-1', 1]);
+  assert.deepEqual(target([user, { kind: 'activity_summary', id: 'a', collapsedItems: [] }, error]), ['user-1', 1]);
+});
+
 run('终止提示继承折叠轨迹中最近的真实工具结果 id', () => {
   const items = [
     { kind: 'msg', id: 1, messageId: 'user-3', role: 'user', content: 'do it' },

@@ -2917,6 +2917,7 @@ void WebServer::Impl::register_sessions() {
             }
 
             // 点击 assistant 消息:沿用原行为,含被点击的那条。
+            // 点击错误:保留到它之前最后一条完整的对话记录,错误本身不带过去。
             // 点击 user 提示词:回退到它之前的状态,提示词本身不进历史,
             // 由前端回填输入框待用户修改后重发。
             const std::string target_role = whole ? std::string{} : messages[*idx].role;
@@ -2975,6 +2976,8 @@ void WebServer::Impl::register_sessions() {
                     : std::vector<ChatMessage>{};
             } else if (whole) {
                 retained = whole_fork_prefix(messages);
+            } else if (target_role == "error") {
+                retained = whole_fork_prefix(retained_prefix_before_index(messages, *idx));
             } else {
                 retained = retained_prefix_before_index(messages, *idx + 1);
             }

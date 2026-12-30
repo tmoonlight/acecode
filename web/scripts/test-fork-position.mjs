@@ -9,7 +9,9 @@
 //   2. 刷新后(消息从记录里读回来)再逐条点一遍;
 //   3. 等待时只有被点的那一行转圈;
 //   4. 右键菜单的「分叉到新会话」落点相同;
-//   5. 不拦截请求,点一次,界面切到新会话,里面没有后面几轮。
+//   5. 只调了工具、没说话就失败或被停止的一轮:不刷新直接点,新会话带着做过的那一步
+//      (实时的工具行没有 id,以前会退到更早的位置);什么都没做就失败的,退回提问并回填;
+//   6. 不拦截请求,点一次,界面切到新会话,里面没有后面几轮。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -67,17 +69,28 @@ const model = http.createServer((req, res) => {
     }
     const prompt = contentText([...body.messages].reverse().find((message) => message.role === 'user')?.content);
     const done = prompt.match(/DONE (\d)/);
+    const stepDone = body.messages.at(-1).role === 'tool';
+    if (prompt.includes('FAIL') && (stepDone || !prompt.includes('STEP'))) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'fixture rejects this request', type: 'invalid_request_error' } }));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk',
       model: 'main-model', ...(finish ? { usage } : {}), choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-    if (done) {
+    if (prompt.includes('STEP')) {
+      if (stepDone) return; // 不再出字,等测试点停止
+      calls += 1;
+      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${calls}`, type: 'function',
+        function: { name: 'glob', arguments: JSON.stringify({ pattern: '*.step' }) } }] });
+    } else if (done) {
       calls += 1;
       chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${calls}`, type: 'function',
         function: { name: 'task_complete', arguments: JSON.stringify({ summary: `summary ${done[1]}` }) } }] });
     } else {
       chunk({ role: 'assistant', content: 'same reply' });
     }
-    chunk({}, done ? 'tool_calls' : 'stop');
+    chunk({}, done || prompt.includes('STEP') ? 'tool_calls' : 'stop');
     res.end('data: [DONE]\n\n');
   });
 });
@@ -228,6 +241,48 @@ try {
   await forkable();
 
   // 5
+  const say = async (text) => { await composer.click(); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
+  const errors = page.locator('[data-chat-row="true"][data-chat-role="error"]');
+  const records = async (id) => ((await snapshot(id)).messages || []);
+  // 新会话里这一轮留下了什么:提问在不在、那一步的结果在不在。
+  const kept = async (prompt) => {
+    const { status, body } = forks.at(-1);
+    if (status !== 200) return `HTTP ${status} ${JSON.stringify(body)}`;
+    const all = await records(body.session_id);
+    const at = all.findIndex((message) => message.content === prompt);
+    return JSON.stringify([at >= 0, at >= 0 && all.slice(at).some((message) => message.role === 'tool'), body.restored_prompt || '']);
+  };
+  const forkRow = async (row) => {
+    const count = forks.length;
+    await row.hover();
+    await forkButton(row).click();
+    await lastFork(count);
+    await forkable();
+  };
+  await say('STEP then FAIL');
+  await errors.nth(0).waitFor();
+  await until(async () => (await snapshot(sid)).busy === false);
+  await sleep(300);
+  await forkRow(errors.nth(0));
+  check('做过一步后出错,不刷新点分叉:提问和那一步都在', await kept('STEP then FAIL') === '[true,true,""]', await kept('STEP then FAIL'));
+  await say('STEP then stop');
+  await until(async () => (await records(sid)).filter((message) => message.role === 'tool').length >= 5);
+  await page.locator('[data-main-composer="true"]').getByRole('button', { name: /停止/ }).click();
+  const notice = page.locator('[data-chat-kind="termination_notice"]');
+  await forkButton(notice).waitFor({ state: 'attached' });
+  await until(async () => (await snapshot(sid)).busy === false);
+  await sleep(300);
+  await forkRow(notice);
+  check('做过一步后点停止,不刷新点分叉:提问和那一步都在', await kept('STEP then stop') === '[true,true,""]', await kept('STEP then stop'));
+  await say('FAIL now');
+  await errors.nth(1).waitFor();
+  await until(async () => (await snapshot(sid)).busy === false);
+  await sleep(300);
+  await forkRow(errors.nth(1));
+  check('什么都没做就失败:退回提问并回填', await kept('FAIL now') === '[false,false,"FAIL now"]', await kept('FAIL now'));
+  prompts.push('STEP then FAIL', 'STEP then stop', 'FAIL now');
+
+  // 6
   await page.unroute('**/api/sessions/*/fork', intercept);
   await summaries.nth(1).hover();
   await forkButton(summaries.nth(1)).click();

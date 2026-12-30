@@ -2940,7 +2940,8 @@ shape as `GET`.
 Copies a source session prefix into a new session and resumes it into the current
 daemon. For a user message, the prefix ends before `at_message_id`; its plain text
 is returned in `restored_prompt` for editing in the new session. For an assistant
-message, the prefix includes the selected message and no prompt is returned.
+message, the prefix includes the selected message and no prompt is returned. For
+an error, the prefix ends at the last complete record before it.
 It does not start a new turn. `fork_anchor_role` identifies the selected message's
 role. Empty prompt text omits `restored_prompt`; attachments are not restored.
 

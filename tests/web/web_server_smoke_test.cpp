@@ -5496,6 +5496,36 @@ TEST(WebServerHttp, ForkOnRepeatedCompletionKeepsTheClickedTurn) {
     EXPECT_EQ(json::parse(mismatch.text)["error"], "message_position_mismatch");
 }
 
+// 场景: 一轮里调完工具后模型请求失败,在错误那一行上分叉。
+// 期望: 保留到错误之前最后一条完整记录(工具结果),错误本身不带过去,也不回填提问。
+// 回归: 页面不刷新时工具行没有 id,以前会退到提问本身,这一轮做过的事全部不见。
+TEST(WebServerHttp, ForkOnErrorKeepsTheStepsBeforeIt) {
+    WebServerFixture fx;
+
+    const std::string cwd = (fx.tmp_dir / "fork-error-cwd").string();
+    std::filesystem::create_directories(cwd);
+    const std::string sid = create_workspace_session(fx, cwd);
+    ASSERT_FALSE(sid.empty());
+
+    auto* entry = fx.registry->lookup(sid);
+    ASSERT_NE(entry, nullptr);
+    append_message(entry, "user", "do it", "u1");
+    append_message(entry, "tool", "tool output", "");
+    append_message(entry, "error", "provider failed", "e1");
+
+    auto fork = cpr::Post(cpr::Url{fx.url("/api/sessions/" + sid + "/fork")},
+                          cpr::Header{{"Content-Type", "application/json"}},
+                          cpr::Body{json{{"at_message_id", "e1"}}.dump()});
+    ASSERT_EQ(fork.status_code, 200) << fork.text;
+    const auto body = json::parse(fork.text);
+    EXPECT_FALSE(body.contains("restored_prompt"));
+    auto* forked = fx.registry->lookup(body["session_id"].get<std::string>());
+    ASSERT_NE(forked, nullptr);
+    const auto msgs = forked->sm->load_active_messages();
+    ASSERT_EQ(msgs.size(), 2u);
+    EXPECT_EQ(msgs.back().content, "tool output");
+}
+
 // 场景: registry 里留着一个已删除/不可访问的 workspace 时,列表仍可返回,
 // 但不允许继续创建新会话,避免工具后续在坏 cwd 上才爆。
 TEST(WebServerHttp, UnavailableWorkspaceRejectsSessionCreate) {
