@@ -17,6 +17,7 @@
 #include "session_host/session_registry.hpp"
 #include "test_support/documents_fixture.hpp"
 #include "test_support/memory/memory_test_home.hpp"
+#include "test_support/utils/file_replacement.hpp"
 #include "utils/joining_thread.hpp"
 #include "utils/sha256.hpp"
 #include "utils/utf8_path.hpp"
@@ -361,6 +362,40 @@ TEST_F(DocumentsHttp, ReadingSlidesWhileSavingNeverFails) {
         return json{{"action", "set_text"}, {"slide", 1}, {"shape", 2}, {"text", "第 " + std::to_string(i) + " 稿"}};
     }), "");
 }
+
+#ifdef _WIN32
+// 场景:用户在预览里改一格、撤销、改一页幻灯片,后台刚打开文件还没问清它的位置,别的程序正好存了一次盘(内容没变)。
+// 期望:三个写入口都照常存进这个文件。
+// 回归表现:位置变成系统的临时名。改一格和撤销回 403「document is read-only here」;幻灯片回 200,改的却是那份临时文件,
+// 用户的修改随它一起消失。
+TEST_F(DocumentsHttp, SavingRightThroughAnotherSaveIsNotReadOnly) {
+    using Swap = acecode::test::ReplacedWhileResolving;
+    start(true);
+    const auto book = root() / "book.xlsx";
+    const auto deck = root() / "deck.pptx";
+    const auto sheet_before = acecode_test::documents::fixture("features.xlsx");
+    const auto deck_before = bytes_of(std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures/slides/features.pptx");
+    write(book, sheet_before);
+    write(deck, deck_before);
+    const auto during_a_save = [this](const std::filesystem::path& file, const std::string& what, json body) {
+        Swap swap(file, Swap::Stage::InPlace);
+        body["cwd"] = cwd;
+        body["path"] = path_to_utf8(file.filename());
+        const auto done = cpr::Post(cpr::Url{url(what)}, cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{body.dump()});
+        EXPECT_TRUE(swap.happened()) << what;
+        std::filesystem::remove(swap.aside());
+        return std::to_string(done.status_code) + (done.status_code == 200 ? "" : done.text);
+    };
+    const json cell{{"action", "set_cells"}, {"sheet", "销售"}, {"cell", "K20"}, {"values", 7}};
+    EXPECT_EQ(during_a_save(book, "documents/edit", {{"revision", sha256_hex(sheet_before)}, {"edits", json::array({cell})}}), "200");
+    EXPECT_NE(bytes_of(book), sheet_before);
+    EXPECT_EQ(during_a_save(book, "documents/undo", json::object()), "200");
+    EXPECT_EQ(bytes_of(book), sheet_before);
+    const json title{{"action", "set_text"}, {"slide", 1}, {"shape", 2}, {"text", "新标题"}};
+    EXPECT_EQ(during_a_save(deck, "slides/edit", {{"revision", sha256_hex(deck_before)}, {"edits", json::array({title})}}), "200");
+    EXPECT_NE(bytes_of(deck), deck_before);
+}
+#endif
 
 // 场景:版本过期、位置找不到、不能改的地方。期望:各有各的状态码,文件都不变。
 TEST_F(DocumentsHttp, RefusesEditsItCannotMake) {

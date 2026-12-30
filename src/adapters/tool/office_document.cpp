@@ -51,10 +51,9 @@ DocumentUpdate update_document_file(const DocumentUpdateRequest& request) {
     }
     if (prepared.bytes != *current) {
         if (request.before_write) request.before_write();
-        // 外部程序不共用这把锁。等临时文件完整落盘后再检查，Windows 重试替换时也要检查。
-        const auto can_replace = [&request, &file, &out] {
-            if (!request.recheck_before_replace) return true;
-            auto latest = ooxml::hash_document_bytes(file).value_or("");
+        // 外部程序不共用这把锁,算新内容的时候(大工作簿要半秒)可能已经存过一次。等临时文件完整落盘后再检查,Windows 重试替换时也要检查。
+        const auto can_replace = [&file, &out] {
+            auto latest = ooxml::settled([&file] { return ooxml::hash_document_bytes(file); }).value_or("");
             if (latest == out.revision) return true;
             out.revision = std::move(latest);
             return false;
