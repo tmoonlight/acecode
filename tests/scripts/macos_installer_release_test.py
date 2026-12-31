@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / '.github/workflows/package.yml').read_text()
+PUBLISH_WORKFLOW = (ROOT / '.github/workflows/publish-release.yml').read_text()
 
 # All security-sensitive tools in temporary script copies are replaced below.
 MOCK = r'''
@@ -228,7 +229,7 @@ class InstallerReleaseTest(unittest.TestCase):
         self.assertIn('installer_arch: arm64', WORKFLOW)
 
     def test_dmg_release_naming_and_count(self):
-        block = WORKFLOW.split('      - name: Collect release assets', 1)[1].split('      - name:', 1)[0]
+        block = PUBLISH_WORKFLOW.split('      - name: Collect release assets', 1)[1].split('      - name:', 1)[0]
         block = textwrap.dedent(block.split('        run: |\n', 1)[1])
         # Exercise the real DMG guard, not a reimplementation of it.
         guard = block[block.index('dmg_count='):block.index('unsigned_pkg=')]
