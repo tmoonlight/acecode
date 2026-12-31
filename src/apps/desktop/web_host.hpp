@@ -243,12 +243,12 @@ public:
 
     // 面板窗口的页面调用主窗口 binding:只放行内嵌浏览器那一组(消息约定与白名单见
     // panel_window_bindings.hpp)。启用之后新开的面板窗口才拿到这组函数;调用期间
-    // binding_caller() 返回发起调用的面板窗口(HWND / NSWindow*),主页面发起的调用
-    // 返回 nullptr。只有 Windows / macOS 有面板窗口,其它平台什么都不做。
+    // binding_caller() 返回发起调用的面板窗口(HWND / NSWindow* / GtkWindow*),主页面发起
+    // 的调用返回 nullptr。
     struct PanelWindowEvents {
         // 面板窗口要没了(销毁之前),或它的网页内容进程退出、页面要重新加载。
         std::function<void(void* window)> released;
-        // 面板窗口从最小化恢复(Windows)。
+        // 面板窗口从最小化恢复(只有 Windows 需要)。
         std::function<void(void* window)> restored;
     };
     void enable_panel_window_bindings(PanelWindowEvents events);

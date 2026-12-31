@@ -1,7 +1,6 @@
 #include "agent_browser_host_linux.hpp"
 
 #include "agent_browser_host_common.hpp"
-#include "agent_browser_surface_window.hpp"
 #include "ipc/agent_browser_runtime.hpp"
 #include "page_annotation_host_adapter.hpp"
 
@@ -209,7 +208,8 @@ void AgentBrowserHost::Impl::apply_bounds(const PagePtr& page) {
     if (!page || !page->webview) return;
     const auto& bounds = page->requested_bounds;
     const bool has_size = bounds.width > 0 && bounds.height > 0;
-    const bool show = page->state.active && bounds.visible && parent_visible && has_size &&
+    const bool show = page->state.active && bounds.visible &&
+                      (parent_visible || !surface.in_main()) && has_size &&
                       page->state.content_state == kAgentBrowserContentStateLive;
     if (has_size) {
         page->webview->set_bounds(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -309,7 +309,9 @@ bool AgentBrowserHost::set_bounds(const std::string& page_id, const AgentBrowser
         assign_error(error, "Agent Browser page was not found");
         return false;
     }
-    if (agent_browser_layout_is_stale(bounds, page->requested_bounds)) return true;
+    const auto route = impl_->surface.route_layout(bounds.surface_window, bounds.visible);
+    if (!route.apply || agent_browser_layout_is_stale(bounds, page->requested_bounds)) return true;
+    if (route.move) move_surface(route.target);
     page->requested_bounds = bounds;
     impl_->apply_bounds(page);
     return true;
@@ -416,7 +418,8 @@ void AgentBrowserHost::set_parent_visible(bool visible) {
     refresh_layout();
 }
 
-void AgentBrowserHost::hide(const std::string& page_id, void* /*caller*/) {
+void AgentBrowserHost::hide(const std::string& page_id, void* caller) {
+    if (!impl_->surface.accepts_hide(caller)) return;
     for (const auto& [id, page] : impl_->pages) {
         if (!page_id.empty() && id != page_id) continue;
         page->requested_bounds.visible = false;
@@ -424,9 +427,19 @@ void AgentBrowserHost::hide(const std::string& page_id, void* /*caller*/) {
     }
 }
 
-// Linux 没有面板窗口,原生视图始终在主窗口里。
-void AgentBrowserHost::release_surface_window(void* /*window*/) {}
-void AgentBrowserHost::move_surface(void* /*target*/) {}
+void AgentBrowserHost::release_surface_window(void* window) {
+    if (impl_->surface.release(window)) move_surface(nullptr);
+}
+
+void AgentBrowserHost::move_surface(void* target) {
+    // 旧窗口送来的布局全部作废,由新窗口重新显示。
+    for (const auto& [id, page] : impl_->pages) {
+        page->requested_bounds.visible = false;
+        impl_->apply_bounds(page);
+        if (page->webview) page->webview->move_to_window(target);
+    }
+    impl_->surface.moved(target);
+}
 
 std::string AgentBrowserHost::cookie_mode() const {
     return agent_browser_cookie_mode_name(impl_->cookie_mode);

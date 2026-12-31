@@ -42,6 +42,7 @@ TEST(LinuxWebviewScalePolicyTest, RejectsInvalidSignals) {
 TEST(LinuxWebviewScalePolicyTest, RecognizesOnlyDeepinDesktopTokens) {
     EXPECT_TRUE(is_deepin_desktop("Deepin"));
     EXPECT_TRUE(is_deepin_desktop("GNOME:deepin"));
+    EXPECT_TRUE(is_deepin_desktop("DDE"));
     EXPECT_FALSE(is_deepin_desktop("GNOME"));
     EXPECT_FALSE(is_deepin_desktop("NotDeepin"));
     EXPECT_FALSE(is_deepin_desktop(""));

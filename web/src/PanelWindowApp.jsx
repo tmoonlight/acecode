@@ -213,6 +213,7 @@ export function PanelWindowApp({ hostId }) {
           className="ace-app-shell ace-panel-window-shell h-full w-full flex flex-col text-fg font-sans bg-bg"
           data-window-chrome={windowChrome.platform || undefined}
           data-window-fullscreen={windowChrome.state.fullscreen ? 'true' : undefined}
+          data-window-outline={windowChrome.outline ? 'true' : undefined}
         >
           {showingSession ? (
             <ChatView

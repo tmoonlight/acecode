@@ -263,6 +263,16 @@ protected:
         return root ? root->pending_mailbox_count() : 0;
     }
 
+    // 等 agent 真正空闲:换出、退出网状、停止整棵树都按 has_pending_work() 判断它还在不在干活。
+    // FINAL_ANSWER 到了、is_busy() 变假都不够:回合收尾先清 busy、发 Done,之后还有几步
+    // (可能排上目标续跑),工作线程才空下来。
+    bool wait_until_idle(const std::string& session_id) {
+        return wait_until([&] {
+            const auto entry = registry->acquire(session_id);
+            return entry && !entry->loop->has_pending_work();
+        });
+    }
+
     acecode::mesh::SpawnResult spawn(const std::string& caller, const std::string& task,
                                      const std::string& message) {
         acecode::mesh::SpawnArgs args;
@@ -455,9 +465,11 @@ TEST_F(MeshAgentServiceTest, FullTreeEvictsLeastRecentlyActiveAgentAndRestoresOn
     const auto a = spawn(root_id, "a", "task a");
     ASSERT_EQ(a.error, "");
     ASSERT_TRUE(wait_until([&] { return root_mail() == 1; }));
+    ASSERT_TRUE(wait_until_idle(a.session_id));
     const auto b = spawn(root_id, "b", "task b");
     ASSERT_EQ(b.error, "");
     ASSERT_TRUE(wait_until([&] { return root_mail() == 2; }));
+    ASSERT_TRUE(wait_until_idle(b.session_id));
     const auto c = spawn(root_id, "c", "task c");
     ASSERT_EQ(c.error, "");
     ASSERT_TRUE(wait_until([&] { return root_mail() == 3; }));
@@ -496,6 +508,7 @@ TEST_F(MeshAgentServiceTest, ThreadLimitReachedWhenNoAgentCanBeEvicted) {
               "collab spawn failed: agent thread limit reached");
     provider->release();
     ASSERT_TRUE(wait_until([&] { return root_mail() == 1; }));
+    ASSERT_TRUE(wait_until_idle(busy.session_id));
     EXPECT_EQ(spawn(root_id, "other", "go").error, "");
 }
 
@@ -538,13 +551,14 @@ TEST_F(MeshAgentServiceTest, UserStopOfTheRootStopsTheWholeTree) {
     const auto done = spawn(root_id, "done", "quick");
     ASSERT_EQ(done.error, "");
     ASSERT_TRUE(wait_until([&] { return root_mail() == 1; }));
+    ASSERT_TRUE(wait_until_idle(done.session_id));
     const auto slow = spawn(root_id, "slow", "BLOCK please");
     ASSERT_EQ(slow.error, "");
     ASSERT_TRUE(wait_until([&] { return provider->request_count() == 2; }));
     EXPECT_EQ(service->deliver(ctx_for(root_id), "slow", "queued follow-up", true), "");
 
     ASSERT_TRUE(registry->stop_by_user(root_id));
-    ASSERT_TRUE(wait_until([&] { return !loop(slow.session_id)->has_pending_work(); }));
+    ASSERT_TRUE(wait_until_idle(slow.session_id));
     const auto root_notices = [&] {
         std::vector<acecode::ChatMessage> out;
         for (auto& message : registry->acquire(root_id)->sm->load_active_messages()) {
@@ -631,7 +645,7 @@ TEST_F(MeshAgentServiceTest, LeavingMeshIsRefusedWhileAgentsRun) {
 
     provider->release();
     ASSERT_TRUE(wait_until([&] { return root_mail() == 1; }));
-    ASSERT_TRUE(wait_until([&] { return !loop(busy.session_id)->is_busy(); }));
+    ASSERT_TRUE(wait_until_idle(busy.session_id));
     EXPECT_TRUE(registry->set_swarm_mode(root_id, acecode::SwarmMode::Off, &error)) << error;
     EXPECT_EQ(registry->swarm_mode(root_id), acecode::SwarmMode::Off);
 }

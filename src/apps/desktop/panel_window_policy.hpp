@@ -8,6 +8,8 @@
 //     window.open 得到 null。
 //   - 面板页面 → 原生:Windows 经 chrome.webview.postMessage 发下面两个字符串,
 //     macOS 经 webkit.messageHandlers.acecodePanelWindow 发 'close' / 'focus'。
+//     Linux(用 Chromium 显示界面时)由桌面壳在面板页面里提供同名同形的
+//     chrome.webview,消息与 Windows 相同。
 //   - 原生 → 面板页面:每个文档先注入 kPanelWindowInitScript;用户点标题栏关闭
 //     按钮时先派发 acecode:panel-window-closing,随后无条件销毁窗口。
 //   - 原生 → 主页面:每个文档先注入 kPanelWindowHostInitScript;面板窗口销毁后派发
@@ -17,12 +19,14 @@
 //   - 请求地址的 query 带 ace_panel_chrome=1 表示这份前端会自己画标题条,原生才把窗口
 //     建成没有系统标题栏的(旧前端不带,窗口保留系统标题栏,否则上面一个按钮都没有);
 //   - 建成之后每个文档多注入 panel_window_chrome_init_script(os),页面看到标记才画;
-//   - 面板页面 → 原生的窗口命令:Windows 是 "acecode:panel-window:<命令>:v1",macOS 是
-//     "<命令>";命令有 drag / minimize / toggle-maximize / state / resize:<方向>;
+//   - 面板页面 → 原生的窗口命令:Windows / Linux 是 "acecode:panel-window:<命令>:v1",macOS
+//     是 "<命令>";命令有 drag / minimize / toggle-maximize / state / resize:<方向>。
+//     Linux 不用 drag 和 resize:指针在按下时已归浏览器所有,页面改为在鼠标移上去时报出
+//     能拖的那一块(window.__webview__.getDragArea),窗口边缘由外壳自己接;
 //   - 原生 → 面板页面:最大化 / 全屏状态变化、或页面发 state 询问时,执行
 //     panel_window_state_script(派发 acecode:panel-window-state)。
 //
-// 平台实现见 panel_window_win.cpp 与 panel_window_mac.mm。
+// 平台实现见 panel_window_win.cpp、panel_window_mac.mm 与 panel_window_linux.cpp。
 
 #include "window_background.hpp"
 #include "window_chrome.hpp"
@@ -50,8 +54,8 @@ inline constexpr char kPanelWindowMacMessageHandler[] = "acecodePanelWindow";
 inline constexpr char kPanelWindowInitScript[] =
     "window.__ACECODE_PANEL_WINDOW_NATIVE__ = true;";
 // 主页面每个文档创建时注入:本桌面壳会把同源 ace_panel= 的 window.open 承接成
-// 独立窗口。网页没看到它就不显示「拉出」按钮(旧桌面壳、Linux)。只在新窗口钩子
-// 装上之后才注入。
+// 独立窗口。网页没看到它就不显示「拉出」按钮(旧桌面壳、用 WebKitGTK 的 Linux)。只在
+// 新窗口钩子装上之后才注入。
 inline constexpr char kPanelWindowHostInitScript[] =
     "window.__ACECODE_PANEL_WINDOW_HOST__ = true;";
 inline constexpr char kPanelWindowClosingScript[] =
@@ -88,7 +92,7 @@ struct PanelWindowMessage {
     FramelessHitTestArea resize = FramelessHitTestArea::Client;
 };
 
-// Windows:chrome.webview.postMessage 的字符串。认不出的(包括方向拼错的 resize)一律 None。
+// Windows / Linux:chrome.webview.postMessage 的字符串。认不出的(包括方向拼错的 resize)一律 None。
 PanelWindowMessage parse_panel_window_message(std::string_view message);
 // macOS:messageHandlers.acecodePanelWindow.postMessage 的字符串。
 PanelWindowMessage parse_panel_window_mac_message(std::string_view body);
@@ -100,8 +104,17 @@ bool panel_window_wants_custom_chrome(std::string_view request_url);
 // 位置和大小摆,也不改记住的面板位置。
 bool panel_window_is_slide_show(std::string_view request_url);
 
-// 注入面板页面的标记脚本;os 只认 "windows" / "macos",其它返回空串。
+// 注入面板页面的标记脚本;os 只认 "windows" / "macos" / "linux",其它返回空串。
 std::string panel_window_chrome_init_script(std::string_view os);
+
+// Linux:系统会不会给没有标题栏的窗口画边框和阴影,画的话页面就不用自己画边线。
+// desktop_names 是 XDG_CURRENT_DESKTOP;kwin_compositing 是 Deepin 的合成器报的合成方式
+// (gl2、qpainter、none……),问不到时为空。
+bool linux_desktop_frames_borderless_windows(std::string_view desktop_names,
+                                             std::string_view kwin_compositing);
+// 系统不画时注入面板页面的标记脚本。
+inline constexpr char kPanelWindowOutlineInitScript[] =
+    "window.__ACECODE_PANEL_WINDOW_OUTLINE__ = true;";
 
 // 在面板页面执行的状态通知脚本。
 std::string panel_window_state_script(bool maximized, bool fullscreen);
@@ -130,6 +143,9 @@ struct PanelWindowFeatures {
     std::optional<int> width;
     std::optional<int> height;
 };
+
+// 解析 window.open 第三个参数的原文(Linux;另外两个平台由系统解析好)。
+PanelWindowFeatures parse_panel_window_features(std::string_view features);
 
 struct PanelWindowPlacementRequest {
     PanelWindowFeatures features;

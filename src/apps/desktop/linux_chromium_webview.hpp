@@ -10,6 +10,7 @@
 // 全文 docs/desktop-shell/linux-chromium.md。
 
 #include "linux_chromium_view.hpp"
+#include "linux_chromium_window.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -59,6 +60,11 @@ public:
     // Cookie 等数据互不相通。没建成时 handler 收到空指针。
     void create_view(const std::string& profile,
                      std::function<void(std::shared_ptr<LinuxChromiumView>)> handler);
+    // 再开一个窗口,页面与主页面用同一份浏览器数据。没建成时 handler 收到空指针。
+    void create_window(const LinuxChromiumWindowOptions& options, LinuxChromiumWindowEvents events,
+                       std::function<void(std::shared_ptr<LinuxChromiumWindow>)> handler);
+    // 主页面换到了新地址(包括页面自己跳走)。
+    void set_navigated_handler(std::function<void(const std::string& url)> handler);
     // 放各个 profile 的目录。
     std::string user_data_path() const;
     // 析构时,浏览器进程退出之后执行。

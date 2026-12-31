@@ -28,7 +28,8 @@ bool is_deepin_desktop(const std::string& desktop_names) {
         std::string name = desktop_names.substr(start, end - start);
         std::transform(name.begin(), name.end(), name.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (name == "deepin") return true;
+        // Deepin 的会话文件写的桌面名是 DDE,只有会话名才叫 deepin。
+        if (name == "deepin" || name == "dde") return true;
         if (end == std::string::npos) break;
         start = end + 1;
     }

@@ -35,7 +35,7 @@
   --ace-panel-window-leading-inset: 0px;
   --ace-panel-window-drag-gap: 96px;
 }
-.ace-panel-window-shell[data-window-chrome="windows"] {
+.ace-panel-window-shell:is([data-window-chrome="windows"], [data-window-chrome="linux"]) {
   --ace-panel-window-control-count: 4;
 }
 .ace-panel-window-shell[data-window-chrome="macos"]:not([data-window-fullscreen="true"]) {
@@ -44,6 +44,15 @@
 .ace-panel-window-shell[data-window-chrome] .ace-preview-details-tabs {
   padding-right: var(--ace-panel-window-controls-width);
   padding-left: var(--ace-panel-window-leading-inset);
+}
+/* 系统不给窗口画边框和阴影时(panelWindowNeedsOutline)自己画一条边线。 */
+.ace-panel-window-shell[data-window-outline="true"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 1002;
+  border: 1px solid var(--ace-border);
+  pointer-events: none;
 }
 /* 面板占满窗口时详情外壳没有左上圆角和边线,页签栏贴着窗口顶边。 */
 .ace-panel-window-titlestrip {

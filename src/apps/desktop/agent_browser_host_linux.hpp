@@ -15,6 +15,7 @@
 #include "agent_browser_page_load.hpp"
 #include "agent_browser_proxy_request.hpp"
 #include "agent_browser_proxy_socket.hpp"
+#include "agent_browser_surface_window.hpp"
 #include "linux_chromium_webview.hpp"
 #include "page_annotation_poller.hpp"
 #include "page_annotation_session.hpp"
@@ -159,6 +160,8 @@ struct AgentBrowserHost::Impl : std::enable_shared_from_this<AgentBrowserHost::I
     StorageEventHandler storage_handler;
     AgentBrowserState host_state;
     bool parent_visible = true;
+    // 全部页面的视图挂在哪个窗口(空 = 主窗口,否则是面板窗口的 GtkWindow*)。
+    AgentBrowserSurfaceWindow surface;
 
     std::unordered_map<std::string, PagePtr> pages;
     AgentBrowserPageDirectory directory;

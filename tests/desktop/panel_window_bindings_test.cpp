@@ -89,7 +89,8 @@ TEST(PanelWindowBindings, InitScriptOnlyForDesktopPlatforms) {
     EXPECT_EQ(panel_agent_browser_init_script("macos"),
               "window.__ACECODE_PANEL_AGENT_BROWSER__ = true;\nwindow.__ACECODE_OS__ = \"macos\";");
     EXPECT_NE(panel_agent_browser_init_script("windows").find("\"windows\""), std::string::npos);
-    EXPECT_TRUE(panel_agent_browser_init_script("linux").empty());
+    EXPECT_NE(panel_agent_browser_init_script("linux").find("\"linux\""), std::string::npos);
+    EXPECT_TRUE(panel_agent_browser_init_script("bsd").empty());
     EXPECT_TRUE(panel_agent_browser_init_script("macos\";alert(1);//").empty());
 }
 

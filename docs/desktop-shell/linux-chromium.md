@@ -36,12 +36,13 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 - Deepin 23 / 25 的合成器(`deepin-kwin-wayland`,25 起还有 `treeland`)把 `xwayland` 列为必装依赖,会话也不设 `GDK_BACKEND`,所以这条路总是可用。真没有 XWayland 时退回 WebKitGTK,侧边栏浏览器随之没有。
 - **缩放不是整数倍时**,看系统怎么对待 X11 程序:让程序自己缩放(`Xft.dpi` 随之改变)时清晰;由系统拉伸时文字发虚,这是 XWayland 的限制,介意的话选 `webkitgtk`。两种方式下位置和点击都对。
 - 中文输入经 `GTK_IM_MODULE=fcitx` 和 D-Bus,与 X11 会话相同,候选窗跟着光标。和 Wayland 程序之间的复制粘贴由合成器转接。
-- Deepin 的原生圆角在它的 Wayland 合成器里不生效,窗口是直角,其余不受影响。
+- **窗框**:Deepin 的合成器用显卡合成时,给没有标题栏的 X11 窗口自动画圆角、边框和阴影,主窗口和面板窗口都有,不用我们做什么。DTK 的开关(`_DEEPIN_NO_TITLEBAR`)在 Wayland 会话里没人接(窗框插件登记它的时候 XWayland 还没起来),日志里是 `DTK frame effects enabled=0`,属于正常。合成器退回软件合成(QPainter,例如没有显卡驱动)时什么都不画,窗口是直角。
 
 ### 验收
 
-[deepin_wayland_desktop_test.mjs](../../tests/scripts/deepin_wayland_desktop_test.mjs) 从官方源装一套 Deepin 25,在它自己的合成器里装上我们的 Deepin 包,用它的 Chromium 跑一遍界面、侧边栏网页、打字、最大化、退出。手头没有 ARM 机器时,手动触发流水线 `deepin-wayland-check`:x64 与真 ARM64 各跑一次,截图和日志在产物里。
+[deepin_wayland_desktop_test.mjs](../../tests/scripts/deepin_wayland_desktop_test.mjs) 从官方源装一套 Deepin 25,在它自己的合成器里装上我们的 Deepin 包,用它的 Chromium 跑一遍界面、侧边栏网页、打字、面板窗口、最大化、退出;再换成走 OpenGL 的 Wayland 会话和 X11 会话,看两个窗口的圆角和阴影。手头没有 ARM 机器时,手动触发流水线 `deepin-wayland-check`:x64 与真 ARM64 各跑一次,截图和日志在产物里。
 
+- **嵌在虚拟屏幕里的合成器只会用 QPainter,不画圆角和阴影**,看窗框要用 `--virtual` 加 OpenGL(软件模拟的显卡),画面向合成器自己要。曾经拿嵌套的截图得出「Wayland 上是直角」的错误结论。
 - 合成器嵌在虚拟屏幕里运行,要关掉它的几个特效,否则任何程序一最大化它就退出;复制出来的合成器不能改文件名,它会检查。
 - 同一个用户同时跑两份 ACECode 时,「再次启动唤回窗口」会送到先启动的那一份(地址只按用户区分),并行测试要避开。
 - 用 root 起的 Chromium 若套了额外的沙箱外壳,输入法会连不上,先拿普通 Chromium 窗口对照。
@@ -62,8 +63,23 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 - **网页打开的新窗口永远不能露面**:浏览器一定会先建出窗口,我们只能随后关掉。露面的那一下窗口管理器会切一次焦点,切回来时聊天框把光标抢走,用户正在地址栏里打的字就进了聊天框。所以这类窗口(角色是 `browser`,或 `WM_CLASS` 里带着打开它的那个窗口的编号)一创建就收走;开发者工具的窗口两条都不占,照常显示。
 - 内嵌浏览器的每一页也是这样一个子窗口,全文见 [agent-browser.md](../agent-browser.md) 的「Linux」。
 
+## 面板窗口
+
+详情面板「在新窗口中打开」的规矩见 [panel-window.md](../web-chat/panel-window.md),这里只记 Linux 一侧([panel_window_linux.cpp](../../src/apps/desktop/panel_window_linux.cpp))。幻灯片放映的观众窗口走同一条路。
+
+- **不让浏览器开那个窗口**。注入主页面的脚本把带 `ace_panel=` 的 `window.open` 改成调 `aceDesktop_openPanelWindow`。浏览器自己开的窗口只能事后关,那时里面的页面已经跑起来,会抢着向主页面报到。
+- 窗口是另一个 GtkWindow,页面与内嵌浏览器的一页一样是浏览器的一个窗口,用默认的用户数据目录,所以和主页面共用数据、广播通道相通,渲染进程各自独立。按下按钮到窗口出现约 0.75 秒。多一个渲染进程,约 80 MB;关掉窗口后页面立刻就没了,进程由浏览器留着备用,半分钟内自己退出。
+- 页面与外壳之间的消息用 Windows 那一套:外壳在面板页面里放一个同形的 `chrome.webview`,网页侧不用区分平台。
+- 窗口大小要在 realize 之前定好,否则 mutter 给带标题栏的窗口留的是最小尺寸。
+- 内嵌浏览器的画面在两个窗口之间搬(`LinuxChromiumView::move_to_window`),网页不重新加载。面板窗口没了时画面先搬回主窗口。
+- 顶层跳转在协议里拦不下来,面板页面跳到别的源之后再拉回来,期间它发的消息不认。
+- `GtkWindow` 要等页面关完才能销毁,浏览器的窗口还在里面。
+- 系统不给窗口画边框和阴影时(KDE、Xfce,以及没用显卡合成的 Deepin),面板窗口自己画一条 1px 边线,不然盖在同色的主窗口上看不出边界。判断是 `linux_desktop_frames_borderless_windows`,Deepin 上每次开窗时向合成器问一次合成方式。会画的系统上**不要**再画,会叠成双线。
+- Deepin 的 X11 会话里圆角和阴影还靠 DTK,每个窗口各挂一份,面板窗口的要先于主窗口的释放(Qt 的应用对象归主窗口那份所有)。
+
 ## 出故障时
 
+- 退出时崩在 `LinuxChromiumWebview::resolve` / `eval`:引擎析构会把排着队的任务跑完,那时它自己和别的对象已经不在。`Impl::closing` 之后排队的任务和页面调用一律不执行,新加的回调照此经 `dispatch` / `bind` 走。
 - 页面崩溃:自动重新加载,10 分钟内最多 3 次(与 Windows 共用 `RendererRecoveryTracker`)。
 - 浏览器进程没了:保留 daemon、重启桌面壳(`make_webview_recovery_handler`),10 分钟内最多 2 次。
 
@@ -73,5 +89,4 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 
 ## 还没做
 
-- 面板窗口在 Linux 上仍不可用。
 - 没有在真实显卡、snap / flatpak 浏览器上实测过,`treeland` 也没有。已测(都是软件渲染):X11 下的 openbox、mutter、kwin、xfwm4,Wayland 下的 deepin-kwin、kwin、mutter、sway;Chromium 111 / 127 / 139 / 159;1、1.5、2 倍缩放。

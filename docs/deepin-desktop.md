@@ -21,7 +21,7 @@ Deepin 包使用系统 WebKit2GTK **4.0**、Qt **5.11 或更新的 Qt 5**、DTK 
 - 没有合适的 Chromium 时，界面由系统的 `libwebkit2gtk-4.0.so.37`（或 `libwebkit2gtk-4.1.so.0`）显示；用到时才加载，不是启动必需。
 - 桌面依赖系统 `libdtkwidget.so.5`、`libdtkgui.so.5`、Qt 5 及 Deepin `dxcb` 平台插件。使用系统随附的对应运行库，归档不捆绑 Qt、DTK 或 WebKit。
 - 系统里另装了内核 111 以上的 Chrome / Chromium 时，界面改用它显示；Deepin 20 自带浏览器是 93，低于要求，仍用 WebKitGTK；Deepin 25（x64 与 ARM64）执行 `sudo apt install chromium` 即可。Wayland 会话同样适用。侧边栏里的网页也只有这时才有。见 [Linux 桌面壳：用已安装的 Chromium 显示界面](desktop-shell/linux-chromium.md)。
-- 原生窗框效果还要求 `XDG_CURRENT_DESKTOP` 或 `XDG_SESSION_DESKTOP` 含有 `Deepin` 桌面名称，并且窗口实际使用 GDK X11 后端。XWayland 满足这一后端条件，CPU 架构不参与判断。原生 Wayland 跳过 X11 窗框适配；在 Deepin 的 Wayland 会话里经 XWayland 运行时，合成器不提供圆角，窗口是直角。
+- 由 DTK 提供的窗框效果还要求 `XDG_CURRENT_DESKTOP` 或 `XDG_SESSION_DESKTOP` 含有 `Deepin` 或 `DDE`（会话文件里写的是 `DDE`），并且窗口实际使用 GDK X11 后端。XWayland 满足这一后端条件，CPU 架构不参与判断。原生 Wayland 跳过 X11 窗框适配；在 Deepin 的 Wayland 会话里经 XWayland 运行时，圆角、边框和阴影由合成器自动画，DTK 不参与，日志里是 `enabled=0`。
 - Deepin 的 DPI 修正也受编译开关和上述运行条件限制；有效字体 DPI 大于 96 且缩放参数有效时启用，显示设置改变后实时刷新。
 - 这些设置只作用于 ACECode 进程，不修改系统显示设置。
 - 专用版本在 GTK 创建窗口之前初始化 X11 线程支持，避免旧版 Xlib 在 GTK 与 Qt 混用时因线程锁初始化过晚而崩溃；初始化失败时保留 GTK 窗口，不启用 DTK。

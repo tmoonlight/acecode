@@ -1,8 +1,12 @@
 #include "panel_window_policy.hpp"
 
+#include "linux_webview_scale_policy.hpp"
+
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
+#include <system_error>
 
 namespace acecode::desktop {
 
@@ -168,7 +172,7 @@ std::optional<std::string_view> first_query_value(std::string_view url, std::str
     return std::nullopt;
 }
 
-// 两个平台共用:去掉各自包装之后的命令字符串。
+// 各平台共用:去掉各自包装之后的命令字符串。
 PanelWindowMessage parse_panel_window_command(std::string_view command) {
     if (command == "close") return {PanelWindowCommand::Close};
     if (command == "focus") return {PanelWindowCommand::Focus};
@@ -222,8 +226,23 @@ PanelWindowMessage parse_panel_window_mac_message(std::string_view body) {
 }
 
 std::string panel_window_chrome_init_script(std::string_view os) {
-    if (os != "windows" && os != "macos") return {};
+    if (os != "windows" && os != "macos" && os != "linux") return {};
     return "window.__ACECODE_PANEL_WINDOW_CHROME__ = '" + std::string(os) + "';";
+}
+
+bool linux_desktop_frames_borderless_windows(std::string_view desktop_names,
+                                             std::string_view kwin_compositing) {
+    // Deepin 只在用显卡合成时画;GNOME 一直用显卡合成。KDE 不画,Xfce 的阴影很淡,
+    // 关掉合成就没有。
+    if (is_deepin_desktop(std::string(desktop_names))) {
+        return kwin_compositing.empty() || kwin_compositing.substr(0, 2) == "gl";
+    }
+    while (!desktop_names.empty()) {
+        const auto end = std::min(desktop_names.find(':'), desktop_names.size());
+        if (desktop_names.substr(0, end) == "GNOME") return true;
+        desktop_names.remove_prefix(std::min(end + 1, desktop_names.size()));
+    }
+    return false;
 }
 
 std::string panel_window_state_script(bool maximized, bool fullscreen) {
@@ -231,6 +250,36 @@ std::string panel_window_state_script(bool maximized, bool fullscreen) {
                        "{detail:{maximized:") +
            (maximized ? "true" : "false") + ",fullscreen:" + (fullscreen ? "true" : "false") +
            "}}))";
+}
+
+PanelWindowFeatures parse_panel_window_features(std::string_view features) {
+    PanelWindowFeatures result;
+    const auto trimmed = [](std::string_view text) {
+        while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+        while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+        return text;
+    };
+    while (!features.empty()) {
+        const std::size_t separator = features.find(',');
+        const std::string_view item = features.substr(0, separator);
+        features = separator == std::string_view::npos ? std::string_view{}
+                                                       : features.substr(separator + 1);
+        const std::size_t equals = item.find('=');
+        if (equals == std::string_view::npos) continue;
+        const std::string_view key = trimmed(item.substr(0, equals));
+        const std::string_view text = trimmed(item.substr(equals + 1));
+        std::optional<int>* target = key == "left" ? &result.left
+            : key == "top" ? &result.top
+            : key == "width" ? &result.width
+            : key == "height" ? &result.height
+            : nullptr;
+        int value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (target && parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) {
+            *target = value;
+        }
+    }
+    return result;
 }
 
 bool panel_window_may_navigate(std::string_view panel_origin, std::string_view target_url) {

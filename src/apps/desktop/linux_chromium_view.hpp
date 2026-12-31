@@ -1,6 +1,6 @@
 #pragma once
 
-// 主窗口里的一个网页视图(内嵌浏览器的一页),只有 Linux + Chromium 才有。
+// 桌面壳窗口里的一个网页视图(内嵌浏览器的一页),只有 Linux + Chromium 才有。
 //
 // 它是浏览器自己的一个窗口,盖在界面之上;要让界面的菜单露出来就在上面挖孔。坐标都是
 // 设备像素,原点是界面网页的左上角。全部函数只能在 GTK 主线程调用。
@@ -31,6 +31,8 @@ public:
     // 网页自己关掉了窗口(window.close())。自己调 close() 不会触发。
     virtual void set_closed_handler(std::function<void()> handler) = 0;
 
+    // 挪到另一个窗口里:LinuxChromiumWindow 所在的 GtkWindow*,空 = 主窗口。位置不变。
+    virtual void move_to_window(void* window) = 0;
     virtual void set_bounds(int x, int y, int width, int height) = 0;
     virtual void set_occlusions(const std::vector<AgentBrowserOcclusionRect>& occlusions) = 0;
     virtual void set_visible(bool visible) = 0;

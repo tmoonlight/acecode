@@ -10,14 +10,16 @@
 //   - 面板页面 → 原生:JSON 字符串
 //       {"type":"acecode:panel-agent-browser:call:v1","id":"<1..64 位>",
 //        "name":"aceDesktop_agentBrowser…","args":[…]}
-//     Windows 经 chrome.webview.postMessage,macOS 经带回复的
+//     Windows / Linux 经 chrome.webview.postMessage(Linux 上那个对象由桌面壳提供,见
+//     panel_window_linux.cpp),macOS 经带回复的
 //     webkit.messageHandlers.acecodePanelAgentBrowser。只认面板自己的源、只认顶层文档。
 //   - 原生把调用交给主窗口同名的 binding(PanelBindingRegistry),调用期间
 //     WebHost::binding_caller() 是发起调用的面板窗口,内嵌浏览器据此判断布局来自哪个
 //     窗口(agent_browser_surface_window.hpp)。
 //   - 原生 → 面板页面:panel_bridge_reply 拼的 JSON 字符串
 //       {"type":"acecode:panel-agent-browser:reply:v1","id":…,"result":<binding 的返回值>}
-//     Windows 经 PostWebMessageAsString,macOS 是那条消息的回复。
+//     Windows 经 PostWebMessageAsString,Linux 派发同样的 message 事件,macOS 是那条
+//     消息的回复。
 
 #include <functional>
 #include <optional>
@@ -46,7 +48,7 @@ std::optional<PanelBridgeCall> parse_panel_bridge_call(std::string_view message)
 // 回给面板页面的 JSON 字符串。result_json 不是合法 JSON 时换成一个失败结果。
 std::string panel_bridge_reply(std::string_view id, std::string_view result_json);
 
-// 注入面板页面的标记脚本;os 只认 "windows" / "macos",其它返回空串。
+// 注入面板页面的标记脚本;os 只认 "windows" / "macos" / "linux",其它返回空串。
 std::string panel_agent_browser_init_script(std::string_view os);
 
 // 主窗口注册的、面板页面也能调用的 binding。只在 UI 线程上使用。

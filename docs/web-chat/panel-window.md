@@ -54,7 +54,7 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
 
 ## 标题条
 
-桌面壳里面板窗口没有系统标题栏(Windows 和 macOS 都是),页签栏兼作标题条,样子照浏览器的
+桌面壳里面板窗口没有系统标题栏(三个平台都是),页签栏兼作标题条,样子照浏览器的
 页签栏:
 
 | 项 | 行为 |
@@ -62,9 +62,10 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
 | 拖动窗口 | 按在页签栏的空白处拖;双击最大化 / 还原(macOS 是缩放)。按在页签、按钮上不拖(页签是拖动排序) |
 | 留给拖动的空隙 | 页签栏右边固定留 96px,页签占不到;页签少时它左边的空白也能拖 |
 | 页签多了 | 一直压窄,压到只剩图标(40px)才横向滚动;当前页签和有未保存修改的页签最窄 72px,留着关闭按钮(圆点)。主窗口里的下限不变(72 / 90px) |
-| 右上角(Windows) | 「放回主窗口」、最小化、最大化 / 还原、关闭。关闭等同放回主窗口。就是主窗口顶栏那组窗口按钮(`web/src/components/WindowControls.jsx`,样式只有 `globals.css` 的 `.ace-window-control` 一份),「放回主窗口」也套这份样式;`panel-window.css` 只管位置,别在那里另写尺寸 |
+| 右上角(Windows / Linux) | 「放回主窗口」、最小化、最大化 / 还原、关闭。关闭等同放回主窗口。就是主窗口顶栏那组窗口按钮(`web/src/components/WindowControls.jsx`,样式只有 `globals.css` 的 `.ace-window-control` 一份),「放回主窗口」也套这份样式;`panel-window.css` 只管位置,别在那里另写尺寸 |
+| 边框和阴影(Linux) | Deepin、GNOME 由系统画。系统不画的(KDE 等,或者没用显卡合成)桌面壳多注入 `window.__ACECODE_PANEL_WINDOW_OUTLINE__ = true`,页面沿窗口画一条 1px 的边线,最大化、全屏时不画 |
 | macOS | 左边是系统的红绿灯(页签栏给它留位,全屏时不留),右上角只有「放回主窗口」 |
-| 缩放窗口 | Windows 的顶边和四角由页面上的把手接(网页控件盖住了整个客户区),其余边由系统处理;最大化时把手收起 |
+| 缩放窗口 | Windows 的顶边和四角由页面上的把手接(网页控件盖住了整个客户区),其余边由系统处理;最大化时把手收起。Linux 的各条边由桌面壳接 |
 
 两端的约定(`web/src/lib/panelWindowChrome.js`、`src/apps/desktop/panel_window_policy.hpp`):
 
@@ -72,13 +73,17 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
   也不用、不改记住的面板位置,见 [slides.md](../slides.md) 的「放映」。
 - 主页面打开面板窗口的地址多带 `ace_panel_chrome=1`:这份前端会自己画标题条。桌面壳看到它才把
   窗口建成没有系统标题栏的;旧前端不带,窗口保留系统标题栏(否则上面一个按钮都没有)。
-- 桌面壳照做之后在面板页面里注入 `window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows' | 'macos'`,
+- 桌面壳照做之后在面板页面里注入 `window.__ACECODE_PANEL_WINDOW_CHROME__ = 'windows' | 'macos' | 'linux'`,
   页面看到它才画自己的窗口按钮。旧桌面壳、普通浏览器的弹出窗口没有这个标记,窗口还带着系统
   标题栏,页面不画(「放回主窗口」退回到页签栏操作区第一个)。新旧前端与新旧桌面壳怎么配都不会出现
   双标题栏或没有标题栏。
 - 面板页面 → 桌面壳的窗口命令:`drag`、`minimize`、`toggle-maximize`、`state`、`resize:<方向>`。
   Windows 经 `chrome.webview.postMessage` 发 `acecode:panel-window:<命令>:v1`,macOS 经
-  `messageHandlers.acecodePanelWindow` 发 `<命令>`。方向只认八个约定的写法,拼错的不发、原生也不认。
+  `messageHandlers.acecodePanelWindow` 发 `<命令>`,Linux 与 Windows 相同(`chrome.webview` 由桌面壳
+  提供)。方向只认八个约定的写法,拼错的不发、原生也不认。
+- Linux 上按下鼠标后指针归浏览器所有,来不及再叫窗口管理器接手,所以不靠 `drag`:页面在鼠标移到
+  标题条空白处时就报出能拖的那一块(`panelWindowDragArea`,与主窗口顶栏的 `topBarWindowDragArea`
+  同一种做法),按下、双击都由外壳接住。
 - 桌面壳 → 面板页面:最大化 / 全屏状态变化、或页面发 `state` 询问时,派发
   `acecode:panel-window-state`(`detail = { maximized, fullscreen }`)。
 
@@ -188,7 +193,8 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
 普通浏览器里用的是浏览器自己的弹出窗口。桌面壳里主页面同样调 `window.open`,由桌面壳承接:
 
 - 桌面壳在主页面里声明 `window.__ACECODE_PANEL_WINDOW_HOST__ = true` 才显示按钮。旧版桌面壳会把
-  新窗口交给系统浏览器(那边和主窗口不是同一份浏览器数据,通道不通),Linux 桌面壳不承接。
+  新窗口交给系统浏览器(那边和主窗口不是同一份浏览器数据,通道不通)。Linux 桌面壳只在用
+  Chromium 显示界面时承接,用 WebKitGTK 时没有这个按钮。
 - 承接方式:建一个独立的顶层窗口,里面是**同一个浏览器环境、独立的** webview,打开那个地址;
   不保留 `opener`。
 - 面板页面里没有完整的 `aceDesktop_*` 桥接函数,按「兼容模式」运行(地址带 `ace_webapp=1`,本机
@@ -202,10 +208,10 @@ iOS 模拟器的页签内容是主窗口里的原生视图(没有做面板窗口
   浏览器页签把位置再报一次,视图回到它这边。内嵌浏览器的状态事件也发到面板窗口。消息格式在
   `src/apps/desktop/panel_window_bindings.hpp`。
 - 面板页面关自己、把自己提到前面时除了 `window.close()` / `window.focus()` 还会告诉桌面壳
-  (Windows 走 `chrome.webview.postMessage`,macOS 走 `messageHandlers.acecodePanelWindow`)。
+  (Windows / Linux 走 `chrome.webview.postMessage`,macOS 走 `messageHandlers.acecodePanelWindow`)。
 - 窗口没有系统标题栏,拖动、最小化、最大化由页面发窗口命令(见「标题条」)。
 - 把页签拖到窗口外拉出时,`window.open` 的窗口参数多带 `left` / `top`(松手的屏幕坐标减去按下时
-  指针在页签里的位置,`web/src/lib/previewTabDetach.js`);桌面壳按这个位置摆窗口(Windows / macOS
+  指针在页签里的位置,`web/src/lib/previewTabDetach.js`);桌面壳按这个位置摆窗口(三个平台
   都认,结果收进那块屏幕的工作区),不带时按记住的位置或主窗口旁边摆。判定和换算是纯函数,
   测试在 `web/src/lib/previewTabDetach.test.js`。
 
