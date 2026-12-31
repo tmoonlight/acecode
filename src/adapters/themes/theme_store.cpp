@@ -455,17 +455,6 @@ std::string ThemeStore::workshop_thumbnail(const std::string& key) {
     return response.body;
 }
 
-json ThemeStore::claim_startup_theme() {
-    // Atomic directory creation arbitrates across windows, stores and processes.
-    // Retain the marker on failure or interruption: this is one attempt, not a retry policy.
-    std::error_code ec;
-    fs::create_directories(root_, ec);
-    if (ec) throw ThemeError(500, "THEME_SAVE_FAILED", "Could not save startup theme attempt");
-    const bool claimed = fs::create_directory(compatible_generated_path(root_, ".national-day-2026-attempted"), ec);
-    if (ec) throw ThemeError(500, "THEME_SAVE_FAILED", "Could not save startup theme attempt");
-    return {{"id", kNationalDayThemeId}, {"claimed", claimed}};
-}
-
 fs::path ThemeStore::installed_directory(const std::string& id) const {
     if (!is_downloadable_theme(id) && !is_local_theme(id))
         throw ThemeError(404, "THEME_NOT_FOUND", "Unknown theme");

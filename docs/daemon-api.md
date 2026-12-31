@@ -574,6 +574,7 @@ download when nothing changed.
 | GET | `/api/themes` | built-in and dynamic workshop catalogues plus installed local AI themes |
 | GET | `/api/themes/workshop/<key>/thumbnail` | authenticated proxy for a public workshop PNG thumbnail |
 | POST | `/api/themes/first-run` | legacy compatibility: durably claim the one-time National Day startup attempt |
+| GET / POST / DELETE | `/api/themes/:id/startup-claim` | bundled seasonal theme: read, claim or settle its one-time automatic start |
 | POST | `/api/themes/import/preview` | validate a raw theme ZIP and return a read-only preview |
 | POST | `/api/themes/import?sha256=<digest>` | import the same previewed ZIP after confirmation |
 | GET | `/api/themes/job` | current theme download progress |
@@ -5422,6 +5423,16 @@ The marker persists across failures, process restarts and application upgrades.
 当前 Web/Desktop 客户端恢复外观后不再调用此接口，也不自动下载或应用国庆节主题。
 新配置使用蓝色和跟随系统的明暗模式，已有配置保留已保存的主题。接口继续保留，
 兼容旧版客户端；以下自动任务行为仅适用于仍调用此接口的旧版启动流程。
+
+`/api/themes/:id/startup-claim` 用于随程序打包的节日主题（目前只有 `new-year-2027`，其它 ID 返回 `404/THEME_NOT_FOUND`），
+三个方法都要认证，都不改变当前外观：
+
+- `POST`：每个配置目录只有第一次返回 `claimed:true`，并把当时的 `color_theme` / `theme_variant` / `code_theme` 记为 `previous`。
+  客户端随后自己 `PUT /api/config/ui-preferences`，带上 `expected_appearance`。再次调用返回 `claimed:false`，`previous` 仍是第一次那份。
+- `GET`：返回 `{"id","claimed":false,"previous"}`；`previous` 不为 `null` 表示用户还没在「还原旧主题」「使用该主题」之间做选择。
+- `DELETE`：用户选好了，清掉 `previous`。领取标记保留，不会再次自动启用。
+
+`POST` 与 `DELETE` 在迁移数据目录期间被拒绝。打包的主题保存为 `color_theme` 时不检查是否已安装，也不出现在 `GET /api/themes` 里。
 
 After restoring canonical appearance preferences, a legacy Web/Desktop client
 can automatically install the National Day package using the same exact integrity

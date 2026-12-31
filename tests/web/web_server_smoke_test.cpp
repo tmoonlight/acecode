@@ -10902,6 +10902,39 @@ TEST(WebServerHttp, StartupThemeClaimRequiresAuthenticationAndNeverChangesAppear
     EXPECT_EQ(json::parse(cpr::Get(cpr::Url{fx.url("/api/themes/job")}).text)["state"], "idle");
 }
 
+// 触发场景:页面在元旦期间第一次打开,先领取再保存 new-year-2027;主题随程序打包,themes/ 目录里没有它。
+// 期望行为:未认证的跨源请求 401;第一次 claimed:true 并带回当时的配色,之后都是 false,领取本身不改外观;
+// 不是打包主题的 ID 返回 404;保存配色时不要求「已安装」,而同样没下载过的 EVA 仍然是 409。
+// 换上之后 GET 仍能读到原来的配色(首页的「还原旧主题」用它),用户选好(DELETE)之后读到空。
+TEST(WebServerHttp, BundledNewYearThemeIsClaimedOnceAndAppliesWithoutInstalling) {
+    WebServerFixture fx;
+    const auto url = cpr::Url{fx.url("/api/themes/new-year-2027/startup-claim")};
+    const cpr::Header denied{{"Origin", "http://localhost:5173"}, {"Content-Type", "application/json"}};
+    EXPECT_EQ(cpr::Post(url, denied, cpr::Body{"{}"}).status_code, 401);
+    const cpr::Header authenticated{{"Origin", "http://localhost:5173"},
+        {"Content-Type", "application/json"}, {"X-ACECode-Token", "smoke-token"}};
+    const auto first = cpr::Post(url, authenticated, cpr::Body{"{}"});
+    ASSERT_EQ(first.status_code, 200) << first.text;
+    EXPECT_EQ(json::parse(first.text)["claimed"], true);
+    EXPECT_EQ(json::parse(first.text)["previous"]["color_theme"], "blue");
+    EXPECT_EQ(json::parse(cpr::Post(url, authenticated, cpr::Body{"{}"}).text)["claimed"], false);
+    EXPECT_EQ(fx.cfg.web_ui.color_theme, "blue");
+    for (const auto* id : {"national-day-2026", "eva-01", "blue"})
+        EXPECT_EQ(cpr::Post(cpr::Url{fx.url(std::string("/api/themes/") + id + "/startup-claim")},
+            authenticated, cpr::Body{"{}"}).status_code, 404) << id;
+    const auto save = [&](const char* id) {
+        return cpr::Put(cpr::Url{fx.url("/api/config/ui-preferences")}, authenticated,
+            cpr::Body{json{{"color_theme", id}}.dump()}).status_code;
+    };
+    EXPECT_EQ(save("new-year-2027"), 200);
+    EXPECT_EQ(fx.cfg.web_ui.color_theme, "new-year-2027");
+    EXPECT_EQ(save("eva-01"), 409);
+    EXPECT_EQ(cpr::Get(url, denied).status_code, 401);
+    EXPECT_EQ(json::parse(cpr::Get(url, authenticated).text)["previous"]["color_theme"], "blue");
+    EXPECT_EQ(cpr::Delete(url, authenticated).status_code, 200);
+    EXPECT_TRUE(json::parse(cpr::Get(url, authenticated).text)["previous"].is_null());
+}
+
 TEST(WebServerHttp, CustomThemeImportPreviewsBeforeInstallingAndRequiresMatchingDigest) {
     WebServerFixture fx;
     const auto png = theme_test::png();

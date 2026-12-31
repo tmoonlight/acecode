@@ -14,6 +14,7 @@ import {
   revokeThemeResources, resolveThemeAppearance, selectThemeVariant, themeChromeStyle, themeSoundFiles,
   themeSoundStyle, themeVariantOptions, themeWindowShape, validThemeDefinition,
 } from './lib/themePackages.js';
+import { bundledThemeDefinition, bundledThemeScene, readBundledThemeBackground } from './lib/bundledThemes.js';
 import { pushWindowBackgroundColor } from './lib/desktopWindowBackground.js';
 import { pushWindowShape } from './lib/desktopWindowShape.js';
 import { desktopTaskbarBadge } from './lib/desktopTaskbarBadge.js';
@@ -28,6 +29,7 @@ import {
   COLOR_THEME_STORAGE_KEY,
   DEFAULT_COLOR_THEME,
   effectiveColorTheme,
+  isBundledColorTheme,
   isInstalledColorTheme,
   isValidColorTheme,
 } from './lib/colorTheme.js';
@@ -53,6 +55,7 @@ const ThemeCtx = createContext({
   themeEffects: true,
   themeSounds: true,
   themeChrome: null,
+  themeScene: null,
   themeSoundStyle: null,
   themeVariantOptions: NO_VARIANTS,
   activeThemeVariant: null,
@@ -112,7 +115,8 @@ export function ThemeProvider({ children }) {
   );
   const [systemTheme, setSystemTheme] = useState(() => effectiveAppearanceTheme('system'));
   const [installedThemes, setInstalledThemes] = useState({});
-  const installedTheme = installedThemes[colorTheme] || null;
+  // 打包的主题配色就在主包里:底图还没读到时先用配色,第一帧不会先亮后暗闪一下。
+  const installedTheme = installedThemes[colorTheme] || bundledThemeDefinition(colorTheme);
   const themeCache = useRef(new Map());
   const themeReloadRequired = useRef(new Set());
   const mounted = useRef(true);
@@ -132,6 +136,7 @@ export function ThemeProvider({ children }) {
     const previous = refresh ? themeCache.current.get(id) : null;
     if (refresh || !themeCache.current.has(id)) {
       const pending = (async () => {
+        if (isBundledColorTheme(id)) return loadThemeResources(bundledThemeDefinition(id), () => readBundledThemeBackground(id));
         const definition = await api.getTheme(id);
         if (!validThemeDefinition(definition) || definition.id !== id) throw new Error('主题配色数据无效');
         return loadThemeResources(definition, (kind) => api.readThemeImage(id, kind, definition.version));
@@ -191,6 +196,7 @@ export function ThemeProvider({ children }) {
   const activeTheme = installedTheme?.id === colorTheme ? installedTheme : null;
   const appearance = installedTheme ? resolveThemeAppearance(resolveThemeVariant(installedTheme, themeVariant)) : null;
   const themeChrome = activeTheme ? themeChromeStyle(activeTheme) : null;
+  const themeScene = activeTheme ? bundledThemeScene(activeTheme.id) : null;
   const soundStyle = activeTheme ? themeSoundStyle(activeTheme) : null;
   const soundSamples = useMemo(() => {
     const names = activeTheme ? themeSoundFiles(activeTheme) : [];
@@ -271,7 +277,7 @@ export function ThemeProvider({ children }) {
   return (
     <ThemeCtx.Provider value={{
       theme, themeMode, colorTheme, appearance, toggle, set, setColorTheme, prepareTheme, forgetTheme,
-      themeVariant, themeEffects, setThemeVariant, setThemeEffects, themeChrome,
+      themeVariant, themeEffects, setThemeVariant, setThemeEffects, themeChrome, themeScene,
       themeVariantOptions: variantOptions, activeThemeVariant,
       themeSounds, setThemeSounds, themeSoundStyle: soundStyle,
       codeThemePreference, codeTheme, naturalCodeTheme: codeThemeNatural, setCodeTheme,

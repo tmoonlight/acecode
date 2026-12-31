@@ -2833,7 +2833,7 @@ body {
   pointer-events: none;
 }
 .ace-theme-card.is-selected .ace-theme-card-background { opacity: .6; }
-.ace-downloadable-theme .ace-theme-card-choice:hover { background: transparent; }
+:is(.ace-downloadable-theme, .ace-bundled-theme) .ace-theme-card-choice:hover { background: transparent; }
 .ace-theme-card-download-cover {
   position: absolute;
   inset: 0;

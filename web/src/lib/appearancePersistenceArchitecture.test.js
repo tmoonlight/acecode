@@ -39,8 +39,12 @@ run('App restores daemon appearance and owns durable mutations', () => {
   assert.match(app, /apply: \(next\) => applyAppearanceRef\.current\(next\),/);
   assert.match(app, /save: \(payload\) => api\.setUiPreferences\(payload\)/);
   assert.match(app, /api\.getUiPreferences\(\)\.then\(\(preferences\) => \{/);
-  assert.match(app, /appearanceControllerRef\.current\.restore\(preferences\)/);
+  // 国庆节那次「启动时下载并换上」已撤掉,不要接回来。元旦主题按用户要求在第一次打开时启用:
+  // 必须在恢复完已保存的外观之后,并且给出换回原来主题的入口(规则见 lib/seasonalTheme.js)。
   assert.doesNotMatch(app, /applyStartupTheme|claimStartupTheme/);
+  const restored = app.indexOf('appearanceControllerRef.current.restore(preferences);');
+  assert.ok(restored > 0 && app.indexOf('return openSeasonalTheme(preferences);') > restored);
+  assert.match(app, /<SeasonalThemeChoice onRestore=\{restorePreviousTheme\} onKeep=\{keepSeasonalTheme\} \/>/);
   assert.match(app, /onThemeChange=\{\(nextTheme\) => changeAppearance\(\{ theme: nextTheme \}\)\}/);
   assert.match(app, /onColorThemeChange=\{\(nextColorTheme\) => \(/);
   assert.match(app, /onFontSizeChange=\{\(nextFontSize\) => changeAppearance\(\{ fontSize: nextFontSize \}\)\}/);

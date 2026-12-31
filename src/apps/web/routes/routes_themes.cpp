@@ -58,6 +58,8 @@ void WebServer::Impl::register_themes() {
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/themes/<string>").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
+    CROW_ROUTE(app, "/api/themes/<string>/startup-claim").methods(crow::HTTPMethod::Options)
+    ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/themes/<string>/install").methods(crow::HTTPMethod::Options)
     ([this](const crow::request& req, const std::string&) { return cors_preflight(req); });
     CROW_ROUTE(app, "/api/themes/<string>/images/<string>").methods(crow::HTTPMethod::Options)
@@ -120,6 +122,27 @@ void WebServer::Impl::register_themes() {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
         if (auto rejected = reject_if_migrating(req)) return std::move(*rejected);
         return respond(req, [&] { return theme_store->claim_startup_theme(); });
+    });
+    // 节日主题第一次打开时自动启用(web/src/lib/seasonalTheme.js):GET 看有没有还没做的选择,POST 领取并
+    // 记下当前外观,DELETE 表示用户选好了。上面的 first-run 是国庆节那次的旧接口,旧版客户端仍会调用。
+    CROW_ROUTE(app, "/api/themes/<string>/startup-claim")
+        .methods(crow::HTTPMethod::GET, crow::HTTPMethod::POST, crow::HTTPMethod::DELETE)
+    ([this, respond](const crow::request& req, const std::string& id) {
+        if (auto rejected = require_auth(req)) return std::move(*rejected);
+        if (req.method == crow::HTTPMethod::GET) return respond(req, [&] { return theme_store->startup_theme(id); });
+        if (auto rejected = reject_if_migrating(req)) return std::move(*rejected);
+        if (req.method == crow::HTTPMethod::DELETE)
+            return respond(req, [&] { return theme_store->settle_startup_theme(id); });
+        return respond(req, [&] {
+            if (!deps.app_config) throw themes::ThemeError(503, "THEME_CONFIG_UNAVAILABLE", "Appearance preferences are unavailable");
+            json previous;
+            {
+                std::shared_lock<std::shared_mutex> config_lock(app_config_mu);
+                const auto& ui = deps.app_config->web_ui;
+                previous = {{"color_theme", ui.color_theme}, {"theme_variant", ui.theme_variant}, {"code_theme", ui.code_theme}};
+            }
+            return theme_store->claim_startup_theme(id, previous);
+        });
     });
     CROW_ROUTE(app, "/api/themes/import/preview").methods(crow::HTTPMethod::POST)
     ([this, respond](const crow::request& req) {

@@ -122,7 +122,10 @@ import { ResponsiveSidebar } from './components/ResponsiveSidebar.jsx';
 import { Toaster, toast } from './components/Toast.jsx';
 import { PluginEffectsLayer } from './components/PluginEffectsLayer.jsx';
 import { SlashCommandsProvider } from './components/SlashCommandsContext.jsx';
-import { WeatherPlacementProvider } from './components/ComposerWeatherEffect.jsx';
+import { HomeSceneProvider, WeatherPlacementProvider } from './components/ComposerWeatherEffect.jsx';
+import { HomeThemeScene } from './components/HomeThemeScene.jsx';
+import { SeasonalThemeChoice } from './components/SeasonalThemeChoice.jsx';
+import { useSeasonalTheme } from './lib/useSeasonalTheme.js';
 import { SubagentAvatarStyleProvider } from './components/GeometricAvatar.jsx';
 import { FramelessResizeHandles } from './components/FramelessResizeHandles.jsx';
 import { useFramelessWindowState } from './components/WindowControls.jsx';
@@ -280,6 +283,7 @@ export function App() {
     themeMode,
     themeVariant,
     themeEffects,
+    themeScene,
     themeSounds,
     themeSoundStyle,
     setThemeVariant,
@@ -565,6 +569,15 @@ export function App() {
   const changeAppearance = useCallback((patch, options) => (
     appearanceControllerRef.current.change(patch, options)
   ), []);
+  const appearanceController = useCallback(() => appearanceControllerRef.current, []);
+  const {
+    active: seasonalThemeChoice, open: openSeasonalTheme, settle: keepSeasonalTheme, restore: restorePreviousTheme,
+  } = useSeasonalTheme({
+    controller: appearanceController,
+    prepare: prepareTheme,
+    colorTheme,
+    sessionOpen: !!(activeRef?.sessionId || activeRef?.id) && !showSettings,
+  });
   const changeConfirmMessageEdit = useCallback((next) => changeAppearance({ confirmMessageEdit: next }), [changeAppearance]);
   // 代码块 / 文件预览右上角的明暗按钮:全局生效并存进 daemon 外观偏好。
   useCodeThemeToggle(() => changeAppearance({
@@ -1151,10 +1164,12 @@ export function App() {
     });
     api.getUiPreferences().then((preferences) => {
       appearanceControllerRef.current.restore(preferences);
+      // 节日那几天第一次打开时自动换上节日主题,每台电脑只有一次。
+      return openSeasonalTheme(preferences);
     }).catch(() => {
       // Older/offline daemons keep the injected or cached appearance usable.
     });
-  }, [authState]);
+  }, [authState, openSeasonalTheme]);
 
   useEffect(() => {
     if (authState !== 'ok') {
@@ -2423,12 +2438,15 @@ export function App() {
   // 新建任务首页正在显示:主题壁纸或自定义背景只铺在这一页。
   const homePageVisible = view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents
     && !activeRef?.plugins && !activeRef?.peer && !showSettings && !showFeedback;
+  // 主题自带的首页动画跟着主题壁纸走:用户换了自己的背景就不画;画的时候首页不再画天气。
+  const homeSceneVisible = homePageVisible && !homeBackgroundImage && !!themeScene;
 
   return (
     <DesktopAccountContext.Provider value={desktopAccount}>
     <SlashCommandsProvider workspaceHash={commandWorkspaceHash}>
     <SubagentAvatarStyleProvider value={subagentAvatarStyle}>
     <WeatherPlacementProvider value={weatherPlacement}>
+    <HomeSceneProvider value={homeSceneVisible}>
     <div
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',
@@ -2440,6 +2458,7 @@ export function App() {
         ...(homeBackgroundImage ? { '--ace-home-custom-background-image': homeBackgroundImage } : {}),
       }}
     >
+      <HomeThemeScene scene={themeScene} visible={homeSceneVisible} />
       <SharingHost />
       <TopBar
         windowState={windowState}
@@ -2550,6 +2569,9 @@ export function App() {
                 auxiliaryTitle={activeSharedTaskTitle}
                 sessionRef={activeRef}
                 homeLogoEffectEnabled={homeLogoEffectEnabled}
+                homeCorner={seasonalThemeChoice
+                  ? <SeasonalThemeChoice onRestore={restorePreviousTheme} onKeep={keepSeasonalTheme} />
+                  : null}
                 homeTitleNoWorkspace={homeTitleNoWorkspace}
                 homeTitleWorkspace={homeTitleWorkspace}
                 homeIconUrl={homeAppearanceImages.urls.icon}
@@ -2691,6 +2713,8 @@ export function App() {
             fontSize={fontSize}
             onThemeChange={(nextTheme) => changeAppearance({ theme: nextTheme })}
             onColorThemeChange={(nextColorTheme) => (
+              // 在设置里自己选了主题,就不用再问要不要还原。
+              keepSeasonalTheme(),
               themeDownloads.controller.select(nextColorTheme)
             )}
             themeDownloads={themeDownloads}
@@ -2811,6 +2835,7 @@ export function App() {
       )}
       <Toaster />
     </div>
+    </HomeSceneProvider>
     </WeatherPlacementProvider>
     </SubagentAvatarStyleProvider>
     </SlashCommandsProvider>

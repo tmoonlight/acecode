@@ -57,7 +57,13 @@ public:
                ThemeTransport transport = {});
     ~ThemeStore();
     nlohmann::json catalog(bool refresh = false);
+    // 国庆节那次的旧接口,只给旧版客户端用。
     nlohmann::json claim_startup_theme();
+    // 节日主题第一次打开时自动启用(theme_startup.cpp):每个配置目录、每个主题只有第一次返回 claimed:true,
+    // 并记下换之前的外观 previous,到用户做了选择为止。都不下载、也不改外观。
+    nlohmann::json startup_theme(const std::string& id) const;
+    nlohmann::json claim_startup_theme(const std::string& id, const nlohmann::json& previous);
+    nlohmann::json settle_startup_theme(const std::string& id);
     nlohmann::json definition(const std::string& id) const;
     bool installed(const std::string& id) const;
     std::string image(const std::string& id, const std::string& kind);

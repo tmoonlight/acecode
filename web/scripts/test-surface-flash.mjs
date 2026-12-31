@@ -59,7 +59,8 @@ const tempBase = process.platform === 'win32' ? path.parse(path.resolve(binary))
 const root = fs.mkdtempSync(path.join(tempBase, 'ace-surface-flash-'));
 const workspace = path.join(root, 'workspace');
 const profile = path.join(root, 'profile');
-for (const dir of [workspace, path.join(profile, '.acecode'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
+// 元旦那几天第一次打开会自动换成深色的元旦主题(lib/seasonalTheme.js):放上「已领取」标记,按配置里的主题测。
+for (const dir of [workspace, path.join(profile, '.acecode', 'themes', '.new-year-2027-attempted'), path.join(profile, 'AppData')]) fs.mkdirSync(dir, { recursive: true });
 // 假模型:一段一段地吐出连续编号,缺一个就能看出来。
 // 同一个服务还充当更新服务器,每次检查更新都拖 UPDATE_DELAY_MS:页面一打开就会检查,
 // 这期间切换会话不能被它拖住。

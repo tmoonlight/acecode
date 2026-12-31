@@ -140,7 +140,7 @@ await run('API serialization sends a complete compatibility snapshot', () => {
 });
 
 await run('startup restores each saved theme without rewriting preferences', () => {
-  for (const colorTheme of ['blue', 'orange', 'national-day-2026', 'eva-01', 'ai-existing']) {
+  for (const colorTheme of ['blue', 'orange', 'new-year-2027', 'national-day-2026', 'eva-01', 'ai-existing']) {
     const applied = [], saves = [];
     const controller = createAppearancePersistenceController({
       initial: { theme: 'system', colorTheme: 'blue', fontSize: 'medium' },

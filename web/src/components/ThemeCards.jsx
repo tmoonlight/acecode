@@ -4,7 +4,7 @@ import { Modal } from './Modal.jsx';
 import { toast } from './Toast.jsx';
 import { clsx } from '../lib/format.js';
 import { api } from '../lib/api.js';
-import { BUILTIN_THEME_CARDS, EVA_THEME_ID, NATIONAL_DAY_THEME_ID, themeDownloadPercent, themeJobActive, themePackageSize } from '../lib/themePackages.js';
+import { BUILTIN_THEME_CARDS, BUNDLED_THEME_CARDS, EVA_THEME_ID, NATIONAL_DAY_THEME_ID, themeDownloadPercent, themeJobActive, themePackageSize } from '../lib/themePackages.js';
 import { canManageTheme, createThemeExportController, EMPTY_THEME_EXPORT, themeExportBusy, themeExportProgress, themeManagementFailure } from '../lib/themeExports.js';
 
 export function LocalThemeCard({ entry, selected, onSelect, onExport, onDelete, actionsDisabled, deleting, exporting, job, onCancel, busy = false }) {
@@ -105,6 +105,18 @@ export function ThemeCards({ options, selected, onSelect, downloads, onCreateAiT
                 <span className="ace-theme-preview-bg" /><span className="ace-theme-preview-surface" /><span className="ace-theme-preview-accent" />
               </div>
               <span className="ace-theme-card-name">{option.label}</span>
+            </button>
+          </div>
+        ))}
+        {BUNDLED_THEME_CARDS.map((card) => (
+          <div key={card.id} data-theme-id={card.id} className={clsx('ace-theme-card ace-bundled-theme', selected === card.id && 'is-selected')}>
+            <img className="ace-theme-card-background" src={card.thumbnail} alt="" draggable="false" />
+            <button type="button" className="ace-theme-card-choice" aria-pressed={selected === card.id} onClick={() => onSelect(card.id)}>
+              <div className="ace-theme-card-swatches" aria-hidden="true">
+                {card.swatches.map((color) => <span key={color} style={{ backgroundColor: color }} />)}
+              </div>
+              <span className="ace-theme-card-name">{card.name}</span>
+              {selected === card.id && <span className="ace-theme-card-state">使用中</span>}
             </button>
           </div>
         ))}

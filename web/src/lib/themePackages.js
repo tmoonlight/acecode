@@ -1,7 +1,14 @@
-import { isAiColorTheme, isDownloadableColorTheme, isInstalledColorTheme, NATIONAL_DAY_THEME_ID } from './colorTheme.js';
+import { bundledThemeScene } from './bundledThemes.js';
+import {
+  isAiColorTheme, isBundledColorTheme, isDownloadableColorTheme, isInstalledColorTheme, NATIONAL_DAY_THEME_ID, NEW_YEAR_THEME_ID,
+} from './colorTheme.js';
 
 export { NATIONAL_DAY_THEME_ID };
 export const EVA_THEME_ID = 'eva-01';
+// 随程序打包的主题没有下载状态,点了直接用。
+export const BUNDLED_THEME_CARDS = Object.freeze([
+  { id: NEW_YEAR_THEME_ID, name: '元旦', thumbnail: '/themes/new-year-2027-thumbnail.webp', swatches: ['#0B1526', '#EC7048', '#24405F'] },
+]);
 export const BUILTIN_THEME_CARDS = Object.freeze([
   { id: NATIONAL_DAY_THEME_ID, name: '国庆节', thumbnail: '/themes/national-day-2026-thumbnail.png', swatches: ['#FFF8F2', '#FFFFFF', '#D9272E'] },
   { id: EVA_THEME_ID, name: 'EVA 初号机', thumbnail: '/themes/eva-01-thumbnail.png', swatches: ['#E9DEFA', '#F9F5FE', '#B7EF65'] },
@@ -30,7 +37,7 @@ export function validThemeAppearance(value) {
 
 export function validThemeDefinition(value) {
   const identity = value?.id === EVA_THEME_ID ? value.mode === 'light'
-    : (value?.id === NATIONAL_DAY_THEME_ID || isAiColorTheme(value?.id)) && typeof value.name === 'string' && !!value.name.trim()
+    : (value?.id === NATIONAL_DAY_THEME_ID || isAiColorTheme(value?.id) || isBundledColorTheme(value?.id)) && typeof value.name === 'string' && !!value.name.trim()
       && ['light', 'dark'].includes(value.mode);
   return value?.schema_version === 1 && identity
     && typeof value.version === 'string' && !!value.version && value.colors && typeof value.colors === 'object'
@@ -245,6 +252,8 @@ export function applyInstalledTheme(root, definition, backgroundUrl, extraUrls =
     'data-theme-chrome': chrome,
     'data-theme-variant': selected?.id || null,
     'data-theme-effects': chrome ? (effects === false ? 'off' : 'on') : null,
+    // 首页动画是主题的一部分,不跟「天气效果」开关走。
+    'data-theme-scene': bundledThemeScene(definition?.id),
   };
   for (const [key, value] of Object.entries(properties)) root.style.setProperty(key, value);
   for (const [key, value] of Object.entries(attributes)) {

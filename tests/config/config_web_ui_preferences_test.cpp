@@ -223,6 +223,8 @@ TEST(ConfigWebUiPreferencesValidation, AcceptsOnlyCanonicalValues) {
     EXPECT_TRUE(is_valid_web_ui_color_theme("orange"));
     EXPECT_TRUE(is_valid_web_ui_color_theme("eva-01"));
     EXPECT_TRUE(is_valid_web_ui_color_theme("national-day-2026"));
+    EXPECT_TRUE(is_valid_web_ui_color_theme("new-year-2027"));
+    EXPECT_FALSE(is_valid_web_ui_color_theme("new-year-2028"));
     EXPECT_TRUE(is_valid_web_ui_color_theme("ai-eva-01"));
     EXPECT_FALSE(is_valid_web_ui_color_theme("ai-../outside"));
     EXPECT_FALSE(is_valid_web_ui_color_theme("green"));

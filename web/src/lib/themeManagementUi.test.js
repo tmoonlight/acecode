@@ -8,7 +8,7 @@ import { transformWithEsbuild } from 'vite';
 import { clsx } from './format.js';
 import * as packages from './themePackages.js';
 import * as exports from './themeExports.js';
-import { isInstalledColorTheme } from './colorTheme.js';
+import { isBundledColorTheme, isInstalledColorTheme } from './colorTheme.js';
 
 async function run(name, fn) { await fn(); console.log(`[pass] ${name}`); }
 const source = readFileSync(new URL('../components/ThemeCards.jsx', import.meta.url), 'utf8');
@@ -65,6 +65,24 @@ await run('built-in National Day precedes EVA with an offline preview and isolat
   assert.doesNotMatch(html.slice(eva), /role="progressbar"/);
 });
 
+// 场景:元旦主题随程序打包,打开设置 > 外观时网络不通、目录是空的,或者正在下载别的主题。
+// 期望:卡片排在国庆节前面、带自己的缩略图,随时能点,点了直接选中;没有下载状态、进度和导出删除。
+await run('the bundled New Year card needs no catalogue and applies directly', () => {
+  const picked = [], { ThemeCards } = components();
+  const tree = ThemeCards({ ...props, selected: packages.BUNDLED_THEME_CARDS[0].id, onSelect: (id) => picked.push(id),
+    downloads: { entries: [], loading: true, job: { id: packages.NATIONAL_DAY_THEME_ID, state: 'downloading', bytes_total: 100, bytes_downloaded: 25 } } });
+  const card = descendants(tree).find((node) => node.props['data-theme-id'] === 'new-year-2027');
+  const button = descendants(card).find((node) => node.type === 'button');
+  assert.equal(button.props.disabled, undefined);
+  button.props.onClick();
+  assert.deepEqual(picked, ['new-year-2027']);
+  const html = renderToStaticMarkup(tree);
+  const start = html.indexOf('data-theme-id="new-year-2027"'), next = html.indexOf('data-theme-id="national-day-2026"');
+  assert.ok(start > 0 && next > start);
+  assert.match(html.slice(start, next), /new-year-2027-thumbnail\.webp[\s\S]*使用中/);
+  assert.doesNotMatch(html.slice(start, next), /progressbar|未下载|导出主题|删除主题/);
+});
+
 await run('production theme cards render only two custom management links with no nested button or archive icon', () => {
   const { ThemeCards } = components();
   const html = renderToStaticMarkup(React.createElement(ThemeCards, props));
@@ -78,7 +96,7 @@ await run('production theme cards render only two custom management links with n
   assert.equal(buttons.length, 3);
   for (const button of buttons) assert.equal(descendants(button).filter((node) => node.type === 'button').length, 1);
   assert.equal(descendants(tree).some((node) => node.type === 'svg'), false);
-  for (const id of ['blue', 'orange', 'eva-01', 'national-day-2026']) {
+  for (const id of ['blue', 'orange', 'eva-01', 'national-day-2026', 'new-year-2027']) {
     const html = renderToStaticMarkup(React.createElement(LocalThemeCard, { entry: { ...local, id }, onSelect() {} }));
     assert.doesNotMatch(html, /导出主题|删除主题/);
   }
@@ -135,7 +153,7 @@ await run('real ThemeProvider callbacks discard late image results and release b
   const definition = { ...local, schema_version: 1, mode: 'light', colors: Object.fromEntries(packages.THEME_COLOR_KEYS.map((key) => [key, '#ABCDEF'])) };
   const api = { getTheme: async () => definition, readThemeImage: async () => 'old' };
   const context = { themeCache, themeReloadRequired, mounted: { current: true }, api,
-    isInstalledColorTheme, validThemeDefinition: packages.validThemeDefinition, releaseThemeResource: (cache, id) => packages.releaseThemeResource(cache, id, (url) => revoked.push(url)),
+    isInstalledColorTheme, isBundledColorTheme, validThemeDefinition: packages.validThemeDefinition, releaseThemeResource: (cache, id) => packages.releaseThemeResource(cache, id, (url) => revoked.push(url)),
     loadThemeResources: (theme, readImage) => packages.loadThemeResources(theme, readImage, (value) => `blob:${value}`, (url) => revoked.push(url)),
     revokeThemeResources: (item) => packages.revokeThemeResources(item, (url) => revoked.push(url)),
     URL: { createObjectURL: (value) => `blob:${value}`, revokeObjectURL: (url) => revoked.push(url) },

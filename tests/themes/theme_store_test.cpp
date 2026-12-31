@@ -229,6 +229,36 @@ TEST_F(ThemeStoreTest, StartupAttemptIsClaimedOnceAcrossConcurrentStoresAndResta
     EXPECT_THROW(blocked.claim_startup_theme(), ThemeError);
 }
 
+// 触发场景:元旦主题随程序打包,第一次打开时由页面领取一次自动启用的机会;同一台电脑几年前可能已经领过国庆节那次。
+// 期望行为:两个主题的领取互不影响。第一次返回 claimed:true 并记下原来的外观;用户没做选择就关掉程序,重开后不再领取,
+// 但仍能读到原来的外观(首页据此继续显示两个按钮),而且记的是第一次那份;选好之后读到空。全程不下载、不算安装。
+// 只有打包的主题有这个机会,其它 ID 一律报错,不会拼出目录外的路径。
+// 回归防护:若沿用国庆节的标记,升级过国庆版本的用户永远不会自动换上元旦主题。
+TEST_F(ThemeStoreTest, BundledThemeStartupClaimRemembersThePreviousAppearanceUntilSettled) {
+    ThemeStore store(root / "cache", "https://example.com/", transport());
+    EXPECT_EQ(store.claim_startup_theme()["claimed"], true);
+    EXPECT_TRUE(store.startup_theme(kNewYearThemeId)["previous"].is_null());
+    const json before = {{"color_theme", "orange"}, {"theme_variant", ""}, {"code_theme", "light"}};
+    const auto first = store.claim_startup_theme(kNewYearThemeId, before);
+    EXPECT_EQ(first["id"], "new-year-2027");
+    EXPECT_EQ(first["claimed"], true);
+    ThemeStore restarted(root / "cache", "https://example.com/", transport());
+    const auto again = restarted.claim_startup_theme(kNewYearThemeId, {{"color_theme", "new-year-2027"}});
+    EXPECT_EQ(again["claimed"], false);
+    EXPECT_EQ(again["previous"], before);
+    EXPECT_EQ(restarted.startup_theme(kNewYearThemeId)["previous"], before);
+    EXPECT_TRUE(restarted.settle_startup_theme(kNewYearThemeId)["previous"].is_null());
+    EXPECT_TRUE(restarted.settle_startup_theme(kNewYearThemeId)["previous"].is_null());
+    EXPECT_EQ(store.claim_startup_theme(kNewYearThemeId, before)["claimed"], false);
+    EXPECT_EQ(downloads.load(), 0);
+    EXPECT_FALSE(is_downloadable_theme(kNewYearThemeId));
+    for (const auto* id : {"eva-01", "national-day-2026", "ai-../outside"}) {
+        EXPECT_THROW(store.startup_theme(id), ThemeError) << id;
+        EXPECT_THROW(store.claim_startup_theme(id, before), ThemeError) << id;
+        EXPECT_THROW(store.settle_startup_theme(id), ThemeError) << id;
+    }
+}
+
 TEST_F(ThemeStoreTest, NoDownloadUntilExactSizeAndIdentityAreConfirmed) {
     ThemeStore store(root / "cache", "https://example.com/aupdate/", transport());
     EXPECT_FALSE(store.catalog()["themes"][0]["installed"]);

@@ -31,7 +31,7 @@
 
 ## 导出与删除自定义主题
 
-在外观页悬停或键盘聚焦自定义主题，卡片左下角显示“导出主题”和“删除主题”；触屏直接显示。内置蓝色、橙色和 EVA 不提供这两个操作。点击操作不切换主题。
+在外观页悬停或键盘聚焦自定义主题，卡片左下角显示“导出主题”和“删除主题”；触屏直接显示。内置主题不提供这两个操作。点击操作不切换主题。
 
 导出固定为完整 ZIP 主题包。桌面端点击后打开系统另存为；Web 优先使用可用的保存窗口，否则通过普通浏览器下载，是否询问保存位置遵循浏览器设置。已有与当前主题一致的 ZIP 直接保存，否则显示文件名、真实压缩进度和取消入口。进度面板不显示压缩包图标，压缩和浏览器下载是两个不同阶段。
 
@@ -147,7 +147,7 @@ controls are preserved, including the original definition's `mode: dark`.
 Only the 86,886-byte preview is bundled; the full package is downloaded from
 the configured aupdate server. The original local AI theme remains unchanged.
 
-从下个版本起，Web/Desktop 启动时不再自动下载或应用国庆节主题。新配置使用
+Web/Desktop 启动时不再自动下载或应用国庆节主题（元旦主题例外，见[下一节](#随程序打包的元旦主题)）。新配置使用
 蓝色并跟随系统明暗模式；升级后沿用已保存的外观，包括此前保存的国庆节主题。
 国庆节主题仍可在「设置 → 外观」中手动下载和选择，沿用下载确认、进度与失败提示。
 旧版留下的首次尝试标记不影响新的启动行为，也无需清除。
@@ -167,6 +167,38 @@ more than one entry. New clients fall back to that legacy catalogue on HTTP
 404/410 from the expanded catalogue. Neither publication changes `aceupdate.json`
 nor an application release tag. Built-in themes cannot be deleted or exported
 through custom-theme management.
+
+## 随程序打包的元旦主题
+
+`new-year-2027`（卡片名「元旦」）的配色、壁纸和首页动画都在程序里，不下载、不安装，也不能导出或删除。
+它**不进**线上主题目录：已发布的客户端遇到目录里超过两项或不认识的 ID 会整份拒收，国庆节和 EVA 会跟着无法下载。
+
+**首页画面**：日出前的深圳湾夜景。开场由无人机编队拼出 2026 再变成 2027，两侧放一轮烟花，之后每隔几秒放一两朵；
+点夜空的空白处可以自己放一朵。开场在启用后第一次看到首页时播一遍，之后回到首页直接是 2027。
+
+- 动画是主题的一部分：不跟「天气效果」开关走，也不理会系统的「减少动态效果」（远程桌面会误报）。
+  用户换了自己的首页背景时不画；离开首页、窗口最小化或收进托盘就停，30 秒后释放显存缓冲。
+  WebView2 不会因为最小化把页面标成不可见，由桌面壳派发 `acecode:desktop-window-visibility` 通知页面。
+- 画的时候首页不再显示实时天气（晴天的蓝天和太阳会盖在夜空上），会话页的天气照常。
+- 没有显卡、由处理器绘制时降低分辨率，开场播完停在静止的 2027 上。
+
+**第一次打开时自动启用**：2026-12-31 到 2027-01-10（本机日历）之间第一次打开自动换上，每个配置目录只有一次，
+日期之外不换。换上之后首页右下角有「还原旧主题」「使用该主题」两个按钮；没点就关掉程序，下次打开还在。
+升级后直接回到会话时看不到首页，改用一条提示给出同样的两个按钮。在设置里自己选过主题也算选好。
+规则在 `web/src/lib/seasonalTheme.js`，领取与旧外观由 daemon 记录（见 [Daemon API](daemon-api.md#ai-theme-workflow-tool)）。
+
+**代码位置**：配色 `web/src/lib/bundledThemes.js`；动画 `web/src/lib/newYearScene/`（按需加载，WebGL 2）与
+`web/src/components/HomeThemeScene.jsx`；素材 `web/src/assets/themes/new-year-2027/`。改动时注意：
+
+- **底图与遮罩成对**：`mask.webp` 红色通道是天空、绿色通道是水面，烟花靠它被楼群挡住。换底图必须重做遮罩，
+  并更新 `newYearScene/art.js` 里的水平线位置。底图里不要出现招牌文字和标志。
+- **文字清晰度**：画布垫在内容下面时，上面的文字会换到透明图层里、丢掉 ClearType。`home-theme-scene.css` 让有小字的几块
+  各自成层并用不透明底色；用 `will-change: opacity` 而不是 `transform`（会改变菜单的定位基准），可滚动的编辑区不能加圆角。
+  大标题仍是灰度平滑。
+- 着色器字符串里不能写中文，会被界面文案提取当成要翻译的文字。
+- 改后跑 `web/scripts/test-new-year-theme.mjs`（真实 daemon 加真浏览器，不在 `pnpm test` 里）。
+- 别的真浏览器脚本在自动启用的日期内也会被换成这个主题。要按指定主题测的，先在临时配置目录里建好
+  `.acecode/themes/.new-year-2027-attempted` 这个空目录（见 `test-surface-flash.mjs`）。
 
 ## Downloadable EVA theme
 

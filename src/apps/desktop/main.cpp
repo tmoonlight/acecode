@@ -2090,8 +2090,11 @@ int main(int argc, char** argv) {
             host.eval(js);
         });
 
-    host.set_window_visibility_handler([&agent_browser](bool visible) {
+    host.set_window_visibility_handler([&host, &agent_browser](bool visible) {
         agent_browser.set_parent_visible(visible);
+        // 最小化、收进托盘时 WebView2 不会把页面标成不可见,首页动画靠这个事件停下来(HomeThemeScene.jsx)。
+        host.eval(std::string("(function(){try{window.dispatchEvent(new CustomEvent("
+            "'acecode:desktop-window-visibility',{detail:") + (visible ? "true" : "false") + "}));}catch(e){}})();");
     });
 
     // Explicit native activation lets the visible composer restore keyboard focus.

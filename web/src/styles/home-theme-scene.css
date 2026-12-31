@@ -1,0 +1,76 @@
+/* 主题自带的首页动画(components/HomeThemeScene.jsx)。位置与 globals.css 里的首页壁纸
+   ::before 一致,过渡也一致,收侧栏时楼群遮罩才对得上底图。 */
+.ace-home-theme-scene {
+  position: absolute;
+  inset: 0 0 0 var(--ace-home-sidebar-width, 0px);
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  transition: left 250ms;
+}
+.ace-home-theme-scene[data-visible="true"] { visibility: visible; }
+.ace-home-theme-scene > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity .5s ease-out;
+}
+.ace-home-theme-scene > canvas[data-ready="true"] { opacity: 1; }
+
+/* 画布垫在下面时,上面的内容会换到透明图层里,100% 缩放屏上的小字丢掉 ClearType。
+   办法是让有小字的几块各自成层、底色不透明。用 opacity 而不是 transform,免得改变里面菜单的
+   定位基准。可滚动的编辑区一有圆角就又会丢,所以它往里缩几像素,方角落在卡片圆角以内。 */
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card) {
+  background-color: var(--ace-surface);
+}
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row),
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card :is(.ace-rich-composer-input, [data-speech-footer="true"]) {
+  background-color: var(--ace-surface);
+  will-change: opacity;
+}
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card .ace-rich-composer-input {
+  width: calc(100% - 12px);
+  margin: 5px 6px 0;
+  padding: 7px 10px 4px;
+}
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card .ace-rich-composer-placeholder {
+  padding: 7px 10px 4px;
+}
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card [data-speech-footer="true"] {
+  border-radius: 0 0 15px 15px;
+}
+:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-home-title {
+  text-shadow: 0 1px 14px rgb(5 11 22 / .55);
+}
+
+/* 首页右下角「还原旧主题 / 使用该主题」(SeasonalThemeChoice.jsx)。占首页网格内容下面那一行:
+   窗口矮的时候跟着往下排,不会压住任务建议卡片。 */
+.ace-seasonal-theme-choice {
+  grid-column: 1;
+  grid-row: 3;
+  justify-self: end;
+  align-self: safe end;
+  display: flex;
+  gap: 8px;
+  padding: 16px 0;
+}
+.ace-seasonal-theme-choice > button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--ace-border);
+  border-radius: 9999px;
+  background: var(--ace-surface);
+  color: var(--ace-fg);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ace-seasonal-theme-choice > button:hover { background: var(--ace-surface-hi); }
+.ace-seasonal-theme-choice > button.is-primary {
+  border-color: transparent;
+  background: var(--ace-send-bg);
+  color: var(--ace-send-fg);
+}
+.ace-seasonal-theme-choice > button.is-primary:hover { filter: brightness(1.08); }
+.ace-seasonal-theme-choice > button:focus-visible { outline: 2px solid var(--ace-accent); outline-offset: 2px; }

@@ -844,6 +844,10 @@ export function createApi(base = null) {
     getThemes: (refresh = false) => request('GET', `/api/themes${refresh ? '?refresh=1' : ''}`, undefined, base),
     readWorkshopThumbnail: (key) => request('GET', `/api/themes/workshop/${encodeURIComponent(key)}/thumbnail`, undefined, base, { responseType: 'blob' }),
     claimStartupTheme: () => request('POST', '/api/themes/first-run', {}, base),
+    // 节日主题:领取(每台电脑一次)、看有没有还没做的选择、选好了(lib/seasonalTheme.js)。
+    claimSeasonalTheme: (id) => request('POST', `/api/themes/${encodeURIComponent(id)}/startup-claim`, {}, base),
+    readSeasonalTheme: (id) => request('GET', `/api/themes/${encodeURIComponent(id)}/startup-claim`, undefined, base),
+    settleSeasonalTheme: (id) => request('DELETE', `/api/themes/${encodeURIComponent(id)}/startup-claim`, undefined, base),
     getTheme: (id) => request('GET', `/api/themes/${encodeURIComponent(id)}`, undefined, base),
     getThemeJob: () => request('GET', '/api/themes/job', undefined, base),
     installTheme: (id, consent) => request('POST', `/api/themes/${encodeURIComponent(id)}/install`, consent, base),

@@ -2398,7 +2398,7 @@ void WebServer::Impl::register_ui_preferences() {
                     !is_valid_web_ui_color_theme(
                         body["color_theme"].get<std::string>())) {
                     return json_err(400, "BAD_REQUEST",
-                                    "color_theme must be blue, orange, eva-01, national-day-2026, or an installed ai-* theme");
+                                    "color_theme must be blue, orange, eva-01, national-day-2026, new-year-2027, or an installed ai-* theme");
                 }
             }
             if (body.contains("font_size")) {

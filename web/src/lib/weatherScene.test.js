@@ -83,6 +83,10 @@ await run('the weather shows only at the places chosen in settings', () => {
   assert.ok(component.includes("useWeatherAt('session')"));
   const app = read('../App.jsx');
   assert.ok(app.includes('<WeatherPlacementProvider value={weatherPlacement}>'));
+  // 主题自带的首页动画正在画时首页让位;用户换了自己的背景、动画不画,天气照常。
+  assert.ok(app.includes('<HomeSceneProvider value={homeSceneVisible}>'));
+  assert.ok(app.includes('const homeSceneVisible = homePageVisible && !homeBackgroundImage && !!themeScene;'));
+  assert.ok(component.includes("useContext(HomeSceneContext) && place === 'home'"));
   assert.ok(app.includes('onWeatherPlacementChange={(next) => changeAppearance({ weatherPlacement: next })}'));
   const settings = read('../components/SettingsPage.jsx');
   assert.ok(settings.includes('{themeEffects && <WeatherPlacementSetting '));
