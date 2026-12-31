@@ -45,7 +45,7 @@ export function useRemoteAvailable() {
   return available;
 }
 
-// Keep bridge mutations ordered even across a close/reopen or workspace change.
+// Keep bridge mutations ordered even across a close/reopen.
 let pending = Promise.resolve();
 function request(args) {
   pending = pending.then(async () => {
@@ -55,12 +55,11 @@ function request(args) {
   return pending;
 }
 
-export function useMobilePairing(workspace) {
+export function useMobilePairing() {
   const [result, setResult] = useState({ state: 'opening' });
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const [devices, setDevices] = useState([]);
-  const [remote, setRemote] = useState(false);
   const [revokeError, setRevokeError] = useState(false);
   const invitation = useRef(null);
   const current = useRef(null);
@@ -74,7 +73,6 @@ export function useMobilePairing(workspace) {
     function update(value, version) {
       if (version !== epoch) return;
       if (Array.isArray(value.devices)) setDevices(value.devices);
-      if (typeof value.remote === 'boolean') setRemote(value.remote);
       if (value.state !== 'waiting') setResult(value);
       if (['opening', 'qr', 'waiting'].includes(value.state)) {
         timer = setTimeout(() => run('status'), value.state === 'opening' ? 240 : 550);
@@ -83,7 +81,7 @@ export function useMobilePairing(workspace) {
     async function run(action, extra) {
       clearTimeout(timer);
       const version = ++epoch;
-      const response = await request({ action, workspace, id, ...extra });
+      const response = await request({ action, id, ...extra });
       if (version === epoch) {
         setBusy(false);
         update(response, version);
@@ -100,7 +98,7 @@ export function useMobilePairing(workspace) {
       invitation.current = null;
       void request({ action: 'cancel', id });
     };
-  }, [workspace, generation]);
+  }, [generation]);
 
   function act(action) {
     if (busy) return;
@@ -122,5 +120,5 @@ export function useMobilePairing(workspace) {
       if (!reply.devices.length && result.state === 'paired') act('refresh');
     } else setRevokeError(true);
   }
-  return { result, remote, act, busy, devices, revoke, revokeError };
+  return { result, act, busy, devices, revoke, revokeError };
 }

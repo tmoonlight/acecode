@@ -359,6 +359,13 @@ run('qrSvgModel 生成带静区的二维码路径', () => {
   assert.equal(qrSvgModel(''), null);
 });
 
+// 触发场景:手机配对的短码只有大写字母、数字和几个符号;微信之类的链接带小写。
+// 期望行为:前者用更省的编码,112 个字符只要 37 格(按普通编码是 45 格);后者照旧。
+run('qrSvgModel 对大写字母与数字用更省的编码', () => {
+  assert.equal(qrSvgModel('ACE1' + 'A:'.repeat(48) + 'ACECODE.ASIA').modules, 37);
+  assert.equal(qrSvgModel('ACE1' + 'a:'.repeat(48) + 'acecode.asia').modules, 45);
+});
+
 // 场景:会话列表行带 channel_bound,或没有绑定,或平台名未知。
 // 期望:只认 QQ / Telegram;悬停提示写明平台。
 run('channelBoundPlatform 只认消息通道平台', () => {

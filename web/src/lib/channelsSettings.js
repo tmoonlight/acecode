@@ -746,7 +746,8 @@ export function qrSvgModel(content, errorCorrection = 'M') {
   const value = text(content);
   if (!value) return null;
   const code = qrcode(0, errorCorrection);
-  code.addData(value);
+  // 只有数字、大写字母和这几个符号时用更省的编码,同样的内容图案稀疏得多。
+  code.addData(value, /^[0-9A-Z $%*+\-./:]+$/.test(value) ? 'Alphanumeric' : 'Byte');
   code.make();
   const modules = code.getModuleCount();
   const quiet = 4;

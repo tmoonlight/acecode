@@ -313,6 +313,21 @@ TEST_F(MobileLocalHost, FileChangeIsApprovedFromThePhone) {
     EXPECT_TRUE(std::filesystem::exists(file));
 }
 
+// 手机扫码后读到的三样东西:电脑编号、电脑公钥、一次性口令(短格式见 acecode-mobile 的 ticket.hpp)。
+struct Scanned { std::string host, key, secret; };
+Scanned scan(const Json& invitation) {
+    static const std::string letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+    const auto code = text(invitation, "code");
+    std::string hex;
+    for (size_t i = 4; i < 100 && i + 2 < code.size(); i += 3) {
+        char pair[8];
+        std::snprintf(pair, sizeof pair, "%04x", static_cast<unsigned>(
+            letters.find(code[i]) + 45 * letters.find(code[i + 1]) + 2025 * letters.find(code[i + 2])));
+        hex += pair;
+    }
+    return hex.size() == 128 ? Scanned{hex.substr(0, 32), hex.substr(32, 64), hex.substr(96)} : Scanned{};
+}
+
 // 触发场景:自己的电脑配了公网中继,手机在外面扫电脑上那张码,帧经中继转进来;电脑的默认权限是 YOLO。
 // 期望行为:扫一次就配对、不核对短码,看到的与在家时一样(含完全访问权限的会话),也有输入框那批功能;电脑把
 // 在家的地址和中继地址一起告诉手机,而且不会被标成「云电脑」。以前走中继要么是窄授权(默认 YOLO 时根本不连),
@@ -327,10 +342,13 @@ TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
     const auto screen = randomId();
     local.begin(screen, false, now());
     local.announce({{"relay", "ace-lan://192.168.1.2:8888/mobile/v1"}, {"name", "Studio"}});
-    ASSERT_TRUE(local.publish(now()));
+    // 登记到中继之后才出码;码里只有中继地址,没有在家的地址。
+    EXPECT_FALSE(local.publish(now()));
+    ASSERT_TRUE(local.publishRemote(now()));
     const auto invitation = local.status(screen, {}, now()).at("invitation");
-    EXPECT_EQ(invitation.at("endpoints"), Json::array({away}));
-    EXPECT_FALSE(invitation.contains("cloud"));
+    EXPECT_EQ(text(invitation, "code").substr(100), "RELAY.TEST");
+    const auto scanned = scan(invitation);
+    ASSERT_EQ(scanned.host, text(database->get("config"), "host"));
 
     // 中继只加一个连接编号,其余原样转发。
     HostRouter router(*database, database->get("config"), [this](const Json& grant) {
@@ -345,10 +363,11 @@ TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
         const auto out = relayed(phone.send(request));
         return out.empty() ? Json::object() : phone.receive(text(out.at(0), "packet"));
     };
-    PhoneTransport phone(Identity::generate());
-    phone.confirm(text(relayed(phone.connect(text(invitation, "host"), text(invitation, "key"))).at(0), "packet"));
+    const auto seed = Identity::generate();
+    PhoneTransport phone(seed);
+    phone.confirm(text(relayed(phone.connect(scanned.host, scanned.key)).at(0), "packet"));
     auto greeting = hello();
-    greeting["invite"] = invitation.at("invite");
+    greeting["invite"] = scanned.secret;
     const auto welcome = ask(phone, greeting);
     ASSERT_EQ(text(welcome, "type"), "welcome") << welcome.dump();
     EXPECT_EQ(welcome.at("endpoints"), Json::array({"ace-lan://192.168.1.2:8888/mobile/v1", away}));
@@ -357,6 +376,29 @@ TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
     ASSERT_EQ(catalog.at("sessions").size(), 2u) << catalog.dump();
     EXPECT_EQ(text(find(catalog.at("sessions"), "s2"), "mode"), "yolo");
     EXPECT_EQ(text(local.status(screen, {}, now()), "state"), "paired");
+
+    // 触发场景:在电脑上关掉「允许手机连接」,再打开。
+    // 期望行为:关掉时连接直接结束,不说「已撤销」;打开后同一部手机不用重新扫码就连上。以前关掉时会告诉手机
+    // 「已撤销」,手机把整台电脑忘掉,再打开也回不来,只能重新配对。
+    Grants(*database).disable();
+    EXPECT_FALSE(local.needed(now()));
+    const auto cut = router.poll();
+    ASSERT_EQ(cut.size(), 1u) << cut.dump();
+    EXPECT_EQ(text(cut.at(0), "type"), "drop");
+    const auto reconnect = [&] {
+        const auto way = randomId();
+        const auto pass = [&](Json frame) {
+            frame["route"] = way;
+            return router.receive(frame);
+        };
+        PhoneTransport again(seed);
+        again.confirm(text(pass(again.connect(scanned.host, scanned.key)).at(0), "packet"));
+        const auto out = pass(again.send(hello()));
+        return text(out.at(0), "type") == "drop" ? Json("dropped") : Json(text(again.receive(text(out.at(0), "packet")), "type"));
+    };
+    EXPECT_EQ(reconnect(), "dropped");
+    local.begin(randomId(), true, now());
+    EXPECT_EQ(reconnect(), "welcome");
 }
 
 // 手机那一端:真实的 TCP 连接 + 加密通道 + 共用核心,和 iPhone 走同一份 C++ 代码。

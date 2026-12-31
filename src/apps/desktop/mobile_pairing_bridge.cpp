@@ -1,6 +1,5 @@
 #include "mobile_pairing_bridge.hpp"
 #include "web_host.hpp"
-#include "workspace/workspace_registry.hpp"
 #include <ace_host/local_pairing.hpp>
 
 namespace acecode::desktop {
@@ -15,11 +14,9 @@ Json respond(const std::string& req, const std::string& home) {
     if (!identifier(id,32)) return {{"state","error"}};
     Database db(home, Database::Scope::LocalNetwork);
     LocalPairing local(db);
-    // Phones reach this computer from anywhere, not only at home.
-    const bool remote = !local.remote().empty();
     if (action == "disable") {
         Grants(db).disable();
-        return {{"state","disabled"},{"remote",remote}};
+        return {{"state","disabled"}};
     }
     if (action == "cancel") {
         local.cancel(id);
@@ -32,24 +29,11 @@ Json respond(const std::string& req, const std::string& home) {
     if (action == "begin") {
         auto result = local.begin(id,flag(request,"enable"),now());
         result["devices"] = local.devices();
-        result["remote"] = remote;
         return result;
     }
     if (action == "status") {
-        // Resolve only registered desktop workspaces. Never accept a raw path
-        // from the webview and never return the private host configuration.
-        // Without a workspace the phone gets the whole sidebar.
-        std::vector<std::string> paths;
-        if (text(db.get("opening"),"id") == id && !text(request,"workspace").empty()) {
-            WorkspaceRegistry registry;
-            registry.scan(home + "/projects");
-            const auto project = registry.get(text(request,"workspace"));
-            if (!project || !project->desktop_visible) return {{"state","workspace"}};
-            paths.push_back(project->cwd);
-        }
-        auto result = local.status(id,paths,now());
-        result["remote"] = remote;
-        return result;
+        // No paths: the phone gets the whole sidebar.
+        return local.status(id,{},now());
     }
     return {{"state","error"}};
 }

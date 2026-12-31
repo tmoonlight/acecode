@@ -4804,7 +4804,7 @@ export function Sidebar({
               )}
             </button>
           )}
-          {!collapsed && <MobilePairing workspaces={workspaces} onBeforeOpen={cancelSessionSelection} />}
+          {!collapsed && <MobilePairing onBeforeOpen={cancelSessionSelection} />}
         </div>
       </div>
       </aside>

@@ -43,16 +43,22 @@ The same phones can reach the computer away from home through a relay:
 `ace-mobile-admin remote <wss-url> <secret-file>` stores the address in
 `mobile/lan.sqlite`, `remote off` removes it, and a running daemon follows
 either within a second (`src/apps/daemon/mobile/relay.cpp`). There is still one
-QR code, one scan and one grant. The invitation and every `welcome` name the
-relay in `endpoints`, the phone tries the private address and the relay at the
-same time and keeps the first that completes the handshake, so a phone paired
-earlier learns the relay by connecting once. Scope, permission modes and
-features do not depend on the way in, and the default permission mode of the
-computer does not matter. The daemon registers only while a phone is authorized
-or a QR code is open, and `mobile/remote.lock` lets one daemon per data
-directory speak for the computer. The pairing dialog receives `remote: true`,
-and its switch closes both ways. This is the user's own computer: it is never
-marked `cloud`, which phones use for the icon of a cloud computer.
+QR code, one scan and one grant. With a relay the code is a short text instead
+of JSON (`invitation.code`: `ACE1`, host, key and secret in base 45, the relay)
+so that the picture stays easy to scan, and it appears once the relay has
+accepted the computer. Every `welcome` names the addresses at home and the
+relay in `endpoints`, so a phone paired earlier learns the relay by connecting
+once. The phone connects through the relay and falls back to the address at
+home when the relay does not answer. Scope, permission modes and features do
+not depend on the way in, and the default permission mode of the computer does
+not matter. The daemon registers only while a phone is authorized or a QR code
+is open, and `mobile/remote.lock` lets one daemon per data directory speak for
+the computer. The switch in the pairing dialog closes both ways at once and
+keeps the grants: switched on again, paired phones reconnect without a scan
+(`ace-mobile-admin phones on|off` does the same). Phones are cut without an
+error then: `revoked` would make them forget the computer. This is the user's own
+computer: it is never marked `cloud`, which phones use for the icon of a cloud
+computer.
 
 A phone on the local network sees what the desktop sidebar shows: the session
 catalog is `WebServer::session_outline` (`src/apps/web/session_outline.cpp`),

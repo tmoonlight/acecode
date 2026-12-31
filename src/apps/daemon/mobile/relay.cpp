@@ -1,4 +1,5 @@
 #include "relay.hpp"
+#include "lan_identity.hpp"
 #include "notifications.hpp"
 #include "network/websocket_client.hpp"
 #include "platform/process/unique_resources.hpp"
@@ -113,6 +114,7 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                         if (stop.wait_for(2s)) return;
                         continue;
                     }
+                    local.announce({{"name",computer_name()}});
                     const auto identity = db.get("config");
                     RelayEvents events;
                     events.wanted = [&db, &local, &remote, &identity] {
@@ -130,7 +132,11 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                     if (accepted) pause = 2s;
                     if (!events.wanted()) continue;
                     note(accepted ? "disconnected" : "unavailable");
-                    if (stop.wait_for(pause)) return;
+                    // An open pairing panel does not wait for the next attempt.
+                    const auto next = std::chrono::steady_clock::now() + pause;
+                    do {
+                        if (stop.wait_for(1s)) return;
+                    } while (std::chrono::steady_clock::now() < next && !local.waiting(now()));
                     pause = std::min(pause * 2,32s);
                 }
             }

@@ -26,7 +26,7 @@ const ICONS = {
   collapseAll: 'CollapseAll',
   columns: 'Columns',
   computer: 'Computer',
-  remoteControl: 'RemoteControl',
+  phoneLink: 'PhoneLink',
   office: 'Office',
   copy: 'Copy',
   darkTheme: 'DarkTheme',
