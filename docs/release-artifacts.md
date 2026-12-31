@@ -6,6 +6,13 @@
 
 各平台打包可以与测试并行。发布任务还必须等待同一提交在 master 上的 `test.yml` 检查全部成功；测试缺失、失败或超时都不能发布。
 
+发布步骤在 `.github/workflows/publish-release.yml`，由 `package.yml` 在标签构建后调用。参数 `skip_tests`（默认 `false`）
+表示不等测试直接发布，只在项目负责人明确要求时使用：
+
+- 打标签时跳过：`gh workflow run release-tag.yml -f version=<版本> -f skip_tests=true`。直接推送标签的构建没有这个参数，一律等测试。
+- 包已经打好、只差发布：`gh workflow run publish-release.yml -f release_tag=v<版本> -f package_run=<package.yml 运行编号> -f skip_tests=true`。
+  它会核对那次运行打的就是这个标签的提交，安装包清单检查照常执行；先取消原来那次运行，免得它随后再发布一遍。
+
 | 平台 | 架构 | 必需文件 |
 | --- | --- | --- |
 | Windows | x64、arm64 | `acecode-windows-<arch>.zip` |

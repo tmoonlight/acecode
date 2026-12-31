@@ -15,6 +15,11 @@ on:
         description: Master commit to tag (defaults to the current master head)
         required: false
         type: string
+      skip_tests:
+        description: Publish without waiting for test.yml (default is to wait)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -75,5 +80,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
         shell: bash
-        run: gh workflow run package.yml --repo "$GITHUB_REPOSITORY" --ref "v$VERSION"
+        run: gh workflow run package.yml --repo "$GITHUB_REPOSITORY" --ref "v$VERSION" -f skip_tests="$SKIP_TESTS"
