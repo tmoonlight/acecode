@@ -8,6 +8,7 @@ notarize_pkg_script="$repo_root/scripts/macos_notarize_pkg.sh"
 notarize_app_script="$repo_root/scripts/macos_notarize_app.sh"
 update_zip_script="$repo_root/scripts/macos_create_update_zip.sh"
 package_workflow="$repo_root/.github/workflows/package.yml"
+publish_workflow="$repo_root/.github/workflows/publish-release.yml"
 
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/acecode-release-scripts.XXXXXX")"
 cleanup() {
@@ -125,14 +126,14 @@ grep -Fq 'scripts/macos_create_pkg.sh' "$package_workflow"
 grep -Fq 'scripts/macos_notarize_pkg.sh' "$package_workflow"
 grep -Fq -- '--installer-identity "${{ steps.macos-keychain.outputs.installer_identity }}"' "$package_workflow"
 grep -Fq 'acecode-${{ matrix.id }}-pkg' "$package_workflow"
-grep -Fq 'Tagged releases require exactly two signed macOS installer DMGs' "$package_workflow"
-grep -Fq 'ACECode-${release_version}-macos-${arch}.dmg' "$package_workflow"
-grep -Fq 'Unsigned PKG artifacts must not be published' "$package_workflow"
-grep -Fq 'Unsigned macOS update artifacts must not be published' "$package_workflow"
-grep -Fq 'Tagged releases require exactly two signed macOS PKGs' "$package_workflow"
+grep -Fq 'Tagged releases require exactly two signed macOS installer DMGs' "$publish_workflow"
+grep -Fq 'ACECode-${release_version}-macos-${arch}.dmg' "$publish_workflow"
+grep -Fq 'Unsigned PKG artifacts must not be published' "$publish_workflow"
+grep -Fq 'Unsigned macOS update artifacts must not be published' "$publish_workflow"
+grep -Fq 'Tagged releases require exactly two signed macOS PKGs' "$publish_workflow"
 grep -Fq 'Tagged macOS releases require MACOS_INSTALLER_CERTIFICATE_BASE64 and MACOS_INSTALLER_CERTIFICATE_PASSWORD' "$package_workflow"
-grep -Fq 'python3 scripts/verify_release_assets.py artifacts "$release_version"' "$package_workflow"
-grep -Fq 'ACECode-${release_version}-macos-${arch}.pkg' "$package_workflow"
+grep -Fq 'python3 scripts/verify_release_assets.py artifacts "$release_version"' "$publish_workflow"
+grep -Fq 'ACECode-${release_version}-macos-${arch}.pkg' "$publish_workflow"
 grep -Fq 'acecode-${{ matrix.id }}-update' "$package_workflow"
 grep -Fq 'Tagged macOS application releases require secrets:' "$package_workflow"
 grep -Fq 'trust_args+=(--require-trusted)' "$package_workflow"
@@ -148,9 +149,9 @@ if grep -Fq 'identity="$MACOS_CODESIGN_IDENTITY"' "$package_workflow"; then
     exit 1
 fi
 
-grep -Fq -- "-o -name '*.dmg'" "$package_workflow"
+grep -Fq -- "-o -name '*.dmg'" "$publish_workflow"
 if grep -En 'Applications\.app|acecode-user-applications|macos_verify_user_applications_drop' \
-    "$package_workflow"; then
+    "$package_workflow" "$publish_workflow"; then
     echo "Release workflow must not build or package the fake Applications target" >&2
     exit 1
 fi
