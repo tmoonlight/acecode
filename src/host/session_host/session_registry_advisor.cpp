@@ -19,6 +19,7 @@ BuiltinCommandResult SessionRegistry::execute_advisor_builtin(
         std::shared_lock<std::shared_mutex> lock;
         if (deps_.config_mutex) lock = std::shared_lock<std::shared_mutex>(*deps_.config_mutex);
         config.saved_models = deps_.config->saved_models;
+        config.desktop_catalog = deps_.config->desktop_catalog;
     }
     const auto main = current_model_state(entry.id);
     auto result = run_advisor_command(*entry.sm, config, main ? main->provider : "", request.args);

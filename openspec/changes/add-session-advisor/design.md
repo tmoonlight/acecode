@@ -24,3 +24,7 @@ Keep the choice independent of the main model. Support saved profiles that can c
 ## Activation feedback
 
 Save successful changes as transcript-only notices before broadcasting them. A task created by a direct command may load history after the live event. The same record covers initial load, live delivery and resume. Keep status queries transient and preserve the selected text scope in the picker. No extra user turn or model request is needed.
+
+## Account models
+
+Resolve advisor names against saved profiles and the current account catalog in the same order as session model resolution. Keep only the name in session metadata and resolve again for each consultation, so a removed account model becomes unavailable without falling back to another provider.

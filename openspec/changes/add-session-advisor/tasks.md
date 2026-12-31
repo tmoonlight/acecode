@@ -19,3 +19,8 @@
 - [x] 4.1 Persist changes as transcript-only notices, verified by a fresh-session command regression test.
 - [x] 4.2 Show the concise activation title for both scopes and verify direct and picker activation from the new-task page, including history reload.
 - [x] 4.3 Keep first-message worktree selection available after advisor-only notices and cover the boundary in JS tests.
+
+## 5. Account model selection
+
+- [x] 5.1 Resolve account catalog profiles when selecting and using an advisor, including the daemon configuration snapshot.
+- [x] 5.2 Cover selection, restored choices, catalog removal and daemon command handling with isolated tests.

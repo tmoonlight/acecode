@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "provider/auto_review_model.hpp"
 #include "session_host/advisor_command.hpp"
 #include "session_host/session_registry.hpp"
 #include "test_support/memory/memory_test_home.hpp"
@@ -82,6 +83,60 @@ TEST(AdvisorCommand, NewTaskCanReplayChangesWithoutStartingAModelTurn) {
     EXPECT_EQ(messages[1].metadata["system_notice"]["code"], "advisor_full");
     EXPECT_EQ(messages[2].metadata["system_notice"]["code"], "advisor_off");
     EXPECT_EQ(entry->sm->current_turn_count(), 0);
+}
+
+TEST(AdvisorCommand, AccountCatalogChoiceResolvesAndTracksRemoval) {
+    acecode_test::MemoryTestHome home{"advisor-account"};
+    SessionManager session;
+    session.start_session(home.root().string(), "openai", "main");
+    AppConfig config;
+    auto catalog = std::make_shared<DesktopCatalog>();
+    catalog->profiles = {{"(account:1) reviewer", "openai", "http://127.0.0.1:9/v1", "synthetic", "reviewer"}};
+    config.desktop_catalog = catalog;
+    const auto name = catalog->profiles.front().name;
+    ASSERT_TRUE(advisor_profile(config, name));
+    EXPECT_EQ(advisor_profile(config, name)->model, "reviewer");
+    AutoReviewProviderCache cache;
+    const auto provider = cache.resolve({name, advisor_profile(config, name)});
+    ASSERT_TRUE(provider);
+    EXPECT_TRUE(provider->supports_tool_free_chat());
+    EXPECT_NE(run_advisor_command(session, config, "openai", "").message.find(name), std::string::npos);
+    ASSERT_TRUE(run_advisor_command(session, config, "openai", "--full " + name).ok);
+    ChatMessage user;
+    user.role = "user";
+    user.content = "task";
+    session.on_message(user);
+    const auto id = session.current_session_id();
+    session.resume_session(id);
+    EXPECT_EQ(session.current_advisor().model_name, name);
+    EXPECT_TRUE(session.current_advisor().full_text);
+    config.desktop_catalog.reset();
+    EXPECT_FALSE(advisor_profile(config, name));
+    EXPECT_NE(run_advisor_command(session, config, "openai", "").message.find("(unavailable)"), std::string::npos);
+    EXPECT_FALSE(run_advisor_command(session, config, "openai", name).ok);
+}
+
+TEST(AdvisorCommand, RegistryAcceptsAccountCatalogChoice) {
+    acecode_test::MemoryTestHome home{"advisor-account-registry"};
+    ToolExecutor tools;
+    PermissionManager permissions;
+    AppConfig config;
+    auto catalog = std::make_shared<DesktopCatalog>();
+    catalog->profiles = {{"(account:1) reviewer", "openai", "http://127.0.0.1:9/v1", "synthetic", "reviewer"}};
+    config.desktop_catalog = catalog;
+    SessionRegistryDeps deps;
+    deps.provider_accessor = [] { return std::shared_ptr<LlmProvider>{}; };
+    deps.tools = &tools;
+    deps.cwd = home.root().string();
+    deps.config = &config;
+    deps.template_permissions = &permissions;
+    SessionRegistry registry(std::move(deps));
+    const auto id = registry.create({});
+    ASSERT_EQ(registry.execute_builtin_command(id, {"advisor", "--compact (account:1) reviewer", {}}).status,
+              BuiltinCommandStatus::Accepted);
+    auto entry = registry.acquire(id);
+    ASSERT_TRUE(entry && entry->sm);
+    EXPECT_EQ(entry->sm->current_advisor().model_name, "(account:1) reviewer");
 }
 
 TEST(AdvisorCommand, WebAcceptsModelWithSpaces) {

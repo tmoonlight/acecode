@@ -7,11 +7,15 @@ Give a session a user-selected, independent second opinion at decision points wh
 ## ADDED Requirements
 
 ### Requirement: Session choice
-The system SHALL default to off and support /advisor for status or selection, a saved model name to enable, and off to disable. Choices SHALL stay with the session and leave the main model unchanged.
+The system SHALL default to off and support /advisor for status or selection, a saved or account catalog model name to enable, and off to disable. Choices SHALL stay with the session and leave the main model unchanged.
 
 #### Scenario: Resume and revoke
 - **WHEN** a user picks a model and resumes the session
 - **THEN** its selection is retained until changed or turned off, and a different session remains off
+
+#### Scenario: Account model removed
+- **WHEN** a selected account catalog model is no longer available
+- **THEN** the advisor is unavailable and no substitute receives the conversation
 
 #### Scenario: Invalid choice
 - **WHEN** a user selects a missing model or a runtime that cannot run without tools
