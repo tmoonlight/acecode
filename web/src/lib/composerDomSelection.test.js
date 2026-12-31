@@ -17,6 +17,7 @@
 //   6. editor.selection 为空时也采纳 DOM 光标
 //   7. 生产接线:compositionstart 先采纳 DOM 光标,再标记合成状态并调用父组件回调
 //   8. 生产接线:渲染哨兵与 editor.onChange 包装共同维护「未渲染」标记
+//   9. 生产接线:采纳之前先核对焦点(Slate 漏掉焦点时页面光标是停住的,直接采纳会打出反序)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -175,4 +176,14 @@ run('render sentinel and onChange wrapper maintain the pending-render flag', () 
   assert.match(composerSource, /function ComposerRenderSentinel\(\{ onRendered \}\) \{\s*useSlate\(\);\s*useLayoutEffect\(\(\) => \{\s*onRendered\(\);/);
   assert.match(callbacks.get('adoptDomSelection') || '', /renderPending: renderPendingRef\.current/);
   assert.match(callbacks.get('adoptDomSelection') || '', /exactMatch: false/);
+});
+
+// 场景 9(回归):关掉权限菜单后打「你好」。Slate 不知道自己有焦点时不移动页面光标,光标停在
+// 第一格;每次输入前采纳这个光标,就变成「好你」。
+// 期望:adoptDomSelection 先核对焦点再映射选区;组件挂上归还焦点的监听。
+run('focus is checked before a DOM caret is adopted', () => {
+  const adopt = callbacks.get('adoptDomSelection') || '';
+  assert.ok(adopt.indexOf('syncComposerFocus(') >= 0);
+  assert.ok(adopt.indexOf('syncComposerFocus(') < adopt.indexOf('composerDomSelectionToAdopt('));
+  assert.match(composerSource, /useEffect\(\(\) => bindComposerFocusReturn\(\{/);
 });

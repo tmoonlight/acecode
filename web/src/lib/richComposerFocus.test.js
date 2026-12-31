@@ -13,10 +13,12 @@ traverse(ast, {
 });
 assert.ok(method, 'The production composer must expose imperative focus');
 
-function fixture({ pending = false, renderPending = false, composing = false, settling = false, selection = true, domFailure = false } = {}) {
-  const state = { focused: 0, repairs: 0, frames: [] };
+function fixture({ pending = false, renderPending = false, composing = false, settling = false, selection = true, domFailure = false, slateFocused = false, active = false } = {}) {
+  const state = { focused: 0, blurred: 0, repairs: 0, frames: [] };
   const editor = { children: [], selection: selection ? {} : null, operations: pending ? [{}] : [] };
-  const editableRef = { current: { isConnected: true } };
+  const editable = { isConnected: true };
+  editable.ownerDocument = { activeElement: active ? editable : null };
+  const editableRef = { current: editable };
   const renderPendingRef = { current: renderPending };
   const compositionStateRef = { current: { active: composing, settling } };
   const scope = {
@@ -26,7 +28,7 @@ function fixture({ pending = false, renderPending = false, composing = false, se
       target.selection = value;
       target.operations.push({ type: 'set_selection' });
     } },
-    ReactEditor: { isComposing: () => composing, focus: () => {
+    ReactEditor: { isComposing: () => composing, isFocused: () => slateFocused, blur: () => { state.blurred += 1; }, focus: () => {
       state.focused += 1;
       if (domFailure) { domFailure = false; throw new Error('DOM mapping pending'); }
     } },
@@ -132,4 +134,16 @@ run('composition starting during a pending focus retry retains the IME range', (
   test.compositionStateRef.current.active = true;
   test.flush();
   assert.equal(test.state.focused, 0);
+});
+
+// 场景:输入框在禁用期间(恢复会话)丢了焦点,Slate 不理会禁用时的失焦,仍以为自己有焦点;
+// 恢复可用后程序调用 focus()。期望:先纠正 Slate 的状态再聚焦。
+// 回归:Slate 直接返回,切回窗口后要用鼠标点一下输入框才能打字。
+run('a focus Slate wrongly believes it still has does not block refocusing', () => {
+  const stale = fixture({ slateFocused: true });
+  stale.focus();
+  assert.deepEqual([stale.state.blurred, stale.state.focused], [1, 1]);
+  const real = fixture({ slateFocused: true, active: true });
+  real.focus();
+  assert.equal(real.state.blurred, 0, '真有焦点时不能先失焦,会打断输入法');
 });

@@ -73,6 +73,7 @@ import { clipboardImagesAreTextSnapshot } from '../lib/clipboardTextSnapshot.js'
 import { isPasteBlockPart, shouldFoldPastedText } from '../lib/pastedText.js';
 import { composerSelectedTag, composerTagSelection } from '../lib/composerSelection.js';
 import { composerDomSelectionToAdopt } from '../lib/composerDomSelection.js';
+import { bindComposerFocusReturn, syncComposerFocus } from '../lib/composerFocusReturn.js';
 import { synchronizeComposerLeadingCommand } from '../lib/composerCommandSync.js';
 import {
   RICH_COMPOSER_CONTEXT_PASTE_ACTIONS,
@@ -702,6 +703,9 @@ function RichComposerShell({
   // sync can be left disabled (for example by a drag that never reported its
   // end), so adopt the live DOM selection right before Slate consumes it.
   const adoptDomSelection = useCallback(() => {
+    // An editor that missed its focus event never moves the DOM caret again,
+    // and adopting that stuck caret would reverse the typed text.
+    syncComposerFocus(editableRef.current, () => ReactEditor.isFocused(editor));
     const range = composerDomSelectionToAdopt({
       editor,
       editableElement: editableRef.current,
@@ -716,6 +720,34 @@ function RichComposerShell({
     publishSelection(range);
     return true;
   }, [editor, publishSelection]);
+
+  // Browsers put the caret of a refocused contenteditable at its very start.
+  // Put it back where it was; a selection set by other code is left alone.
+  const restoreCaretAfterFocus = useCallback(() => {
+    const { selection } = editor;
+    if (!selection || disabledRef.current || renderPendingRef.current || editor.operations.length > 0
+      || ReactEditor.isComposing(editor)) return;
+    const editable = editableRef.current;
+    const domSelection = editable.ownerDocument.getSelection();
+    try {
+      if (domSelection.rangeCount > 0 && editable.contains(domSelection.anchorNode)) {
+        const current = ReactEditor.toSlateRange(editor, domSelection, { exactMatch: false, suppressThrow: true });
+        if (current && (Range.isExpanded(current) || !Editor.isStart(editor, current.anchor, []))) return;
+      }
+      const range = ReactEditor.toDOMRange(editor, selection);
+      const start = [range.startContainer, range.startOffset];
+      const end = [range.endContainer, range.endOffset];
+      domSelection.setBaseAndExtent(...(Range.isBackward(selection) ? [...end, ...start] : [...start, ...end]));
+    } catch {
+      // The saved selection can outlive the document it was made in.
+    }
+  }, [editor]);
+
+  useEffect(() => bindComposerFocusReturn({
+    editable: editableRef.current,
+    isFocused: () => ReactEditor.isFocused(editor),
+    restoreCaret: restoreCaretAfterFocus,
+  }), [editor, restoreCaretAfterFocus]);
 
   const handleCompositionStart = useCallback((event) => {
     clearCompositionSettleTimer();
@@ -1275,6 +1307,10 @@ function RichComposerShell({
         // Slate schedules its own timer when operations are pending. That
         // timer's later DOM lookup would escape our catch or outlive this input.
         if (editor.operations.length > 0 || renderPendingRef.current) return false;
+        // Slate ignores a blur that arrives while the input is disabled, then
+        // refuses to focus because it believes it still has the focus.
+        if (ReactEditor.isFocused(editor)
+          && editableRef.current.ownerDocument.activeElement !== editableRef.current) ReactEditor.blur(editor);
         ReactEditor.focus(editor);
         return true;
       };
