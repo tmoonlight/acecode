@@ -8,7 +8,7 @@
 //   2. 关掉「天气效果」动画照样播;离开首页就停,回来直接是 2027;点夜空放一朵;换成别的主题后画布拆掉;
 //   3. 项目、模型、权限、加号、斜杠菜单都不被输入框的几个图层盖住;窄窗口里按钮不压建议卡片;
 //   4. 收起侧栏后动画层与壁纸对齐;输入框文字和占位提示的位置与别的主题一致;
-//   5. 直接打开某个会话时(升级后回到上次会话)同样换上,用提示给出那两个按钮;
+//   5. 直接打开某个会话时(升级后回到上次会话)同样换上,不弹提示,回到首页右下角才有那两个按钮;
 //   6. 原来用自定义主题的人能还原回去;桌面版窗口隐藏时停画,回来接着画。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -115,6 +115,7 @@ async function firstOpen() {
   await choice(page).waitFor({ timeout: 5000 });
   check('右下角是还原旧主题和使用该主题', (await choice(page).locator('button').allTextContents()).join() === '还原旧主题,使用该主题');
   const box = await choice(page).boundingBox();
+  check('首页 logo 换成主题色', await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === 'true');
   check('按钮在首页右下角', box.x + box.width > 1500 && box.y + box.height > 900, box);
   await page.waitForSelector('.ace-home-theme-scene > canvas[data-ready="true"]', { timeout: 15000 });
   await sleep(4300); await shot(page, 'first-2026');
@@ -131,6 +132,7 @@ async function firstOpen() {
   await page.waitForSelector('.ace-home-composer');
   await sleep(1500);
   check('还原之后再打开不会又换上', await themeOf(page) === 'orange' && await choice(page).count() === 0);
+  check('还原后 logo 也换回原来的颜色', await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === null);
   check('页面没有报错', page.errors.length === 0, page.errors);
   await page.context().close();
 }
@@ -297,16 +299,16 @@ async function fromSession() {
   const { url, prefs } = await startDaemon('session');
   const page = await open(`${url}/?open=${id}&workspace=${hash}`, { ready: '.ace-session-panel, .ace-chat-transcript-scroll' });
   check('从会话开始时也自动换上', await waitTheme(page, 'new-year-2027'));
-  const notice = page.locator('[role="status"]').filter({ hasText: '已换上元旦主题' });
-  await notice.waitFor({ timeout: 6000 }).catch(() => {});
-  check('会话页用提示给出同样的两个按钮', (await notice.locator('button').allTextContents()).join() === '还原旧主题,使用该主题');
   check('会话页不挂首页动画', await page.locator('.ace-home-theme-scene[data-visible="true"]').count() === 0);
   await shot(page, 'session');
-  await notice.getByText('使用该主题').click().catch(() => {});
+  await sleep(2500);
+  check('换上时不弹提示', await page.locator('[role="status"]').filter({ hasText: /元旦|主题/ }).count() === 0 && await page.getByText('使用该主题').count() === 0);
   await page.locator('.ace-sidebar').getByText('新建任务').first().click();
   await page.waitForSelector('.ace-home-composer');
   await sleep(800);
-  check('提示里选过之后首页不再问', await choice(page).count() === 0 && (await prefs()).color_theme === 'new-year-2027');
+  check('回到首页右下角有两个按钮', await choice(page).locator('button').count() === 2);
+  await choice(page).getByText('使用该主题').click();
+  check('选过之后不再出现', await choice(page).count() === 0 && (await prefs()).color_theme === 'new-year-2027');
   await page.keyboard.press('Control+,');
   await sleep(900);
   await page.getByText('外观', { exact: true }).first().click().catch(() => {});

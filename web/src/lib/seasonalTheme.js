@@ -13,7 +13,7 @@ export function seasonalThemeFor(date) {
   return SEASONAL_THEMES.find((theme) => today >= theme.from && today <= theme.to)?.id || null;
 }
 
-// 还没做的选择:{ id, previous, applied },applied 表示就是这一次打开换上的。不用选时返回 null。
+// 还没做的选择:{ id, previous }。不用选时返回 null。
 // preferences 是刚从 daemon 取回、已经恢复到界面上的外观;领取和保存之间用户自己改过外观
 // (这个窗口或别的窗口),以用户的为准。
 export async function openSeasonalTheme({ date = new Date(), preferences, claim, read, settle, current, change }) {
@@ -25,7 +25,7 @@ export async function openSeasonalTheme({ date = new Date(), preferences, claim,
     if (record?.claimed === true) {
       if (current() === before && before.colorTheme !== id) {
         await change({ colorTheme: id }, { silent: true, expectedAppearance: preferences });
-        if (current().colorTheme === id) return { id, previous: record.previous, applied: true };
+        if (current().colorTheme === id) return { id, previous: record.previous };
       }
       await settle(id);
       return null;
@@ -34,7 +34,7 @@ export async function openSeasonalTheme({ date = new Date(), preferences, claim,
   const active = current().colorTheme;
   if (!isBundledColorTheme(active)) return null;
   if (active !== id) record = await read(active);
-  return record?.previous ? { id: active, previous: record.previous, applied: false } : null;
+  return record?.previous ? { id: active, previous: record.previous } : null;
 }
 
 // 还原:自动换主题时一起变的几项(主题风格、代码明暗)也放回去。

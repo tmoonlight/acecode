@@ -576,7 +576,6 @@ export function App() {
     controller: appearanceController,
     prepare: prepareTheme,
     colorTheme,
-    sessionOpen: !!(activeRef?.sessionId || activeRef?.id) && !showSettings,
   });
   const changeConfirmMessageEdit = useCallback((next) => changeAppearance({ confirmMessageEdit: next }), [changeAppearance]);
   // 代码块 / 文件预览右上角的明暗按钮:全局生效并存进 daemon 外观偏好。

@@ -184,7 +184,7 @@ through custom-theme management.
 
 **第一次打开时自动启用**：2026-12-31 到 2027-01-10（本机日历）之间第一次打开自动换上，每个配置目录只有一次，
 日期之外不换。换上之后首页右下角有「还原旧主题」「使用该主题」两个按钮；没点就关掉程序，下次打开还在。
-升级后直接回到会话时看不到首页，改用一条提示给出同样的两个按钮。在设置里自己选过主题也算选好。
+换上时不弹任何提示，停在会话页也一样，回到首页才看到按钮。在设置里自己选过主题也算选好。
 规则在 `web/src/lib/seasonalTheme.js`，领取与旧外观由 daemon 记录（见 [Daemon API](daemon-api.md#ai-theme-workflow-tool)）。
 
 **代码位置**：配色 `web/src/lib/bundledThemes.js`；动画 `web/src/lib/newYearScene/`（按需加载，WebGL 2）与

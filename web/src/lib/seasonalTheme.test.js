@@ -40,7 +40,7 @@ await run('the New Year theme is seasonal only around New Year 2027', () => {
 // 「还原」把一起变的主题风格和代码明暗也放回去。
 await run('the first open switches once and asks for a choice', async () => {
   const f = fixture();
-  assert.deepEqual(await openSeasonalTheme(f.args), { id: NEW_YEAR, previous, applied: true });
+  assert.deepEqual(await openSeasonalTheme(f.args), { id: NEW_YEAR, previous });
   assert.deepEqual(f.calls, [['claim', NEW_YEAR], ['change', { colorTheme: NEW_YEAR }, { silent: true, expectedAppearance: preferences }]]);
   assert.deepEqual(previousAppearancePatch(previous), { colorTheme: 'blue', themeVariant: 'red', codeTheme: 'light' });
 });
@@ -49,10 +49,10 @@ await run('the first open switches once and asks for a choice', async () => {
 // 期望:不再换主题,但按钮还在、还原的仍是最初那个主题;已经选好、或者已经在用别的主题时就不再问。
 await run('an unanswered choice comes back on later opens, even after the season', async () => {
   const waiting = fixture({ claimed: false, colorTheme: NEW_YEAR });
-  assert.deepEqual(await openSeasonalTheme(waiting.args), { id: NEW_YEAR, previous, applied: false });
+  assert.deepEqual(await openSeasonalTheme(waiting.args), { id: NEW_YEAR, previous });
   assert.deepEqual(waiting.calls, [['claim', NEW_YEAR]]);
   const late = fixture({ colorTheme: NEW_YEAR });
-  assert.deepEqual(await openSeasonalTheme({ ...late.args, date: new Date(2027, 1, 1) }), { id: NEW_YEAR, previous, applied: false });
+  assert.deepEqual(await openSeasonalTheme({ ...late.args, date: new Date(2027, 1, 1) }), { id: NEW_YEAR, previous });
   assert.deepEqual(late.calls, [['read', NEW_YEAR]]);
   assert.equal(await openSeasonalTheme(fixture({ claimed: false, colorTheme: NEW_YEAR, recorded: null }).args), null);
   assert.equal(await openSeasonalTheme(fixture({ claimed: false, colorTheme: 'orange' }).args), null);

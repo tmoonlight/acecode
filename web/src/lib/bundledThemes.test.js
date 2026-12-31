@@ -69,6 +69,8 @@ await run('the palette applies before the wallpaper arrives and the scene ignore
   assert.equal(root.attributes.get('data-installed-theme'), NEW_YEAR_THEME_ID);
   assert.equal(root.attributes.has('data-theme-wallpaper'), false);
   assert.equal(root.attributes.get('data-theme-scene'), 'new-year');
+  // 首页 logo 跟着主题换色,不再是原来的蓝色。
+  assert.equal(root.attributes.get('data-theme-logo-color'), 'custom');
   clear();
   clear = applyInstalledTheme(root, definition, 'blob:new-year', {}, { effects: false });
   assert.equal(root.attributes.get('data-theme-wallpaper'), 'true');

@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from '../components/Toast.jsx';
+import { useCallback, useRef, useState } from 'react';
 import { api } from './api.js';
 import { isInstalledColorTheme } from './colorTheme.js';
 import { openSeasonalTheme, previousAppearancePatch } from './seasonalTheme.js';
 
 // 节日主题的自动启用与「还原旧主题 / 使用该主题」。controller 是外观持久化控制器,
-// prepare 先把主题的配色和图片读进来;sessionOpen 表示正停在某个会话里(升级后会直接回到上次的会话,看不到首页的按钮)。
-export function useSeasonalTheme({ controller, prepare, colorTheme, sessionOpen }) {
+// prepare 先把主题的配色和图片读进来。换上时不弹提示(用户要求只留首页右下角的按钮):
+// 停在会话里也不说,回到首页就看得到。
+export function useSeasonalTheme({ controller, prepare, colorTheme }) {
   const [choice, setChoice] = useState(null);
   const pending = useRef(null);
-  const announced = useRef(false);
 
   const open = useCallback(async (preferences) => {
     const next = await openSeasonalTheme({
@@ -24,7 +23,7 @@ export function useSeasonalTheme({ controller, prepare, colorTheme, sessionOpen 
     setChoice(next);
   }, [controller]);
 
-  // 选好了:按钮、提示里的按钮、在设置里改选主题都走这里,后到的不再起作用。
+  // 选好了:两个按钮、在设置里改选主题都走这里,后到的不再起作用。
   const settle = useCallback(() => {
     const done = pending.current;
     pending.current = null;
@@ -42,21 +41,6 @@ export function useSeasonalTheme({ controller, prepare, colorTheme, sessionOpen 
   }, [controller, prepare, settle]);
 
   const active = choice?.id === colorTheme ? choice : null;
-  useEffect(() => {
-    if (!active?.applied || !sessionOpen || announced.current) return undefined;
-    const timer = setTimeout(() => {
-      announced.current = true;
-      toast({
-        text: '新年快乐，已换上元旦主题',
-        duration: 15000,
-        actions: [
-          { label: '还原旧主题', onClick: restore },
-          { label: '使用该主题', primary: true, onClick: () => { settle(); } },
-        ],
-      });
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [active, sessionOpen, restore, settle]);
 
   return { active, open, settle, restore };
 }

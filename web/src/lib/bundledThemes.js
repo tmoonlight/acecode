@@ -9,7 +9,8 @@ const NEW_YEAR_THEME = Object.freeze({
   name: '元旦',
   version: '1.0.0',
   mode: 'dark',
-  appearance: Object.freeze({ extend_to_titlebar: true, home_title_color: '#F6F8FC' }),
+  // 首页 logo 用暖橙:介于 2027 灯光的金色和发送按钮的橙色之间。
+  appearance: Object.freeze({ extend_to_titlebar: true, home_title_color: '#F6F8FC', logo_color: '#F08A4B' }),
   colors: Object.freeze({
     bg: '#0B1526',
     surface: '#0F1B2E',

@@ -902,7 +902,6 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '取消自定义答案': 'Unselect custom answer',
   '仅显示 file_edit / file_write / apply_patch 工具的改动': 'Show only changes made by the file_edit / file_write / apply_patch tools',
   '元旦': 'New Year',
-  '新年快乐，已换上元旦主题': 'Happy New Year! The New Year theme is now on.',
   '还原旧主题': 'Restore old theme',
   '使用该主题': 'Keep this theme',
   '国庆节': 'National Day',
