@@ -150,7 +150,9 @@ export function PluginMoreMenu({ label, items }) {
   );
 }
 
-// 「你的插件」一行。整行可点打开详情;右侧依次是状态、操作按钮、更多菜单。
+const pluginCardClass = 'relative flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-surface-hi transition focus-within:bg-surface-hi border-b border-border';
+
+// 「你的插件」卡片。整卡可点打开详情;右侧依次是状态、操作按钮、更多菜单。
 export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, onRemove }) {
   const attention = pluginNeedsAttention(plugin);
   const working = busy === plugin.name;
@@ -161,7 +163,7 @@ export function PluginRow({ plugin, busy, update, onOpen, onToggle, onUpdate, on
       : { label: '启用', onClick: () => onToggle(plugin, true), always: true };
   return (
     <div data-plugin-row={plugin.name}
-      className="group/plugin-row relative flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-hi transition focus-within:bg-surface-hi after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-border last:after:hidden">
+      className={clsx('group/plugin-row', pluginCardClass)}>
       <button type="button" aria-label={`查看 ${plugin.displayName}`} onClick={() => onOpen(plugin)}
         className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent" />
       <PluginIcon plugin={plugin} />
@@ -197,7 +199,7 @@ export function CatalogCard({ entry, installedPlugin, busy, isNew = false, onOpe
   const working = busy === entry.name;
   return (
     <div data-catalog-card={entry.name}
-      className="group/catalog-card relative flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-surface-hi transition focus-within:bg-surface-hi border-b border-border">
+      className={clsx('group/catalog-card', pluginCardClass)}>
       <button type="button" aria-label={`查看 ${entry.displayName}`} onClick={() => onOpen(entry)}
         className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent" />
       <PluginIcon entry={entry} plugin={entry.hasIcon ? null : installedPlugin} isNew={isNew} />

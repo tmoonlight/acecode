@@ -24,6 +24,7 @@ import { PluginSearchBar } from './PluginSearchBar.jsx';
 import { usePluginsData } from './usePluginsData.js';
 
 const PREVIEW_ROWS = 4;
+const pluginGridClass = 'grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8';
 const MENU_ITEM_CLASS = 'w-full h-8 px-2 rounded-md flex items-center gap-2 text-[13px] text-fg-2 hover:bg-surface-hi hover:text-fg transition text-left';
 
 function AddMenu({ onUpload, onCreate, onImport }) {
@@ -89,7 +90,7 @@ function CatalogShelf({ catalog, entries, plugins, busy, filtered, visitNews, on
   // 旧工坊没有图片接口。只复用官方来源的本地图标，避免同名的第三方插件替换官方卡片。
   const installed = new Map(plugins.filter(isOfficialPlugin).map((plugin) => [plugin.name, plugin]));
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-x-8">
+    <div className={pluginGridClass}>
       {entries.map((entry) => (
         <CatalogCard key={entry.key} entry={entry} installedPlugin={installed.get(entry.name)}
           busy={busy} isNew={catalogEntryIsNew(entry, visitNews)}
@@ -227,9 +228,13 @@ export function PluginManager({ data, onCreateWithChat, workspace = '', scopeSel
 
   const Heading = scopeSelector ? 'h2' : 'h1';
   const grouped = showAll || !!workspace;
-  const rows = (items) => items.map((plugin) => (
-    <PluginRow key={plugin.name} plugin={plugin} update={updateFor(plugin)} {...rowHandlers} />
-  ));
+  const rows = (items) => (
+    <div className={pluginGridClass}>
+      {items.map((plugin) => (
+        <PluginRow key={plugin.name} plugin={plugin} update={updateFor(plugin)} {...rowHandlers} />
+      ))}
+    </div>
+  );
   return (
     <>
       {showAll && (
