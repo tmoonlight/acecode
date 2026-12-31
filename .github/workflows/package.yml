@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      macos_runner:
+        description: macOS runner label; use macos-latest when macos-15 has no free machine
+        required: false
+        default: macos-15
+        type: string
   push:
     tags:
       - "v*"
@@ -140,7 +145,7 @@ jobs:
             build_desktop: true
             cmake_extra_args: -DACECODE_BUILD_DESKTOP=ON
           - id: macos-x64
-            os: macos-15
+            os: ${{ inputs.macos_runner || 'macos-15' }}
             installer_arch: x64
             triplet: x64-osx
             executable: acecode
@@ -148,7 +153,7 @@ jobs:
             build_desktop: true
             cmake_extra_args: -DCMAKE_OSX_ARCHITECTURES=x86_64 -DACECODE_BUILD_DESKTOP=ON
           - id: macos-arm64
-            os: macos-15
+            os: ${{ inputs.macos_runner || 'macos-15' }}
             installer_arch: arm64
             triplet: arm64-osx
             executable: acecode
@@ -269,6 +274,7 @@ jobs:
           key: vcpkg-v2-${{ matrix.os }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**') }}
           restore-keys: |
             vcpkg-v2-${{ matrix.os }}-${{ matrix.triplet }}-
+            ${{ runner.os == 'macOS' && format('vcpkg-v2-macos-15-{0}-', matrix.triplet) || '' }}
 
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux' && matrix.build_desktop
