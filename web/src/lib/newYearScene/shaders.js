@@ -98,7 +98,7 @@ in float v_side;
 in float v_cap;
 out vec4 outColor;
 void main() {
-  float profile = exp(-v_side * v_side * 5.0) * smoothstep(1.0, 0.7, abs(v_side));
+  float profile = exp(-v_side * v_side * 5.0) * (1.0 - smoothstep(0.7, 1.0, abs(v_side)));
   float cap = smoothstep(0.0, 0.7, v_cap);
   outColor = vec4(v_color * profile * mix(0.7, 1.0, cap), 0.0);
 }
@@ -127,7 +127,7 @@ out vec4 outColor;
 void main() {
   float d = length(v_corner) * 2.4;
   float core = exp(-d * d * 1.5);
-  outColor = vec4(v_color * core * smoothstep(2.4, 1.9, d), 0.0);
+  outColor = vec4(v_color * core * (1.0 - smoothstep(1.9, 2.4, d)), 0.0);
 }
 `;
 

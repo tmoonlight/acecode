@@ -82,8 +82,7 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'low-power' });
   if (!gl) return null;
   const hdr = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
-  if (!hdr) return null;
-  gl.getExtension('OES_texture_float_linear');
+  if (hdr) gl.getExtension('OES_texture_float_linear');
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const software = /swiftshader|basic render|llvmpipe|softpipe/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
 
@@ -145,7 +144,9 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
   const makeTarget = (w, h) => {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    // 部分 WebView 只能渲染到普通颜色贴图，高光会饱和，但编队和烟花仍然可见。
+    gl.texImage2D(gl.TEXTURE_2D, 0, hdr ? gl.RGBA16F : gl.RGBA8, w, h, 0,
+      gl.RGBA, hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
     for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
     const frame = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);

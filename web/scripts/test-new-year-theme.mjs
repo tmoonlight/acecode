@@ -75,9 +75,17 @@ async function startDaemon(name, webUi = {}, prepare = () => {}) {
 const launchOptions = process.env.ACE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.ACE_CHROMIUM_EXECUTABLE } : { channel: process.env.ACE_BROWSER_CHANNEL || undefined };
 const browser = await chromium.launch({ headless: true, ...launchOptions, args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])] });
 // 页面里的日期固定在某一天;时间照常往前走。
-async function open(url, { date = '2027-01-01T09:00:00', width = 1600, height = 960, reducedMotion = 'reduce', ready = '.ace-home-composer' } = {}) {
+async function open(url, { date = '2027-01-01T09:00:00', width = 1600, height = 960, reducedMotion = 'reduce', ready = '.ace-home-composer', floatTargets = true } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
   await withoutAccount(context);
+  // 装作显卡不能画到浮点贴图。
+  if (!floatTargets) await context.addInitScript(() => {
+    const original = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function getExtension(name) {
+      if (name === 'EXT_color_buffer_float' || name === 'EXT_color_buffer_half_float') return null;
+      return original.call(this, name);
+    };
+  });
   // 读得到画布上最后一帧。
   await context.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext;
@@ -113,13 +121,48 @@ const moving = async (page) => {
   await sleep(700);
   return !a.equals(await page.screenshot({ clip }));
 };
+// 水面会动也可能整片夜空都是透明的。读合成后的画布，要求亮点有足够的 alpha，
+// 避免只在保留透明像素 RGB 的合成器上看得到。取样区域对应默认的宽窗口。
+async function checkSkyLights(page, label) {
+  const lights = await page.evaluate(async () => {
+    const canvas = document.querySelector('.ace-home-theme-scene > canvas');
+    const gl = canvas.getContext('webgl2');
+    const count = (x, y, w, h) => {
+      const width = Math.floor(w * canvas.width);
+      const height = Math.floor(h * canvas.height);
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(Math.floor(x * canvas.width), Math.floor((1 - y - h) * canvas.height),
+        width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      let bright = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] > 128 && Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 160) bright += 1;
+      }
+      return bright;
+    };
+    // 在绘制帧内读取，避开浏览器提交后清空的缓冲区。烟花位置、绽放时间有随机性。
+    let digits = 0;
+    let sparks = 0;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise(requestAnimationFrame);
+      digits = Math.max(digits, count(0.35, 0.05, 0.3, 0.19));
+      sparks = Math.max(sparks, count(0, 0.05, 0.22, 0.48));
+      if (digits > 100 && sparks > 50) break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return { digits, sparks };
+  });
+  check(`${label}夜空中央的编队数字可见`, lights.digits > 100, lights);
+  check(`${label}左侧夜空有烟花绽放`, lights.sparks > 50, lights);
+}
 const overlaps = (a, b) => a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
 
 async function firstOpen() {
   const { url, prefs } = await startDaemon('restore');
   const page = await open(url);
-  check('元旦第一次打开自动换上', await waitTheme(page, 'new-year-2027') && (await prefs()).color_theme === 'new-year-2027', await prefs());
-  await choice(page).waitFor({ timeout: 5000 });
+  // 界面先换色，保存完成后才出现选择按钮。等到这时再读 daemon 的配置。
+  await choice(page).waitFor({ timeout: 15000 });
+  const saved = await prefs();
+  check('元旦第一次打开自动换上', await themeOf(page) === 'new-year-2027' && saved.color_theme === 'new-year-2027', saved);
   check('右下角是还原旧主题和使用该主题', (await choice(page).locator('button').allTextContents()).join() === '还原旧主题,使用该主题');
   const box = await choice(page).boundingBox();
   check('首页 logo 换成主题色', await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === 'true');
@@ -127,6 +170,7 @@ async function firstOpen() {
   await page.waitForSelector('.ace-home-theme-scene > canvas[data-ready="true"]', { timeout: 15000 });
   await sleep(4300); await shot(page, 'first-2026');
   await sleep(4200); await shot(page, 'first-2027');
+  await checkSkyLights(page, '');
   check('系统要求减少动态效果时动画照样播', await moving(page));
   // 颜色值超过透明度的像素只在一部分电脑上看得见:1.0.68 天上的烟花和无人机全是这种,别的电脑上只剩水里的倒影。
   const pixels = await page.evaluate(async () => {
@@ -165,7 +209,7 @@ async function firstOpen() {
 
 async function keepAndPlay() {
   const { url, prefs } = await startDaemon('keep', { theme_effects: false, code_theme: 'light' });
-  const page = await open(url);
+  const page = await open(url, { floatTargets: false });
   await waitTheme(page, 'new-year-2027');
   await choice(page).getByText('使用该主题').click();
   await page.waitForSelector('.ace-home-theme-scene > canvas[data-ready="true"]', { timeout: 15000 });
@@ -176,6 +220,7 @@ async function keepAndPlay() {
   await page.mouse.click(420, 220);
   await sleep(1500);
   await shot(page, 'click-sky');
+  await checkSkyLights(page, '没有浮点颜色缓冲扩展时，');
   // 收侧栏:动画层与壁纸(外壳的 ::before)左边对齐。
   await page.locator('.ace-topbar button').first().click();
   await sleep(700);
@@ -335,7 +380,7 @@ async function fromSession() {
   check('回到首页右下角有两个按钮', await choice(page).locator('button').count() === 2);
   await choice(page).getByText('使用该主题').click();
   check('选过之后不再出现', await choice(page).count() === 0 && (await prefs()).color_theme === 'new-year-2027');
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await sleep(900);
   await page.getByText('外观', { exact: true }).first().click().catch(() => {});
   await sleep(900);
