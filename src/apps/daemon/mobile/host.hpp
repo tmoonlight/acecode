@@ -16,6 +16,7 @@ public:
 private:
     JoiningThread worker_;
     JoiningThread local_;
+    JoiningThread remote_;
 };
 } // namespace daemon
 } // namespace acecode

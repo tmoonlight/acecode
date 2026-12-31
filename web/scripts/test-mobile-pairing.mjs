@@ -60,7 +60,7 @@ try {
       window.__pairing.push(args);
       if (args.action === 'begin') return { state: 'opening', devices };
       if (args.action === 'status') {
-        return window.__paired ? { state: 'paired', devices } : { state: 'qr', invitation: { v: 1, host: 'h',
+        return window.__paired ? { state: 'paired', devices } : { state: 'qr', remote: !!window.__remote, invitation: { v: 1, host: 'h',
           relay: 'ace-lan://192.168.1.2:5000/mobile/v1', expires: Math.floor(Date.now() / 1000) + 180 } };
       }
       return { state: 'expired' };
@@ -87,6 +87,14 @@ try {
   check('选一个项目时重新签发只含它的二维码', true);
   const cancelled = await page.evaluate(() => window.__pairing.some((item) => item.action === 'cancel'));
   check('换范围时作废上一个二维码', cancelled);
+  await panel.getByRole('img', { name: '手机配对二维码' }).waitFor({ timeout: 8000 });
+  check('没有中继时写明同一局域网', (await panel.innerText()).includes('同一局域网')
+    && await panel.getByRole('switch', { name: '允许手机局域网连接' }).count() === 1, await panel.innerText());
+  await page.evaluate(() => { window.__remote = true; });
+  await panel.getByRole('button', { name: '刷新二维码' }).click();
+  await panel.getByRole('switch', { name: '允许手机连接', exact: true }).waitFor({ timeout: 5000 });
+  check('有中继时不再说只能同一局域网', !(await panel.innerText()).includes('局域网'), await panel.innerText());
+  await panel.screenshot({ path: path.join(artifacts, 'pairing-remote.png') });
 } finally {
   await browser?.close();
   daemon.kill();

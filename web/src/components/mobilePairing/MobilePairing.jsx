@@ -8,7 +8,7 @@ import { useMobilePairing, useRemoteAvailable } from './useMobilePairing.js';
 const secondary = 'rounded-lg border border-border px-4 h-8 text-[13px] hover:bg-surface-hi disabled:opacity-50';
 const primary = 'rounded-lg bg-accent px-4 h-8 text-[13px] text-white hover:opacity-90 disabled:opacity-50';
 
-function Invitation({ invitation, refresh }) {
+function Invitation({ invitation, remote, refresh }) {
   const qr = useMemo(() => qrSvgModel(JSON.stringify(invitation)), [invitation]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -24,7 +24,7 @@ function Invitation({ invitation, refresh }) {
       <path d={qr.path} fill="black" />
     </svg>
     <div className="flex items-center gap-1.5 text-[12px] text-fg-mute">
-      <span>{tr('同一局域网')}</span><span aria-hidden="true">·</span>
+      {!remote && <><span>{tr('同一局域网')}</span><span aria-hidden="true">·</span></>}
       <span className="tabular-nums">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span>
       <button type="button" className="p-1 rounded hover:bg-surface-hi hover:text-fg"
         aria-label={tr('刷新二维码')} onClick={refresh}><VsIcon name="refresh" size={14} /></button>
@@ -33,7 +33,7 @@ function Invitation({ invitation, refresh }) {
 }
 
 function PairingPanel({ workspace, projects, onSelect }) {
-  const { result, act, busy, devices, revoke, revokeError } = useMobilePairing(workspace);
+  const { result, remote, act, busy, devices, revoke, revokeError } = useMobilePairing(workspace);
   const { state } = result;
   const enabled = state !== 'disabled';
   const refresh = () => act('refresh');
@@ -49,7 +49,7 @@ function PairingPanel({ workspace, projects, onSelect }) {
     </label>
     {enabled && <div className="flex min-h-[164px] flex-col gap-2 items-center justify-center pt-4 text-center">
       {state === 'opening' ? <span role="status" aria-label={tr('正在连接')} className="ace-spinner" />
-        : state === 'qr' ? <Invitation invitation={result.invitation} refresh={refresh} />
+        : state === 'qr' ? <Invitation invitation={result.invitation} remote={remote} refresh={refresh} />
           : state === 'paired' ? <>
             <VsIcon name="check" size={28} className="text-accent" />
             <div className="font-medium">{tr('已配对')}</div>
@@ -78,7 +78,7 @@ function PairingPanel({ workspace, projects, onSelect }) {
     <button type="button" role="switch" aria-checked={enabled} disabled={busy}
       className="mt-4 pt-4 border-t border-border w-full flex justify-between items-center text-[13px] disabled:opacity-50"
       onClick={() => act(enabled ? 'disable' : 'enable')}>
-      {tr('允许手机局域网连接')}
+      {remote ? tr('允许手机连接') : tr('允许手机局域网连接')}
       <span aria-hidden="true" className={'w-9 h-[22px] rounded-full p-[3px] transition-colors ' + (enabled ? 'bg-accent' : 'bg-fg-mute')}>
         <span className={'block rounded-full w-4 h-4 bg-white shadow-sm transition-transform ' + (enabled ? 'translate-x-[14px]' : '')} />
       </span>
@@ -86,6 +86,7 @@ function PairingPanel({ workspace, projects, onSelect }) {
   </>;
 }
 
+// remote = 电脑配置了公网中继,同一个二维码在外面也能扫、能连。
 // 空的授权范围 = 电脑侧栏里的全部项目与任务,以后新增的项目也包括在内。
 export function MobilePairing({ workspaces, onBeforeOpen }) {
   const anchorRef = useRef(null);

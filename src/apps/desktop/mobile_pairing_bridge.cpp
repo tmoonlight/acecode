@@ -15,9 +15,11 @@ Json respond(const std::string& req, const std::string& home) {
     if (!identifier(id,32)) return {{"state","error"}};
     Database db(home, Database::Scope::LocalNetwork);
     LocalPairing local(db);
+    // Phones reach this computer from anywhere, not only at home.
+    const bool remote = !local.remote().empty();
     if (action == "disable") {
         Grants(db).disable();
-        return {{"state","disabled"}};
+        return {{"state","disabled"},{"remote",remote}};
     }
     if (action == "cancel") {
         local.cancel(id);
@@ -30,6 +32,7 @@ Json respond(const std::string& req, const std::string& home) {
     if (action == "begin") {
         auto result = local.begin(id,flag(request,"enable"),now());
         result["devices"] = local.devices();
+        result["remote"] = remote;
         return result;
     }
     if (action == "status") {
@@ -44,7 +47,9 @@ Json respond(const std::string& req, const std::string& home) {
             if (!project || !project->desktop_visible) return {{"state","workspace"}};
             paths.push_back(project->cwd);
         }
-        return local.status(id,paths,now());
+        auto result = local.status(id,paths,now());
+        result["remote"] = remote;
+        return result;
     }
     return {{"state","error"}};
 }

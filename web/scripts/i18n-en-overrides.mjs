@@ -3495,6 +3495,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '撤销授权': 'Revoke',
   '撤销失败，请重试': 'Could not revoke. Try again',
   '允许手机局域网连接': 'Allow phones on the local network',
+  '允许手机连接': 'Allow phones to connect',
   '手机远程控制': 'Phone remote control',
   '手机配对': 'Phone pairing',
 });

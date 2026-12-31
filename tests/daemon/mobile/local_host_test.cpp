@@ -313,6 +313,52 @@ TEST_F(MobileLocalHost, FileChangeIsApprovedFromThePhone) {
     EXPECT_TRUE(std::filesystem::exists(file));
 }
 
+// 触发场景:自己的电脑配了公网中继,手机在外面扫电脑上那张码,帧经中继转进来;电脑的默认权限是 YOLO。
+// 期望行为:扫一次就配对、不核对短码,看到的与在家时一样(含完全访问权限的会话),也有输入框那批功能;电脑把
+// 在家的地址和中继地址一起告诉手机,而且不会被标成「云电脑」。以前走中继要么是窄授权(默认 YOLO 时根本不连),
+// 要么得把自己的电脑登记成云电脑。
+TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
+    store(project, "s1");
+    store(project, "s2", [](SessionMeta& meta) { meta.permission_mode = "yolo"; });
+    registry->set_default_permission_mode(PermissionMode::Yolo);
+    const std::string away = "wss://relay.test/mobile/v1";
+    LocalPairing local(*database);
+    local.setRemote(away, randomId(32));
+    const auto screen = randomId();
+    local.begin(screen, false, now());
+    local.announce({{"relay", "ace-lan://192.168.1.2:8888/mobile/v1"}, {"name", "Studio"}});
+    ASSERT_TRUE(local.publish(now()));
+    const auto invitation = local.status(screen, {}, now()).at("invitation");
+    EXPECT_EQ(invitation.at("endpoints"), Json::array({away}));
+    EXPECT_FALSE(invitation.contains("cloud"));
+
+    // 中继只加一个连接编号,其余原样转发。
+    HostRouter router(*database, database->get("config"), [this](const Json& grant) {
+        return std::make_unique<SessionBridge>(services(), grant);
+    });
+    const auto route = randomId();
+    const auto relayed = [&](Json frame) {
+        frame["route"] = route;
+        return router.receive(frame);
+    };
+    const auto ask = [&](PhoneTransport& phone, const Json& request) {
+        const auto out = relayed(phone.send(request));
+        return out.empty() ? Json::object() : phone.receive(text(out.at(0), "packet"));
+    };
+    PhoneTransport phone(Identity::generate());
+    phone.confirm(text(relayed(phone.connect(text(invitation, "host"), text(invitation, "key"))).at(0), "packet"));
+    auto greeting = hello();
+    greeting["invite"] = invitation.at("invite");
+    const auto welcome = ask(phone, greeting);
+    ASSERT_EQ(text(welcome, "type"), "welcome") << welcome.dump();
+    EXPECT_EQ(welcome.at("endpoints"), Json::array({"ace-lan://192.168.1.2:8888/mobile/v1", away}));
+    EXPECT_TRUE(allowed(welcome, "composer") && allowed(welcome, "permission") && allowed(welcome, "desk"));
+    const auto catalog = ask(phone, {{"type", "list"}});
+    ASSERT_EQ(catalog.at("sessions").size(), 2u) << catalog.dump();
+    EXPECT_EQ(text(find(catalog.at("sessions"), "s2"), "mode"), "yolo");
+    EXPECT_EQ(text(local.status(screen, {}, now()), "state"), "paired");
+}
+
 // 手机那一端:真实的 TCP 连接 + 加密通道 + 共用核心,和 iPhone 走同一份 C++ 代码。
 class Phone {
 public:

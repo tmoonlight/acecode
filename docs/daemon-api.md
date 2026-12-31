@@ -39,6 +39,21 @@ Local grants live in `mobile/lan.sqlite`. The port is kept, and every
 connection tells the phone the computer's name, current address and
 `<host>.local` address, so a new IP address does not require another scan.
 
+The same phones can reach the computer away from home through a relay:
+`ace-mobile-admin remote <wss-url> <secret-file>` stores the address in
+`mobile/lan.sqlite`, `remote off` removes it, and a running daemon follows
+either within a second (`src/apps/daemon/mobile/relay.cpp`). There is still one
+QR code, one scan and one grant. The invitation and every `welcome` name the
+relay in `endpoints`, the phone tries the private address and the relay at the
+same time and keeps the first that completes the handshake, so a phone paired
+earlier learns the relay by connecting once. Scope, permission modes and
+features do not depend on the way in, and the default permission mode of the
+computer does not matter. The daemon registers only while a phone is authorized
+or a QR code is open, and `mobile/remote.lock` lets one daemon per data
+directory speak for the computer. The pairing dialog receives `remote: true`,
+and its switch closes both ways. This is the user's own computer: it is never
+marked `cloud`, which phones use for the icon of a cloud computer.
+
 A phone on the local network sees what the desktop sidebar shows: the session
 catalog is `WebServer::session_outline` (`src/apps/web/session_outline.cpp`),
 built from the same pages as `/session-sidebar`, with projects, tasks without a
@@ -63,11 +78,11 @@ sends. A narrow relay grant is offered none of it, and text such as
 `/sandbox off` from it stays an ordinary message.
 
 Launching with `--dangerous`
-disables the mobile host. Phones that connect through a public relay keep the
-narrower first-release policy: no Yolo or scheduled sessions, new sessions in
-default mode.
+disables the mobile host. Phones paired through `ace-mobile-admin enable` and
+`invite`, the first kind of relay pairing, keep the narrower first-release
+policy: no Yolo or scheduled sessions, new sessions in default mode.
 
-For public relay connections a local administrator must configure a relay
+For that kind a local administrator must configure a relay
 and issue an invitation. The existing loopback listener, remote Web
 proxy and sharing endpoints retain their own credentials and policies.
 No mobile management HTTP route is added.
