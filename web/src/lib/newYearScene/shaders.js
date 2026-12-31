@@ -231,7 +231,7 @@ void main() {
   vec3 dawn = vec3(1.0, 0.42, 0.24) * band * 0.34 + vec3(1.0, 0.72, 0.46) * core * 0.42;
   add += dawn * u_dawn * sky;
 
-  float alpha = 0.0;
+  vec3 target = base + add;
   if (water > 0.004) {
     float depth = clamp((photo.y - u_horizon) / (1.0 - u_horizon), 0.0, 1.0);
     // Ripples are large up close and fine far away.
@@ -256,11 +256,18 @@ void main() {
     float glint = smoothstep(0.34, 0.78, n1 * 0.6 + n2 * 0.4);
     refl = shoulder(refl * 0.34) * (0.3 + glint * 1.25) * (1.0 - depth * 0.55);
     surface += vec3(1.0, 0.50, 0.30) * u_dawn * exp(-dx * dx * 3.2) * exp(-depth * 4.5) * (0.12 + glint * 0.42);
-    alpha = water;
-    outColor = vec4((surface + refl * quiet) * water + add, alpha);
-  } else {
-    outColor = vec4(add, 0.0);
+    target = mix(target, surface + refl * quiet + add, water);
   }
-  outColor.rgb += (hash(px + fract(u_time)) - 0.5) / 255.0 * step(0.002, dot(outColor.rgb, vec3(1.0)));
+  if (dot(abs(target - base), vec3(1.0)) > 0.002) target += (hash(px + fract(u_time)) - 0.5) / 255.0;
+  target = clamp(target, 0.0, 1.0);
+
+  // The wallpaper lies under this canvas. Emit the smallest alpha that turns it into the target
+  // color as regular premultiplied output (rgb <= alpha). Light with alpha 0 looks the same where
+  // the compositor simply adds it, but other machines drop it and the sky stays empty.
+  vec3 raise = (target - base) / max(1.0 - base, 1e-3);
+  vec3 lower = (base - target) / max(base, 1e-3);
+  vec3 need = max(raise, lower);
+  float alpha = clamp(max(max(need.r, max(need.g, need.b)), water), 0.0, 1.0);
+  outColor = vec4(clamp(target - base * (1.0 - alpha), 0.0, alpha), alpha);
 }
 `;

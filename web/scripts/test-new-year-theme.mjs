@@ -5,7 +5,7 @@
 // ACE_PLAYWRIGHT_MODULE / ACE_CHROMIUM_EXECUTABLE select optional browser tools.
 //   1. 元旦当天第一次打开:自动换上、首页右下角有「还原旧主题」「使用该主题」;没点就刷新,按钮还在;
 //      点「还原旧主题」回到原来的主题且不再出现;点「使用该主题」保留主题、按钮消失;节日过后第一次打开不换;
-//   2. 关掉「天气效果」动画照样播;离开首页就停,回来直接是 2027;点夜空放一朵;换成别的主题后画布拆掉;
+//   2. 天上的光不依赖显卡把透明像素叠加上去;关掉「天气效果」动画照样播;离开首页就停,回来直接是 2027;点夜空放一朵;换成别的主题后画布拆掉;
 //   3. 项目、模型、权限、加号、斜杠菜单都不被输入框的几个图层盖住;窄窗口里按钮不压建议卡片;
 //   4. 收起侧栏后动画层与壁纸对齐;输入框文字和占位提示的位置与别的主题一致;
 //   5. 直接打开某个会话时(升级后回到上次会话)同样换上,不弹提示,回到首页右下角才有那两个按钮;
@@ -78,6 +78,13 @@ const browser = await chromium.launch({ headless: true, ...launchOptions, args: 
 async function open(url, { date = '2027-01-01T09:00:00', width = 1600, height = 960, reducedMotion = 'reduce', ready = '.ace-home-composer' } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
   await withoutAccount(context);
+  // 读得到画布上最后一帧。
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function contextWithBuffer(type, options) {
+      return getContext.call(this, type, type === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options);
+    };
+  });
   await context.addInitScript((start) => {
     const RealDate = Date;
     const shift = new RealDate(start).getTime() - RealDate.now();
@@ -121,6 +128,25 @@ async function firstOpen() {
   await sleep(4300); await shot(page, 'first-2026');
   await sleep(4200); await shot(page, 'first-2027');
   check('系统要求减少动态效果时动画照样播', await moving(page));
+  // 颜色值超过透明度的像素只在一部分电脑上看得见:1.0.68 天上的烟花和无人机全是这种,别的电脑上只剩水里的倒影。
+  const pixels = await page.evaluate(async () => {
+    const canvas = document.querySelector('.ace-home-theme-scene > canvas');
+    const gl = canvas.getContext('webgl2');
+    await new Promise(requestAnimationFrame);
+    const data = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    let illegal = 0;
+    let sky = 0;
+    for (let at = 0; at < data.length; at += 4) {
+      const light = Math.max(data[at], data[at + 1], data[at + 2]);
+      if (light > data[at + 3] + 1) illegal += 1;
+      // readPixels 从下往上:后四分之一是画面顶部,2027 在那里。
+      if (at > data.length * 0.75 && light > 120 && data[at + 3] > 120) sky += 1;
+    }
+    return { illegal, sky };
+  });
+  check('天上的光带着足够的透明度', pixels.illegal === 0 && pixels.sky > 500, pixels);
   await page.reload();
   await choice(page).waitFor({ timeout: 10000 }).catch(() => {});
   check('没点按钮就重开,按钮还在', await choice(page).count() === 1 && await themeOf(page) === 'new-year-2027');
