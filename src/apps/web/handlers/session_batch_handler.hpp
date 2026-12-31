@@ -20,7 +20,7 @@ inline constexpr const char* kNoWorkspacePinScope = "__no_workspace__";
 // 单次请求的上限。侧栏一屏最多几百行,超过就是异常请求。
 inline constexpr std::size_t kMaxSessionBatchItems = 500;
 
-enum class SessionBatchAction { Pin, Unpin, Archive, Unarchive, Read, Unread };
+enum class SessionBatchAction { Pin, Unpin, Archive, Unarchive, Purge, Read, Unread };
 
 struct SessionBatchItem {
     std::string session_id;

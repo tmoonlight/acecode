@@ -62,6 +62,7 @@ function sessionAndWorkspaceActionIds() {
   for (const pinned of [false, true]) {
     for (const unread of [false, true]) {
       for (const item of buildDesktopContextMenuItems({
+        sidebarSession: true,
         sessionTarget: {
           type: 'session', sessionId: 's1', workspaceHash: 'w1', title: 'T',
           sessionPath: 'C:/p/s1.jsonl', pinned, unread, canArchive: true,

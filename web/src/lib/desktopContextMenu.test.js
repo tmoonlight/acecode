@@ -309,6 +309,30 @@ test('未置顶会话目标显示会话动作', () => {
   );
 });
 
+test('侧栏在归档下方提供红色删除，确认时显示目标标题且不改变归档', () => {
+  const row = elementFor(SESSION_PIN_TARGET_SELECTOR, {
+    'data-desktop-session-id': 's1',
+    'data-desktop-session-workspace': 'w1',
+    'data-desktop-session-title': '测试会话',
+    'data-desktop-session-archive': 'true',
+  });
+  const sessionTarget = sessionTargetFromElement(row);
+  for (const allowNativeActions of [false, true]) {
+    const header = buildDesktopContextMenuItems({ sessionTarget, allowNativeActions });
+    assert.ok(!ids(header).includes(DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION));
+    const items = buildDesktopContextMenuItems({ sessionTarget, allowNativeActions, sidebarSession: true });
+    const index = ids(items).indexOf(DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION);
+    assert.ok(index >= 0);
+    assert.equal(items[index].confirm, '');
+    const remove = items[index + 1];
+    assert.equal(remove.id, DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION);
+    assert.equal(remove.target, sessionTarget);
+    assert.equal(remove.danger, true);
+    assert.equal(remove.separatorBefore, false);
+    assert.match(remove.confirm, /测试会话.*不可撤销/);
+  }
+});
+
 test('尚未落盘的会话仍可打开所属工作区', () => {
   const explorer = buildDesktopContextMenuItems({
     sessionTarget: { sessionId: 's1', title: 'T', workspacePath: 'C:/repo', sessionPath: '' },

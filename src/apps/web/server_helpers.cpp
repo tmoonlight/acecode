@@ -1966,7 +1966,7 @@ crow::response WebServer::Impl::set_session_archive_state(
     return with_cors(req, std::move(r));
 }
 
-WebServer::Impl::SessionArchiveOutcome WebServer::Impl::apply_session_archive_state(
+WebServer::Impl::SessionMutationOutcome WebServer::Impl::apply_session_archive_state(
     const acecode::desktop::WorkspaceMeta& ws,
     const std::string& id,
     bool archived) {
@@ -2010,11 +2010,21 @@ crow::response WebServer::Impl::purge_session_data(
     const crow::request& req,
     const acecode::desktop::WorkspaceMeta& ws,
     const std::string& id) {
-    const auto error_response = [this, &req](int status, const std::string& message) {
-        crow::response r(status);
-        r.body = json{{"error", message}}.dump();
+    const auto outcome = apply_session_purge(ws, id, SessionPurgeScope::Archived);
+    crow::response r(outcome.status);
+    if (outcome.status != 204) {
+        r.body = outcome.body.dump();
         r.add_header("Content-Type", "application/json");
-        return with_cors(req, std::move(r));
+    }
+    return with_cors(req, std::move(r));
+}
+
+WebServer::Impl::SessionMutationOutcome WebServer::Impl::apply_session_purge(
+    const acecode::desktop::WorkspaceMeta& ws,
+    const std::string& id,
+    SessionPurgeScope scope) {
+    const auto error_response = [](int status, const std::string& message) {
+        return SessionMutationOutcome{status, json{{"error", message}}};
     };
 
     const bool valid_id = !id.empty() && id.size() <= 64 &&
@@ -2031,37 +2041,51 @@ crow::response WebServer::Impl::purge_session_data(
         return error_response(503, "session client unavailable");
     }
 
-    const auto maybe_meta = find_session_meta_for_workspace(ws, id);
-    if (!maybe_meta.has_value()) {
+    auto maybe_meta = scope == SessionPurgeScope::SidebarTask
+        ? find_no_workspace_session_meta(id) : find_session_meta_for_workspace(ws, id);
+    std::string project_dir;
+    if (deps.session_registry) {
+        if (auto entry = deps.session_registry->acquire(id)) {
+            // 空任务还没有 meta 文件，侧栏已能从注册表列出它。
+            if (!maybe_meta && scope == SessionPurgeScope::SidebarTask && entry->no_workspace) {
+                auto& task = maybe_meta.emplace();
+                task.id = id;
+                task.no_workspace = true;
+                task.cwd = entry->cwd;
+                task.parent_session_id = entry->parent_session_id;
+            }
+            if (!maybe_meta || entry->no_workspace != maybe_meta->no_workspace ||
+                (!entry->no_workspace && !session_entry_matches_workspace(*entry, ws))) {
+                return error_response(409, "session is open in another workspace");
+            }
+            if (entry->loop && entry->loop->is_busy()) {
+                return error_response(409, "session is busy; abort it first");
+            }
+            // 进入工作树后，执行目录可能与会话存储目录不同。
+            if (entry->sm) project_dir = entry->sm->current_project_dir();
+        }
+    }
+    // 工作区查询会兼容查找无工作区任务。侧栏删除只能命中用户确认的行。
+    if (!maybe_meta || maybe_meta->id != id ||
+        (scope == SessionPurgeScope::SidebarWorkspace && maybe_meta->no_workspace)) {
         return error_response(404, "session not found");
     }
-    const SessionMeta meta = *maybe_meta;
+    const auto& meta = *maybe_meta;
     if (!meta.parent_session_id.empty()) {
         return error_response(409, "subagent sessions are deleted together with their main session");
     }
-    if (!meta.archived) {
+    if (scope == SessionPurgeScope::Archived && !meta.archived) {
         return error_response(409, "session must be archived before permanent deletion");
     }
-
-    if (deps.session_registry) {
-        if (auto entry = deps.session_registry->acquire(id)) {
-            const bool same_workspace = entry->no_workspace
-                ? meta.no_workspace
-                : session_entry_matches_workspace(*entry, ws);
-            if (same_workspace && entry->loop && entry->loop->is_busy()) {
-                return error_response(409, "session is busy; abort it first");
-            }
-        }
+    if (scope != SessionPurgeScope::Archived && meta.archived) {
+        return error_response(409, "session is already archived");
     }
 
-    const std::string storage_cwd = meta.no_workspace
-        ? meta.cwd
-        : (meta.archived
-            ? ws.cwd
-            : (meta.cwd.empty() ? ws.cwd : meta.cwd));
     // 工作区自己的会话走登记的目录(文件夹被删后按 cwd 重算会指到别处,删不到文件)。
-    const auto project_dir = !meta.no_workspace && storage_cwd == ws.cwd
-        ? workspace_project_dir(ws) : SessionStorage::get_project_dir(storage_cwd);
+    if (project_dir.empty()) {
+        project_dir = meta.no_workspace
+            ? SessionStorage::get_project_dir(meta.cwd) : workspace_project_dir(ws);
+    }
 
     // Child sessions (spawn_subagent tasks, every mesh agent of the tree) have
     // no lifecycle of their own: they go together with their main session.
@@ -2111,9 +2135,9 @@ crow::response WebServer::Impl::purge_session_data(
         global_session_search->invalidate_project(ws.hash);
     }
 
-    LOG_INFO("[web] permanently deleted archived session " + id + " with " +
+    LOG_INFO("[web] permanently deleted session " + id + " with " +
              std::to_string(doomed.size() - 1) + " subagent session(s)");
-    return with_cors(req, crow::response(204));
+    return {204, nullptr};
 }
 
 crow::response WebServer::Impl::session_input_draft_response(

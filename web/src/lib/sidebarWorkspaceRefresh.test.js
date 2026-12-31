@@ -6,6 +6,9 @@ import { parseSync } from '@babel/core';
 import * as workspaceSessions from './sidebarWorkspaceSessions.js';
 import * as sidebarSessions from './sidebarSessions.js';
 import * as sidebarTree from './sidebarSessionTree.js';
+import * as sessionBatch from './sidebarSessionBatch.js';
+import { sidebarSessionLoadKey } from './sidebarSessionLoadPool.js';
+import { sidebarSelectionKey } from './sidebarSessionSelection.js';
 import * as pinnedSessions from './pinnedSessions.js';
 import * as auxiliaryFetch from './sidebarAuxiliaryFetch.js';
 import { createSidebarTaskListPoll } from './sidebarTaskListPoll.js';
@@ -497,6 +500,58 @@ test('archive replaces a compact page atomically and rejects a pre-archive polli
   assert.ok(state.sessions.every(session => session.id !== 'session-0'));
   assert.equal(state.totals.get('w'), 19);
   assert.equal(state.retainedSyncs.length, 0, 'discarded refresh must not release current status subscriptions');
+});
+
+test('multi-select purge confirms once, removes only successes and retains failed rows', async () => {
+  const { context, state, requests } = fixture();
+  const selected = state.sessions.slice(0, 2).map(session => ({
+    session, key: sidebarSelectionKey(session), pinned: false,
+  }));
+  const calls = [], toasts = [], badges = [], homes = [];
+  let menu, retained;
+  Object.assign(context, sessionBatch, {
+    sidebarSessionLoadKey, sidebarScrollRef: { current: { contains: () => true } },
+    sessionLoadPoolRef: { current: null }, sessionSelectionIntentRef: { current: null },
+    manualUnreadActiveRef: { current: '' }, manualUnreadRevisionRef: { current: 0 },
+    treeNavigationRef: { current: { sessionId: 'session-0', workspaceHash: 'w' } },
+    statusBySession: new Map(), mergeSessionStatus: row => row,
+    sessionSelection: { entries: () => selected, retain: keys => { retained = [...keys]; } },
+    clearSessionHover() {}, openDesktopContextMenu: options => { menu = options.leadingItems; },
+    toast: value => toasts.push(value), onOpenHome: value => homes.push(value),
+    notifyArchiveChanged() {}, setWorkspaceStatusMembers() {},
+  });
+  context.desktopTaskbarBadge.removeSession = id => badges.push(id);
+  context.api.batchSessions = async (action, items) => {
+    calls.push({ action, items });
+    return { results: [{ ...items[0], ok: true }, { ...items[1], ok: false, error: 'busy' }] };
+  };
+  for (const name of ['applySessionBatchPins', 'finishSessionBatchRemoval', 'runSessionBatch', 'handleSelectionContextMenu']) {
+    installCallback(context, name);
+  }
+  context.handleSelectionContextMenu({ detail: {
+    name: 'sidebar-session-selection',
+    element: { dataset: { sidebarSelectionKey: selected[0].key }, querySelector: () => null },
+  } });
+  const [archive, remove] = menu.slice(-2);
+  assert.equal(archive.label, '归档 (2)');
+  assert.equal(remove.label, '删除 (2)');
+  assert.equal(remove.danger, true);
+  assert.match(remove.confirm, /2 个会话.*不可撤销/);
+  assert.equal(calls.length, 0);
+  const pending = remove.onSelect();
+  await nextTask();
+  assert.deepEqual(calls, [{ action: 'purge', items: sessionBatch.sessionBatchItems('purge', selected) }]);
+  assert.equal(requests.length, 1);
+  requests[0].resolve(state.sessions.slice(1));
+  await pending;
+  assert.deepEqual(badges, ['session-0']);
+  assert.equal(homes[0].hash, 'w');
+  assert.equal(state.sessions[0].id, 'session-1');
+  assert.deepEqual(retained, [selected[1].key]);
+  assert.equal(toasts[0].kind, 'err');
+  assert.match(toasts[0].text, /已删除 1 个会话，1 个删除失败/);
+  assert.equal(toasts[0].actions, undefined);
+  assert.equal(context.archiveOperationsRef.current.size, 0);
 });
 
 test('concurrent archives keep the newest page when their responses arrive out of order', async () => {

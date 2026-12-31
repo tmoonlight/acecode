@@ -3,7 +3,7 @@
 // 选 20 个会话置顶就是 40 个请求;现在一次请求,服务端合并落盘。
 import { NO_WORKSPACE_PIN_SCOPE, normalizePinnedIds, normalizePinnedOrderItems, sessionPinScope } from './pinnedSessions.js';
 
-export const SESSION_BATCH_ACTIONS = Object.freeze(['pin', 'unpin', 'archive', 'unarchive', 'read', 'unread']);
+export const SESSION_BATCH_ACTIONS = Object.freeze(['pin', 'unpin', 'archive', 'unarchive', 'purge', 'read', 'unread']);
 
 function sessionIdOf(session = {}) {
   return String(session?.id || session?.session_id || session?.sessionId || '');

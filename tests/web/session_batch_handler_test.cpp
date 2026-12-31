@@ -67,6 +67,22 @@ TEST(SessionBatchHandler, SameIdInDifferentScopesIsNotADuplicate) {
     EXPECT_EQ(request.items.size(), 2u);
 }
 
+TEST(SessionBatchHandler, PurgeRequiresExplicitUnambiguousScope) {
+    SessionBatchRequest request;
+    std::string error;
+    const auto parse = [&](const json& item) {
+        return parse_session_batch_request(
+            json{{"action", "purge"}, {"items", json::array({item})}}, request, error);
+    };
+    EXPECT_FALSE(parse(json{{"session_id", "a"}}));
+    EXPECT_FALSE(parse(json{{"session_id", "a"}, {"workspace_hash", "ws"}, {"no_workspace", true}}));
+    ASSERT_TRUE(parse(json{{"session_id", "a"}, {"workspace_hash", "ws"}})) << error;
+    EXPECT_EQ(request.action, SessionBatchAction::Purge);
+    EXPECT_STREQ(acecode::web::session_batch_action_name(request.action), "purge");
+    ASSERT_TRUE(parse(json{{"session_id", "a"}, {"no_workspace", true}})) << error;
+    EXPECT_TRUE(request.items.front().no_workspace);
+}
+
 // 场景:客户端发来未知动作、空列表、非法 id(含路径分隔符)或超过上限的条目数。
 // 期望:全部解析失败并给出错误文案,路由据此回 400,不碰任何磁盘状态。
 TEST(SessionBatchHandler, RejectsInvalidRequests) {

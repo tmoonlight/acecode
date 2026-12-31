@@ -6443,6 +6443,86 @@ TEST(WebServerHttp, SessionBatchArchiveUnpinsAndUnarchiveRestores) {
     EXPECT_TRUE(has_session(s2));
 }
 
+TEST(WebServerHttp, SessionBatchPurgeDeletesOnlySelectedMainSessionsAndTheirChildren) {
+    WebServerFixture fx;
+    const auto hash = acecode::compute_cwd_hash(fx.cwd);
+    const auto main = create_batch_test_session(fx, hash);
+    const auto task = create_batch_test_session(fx, "");
+    const auto keep = create_batch_test_session(fx, hash);
+    for (const auto& id : {main, task, keep}) {
+        auto entry = fx.registry->acquire(id);
+        ASSERT_TRUE(entry && entry->sm);
+        ASSERT_EQ(entry->sm->ensure_active_session_id(), id);
+    }
+    const auto task_dir = acecode::SessionStorage::get_project_dir(
+        acecode::no_workspace_session_cwd(task, fx.no_workspace_cache_root.string()));
+    const auto meta_exists = [](const std::string& dir, const std::string& id) {
+        return std::filesystem::exists(path_from_utf8(acecode::SessionStorage::meta_path(dir, id)));
+    };
+    ASSERT_TRUE(meta_exists(fx.project_dir, main));
+    ASSERT_TRUE(meta_exists(task_dir, task));
+    acecode::SessionMeta child;
+    child.id = "batch-child";
+    child.cwd = fx.cwd;
+    child.parent_session_id = main;
+    acecode::SessionStorage::write_meta(
+        acecode::SessionStorage::meta_path(fx.project_dir, child.id), child);
+    const auto pins = post_session_batch(fx, "pin", json::array({
+        batch_ws_item(hash, main), batch_task_item(task), batch_ws_item(hash, keep),
+    }));
+    ASSERT_EQ(json::parse(pins.text).at("succeeded"), 3) << pins.text;
+
+    // 错误作用域不能走兼容查找，子会话不能单独删除。
+    const auto rejected = post_session_batch(fx, "purge", json::array({
+        batch_ws_item(hash, task), batch_task_item(main), batch_ws_item(hash, child.id),
+    }));
+    ASSERT_EQ(rejected.status_code, 200) << rejected.text;
+    EXPECT_EQ(json::parse(rejected.text).at("failed"), 3);
+    EXPECT_TRUE(meta_exists(fx.project_dir, main));
+    EXPECT_TRUE(meta_exists(task_dir, task));
+    EXPECT_TRUE(meta_exists(fx.project_dir, child.id));
+
+    const auto purge = post_session_batch(fx, "purge", json::array({
+        batch_ws_item(hash, main), batch_ws_item(hash, "missing"), batch_task_item(task),
+    }));
+    ASSERT_EQ(purge.status_code, 200) << purge.text;
+    const auto body = json::parse(purge.text);
+    EXPECT_EQ(body.at("succeeded"), 2) << purge.text;
+    EXPECT_EQ(body.at("failed"), 1);
+    EXPECT_FALSE(body["results"][1].value("ok", true));
+    EXPECT_FALSE(meta_exists(fx.project_dir, main));
+    EXPECT_FALSE(meta_exists(fx.project_dir, child.id));
+    EXPECT_FALSE(meta_exists(task_dir, task));
+    EXPECT_FALSE(fx.registry->acquire(main));
+    EXPECT_FALSE(fx.registry->acquire(task));
+    EXPECT_TRUE(meta_exists(fx.project_dir, keep));
+    ASSERT_EQ(body.at("pinned_scopes").size(), 2u);
+    EXPECT_EQ(body["pinned_scopes"][0]["session_ids"], json::array({keep}));
+    EXPECT_TRUE(body["pinned_scopes"][1]["session_ids"].empty());
+    ASSERT_EQ(body.at("pinned_order").at("items").size(), 1u);
+    EXPECT_EQ(body["pinned_order"]["items"][0]["session_id"], keep);
+
+    const auto single = json::array({batch_ws_item(hash, keep)});
+    ASSERT_EQ(post_session_batch(fx, "archive", single).status_code, 200);
+    const auto stale = post_session_batch(fx, "purge", single);
+    EXPECT_EQ(json::parse(stale.text).at("failed"), 1);
+    EXPECT_TRUE(meta_exists(fx.project_dir, keep));
+}
+
+TEST(WebServerHttp, SessionBatchPurgeAcceptsNewSessionsBeforeFirstMessage) {
+    WebServerFixture fx;
+    const auto hash = acecode::compute_cwd_hash(fx.cwd);
+    const auto main = create_batch_test_session(fx, hash);
+    const auto task = create_batch_test_session(fx, "");
+    const auto purge = post_session_batch(fx, "purge", json::array({
+        batch_ws_item(hash, main), batch_task_item(task),
+    }));
+    ASSERT_EQ(purge.status_code, 200) << purge.text;
+    EXPECT_EQ(json::parse(purge.text).at("succeeded"), 2) << purge.text;
+    EXPECT_FALSE(fx.registry->acquire(main));
+    EXPECT_FALSE(fx.registry->acquire(task));
+}
+
 // 场景:批量标记未读,再批量标记已读(工作区会话与无工作区任务混合)。
 // 期望:每项结果都带回最新状态载荷,未读后 attention_state=unread,已读后恢复 read。
 TEST(WebServerHttp, SessionBatchMarksReadAndUnreadWithStatuses) {

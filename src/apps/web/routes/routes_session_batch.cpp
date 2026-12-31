@@ -1,5 +1,5 @@
 // routes_session_batch.cpp — 侧栏多选批量操作 POST /api/session-batch。
-// 置顶 / 取消置顶 / 归档 / 取消归档 / 已读 / 未读一次请求做完:每个置顶文件、
+// 置顶 / 取消置顶 / 归档 / 取消归档 / 删除 / 已读 / 未读一次请求做完:每个置顶文件、
 // 全局置顶顺序文件、每个 workspace 的 attention 文件各只写一次。单项失败不影响
 // 其它项,整体仍回 200,逐项结果在 results 里。协议见 docs/daemon-api.md。
 #ifdef DELETE
@@ -188,8 +188,10 @@ crow::response WebServer::Impl::handle_session_batch(const crow::request& req) {
             break;
         }
         case SessionBatchAction::Archive:
+        case SessionBatchAction::Purge:
         case SessionBatchAction::Unarchive: {
             const bool archive = batch.action == SessionBatchAction::Archive;
+            const bool purge = batch.action == SessionBatchAction::Purge;
             for (std::size_t i = 0; i < items.size(); ++i) {
                 const auto& item = items[i];
                 // 与单项路由相同:无工作区任务与未知工作区走兼容 workspace。
@@ -204,20 +206,23 @@ crow::response WebServer::Impl::handle_session_batch(const crow::request& req) {
                     mark_failed(results[i], "workspace not found");
                     continue;
                 }
-                auto outcome = apply_session_archive_state(*ws, item.session_id, archive);
-                if (outcome.status != 200) {
-                    mark_failed(results[i], outcome.body.value("error", std::string("archive failed")));
+                auto outcome = purge
+                    ? apply_session_purge(*ws, item.session_id, item.no_workspace
+                        ? SessionPurgeScope::SidebarTask : SessionPurgeScope::SidebarWorkspace)
+                    : apply_session_archive_state(*ws, item.session_id, archive);
+                if (outcome.status != (purge ? 204 : 200)) {
+                    mark_failed(results[i], outcome.body.at("error").get<std::string>());
                     continue;
                 }
-                results[i]["session"] = std::move(outcome.body);
+                if (!purge) results[i]["session"] = std::move(outcome.body);
             }
-            if (!archive) break;
-            // 已归档的会话从置顶里移除:每个作用域一次写盘,全局顺序一次写盘。
+            if (!archive && !purge) break;
+            // 已归档或删除的会话从置顶里移除:每个作用域一次写盘,全局顺序一次写盘。
             std::vector<PinnedSessionOrderItem> order_items;
-            const auto archived_ok = [&results](std::size_t i) {
+            const auto removed_ok = [&results](std::size_t i) {
                 return results[i].value("ok", false);
             };
-            for (const auto& [scope, indexes] : group_by_pin_scope(items, archived_ok)) {
+            for (const auto& [scope, indexes] : group_by_pin_scope(items, removed_ok)) {
                 std::filesystem::path path;
                 std::function<std::vector<std::string>(const std::vector<std::string>&)> available;
                 if (!pin_scope_store(scope, path, available)) continue;
@@ -231,8 +236,8 @@ crow::response WebServer::Impl::handle_session_batch(const crow::request& req) {
                 if (next != state.session_ids) {
                     std::string error;
                     if (!write_pinned_sessions_state(path, PinnedSessionsState{next}, &error)) {
-                        // 归档已经成功;残留的置顶会在下次读取时按归档状态剪掉。
-                        LOG_WARN("[web] session batch archive failed to unpin: " + error);
+                        // 残留的置顶会在下次读取时剪掉。
+                        LOG_WARN("[web] session batch failed to unpin: " + error);
                         continue;
                     }
                 }

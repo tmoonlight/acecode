@@ -649,15 +649,18 @@ struct WebServer::Impl {
                                               const acecode::desktop::WorkspaceMeta& ws,
                                               const std::string& id,
                                               bool archived);
-    // 归档 / 取消归档的核心逻辑,单项路由与批量接口共用。body 成功时是会话 meta,
-    // 失败时是 {"error": ...}。
-    struct SessionArchiveOutcome {
+    // 单项路由与批量接口共用。归档返回会话 meta，删除返回 204，失败返回 {"error": ...}。
+    struct SessionMutationOutcome {
         int status = 200;
         nlohmann::json body;
     };
-    SessionArchiveOutcome apply_session_archive_state(const acecode::desktop::WorkspaceMeta& ws,
-                                                      const std::string& id,
-                                                      bool archived);
+    SessionMutationOutcome apply_session_archive_state(const acecode::desktop::WorkspaceMeta& ws,
+                                                       const std::string& id,
+                                                       bool archived);
+    enum class SessionPurgeScope { Archived, SidebarWorkspace, SidebarTask };
+    SessionMutationOutcome apply_session_purge(const acecode::desktop::WorkspaceMeta& ws,
+                                               const std::string& id,
+                                               SessionPurgeScope scope);
     // 永久删除已归档主会话,连同它的全部子会话;子会话不能单独删(409)。
     crow::response purge_session_data(const crow::request& req,
                                       const acecode::desktop::WorkspaceMeta& ws,

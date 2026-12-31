@@ -66,6 +66,7 @@ const ACTION_LABELS = {
   [DESKTOP_CONTEXT_ACTIONS.EXPORT_SESSION]: '导出',
   [DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS]: '消息通道',
   [DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION]: '归档',
+  [DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION]: '删除',
   [DESKTOP_CONTEXT_ACTIONS.ACTIVATE_WORKSPACE]: '切换到项目',
   [DESKTOP_CONTEXT_ACTIONS.EXPAND_WORKSPACE]: '展开项目',
   [DESKTOP_CONTEXT_ACTIONS.COLLAPSE_WORKSPACE]: '折叠项目',
@@ -140,6 +141,7 @@ const CONTEXT_ACTION_ICONS = Object.freeze({
   [DESKTOP_CONTEXT_ACTIONS.SESSION_CHANNELS]: 'computer',
   [DESKTOP_CONTEXT_ACTIONS.OPEN_IN_EXPLORER]: 'folderOpen',
   [DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION]: 'archive',
+  [DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION]: 'delete',
   [DESKTOP_CONTEXT_ACTIONS.ACTIVATE_WORKSPACE]: 'arrowRight',
   [DESKTOP_CONTEXT_ACTIONS.EXPAND_WORKSPACE]: 'expandDown',
   [DESKTOP_CONTEXT_ACTIONS.COLLAPSE_WORKSPACE]: 'expandRight',
@@ -577,17 +579,15 @@ export function DesktopContextMenu() {
 
       // 顶栏等区域右键委托给认领方(会话头部 = 与「会话菜单」按钮左键同一份菜单);
       // 没人认领(例如首页没有打开会话)时回落到通用菜单。
-      if (!explicit) {
-        const delegate = contextMenuDelegateFromElement(rawTarget);
-        if (delegate && dispatchContextMenuDelegate(delegate, {
-          x: event.clientX,
-          y: event.clientY,
-          target: rawTarget,
-        })) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
+      const delegate = explicit ? null : contextMenuDelegateFromElement(rawTarget);
+      if (delegate && dispatchContextMenuDelegate(delegate, {
+        x: event.clientX,
+        y: event.clientY,
+        target: rawTarget,
+      })) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
       }
 
       const candidateTargets = contextTargetsFromElement(rawTarget);
@@ -629,6 +629,8 @@ export function DesktopContextMenu() {
         allowNativeActions,
         ...contextTargets,
         sessionPinTarget,
+        // 顶栏的显式菜单也会借用侧栏行作目标，只有直接在侧栏右键才显示删除。
+        sidebarSession: delegate?.name === 'sidebar-session-selection',
         sessionChannels: contextTargets.sessionTarget
           ? switchableChannels(channelBindings(), contextTargets.sessionTarget.sessionId) : [],
       });

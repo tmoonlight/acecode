@@ -23,6 +23,7 @@ bool parse_action(const std::string& name, SessionBatchAction& out) {
         {"unpin", SessionBatchAction::Unpin},
         {"archive", SessionBatchAction::Archive},
         {"unarchive", SessionBatchAction::Unarchive},
+        {"purge", SessionBatchAction::Purge},
         {"read", SessionBatchAction::Read},
         {"unread", SessionBatchAction::Unread},
     };
@@ -47,6 +48,7 @@ const char* session_batch_action_name(SessionBatchAction action) {
         case SessionBatchAction::Unpin: return "unpin";
         case SessionBatchAction::Archive: return "archive";
         case SessionBatchAction::Unarchive: return "unarchive";
+        case SessionBatchAction::Purge: return "purge";
         case SessionBatchAction::Read: return "read";
         case SessionBatchAction::Unread: return "unread";
     }
@@ -63,7 +65,7 @@ bool parse_session_batch_request(const json& body,
     }
     if (!body.contains("action") || !body["action"].is_string() ||
         !parse_action(body["action"].get<std::string>(), out.action)) {
-        error = "action must be one of pin, unpin, archive, unarchive, read, unread";
+        error = "action must be one of pin, unpin, archive, unarchive, purge, read, unread";
         return false;
     }
     if (!body.contains("items") || !body["items"].is_array() || body["items"].empty()) {
@@ -94,6 +96,14 @@ bool parse_session_batch_request(const json& body,
         }
         if (raw.contains("no_workspace") && raw["no_workspace"].is_boolean()) {
             item.no_workspace = raw["no_workspace"].get<bool>();
+        }
+        // 永久删除必须明确目标作用域，不能因字段缺失或冲突回退到默认项目。
+        if (out.action == SessionBatchAction::Purge &&
+            ((!item.no_workspace && item.workspace_hash.empty()) ||
+             (item.no_workspace && !item.workspace_hash.empty() &&
+              item.workspace_hash != kNoWorkspacePinScope))) {
+            error = "purge requires a workspace_hash or no_workspace";
+            return false;
         }
         // 前端的置顶作用域写法(workspace_hash = "__no_workspace__")也接受。
         if (item.workspace_hash == kNoWorkspacePinScope) {

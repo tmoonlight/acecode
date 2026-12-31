@@ -3700,10 +3700,10 @@ export function Sidebar({
     setStatusBySession(prev => statuses.reduce((map, status) => applyStatusUpdate(map, status), prev));
   });
 
-  // 归档后的列表收尾:每个作用域只刷新一次。已置顶的行没有补位,与置顶一起立刻移除,
+  // 归档或删除后的列表收尾:每个作用域只刷新一次。已置顶的行没有补位,与置顶一起立刻移除,
   // 免得在普通列表里闪一下(同单项归档)。
-  const finishSessionBatchArchive = useStableCallback(async (outcome) => {
-    const archived = outcome.succeeded.map(({ entry }) => entry);
+  const finishSessionBatchRemoval = useStableCallback(async (action, outcome) => {
+    const removed = outcome.succeeded.map(({ entry }) => entry);
     const loadKeyOf = item => sidebarSessionLoadKey({
       sessionId: item.id || item.session_id || item.sessionId,
       workspaceHash: item.workspace_hash || item.workspaceHash || '',
@@ -3713,16 +3713,16 @@ export function Sidebar({
       const keys = new Set(rows.map(entry => loadKeyOf(entry.session)));
       if (keys.size) setSessions(prev => prev.filter(item => !keys.has(loadKeyOf(item))));
     };
-    removeRows(archived.filter(entry => entry.pinned));
+    removeRows(removed.filter(entry => entry.pinned));
     applySessionBatchPins(outcome);
-    if (!archived.length) return;
-    archived.forEach(entry => desktopTaskbarBadge.removeSession(entry.session.id));
-    setWorkspaceStatusMembers(prev => removeWorkspaceStatusMembers(prev, archived.map(entry => entry.session.id)));
-    const scopes = sessionBatchScopes(archived);
+    if (!removed.length) return;
+    removed.forEach(entry => desktopTaskbarBadge.removeSession(entry.session.id));
+    setWorkspaceStatusMembers(prev => removeWorkspaceStatusMembers(prev, removed.map(entry => entry.session.id)));
+    const scopes = sessionBatchScopes(removed);
     scopes.forEach(scope => invalidateArchiveLists(scope));
     const refreshed = await Promise.all(scopes.map(scope => refreshArchivedScope(scope)));
-    if (refreshed.some(ok => !ok)) removeRows(archived);
-    const revealed = archived.find(entry => sessionMatchesRevealTarget(entry.session, treeNavigationRef.current));
+    if (refreshed.some(ok => !ok)) removeRows(removed);
+    const revealed = removed.find(entry => sessionMatchesRevealTarget(entry.session, treeNavigationRef.current));
     if (revealed) {
       const session = revealed.session;
       onOpenHome?.(isNoWorkspaceSession(session)
@@ -3735,7 +3735,8 @@ export function Sidebar({
           });
     }
     notifyArchiveChanged();
-    if (outcome.failed.length) return;
+    if (action !== 'archive' || outcome.failed.length) return;
+    const archived = removed;
     toast({ kind: 'ok', icon: 'archive', text: tr('已归档 {{count}} 个会话', { count: archived.length }), duration: 8000, dismissible: true, actions: [
       { label: tr('查看'), onClick: () => onOpenSettingsSection?.('archived') },
       {
@@ -3771,16 +3772,16 @@ export function Sidebar({
     }
     const unreadRevision = manualUnreadRevisionRef.current;
     let protectedUnreadSucceeded = false;
-    const archiving = action === 'archive';
-    const archiveKeys = [];
-    if (archiving) {
+    const removing = action === 'archive' || action === 'purge';
+    const removalKeys = [];
+    if (removing) {
       for (const { session } of entries) {
         const loadKey = sidebarSessionLoadKey({
           sessionId: session.id,
           workspaceHash: isNoWorkspaceSession(session) ? '' : (session.workspace_hash || session.workspaceHash || ''),
           noWorkspace: isNoWorkspaceSession(session),
         });
-        archiveKeys.push(loadKey);
+        removalKeys.push(loadKey);
         archiveOperationsRef.current.add(loadKey);
         sessionLoadPoolRef.current?.invalidate(loadKey);
         if (sessionSelectionIntentRef.current?.loadKey === loadKey) cancelSessionSelection();
@@ -3792,11 +3793,22 @@ export function Sidebar({
       }));
       const outcome = sessionBatchOutcome(response, entries);
       protectedUnreadSucceeded = outcome.succeeded.some(({ entry }) => entry.session.id === protectedUnreadId);
-      if (archiving) await finishSessionBatchArchive(outcome);
+      if (removing) await finishSessionBatchRemoval(action, outcome);
       else if (action === 'read' || action === 'unread') applySessionBatchStatuses(action, outcome);
       else applySessionBatchPins(outcome);
       if (outcome.failedKeys.length) sessionSelection.retain(outcome.failedKeys);
-      if (outcome.failed.length || !archiving) {
+      if (action === 'purge') {
+        const success = outcome.succeeded.length;
+        const failed = outcome.failed.length;
+        toast({
+          kind: failed ? 'err' : 'ok',
+          text: failed
+            ? (entries.length === 1
+                ? '彻底删除失败:' + outcome.failed[0].error
+                : `已删除 ${success} 个会话，${failed} 个删除失败`)
+            : `已删除 ${success} 个会话`,
+        });
+      } else if (outcome.failed.length || !removing) {
         toast({
           kind: outcome.failed.length ? 'err' : 'ok',
           text: outcome.failed.length
@@ -3806,7 +3818,7 @@ export function Sidebar({
       }
     } catch (e) {
       sessionSelection.retain(entries.map(entry => entry.key));
-      toast({ kind: 'err', text: tr('批量操作失败：') + (e?.message || '') });
+      toast({ kind: 'err', text: (action === 'purge' ? '彻底删除失败:' : tr('批量操作失败：')) + (e?.message || '') });
     } finally {
       if (protectedUnreadId && !protectedUnreadSucceeded && manualUnreadActiveRef.current === protectedUnreadId
         && manualUnreadRevisionRef.current === unreadRevision) {
@@ -3815,7 +3827,7 @@ export function Sidebar({
         setStatusBySession(prev => new Map(prev));
       }
       batchOperationRef.current = false;
-      archiveKeys.forEach(key => archiveOperationsRef.current.delete(key));
+      removalKeys.forEach(key => archiveOperationsRef.current.delete(key));
       if (action === 'pin' || action === 'unpin') {
         for (const scope of sessionBatchScopes(entries)) {
           treeReloadRef.current?.(scope);
@@ -3856,7 +3868,11 @@ export function Sidebar({
         ...(!allPinned && anyPinned ? [item('unpin', '取消置顶', 'pinOff')] : []),
         item(allUnread ? 'read' : 'unread', allUnread ? '标记为已读' : '标记为未读', allUnread ? 'check' : 'StatusNotStarted'),
         ...(!allUnread && anyUnread ? [item('read', '标记为已读', 'check')] : []),
-        { ...item('archive', '归档', 'archive'), separatorBefore: true },
+        { ...item('archive', '归档', 'archive'), separatorBefore: true, danger: true },
+        {
+          ...item('purge', '删除', 'delete'), danger: true,
+          confirm: `彻底删除选中的 ${selected.length} 个会话？此操作不可撤销。`,
+        },
       ],
     });
   });
@@ -3889,13 +3905,22 @@ export function Sidebar({
     if (merged.attention_state === 'unread' && (!merged.manual_unread || navigated)) markSessionRead(merged);
   }, [activeId, sessions, taskOverflow, statusBySession, markSessionRead]);
 
-  // 会话右键菜单(侧栏行 / 会话菜单按钮 / 顶栏右键)里的「标记为已读 / 未读」。
+  // 侧栏单项删除和会话菜单里的「标记为已读 / 未读」。
   // 置顶、隐藏在折叠项目里的会话也可能不在当前列表里,缺的字段用菜单目标补齐;
   // 标记已读时游标为 0 表示「读到最新」,由 daemon 取当前最新游标。
   useEffect(() => {
     const handler = (event) => {
       const detail = event.detail || {};
       const { action, target } = detail;
+      if (action === DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION && target?.type === 'session') {
+        // 确认期间列表可能刷新，只删除菜单记录的目标，不读取当前选择或仅按 ID 匹配。
+        const key = sidebarSelectionKey({ ...target, id: target.sessionId });
+        const session = key && sessions.find(item => sidebarSelectionKey(item) === key);
+        if (!session || detail.handled) return;
+        detail.handled = true;
+        void runSessionBatch('purge', [{ key, session, pinned: target.pinned }]);
+        return;
+      }
       if (action !== DESKTOP_CONTEXT_ACTIONS.MARK_SESSION_READ
         && action !== DESKTOP_CONTEXT_ACTIONS.MARK_SESSION_UNREAD) return;
       if (target?.type !== 'session' || !target.sessionId) return;
@@ -3911,7 +3936,7 @@ export function Sidebar({
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
-  }, [sessions, markSessionRead, markSessionUnread]);
+  }, [sessions, markSessionRead, markSessionUnread, runSessionBatch]);
 
   const onToggle = (hash) => {
     if (!hash) return;

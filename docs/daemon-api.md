@@ -418,7 +418,7 @@ download when nothing changed.
 | PUT | `/api/no-workspace/pinned-sessions` | set pinned no-workspace task ids |
 | GET | `/api/pinned-sessions/order` | read global cross-scope pin order |
 | PUT | `/api/pinned-sessions/order` | set global cross-scope pin order |
-| POST | `/api/session-batch` | pin/unpin/archive/unarchive/read/unread many sessions at once |
+| POST | `/api/session-batch` | pin/unpin/archive/unarchive/purge/read/unread many sessions at once |
 | GET | `/api/sessions` | compatibility session list |
 | GET | `/api/desktop-office?session=<id>&workspace=<hash>` | recent five offices and selected root/agent runtime snapshot |
 | GET | `/api/session-search/sessions?q=...&limit=N&cursor=...&request_id=...` | incremental global session catalog page |
@@ -3380,7 +3380,7 @@ Body:
 }
 ```
 
-- `action`: `pin`, `unpin`, `archive`, `unarchive`, `read` or `unread`.
+- `action`: `pin`, `unpin`, `archive`, `unarchive`, `purge`, `read` or `unread`.
 - `items`: 1–500 entries in visible sidebar order. `session_id` must match
   `[A-Za-z0-9_-]{1,128}`. No-workspace tasks set `no_workspace:true` (the pin
   scope `__no_workspace__` is also accepted as `workspace_hash`). Duplicate
@@ -3397,6 +3397,14 @@ Semantics:
 - `archive` / `unarchive` follow the single-item archive routes, including the
   subagent `409` rule (reported as a per-item error). Archived sessions are
   removed from pin lists and the global order in the same request.
+- `purge` permanently deletes unarchived main sessions and their subagents
+  directly from the sidebar. The client confirms once for the selection.
+  Each item must specify a workspace hash or mark a no-workspace task.
+  Missing or conflicting scopes reject the request. Missing sessions, scope
+  mismatches, IDs longer than 64 characters, archived targets, individual
+  subagents and busy session trees fail per item. Successful items are
+  removed from pin lists and global order. The single-session DELETE routes
+  still require prior archival.
 - `read` / `unread` follow the WebSocket `mark_session_read` /
   `mark_session_unread` messages and still broadcast `session_status` for
   sessions whose state changed.
@@ -3423,7 +3431,7 @@ Response:
 ```
 
 `pinned_scopes` and `pinned_order` are present when pins changed (`pin`,
-`unpin`, `archive`). Archive results carry `session` (the updated session meta,
+`unpin`, `archive`, `purge`). Archive results carry `session` (the updated session meta,
 same shape as the single archive route); read/unread results carry `status`
 (the `session_status` payload).
 

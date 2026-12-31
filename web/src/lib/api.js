@@ -526,7 +526,7 @@ export function createApi(base = null) {
       request('GET', '/api/pinned-sessions/order', undefined, base),
     setPinnedSessionOrder: (items=[]) =>
       request('PUT', '/api/pinned-sessions/order', { items }, base),
-    // 侧栏多选批量操作:action = pin | unpin | archive | unarchive | read | unread,
+    // 侧栏批量操作:action = pin | unpin | archive | unarchive | purge | read | unread,
     // items = [{ session_id, workspace_hash, no_workspace, cursor? }]。一次请求完成,
     // 逐项结果在 results 里;置顶类动作还带回 pinned_scopes / pinned_order。
     batchSessions: (action, items=[]) =>

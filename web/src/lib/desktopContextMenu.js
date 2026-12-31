@@ -23,6 +23,7 @@ export const DESKTOP_CONTEXT_ACTIONS = Object.freeze({
   SESSION_CHANNELS: 'session_channels',
   SWITCH_SESSION_CHANNEL: 'switch_session_channel',
   ARCHIVE_SESSION: 'archive_session',
+  DELETE_SESSION: 'delete_session',
   ACTIVATE_WORKSPACE: 'activate_workspace',
   EXPAND_WORKSPACE: 'expand_workspace',
   COLLAPSE_WORKSPACE: 'collapse_workspace',
@@ -307,6 +308,7 @@ export function buildDesktopContextMenuItems({
   openInExplorerTarget = null,
   sessionPinTarget = null,
   sessionTarget = null,
+  sidebarSession = false,
   sessionChannels = [],
   workspaceTarget = null,
   fileTarget = null,
@@ -454,6 +456,14 @@ export function buildDesktopContextMenuItems({
         addAction(items, DESKTOP_CONTEXT_ACTIONS.ARCHIVE_SESSION, sessionTarget, {
           group: GROUPS.DANGER,
           danger: true,
+        });
+      }
+      if (sidebarSession && sessionTarget.canArchive) {
+        const title = sessionTarget.title || '未命名会话';
+        addAction(items, DESKTOP_CONTEXT_ACTIONS.DELETE_SESSION, sessionTarget, {
+          group: GROUPS.DANGER,
+          danger: true,
+          confirm: `彻底删除会话“${title}”？此操作不可撤销。`,
         });
       }
     } else if (sessionPinTarget) {
