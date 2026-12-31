@@ -48,16 +48,32 @@ await run('the bundled New Year theme passes the package validation without bein
   assert.deepEqual(BUNDLED_THEME_CARDS.map((card) => card.id), [NEW_YEAR_THEME_ID]);
 });
 
-// 场景:深色主题最容易出的问题是小字发灰看不清。
-// 期望:正文、次要文字、按钮文字在各自底色上都达到 4.5:1(WCAG AA 的正文标准)。
-await run('text colors of the New Year theme stay readable on their surfaces', () => {
+// 场景:用户要求元旦主题的界面配色和蓝色主题的暗黑模式一样,只把蓝色换成暖橙。
+// 期望:除了强调色、选中和发送按钮这几项,其余每一项都与样式文件里的暗黑配色相同;换掉的几项里没有蓝色。
+// 回归防护:第一版自己配了一套蓝黑底色和偏蓝的文字,被用户否掉。
+await run('the New Year palette is the dark blue theme with only the blue replaced', () => {
+  const css = readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8');
+  const start = css.search(/^\[data-theme="dark"\] \{/m);
+  const dark = css.slice(start, css.indexOf('}', start));
+  const replaced = new Set(['accent', 'accent-bg', 'accent-soft', 'selection', 'on-selection', 'send-bg', 'send-fg']);
+  for (const [key, value] of Object.entries(definition.colors)) {
+    if (!replaced.has(key)) {
+      const token = dark.match(new RegExp(`--ace-${key}:\\s*(#[0-9a-f]{6});`, 'i'))?.[1];
+      assert.equal(value.toLowerCase(), token?.toLowerCase(), key);
+      continue;
+    }
+    const [red, , blue] = [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16));
+    assert.ok(red > blue, `${key} is still blue: ${value}`);
+  }
+});
+
+// 场景:换掉的几项要在灰底上当文字、当按钮底色。
+// 期望:当文字用时达到 4.5:1,「强调色底 + 白字」的按钮按大字标准(3:1)。
+await run('the replaced accent stays readable', () => {
   const { colors } = definition;
-  for (const [text, base] of [['fg', 'bg'], ['fg-2', 'surface'], ['fg-mute', 'surface'], ['fg-mute', 'surface-hi'],
-    ['accent', 'surface'], ['on-selection', 'selection'], ['send-fg', 'send-bg'], ['code-fg', 'code-bg'],
-    ['danger', 'danger-bg'], ['warn', 'warn-bg'], ['ok', 'ok-bg'], ['fg', 'accent-bg']]) {
+  for (const [text, base] of [['accent', 'surface'], ['accent', 'surface-hi'], ['on-selection', 'selection'], ['send-fg', 'send-bg'], ['fg', 'accent-bg']]) {
     assert.ok(contrast(colors[text], colors[base]) >= 4.5, `${text} on ${base}: ${contrast(colors[text], colors[base]).toFixed(2)}`);
   }
-  // 「强调色底 + 白字」的按钮按大字标准(3:1)。
   assert.ok(contrast('#FFFFFF', colors.accent) >= 3, contrast('#FFFFFF', colors.accent).toFixed(2));
 });
 

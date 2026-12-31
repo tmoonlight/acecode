@@ -7,7 +7,7 @@ export { NATIONAL_DAY_THEME_ID };
 export const EVA_THEME_ID = 'eva-01';
 // 随程序打包的主题没有下载状态,点了直接用。
 export const BUNDLED_THEME_CARDS = Object.freeze([
-  { id: NEW_YEAR_THEME_ID, name: '元旦', thumbnail: '/themes/new-year-2027-thumbnail.webp', swatches: ['#0B1526', '#EC7048', '#24405F'] },
+  { id: NEW_YEAR_THEME_ID, name: '元旦', thumbnail: '/themes/new-year-2027-thumbnail.webp', swatches: ['#0f0f0f', '#1a1a1a', '#EC7048'] },
 ]);
 export const BUILTIN_THEME_CARDS = Object.freeze([
   { id: NATIONAL_DAY_THEME_ID, name: '国庆节', thumbnail: '/themes/national-day-2026-thumbnail.png', swatches: ['#FFF8F2', '#FFFFFF', '#D9272E'] },
