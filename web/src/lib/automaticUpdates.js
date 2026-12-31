@@ -42,6 +42,7 @@ export function createUpdateController({
   let interactiveJobId = '';
   // 已经装好、但当前看来被新版本超过的包:检测不到结果时重新拿出来展示。
   let installed;
+  let buttonTimer;
   const publish = (patch) => {
     state = { ...state, ...patch };
     listeners.forEach((listener) => listener());
@@ -190,7 +191,8 @@ export function createUpdateController({
   }
 
   function showInstalled() {
-    if (installed && !updateJobIsActive(state.job) && !starting) acceptJob(installed);
+    // 已经有装好的任务时不动它:它只会比手头保留的这个更新。
+    if (installed && !ready() && !updateJobIsActive(state.job) && !starting) acceptJob(installed);
   }
 
   // button:蓝色按钮发起的检查,和手动检查一样不自动安装,弹窗与失败处理由调用方负责。
@@ -254,14 +256,14 @@ export function createUpdateController({
     if (updateJobIsActive(state.job) || starting) { openDialog(); return; }
     const id = generation;
     let shown = false;
-    let timer;
     const show = () => {
       if (shown || !live(id)) return;
       shown = true;
-      clearTimer(timer);
+      clearTimer(buttonTimer);
       openDialog();
     };
-    timer = setTimer(() => {
+    clearTimer(buttonTimer);
+    buttonTimer = setTimer(() => {
       if (!live(id)) return;
       publish({ checking: false });
       showInstalled();
@@ -305,6 +307,7 @@ export function createUpdateController({
       pollGeneration += 1;
       clearTimer(checkTimer);
       clearTimer(pollTimer);
+      clearTimer(buttonTimer);
       checking = null;
       starting = null;
       refreshRequested = false;

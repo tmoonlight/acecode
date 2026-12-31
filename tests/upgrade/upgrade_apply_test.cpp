@@ -431,6 +431,71 @@ TEST(UpgradeApply, RollbackKeepsUntouchedFilesAfterTheFailurePoint) {
     fs::remove_all(root, ec);
 }
 
+TEST(UpgradeApply, AppliesAgainBeforeRestartKeepingTheRunningBackup) {
+    // 触发场景:装完一版后旧程序还在运行(没重启),又往同一个安装目录装更新的版本,
+    // 每次用自己的备份目录。第三次安装时有个文件被占用而失败。
+    // 期望:第二次成功,第一次的备份(里面是还在运行的旧程序)原样保留;
+    // 第三次失败后安装目录回到第二次装好的内容。
+    const auto root = temp_root("acecode-apply-twice");
+    const auto install = root / "install";
+    std::array<wchar_t, MAX_PATH> system_dir{};
+    ASSERT_GT(::GetSystemDirectoryW(system_dir.data(),
+                                    static_cast<UINT>(system_dir.size())), 0U);
+    fs::create_directories(install);
+    std::error_code ec;
+    fs::copy_file(fs::path(system_dir.data()) / "PING.EXE", install / "acecode.exe", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const auto running_size = fs::file_size(install / "acecode.exe");
+    write_file(install / "locked.txt", "first");
+
+    std::wstring command = L"\"" + (install / "acecode.exe").wstring() + L"\" -t 127.0.0.1";
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    ASSERT_TRUE(::CreateProcessW(nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
+                                 CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process));
+    struct Child {
+        PROCESS_INFORMATION& info;
+        ~Child() {
+            ::TerminateProcess(info.hProcess, 0);
+            ::WaitForSingleObject(info.hProcess, 5000);
+            ::CloseHandle(info.hThread);
+            ::CloseHandle(info.hProcess);
+        }
+    };
+    {
+        Child child{process};
+        for (const std::string version : {"second", "third"}) {
+            write_file(root / version / "acecode.exe", version + " exe");
+            write_file(root / version / "locked.txt", version);
+        }
+        std::string error;
+        ASSERT_TRUE(apply_staged_update(root / "second", install, root / "backup1",
+                                        "windows-x64", &error)) << error;
+        {
+            struct FileHandle {
+                HANDLE value;
+                ~FileHandle() { if (value != INVALID_HANDLE_VALUE) ::CloseHandle(value); }
+            } handle{::CreateFileW((install / "locked.txt").c_str(), GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, nullptr)};
+            ASSERT_NE(handle.value, INVALID_HANDLE_VALUE);
+            EXPECT_FALSE(apply_staged_update(root / "third", install, root / "backup2",
+                                             "windows-x64", &error));
+        }
+        EXPECT_EQ(read_file(install / "acecode.exe"), "second exe");
+        EXPECT_EQ(read_file(install / "locked.txt"), "second");
+        ASSERT_TRUE(apply_staged_update(root / "third", install, root / "backup3",
+                                        "windows-x64", &error)) << error;
+        EXPECT_EQ(read_file(install / "acecode.exe"), "third exe");
+        EXPECT_EQ(fs::file_size(root / "backup1" / "acecode.exe"), running_size);
+        EXPECT_EQ(read_file(root / "backup3" / "acecode.exe"), "second exe");
+    }
+    fs::remove_all(root, ec);
+}
+
 TEST(UpgradeApply, ReplacesExecutableWhileItIsRunning) {
     fs::path root = temp_root("acecode-apply-running-exe");
     fs::path install = root / "install";

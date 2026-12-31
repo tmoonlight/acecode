@@ -312,6 +312,32 @@ await test('a hanging check shows the installed package after the button timeout
   f.controller.stop();
 });
 
+// 场景:后台检查还没返回时点按钮,随后这次检查失败。
+// 期望:不另发请求,开弹窗展示已有内容,不弹错误提示。
+await test('update button joins a failing background check quietly', async () => {
+  const response = deferred(); let reads = 0;
+  const f = fixture({ getLatestUpdateJob: async () => installedJob,
+    getUpdateStatus: () => { reads += 1; return response.promise; } });
+  const startup = f.controller.start(); await flush();
+  const click = f.controller.openFromButton();
+  response.resolve({ status: 'manifest_unavailable', error: 'offline' });
+  await Promise.all([startup, click]);
+  assert.equal(reads, 1); assert.deepEqual(f.notices, []);
+  assert.equal(f.controller.getSnapshot().dialogOpen, true);
+  assert.equal(f.controller.getSnapshot().job.job_id, 'done');
+  f.controller.stop();
+});
+
+// 场景:安装任务正在跑时点按钮。
+// 期望:直接开进度弹窗,不等检测。
+await test('update button opens a running job immediately', async () => {
+  const f = fixture(); await f.controller.start(); await f.controller.startUpdate();
+  await f.controller.openFromButton();
+  assert.equal(f.calls.check, 1);
+  assert.equal(f.controller.getSnapshot().dialogOpen, true);
+  f.controller.stop(); assert.equal(f.timers.size, 0);
+});
+
 // 场景:比较版本号决定已装的包是否过时。
 // 期望:只有严格更新才算;回滚、撤下的版本和解析不出的版本号不算。
 await test('only strictly newer releases count', async () => {
