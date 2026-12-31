@@ -80,6 +80,8 @@ import { requestAnnotationEdit } from '../lib/annotationEdit.js';
 import { runPageAnnotationCommand } from '../lib/pageAnnotations.js';
 import { uploadComposerAttachment } from '../lib/composerAttachmentUpload.js';
 import InteractiveHomeLogo from './InteractiveHomeLogo.jsx';
+import { HomeSceneYear } from './HomeThemeScene.jsx';
+import { useHomeScene } from './ComposerWeatherEffect.jsx';
 import CustomHomeIcon from './CustomHomeIcon.jsx';
 import { customHomeTitle } from '../lib/homeAppearance.js';
 import { MessageEditContext, MessageEditDialog } from './MessageEditor.jsx';
@@ -968,6 +970,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   const modelOptionsRef = useRef(modelOptions);
   modelOptionsRef.current = modelOptions;
   const desktopAccount = useContext(DesktopAccountContext);
+  const homeScene = useHomeScene();
   const modelReadRevision = useRef(0);
   const [advisorSid, setAdvisorSid] = useState('');
   useEffect(() => { setAdvisorSid((target) => target === sid ? target : ''); }, [sid]);
@@ -7396,10 +7399,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
       >
         <div className="ace-home-panel ace-scrollbar flex-1">
           <div className="ace-home-content">
-            {/* 设置 > 外观 > 首页「图标」:无 = 不画;自定义 = 用户的图;否则是主题的动态 Logo。 */}
-            {homeIconHidden ? null : homeIconUrl
-              ? <CustomHomeIcon url={homeIconUrl} size={homeIconSize} shape={homeIconShape} />
-              : <InteractiveHomeLogo enabled={homeLogoEffectEnabled} />}
+            {/* 设置 > 外观 > 首页「图标」:无 = 不画;自定义 = 用户的图;否则是主题的动态 Logo。
+                元旦主题里 Logo 让位给动画拼出的 2027,和标题连成一句。 */}
+            {!homeIconHidden && homeIconUrl && <CustomHomeIcon url={homeIconUrl} size={homeIconSize} shape={homeIconShape} />}
+            {homeScene ? <HomeSceneYear /> : !homeIconHidden && !homeIconUrl && <InteractiveHomeLogo enabled={homeLogoEffectEnabled} />}
             <h1 className="ace-home-title">{homeProjectTitle}</h1>
             <div data-tour-target="home-composer" className="ace-home-composer">
               {questionForView ? (

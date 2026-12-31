@@ -288,6 +288,7 @@ import './colorTheme.test.js';
 import './bundledThemes.test.js';
 import './seasonalTheme.test.js';
 import './newYearScene/formation.test.js';
+import './textInk.test.js';
 import './colorThemeArchitecture.test.js';
 import './appearancePreferences.test.js';
 import './homeAppearance.test.js';

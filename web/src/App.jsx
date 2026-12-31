@@ -2443,14 +2443,15 @@ export function App() {
   const homePageVisible = view === 'single' && !activeId && !activeRef?.loop && !activeRef?.expertComponents
     && !activeRef?.plugins && !activeRef?.peer && !showSettings && !showFeedback;
   // 主题自带的首页动画跟着主题壁纸走:用户换了自己的背景就不画;画的时候首页不再画天气。
-  const homeSceneVisible = homePageVisible && !homeBackgroundImage && !!themeScene;
+  const homeSceneOn = !homeBackgroundImage && !!themeScene;
+  const homeSceneVisible = homePageVisible && homeSceneOn;
 
   return (
     <DesktopAccountContext.Provider value={desktopAccount}>
     <SlashCommandsProvider workspaceHash={commandWorkspaceHash}>
     <SubagentAvatarStyleProvider value={subagentAvatarStyle}>
     <WeatherPlacementProvider value={weatherPlacement}>
-    <HomeSceneProvider value={homeSceneVisible}>
+    <HomeSceneProvider value={homeSceneOn}>
     <div
       className={[
         'ace-app-shell h-full w-full flex flex-col text-fg font-sans bg-bg',

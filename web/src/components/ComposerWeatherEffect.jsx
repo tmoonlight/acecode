@@ -10,13 +10,15 @@ import '../styles/composer-weather.css';
 const WeatherPlacementContext = createContext(DEFAULT_WEATHER_PLACEMENT);
 export const WeatherPlacementProvider = WeatherPlacementContext.Provider;
 
-// 主题自带首页动画正在画时为 true:首页不再画天气(晴天的蓝天和太阳会盖在主题的画面上),会话页不受影响。
+// 首页由主题自带的动画接管时为 true:首页不再画天气(晴天的蓝天和太阳会盖在主题的画面上)、图标让位给
+// 动画里的 2027(HomeThemeScene.jsx::HomeSceneYear),会话页不受影响。
 const HomeSceneContext = createContext(false);
 export const HomeSceneProvider = HomeSceneContext.Provider;
+export const useHomeScene = () => useContext(HomeSceneContext);
 
 function useWeatherAt(place) {
   const { theme, themeEffects } = useTheme();
-  const covered = useContext(HomeSceneContext) && place === 'home';
+  const covered = useHomeScene() && place === 'home';
   const shown = !covered && weatherShownAt(useContext(WeatherPlacementContext), place) && themeEffects;
   const scene = useLiveWeather(shown);
   return { scene: shown ? scene : null, dark: theme === 'dark' };

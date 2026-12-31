@@ -18,15 +18,90 @@
 }
 .ace-home-theme-scene > canvas[data-ready="true"] { opacity: 1; }
 
+/* 标题上面给 2027 灯阵留的位置(HomeThemeScene.jsx::HomeSceneYear)。高度跟着标题字号走,
+   比标题的字略大,宽度正好和「我们该做什么？」一样;左右按标题看得见的部分对齐(lib/textInk.js)。
+   高度要是整数:带小数会把下面的内容推到半个像素上,小字又发虚。
+   宽高比要和 newYearScene/formation.js 的 FORMATION_ASPECT 一致。文字只在动画画不出来时显示。 */
+.ace-home-year {
+  position: relative;
+  left: calc(clamp(22px, 3vw, 30px) * var(--ace-home-year-shift, 0));
+  align-self: center;
+  height: clamp(44px, 6vw, 60px);
+  aspect-ratio: 484 / 150;
+  display: grid;
+  place-items: center;
+}
+.ace-home-year > span {
+  visibility: hidden;
+  color: #ffd9a0;
+  font-size: calc(clamp(22px, 3vw, 30px) * 1.9);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: .06em;
+}
+.ace-home-theme-scene[data-failed="true"] ~ * .ace-home-year > span { visibility: visible; }
+
+/* 首页的磨砂质感:左侧栏、输入框、项目和建议卡片微微透出后面的夜景。只在看得到夜景的首页上;
+   打开会话、设置或别的页面时外壳不带 data-home-wallpaper,这里整组不生效,回到不透明的底色。
+   不用 backdrop-filter:它每帧重算,而且 100% 缩放屏上会让整个首页(连侧栏)的小字丢掉 ClearType。
+   换成两张事先模糊好的小图放大铺满,尺寸按壁纸的 cover 算,所以和后面的画面对得上;底色仍不透明,
+   文字照常清晰。中间几块在哪个位置由 lib/homeGlass.js 量好写进变量。
+   侧栏那张左右翻转,以侧栏右边线为镜面,地平线和霞光与右边接得上;浮在内容上的窄窗侧栏不用。 */
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] {
+  --ace-glass-width: max(100vw - var(--ace-home-sidebar-width, 0px), 100vh * 1672 / 941);
+  --ace-glass-size: var(--ace-glass-width) calc(var(--ace-glass-width) * 941 / 1672);
+  --ace-glass-tint: rgb(26 26 26 / .68);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] .ace-topbar::before,
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] .ace-responsive-sidebar:not([data-sidebar-popup]) > .ace-sidebar {
+  background: linear-gradient(rgb(15 15 15 / .5), rgb(15 15 15 / .5)),
+    url("../assets/themes/new-year-2027/glass-sidebar.webp") calc(2 * var(--ace-home-sidebar-width, 0px) - 100vw) var(--ace-glass-top, 0px) / var(--ace-glass-size) no-repeat
+    var(--ace-shell-bg);
+  border-right-color: rgb(255 255 255 / .1);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] .ace-responsive-sidebar:not([data-sidebar-popup]) > .ace-sidebar {
+  --ace-glass-top: calc(-1 * var(--ace-topbar-height));
+  --ace-surface-hi: rgb(255 255 255 / .08);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] .ace-responsive-sidebar:not([data-sidebar-popup]) .ace-sidebar-footer {
+  border-top-color: rgb(255 255 255 / .1);
+}
+/* 圆角元素直接用图片当底色会被当成透明图层,小字又发虚。所以圆角那几块自己是不透明的实色,
+   图铺在伪元素上;只有编辑区是方角,可以直接用图。边线也要用实色,半透明的同样会发虚。 */
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card, .ace-inputbar-hero-card [data-speech-footer="true"], .ace-seasonal-theme-choice > button:not(.is-primary)) {
+  position: relative;
+  isolation: isolate;
+  background: var(--ace-surface);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card, .ace-inputbar-hero-card [data-speech-footer="true"], .ace-seasonal-theme-choice > button:not(.is-primary))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card)::before {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row) {
+  --ace-border-soft: #34383f;
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card, .ace-inputbar-hero-card [data-speech-footer="true"], .ace-seasonal-theme-choice > button:not(.is-primary))::before,
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card .ace-rich-composer-input {
+  background: linear-gradient(var(--ace-glass-tint), var(--ace-glass-tint)),
+    url("../assets/themes/new-year-2027/glass-cards.webp") calc(var(--ace-glass-right, 100vw) - var(--ace-glass-width)) var(--ace-glass-top, 0px) / var(--ace-glass-size) no-repeat
+    var(--ace-surface);
+}
+:root[data-theme-scene="new-year"] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-project-row, .ace-seasonal-theme-choice > button:not(.is-primary)):hover {
+  --ace-glass-tint: rgb(52 52 52 / .68);
+}
+
 /* 画布垫在下面时,上面的内容会换到透明图层里,100% 缩放屏上的小字丢掉 ClearType。
    办法是让有小字的几块各自成层、底色不透明。用 opacity 而不是 transform,免得改变里面菜单的
    定位基准。可滚动的编辑区一有圆角就又会丢,所以它往里缩几像素,方角落在卡片圆角以内。 */
-:root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card) {
-  background-color: var(--ace-surface);
-}
 :root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] :is(.ace-home-hint-card, .ace-home-project-row),
 :root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card :is(.ace-rich-composer-input, [data-speech-footer="true"]) {
-  background-color: var(--ace-surface);
   will-change: opacity;
 }
 :root[data-theme-scene] .ace-app-shell[data-home-wallpaper="true"] .ace-inputbar-hero-card .ace-rich-composer-input {

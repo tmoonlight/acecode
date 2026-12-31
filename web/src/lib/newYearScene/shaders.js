@@ -104,30 +104,35 @@ void main() {
 }
 `;
 
-// 圆点:升空的弹丸与火花、无人机灯、闪光。位置由脚本算好。
+// 圆点:升空的弹丸与火花、无人机灯。位置由脚本算好;半径写成负数的是编队,飞在楼群前面,
+// 用透明度通道记下这部分光有多少,合成时不被楼群的遮罩挡掉(窄高窗口里楼正好在 2027 后面)。
 export const POINT_VERTEX = `${HEADER}
 layout(location = 0) in vec4 a_point;  // x, y, radius, light
 layout(location = 1) in vec3 a_color;
 uniform vec2 u_view;
 out vec3 v_color;
+out float v_front;
 out vec2 v_corner;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  v_front = a_point.z < 0.0 ? 1.0 : 0.0;
   v_corner = corner;
   v_color = a_color * a_point.w;
-  vec2 clip = (a_point.xy + corner * a_point.z * 2.4) / u_view * 2.0 - 1.0;
+  vec2 clip = (a_point.xy + corner * abs(a_point.z) * 2.4) / u_view * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
 }
 `;
 
 export const POINT_FRAGMENT = `${HEADER}
 in vec3 v_color;
+in float v_front;
 in vec2 v_corner;
 out vec4 outColor;
 void main() {
   float d = length(v_corner) * 2.4;
   float core = exp(-d * d * 1.5);
-  outColor = vec4(v_color * core * (1.0 - smoothstep(1.9, 2.4, d)), 0.0);
+  vec3 light = v_color * core * (1.0 - smoothstep(1.9, 2.4, d));
+  outColor = vec4(light, dot(light, vec3(1.0 / 3.0)) * v_front);
 }
 `;
 
@@ -138,12 +143,12 @@ uniform sampler2D u_source;
 uniform vec2 u_texel;
 out vec4 outColor;
 void main() {
-  vec3 sum = texture(u_source, v_uv).rgb * 4.0;
-  sum += texture(u_source, v_uv + u_texel * vec2(1.0, 1.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, 1.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(1.0, -1.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, -1.0)).rgb;
-  outColor = vec4(sum / 8.0, 0.0);
+  vec4 sum = texture(u_source, v_uv) * 4.0;
+  sum += texture(u_source, v_uv + u_texel * vec2(1.0, 1.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, 1.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(1.0, -1.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, -1.0));
+  outColor = sum / 8.0;
 }
 `;
 
@@ -154,15 +159,15 @@ uniform vec2 u_texel;
 uniform float u_gain;
 out vec4 outColor;
 void main() {
-  vec3 sum = texture(u_source, v_uv + u_texel * vec2(-2.0, 0.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, 1.0)).rgb * 2.0;
-  sum += texture(u_source, v_uv + u_texel * vec2(0.0, 2.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(1.0, 1.0)).rgb * 2.0;
-  sum += texture(u_source, v_uv + u_texel * vec2(2.0, 0.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(1.0, -1.0)).rgb * 2.0;
-  sum += texture(u_source, v_uv + u_texel * vec2(0.0, -2.0)).rgb;
-  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, -1.0)).rgb * 2.0;
-  outColor = vec4(sum / 12.0 * u_gain, 0.0);
+  vec4 sum = texture(u_source, v_uv + u_texel * vec2(-2.0, 0.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, 1.0)) * 2.0;
+  sum += texture(u_source, v_uv + u_texel * vec2(0.0, 2.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(1.0, 1.0)) * 2.0;
+  sum += texture(u_source, v_uv + u_texel * vec2(2.0, 0.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(1.0, -1.0)) * 2.0;
+  sum += texture(u_source, v_uv + u_texel * vec2(0.0, -2.0));
+  sum += texture(u_source, v_uv + u_texel * vec2(-1.0, -1.0)) * 2.0;
+  outColor = sum / 12.0 * u_gain;
 }
 `;
 
@@ -207,10 +212,14 @@ void main() {
   vec2 q = max(abs(px - u_quiet.xy) - u_quiet.zw, 0.0) / vec2(120.0, 90.0);
   float quiet = mix(0.42, 1.0, smoothstep(0.0, 1.0, length(q)));
 
-  vec3 lights = texture(u_lights, v_uv).rgb;
-  vec3 glow = texture(u_glow, v_uv).rgb;
-  vec3 wide = texture(u_wide, v_uv).rgb;
-  vec3 add = shoulder((lights * 1.25 + glow * 0.62 + wide * 0.4) * quiet) * sky;
+  vec4 lights = texture(u_lights, v_uv);
+  vec4 near = texture(u_glow, v_uv);
+  vec4 far = texture(u_wide, v_uv);
+  vec3 glow = near.rgb, wide = far.rgb;
+  vec4 all = lights * 1.25 + near * 0.62 + far * 0.4;
+  // The formation hangs in front of the towers, everything else stays behind them.
+  float front = clamp(all.a / max(dot(all.rgb, vec3(1.0 / 3.0)), 1e-3), 0.0, 1.0);
+  vec3 add = shoulder(all.rgb * quiet) * mix(sky, 1.0, front);
   // A little glow spills over the towers; the sparks themselves stay behind them.
   add += shoulder(wide * 0.35 + glow * 0.08) * (1.0 - sky) * (1.0 - water) * quiet;
 
@@ -231,7 +240,9 @@ void main() {
   vec3 dawn = vec3(1.0, 0.42, 0.24) * band * 0.34 + vec3(1.0, 0.72, 0.46) * core * 0.42;
   add += dawn * u_dawn * sky;
 
-  vec3 target = base + add;
+  // A lit facade right behind the digits would swallow them.
+  float shade = 0.72 * smoothstep(0.0, 0.16, near.a) * (1.0 - sky) * (1.0 - water);
+  vec3 target = base * (1.0 - shade) + add;
   if (water > 0.004) {
     float depth = clamp((photo.y - u_horizon) / (1.0 - u_horizon), 0.0, 1.0);
     // Ripples are large up close and fine far away.

@@ -5,11 +5,12 @@
 // ACE_PLAYWRIGHT_MODULE / ACE_CHROMIUM_EXECUTABLE select optional browser tools.
 //   1. 元旦当天第一次打开:自动换上、首页右下角有「还原旧主题」「使用该主题」;没点就刷新,按钮还在;
 //      点「还原旧主题」回到原来的主题且不再出现;点「使用该主题」保留主题、按钮消失;节日过后第一次打开不换;
-//   2. 天上的光不依赖显卡把透明像素叠加上去;关掉「天气效果」动画照样播;离开首页就停,回来直接是 2027;点夜空放一朵;换成别的主题后画布拆掉;
+//   2. 天上的光不依赖显卡把透明像素叠加上去;2027 顶替首页图标,与标题左右对齐、不被高楼挡住;关掉「天气效果」动画照样播;离开首页就停,回来直接是 2027;点夜空放一朵;换成别的主题后画布拆掉;
 //   3. 项目、模型、权限、加号、斜杠菜单都不被输入框的几个图层盖住;窄窗口里按钮不压建议卡片;
 //   4. 收起侧栏后动画层与壁纸对齐;输入框文字和占位提示的位置与别的主题一致;
 //   5. 直接打开某个会话时(升级后回到上次会话)同样换上,不弹提示,回到首页右下角才有那两个按钮;
-//   6. 原来用自定义主题的人能还原回去;桌面版窗口隐藏时停画,回来接着画。
+//   6. 首页的侧栏和卡片微微透出夜景、与后面的画面对得上;打开会话就恢复成不透明的底色;
+//   7. 原来用自定义主题的人能还原回去;桌面版窗口隐藏时停画,回来接着画。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -122,7 +123,7 @@ const moving = async (page) => {
   return !a.equals(await page.screenshot({ clip }));
 };
 // 水面会动也可能整片夜空都是透明的。读合成后的画布，要求亮点有足够的 alpha，
-// 避免只在保留透明像素 RGB 的合成器上看得到。取样区域对应默认的宽窗口。
+// 避免只在保留透明像素 RGB 的合成器上看得到。烟花的取样区域对应默认的宽窗口。
 async function checkSkyLights(page, label) {
   const lights = await page.evaluate(async () => {
     const canvas = document.querySelector('.ace-home-theme-scene > canvas');
@@ -140,20 +141,54 @@ async function checkSkyLights(page, label) {
       return bright;
     };
     // 在绘制帧内读取，避开浏览器提交后清空的缓冲区。烟花位置、绽放时间有随机性。
+    const layer = canvas.getBoundingClientRect();
+    const year = document.querySelector('.ace-home-year').getBoundingClientRect();
     let digits = 0;
     let sparks = 0;
     for (let i = 0; i < 20; i += 1) {
       await new Promise(requestAnimationFrame);
-      digits = Math.max(digits, count(0.35, 0.05, 0.3, 0.19));
+      digits = Math.max(digits, count((year.left - layer.left) / layer.width, (year.top - layer.top) / layer.height, year.width / layer.width, year.height / layer.height));
       sparks = Math.max(sparks, count(0, 0.05, 0.22, 0.48));
       if (digits > 100 && sparks > 50) break;
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
     return { digits, sparks };
   });
-  check(`${label}夜空中央的编队数字可见`, lights.digits > 100, lights);
+  check(`${label}标题上面的 2027 可见`, lights.digits > 100, lights);
   check(`${label}左侧夜空有烟花绽放`, lights.sparks > 50, lights);
 }
+// 标题上面 2027 的亮点:总数、最后一位的个数、看得见的左右边缘(CSS 像素),以及标题文字看得见的左右边缘。
+const yearLights = (page) => page.evaluate(async () => {
+  const canvas = document.querySelector('.ace-home-theme-scene > canvas');
+  const gl = canvas.getContext('webgl2');
+  const layer = canvas.getBoundingClientRect();
+  const year = document.querySelector('.ace-home-year').getBoundingClientRect();
+  const k = canvas.width / layer.width;
+  const pad = 14;
+  const [width, height] = [Math.round((year.width + pad * 2) * k), Math.round(year.height * k)];
+  const data = new Uint8Array(width * height * 4);
+  await new Promise(requestAnimationFrame);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(Math.round((year.left - pad - layer.left) * k), Math.round(canvas.height - (year.bottom - layer.top) * k), width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  let [total, last, left, right] = [0, 0, Infinity, -Infinity];
+  for (let at = 0; at < data.length; at += 4) {
+    if (data[at + 3] < 120 || Math.max(data[at], data[at + 1], data[at + 2]) < 160) continue;
+    const x = year.left - pad + ((at / 4) % width) / k;
+    total += 1;
+    if (x > year.left + year.width * 0.79) last += 1;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+  }
+  const title = document.querySelector('.ace-home-title');
+  const style = getComputedStyle(title);
+  const box = title.getBoundingClientRect();
+  const context = document.createElement('canvas').getContext('2d');
+  context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  context.letterSpacing = style.letterSpacing;
+  const text = context.measureText(title.textContent);
+  const start = box.left + (box.width - text.width) / 2;
+  return { total, last, left, right, titleLeft: start - text.actualBoundingBoxLeft, titleRight: start + text.actualBoundingBoxRight, gap: box.top - year.bottom };
+});
 const overlaps = (a, b) => a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
 
 async function firstOpen() {
@@ -165,12 +200,22 @@ async function firstOpen() {
   check('元旦第一次打开自动换上', await themeOf(page) === 'new-year-2027' && saved.color_theme === 'new-year-2027', saved);
   check('右下角是还原旧主题和使用该主题', (await choice(page).locator('button').allTextContents()).join() === '还原旧主题,使用该主题');
   const box = await choice(page).boundingBox();
-  check('首页 logo 换成主题色', await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === 'true');
+  check('首页图标让位给 2027', await page.locator('.ace-home-logo').count() === 0 && await page.locator('.ace-home-year').count() === 1);
   check('按钮在首页右下角', box.x + box.width > 1500 && box.y + box.height > 900, box);
   await page.waitForSelector('.ace-home-theme-scene > canvas[data-ready="true"]', { timeout: 15000 });
   await sleep(4300); await shot(page, 'first-2026');
   await sleep(4200); await shot(page, 'first-2027');
   await checkSkyLights(page, '');
+  const wide = await yearLights(page);
+  check('2027 紧贴标题,左右边缘对齐', Math.abs(wide.left - wide.titleLeft) < 3 && Math.abs(wide.right - wide.titleRight) < 3 && wide.gap >= 0 && wide.gap < 24, wide);
+  // 窄高窗口里高楼正好在最后一位后面。
+  await page.setViewportSize({ width: 900, height: 1100 });
+  await sleep(700);
+  const tall = await yearLights(page);
+  check('高楼不挡 2027', tall.last > wide.last * 0.6, { wide, tall });
+  await shot(page, 'tall');
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await sleep(700);
   check('系统要求减少动态效果时动画照样播', await moving(page));
   // 颜色值超过透明度的像素只在一部分电脑上看得见:1.0.68 天上的烟花和无人机全是这种,别的电脑上只剩水里的倒影。
   const pixels = await page.evaluate(async () => {
@@ -181,16 +226,13 @@ async function firstOpen() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
     let illegal = 0;
-    let sky = 0;
     for (let at = 0; at < data.length; at += 4) {
       const light = Math.max(data[at], data[at + 1], data[at + 2]);
       if (light > data[at + 3] + 1) illegal += 1;
-      // readPixels 从下往上:后四分之一是画面顶部,2027 在那里。
-      if (at > data.length * 0.75 && light > 120 && data[at + 3] > 120) sky += 1;
     }
-    return { illegal, sky };
+    return { illegal };
   });
-  check('天上的光带着足够的透明度', pixels.illegal === 0 && pixels.sky > 500, pixels);
+  check('天上的光带着足够的透明度', pixels.illegal === 0 && wide.total > 200, { ...pixels, ...wide });
   await page.reload();
   await choice(page).waitFor({ timeout: 10000 }).catch(() => {});
   check('没点按钮就重开,按钮还在', await choice(page).count() === 1 && await themeOf(page) === 'new-year-2027');
@@ -202,7 +244,7 @@ async function firstOpen() {
   await page.waitForSelector('.ace-home-composer');
   await sleep(1500);
   check('还原之后再打开不会又换上', await themeOf(page) === 'orange' && await choice(page).count() === 0);
-  check('还原后 logo 也换回原来的颜色', await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === null);
+  check('还原后图标回来、2027 的位置收走', await page.locator('.ace-home-year').count() === 0 && await page.locator('.ace-home-logo-fallback').getAttribute('data-custom-logo') === null);
   check('页面没有报错', page.errors.length === 0, page.errors);
   await page.context().close();
 }
@@ -325,9 +367,11 @@ async function layoutAndSeason() {
   const late = await open(url, { date: '2027-02-01T09:00:00' });
   await sleep(1500);
   check('节日过后第一次打开不换', await themeOf(late) === 'orange' && await choice(late).count() === 0);
+  // 相对输入框卡片量:2027 比首页图标高一点,整块内容会低几像素。
   const spots = (page) => page.evaluate(() => {
-    const pick = (node) => { const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; };
-    return { placeholder: pick(document.querySelector('.ace-rich-composer-placeholder')), card: Math.round(document.querySelector('.ace-inputbar-hero-card').getBoundingClientRect().height) };
+    const card = document.querySelector('.ace-inputbar-hero-card').getBoundingClientRect();
+    const pick = (node) => { const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); return [Math.round(r.left - card.left), Math.round(r.top - card.top)]; };
+    return { placeholder: pick(document.querySelector('.ace-rich-composer-placeholder')), card: Math.round(card.height) };
   });
   const plain = await spots(late);
   await late.context().close();
@@ -349,6 +393,28 @@ async function layoutAndSeason() {
 }
 
 // 桌面版升级后会直接回到上次的会话,看不到首页右下角的按钮。
+// 磨砂质感:侧栏(连顶栏左边那一截)和卡片的底图、底色、有没有实时模糊,以及底图偏离实际位置最多几像素。
+const glass = (page) => page.evaluate(() => {
+  const look = (selector, pseudo) => {
+    const element = document.querySelector(selector);
+    if (!element) return null;
+    const style = getComputedStyle(element, pseudo);
+    return { image: style.backgroundImage.includes('url('), color: style.backgroundColor, line: style.borderRightColor };
+  };
+  const scene = document.querySelector('.ace-home-theme-scene')?.getBoundingClientRect();
+  const panes = [...document.querySelectorAll('.ace-home-hint-card, .ace-home-project-row, .ace-inputbar-hero-card, .ace-inputbar-hero-card .ace-rich-composer-input, .ace-inputbar-hero-card [data-speech-footer="true"]')];
+  const off = Math.max(...panes.map((pane) => {
+    const box = pane.getBoundingClientRect();
+    const at = (name) => parseFloat(pane.style.getPropertyValue(name));
+    const wrong = Math.max(Math.abs(at('--ace-glass-right') - (scene.right - box.left - pane.clientLeft)), Math.abs(at('--ace-glass-top') - (scene.top - box.top - pane.clientTop)));
+    return Number.isFinite(wrong) ? wrong : 9999;
+  }));
+  return { panes: panes.length, off, sidebar: look('.ace-sidebar'), topbar: look('.ace-topbar', '::before'), card: look('.ace-home-hint-card', '::before'),
+    live: [...document.querySelectorAll('.ace-app-shell *')].filter((element) => ['', '::before'].some((pseudo) => (getComputedStyle(element, pseudo || null).backdropFilter || 'none') !== 'none')).length };
+});
+// 主题自己的侧栏底色和边线(bundledThemes.js 的 shell-bg / border)。
+const opaque = (part) => part && !part.image && part.color === 'rgb(15, 15, 15)' && part.line === 'rgb(51, 51, 51)';
+
 async function fromSession() {
   const first = await startDaemon('session');
   const { profile, workspace } = first;
@@ -373,13 +439,42 @@ async function fromSession() {
   check('会话页不挂首页动画', await page.locator('.ace-home-theme-scene[data-visible="true"]').count() === 0);
   await shot(page, 'session');
   await sleep(2500);
+  const inSession = await glass(page);
+  check('会话页的侧栏是原来的不透明底色', opaque(inSession.sidebar) && opaque(inSession.topbar), inSession);
   check('换上时不弹提示', await page.locator('[role="status"]').filter({ hasText: /元旦|主题/ }).count() === 0 && await page.getByText('使用该主题').count() === 0);
   await page.locator('.ace-sidebar').getByText('新建任务').first().click();
   await page.waitForSelector('.ace-home-composer');
   await sleep(800);
+  const atHome = await glass(page);
+  check('首页的侧栏和卡片透出夜景', atHome.sidebar.image && atHome.topbar.image && atHome.card.image, atHome);
+  check('底图和后面的画面对得上,也没有实时模糊', atHome.panes >= 8 && atHome.off < 1 && atHome.live === 0, atHome);
+  // 输入框变高、窗口缩放、收起侧栏都会让卡片挪位。
+  await page.locator('.ace-rich-composer-input').click();
+  for (let line = 0; line < 4; line += 1) { await page.keyboard.type('一行'); await page.keyboard.press('Shift+Enter'); }
+  await sleep(200);
+  const typed = await glass(page);
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await sleep(400);
+  const resized = await glass(page);
+  await page.locator('.ace-topbar-navigation button').first().click();
+  await sleep(600);
+  const collapsed = await glass(page);
+  check('卡片挪位以后底图跟着走', typed.off < 1 && resized.off < 1 && collapsed.off < 1, { typed, resized, collapsed });
+  await page.locator('.ace-topbar-navigation button').first().click();
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await page.locator('.ace-rich-composer-input').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await sleep(600);
+  await shot(page, 'glass');
   check('回到首页右下角有两个按钮', await choice(page).locator('button').count() === 2);
   await choice(page).getByText('使用该主题').click();
   check('选过之后不再出现', await choice(page).count() === 0 && (await prefs()).color_theme === 'new-year-2027');
+  await page.locator('.ace-sidebar-session-row').first().click();
+  await page.waitForSelector('.ace-home-composer', { state: 'detached' });
+  await sleep(600);
+  const again = await glass(page);
+  check('再打开会话又恢复不透明', opaque(again.sidebar) && opaque(again.topbar), again);
   await page.keyboard.press('ControlOrMeta+,');
   await sleep(900);
   await page.getByText('外观', { exact: true }).first().click().catch(() => {});

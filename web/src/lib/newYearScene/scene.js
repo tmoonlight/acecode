@@ -1,4 +1,4 @@
-import { FORMATION_ASPECT, TIMELINE, createFormation, writeFormation } from './formation.js';
+import { TIMELINE, createFormation, writeFormation } from './formation.js';
 import {
   COMPOSITE_FRAGMENT, DOWN_FRAGMENT, POINT_FRAGMENT, POINT_VERTEX, SCREEN_VERTEX,
   STAR_FRAGMENT, STAR_VERTEX, UP_FRAGMENT,
@@ -76,7 +76,8 @@ function rotation(random) {
 
 /**
  * photo / mask 是已经加载好的图片;layout() 返回当前画面:
- * { width, height, photo:{x,y,w,h}, content:{left,top,right,bottom}, top }(CSS 像素)。
+ * { width, height, photo:{x,y,w,h}, content:{left,top,right,bottom}, year:{x,y,height}, top }(CSS 像素)。
+ * year 是标题上面留给 2027 的位置;首页内容还没挂上时为 null,这时不画编队。
  */
 export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout, random = Math.random, now = () => performance.now(), skipIntro = false, onFail }) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'low-power' });
@@ -189,37 +190,22 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
   let slow = 0;
   let measured = 0;
   let moving = -Infinity;
-  let lastWidth = 0;
+  let lastPlace = '';
   let releaseTimer = 0;
   let side = 1;
 
   const pick = (min, max) => min + random() * (max - min);
 
-  // 数字放在内容上方的空档;空档不够高就放到右侧楼群上空。
-  const formationBox = (view) => {
-    const band = view.content.top - view.top;
-    const right = view.width - view.content.right;
-    const overHeight = Math.min(168, (band - 40) * 0.8, (view.width * 0.62) / FORMATION_ASPECT);
-    const sideHeight = Math.min(176, ((right - 64) * 0.94) / FORMATION_ASPECT);
-    const water = view.photo.y + horizon * view.photo.h;
-    const launch = { launchX: view.width * 0.62, launchY: water, launchWidth: view.width * 0.5, width: view.width };
-    if (overHeight >= 58 || overHeight >= sideHeight) {
-      const height = Math.max(46, overHeight);
-      return { height, x: (view.content.left + view.content.right) / 2 - (height * FORMATION_ASPECT) / 2, y: view.top + (band - height) / 2 + 4, ...launch };
-    }
-    return { height: sideHeight, x: view.content.right + (right - sideHeight * FORMATION_ASPECT) / 2, y: view.top + 46, ...launch };
-  };
+  // 2027 与标题是一句话,位置逐帧取自页面,标题挪到哪就跟到哪。矮窗口里内容往上滚、碰到顶栏时淡出。
+  const formationBox = (view) => ({
+    ...view.year,
+    light: Math.min(1, Math.max(0, (view.year.y - view.top) / 24 + 1)),
+    launchX: view.width * 0.62,
+    launchY: view.photo.y + horizon * view.photo.h,
+    launchWidth: view.width * 0.5,
+  });
 
-  // 输入框变高、建议卡片出现时内容会上下移动,编队跟过去但不跳。
-  let shown = null;
-  const settleBox = (target, elapsed) => {
-    if (!shown || Math.abs(shown.width - target.width) > 1) shown = { ...target };
-    const k = 1 - Math.exp(-elapsed * 7);
-    for (const key of ['x', 'y', 'height']) shown[key] += (target[key] - shown[key]) * k;
-    return { ...target, x: shown.x, y: shown.y, height: shown.height };
-  };
-
-  const chooseSpot = (view, box) => {
+  const chooseSpot = (view) => {
     const left = view.content.left;
     const right = view.width - view.content.right;
     side = -side;
@@ -231,11 +217,10 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
       const x = useRight ? view.content.right + pick(0.36, 0.68) * room : pick(0.32, 0.64) * room;
       return { x, y: pick(view.top + radius * 0.75, view.height * 0.43), radius };
     }
-    // 窄窗口:两侧没有空地,就开在数字左右,不压住数字。
-    const gap = useRight ? view.width - (box.x + box.height * FORMATION_ASPECT) : box.x;
-    const radius = Math.max(46, Math.min(gap * 0.46, 120));
-    const middle = Math.max(view.top + radius * 0.7, box.y + box.height / 2);
-    return { x: useRight ? view.width - gap * 0.46 : gap * 0.46, y: middle + pick(-8, 14), radius };
+    // 窄窗口:两侧没有空地,就开在标题上方的夜空,左右轮流。
+    const floor = view.year ? view.year.y : view.content.top;
+    const radius = Math.max(46, Math.min((floor - view.top) * 0.42, view.width * 0.2, 130));
+    return { x: view.width * (useRight ? pick(0.62, 0.86) : pick(0.14, 0.38)), y: Math.max(view.top + radius * 0.7, floor - radius * 1.1), radius };
   };
 
   const burst = (spot, plan) => {
@@ -263,7 +248,7 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
     });
   };
 
-  const tick = (view, box) => {
+  const tick = (view) => {
     const phase = settled ? Infinity : clock;
     if (!settled && clock > TIMELINE.turn + 0.55 && !salvo.length && nextLaunch === Infinity) {
       // 2027 亮起的同时,两侧齐放一轮。
@@ -271,10 +256,10 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
       salvo = names.map((plan, i) => ({ at: clock + i * 0.62 + (i > 3 ? 0.7 : 0), plan: PROGRAMMES[plan] }));
       nextLaunch = clock + 9.5;
     }
-    while (salvo.length && clock >= salvo[0].at) launch(chooseSpot(view, box), salvo.shift().plan);
+    while (salvo.length && clock >= salvo[0].at) launch(chooseSpot(view), salvo.shift().plan);
     if (settled && nextLaunch === Infinity) nextLaunch = clock + 0.7;
     if (phase > TIMELINE.turned && clock >= nextLaunch && !(software && clock > STILL_AFTER)) {
-      launch(chooseSpot(view, box));
+      launch(chooseSpot(view));
       if (random() < 0.28) salvo.push({ at: clock + pick(0.4, 0.9), plan: PROGRAMMES[programme++ % PROGRAMMES.length] });
       nextLaunch = clock + pick(4.2, 8.0);
     }
@@ -322,16 +307,15 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
     return cursor;
   };
 
-  const draw = (elapsed = 0) => {
+  const draw = () => {
     const view = layout();
     if (!(view?.width > 40) || !(view.height > 40)) return;
-    moving = Math.abs(view.width - lastWidth) > 0.5 ? now() : moving;
-    lastWidth = view.width;
+    const place = `${view.width} ${view.year?.x} ${view.year?.y}`;
+    if (place !== lastPlace) { lastPlace = place; moving = now(); }
     resize(view);
-    const box = settleBox(formationBox(view), elapsed);
-    tick(view, box);
+    tick(view);
 
-    let used = writeFormation(drones, clock, box, points, 0, { settled });
+    let used = view.year ? writeFormation(drones, clock, formationBox(view), points, 0, { settled }) : 0;
     used = writeRockets(used);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets[0].frame);
@@ -456,7 +440,7 @@ export function createNewYearScene({ canvas, photo, mask, horizon, dawnX, layout
     clock += Math.min(elapsed, 100) / 1000;
     // 没有显卡时全靠处理器画:开场照常播,之后停在一张静止的 2027 上。
     if (software && clock > STILL_AFTER && !bursts.length && !rockets.length) { running = false; cancelAnimationFrame(frame); }
-    try { draw(Math.min(elapsed, 100) / 1000); } catch (error) { running = false; cancelAnimationFrame(frame); onFail?.(error); }
+    try { draw(); } catch (error) { running = false; cancelAnimationFrame(frame); onFail?.(error); }
   };
 
   return {

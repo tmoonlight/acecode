@@ -1,4 +1,4 @@
-// 无人机编队:2026 → 2027。每个数字是两排灯点沿笔画等距排开。
+// 无人机编队:2026 → 2027,停在首页标题上面。每个数字是一排灯点沿笔画等距排开。
 // 只有最后一位换队形:6 的灯飞去组成 7,多出来的几架熄灯返航。
 
 const GLYPHS = {
@@ -8,9 +8,10 @@ const GLYPHS = {
   7: 'M7 5 L88 5 C94 5 95 10 92 16 C74 54 53 96 42 146',
 };
 const ADVANCE = 128;
-export const FORMATION_ASPECT = (ADVANCE * 3 + 100) / 150;
-const SPACING = 9.4;
-const ROW = 5.2;
+const WIDTH = ADVANCE * 3 + 100;
+export const FORMATION_ASPECT = WIDTH / 150;
+// 灯距按 63 像素高的字定的(约 4.4 像素一盏):再密会糊成一条线,排两排又比标题的笔画粗。
+const SPACING = 10.5;
 
 // 笔画只用到 M / C / L / Z(绝对坐标)。先展开成折线再按弧长取点,不依赖浏览器的 SVG 接口。
 function flatten(path) {
@@ -61,20 +62,10 @@ export function strokePoints(digit) {
   const path = flatten(GLYPHS[digit]);
   const closed = digit === '0';
   const steps = Math.max(2, Math.round(path.total / SPACING));
-  const points = [];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < steps; i += 1) {
-      // 两排错开半格,看起来是一条有厚度的灯带而不是两条线。
-      const along = (i + (side > 0 ? 0.5 : 0) * (closed ? 1 : (steps - 1) / steps)) / (closed ? steps : steps - 1);
-      const distance = Math.min(1, along) * path.total;
-      const [x, y] = path.at(distance);
-      const [ax, ay] = path.at(distance - 0.6);
-      const [bx, by] = path.at(distance + 0.6);
-      const length = Math.hypot(bx - ax, by - ay) || 1;
-      points.push({ x: x - ((by - ay) / length) * ROW * side, y: y + ((bx - ax) / length) * ROW * side, z: side * 6 });
-    }
-  }
-  return points;
+  return Array.from({ length: steps }, (_, i) => {
+    const [x, y] = path.at((i / (closed ? steps : steps - 1)) * path.total);
+    return { x, y };
+  });
 }
 
 // 贪心配对:每架飞往最近的空位,路线交叉少。
@@ -106,8 +97,8 @@ export function createFormation(random = Math.random) {
       const next = seven ? seven[index] : point;
       drones.push({
         slot,
-        from: { x: point.x + offset, y: point.y, z: point.z },
-        to: next ? { x: next.x + offset, y: next.y, z: next.z } : null,
+        from: { x: point.x + offset, y: point.y },
+        to: next ? { x: next.x + offset, y: next.y } : null,
         home: random(),
         delay: random(),
         phase: random() * Math.PI * 2,
@@ -129,39 +120,33 @@ const COOL = [0.72, 0.88, 1.0];
 const WARM = [1.0, 0.78, 0.46];
 const FLARE = [1.0, 0.95, 0.86];
 
-// 把编队写进点缓冲(x, y, 半径, 亮度, r, g, b)。box 是编队在画面上的位置。
+// 把编队写进点缓冲(x, y, 半径, 亮度, r, g, b)。box 是编队在画面上的位置,box.light 是整体亮度;
+// 半径写成负数,着色器据此知道这些灯在楼群前面。
 export function writeFormation(drones, time, box, output, offset, { settled = false } = {}) {
   const scale = box.height / 150;
-  const width = (ADVANCE * 3 + 100) * scale;
-  const yaw = Math.sin(time * 0.31) * 0.16;
-  const cos = Math.cos(yaw);
-  const sin = Math.sin(yaw);
-  const cx = (ADVANCE * 3 + 100) / 2;
   const t = settled ? TIMELINE.turned + 10 + time : time;
-  const radius = Math.max(1.05, Math.min(2.3, scale * 1.9));
+  const radius = Math.max(1.15, scale * 3);
   let cursor = offset;
   for (const drone of drones) {
     const turn = smooth(0, 1, (t - TIMELINE.turn - drone.delay * 0.5) / 1.15);
     const target = drone.to || drone.from;
     let x = drone.from.x + (target.x - drone.from.x) * turn;
     let y = drone.from.y + (target.y - drone.from.y) * turn;
-    const z = drone.from.z + (target.z - drone.from.z) * turn;
     const arc = Math.sin(turn * Math.PI);
     if (drone.slot === 3) {
       x += arc * drone.swirl * 16;
       y += arc * (drone.swirl * 10 - 8);
     }
-    let light = 1;
+    let light = box.light ?? 1;
     if (!drone.to) {
       y += turn * turn * 90;
-      light = 1 - smooth(0.2, 0.9, turn);
+      light *= 1 - smooth(0.2, 0.9, turn);
     }
     x += Math.sin(time * 1.1 + drone.phase) * 0.55;
     y += Math.cos(time * 0.9 + drone.phase * 1.7) * 0.55 + Math.sin(time * 0.6 + x * 0.012) * 1.4;
-    const local = x - cx;
-    const persp = 1 + (local * sin + z * cos) / 1500;
-    let sx = box.x + width / 2 + (local * cos + z * sin) * scale * persp;
-    let sy = box.y + (y - 75) * scale * persp + box.height / 2;
+    // 不做整体摇摆:左右边缘要和标题对齐。
+    let sx = box.x + x * scale;
+    let sy = box.y + y * scale;
 
     // 升空:从水平线附近分批起飞,飞到自己的位置。
     const rise = smooth(0, 1, (t - 0.15 - drone.home * 0.9 - drone.slot * 0.16) / 1.75);
@@ -175,7 +160,7 @@ export function writeFormation(drones, time, box, output, offset, { settled = fa
     }
 
     // 换年的一瞬,暖色从最后一位向左推开。
-    const wave = t - TIMELINE.turn - 0.7 - (cx * 2 - x) / 520;
+    const wave = t - TIMELINE.turn - 0.7 - (WIDTH - x) / 520;
     const warm = smooth(0, 0.7, wave);
     const flare = Math.exp(-((wave - 0.2) ** 2) * 14);
     // 之后每隔十来秒有一道亮光扫过。
@@ -188,7 +173,7 @@ export function writeFormation(drones, time, box, output, offset, { settled = fa
     }
     output[cursor] = sx;
     output[cursor + 1] = sy;
-    output[cursor + 2] = radius * (0.92 + persp * 0.08 + flare * 0.35);
+    output[cursor + 2] = -radius * (1 + flare * 0.35);
     output[cursor + 3] = gain;
     cursor += 7;
   }
