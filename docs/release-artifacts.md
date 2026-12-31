@@ -32,3 +32,11 @@ macOS 更新 ZIP 的运行时与资源只保存在 `ACECode.app` 中。根目录
 完整正式版同步到 aupdate 时，验证六类更新 ZIP 和两个 PKG 的版本、大小、哈希及公网下载。Linux 更新 ZIP 使用 `linux-x64-updater-v1`、`linux-arm64-updater-v1` manifest target。PKG 是独立手动下载项，不写入自动更新 manifest。
 
 本地可运行 `python tests/scripts/verify_release_assets_test.py` 验证缺包、空包、重复包和错误版本的阻断逻辑；macOS CI 另验证签名、公证、安装器布局与打包脚本。
+
+## 内部包
+
+给自己人用、不发布的包在配置时加 `-DACECODE_VERSION_LABEL=inner`，程序里显示 `1.0.69+inner`，文件名也带 `inner`。
+版本比较忽略「+」后面的部分，所以它与同号正式版算同一个版本；出了更高的正式版仍会提示更新，更新后就变回正式版。
+正式发布不传这个选项，`package.yml` 与标签检查只看 `CMakeLists.txt` 里的数字版本。
+Windows 沿用 `build/windows-x64-package`，Mac 要带手机连接时再加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`（Windows 不支持）。
+打完把 Windows 构建目录里的 `ACECODE_VERSION_LABEL` 清空，免得下次正式打包带上它。

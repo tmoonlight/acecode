@@ -83,6 +83,17 @@ if(NOT MSVC)
     endif()
 endif()
 
+# 内部包的标识,例如 -DACECODE_VERSION_LABEL=inner 得到 1.0.69+inner。用「+」不用「-」:
+# 带「-」的是预发布版,比同号正式版旧,一打开就会提示更新成正式版。正式发布不传。
+set(ACECODE_VERSION_LABEL "" CACHE STRING "Label shown after the version of an internal build, e.g. inner")
+set(ACECODE_VERSION_SUFFIX "")
+if(ACECODE_VERSION_LABEL)
+    if(NOT ACECODE_VERSION_LABEL MATCHES "^[0-9A-Za-z.-]+$")
+        message(FATAL_ERROR "ACECODE_VERSION_LABEL may contain only letters, digits, dots and hyphens")
+    endif()
+    set(ACECODE_VERSION_SUFFIX "+${ACECODE_VERSION_LABEL}")
+endif()
+
 # Generate version header from CMake project version
 configure_file(
     ${CMAKE_SOURCE_DIR}/cmake/version.hpp.in
