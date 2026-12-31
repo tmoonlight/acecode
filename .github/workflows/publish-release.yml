@@ -73,11 +73,6 @@ jobs:
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
           if [ -n "$PACKAGE_RUN" ]; then
             read -r run_path run_sha <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq '.path + " " + .head_sha')"
-            # A run made from a later commit counts when only the workflows changed since the tag.
-            if [ "$run_sha" != "$sha" ] && gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$run_sha" \
-                --jq 'if .status == "ahead" and (.files | length) < 300 and all(.files[]; .filename | startswith(".github/")) then "same" else "different" end' | grep -qx same; then
-              run_sha="$sha"
-            fi
             if [ "$run_path" != ".github/workflows/package.yml" ] || [ "$run_sha" != "$sha" ]; then
               echo "::error::Run $PACKAGE_RUN ($run_path at $run_sha) did not package $RELEASE_TAG ($sha)"
               exit 1
