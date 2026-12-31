@@ -1,0 +1,29 @@
+# 本地测试用的中继,与实例放在一起。只在 cloud.env 里 ACE_RELAY=local 时启用。
+# 手机和实例之间端到端加密,中继只转发密文;没有 TLS,所以只在自己的局域网里用。
+services:
+  relay:
+    image: ${ACE_IMAGE:-acecode-cloud:phone}
+    entrypoint: ["/opt/acecode/acecode-relay", "8765"]
+    command: []
+    environment:
+      ACE_RELAY_ACCESS: ${ACE_RELAY_ACCESS:?}
+      ACE_RELAY_BIND: 0.0.0.0
+    ports:
+      - "8765:8765"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    healthcheck:
+      # 网页请求会被拒绝,能得到任何回答就说明在监听。
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "3", "http://127.0.0.1:8765/"]
+      start_period: 5s
+      interval: 20s
+  runtime:
+    depends_on:
+      relay:
+        condition: service_healthy

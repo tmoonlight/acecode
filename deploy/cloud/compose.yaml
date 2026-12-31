@@ -1,0 +1,29 @@
+services:
+  runtime:
+    image: acecode-cloud:1.0.63
+    build:
+      context: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 384
+    mem_limit: 1536m
+    cpus: 2
+    tmpfs:
+      - /run/acecode:uid=10001,gid=10001,mode=0700,size=4m
+      - /tmp:mode=1777,size=256m
+    volumes:
+      - home:/home/acecode
+      - workspace:/workspace
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  home:
+  workspace:

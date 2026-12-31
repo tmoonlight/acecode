@@ -1,0 +1,24 @@
+# 能被手机连接的云电脑:官方发行包还不含手机模块,这里用自己编译的包。
+# 构建上下文只有本目录,不带源码检出和用户目录。包由 build-phone-package.sh 生成。
+FROM debian:bookworm-slim AS package
+ARG TARGETARCH
+COPY artifacts/ /tmp/artifacts/
+RUN set -eu; mkdir /package; tar xzf "/tmp/artifacts/acecode-phone-linux-$TARGETARCH.tar.gz" -C /package; \
+    chmod 755 /package/acecode /package/ace-mobile-admin /package/acecode-relay
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git libsecret-1-0 libstdc++6 python3 ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 acecode \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash acecode \
+    && install -d -o acecode -g acecode -m 0700 /home/acecode/.acecode /workspace
+COPY --from=package /package/ /opt/acecode/
+COPY --chmod=755 health.sh /usr/local/bin/acecode-health
+COPY --chmod=755 cloud-entry.sh /usr/local/bin/acecode-cloud
+ENV HOME=/home/acecode PATH="/opt/acecode:${PATH}" LANG=C.UTF-8
+USER 10001:10001
+WORKDIR /workspace
+HEALTHCHECK --start-period=20s --interval=15s --timeout=4s --retries=3 CMD ["acecode-health"]
+ENTRYPOINT ["acecode-cloud"]
+CMD ["daemon","--foreground","--cwd=/workspace","--port=12399","--run-dir=/run/acecode","--require-local-token"]

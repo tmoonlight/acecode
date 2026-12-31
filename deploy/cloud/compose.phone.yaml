@@ -1,0 +1,13 @@
+# 让手机能连接这个实例。中继地址等由 cloud.env 给出,见 connect-phone.command。
+services:
+  runtime:
+    image: ${ACE_IMAGE:-acecode-cloud:phone}
+    build:
+      context: .
+      dockerfile: Dockerfile.phone
+    environment:
+      ACE_RELAY_URL: ${ACE_RELAY_URL:?请用 connect-phone.command 启动}
+      ACE_RELAY_DIAL: ${ACE_RELAY_DIAL:-}
+      ACE_RELAY_ALIAS: ${ACE_RELAY_ALIAS:-}
+      ACE_RELAY_ACCESS: ${ACE_RELAY_ACCESS:?}
+      ACE_CLOUD_NAME: ${ACE_CLOUD_NAME:-云电脑}

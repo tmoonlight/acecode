@@ -1,0 +1,6 @@
+# 把实例的网页入口开给本机浏览器。只绑回环地址,局域网里的其它设备访问不到。
+# 与 compose.yaml 一起使用,见 open-web.command。
+services:
+  runtime:
+    ports:
+      - "127.0.0.1:${ACE_WEB_PORT:-12400}:12400"

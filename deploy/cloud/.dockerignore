@@ -1,0 +1,11 @@
+*
+!health.sh
+!cloud-entry.sh
+!SHA256SUMS
+!artifacts
+artifacts/*
+!artifacts/.gitignore
+!artifacts/acecode-linux-arm64.tar.gz
+!artifacts/acecode-linux-x64.tar.gz
+!artifacts/acecode-phone-linux-arm64.tar.gz
+!artifacts/acecode-phone-linux-amd64.tar.gz
