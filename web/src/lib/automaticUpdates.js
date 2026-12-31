@@ -1,7 +1,11 @@
-import { desktopUpdateRestartAvailable, updateJobIsActive } from './updateJob.js';
+import {
+  desktopUpdateRestartAvailable, updateJobIsActive, updateSupersedesInstalled,
+} from './updateJob.js';
 
 export const MIN_UPDATE_CHECK_DELAY_MS = 10 * 60 * 1000;
 export const MAX_UPDATE_CHECK_DELAY_MS = 2 * 60 * 60 * 1000;
+// 点蓝色按钮时最多等检测这么久,清单请求本身不设超时。
+export const UPDATE_BUTTON_CHECK_TIMEOUT_MS = 8000;
 
 export function randomUpdateCheckDelay(random = Math.random) {
   const value = Number(random());
@@ -36,6 +40,8 @@ export function createUpdateController({
   let starting;
   let refreshRequested = false;
   let interactiveJobId = '';
+  // 已经装好、但当前看来被新版本超过的包:检测不到结果时重新拿出来展示。
+  let installed;
   const publish = (patch) => {
     state = { ...state, ...patch };
     listeners.forEach((listener) => listener());
@@ -102,6 +108,8 @@ export function createUpdateController({
     try {
       const job = await api.getLatestUpdateJob();
       if (!live(id)) return;
+      if (updateSupersedesInstalled(state.status, job)) { installed = job; return; }
+      installed = undefined;
       acceptJob(job, { interactive: interactive && !job.automatic && updateJobIsActive(job) });
       if (updateJobIsActive(job)) poll(job.job_id);
     } catch { /* No job or an offline daemon: keep the last known state. */ }
@@ -181,7 +189,12 @@ export function createUpdateController({
     if (active) checkTimer = setTimer(() => { void check(); }, randomUpdateCheckDelay(random));
   }
 
-  function check({ manual = false, recoverInteractive = false } = {}) {
+  function showInstalled() {
+    if (installed && !updateJobIsActive(state.job) && !starting) acceptJob(installed);
+  }
+
+  // button:蓝色按钮发起的检查,和手动检查一样不自动安装,弹窗与失败处理由调用方负责。
+  function check({ manual = false, button = false, recoverInteractive = false } = {}) {
     if (!live(generation)) return Promise.resolve();
     if (manual) publish({ checking: true });
     if (checking) {
@@ -205,13 +218,15 @@ export function createUpdateController({
         if (!['available', 'up_to_date', 'store_managed'].includes(status?.status)) {
           throw new Error(status?.error || '更新服务返回无效响应');
         }
-        const keepJob = updateJobIsActive(state.job) || ready();
+        const keepJob = updateJobIsActive(state.job)
+          || (ready() && !updateSupersedesInstalled(status, state.job));
         const stale = state.job?.target_version && state.job.target_version !== status.latest_version;
         publish({ status, ...(!keepJob && (stale || status.status !== 'available') ? { job: null } : {}) });
         if (manual) publish({ dialogOpen: true });
-        else await startUpdate({ automatic: true });
+        else if (!button) await startUpdate({ automatic: true });
         return { status };
       } catch (error) {
+        if (live(id)) showInstalled();
         if (live(id) && manual) notify({ kind: 'err', text: '检查更新失败:' + (error?.message || '未知错误') });
         return { error };
       } finally {
@@ -225,6 +240,36 @@ export function createUpdateController({
     });
     checking = work;
     return work;
+  }
+
+  function openDialog() {
+    const stale = !updateJobIsActive(state.job) && !ready() && state.job?.target_version
+      && state.status?.latest_version && state.job.target_version !== state.status.latest_version;
+    publish({ dialogOpen: true, ...(stale ? { job: null } : {}) });
+  }
+
+  // 蓝色按钮:先照「检查更新」查一次再开弹窗;查不到(失败或太久)就展示手头已有的包。
+  async function openFromButton() {
+    if (!live(generation)) return;
+    if (updateJobIsActive(state.job) || starting) { openDialog(); return; }
+    const id = generation;
+    let shown = false;
+    let timer;
+    const show = () => {
+      if (shown || !live(id)) return;
+      shown = true;
+      clearTimer(timer);
+      openDialog();
+    };
+    timer = setTimer(() => {
+      if (!live(id)) return;
+      publish({ checking: false });
+      showInstalled();
+      show();
+    }, UPDATE_BUTTON_CHECK_TIMEOUT_MS);
+    publish({ checking: true });
+    await check({ button: true });
+    show();
   }
 
   return {
@@ -246,11 +291,8 @@ export function createUpdateController({
       acceptJob(job, { terminal: true });
       if (updateJobIsActive(job)) poll(job.job_id);
     },
-    openDialog() {
-      const stale = !updateJobIsActive(state.job) && !ready() && state.job?.target_version
-        && state.status?.latest_version && state.job.target_version !== state.status.latest_version;
-      publish({ dialogOpen: true, ...(stale ? { job: null } : {}) });
-    },
+    openDialog,
+    openFromButton,
     async start() {
       if (active) return;
       active = true;
@@ -266,6 +308,7 @@ export function createUpdateController({
       checking = null;
       starting = null;
       refreshRequested = false;
+      installed = undefined;
       publish({ checking: false, starting: false, startingRollback: '' });
     },
   };

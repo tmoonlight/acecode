@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createUpdateController, randomUpdateCheckDelay, automaticUpdateFailed,
-  MIN_UPDATE_CHECK_DELAY_MS, MAX_UPDATE_CHECK_DELAY_MS } from './automaticUpdates.js';
+  MIN_UPDATE_CHECK_DELAY_MS, MAX_UPDATE_CHECK_DELAY_MS,
+  UPDATE_BUTTON_CHECK_TIMEOUT_MS } from './automaticUpdates.js';
+import { updateVersionIsNewer } from './updateJob.js';
 
 const available = { status: 'available', update_available: true, latest_version: '2.0.0' };
 const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
@@ -254,4 +256,69 @@ await test('rejected rollback requests surface the daemon reason and reset start
   assert.equal(f.controller.getSnapshot().starting, false);
   assert.equal(f.notices.at(-1).text, '启动回滚失败:version 1.0.17 is not available for rollback');
   f.controller.stop();
+});
+
+const installedJob = { job_id: 'done', state: 'succeeded', restart_required: true, target_version: '2.0.0' };
+
+// 场景:有可用更新时点侧栏蓝色按钮。
+// 期望:和「检查更新」一样先查一次,查完开弹窗;不自动开始安装。
+await test('update button checks before opening the dialog', async () => {
+  const f = fixture(); await f.controller.start();
+  f.api.getUpdateStatus = async () => { f.calls.check += 1; return { ...available, latest_version: '2.1.0' }; };
+  await f.controller.openFromButton();
+  assert.equal(f.calls.check, 2); assert.equal(f.calls.start, 0);
+  assert.equal(f.controller.getSnapshot().dialogOpen, true);
+  assert.equal(f.controller.getSnapshot().status.latest_version, '2.1.0');
+  assert.equal(f.controller.getSnapshot().checking, false);
+  f.controller.stop();
+});
+
+// 场景:2.0.0 已装好等重启,服务端又发布了 2.1.0,之后某次点按钮时网络断了。
+// 期望:联网正常时弹窗给出 2.1.0(可继续安装);检测失败时回到已装好的 2.0.0,且不弹错误提示。
+await test('a newer release supersedes the installed package, which returns when checks fail', async () => {
+  const f = fixture({ getLatestUpdateJob: async () => installedJob });
+  await f.controller.start();
+  assert.equal(f.controller.getSnapshot().job.job_id, 'done');
+  f.api.getUpdateStatus = async () => ({ ...available, latest_version: '2.1.0' });
+  await f.controller.openFromButton();
+  assert.equal(f.controller.getSnapshot().job, null);
+  f.api.getUpdateStatus = async () => { throw new Error('offline'); };
+  f.controller.setDialogOpen(false);
+  await f.controller.openFromButton();
+  assert.equal(f.controller.getSnapshot().job.job_id, 'done');
+  assert.equal(f.controller.getSnapshot().dialogOpen, true);
+  assert.deepEqual(f.notices, []);
+  f.controller.stop();
+});
+
+// 场景:清单请求迟迟不返回(接口本身不设超时),用户点按钮后又关掉了弹窗。
+// 期望:等到上限就用已装好的包开弹窗;结果晚到只更新状态,不把弹窗重新弹出来。
+await test('a hanging check shows the installed package after the button timeout', async () => {
+  const f = fixture({ getLatestUpdateJob: async () => installedJob });
+  await f.controller.start();
+  f.api.getUpdateStatus = async () => ({ ...available, latest_version: '2.1.0' });
+  await f.controller.openFromButton();
+  f.controller.setDialogOpen(false);
+  const response = deferred(); f.api.getUpdateStatus = () => response.promise;
+  const click = f.controller.openFromButton(); await flush();
+  assert.equal(f.controller.getSnapshot().dialogOpen, false);
+  await f.advance(UPDATE_BUTTON_CHECK_TIMEOUT_MS);
+  assert.equal(f.controller.getSnapshot().dialogOpen, true);
+  assert.equal(f.controller.getSnapshot().job.job_id, 'done');
+  assert.equal(f.controller.getSnapshot().checking, false);
+  f.controller.setDialogOpen(false);
+  response.resolve({ ...available, latest_version: '2.1.0' }); await click;
+  assert.equal(f.controller.getSnapshot().dialogOpen, false);
+  f.controller.stop();
+});
+
+// 场景:比较版本号决定已装的包是否过时。
+// 期望:只有严格更新才算;回滚、撤下的版本和解析不出的版本号不算。
+await test('only strictly newer releases count', async () => {
+  assert.equal(updateVersionIsNewer('1.10.0', '1.9.9'), true);
+  assert.equal(updateVersionIsNewer('2.0.0', '2.0.0-pre.2'), true);
+  assert.equal(updateVersionIsNewer('2.0.0-pre.10', '2.0.0-pre.9'), true);
+  assert.equal(updateVersionIsNewer('2.0.0-pre.1', '2.0.0'), false);
+  assert.equal(updateVersionIsNewer('1.9.0', '2.0.0'), false);
+  assert.equal(updateVersionIsNewer('', '2.0.0'), false);
 });

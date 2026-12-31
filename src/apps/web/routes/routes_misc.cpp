@@ -8,6 +8,7 @@
 #include "utils/state_file.hpp"
 #include "provider/model_probe_cache.hpp"
 #include "upgrade/diagnostics.hpp"
+#include "utils/semver.hpp"
 #include "utils/encoding.hpp"
 #include "utils/semver.hpp"
 
@@ -1438,7 +1439,12 @@ void WebServer::Impl::register_ui_preferences() {
             }
             crow::response r(200);
             r.add_header("Content-Type", "application/json");
-            r.body = dump_update_json(update_job_to_json(*update_job_runtime->current));
+            // 后一次安装失败或取消时,磁盘上仍是上一次装好的版本,刷新页面要拿到它。
+            const auto& current = *update_job_runtime->current;
+            const bool show_installed = update_job_runtime->installed &&
+                (current.state == "failed" || current.state == "cancelled");
+            r.body = dump_update_json(update_job_to_json(
+                show_installed ? *update_job_runtime->installed : current));
             return with_cors(req, std::move(r));
         });
 
@@ -1509,11 +1515,17 @@ void WebServer::Impl::register_ui_preferences() {
             if (auto rej = require_auth(req)) return std::move(*rej);
             if (!deps.app_config) return crow::response(503);
 
-            auto pending_restart = [&]() -> std::optional<crow::response> {
-                // Called with the job mutex held, both before checking the
-                // network and after it to close the completed-job race.
-                const auto& job = update_job_runtime->current;
-                if (!job || job->state != "succeeded" || !job->restart_required) return std::nullopt;
+            auto pending_restart = [&](const std::string& available) -> std::optional<crow::response> {
+                // Called with the job mutex held. An installed package stays the
+                // answer unless a strictly newer release than it is available.
+                const auto& job = update_job_runtime->installed;
+                if (!job) return std::nullopt;
+                const auto next = acecode::upgrade::parse_sem_version(available);
+                const auto done = acecode::upgrade::parse_sem_version(job->target_version);
+                if (!job->rollback && next && done &&
+                    acecode::upgrade::compare_sem_version(*next, *done) > 0) {
+                    return std::nullopt;
+                }
                 auto body = update_job_to_json(*job);
                 body["started"] = false;
                 body["latest_version"] = job->target_version;
@@ -1562,7 +1574,6 @@ void WebServer::Impl::register_ui_preferences() {
 
             {
                 std::lock_guard<std::mutex> lock(update_job_runtime->mu);
-                if (auto response = pending_restart()) return std::move(*response);
                 if (update_job_runtime->current &&
                     update_job_is_active(*update_job_runtime->current)) {
                     crow::response r(409);
@@ -1572,6 +1583,11 @@ void WebServer::Impl::register_ui_preferences() {
                         {"message", "an update job is already running"},
                         {"job", update_job_to_json(*update_job_runtime->current)}});
                     return with_cors(req, std::move(r));
+                }
+                // 装好的是回滚(或这次要回滚)时不联网,只能先重启。
+                const auto& installed = update_job_runtime->installed;
+                if (installed && (rollback || installed->rollback)) {
+                    return std::move(*pending_restart({}));
                 }
             }
 
@@ -1586,6 +1602,16 @@ void WebServer::Impl::register_ui_preferences() {
             }
             result = acecode::upgrade::check_for_update(config_snapshot,
                                                         ACECODE_VERSION, diagnostics.get());
+            const std::string available =
+                !rollback && result.update_available() ? result.latest_version : std::string{};
+            {
+                std::lock_guard<std::mutex> lock(update_job_runtime->mu);
+                const bool active = update_job_runtime->current &&
+                                    update_job_is_active(*update_job_runtime->current);
+                if (!active) {
+                    if (auto response = pending_restart(available)) return std::move(*response);
+                }
+            }
             const acecode::upgrade::UpdateReleaseSummary* rollback_release =
                 rollback ? find_rollback_release(result, rollback_version) : nullptr;
             if (rollback && !rollback_release) {
@@ -1636,7 +1662,6 @@ void WebServer::Impl::register_ui_preferences() {
                 else shared_config.lock();
                 if (automatic && !deps.app_config->upgrade.auto_update) return automatic_disabled();
                 std::lock_guard<std::mutex> lock(update_job_runtime->mu);
-                if (auto response = pending_restart()) return std::move(*response);
                 if (update_job_runtime->current &&
                     update_job_is_active(*update_job_runtime->current)) {
                     crow::response r(409);
@@ -1647,6 +1672,7 @@ void WebServer::Impl::register_ui_preferences() {
                         {"job", update_job_to_json(*update_job_runtime->current)}});
                     return with_cors(req, std::move(r));
                 }
+                if (auto response = pending_restart(available)) return std::move(*response);
                 if (rollback && deps.app_config->upgrade.auto_update) {
                     SettingsMutationOptions options;
                     options.config_path = deps.config_path;
@@ -1762,6 +1788,7 @@ void WebServer::Impl::register_ui_preferences() {
                     job.restart_required = true;
                     job.error.clear();
                     job.automatic_failures = 0;
+                    runtime->installed = job;
                 } else {
                     job.state = "failed";
                     if (job.automatic) job.automatic_failures = (std::min)(3, job.automatic_failures + 1);

@@ -21,6 +21,40 @@ export function updateJobIsActive(job) {
   return ACTIVE_STATES.has(job?.state);
 }
 
+function parseVersion(value) {
+  const match = String(value || '').trim()
+    .match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/);
+  return match && { core: match.slice(1, 4).map(Number), pre: match[4] ? match[4].split('.') : [] };
+}
+
+// 语义化版本比较;任一边解析不出来就当作「不更新」。
+export function updateVersionIsNewer(candidate, current) {
+  const a = parseVersion(candidate);
+  const b = parseVersion(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i];
+  if (!a.pre.length || !b.pre.length) return !a.pre.length && b.pre.length > 0;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === y) continue;
+    if (x === undefined || y === undefined) return y === undefined;
+    const numericX = /^\d+$/.test(x);
+    const numericY = /^\d+$/.test(y);
+    if (numericX && numericY) return Number(x) > Number(y);
+    if (numericX !== numericY) return numericY;
+    return x > y;
+  }
+  return false;
+}
+
+// 已装好、等重启的包是否被更新的版本超过了。回滚是用户主动装旧版,不算被超过。
+export function updateSupersedesInstalled(status, job) {
+  return job?.state === 'succeeded' && !!job?.restart_required && !updateJobIsRollback(job)
+    && status?.status === 'available'
+    && updateVersionIsNewer(status.latest_version, job.target_version);
+}
+
 // 回滚任务由 daemon 标 rollback: true(target_version 比当前低)。
 export function updateJobIsRollback(job) {
   return job?.rollback === true;

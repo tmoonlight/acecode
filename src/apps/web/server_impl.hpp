@@ -294,6 +294,8 @@ struct UpdateJobStatus {
 struct UpdateJobRuntime {
     std::mutex mu;
     std::optional<UpdateJobStatus> current;
+    // 最近一次装好、等重启的任务。之后再装更新的版本失败或取消时它仍然有效。
+    std::optional<UpdateJobStatus> installed;
     std::shared_ptr<acecode::upgrade::DiagnosticLog> diagnostics;
 };
 

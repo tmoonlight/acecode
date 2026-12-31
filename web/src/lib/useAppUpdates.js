@@ -31,7 +31,7 @@ export function useAppUpdates(authState) {
     updateFailed: automaticUpdateFailed(state.status, state.job),
     setUpdateJob: controller.setJob,
     setUpdateDialogOpen: controller.setDialogOpen,
-    openUpdateDialog: controller.openDialog,
+    openUpdateDialog: controller.openFromButton,
     checkForUpdates: () => controller.check({ manual: true }),
     startUpdate: () => controller.startUpdate(),
     // daemon 在回滚请求里关掉了自动更新:结束后重读设置,弹窗开关与设置页同步。

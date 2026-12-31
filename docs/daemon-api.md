@@ -6569,9 +6569,11 @@ Returns `409 UPDATE_IN_PROGRESS` when another job is pending or running. The
 response includes that job under `job`, so another WebUI tab can attach to it.
 
 When the daemon already holds a successful job with `restart_required: true`,
-returns `202` with that same job and `started: false`, without fetching or
-installing another package. This remains true while the old daemon still
-reports its previous version. Failed and cancelled jobs remain retryable.
+it checks the manifest again. Only a release strictly newer than that job's
+`target_version` starts another installation; otherwise, including when the
+check fails, it returns `202` with the installed job and `started: false`. An
+installed rollback, or a `rollback_version` request, returns the installed job
+without fetching anything. Failed and cancelled jobs remain retryable.
 
 Package installation verifies the staged backend's `--version` output against
 the selected release with a bounded direct child process. Flat Windows/Linux
@@ -6596,7 +6598,9 @@ not change the separate personal-install destination policy.
 
 Returns the latest update job retained by the daemon. This lets a reloaded page
 recover an active, completed, or failed dialog. Returns `404
-UPDATE_JOB_NOT_FOUND` before any job has been started.
+UPDATE_JOB_NOT_FOUND` before any job has been started. If the latest job
+failed or was cancelled after an earlier one had installed a package that still
+awaits restart, this returns that installed job.
 
 ### `GET /api/update/jobs/:id`
 

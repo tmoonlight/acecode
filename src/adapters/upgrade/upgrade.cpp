@@ -408,7 +408,9 @@ static int run_upgrade_command_impl(const AppConfig& config,
         return 1;
     }
 
-    const fs::path current_exe = current_executable_path(argv0);
+    // 本进程第一次安装时记下自己的位置:装完后正在运行的程序已被挪进备份目录,Linux 的
+    // /proc/self/exe 会跟过去,再装更新的版本就会装进备份目录。
+    static const fs::path current_exe = current_executable_path(argv0);
     diagnostics.record("installation_location", {{"executable", path_to_utf8(current_exe)},
         {"install_dir", path_to_utf8(current_exe.parent_path())},
         {"proxy_mode", config.network.proxy_mode}});

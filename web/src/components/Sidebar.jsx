@@ -4770,13 +4770,13 @@ export function Sidebar({
                 cancelSessionSelection();
                 onStartUpdate?.();
               }}
-              disabled={updateStarting}
+              disabled={updateStarting || updateChecking}
               className={clsx(
                 'ace-sidebar-update-button relative h-6 shrink-0 min-w-[44px] overflow-hidden px-3 rounded-full text-[12px] font-semibold leading-none shadow-sm transition',
                 updateRunning ? 'bg-transparent text-accent' : 'bg-accent text-white',
                 !updateRunning && !updateReady && !updateStarting && updatePageVisible && 'ace-sidebar-update-attention',
                 'hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20',
-                updateStarting && 'opacity-60 cursor-not-allowed hover:opacity-60',
+                (updateStarting || updateChecking) && 'opacity-60 cursor-not-allowed hover:opacity-60',
               )}
             >
               <span className={updateRunning ? 'invisible' : ''}>{updateLabel}</span>

@@ -11829,6 +11829,69 @@ TEST(WebServerHttp, PostUpdateStartPublishesSuccessfulGuiJob) {
     EXPECT_EQ(calls.load(), 1);
 }
 
+// 场景:9.9.9 已装好还没重启,清单里出现 9.9.10;安装 9.9.10 失败。
+// 期望:更新的版本能启动新任务;失败后 latest-job 仍是装好的 9.9.9,清单拿不到时
+//      POST 也返回它,不再重复安装。
+TEST(WebServerHttp, PostUpdateStartInstallsNewerReleaseAndKeepsInstalledOne) {
+    auto latest_version = std::make_shared<std::atomic<int>>(9);
+    LocalUpdateServer update_server([latest_version](httplib::Server& s) {
+        s.Get("/aceupdate.json", [latest_version](const httplib::Request&, httplib::Response& res) {
+            const int patch = latest_version->load();
+            if (patch == 0) {
+                res.status = 500;
+                return;
+            }
+            res.set_content(update_manifest_for("9.9." + std::to_string(patch)), "application/json");
+        });
+    });
+    std::atomic<int> calls{0};
+    WebServerFixture fx(
+        true,
+        false,
+        {},
+        true,
+        [&](const acecode::AppConfig&,
+            acecode::upgrade::UpgradeProgressCallback,
+            acecode::upgrade::UpgradeCancelCheck,
+            std::string*) { return calls.fetch_add(1) == 0 ? 0 : 1; });
+    fx.cfg.upgrade.base_url = update_server.base_url();
+    fx.cfg.upgrade.timeout_ms = 3000;
+
+    auto wait_for = [&](const std::string& job_id) {
+        json status;
+        for (int i = 0; i < 200; ++i) {
+            status = json::parse(cpr::Get(cpr::Url{fx.url("/api/update/jobs/" + job_id)}).text);
+            if (status["state"] == "succeeded" || status["state"] == "failed") break;
+            std::this_thread::sleep_for(10ms);
+        }
+        return status;
+    };
+
+    auto first = cpr::Post(cpr::Url{fx.url("/api/update/start")});
+    ASSERT_EQ(first.status_code, 202) << first.text;
+    const std::string installed_id = json::parse(first.text)["job_id"].get<std::string>();
+    ASSERT_EQ(wait_for(installed_id)["state"], "succeeded");
+
+    latest_version->store(10);
+    auto second = cpr::Post(cpr::Url{fx.url("/api/update/start")});
+    ASSERT_EQ(second.status_code, 202) << second.text;
+    const auto second_body = json::parse(second.text);
+    EXPECT_EQ(second_body["started"], true);
+    EXPECT_EQ(second_body["target_version"], "9.9.10");
+    ASSERT_EQ(wait_for(second_body["job_id"].get<std::string>())["state"], "failed");
+
+    auto latest = cpr::Get(cpr::Url{fx.url("/api/update/job")});
+    ASSERT_EQ(latest.status_code, 200) << latest.text;
+    EXPECT_EQ(json::parse(latest.text)["job_id"], installed_id);
+
+    latest_version->store(0);
+    auto offline = cpr::Post(cpr::Url{fx.url("/api/update/start")});
+    ASSERT_EQ(offline.status_code, 202) << offline.text;
+    EXPECT_EQ(json::parse(offline.text)["job_id"], installed_id);
+    EXPECT_EQ(json::parse(offline.text)["started"], false);
+    EXPECT_EQ(calls.load(), 2);
+}
+
 // 场景:两个页面同时点更新,后端只允许第一个任务运行。
 TEST(WebServerHttp, PostUpdateStartRejectsConcurrentGuiJob) {
     LocalUpdateServer update_server([](httplib::Server& s) {
