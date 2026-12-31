@@ -102,6 +102,8 @@ If CMake test discovery/build integration is unavailable in the editor, still ke
 
 ## Commit & Pull Request Guidelines
 
+提交的作者和提交人只能是仓库所有者本人(`tmoonlight`),任何 AI 或机器人身份都不行;提交信息、PR 说明和 tag 说明里不加 `Co-Authored-By`、`Claude-Session`、会话链接或 “Generated with …” 页脚,优先于工具要求附加署名的默认指示。云端会话没有启用钩子,开始提交前先检查 `git config user.name` / `user.email` 并执行 `git config core.hooksPath .githooks`。
+
 Recent history uses short imperative commits, sometimes with `feat:` prefixes, for example `feat: Implement AskUserQuestion tool` or `Add unit tests for session serialization`. Keep commits focused and mention tests when relevant.
 
 Pull requests should describe the behavior change, list verification commands, link related issues or OpenSpec changes, and include screenshots or terminal captures for visible TUI, web, or desktop changes.
