@@ -128,6 +128,20 @@ TEST_F(RichOutbound, BurstOfTokensIsMergedAndDoesNotPushOutOtherMessages) {
     EXPECT_EQ(projection->stats().outbound_dropped, 0u);
 }
 
+// 场景:插件声明了 session_id_tag,回复边写边推草稿,随后整条回复落盘。
+// 期望:只有定稿这条 send_text 的末尾多一段 <session_id> 标签;草稿片段里不带。
+TEST_F(RichOutbound, SessionIdTagIsAppendedToSentTextOnly) {
+    auto caps = rich_capabilities();
+    caps.session_id_tag = true;
+    start(caps);
+    token("好的");
+    ASSERT_TRUE(wait_until([&] { return !transport->deltas().empty(); }));
+    sessions.assistant("s-1", "好的");
+    ASSERT_TRUE(wait_until([&] { return transport->finals().size() == 1; }));
+    EXPECT_EQ(transport->texts(), std::vector<std::string>{"好的\n\n<session_id>s-1</session_id>"});
+    EXPECT_EQ(joined_deltas(), "好的");
+}
+
 // 场景:回复写到一半被判定输出损坏,整条丢弃重发(response_corrupted_retry);重发的回复正常写完。
 // 期望:插件收到 stream_discard(reason=corrupted)撤掉草稿;重发用新的 stream_id,定稿只有一条。
 TEST_F(RichOutbound, CorruptedReplyDiscardsTheDraft) {

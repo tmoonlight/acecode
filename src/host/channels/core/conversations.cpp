@@ -919,7 +919,9 @@ std::optional<GroupSendResult> Conversations::send_to_group(const std::string& s
         return result;
     }
     const auto prefix = store_.config().group_watch.prefix;
-    const auto sent = transport->send_text(record->address, prefix + text, nlohmann::json::object());
+    const auto sent = transport->send_text(
+        record->address, with_session_tag(transport->capabilities(), prefix + text, record->session_id),
+        nlohmann::json::object());
     if (!sent.ok()) {
         result.error = sent.error.empty() ? std::string("发送失败") : sent.error;
         LOG_WARN("[channels/" + platform_ + "] group message to " + record->address.chat + " failed: " + result.error);

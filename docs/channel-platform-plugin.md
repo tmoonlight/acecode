@@ -136,10 +136,27 @@ start.
 `text_stream`, `stream_interval_ms`, `cards`, `commands` and
 `max_image_base64_bytes` are described in [Rich messages](#rich-messages).
 
+`session_id_tag` (boolean, default `false`) asks ACECode to name the session in
+the text it sends. Every `send_text` that belongs to a session then ends with a
+blank line and the tag, so one IM chat can tell sessions apart:
+
+```
+Done.
+
+<session_id>20261231-101500-ab12</session_id>
+```
+
+This covers model replies (including the final text of a stream), notices sent as
+text, card fallback text and group delegation. `stream_delta` drafts, cards,
+files and command replies to a chat that is not bound to a session carry no tag.
+The tag is plain text at the very end of `text`: keep, strip or restyle it before
+rendering, since some Markdown renderers hide unknown tags.
+
 `host_features` lists what this ACECode can send beyond plain text:
 `text_stream`, `cards`, `card_actions`, `commands`, `image_cards` (see
 [Figures and images](#figures-and-images)) and `split_question_cards`
-(separate single-select and multi-select question types). For a platform that
+(separate single-select and multi-select question types), plus `session_id_tag`
+(the capability above is understood). For a platform that
 comes from an installed ACECode plugin it also lists `plugin_options`: the
 [`set_options`](#set_options) event is accepted.
 Older versions do not send the

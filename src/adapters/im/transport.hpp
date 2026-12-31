@@ -91,6 +91,7 @@ struct Capabilities {
     std::vector<std::string> card_types;      // 能画的卡片类型;其余类型发卡片的兜底文字
     bool commands = false;                    // 初始化后接收命令表
     std::size_t max_image_base64_bytes = 0;   // 插件能收的图片上限(base64 后);0 = 只看全局设置
+    bool session_id_tag = false;              // send_text 的正文末尾带 <session_id> 标签
 
     bool supports_card(const std::string& type) const;
     bool has_cards() const { return !card_types.empty(); }

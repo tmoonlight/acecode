@@ -98,7 +98,7 @@ private:
             const auto card = figure_card(msg, caps);
             if (card.is_object()) result = transport->send_card(address_, card, context);
             else if (msg.text.empty()) return true;
-            else result = transport->send_text(address_, msg.text, context);
+            else result = transport->send_text(address_, with_session_tag(caps, msg.text, session_id_), context);
         } else if (msg.type == "card" || msg.type == "card_update") {
             const auto type = payload.value("type", std::string{});
             const auto send = [&](const nlohmann::json& frame) {
@@ -114,7 +114,7 @@ private:
             } else if (msg.text.empty()) {
                 return true;  // 状态变化没有对应的文字:没有卡片能力的平台什么都不收
             } else {
-                result = transport->send_text(address_, msg.text, context);
+                result = transport->send_text(address_, with_session_tag(caps, msg.text, session_id_), context);
             }
         } else if (msg.type == "notice" && caps.supports_card("notice")) {
             const bool error = payload.is_object() && payload.value("error", false);
@@ -141,10 +141,10 @@ private:
                                               context);
             }
         } else if (msg.type == "assistant_message" && payload.is_object() && payload.contains("stream_id")) {
-            result = transport->send_stream_final(address_, msg.text, context,
+            result = transport->send_stream_final(address_, with_session_tag(caps, msg.text, session_id_), context,
                                                   payload.value("stream_id", std::string{}));
         } else {
-            result = transport->send_text(address_, msg.text, context);
+            result = transport->send_text(address_, with_session_tag(caps, msg.text, session_id_), context);
         }
         if (!result.ok()) {
             if (error) *error = result.error;
@@ -264,6 +264,11 @@ std::int64_t wall_ms() {
 }
 
 } // namespace
+
+std::string with_session_tag(const im::Capabilities& caps, const std::string& text, const std::string& session_id) {
+    if (!caps.session_id_tag || text.empty() || session_id.empty()) return text;
+    return text + "\n\n<session_id>" + session_id + "</session_id>";
+}
 
 std::shared_ptr<im::Transport> TransportSlot::get() const {
     std::lock_guard<std::mutex> lock(mu_);

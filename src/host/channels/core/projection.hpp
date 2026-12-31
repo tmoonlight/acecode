@@ -56,6 +56,10 @@ struct ImageServices {
     std::function<std::size_t()> max_base64_bytes;
 };
 
+// 插件声明了 session_id_tag 时,在发给 send_text 的正文末尾另起一段加 <session_id>…</session_id>;
+// 没声明、正文或会话 id 为空时原样返回。
+std::string with_session_tag(const im::Capabilities& caps, const std::string& text, const std::string& session_id);
+
 struct ProjectionDeps {
     SessionClient* sessions = nullptr;
     std::shared_ptr<TransportSlot> transport;

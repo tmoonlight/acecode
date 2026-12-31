@@ -254,7 +254,7 @@ ACECode 发来:
 {"id": 1, "method": "initialize", "params": {
   "protocol_version": 1, "platform": "your-im", "reason": "user",
   "settings": {"watched_groups": []},
-  "host_features": ["text_stream", "cards", "card_actions", "commands", "image_cards", "split_question_cards"]}}
+  "host_features": ["text_stream", "cards", "card_actions", "commands", "image_cards", "split_question_cards", "session_id_tag"]}}
 ```
 
 你回复(**30 秒内**,连接 IM、装依赖这类慢事放到回复之后,进度用 `status` 报告):
@@ -283,6 +283,7 @@ ACECode 发来:
 | `cards` | 插件支持的卡片类型列表。填 `true` 启用全部常规卡片，提问沿用 `question`。未支持的卡片改发文字。见第 7、8 节 |
 | `commands` | 要命令表(用来做 `/` 补全),每次 `initialize` 成功后收到一条 `set_commands`,之后表变了再收一条 |
 | `max_image_base64_bytes` | 你的 IM 一条图片消息能收多大(按 base64 后的长度算)。ACECode 取它和自己的设置(默认 300 KB)中较小的,最多 960 KB |
+| `session_id_tag` | 要会话 id。属于某个会话的每条 `send_text`,正文末尾空一行后带 `<session_id>会话id</session_id>`(流式只有定稿带,草稿、卡片、文件不带)。标签是纯文本,有些 Markdown 渲染器会把不认识的标签藏掉,要显示、去掉还是换个样子由插件处理 |
 
 `reason`:`user` 是用户刚点了「连接」;`auto` 是 ACECode 启动时自动恢复、或连接程序崩溃后重启。如果账号同时只能在一处登录,`auto` 时不要去抢别人正在用的连接,改报 `login_required`(见 4.4)。
 

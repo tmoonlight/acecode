@@ -328,7 +328,7 @@ TEST_F(PluginTransportTest, RichMessagesUseTheDocumentedFrames) {
     const auto frames = read_log(dir / "frames.log");
     EXPECT_EQ(frames.front()["params"]["host_features"],
               nlohmann::json::array({"text_stream", "cards", "card_actions", "commands", "image_cards",
-                                     "split_question_cards"}));
+                                     "split_question_cards", "session_id_tag"}));
     bool final_has_stream = false;
     for (const auto& frame : frames) {
         const auto method = frame.value("method", std::string{});
@@ -392,6 +392,9 @@ TEST(PluginCapabilitiesParse, CardsAndStreamIntervalAreNormalized) {
     EXPECT_EQ(some.card_types, (std::vector<std::string>{"permission", "question"}));
     EXPECT_EQ(some.stream_interval_ms, 5000u);
     EXPECT_FALSE(some.text_stream);
+    // 会话 id 标签要插件明确声明才开。
+    EXPECT_FALSE(some.session_id_tag);
+    EXPECT_TRUE(parse_plugin_capabilities({{"session_id_tag", true}}).session_id_tag);
     EXPECT_EQ(parse_plugin_capabilities({{"cards", true}}).card_types,
               (std::vector<std::string>{"notice", "permission", "question", "next_step", "menu", "list",
                                         "choice", "status", "image"}));
