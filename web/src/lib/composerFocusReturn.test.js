@@ -10,7 +10,7 @@
 //   1. 回归:焦点回来了、Slate 没收到 → 补发一次 focusin,然后还原光标
 //   2. Slate 正常收到 → 不重复通知,只还原光标
 //   3. 用户用鼠标点进来 → 不还原,光标以点击的位置为准;之后的焦点恢复不受这次点击影响
-//   4. 焦点马上又去了别处、输入框已卸载 → 什么都不做
+//   4. 焦点马上又去了别处 → 不通知、不还原,只把浏览器留在开头的光标挪走;输入框已卸载 → 什么都不做
 //   5. 焦点落在输入框里面的按钮(附件标签的叉)→ 不处理
 //   6. 按键 / 输入法开始前的兜底核对:没有焦点或 Slate 已知道时不发事件
 import assert from 'node:assert/strict';
@@ -31,9 +31,10 @@ function fixture({ slateFocused = false } = {}) {
   const listeners = new Map();
   const microtasks = [];
   const timers = new Map();
-  const state = { slateFocused, notified: 0, restored: 0 };
+  const state = { slateFocused, notified: 0, restored: 0, movedTo: null };
+  const selection = { isCollapsed: true, anchorNode: null, collapse: (node) => { state.movedTo = node; } };
   class FocusEvent { constructor(type, options) { this.type = type; Object.assign(this, options); } }
-  const documentRef = { activeElement: null, defaultView: {
+  const documentRef = { activeElement: null, getSelection: () => selection, defaultView: {
     FocusEvent,
     queueMicrotask: (task) => microtasks.push(task),
     setTimeout: (task) => { const id = timers.size + 1; timers.set(id, task); return id; },
@@ -42,6 +43,7 @@ function fixture({ slateFocused = false } = {}) {
   const editable = {
     isConnected: true,
     ownerDocument: documentRef,
+    contains: (node) => node === 'draft',
     addEventListener: (type, listener) => listeners.set(type, listener),
     removeEventListener: (type) => listeners.delete(type),
     dispatchEvent(event) {
@@ -54,7 +56,7 @@ function fixture({ slateFocused = false } = {}) {
   const isFocused = () => state.slateFocused;
   const dispose = bindComposerFocusReturn({ editable, isFocused, restoreCaret: () => { state.restored += 1; } });
   return {
-    state, editable, documentRef, dispose, isFocused, listeners,
+    state, editable, documentRef, selection, dispose, isFocused, listeners,
     focus(target = editable) {
       documentRef.activeElement = target;
       listeners.get('focusin')?.({ type: 'focusin', target });
@@ -100,13 +102,23 @@ run('clicking into the input keeps the caret at the clicked position', () => {
   assert.equal(test.state.restored, 1, '鼠标没有松开事件也不能一直挡着后面的还原');
 });
 
-// 场景 4:遮罩紧接着把焦点拿走,或者切页面把输入框卸载了。期望:不补发、不动选区。
-run('a focus that has already moved on is left alone', () => {
-  const moved = fixture();
-  moved.focus();
-  moved.documentRef.activeElement = {};
-  moved.flushMicrotasks();
-  assert.deepEqual([moved.state.notified, moved.state.restored], [0, 0]);
+// 场景 4:从全局搜索里选一条设置,搜索关掉时焦点先回输入框,同一次提交里设置窗口又拿走。
+// 期望:不补发、不还原(还原会把焦点抢回来);浏览器放在草稿开头的光标要挪到设置窗口上。
+// 回归:Slate 把那个光标当成用户移动的,关掉设置后接着打字,字插到草稿最前面。
+// 选区已经在别处或是选中了一段文字时不动它。输入框卸载后也不动。
+run('a focus that has already moved on leaves no stray caret behind', () => {
+  const pass = (anchorNode, isCollapsed = true) => {
+    const moved = fixture();
+    Object.assign(moved.selection, { anchorNode, isCollapsed });
+    moved.focus();
+    moved.documentRef.activeElement = 'settings';
+    moved.flushMicrotasks();
+    assert.deepEqual([moved.state.notified, moved.state.restored], [0, 0]);
+    return moved.state.movedTo;
+  };
+  assert.equal(pass('draft'), 'settings');
+  assert.equal(pass('elsewhere'), null);
+  assert.equal(pass('draft', false), null);
 
   const removed = fixture();
   removed.focus();

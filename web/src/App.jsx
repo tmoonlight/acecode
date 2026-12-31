@@ -197,7 +197,7 @@ import {
   subscribeDesktopStartupProgress,
 } from './lib/desktopStartupProgress.js';
 import { installDesktopExternalLinkRouter } from './lib/externalUrl.js';
-import { shouldAutoFocusDesktopComposer } from './lib/composerCaretRestore.js';
+import { searchCloseFocusTarget, shouldAutoFocusDesktopComposer } from './lib/composerCaretRestore.js';
 import { requestDesktopAppExit, showDesktopAboutDialog } from './lib/desktopAppActions.js';
 import {
   normalizeConfigRecoveryNotice,
@@ -1375,6 +1375,11 @@ export function App() {
     if (!session?.id) return;
     setSearchOpen(false);
     await resumeAndOpenSession(session);
+    // 选中的就是当前会话时会话没有换,没有别处把焦点放回输入框;等切换遮罩撤掉再看。
+    window.setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      searchCloseFocusTarget(null, document)?.focus({ preventScroll: true });
+    }, 80);
   }, [resumeAndOpenSession]);
 
   useEffect(() => {

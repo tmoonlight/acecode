@@ -1,4 +1,5 @@
 import { markTextMatches, unwrapMarks } from './domTextMarks.js';
+import { clearPageSelection } from './pageSelection.js';
 import { isCustomShortcut, isShortcut, isShortcutComposing, isShortcutRecording } from './shortcutBindings.js';
 
 const FIND_HIGHLIGHT = 'ace-global-find-match';
@@ -243,5 +244,5 @@ export function selectFindMatch(match, doc = globalThis.document) {
 }
 
 export function clearFindSelection(doc = globalThis.document) {
-  doc?.defaultView?.getSelection?.()?.removeAllRanges?.();
+  clearPageSelection(doc?.defaultView);
 }

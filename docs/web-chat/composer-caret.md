@@ -1,7 +1,8 @@
 # 输入框的光标与焦点
 
 代码:`web/src/lib/composerFocusReturn.js`(焦点回来时的核对)、`web/src/lib/composerDomSelection.js`
-(输入前采纳页面光标)、`web/src/components/RichComposer.jsx`(接线)。
+(输入前采纳页面光标)、`web/src/components/RichComposer.jsx`(接线)、`web/src/lib/composerCaretRestore.js`
+(`searchCloseFocusTarget`)、`web/src/lib/pageSelection.js`(清页面选区)。
 
 ## 问题
 
@@ -25,9 +26,22 @@
   也在覆盖范围内。
 - 光标被放到最开头时还原到原来的位置。不还原的情况:鼠标点进来的(以点击的位置为准)、别的代码已经设了
   选区的、输入法正在合成的、Slate 还有没画出来的改动的。
+- 焦点只在输入框停一下就去了别处(关掉一个窗口的同时打开另一个,例如从全局搜索里选一条设置):把浏览器
+  放在开头的光标挪到新拿到焦点的元素上,否则 Slate 会当成用户移动了光标,草稿原来的位置就丢了。
 - 按键和输入法开始前再核对一次焦点,然后才采纳页面光标。**不要**去掉这一步或调换顺序:焦点标记不对时
   直接采纳,打出来的字就是反的。
 - 禁用期间的失焦 Slate 不理会,恢复后会误以为自己还有焦点、拒绝再聚焦;`focus()` 先纠正再聚焦。
+
+## 全局搜索(Ctrl+K)关掉之后
+
+Esc、叉、点空白处、再按一次 Ctrl+K,光标都回到打开前所在的输入处(主输入框、终端、侧边聊天、设置窗口);
+从按钮打开的回主输入框。选中别的任务或项目是要跳走,由目标页自己聚焦;选中的就是当前任务时回主输入框。
+
+## 清页面选区要避开输入框
+
+发送消息后清文件预览的选区、换会话时清查找的选区,一律经 `clearPageSelection`,**不要**直接调
+`removeAllRanges`。那一刻的选区往往就是输入框自己的光标:拼音还没选字就点发送,Slate 找不到选区会抛
+`there is no selection`,整个页面变成「界面出错了」。
 
 ## 改后验证
 

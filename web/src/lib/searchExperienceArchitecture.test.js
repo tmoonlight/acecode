@@ -135,7 +135,7 @@ run('every search palette exit converges on local abort and server cancellation'
   assert.match(palette, /return \(\) => cancelSearch\(search\)/);
   assert.match(palette, /isDismissShortcut\(event\)[\s\S]*closePalette\(\)/);
   assert.match(palette, /onClick=\{closePalette\}/);
-  assert.match(palette, /event\.target === event\.currentTarget\) closePalette\(\)/);
+  assert.match(palette, /event\.target !== event\.currentTarget\) return;[\s\S]{0,80}?closePalette\(\)/);
   assert.match(palette, /\[open, query, searchRevision, cancelSearch\]/);
   assert.doesNotMatch(palette, /loadState === 'loading'/);
 });

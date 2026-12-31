@@ -1,4 +1,5 @@
 import { unwrapMarks, wrapTextNodeRange } from './domTextMarks.js';
+import { clearPageSelection } from './pageSelection.js';
 
 export const PREVIEW_SELECTOR = '.ace-side-preview-code';
 export const CLEAR_PREVIEW_SELECTION_EVENT = 'acecode:clear-preview-selection';
@@ -127,7 +128,7 @@ export function shouldClearPreviewSelectionOnMouseDown(event, {
 export function clearPreviewSelection() {
   savedRanges = [];
   clearHighlight();
-  globalThis.window?.getSelection?.()?.removeAllRanges?.();
+  clearPageSelection();
   const view = globalThis.window;
   if (view?.dispatchEvent && view.Event) {
     view.dispatchEvent(new view.Event(CLEAR_PREVIEW_SELECTION_EVENT));

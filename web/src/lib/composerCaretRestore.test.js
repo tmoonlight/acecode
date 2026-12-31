@@ -7,6 +7,7 @@ import {
   requestDesktopFileDragActivation,
   requestDesktopFileDropFocus,
   requestDesktopWindowFocus,
+  searchCloseFocusTarget,
   restoreComposerTextareaCaret,
   shouldAutoFocusDesktopComposer,
   shouldRestoreComposerTextareaFocus,
@@ -691,4 +692,32 @@ run('older shells retry drag activation once; missing and failed bridges stay op
   assert.equal(calls, 1);
   assert.equal(requestDesktopFileDropFocus({}), false);
   assert.equal(requestDesktopFileDropFocus({aceDesktop_focusFileDropWindow: () => { throw new Error('unavailable'); }}), false);
+});
+
+// 场景:Ctrl+K 打开全局搜索,没选结果就关掉(Esc / 叉 / 点空白处 / 再按一次 Ctrl+K)。
+// 期望:打开前在输入框或终端里、在设置窗口里的,回原处;从按钮打开的回主输入框。
+// 回归:关掉后焦点落在页面上,接着打字没有反应,要用鼠标点一下输入框。
+run('closing the search returns the caret to where typing continues', () => {
+  const node = (matches, { dialog = false, connected = true, visible = true } = {}) => ({
+    isConnected: connected,
+    matches: (selector) => matches && selector.includes('textarea'),
+    closest: (selector) => (dialog && selector === '[role="dialog"]' ? {} : null),
+    getClientRects: () => (visible ? [{}] : []),
+  });
+  const page = ({ composer = null, blocked = false } = {}) => ({
+    querySelector: (selector) => (selector.includes('data-main-composer') ? composer : (blocked ? {} : null)),
+  });
+  const composer = node(true);
+  const terminal = node(true);
+  const button = node(false);
+  assert.equal(searchCloseFocusTarget(terminal, page({ composer })), terminal);
+  assert.equal(searchCloseFocusTarget(button, page({ composer })), composer);
+  const settings = node(false, { dialog: true });
+  assert.equal(searchCloseFocusTarget(settings, page({ composer, blocked: true })), settings, '设置窗口还开着,不能跳到它后面的输入框');
+  assert.equal(searchCloseFocusTarget(button, page({ composer, blocked: true })), button);
+  // 打开搜索期间终端被关掉了。
+  assert.equal(searchCloseFocusTarget(node(true, { connected: false }), page({ composer })), composer);
+  // 定时任务、插件这类没有输入框的页面(会话页藏着)。
+  assert.equal(searchCloseFocusTarget(button, page({ composer: node(true, { visible: false }) })), button);
+  assert.equal(searchCloseFocusTarget(button, page()), button);
 });

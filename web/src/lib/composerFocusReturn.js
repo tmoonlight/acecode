@@ -30,8 +30,19 @@ export function bindComposerFocusReturn({ editable, isFocused, restoreCaret }) {
     // 微任务在这次 React 提交结束之后才执行。
     view.queueMicrotask(() => {
       if (disposed) return;
-      syncComposerFocus(editable, isFocused);
-      if (!pressed && ownsFocus(editable)) restoreCaret();
+      if (ownsFocus(editable)) {
+        syncComposerFocus(editable, isFocused);
+        if (!pressed) restoreCaret();
+        return;
+      }
+      // 焦点只经过一下(关掉一个窗口的同时打开另一个):浏览器放在开头的光标还留着,Slate 随后会
+      // 当成用户移动了光标,草稿原来的位置就丢了。把它挪到现在拿着焦点的元素上;这里不能还原(设选区
+      // 会把焦点抢回来),也不能清空选区(Slate 在输入法没收尾时遇到空选区会抛错,整页变白)。
+      const { activeElement } = editable.ownerDocument;
+      const selection = editable.ownerDocument.getSelection();
+      if (activeElement && selection?.isCollapsed && editable.contains(selection.anchorNode)) {
+        selection.collapse(activeElement, 0);
+      }
     });
   };
   editable.addEventListener('mousedown', onMouseDown, true);

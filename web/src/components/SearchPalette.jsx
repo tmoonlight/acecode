@@ -5,7 +5,7 @@ import { isDismissShortcut } from '../lib/shortcutBindings.js';
 // 第三组「设置」是纯本地的:复用设置窗口的索引(settingsSearchEntries),
 // 选中后由 App 打开设置窗口并把同一条结果选成当前项。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api.js';
 import { connection } from '../lib/connection.js';
@@ -23,6 +23,7 @@ import { settingsSearchEntries } from '../lib/settingsSearch.js';
 import { loadDeveloperModeUnlocked } from '../lib/developerMode.js';
 import { sessionDisplayTitle, withNewSessionDisplayTitles } from '../lib/sessionTitle.js';
 import { SESSION_LIST_CHANGED_EVENT } from '../lib/sessionListEvents.js';
+import { searchCloseFocusTarget } from '../lib/composerCaretRestore.js';
 import { clsx } from '../lib/format.js';
 import { VsIcon } from './Icon.jsx';
 
@@ -145,6 +146,7 @@ export function SearchPalette({
   const rowRefs = useRef(new Map());
   const activeSearchRef = useRef(null);
   const workspaceAbortRef = useRef(null);
+  const navigatingRef = useRef(false);
 
   const cancelSearch = useCallback((search = activeSearchRef.current) => {
     if (!search || search.cancelled) return;
@@ -178,6 +180,19 @@ export function SearchPalette({
       window.removeEventListener(SESSION_LIST_CHANGED_EVENT, onSessionListChanged);
     };
   }, []);
+
+  // 关掉面板后把焦点还回去。选中任务或项目是要跳走,由目标页自己聚焦:这里先还的话,
+  // 切换完成之前打的字会进旧会话的草稿。
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const previous = document.activeElement;
+    navigatingRef.current = false;
+    return () => {
+      // 面板已经从页面上移除,焦点不在 body 说明别处已经接手。
+      if (navigatingRef.current || document.activeElement !== document.body) return;
+      searchCloseFocusTarget(previous, document)?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
 
   // 面板生命周期:立刻呈现缓存，同时单独读取项目列表；没有全局 loading 门。
   useEffect(() => {
@@ -352,6 +367,7 @@ export function SearchPalette({
   const commit = useCallback((index) => {
     const item = items[index];
     if (!item) return;
+    navigatingRef.current = item.kind !== 'setting';
     if (item.kind === 'project') {
       onSelectWorkspace?.(item.value);
       return;
@@ -441,7 +457,11 @@ export function SearchPalette({
       data-ace-native-overlay="blocking"
       className="fixed inset-0 z-[300] flex items-start justify-center pt-[15vh] px-4"
       onKeyDown={onRootKeyDown}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) closePalette(); }}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault(); // 这一下点击的默认动作会把刚还回去的焦点又清掉
+        closePalette();
+      }}
       style={{ background: 'rgba(var(--ace-bg-rgb), 0.50)' }}
     >
       <div

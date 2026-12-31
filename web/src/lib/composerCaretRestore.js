@@ -141,6 +141,17 @@ const FIELD_IN_USE_MS = 2000;
 const WINDOW_LEFT_MS = 500;
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
+// 全局搜索关掉后光标回到哪里:打开前在输入框、终端里,或者在设置这类窗口里,就回原处;
+// 从按钮打开的(焦点在按钮上)或原来没有焦点的,回主输入框,可以直接接着打字。
+export function searchCloseFocusTarget(previous, documentRef) {
+  if (previous?.isConnected && (previous.matches?.(EDITABLE_SELECTOR) || previous.closest?.('[role="dialog"]'))) {
+    return previous;
+  }
+  if (documentRef.querySelector(BLOCKING_SURFACE_SELECTOR)) return previous;
+  const composer = documentRef.querySelector('[data-main-composer="true"] [contenteditable="true"]');
+  return composer?.getClientRects().length ? composer : previous;
+}
+
 function focusReturnRegion(element) {
   if (!element || typeof element.closest !== 'function') return null;
   try {
