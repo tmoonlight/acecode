@@ -27,7 +27,7 @@
 
 3. 在手机上打开 ACECode，点「扫描配对码」，对准终端里的二维码。
 
-终端显示「已配对」就完成了。可以关掉终端，后台会继续运行。
+终端显示「已配对」（英文系统显示 Paired）就完成了。可以关掉终端，后台会继续运行。
 
 二维码三分钟换一次，只能用一次。按 Ctrl+C 取消，这张码当场作废。
 
@@ -74,14 +74,14 @@ loginctl enable-linger "$USER"
 
 ## 遇到问题
 
-| 终端提示 | 处理 |
+| 终端提示（中文或英文） | 处理 |
 | --- | --- |
-| 连不上手机中继 | 检查电脑能否访问外网。连接中继不走代理，只能靠代理上网的电脑暂时不能用 |
-| 后台是用 --yolo 启动的 | 运行 `acecode daemon stop`，再运行 `acecode daemon pair` |
-| 正在运行的后台不支持手机连接 | 后台是旧版本启动的，处理方法同上 |
-| 后台是以 Windows 服务运行的 | 服务方式还不支持。停掉服务，再运行 `acecode daemon pair` |
-| 手机中继要求先登录 ACECode 账号 | 没有界面的 ACECode 还不能登录账号，要改用桌面版 |
-| 二维码只能显示在终端里 | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |
+| 连不上手机中继<br>The phone relay cannot be reached | 检查电脑能否访问外网。连接中继不走代理，只能靠代理上网的电脑暂时不能用 |
+| 后台是用 --yolo 启动的<br>The daemon runs with --yolo | 运行 `acecode daemon stop`，再运行 `acecode daemon pair` |
+| 正在运行的后台不支持手机连接<br>The running daemon knows no phones | 后台是旧版本启动的，处理方法同上 |
+| 后台是以 Windows 服务运行的<br>The daemon runs as a Windows service | 服务方式还不支持。停掉服务，再运行 `acecode daemon pair` |
+| 手机中继要求先登录 ACECode 账号<br>The phone relay asks for an ACECode account | 没有界面的 ACECode 还不能登录账号，要改用桌面版 |
+| 二维码只能显示在终端里<br>The code can only be shown in a terminal | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |
 
 - **二维码显示不完整**：把终端放大到至少 30 列、20 行。
 - **手机上没有项目**：在项目文件夹里运行 `acecode daemon phones add`。
