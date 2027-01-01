@@ -148,6 +148,19 @@ if(UNIX AND NOT APPLE)
         SOURCE_SUBDIR  unused-headers-only
     )
     FetchContent_MakeAvailable(webview_chromium)
+    # 容器窗口的被动按钮抓取只应覆盖 1-3 键。AnyButton 会把 Xwayland 滚轮
+    # 模拟出的 ButtonPress 4/5 也抓走:同步抓取冻结指针,Chromium 随后丢弃回放
+    # 的核心滚轮事件,鼠标滚轮就不再滚动(触摸板的小数滚动大部分不受影响)。
+    set(ACECODE_WEBVIEW_X11_HEADER
+        "${webview_chromium_SOURCE_DIR}/core/include/webview/detail/platform/linux/chromium/x11.hh")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DACECODE_WEBVIEW_X11_HEADER=${ACECODE_WEBVIEW_X11_HEADER}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/acecode_webview_chromium_patch.cmake"
+        RESULT_VARIABLE _acecode_webview_patch_result)
+    if(NOT _acecode_webview_patch_result EQUAL 0)
+        message(FATAL_ERROR "Failed to patch the webview_chromium X11 source")
+    endif()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(ACECODE_LINUX_CHROMIUM REQUIRED IMPORTED_TARGET
         glib-2.0 gtk+-3.0 x11 xcb)

@@ -53,6 +53,7 @@ Wayland 会话里界面和内嵌浏览器都走 XWayland:别的进程的窗口�
 - **GTK 窗口不能接受焦点**(`accept_focus` 恒为 FALSE,ICCCM 的 globally active)。接受了再转交的话,每次点击浏览器都会先失一次焦点,下拉菜单一打开就关。代价是 `gtk_window_present` 不会请求激活,要另外调 `activate()`。
 - 焦点和拖放消息被 GDK 自己消化,`gdk_window_add_filter` 收不到,只能在 Xlib 解码时截(`XESetWireToEvent`)。
 - **拖动窗口**:按下鼠标后指针归浏览器所有,来不及再叫窗口管理器接手。页面在鼠标移到标题栏时就报出能拖的矩形(`topBarWindowDrag.js::topBarWindowDragArea`),外壳在那里盖一层透明窗口接住按下。所以 `start_window_drag` / `start_window_resize` 在这个模式下什么都不做,收到的只是补发给页面的点击。
+- **滚轮**:浏览器窗口外的容器用被动按钮抓取抢先拿到点击,抓取只覆盖 1-3 键。抓 `AnyButton` 会把 Xwayland 为每个滚轮档位模拟出的 ButtonPress 4/5 也抓走,同步抓取冻结指针后 Chromium 又丢弃回放的核心滚轮事件,鼠标滚轮就不再滚动;触摸板的小数滚动大部分不受影响,所以症状很像只坏了鼠标滚轮。[acecode_webview_chromium_patch.cmake](../../cmake/acecode_webview_chromium_patch.cmake) 在配置阶段修正 fork 的 `x11_container`;fork 自己发布同样修改后删掉这个补丁。
 - **拖进来的文件**:Chromium 不给 `text/uri-list`。[注入脚本](../../src/apps/desktop/linux_chromium_page_script.hpp)先向外壳要路径,再补上 uri-list 重发一次 `drop`,前端原有的处理不用改。
 - 跳转前要等浏览器确认注入脚本已登记,否则本机服务器响应太快时新页面会缺整套桥接(fork 里已处理)。
 - 浏览器自己的快捷键(Ctrl+W、Ctrl+T 等)在页面没处理时一律拦下,隔离的 iframe 里也拦。翻译、保存密码的提示在新建用户数据目录时关掉。
