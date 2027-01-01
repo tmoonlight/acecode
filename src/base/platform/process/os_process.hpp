@@ -18,7 +18,7 @@ pid_t_compat current_pid();
 
 // Spawn `argv[0]` (executable absolute path) with `argv[1..]` as a fully
 // detached background process: no controlling terminal, no console window
-// attached, parent returns immediately with the child pid.
+// attached, parent returns immediately with the child pid. All of argv is UTF-8.
 //
 // Returns the child pid on success, 0 on failure. Logs the underlying error
 // via the project logger.

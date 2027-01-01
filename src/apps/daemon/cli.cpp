@@ -352,7 +352,7 @@ static int do_start(const Args& a, const std::string& exe_path) {
     }
 
     // 派生自身的 detached 副本: <exe> daemon --foreground
-    std::vector<std::string> argv = {exe_path, "daemon", "--foreground"};
+    std::vector<std::string> argv = {path_to_utf8(fs::path(exe_path)), "daemon", "--foreground"};
     if (a.port_override > 0) {
         argv.push_back("--port=" + std::to_string(a.port_override));
     }

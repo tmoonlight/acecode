@@ -1,5 +1,5 @@
 // 覆盖 daemon 进程抽象(src/base/platform/process/os_process_windows.cpp)里
-// spawn_detached 的句柄继承范围。
+// spawn_detached 的句柄继承范围和参数编码。
 
 #ifdef _WIN32
 
@@ -12,6 +12,63 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
+#include <winternl.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace {
+
+// 子进程实际收到的参数,按 UTF-16 读出来。读不到就是空的。
+std::vector<std::wstring> arguments_of(HANDLE process) {
+    using Query = NTSTATUS(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    const auto query = reinterpret_cast<Query>(reinterpret_cast<void*>(
+        ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess")));
+    constexpr ULONG kCommandLine = 60; // ProcessCommandLineInformation,Windows 8.1 起。
+    alignas(UNICODE_STRING) std::byte buffer[8192];
+    ULONG used = 0;
+    if (!query || query(process, kCommandLine, buffer, sizeof(buffer), &used) < 0) return {};
+    const auto* text = reinterpret_cast<const UNICODE_STRING*>(buffer);
+    const std::wstring line(text->Buffer, text->Length / sizeof(wchar_t));
+    int count = 0;
+    LPWSTR* list = ::CommandLineToArgvW(line.c_str(), &count);
+    if (!list) return {};
+    std::vector<std::wstring> arguments(list, list + count);
+    ::LocalFree(list);
+    return arguments;
+}
+
+} // namespace
+
+TEST(OsProcess, DetachedChildReceivesUtf8ArgumentsUnchanged) {
+    // 触发场景:在带中文的文件夹里运行 `acecode daemon`,文件夹经 --cwd 交给后台进程。
+    // 期望:子进程按 UTF-16 读到的参数与传入的一致,空格、引号和结尾的反斜杠也不变。
+    // 回归:CreateProcessA 把 UTF-8 按系统代码页再解一遍,后台进程收到「娴嬭瘯」这样的
+    // 路径,报 --cwd path is not a directory,5 秒后提示启动失败。
+    const auto pid = acecode::daemon::spawn_detached({
+        acecode_test::idle_child_path(),
+        u8"--cwd=N:\\测试 项目\\",
+        u8"说\"好\"",
+        "--port=12399",
+        "",
+    });
+    ASSERT_NE(pid, 0);
+    HANDLE child = ::OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                 FALSE, static_cast<DWORD>(pid));
+    ASSERT_NE(child, nullptr) << "error " << ::GetLastError();
+    const auto arguments = arguments_of(child);
+    ::TerminateProcess(child, 0);
+    ::WaitForSingleObject(child, 5000);
+    ::CloseHandle(child);
+
+    ASSERT_EQ(arguments.size(), 5u);
+    EXPECT_EQ(arguments[1], L"--cwd=N:\\测试 项目\\");
+    EXPECT_EQ(arguments[2], L"说\"好\"");
+    EXPECT_EQ(arguments[3], L"--port=12399");
+    EXPECT_TRUE(arguments[4].empty());
+}
 
 TEST(OsProcess, DetachedChildDoesNotInheritUnrelatedOpenFiles) {
     // 触发场景:TUI / CLI 拉起后台 daemon 或桌面版(spawn_detached)的那一刻,别的线程正用

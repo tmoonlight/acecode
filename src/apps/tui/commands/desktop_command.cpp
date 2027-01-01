@@ -102,7 +102,7 @@ DesktopLaunchResult launch_sibling_desktop(
         return result;
     }
 
-    std::vector<std::string> argv{result.executable.string()};
+    std::vector<std::string> argv{path_to_utf8(result.executable)};
     auto request_argv = desktop::desktop_open_request_arguments(request);
     argv.insert(argv.end(), request_argv.begin(), request_argv.end());
     if (!spawn_process(argv)) {

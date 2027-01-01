@@ -6,10 +6,11 @@
 #include "os_process.hpp"
 
 #include "inherited_handles.hpp"
+#include "utils/encoding.hpp"
 #include "utils/logger.hpp"
 
 #include <chrono>
-#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -24,41 +25,42 @@ namespace {
 
 // Quote one argv element per the CommandLineToArgvW rules. We need this
 // because CreateProcess takes a single command line string, not an argv array.
-std::string quote_arg(const std::string& s) {
-    bool need_quotes = s.empty() || s.find_first_of(" \t\"") != std::string::npos;
+std::wstring quote_arg(const std::wstring& s) {
+    bool need_quotes = s.empty() || s.find_first_of(L" \t\"") != std::wstring::npos;
     if (!need_quotes) return s;
 
-    std::string out;
+    std::wstring out;
     out.reserve(s.size() + 2);
-    out.push_back('"');
+    out.push_back(L'"');
     int backslashes = 0;
-    for (char c : s) {
-        if (c == '\\') {
+    for (wchar_t c : s) {
+        if (c == L'\\') {
             ++backslashes;
-        } else if (c == '"') {
+        } else if (c == L'"') {
             // Escape all backslashes preceding the quote, then the quote.
-            for (int i = 0; i < backslashes * 2 + 1; ++i) out.push_back('\\');
-            out.push_back('"');
+            for (int i = 0; i < backslashes * 2 + 1; ++i) out.push_back(L'\\');
+            out.push_back(L'"');
             backslashes = 0;
         } else {
-            for (int i = 0; i < backslashes; ++i) out.push_back('\\');
+            for (int i = 0; i < backslashes; ++i) out.push_back(L'\\');
             backslashes = 0;
             out.push_back(c);
         }
     }
     // Trailing backslashes: double them so the closing quote isn't escaped.
-    for (int i = 0; i < backslashes * 2; ++i) out.push_back('\\');
-    out.push_back('"');
+    for (int i = 0; i < backslashes * 2; ++i) out.push_back(L'\\');
+    out.push_back(L'"');
     return out;
 }
 
-std::string build_command_line(const std::vector<std::string>& argv) {
-    std::ostringstream oss;
+// 先转成 UTF-16 再加引号:GBK 的第二个字节可能正好是反斜杠。
+std::wstring build_command_line(const std::vector<std::string>& argv) {
+    std::wstring line;
     for (size_t i = 0; i < argv.size(); ++i) {
-        if (i) oss << ' ';
-        oss << quote_arg(argv[i]);
+        if (i) line.push_back(L' ');
+        line += quote_arg(acecode::utf8_to_wide(argv[i]));
     }
-    return oss.str();
+    return line;
 }
 
 } // namespace
@@ -70,9 +72,9 @@ pid_t_compat current_pid() {
 pid_t_compat spawn_detached(const std::vector<std::string>& argv) {
     if (argv.empty()) return 0;
 
-    std::string cmdline = build_command_line(argv);
-    std::vector<char> cmd_buf(cmdline.begin(), cmdline.end());
-    cmd_buf.push_back('\0');
+    // 参数是 UTF-8。CreateProcessA 会按系统代码页再解一遍,中文路径到子进程里就成了乱码。
+    const std::wstring executable = acecode::utf8_to_wide(argv[0]);
+    std::wstring command_line = build_command_line(argv);
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -88,7 +90,7 @@ pid_t_compat spawn_detached(const std::vector<std::string>& argv) {
     acecode::platform::InheritedHandleList inherited({nul});
     const bool redirect = inherited.ready();
 
-    STARTUPINFOEXA si{};
+    STARTUPINFOEXW si{};
     si.StartupInfo.cb = redirect ? sizeof(si) : sizeof(si.StartupInfo);
     if (redirect) {
         si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
@@ -101,9 +103,9 @@ pid_t_compat spawn_detached(const std::vector<std::string>& argv) {
 
     DWORD flags = DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP |
                   (redirect ? EXTENDED_STARTUPINFO_PRESENT : 0);
-    BOOL ok = ::CreateProcessA(
-        argv[0].c_str(),  // application name (absolute path)
-        cmd_buf.data(),   // mutable command line
+    BOOL ok = ::CreateProcessW(
+        executable.c_str(),  // application name (absolute path)
+        command_line.data(), // mutable command line
         nullptr,          // process security
         nullptr,          // thread security
         redirect ? TRUE : FALSE, // inherit only the NUL std handle listed above
