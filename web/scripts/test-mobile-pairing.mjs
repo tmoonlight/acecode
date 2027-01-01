@@ -50,9 +50,11 @@ try {
       { ref: 'a', since: 1798500000, everything: true, projects: [] },
       { ref: 'b', since: 1798500000, everything: false, projects: ['Alpha'] },
     ];
-    // 电脑端实际给出的样子(acecode-mobile 的 host/tests/main.cpp 用同一个例子)。
-    window.__code = 'ACE1100KB0*M0DY0W016C1PN1:Y1FGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGW69L4NPHPSNH0VV4*092FDATHACECODE.ASIA';
+    // 短码有两种:ACE2 加 16 个字符;较早的 ACE1,112 个字符,下面换成它再看一次。
+    window.__code = 'ACE20123456789ABCDEF';
+    window.__life = 180;
     let enabled = true;
+    let shown = null;
     window.aceDesktop_mobilePairing = async (args) => {
       window.__pairing.push(args);
       if (args.action === 'disable') { enabled = false; return { state: 'disabled' }; }
@@ -60,7 +62,13 @@ try {
         enabled = enabled || !!args.enable;
         return { state: enabled ? 'opening' : 'disabled', devices };
       }
-      if (args.action === 'status') return { state: 'qr', invitation: { code: window.__code, expires: Math.floor(Date.now() / 1000) + 180 } };
+      // 和真实主机一样:码只给一次,之后是等待,到期后是失效。
+      if (args.action === 'status') {
+        const now = Math.floor(Date.now() / 1000);
+        if (shown?.id === args.id) return { state: shown.expires > now && !window.__taken ? 'waiting' : 'expired' };
+        shown = { id: args.id, expires: now + window.__life };
+        return { state: 'qr', invitation: { code: window.__code, expires: shown.expires } };
+      }
       return { state: 'expired' };
     };
   });
@@ -72,15 +80,31 @@ try {
   const panel = page.getByRole('dialog', { name: '手机配对' });
   const image = panel.getByRole('img', { name: '手机配对二维码' });
   await image.waitFor({ timeout: 8000 });
-  // 触发场景:打开配对弹窗。期望行为:只有二维码、倒计时、已授权设备和一个开关,不选项目,也不提局域网。
+  // 触发场景:打开配对弹窗。期望行为:只有二维码、已授权设备和一个开关,没有倒计时和刷新按钮,不选项目,也不提局域网。
   const words = await panel.innerText();
   check('没有项目选择', await panel.getByRole('combobox').count() === 0 && !words.includes('项目'), words);
   check('不提局域网', !words.includes('局域网'), words);
+  check('没有倒计时和刷新按钮', !/\d:\d\d/.test(words) && await panel.getByRole('button').count() === 0, words);
   const asked = await page.evaluate(() => window.__pairing.filter((item) => item.action === 'begin').at(-1));
   check('不带授权范围', !('workspace' in asked), JSON.stringify(asked));
-  // 45 = 37 格图案加四周各 4 格留白。以前把整段 JSON 塞进去,是 77 到 81。
-  const cells = Number((await image.getAttribute('viewBox')).split(' ')[2]);
-  check('二维码足够稀疏', cells <= 45, String(cells));
+  // 33 = 25 格图案加四周各 4 格留白。中间盖了 logo,短码用最高一档纠错,比默认那档多 4 格。
+  // 触发场景:二维码中间的 logo。期望行为:图片真的加载得到、居中,白边落在格线上,且不超过图案边长的四分之一(再大会扫不出)。
+  const inspect = () => image.evaluate(async (svg) => {
+    const picture = svg.querySelector('image');
+    const source = new Image();
+    source.src = picture.getAttribute('href');
+    await source.decode();
+    const number = (node, name) => Number(node.getAttribute(name));
+    const border = svg.querySelector('rect');
+    return { cells: svg.viewBox.baseVal.width, loaded: source.naturalWidth > 0, left: number(border, 'x'),
+      border: number(border, 'width'), width: number(picture, 'width'),
+      center: number(picture, 'x') + number(picture, 'width') / 2 };
+  });
+  const sound = (logo) => logo.loaded && Math.abs(logo.center - logo.cells / 2) < 0.01 && Number.isInteger(logo.left)
+    && logo.border > logo.width && logo.border <= (logo.cells - 8) / 4;
+  const short = await inspect();
+  check('二维码足够稀疏', short.cells <= 33, String(short.cells));
+  check('中间有带白边的 logo', sound(short), JSON.stringify(short));
   await panel.locator('summary').click();
   const rows = await panel.locator('details').innerText();
   check('只有限定了项目的旧授权才写范围', rows.includes('iPhone\n') && rows.includes('iPhone · Alpha') && !rows.includes('全部'), rows);
@@ -96,6 +120,44 @@ try {
   await image.waitFor({ timeout: 5000 });
   check('再打开时重新启用', await page.evaluate(() => window.__pairing.filter((item) => item.action === 'begin').at(-1).enable === true)
     && await toggle.getAttribute('aria-checked') === 'true');
+  // 触发场景:弹窗一直开着,二维码到期。期望行为:不用点,自己换一张新的,不提示失效;等新码时弹窗高度不变。
+  const begins = () => page.evaluate(() => window.__pairing.filter((item) => item.action === 'begin').length);
+  const height = () => panel.evaluate((node) => node.offsetHeight);
+  await page.evaluate(() => { window.__life = 2; });
+  await toggle.click();
+  await toggle.click();
+  await image.waitFor({ timeout: 5000 });
+  const before = { begins: await begins(), height: await height() };
+  await page.evaluate(() => {
+    window.__life = 180;
+    window.__code = 'ACE1100KB0*M0DY0W016C1PN1:Y1FGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGWFGW69L4NPHPSNH0VV4*092FDATHACECODE.ASIA';
+    window.__said = [];
+    const dialog = document.querySelector('[role=dialog]');
+    window.__watch = new MutationObserver(() => window.__said.push([dialog.offsetHeight, dialog.innerText.includes('二维码已失效')]));
+    window.__watch.observe(dialog, { childList: true, subtree: true, characterData: true });
+  });
+  await page.waitForFunction((count) => window.__pairing.filter((item) => item.action === 'begin').length > count, before.begins, { timeout: 8000 });
+  await image.waitFor({ timeout: 5000 });
+  const seen = await page.evaluate(() => { window.__watch.disconnect(); return window.__said; });
+  check('到期自动换一张新码,只换一次', await begins() === before.begins + 1, String(await begins() - before.begins));
+  check('换码时不提示失效,弹窗不跳动', seen.length > 0
+    && seen.every(([tall, said]) => !said && Math.abs(tall - before.height) <= 1), JSON.stringify([before.height, seen]));
+  // 45 = 37 格图案加留白:这种码本来就有富余的纠错,加了 logo 也不该变密。
+  const long = await inspect();
+  check('换上的是新码', long.cells > short.cells && long.cells <= 45, String(long.cells));
+  check('较早的短码中间也有 logo', sound(long), JSON.stringify(long));
+  await panel.screenshot({ path: path.join(artifacts, 'pairing-long.png') });
+  // 触发场景:另一个窗口也打开了配对弹窗,这边的码没到时间就被顶掉。
+  // 期望行为:提示已失效,不自动换(否则两个窗口互相顶个不停);点「重新配对」才换。
+  const held = await begins();
+  await page.evaluate(() => { window.__taken = true; });
+  await panel.getByText('二维码已失效').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+  check('被别的窗口顶掉时不抢回来', await begins() === held && await image.count() === 0);
+  await page.evaluate(() => { window.__taken = false; });
+  await panel.getByRole('button', { name: '重新配对' }).click();
+  await image.waitFor({ timeout: 5000 });
+  check('重新配对换一张新码', await begins() === held + 1);
 } finally {
   await browser?.close();
   daemon.kill();

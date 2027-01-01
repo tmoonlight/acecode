@@ -70,9 +70,16 @@ export function useMobilePairing() {
     invitation.current = id;
     let timer;
     let epoch = 0;
+    let expires = Infinity;
     function update(value, version) {
       if (version !== epoch) return;
       if (Array.isArray(value.devices)) setDevices(value.devices);
+      if (value.state === 'qr') expires = value.invitation.expires;
+      // 到时间了就换一张新的。没到时间就失效,是另一个窗口出了新码:再换会把它顶掉,两边换个不停。
+      if (value.state === 'expired' && Date.now() / 1000 >= expires) {
+        setGeneration((n) => n + 1);
+        return;
+      }
       if (value.state !== 'waiting') setResult(value);
       if (['opening', 'qr', 'waiting'].includes(value.state)) {
         timer = setTimeout(() => run('status'), value.state === 'opening' ? 240 : 550);

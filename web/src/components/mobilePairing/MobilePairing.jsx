@@ -8,27 +8,28 @@ import { useMobilePairing, useRemoteAvailable } from './useMobilePairing.js';
 const secondary = 'rounded-lg border border-border px-4 h-8 text-[13px] hover:bg-surface-hi disabled:opacity-50';
 const primary = 'rounded-lg bg-accent px-4 h-8 text-[13px] text-white hover:opacity-90 disabled:opacity-50';
 
-function Invitation({ invitation, refresh }) {
-  // code 是短格式;没有配置中继的电脑仍给整段 JSON。
-  const qr = useMemo(() => qrSvgModel(invitation.code || JSON.stringify(invitation)), [invitation]);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const left = Math.max(0, invitation.expires - Math.floor(now / 1000));
-  if (!left) return <button type="button" className={secondary} onClick={refresh}>{tr('刷新二维码')}</button>;
+// logo 连白边占几格:不超过图案边长的四分之一,盖住的格子靠纠错补回来,再大就会扫不出。
+// 图案的格数总是奇数,这里也取奇数,边缘才落在格线上,不会露出半截黑格。
+const logoCells = (modules) => Math.floor((modules / 4 - 1) / 2) * 2 + 1;
+// 短码格子少,默认的纠错刚够补 logo 盖住的部分,要用最高一档;长内容本来就有富余,再提只会更密。
+const qrLevel = (content) => (content.length < 64 ? 'H' : 'M');
+
+function Invitation({ invitation }) {
+  const qr = useMemo(() => {
+    // code 是短格式;没有配置中继的电脑仍给整段 JSON。
+    const content = invitation.code || JSON.stringify(invitation);
+    return qrSvgModel(content, qrLevel(content));
+  }, [invitation]);
+  const box = logoCells(qr.modules);
+  const logo = box * 0.89;
   return <>
     <div className="text-[15px] font-medium">{tr('用 ACECode 扫码配对')}</div>
     <svg role="img" aria-label={tr('手机配对二维码')} viewBox={'0 0 ' + qr.size + ' ' + qr.size}
-      width="224" height="224" shapeRendering="crispEdges" className="max-w-full rounded-lg bg-white">
-      <path d={qr.path} fill="black" />
+      width="224" height="224" className="max-w-full rounded-lg bg-white">
+      <path d={qr.path} fill="black" shapeRendering="crispEdges" />
+      <rect x={(qr.size - box) / 2} y={(qr.size - box) / 2} width={box} height={box} rx={box * 0.28} fill="white" />
+      <image href="/acecode-logo.png" x={(qr.size - logo) / 2} y={(qr.size - logo) / 2} width={logo} height={logo} />
     </svg>
-    <div className="flex items-center gap-1.5 text-[12px] text-fg-mute">
-      <span className="tabular-nums">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span>
-      <button type="button" className="p-1 rounded hover:bg-surface-hi hover:text-fg"
-        aria-label={tr('刷新二维码')} onClick={refresh}><VsIcon name="refresh" size={14} /></button>
-    </div>
   </>;
 }
 
@@ -38,9 +39,11 @@ function PairingPanel() {
   const enabled = state !== 'disabled';
   const refresh = () => act('refresh');
   return <>
-    {enabled && <div className="mb-4 flex min-h-[164px] flex-col gap-2 items-center justify-center text-center">
+    {/* 等新码时和二维码一样高,到期自动换码弹窗才不会缩一下再撑开。 */}
+    {enabled && <div className={(state === 'opening' ? 'min-h-[255px]' : 'min-h-[164px]')
+      + ' mb-4 flex flex-col gap-2 items-center justify-center text-center'}>
       {state === 'opening' ? <span role="status" aria-label={tr('正在连接')} className="ace-spinner" />
-        : state === 'qr' ? <Invitation invitation={result.invitation} refresh={refresh} />
+        : state === 'qr' ? <Invitation invitation={result.invitation} />
           : state === 'paired' ? <>
             <VsIcon name="check" size={28} className="text-accent" />
             <div className="font-medium">{tr('已配对')}</div>

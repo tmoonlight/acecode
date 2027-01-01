@@ -3480,7 +3480,6 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   "这段文字已被页面脚本改动,请用批注说明怎么改": "The page's script has changed this text. Annotate it to say what to change.",
   '用 ACECode 扫码配对': 'Scan with ACECode to pair',
   '手机配对二维码': 'Phone pairing QR code',
-  '刷新二维码': 'Refresh QR code',
   '已配对': 'Paired',
   '配对其他设备': 'Pair another device',
   '二维码已失效': 'This QR code has expired',
