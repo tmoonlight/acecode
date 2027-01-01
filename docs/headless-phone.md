@@ -83,7 +83,7 @@ loginctl enable-linger "$USER"
 | 手机中继要求先登录 ACECode 账号<br>The phone relay asks for an ACECode account | 没有界面的 ACECode 还不能登录账号，要改用桌面版 |
 | 二维码只能显示在终端里<br>The code can only be shown in a terminal | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |
 
-- **二维码显示不完整**：把终端放大到至少 30 列、20 行。
+- **二维码显示不完整或扫不出来**：把终端放大到至少 60 列、30 行，再运行一次。窗口小于这个尺寸时二维码会缩小一半，有些字体下不好扫。
 - **手机上没有项目**：在项目文件夹里运行 `acecode daemon phones add`。
 - **没有可选的模型**：桌面版账号自带的模型在这里用不了，用 `acecode configure` 添加。
 - **指令找不到后台**：用启动后台的同一个系统账户运行，不要一个用 `sudo`、一个不用。

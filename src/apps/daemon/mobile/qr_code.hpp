@@ -14,9 +14,11 @@ public:
     bool dark(int x, int y) const { // False around the code.
         return x >= 0 && y >= 0 && x < size_ && y < size_ && cells_[index(x,y)];
     }
-    // For a terminal: half blocks, two rows a line, with the light margin
-    // scanners need. Sets its colors itself, whatever the theme is.
-    std::vector<std::string> lines() const;
+    // For a terminal of this size, with the light margin scanners need. Sets
+    // its colors itself, whatever the theme is. Made of colored spaces, which
+    // no font can spoil. Half as high and wide, with half blocks, when that
+    // does not fit or the size is unknown (0).
+    std::vector<std::string> lines(int columns = 0, int rows = 0) const;
 private:
     size_t index(int x, int y) const { return static_cast<size_t>(y) * size_ + x; }
     void fix(int x, int y, bool dark);

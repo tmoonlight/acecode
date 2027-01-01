@@ -14,6 +14,7 @@
 #include <functional>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace acecode::daemon {
@@ -60,6 +61,43 @@ TEST(MobileQrCode, FitsATerminalOfAnyTheme) {
         EXPECT_EQ(line.substr(line.size() - 8), "    \x1b[0m");
     }
     EXPECT_EQ(lines.front().find("\xe2"), std::string::npos);
+}
+
+// 场景:中文 Windows 的老控制台(conhost,新宋体,默认 120x30),以及更大、更小的窗口。
+// 期望:放得下就只用空格加背景色,每格两个空格,逐格与图案一致;30 行的窗口用窄白边,连同提示和光标正好放下;
+// 放不下才用半高字符,而且只用下半格。
+// 回归:以前用上半格字符,这种字体里没有,画成空框,整张码扫不出来。
+TEST(MobileQrCode, NeedsNoGlyphTheConsoleFontMayLack) {
+    const QrCode code("ACE20123456789ABCDEF");
+    for (const auto& [columns, rows, margin] : {std::tuple{120, 30, 2}, {58, 31, 4}, {50, 27, 2}}) {
+        const auto lines = code.lines(columns, rows);
+        ASSERT_EQ(lines.size(), static_cast<size_t>(21 + 2 * margin));
+        for (size_t y = 0; y < lines.size(); ++y) {
+            std::string drawn, wanted;
+            bool black = false;
+            for (size_t i = 0; i < lines[y].size();) {
+                if (lines[y][i] == '\x1b') {
+                    const auto end = lines[y].find('m', i);
+                    black = lines[y].substr(i, end - i).find("48;5;16") != std::string::npos;
+                    i = end + 1;
+                } else {
+                    ASSERT_EQ(lines[y][i++], ' ');
+                    drawn += black ? '#' : '.';
+                }
+            }
+            for (int x = -margin; x < 21 + margin; ++x)
+                wanted += code.dark(x, static_cast<int>(y) - margin) ? "##" : "..";
+            EXPECT_EQ(drawn, wanted) << columns << 'x' << rows << " 第 " << y << " 行";
+        }
+    }
+    for (const auto& [columns, rows] : {std::pair{49, 60}, {120, 26}, {80, 24}, {0, 0}}) {
+        const auto lines = code.lines(columns, rows);
+        ASSERT_EQ(lines.size(), 15u) << columns << 'x' << rows;
+        std::string all;
+        for (const auto& line : lines) all += line;
+        EXPECT_NE(all.find(u8"\u2584"), std::string::npos);
+        for (const auto* missing : {u8"\u2580", u8"\u2588"}) EXPECT_EQ(all.find(missing), std::string::npos);
+    }
 }
 
 class MobilePhones : public testing::Test {

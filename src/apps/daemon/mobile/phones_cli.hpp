@@ -3,6 +3,7 @@
 #include <functional>
 #include <iosfwd>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acecode::daemon {
@@ -13,6 +14,7 @@ struct PhoneTerminal {
     std::string home; // The data directory.
     bool english = false;
     std::function<bool(std::chrono::milliseconds)> pause; // False once the user wants to stop.
+    std::function<std::pair<int, int>()> size = {}; // Columns and rows, 0 when unknown.
 };
 // Shows codes until a phone scanned one. Needs a daemon that answers phones.
 int show_invitation(const PhoneTerminal& terminal);

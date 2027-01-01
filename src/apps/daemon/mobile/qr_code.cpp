@@ -278,18 +278,31 @@ int QrCode::penalty() const {
     return score + std::abs(black * 20 - total * 10) / total * 10;
 }
 
-std::vector<std::string> QrCode::lines() const {
-    constexpr int margin = 4;
-    std::vector<std::string> out;
-    for (int y = -margin; y < size_ + margin; y += 2) {
-        // Exact black on exact white. Themes give the basic colors other values.
-        std::string line = "\x1b[38;5;16;48;5;231m";
-        for (int x = -margin; x < size_ + margin; ++x) {
-            const bool top = dark(x,y), bottom = dark(x,y + 1);
-            line += top && bottom ? u8"\u2588" : top ? u8"\u2580" : bottom ? u8"\u2584" : " ";
+std::vector<std::string> QrCode::lines(int columns, int rows) const {
+    // Exact black and white. Themes give the basic colors other values.
+    static constexpr const char* white = "\x1b[38;5;16;48;5;231m";
+    static constexpr const char* black = "\x1b[38;5;231;48;5;16m";
+    const auto draw = [this](int margin, bool half) {
+        std::vector<std::string> out;
+        for (int y = -margin; y < size_ + margin; y += half ? 2 : 1) {
+            std::string line = white;
+            bool on_black = false;
+            for (int x = -margin; x < size_ + margin; ++x) {
+                if (dark(x,y) != on_black) line += (on_black = !on_black) ? black : white;
+                line += !half ? "  " : dark(x,y) == dark(x,y + 1) ? " " : u8"\u2584";
+            }
+            out.push_back(line + "\x1b[0m");
         }
-        out.push_back(line + "\x1b[0m");
+        return out;
+    };
+    // The message and the cursor need two more rows. A narrower margin still
+    // scans, and makes the code fit a window of 30 rows.
+    for (const int margin : {4,2}) {
+        const int side = size_ + 2 * margin;
+        if (2 * side <= columns && side + 2 <= rows) return draw(margin,false);
     }
-    return out;
+    // Only the lower half block. The console fonts of Chinese Windows have no
+    // upper one and draw a hollow box instead.
+    return draw(4,true);
 }
 } // namespace acecode::daemon

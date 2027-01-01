@@ -26,6 +26,7 @@
 #include <windows.h>
 #include <io.h>
 #else
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -111,9 +112,21 @@ bool on_screen() {
 #endif
 }
 
+std::pair<int, int> screen_size() {
+#ifdef _WIN32
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (!::GetConsoleScreenBufferInfo(::GetStdHandle(STD_OUTPUT_HANDLE),&info)) return {};
+    return {info.srWindow.Right - info.srWindow.Left + 1,info.srWindow.Bottom - info.srWindow.Top + 1};
+#else
+    winsize size{};
+    if (::ioctl(STDOUT_FILENO,TIOCGWINSZ,&size) != 0) return {};
+    return {size.ws_col,size.ws_row};
+#endif
+}
+
 PhoneTerminal terminal_here() {
     return {std::cout,get_acecode_dir(),
-            desktop::resolve_ui_locale(load_config().ui.locale,desktop::detect_system_locale_tag()) == desktop::kLocaleEnUs,{}};
+            desktop::resolve_ui_locale(load_config().ui.locale,desktop::detect_system_locale_tag()) == desktop::kLocaleEnUs,{},screen_size};
 }
 
 // Most likely mobile/ belongs to the account the daemon runs as.
@@ -178,7 +191,8 @@ int show_invitation(const PhoneTerminal& terminal) {
                 const auto& invitation = status.at("invitation");
                 expires = invitation.at("expires").get<int64_t>();
                 const auto code = text(invitation,"code");
-                const auto lines = QrCode(code.empty() ? invitation.dump() : code).lines();
+                const auto [columns, rows] = terminal.size ? terminal.size() : std::pair<int, int>();
+                const auto lines = QrCode(code.empty() ? invitation.dump() : code).lines(columns,rows);
                 std::string frame = "\x1b[" + std::to_string(drawn) + "A\x1b[J";
                 for (const auto& line : lines) frame += line + "\n";
                 out << frame << say(u8"用手机上的 ACECode 扫码配对，按 Ctrl+C 取消。",
