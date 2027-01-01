@@ -94,7 +94,8 @@ void describe(Json& row, const Json& meta) {
 Json turn(const Json& meta) {
     const auto& timing = meta.at("turn_timing");
     if (!timing.is_object() || text(timing,"user_message_uuid").empty()) return {};
-    return turn_ended(text(timing,"user_message_uuid"),timing.value("duration_ms",int64_t(0)),text(timing,"status"),
+    return turn_ended(text(timing,"user_message_uuid"),timing.value("duration_ms",int64_t(0)),
+                      timing.value("completed_at_ms",int64_t(0)),text(timing,"status"),
                       meta.value("turn_usage",Json::object()));
 }
 
@@ -127,8 +128,9 @@ std::string tool_title(const Json& meta) {
 }
 } // namespace
 
-Json turn_ended(const std::string& user_message, int64_t milliseconds, const std::string& outcome, const Json& usage) {
+Json turn_ended(const std::string& user_message, int64_t milliseconds, int64_t ended_at, const std::string& outcome, const Json& usage) {
     Json row = {{"id","turn:" + user_message},{"kind","turn"},{"seconds",std::max<int64_t>(0,milliseconds) / 1000},{"outcome",outcome}};
+    if (ended_at > 0) row["at"] = ended_at;
     if (!usage.is_object() || usage.empty()) return row;
     // What the desktop shows under a reply: tokens that were not cached.
     row["tokens"] = std::max<int64_t>(0,usage.value("total_tokens",int64_t(0)) - usage.value("cache_read_tokens",int64_t(0)));

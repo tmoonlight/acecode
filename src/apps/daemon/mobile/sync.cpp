@@ -1,6 +1,7 @@
 #include "present.hpp"
 #include "agent/agent_loop.hpp"
 #include "agent/event_payload/message_payload.hpp"
+#include "image/image_processor.hpp"
 #include "session/session_manager.hpp"
 #include "session_host/local_session_client.hpp"
 #include "skills/skill_usage_store.hpp"
@@ -8,10 +9,31 @@
 #include "utils/utf8_path.hpp"
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 namespace acecode::daemon {
 using namespace ace::mobile;
 using Kind = SessionEventKind;
+
+namespace {
+// Width and height stand near the beginning of the file. The same picture is
+// asked for with every page of history, so what was read once is kept.
+std::optional<std::pair<int,int>> picture_shape(const std::string& path, uintmax_t size) {
+    static std::mutex guard;
+    static std::map<std::string,std::optional<std::pair<int,int>>> known;
+    const auto key = path + "\n" + std::to_string(size);
+    std::lock_guard<std::mutex> lock(guard);
+    if (const auto it = known.find(key); it != known.end()) return it->second;
+    std::string head(static_cast<size_t>(std::min<uintmax_t>(size,256 * 1024)),'\0');
+    std::ifstream stream(path_from_utf8(path),std::ios::binary);
+    stream.read(head.data(),static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<size_t>(std::max<std::streamsize>(0,stream.gcount())));
+    const auto info = image::probe_image_info(head);
+    if (known.size() >= 4096) known.clear();
+    return known[key] = info && info->width > 0 && info->height > 0
+        ? std::optional(std::pair{info->width,info->height}) : std::nullopt;
+}
+} // namespace
 
 void SessionBridge::Inbox::accept(const SessionEvent& event) {
     std::lock_guard<std::mutex> lock(mutex);
@@ -75,7 +97,11 @@ Json SessionBridge::pictured(Json row) {
         std::error_code ec;
         const auto path = text(item,"path");
         const auto size = std::filesystem::file_size(path_from_utf8(path),ec);
-        if (local_ && !ec) images.push_back({{"id",offer(path)},{"name",text(item,"name")},{"path",text(item,"name")},{"size",size}});
+        if (!local_ || ec) continue;
+        Json image = {{"id",offer(path)},{"name",text(item,"name")},{"path",text(item,"name")},{"size",size}};
+        // The phone leaves room in the right shape before the picture arrives.
+        if (const auto shape = picture_shape(path,size)) image.update({{"width",shape->first},{"height",shape->second}});
+        images.push_back(std::move(image));
     }
     if (images.empty()) row.erase("images");
     else row["images"] = std::move(images);
@@ -263,7 +289,8 @@ void SessionBridge::drain(SessionEntry& entry, Json& out) {
             if (!flag(payload,"busy")) stream_.clear();
             if (event.kind == Kind::BusyChanged && flag(payload,"busy")) began_ = event.timestamp_ms;
             if (event.kind == Kind::Done && began_ > 0 && !text(payload,"turn_id").empty())
-                row = presentation::turn_ended(text(payload,"turn_id"),event.timestamp_ms - began_,text(payload,"outcome"),
+                row = presentation::turn_ended(text(payload,"turn_id"),event.timestamp_ms - began_,event.timestamp_ms,
+                                               text(payload,"outcome"),
                                                payload.value("turn_usage",Json::object()));
             if (!row.empty()) row = pictured(std::move(row));
             // The phone is showing this result. The desktop need not flag it.
