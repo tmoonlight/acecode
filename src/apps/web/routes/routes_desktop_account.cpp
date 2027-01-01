@@ -5,6 +5,10 @@
 
 namespace acecode::web {
 
+RelayPass WebServer::relay_pass(const std::string& host) {
+    return impl_->desktop_account ? impl_->desktop_account->relay_pass(host) : RelayPass{};
+}
+
 void WebServer::Impl::register_desktop_account() {
     desktop_account = std::make_shared<DesktopAccount>(runtime_port);
     desktop_account->use_catalog_cache(path_to_utf8(

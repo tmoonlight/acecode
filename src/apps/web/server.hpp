@@ -18,6 +18,7 @@
 #include "config/config.hpp"
 #include "platform/native_ui/open_in_explorer.hpp"
 #include "upgrade/upgrade.hpp"
+#include "web/relay_pass.hpp"
 #include "session/opencode_import.hpp"
 
 #include <nlohmann/json.hpp>
@@ -235,6 +236,9 @@ public:
     LocalReply local_request(const std::string& method, const std::string& path,
                              const std::vector<std::pair<std::string, std::string>>& query = {},
                              const nlohmann::json& body = nullptr);
+    // 手机中继用的账号凭证(routes_desktop_account.cpp)。会联网,只在专门的后台线程里调;
+    // 没有桌面账号的后台(命令行启动、云电脑)永远是未登录。
+    RelayPass relay_pass(const std::string& host);
     // 会话的「产物」,与摘要面板同一份列表(实现在 routes_session_outputs.cpp)。
     std::vector<SessionOutputFile> session_output_files(const SessionEntry& entry);
 

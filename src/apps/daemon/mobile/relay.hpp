@@ -14,12 +14,22 @@ struct RelayRoute {
 struct RelayEvents {
     std::function<bool()> wanted;     // Checked four times a second.
     std::function<void()> registered; // Repeated while the relay holds this computer.
+    std::function<void(const std::string& reason)> unreachable;
+    // The pass of the account this computer belongs to, empty without one.
+    std::function<std::string()> pass;
+    // The relay has no room without an account ("account") or the account of the
+    // pass has no place left ("full").
+    std::function<void(const std::string& why)> refused;
+    // The invitation the relay should hold for the phone that scans the code,
+    // {find, packet} or empty, and that it does.
+    std::function<Json()> offer;
+    std::function<void(const std::string& find)> offered;
     bool notify = false;
 };
 // Returns when the connection ended, with whether the relay had accepted it.
 bool serve_relay(StopToken, const BridgeServices&, const Json& identity, const RelayRoute&, const RelayEvents&);
 
-// The user's own computer away from home: the phones, grants and identity of
-// the local network, through the relay in the same database.
+// The user's own computer. Phones reach it through the standard relay unless its
+// owner chose another one or none. Nobody has to configure anything.
 void serve_remote_phones(StopToken, SessionRegistry&, LocalSessionClient&, web::WebServer&, const std::string& home);
 } // namespace acecode::daemon

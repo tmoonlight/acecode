@@ -181,12 +181,13 @@ acecode_collect_group_sources(_daemon apps/daemon)
 acecode_add_layer_library(acecode_daemon apps ${_daemon})
 target_link_libraries(acecode_daemon PUBLIC acecode_web)
 if(ACECODE_ENABLE_MOBILE_REMOTE)
-    if(WIN32)
-        message(FATAL_ERROR "The mobile session host targets macOS and Linux")
-    endif()
     set(ACECODE_MOBILE_ROOT "${CMAKE_SOURCE_DIR}/../acecode-mobile" CACHE PATH "ACECode Mobile checkout")
     add_subdirectory("${ACECODE_MOBILE_ROOT}/host" "${CMAKE_BINARY_DIR}/mobile-host" EXCLUDE_FROM_ALL)
     target_link_libraries(acecode_daemon PRIVATE ace_mobile_host)
+    if(WIN32)
+        # mobile/lan_identity 用 iphlpapi 列网卡,mobile/lan 直接设套接字选项。
+        target_link_libraries(acecode_daemon PRIVATE iphlpapi ws2_32)
+    endif()
     set_source_files_properties(
         src/apps/daemon/worker.cpp
         src/base/network/websocket_client.cpp

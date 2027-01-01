@@ -8,7 +8,11 @@
 #include <asio.hpp>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <map>
+#ifdef _WIN32
+#include <random>
+#endif
 
 namespace acecode::daemon {
 namespace {
@@ -86,6 +90,27 @@ struct Peer {
     }
 };
 
+// port is the one phones already know, 0 when there is none yet.
+void bind_listener(tcp::acceptor& listener, asio::ip::address_v4 ip, uint16_t port) {
+#ifdef _WIN32
+    // Reusing an address means something else here: a second ACECode would get
+    // the same port and take phones away from the first.
+    const BOOL alone = TRUE;
+    ::setsockopt(listener.native_handle(),SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<const char*>(&alone),sizeof(alone));
+    // Ports the system would choose lie where Hyper-V and WSL reserve blocks,
+    // others after each restart. One kept from there may be refused for good.
+    std::random_device random;
+    for (int i = 0; !port && i < 20; ++i) {
+        asio::error_code ec;
+        listener.bind({ip,static_cast<uint16_t>(20000 + random() % 20000)},ec);
+        if (!ec) return;
+    }
+#else
+    listener.set_option(tcp::acceptor::reuse_address(true));
+#endif
+    listener.bind({ip,port});
+}
+
 void listen_local(StopToken stop, const BridgeServices& services, const LanNetwork& network) {
     auto& db = services.database;
     LocalPairing local(db);
@@ -94,8 +119,7 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
     asio::io_context context;
     tcp::acceptor listener(context);
     listener.open(tcp::v4());
-    listener.set_option(tcp::acceptor::reuse_address(true));
-    listener.bind({network.ip,config.value("port",uint16_t(0))});
+    bind_listener(listener,network.ip,config.value("port",uint16_t(0)));
     listener.listen(8);
     listener.non_blocking(true);
     const auto port = listener.local_endpoint().port();
@@ -113,7 +137,7 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
     while (!stop.stop_requested()) {
         const auto tick = Clock::now();
         if (tick >= check) {
-            if (!local.needed(now()) || text(db.get("config"),"host") != host) return;
+            if (!local.direct() || !local.needed(now()) || text(db.get("config"),"host") != host) return;
             local.publish(now());
             check = tick + 200ms;
         }
@@ -166,7 +190,9 @@ void serve_local_phones(StopToken stop, SessionRegistry& registry, LocalSessionC
                 while (!stop.stop_requested()) {
                     // MobileHost already rejected --dangerous. Phones choose the
                     // mode of the sessions they create, see SessionBridge::create.
-                    if (LocalPairing(db).needed(now())) {
+                    // Off unless the owner asked for it: everything goes through
+                    // the relay, and Windows never asks about its firewall.
+                    if (const LocalPairing local(db); local.direct() && local.needed(now())) {
                         if (const auto network = lan_network())
                             listen_local(stop,{registry,client,server,db,jobs},*network);
                     }

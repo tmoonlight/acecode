@@ -2,7 +2,9 @@
 
 #include "config/config.hpp"
 #include "desktop_credentials.hpp"
+#include "web/relay_pass.hpp"
 #include <chrono>
+#include <ctime>
 
 namespace acecode::web {
 
@@ -32,6 +34,9 @@ public:
     // A login is stored, even while its models could not be loaded. Waits for
     // an account command in progress. False before the first sync.
     bool signed_in() const;
+    // 这台电脑登记到手机中继时用的凭证。后台线程反复来问,到期一半才真的去换新的。
+    // 只用现成的登录:不续期、不登出、不读凭据库,这些都留给页面同步和模型请求。
+    RelayPass relay_pass(const std::string& host, std::time_t now = std::time(nullptr));
     static std::string challenge(const std::string& verifier);
 
 private:
@@ -67,5 +72,11 @@ private:
     bool identity_confirmed_ = false;
     bool profile_denied_ = false;
     std::uint64_t revision_ = 0;
+    // 按系统时间算:合盖睡眠时 steady_clock 在 macOS 上会停。
+    struct {
+        std::string host, value;
+        std::int64_t account = 0;
+        std::time_t expires = 0, next = 0;
+    } pass_;
 };
 } // namespace acecode::web

@@ -38,6 +38,6 @@ macOS 更新 ZIP 的运行时与资源只保存在 `ACECode.app` 中。根目录
 给自己人用、不发布的包在配置时加 `-DACECODE_VERSION_LABEL=inner`，程序里显示 `1.0.69+inner`，文件名也带 `inner`。
 版本比较忽略「+」后面的部分，所以它与同号正式版算同一个版本；出了更高的正式版仍会提示更新，更新后就变回正式版。
 正式发布不传这个选项，`package.yml` 与标签检查只看 `CMakeLists.txt` 里的数字版本。
-Mac 要带手机连接时再加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`（Windows 不支持）。
+要带手机连接时再加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`，Mac 和 Windows 都可以。
 用单独的新构建目录，不要借用正式打包的目录：标识会留在 CMake 缓存里带进下一次正式包。Windows 的旧构建目录还可能没记下头文件依赖，
 改了头文件也不重编，程序会崩溃：`ninja -t deps` 里大片 `#deps 0` 就是这种情况，换新目录全量编译（正常只有几十个生成文件是 0）。

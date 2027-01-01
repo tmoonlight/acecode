@@ -159,8 +159,13 @@ TEST_F(MobileDesk, BrowsesTheProjectById) {
 // 期望行为:列出改过的和新建的文件;差异从 @@ 开始,不带 git 的头几行;改动的编号不能当文件下载。
 TEST_F(MobileDesk, ShowsTheWorkingTreeAgainstTheLastCommit) {
     write("a.txt", "one\ntwo\n");
+#ifdef _WIN32
+    const std::string quiet = " >nul 2>&1";
+#else
+    const std::string quiet = " >/dev/null 2>&1";
+#endif
     const auto git = [&](const std::string& command) {
-        return std::system(("git -C \"" + project + "\" -c user.name=t -c user.email=t@t " + command + " >/dev/null 2>&1").c_str());
+        return std::system(("git -C \"" + project + "\" -c user.name=t -c user.email=t@t " + command + quiet).c_str());
     };
     if (git("init") || git("add -A") || git("commit -m start")) GTEST_SKIP() << "git is not available";
     write("a.txt", "one\n2\n");

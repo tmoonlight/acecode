@@ -242,6 +242,77 @@ std::shared_ptr<DesktopAccount> process(const std::shared_ptr<FakeAccountService
         [service] { return service->now; });
 }
 
+// 场景:手机中继来问凭证:没登录、刚恢复还没核对身份、正常、到期一半、服务不通、令牌过期、换账号、退出登录。
+// 期望:凭证按电脑编号换取并缓存,到一半才换新的,换不到时旧的用到到期为止;
+// 全程不续期、不登出,也不把令牌带进凭证;换账号后旧凭证立刻不再给出。
+TEST(DesktopAccount, RelayPassUsesTheLoginWithoutTouchingIt) {
+    auto service = std::make_shared<FakeAccountService>();
+    int asked = 0;
+    bool reachable = true;
+    std::string sent;
+    auto account = std::make_shared<DesktopAccount>(15433,
+        [&, service](const std::string& path, const Json& body, const std::string& token) -> DesktopAccount::Reply {
+            if (path != "relay") return service->handle(path, body, token);
+            ++asked;
+            sent = token;
+            if (!reachable) return {0, {}};
+            if (token != service->access) return {401, {}};
+            return {200, {{"pass", body.at("host").get<std::string>() + "#" + std::to_string(asked)}, {"expires_in", 1000}}};
+        },
+        [service]() -> std::optional<std::string> { return service->vault; },
+        [service](const std::string& value) { service->vault = value; return true; },
+        nullptr, [service] { return service->now; });
+
+    EXPECT_FALSE(account->relay_pass("pc", 0).signed_in);
+    EXPECT_EQ(asked, 0);
+    service->sign_in(8);
+    service->online = false;
+    account->command("sync");
+    EXPECT_TRUE(account->relay_pass("pc", 0).value.empty());
+    EXPECT_EQ(asked, 0);
+    service->online = true;
+    account->command("sync");
+    const int renewals = service->renewals;
+
+    EXPECT_EQ(account->relay_pass("pc", 1000).value, "pc#1");
+    EXPECT_EQ(sent, service->access);
+    EXPECT_EQ(account->relay_pass("pc", 1499).value, "pc#1");
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(account->relay_pass("pc", 1500).value, "pc#2");
+    // 不通时每五分钟试一次,旧凭证用到到期。
+    reachable = false;
+    EXPECT_EQ(account->relay_pass("pc", 2000).value, "pc#2");
+    EXPECT_EQ(account->relay_pass("pc", 2299).value, "pc#2");
+    EXPECT_EQ(asked, 3);
+    EXPECT_EQ(account->relay_pass("pc", 2499).value, "pc#2");
+    const auto late = account->relay_pass("pc", 2500);
+    EXPECT_TRUE(late.signed_in && late.value.empty());
+    EXPECT_EQ(asked, 4);
+    reachable = true;
+    EXPECT_EQ(account->relay_pass("pc", 2799).value, "pc#5");
+    // 换了编号(重置配对)要重新取。
+    EXPECT_EQ(account->relay_pass("other", 2800).value, "other#6");
+
+    // 访问令牌过期:等页面同步去续,自己不续。
+    service->now += std::chrono::hours(2);
+    EXPECT_EQ(account->relay_pass("other", 3400).value, "other#6");
+    EXPECT_EQ(asked, 6);
+    EXPECT_EQ(service->renewals, renewals);
+    EXPECT_EQ(service->revokes, 0);
+    EXPECT_FALSE(service->vault.empty());
+    account->command("sync");
+    EXPECT_EQ(account->relay_pass("other", 3401).value, "other#7");
+
+    // 别的进程换成了另一个账号:同步之后旧账号的凭证不再给出。
+    service->sign_in(9);
+    service->now += std::chrono::hours(2);
+    account->command("sync");
+    EXPECT_EQ(account->relay_pass("other", 3402).value, "other#8");
+    account->command("logout");
+    EXPECT_FALSE(account->relay_pass("other", 3403).signed_in);
+    EXPECT_EQ(asked, 8);
+}
+
 TEST(DesktopAccount, ManagedGptChatDefaultsAreScopedToTheAccountCatalog) {
     auto service = std::make_shared<FakeAccountService>();
     service->sign_in(8);

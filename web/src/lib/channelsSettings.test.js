@@ -359,11 +359,11 @@ run('qrSvgModel 生成带静区的二维码路径', () => {
   assert.equal(qrSvgModel(''), null);
 });
 
-// 触发场景:手机配对的短码只有大写字母、数字和几个符号;微信之类的链接带小写。
-// 期望行为:前者用更省的编码,112 个字符只要 37 格(按普通编码是 45 格);后者照旧。
+// 触发场景:手机配对的短码是 20 个大写字母和数字;微信之类的链接带小写。
+// 期望行为:前者是二维码最小的一号,21 格;同样的内容按普通编码要大一号,所以带小写的照旧更密。
 run('qrSvgModel 对大写字母与数字用更省的编码', () => {
-  assert.equal(qrSvgModel('ACE1' + 'A:'.repeat(48) + 'ACECODE.ASIA').modules, 37);
-  assert.equal(qrSvgModel('ACE1' + 'a:'.repeat(48) + 'acecode.asia').modules, 45);
+  assert.equal(qrSvgModel('ACE20123456789ABCDEF').modules, 21);
+  assert.equal(qrSvgModel('ace20123456789abcdef').modules, 25);
 });
 
 // 场景:会话列表行带 channel_bound,或没有绑定,或平台名未知。

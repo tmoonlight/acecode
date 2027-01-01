@@ -51,6 +51,7 @@ function PairingPanel() {
           </> : <>
             <div role="status" className="text-[13px] text-fg-mute">
               {state === 'expired' ? tr('二维码已失效') : state === 'unavailable' ? tr('无法连接，请检查电脑网络')
+                : state === 'account' ? tr('请先登录 ACECode 账号') : state === 'full' ? tr('此账号连接的电脑已达上限')
                 : tr('配对失败，请重试')}
             </div>
             <button type="button" className={secondary} onClick={refresh}>{tr('重新配对')}</button>

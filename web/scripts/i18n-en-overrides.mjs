@@ -3484,6 +3484,8 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '配对其他设备': 'Pair another device',
   '二维码已失效': 'This QR code has expired',
   '无法连接，请检查电脑网络': 'Cannot connect. Check this computer\'s network',
+  '请先登录 ACECode 账号': 'Sign in to your ACECode account first',
+  '此账号连接的电脑已达上限': 'Too many computers of this account are connected',
   '配对失败，请重试': 'Pairing failed. Try again',
   '重新配对': 'Pair again',
   '已授权设备': 'Authorized devices',

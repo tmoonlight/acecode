@@ -36,7 +36,8 @@ TEST(MobileTransport, IsolatedLoopback) {
     EXPECT_FALSE(socket.connect_verified(opts,ca,nullptr));
     opts.url = url;
     EXPECT_FALSE(socket.connect_verified(opts,"",nullptr));
-    ASSERT_TRUE(socket.connect_verified(opts,ca,nullptr));
+    std::string error;
+    ASSERT_TRUE(socket.connect_verified(opts,ca,&error)) << error;
     auto send = [&](const Json& data) {
         if (!socket.send_text(data.dump(),1s,nullptr)) throw std::runtime_error("send");
     };

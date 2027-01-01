@@ -64,6 +64,7 @@ try {
       }
       // 和真实主机一样:码只给一次,之后是等待,到期后是失效。
       if (args.action === 'status') {
+        if (window.__refused) return { state: window.__refused };
         const now = Math.floor(Date.now() / 1000);
         if (shown?.id === args.id) return { state: shown.expires > now && !window.__taken ? 'waiting' : 'expired' };
         shown = { id: args.id, expires: now + window.__life };
@@ -158,6 +159,20 @@ try {
   await panel.getByRole('button', { name: '重新配对' }).click();
   await image.waitFor({ timeout: 5000 });
   check('重新配对换一张新码', await begins() === held + 1);
+  // 触发场景:中继要求登录,或这个账号的电脑满了。期望行为:说清原因、不出二维码、不自动重试;处理完点「重新配对」就好。
+  for (const [state, said] of [['account', '请先登录 ACECode 账号'], ['full', '此账号连接的电脑已达上限']]) {
+    await page.evaluate((why) => { window.__refused = why; }, state);
+    await toggle.click();
+    await toggle.click();
+    await panel.getByText(said, { exact: true }).waitFor({ timeout: 5000 });
+    const tries = await begins();
+    await page.waitForTimeout(800);
+    check(`中继拒绝时说明原因(${state})`, await image.count() === 0 && await begins() === tries);
+    await panel.screenshot({ path: path.join(artifacts, `pairing-${state}.png`) });
+    await page.evaluate(() => { window.__refused = ''; });
+    await panel.getByRole('button', { name: '重新配对' }).click();
+    await image.waitFor({ timeout: 5000 });
+  }
 } finally {
   await browser?.close();
   daemon.kill();

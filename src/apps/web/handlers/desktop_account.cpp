@@ -74,7 +74,8 @@ DesktopAccount::Reply DesktopAccount::send(const std::string& path, const Json& 
     cpr::Session session;
     session.SetUrl(cpr::Url{url});
     session.SetRedirect(cpr::Redirect{false});
-    session.SetTimeout(cpr::Timeout{path == "probe" ? 2000 : 10000});
+    // relay 在后台服务退出时会被等,不能拖太久。
+    session.SetTimeout(cpr::Timeout{path == "probe" ? 2000 : path == "relay" ? 5000 : 10000});
     session.SetProxies(proxy.proxies);
     session.SetProxyAuth(proxy.auth);
     session.SetSslOptions(network::build_ssl_options(proxy));
@@ -435,6 +436,45 @@ std::shared_ptr<const DesktopCatalog> DesktopAccount::catalog() const {
 bool DesktopAccount::signed_in() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return !refresh_.empty();
+}
+
+RelayPass DesktopAccount::relay_pass(const std::string& host, std::time_t now) {
+    std::string access;
+    std::int64_t uid = 0;
+    const auto owner = [this] {
+        return !refresh_.empty() && user_.is_object() ? user_.value("id", std::int64_t{}) : 0;
+    };
+    const auto current = [this, now] {
+        return RelayPass{true, now < pass_.expires ? pass_.value : std::string{}};
+    };
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        uid = owner();
+        if (uid <= 0 || pass_.host != host || pass_.account != uid) pass_ = {};
+        if (uid <= 0) return {};
+        pass_.host = host;
+        pass_.account = uid;
+        // 身份没核对过、令牌过期时先等着,页面下一次同步会处理。
+        if (now < pass_.next || !identity_confirmed_ || access_.empty() || now_() >= expires_) return current();
+        pass_.next = now + 300; // 这次要是没成,五分钟后再试。
+        access = access_;
+    }
+    // 不持锁去问:模型请求取令牌也要这把锁,不能被它拖住。
+    const auto reply = request_("relay", {{"host", host}}, access);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (owner() != uid) return {};
+    if (pass_.host == host && reply.status == 200 && reply.data.is_object() &&
+        reply.data.contains("pass") && reply.data["pass"].is_string() &&
+        reply.data.contains("expires_in") && reply.data["expires_in"].is_number_integer()) {
+        const auto seconds = reply.data["expires_in"].get<std::int64_t>();
+        const auto value = reply.data["pass"].get<std::string>();
+        if (seconds > 0 && seconds <= 30 * 24 * 3600 && value.size() <= 2048) {
+            pass_.value = value;
+            pass_.expires = now + static_cast<std::time_t>(seconds);
+            pass_.next = now + static_cast<std::time_t>(seconds / 2);
+        }
+    }
+    return current();
 }
 
 Json DesktopAccount::command(const std::string& action) {

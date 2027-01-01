@@ -25,7 +25,7 @@ from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
 ### Optional iPhone session transport
 
-The macOS and Linux build option `ACECODE_ENABLE_MOBILE_REMOTE` is off by default.
+The build option `ACECODE_ENABLE_MOBILE_REMOTE` (macOS, Linux and Windows) is off by default.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
 dependencies. A desktop-managed daemon can serve a local invitation without
 a relay. The desktop bridge issues a single-use 180-second invitation for a
@@ -38,6 +38,15 @@ invitation. The desktop lists grants and can revoke them individually.
 Local grants live in `mobile/lan.sqlite`. The port is kept, and every
 connection tells the phone the computer's name, current address and
 `<host>.local` address, so a new IP address does not require another scan.
+
+On Windows the daemon listens on a card that is really in the computer, or on
+the Hyper-V switch or bridge over it, never on a host-only or VPN adapter. The
+port is chosen below 49152, because Hyper-V and WSL reserve other blocks above
+it after every restart, and no second program can share it. Windows may ask
+once whether ACECode may be reached from the network. Refused, phones still
+connect through the relay. `mobile/` and the databases in it carry an access
+list with this account only. A folder that other accounts can enter, that
+belongs to someone else or that is a link is refused, not repaired.
 
 The same phones can reach the computer away from home through a relay:
 `ace-mobile-admin remote <wss-url> <secret-file>` stores the address in
@@ -59,6 +68,16 @@ keeps the grants: switched on again, paired phones reconnect without a scan
 error then: `revoked` would make them forget the computer. This is the user's own
 computer: it is never marked `cloud`, which phones use for the icon of a cloud
 computer.
+
+When the desktop is signed in, the registration carries a relay pass, so that
+the relay knows which account the computer belongs to
+(`src/apps/daemon/mobile/relay_pass.cpp`, `DesktopAccount::relay_pass`). The
+daemon exchanges the access token for it at the account service, the token
+itself never goes to the relay, and only the standard relay gets a pass. A
+computer without one is a guest, which the relay admits unless its operator
+decided otherwise. Refused, `status` of the pairing bridge answers `account`
+(sign in first) or `full` (too many computers of this account) instead of a
+code. Fetching a pass never renews or ends the login.
 
 A phone on the local network sees what the desktop sidebar shows: the session
 catalog is `WebServer::session_outline` (`src/apps/web/session_outline.cpp`),

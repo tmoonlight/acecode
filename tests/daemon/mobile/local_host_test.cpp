@@ -8,6 +8,7 @@
 #include "utils/cwd_hash.hpp"
 #include <ace_host/local_pairing.hpp>
 #include <ace_mobile/client.hpp>
+#include <ace_mobile/ticket.hpp>
 #include <ace_mobile/transport.hpp>
 #include <asio.hpp>
 #include <gtest/gtest.h>
@@ -313,42 +314,32 @@ TEST_F(MobileLocalHost, FileChangeIsApprovedFromThePhone) {
     EXPECT_TRUE(std::filesystem::exists(file));
 }
 
-// 手机扫码后读到的三样东西:电脑编号、电脑公钥、一次性口令(短格式见 acecode-mobile 的 ticket.hpp)。
-struct Scanned { std::string host, key, secret; };
-Scanned scan(const Json& invitation) {
-    static const std::string letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
-    const auto code = text(invitation, "code");
-    std::string hex;
-    for (size_t i = 4; i < 100 && i + 2 < code.size(); i += 3) {
-        char pair[8];
-        std::snprintf(pair, sizeof pair, "%04x", static_cast<unsigned>(
-            letters.find(code[i]) + 45 * letters.find(code[i + 1]) + 2025 * letters.find(code[i + 2])));
-        hex += pair;
-    }
-    return hex.size() == 128 ? Scanned{hex.substr(0, 32), hex.substr(32, 64), hex.substr(96)} : Scanned{};
-}
-
-// 触发场景:自己的电脑配了公网中继,手机在外面扫电脑上那张码,帧经中继转进来;电脑的默认权限是 YOLO。
-// 期望行为:扫一次就配对、不核对短码,看到的与在家时一样(含完全访问权限的会话),也有输入框那批功能;电脑把
-// 在家的地址和中继地址一起告诉手机,而且不会被标成「云电脑」。以前走中继要么是窄授权(默认 YOLO 时根本不连),
-// 要么得把自己的电脑登记成云电脑。
-TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
+// 触发场景:什么都没配过的电脑打开配对弹窗,手机扫码,帧经中继转进来;电脑的默认权限是 YOLO。
+// 期望行为:自动用标准中继和自己生成的登记密钥;中继收下加密的邀请之后才出码,码只有 20 个字符;扫一次就配对,
+// 看到电脑侧栏的全部内容(含完全访问权限的会话),也有输入框那批功能;只告诉手机中继地址,不提局域网,也不会
+// 被标成「云电脑」。以前要先用命令行配中继和密钥,没配就只能走局域网,码有三百来个字符。
+TEST_F(MobileLocalHost, OwnComputerIsReachedThroughTheRelayWithAShortCode) {
     store(project, "s1");
     store(project, "s2", [](SessionMeta& meta) { meta.permission_mode = "yolo"; });
     registry->set_default_permission_mode(PermissionMode::Yolo);
-    const std::string away = "wss://relay.test/mobile/v1";
+    const std::string away = standardRelay;
     LocalPairing local(*database);
-    local.setRemote(away, randomId(32));
+    local.standard(away);
     const auto screen = randomId();
     local.begin(screen, false, now());
     local.announce({{"relay", "ace-lan://192.168.1.2:8888/mobile/v1"}, {"name", "Studio"}});
-    // 登记到中继之后才出码;码里只有中继地址,没有在家的地址。
     EXPECT_FALSE(local.publish(now()));
     ASSERT_TRUE(local.publishRemote(now()));
+    EXPECT_EQ(text(local.status(screen, {}, now()), "state"), "opening");
+    const auto offer = local.offer(now());
+    local.placed(text(offer, "find"));
     const auto invitation = local.status(screen, {}, now()).at("invitation");
-    EXPECT_EQ(text(invitation, "code").substr(100), "RELAY.TEST");
-    const auto scanned = scan(invitation);
-    ASSERT_EQ(scanned.host, text(database->get("config"), "host"));
+    ASSERT_EQ(text(invitation, "code").size(), 20u);
+    const Ticket ticket(text(invitation, "code"));
+    ASSERT_EQ(ticket.id(), text(offer, "find"));
+    const auto scanned = ticket.open(text(offer, "packet"), now());
+    const auto host = text(scanned, "host"), key = text(scanned, "key");
+    ASSERT_EQ(host, text(database->get("config"), "host"));
 
     // 中继只加一个连接编号,其余原样转发。
     HostRouter router(*database, database->get("config"), [this](const Json& grant) {
@@ -365,12 +356,12 @@ TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
     };
     const auto seed = Identity::generate();
     PhoneTransport phone(seed);
-    phone.confirm(text(relayed(phone.connect(scanned.host, scanned.key)).at(0), "packet"));
+    phone.confirm(text(relayed(phone.connect(host, key)).at(0), "packet"));
     auto greeting = hello();
-    greeting["invite"] = scanned.secret;
+    greeting["invite"] = scanned.at("invite");
     const auto welcome = ask(phone, greeting);
     ASSERT_EQ(text(welcome, "type"), "welcome") << welcome.dump();
-    EXPECT_EQ(welcome.at("endpoints"), Json::array({"ace-lan://192.168.1.2:8888/mobile/v1", away}));
+    EXPECT_EQ(welcome.at("endpoints"), Json::array({away}));
     EXPECT_TRUE(allowed(welcome, "composer") && allowed(welcome, "permission") && allowed(welcome, "desk"));
     const auto catalog = ask(phone, {{"type", "list"}});
     ASSERT_EQ(catalog.at("sessions").size(), 2u) << catalog.dump();
@@ -392,7 +383,7 @@ TEST_F(MobileLocalHost, OwnComputerThroughTheRelayIsTheSameAsAtHome) {
             return router.receive(frame);
         };
         PhoneTransport again(seed);
-        again.confirm(text(pass(again.connect(scanned.host, scanned.key)).at(0), "packet"));
+        again.confirm(text(pass(again.connect(host, key)).at(0), "packet"));
         const auto out = pass(again.send(hello()));
         return text(out.at(0), "type") == "drop" ? Json("dropped") : Json(text(again.receive(text(out.at(0), "packet")), "type"));
     };
@@ -448,7 +439,19 @@ private:
     asio::ip::tcp::socket stream_;
 };
 
-// 触发场景:电脑上点开配对(全部项目)→ 手机扫码连上 → 断开后用同一身份重连 → 电脑撤销授权。
+// 触发场景:电脑的主人没打开过局域网连接(默认),配对弹窗开着。
+// 期望行为:电脑不监听局域网,Windows 也就不会弹防火墙询问;以前一打开配对弹窗就开始监听。
+TEST_F(MobileLocalHost, LocalNetworkStaysClosedUnlessAskedFor) {
+    LocalPairing local(*database);
+    const auto id = randomId();
+    local.begin(id, true, now());
+    JoiningThread host([this](StopToken stop) { serve_local_phones(stop, *registry, *client, *server, data); });
+    std::this_thread::sleep_for(1s);
+    EXPECT_FALSE(database->get("config").contains("port"));
+    EXPECT_EQ(text(local.status(id, {}, now()), "state"), "opening");
+}
+
+// 触发场景:局域网连接打开、中继关掉。电脑上点开配对(全部项目)→ 手机扫码连上 → 断开后用同一身份重连 → 电脑撤销授权。
 // 期望行为:一次扫码就能看到会话;欢迎帧带电脑名称和两种地址(当前 IP、名字.local),电脑换 IP 后
 // 手机才找得回来;重连不用再扫码;撤销后当场断开。
 TEST_F(MobileLocalHost, PairsReconnectsAndRevokesOverTheRealNetwork) {
@@ -456,6 +459,7 @@ TEST_F(MobileLocalHost, PairsReconnectsAndRevokesOverTheRealNetwork) {
     if (!network) GTEST_SKIP() << "This machine has no private network";
     store_task("task1");
     LocalPairing local(*database);
+    local.setDirect(true);
     const auto id = randomId();
     ASSERT_EQ(text(local.begin(id, true, now()), "state"), "opening");
     JoiningThread host([this](StopToken stop) { serve_local_phones(stop, *registry, *client, *server, data); });
@@ -468,6 +472,21 @@ TEST_F(MobileLocalHost, PairsReconnectsAndRevokesOverTheRealNetwork) {
     const auto invitation = status.at("invitation");
     EXPECT_EQ(text(invitation, "name"), computer_name());
     const auto port = database->get("config").at("port").get<int>();
+    {
+        // 触发场景:另一个 ACECode(或别的程序)想占同一个端口,而且声明「允许重用地址」。
+        // 期望行为:占不到。Windows 上照搬 reuse_address 的话两边都会成功,手机随机连到其中一个。
+        asio::io_context context;
+        asio::ip::tcp::acceptor thief(context, asio::ip::tcp::v4());
+        thief.set_option(asio::ip::tcp::acceptor::reuse_address(true));
+        asio::error_code ec;
+        thief.bind({network->ip, static_cast<uint16_t>(port)}, ec);
+        if (!ec) thief.listen(1, ec);
+        EXPECT_TRUE(ec);
+    }
+#ifdef _WIN32
+    // Hyper-V 与 WSL 每次开机都会占走一批系统动态端口,端口要长期保存,不能落在那一段。
+    EXPECT_LT(port, 49152);
+#endif
     const auto seed = Identity::generate();
     {
         Phone phone(seed);

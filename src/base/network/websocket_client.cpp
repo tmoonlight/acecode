@@ -135,6 +135,16 @@ bool WebSocketClient::connect(const WebSocketConnectOptions& options, std::strin
     curl_easy_setopt(s.curl, CURLOPT_TIMEOUT_MS, static_cast<long>(options.connect_timeout.count()));
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
     if (ca_bundle) {
+#ifdef _WIN32
+        // 只有 Windows 会另外查证书吊销,查不到就整条拒绝,而自备的证书通常没写查询地址。
+        // 只对自备证书改成「查到已吊销才拒绝」;证书链与主机名照样要通过下面的检查。
+        if (!ca_bundle->empty() &&
+            curl_easy_setopt(s.curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_REVOKE_BEST_EFFORT)) != CURLE_OK) {
+            if (error) *error = "cannot enforce WebSocket TLS policy";
+            s.release_locked();
+            return false;
+        }
+#endif
         if (curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
             curl_easy_setopt(s.curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
             curl_easy_setopt(s.curl, CURLOPT_PROTOCOLS_STR, "wss") != CURLE_OK ||
