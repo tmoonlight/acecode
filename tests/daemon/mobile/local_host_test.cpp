@@ -277,7 +277,7 @@ TEST_F(MobileLocalHost, ProducedFilesAreListedAndFetchedInPieces) {
         received += base64_decode(text(piece, "data")).value_or("");
         ++pieces;
     }
-    EXPECT_EQ(pieces, 2);
+    EXPECT_EQ(pieces, 4); // 64 KB 起,路快就翻倍。
     EXPECT_TRUE(received == body);
     EXPECT_EQ(text(fetch(randomId(), 0), "error"), "denied");
     EXPECT_EQ(text(fetch(report, 0), "error"), "denied");

@@ -108,6 +108,11 @@ private:
     bool outputs_due_ = false;
     Json outputs(const SessionEntry&);
     Json file(const Json&);
+    // Pieces grow and shrink with the way to the phone, so that each takes
+    // about a second and a message never waits long behind one.
+    struct Reading { uint64_t next = 0; Clock::time_point sent; };
+    std::map<std::string,Reading> reading_;
+    uint64_t piece_ = 64 * 1024;
     // Photos and files on their way from the phone, until a message takes them.
     struct Upload { std::string name, mime, bytes; uint64_t size = 0; };
     std::map<std::string,Upload> uploads_;
