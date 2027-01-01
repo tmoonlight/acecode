@@ -5,6 +5,7 @@
 #include "test_support/daemon/mobile_local_host.hpp"
 #include "test_support/network/crow_test_server.hpp"
 #include <ace_host/local_pairing.hpp>
+#include <ace_mobile/transport.hpp>
 #include <atomic>
 
 namespace acecode::daemon {
@@ -14,6 +15,7 @@ struct FakeRelay {
     crow::SimpleApp app;
     std::mutex lock;
     std::vector<Json> frames;
+    crow::websocket::connection* computer = nullptr;
     Json ready = {{"type", "ready"}, {"offers", true}, {"account", false}};
     std::string refuse_pass, why = "account"; // 收到这张凭证就按这个原因关掉连接。
     FakeRelay() {
@@ -26,11 +28,13 @@ struct FakeRelay {
                 if ((type == "host" || type == "pass") && text(frame, "pass") == refuse_pass) {
                     connection.close(why, 1008);
                 } else if (type == "host") {
+                    computer = &connection;
                     connection.send_text(ready.dump());
                 }
             });
     }
     std::vector<Json> seen() { std::lock_guard<std::mutex> guard(lock); return frames; }
+    void send(const Json& frame) { std::lock_guard<std::mutex> guard(lock); computer->send_text(frame.dump()); }
     bool wait(size_t count) {
         for (int i = 0; i < 300 && seen().size() < count; ++i) std::this_thread::sleep_for(10ms);
         return seen().size() >= count;
@@ -117,6 +121,52 @@ TEST_F(MobileRelayPass, LearnsWhyTheRelayRefuses) {
         EXPECT_FALSE(accepted);
     }
     EXPECT_EQ(refused, (std::vector<std::string>{"account", "full"}));
+}
+
+// 场景:撤销最后一台手机。电脑从此没有手机要接,随即断开中继。
+// 期望:断开前先告诉手机「已撤销」,它才会忘掉这台电脑。以前先断开的话手机只显示离线,一直留着一台连不上的电脑。
+TEST_F(MobileRelayPass, TellsTheLastPhoneThatItWasRevoked) {
+    relay.refuse_pass = "never";
+    acecode::test::CrowTestServer address(relay.app);
+    LocalPairing(*database).begin(randomId(), true, now());
+    const auto config = database->get("config");
+    const auto seed = Identity::generate();
+    database->put("devices", {{Identity(seed).publicKey(), {{"projects", Json::object()}, {"everything", true},
+                                                            {"since", now()}, {"grant", randomId()}}}});
+    std::atomic<bool> revoke{false};
+    auto handlers = events();
+    // 撤销正好落在「还要不要接」这次检查上:最坏的时机。
+    handlers.wanted = [this, &revoke] {
+        if (revoke) database->erase("devices");
+        return !revoke;
+    };
+    JoiningThread connection([this, &handlers, &config, url = address.ws_base() + "/mobile/v1"](StopToken stop) {
+        serve_relay(stop, services(), config, {url, randomId(32), "", true}, handlers);
+    });
+    PhoneTransport phone(seed);
+    const auto route = randomId();
+    size_t read = 1;
+    // 手机收到的下一帧,拆开加密。
+    const auto next = [&] {
+        EXPECT_TRUE(relay.wait(read + 1));
+        const auto frame = relay.seen().at(read++);
+        EXPECT_EQ(text(frame, "route"), route) << frame.dump();
+        return frame;
+    };
+    ASSERT_TRUE(relay.wait(1));
+    auto first = phone.connect(text(config, "host"), Identity(text(config, "seed")).publicKey());
+    first["route"] = route;
+    relay.send(first);
+    phone.confirm(text(next(), "packet"));
+    auto greeting = phone.send(hello());
+    greeting["route"] = route;
+    relay.send(greeting);
+    EXPECT_EQ(text(phone.receive(text(next(), "packet")), "type"), "welcome");
+    revoke = true;
+    for (Json frame; text(frame, "error") != "revoked";) {
+        ASSERT_TRUE(relay.wait(read + 1)) << "没有告诉手机就断开了";
+        frame = phone.receive(text(next(), "packet"));
+    }
 }
 
 // 场景:账号服务很慢;不需要凭证;换了电脑编号。

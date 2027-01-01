@@ -133,11 +133,22 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
         return std::make_unique<SessionBridge>(services,grant);
     });
     std::map<std::string,Peer> peers;
+    const auto deliver = [&router, &peers] {
+        for (const auto& frame : router.poll()) {
+            auto it = peers.find(text(frame,"route"));
+            if (it != peers.end()) it->second.queue(frame);
+        }
+    };
     auto check = Clock::now(), scan = check, poll = check;
     while (!stop.stop_requested()) {
         const auto tick = Clock::now();
         if (tick >= check) {
-            if (!local.direct() || !local.needed(now()) || text(db.get("config"),"host") != host) return;
+            if (!local.direct() || !local.needed(now()) || text(db.get("config"),"host") != host) {
+                // As in serve_relay: a phone that was just revoked has to hear it.
+                deliver();
+                for (auto& [route, peer] : peers) try { peer.step(route,host,router); } catch (...) {}
+                return;
+            }
             local.publish(now());
             check = tick + 200ms;
         }
@@ -157,10 +168,7 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
             }
         }
         if (tick >= poll) {
-            for (const auto& frame : router.poll()) {
-                auto it = peers.find(text(frame,"route"));
-                if (it != peers.end()) it->second.queue(frame);
-            }
+            deliver();
             poll = tick + 32ms;
         }
         for (auto it = peers.begin(); it != peers.end();) {

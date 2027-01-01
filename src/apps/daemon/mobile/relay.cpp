@@ -101,7 +101,12 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
         const auto now = std::chrono::steady_clock::now();
         if (now - last_input > 50s) return ready;
         if (now >= check) {
-            if (!events.wanted()) return ready;
+            if (!events.wanted()) {
+                // Perhaps the last phone was just revoked. It forgets this
+                // computer only when it is told.
+                for (auto& item : router.poll()) if (!send(item)) break;
+                return ready;
+            }
             if (ready && events.registered) events.registered();
             // Signed in or out meanwhile, or the pass was renewed.
             if (passes && events.pass) {
