@@ -52,6 +52,27 @@ bool executable_on_path(const std::string& name) {
 }
 #endif
 
+#if defined(__APPLE__) || (defined(__unix__) && !defined(_WIN32))
+// Until exec the child still has our own SIGTERM handler. A release right after
+// the fork would have its signal swallowed there, and wait for a helper that
+// never ends, with every session waiting behind it. So the signal stays pending
+// until the child has the default action back.
+pid_t fork_helper() {
+    sigset_t term, before;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    ::pthread_sigmask(SIG_BLOCK, &term, &before);
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::signal(SIGTERM, SIG_DFL);
+        ::sigprocmask(SIG_UNBLOCK, &term, nullptr);
+    } else {
+        ::pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    }
+    return pid;
+}
+#endif
+
 } // namespace
 
 ActiveSessionPowerGuard::ActiveSessionPowerGuard(AcquireFn acquire, ReleaseFn release)
@@ -143,7 +164,7 @@ bool SystemPowerInhibitor::acquire(std::string* error) {
     return true;
 #elif defined(__APPLE__)
     const std::string parent_pid = std::to_string(static_cast<long long>(::getpid()));
-    const pid_t pid = ::fork();
+    const pid_t pid = fork_helper();
     if (pid < 0) {
         if (error) *error = "fork failed while starting caffeinate";
         return false;
@@ -165,7 +186,7 @@ bool SystemPowerInhibitor::acquire(std::string* error) {
         if (error) *error = "systemd-inhibit or sleep not found on PATH";
         return false;
     }
-    const pid_t pid = ::fork();
+    const pid_t pid = fork_helper();
     if (pid < 0) {
         if (error) *error = "fork failed while starting systemd-inhibit";
         return false;

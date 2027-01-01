@@ -2,6 +2,15 @@
 
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unistd.h>
+#endif
+
 namespace {
 
 struct FakeBackend {
@@ -106,3 +115,30 @@ TEST(ActiveSessionPowerGuard, FailedAcquireDoesNotRetryUntilNextEpoch) {
     EXPECT_EQ(backend.acquires, 2);
     EXPECT_TRUE(guard.inhibitor_active());
 }
+
+#ifndef _WIN32
+// 场景:一轮对话几毫秒就结束,防休眠的辅助进程刚 fork 出来就被要求退出;此时本进程装着自己的 SIGTERM 处理函数(后台就是这样)。
+// 期望:每次都能立刻放开。以前信号会被子进程里继承来的处理函数吞掉,release() 一直等,所有会话跟着卡住。
+TEST(SystemPowerInhibitor, ReleasesAHelperThatHasBarelyStarted) {
+    char folder[] = "/tmp/ace-inhibit-XXXXXX";
+    ASSERT_NE(::mkdtemp(folder), nullptr);
+    const auto fake = std::filesystem::path(folder) / "systemd-inhibit";
+    std::ofstream(fake) << "#!/bin/sh\nexec sleep 1000\n";
+    std::filesystem::permissions(fake, std::filesystem::perms::owner_all);
+    const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    ::setenv("PATH", (std::string(folder) + ":" + path).c_str(), 1);
+    const auto before = ::signal(SIGTERM, [](int) {});
+    // 卡住就让整个测试进程在这里结束,而不是挂到超时。
+    ::alarm(60);
+    for (int i = 0; i < 300; ++i) {
+        acecode::SystemPowerInhibitor inhibitor;
+        std::string error;
+        ASSERT_TRUE(inhibitor.acquire(&error)) << error;
+        inhibitor.release();
+    }
+    ::alarm(0);
+    ::signal(SIGTERM, before);
+    ::setenv("PATH", path.c_str(), 1);
+    std::filesystem::remove_all(folder);
+}
+#endif
