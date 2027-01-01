@@ -14,6 +14,7 @@
 #include <functional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace acecode::daemon {
 namespace {
@@ -68,9 +69,11 @@ protected:
     std::ostringstream out;
     std::atomic<bool> stopped{false};
     PhoneTerminal terminal() {
-        return {out, data, false, [this](std::chrono::milliseconds time) {
+        // 没人扫就会一直等。等过头算用例失败,不要挂住整组测试。
+        const auto end = std::chrono::steady_clock::now() + 30s;
+        return {out, data, false, [this, end](std::chrono::milliseconds time) {
             std::this_thread::sleep_for(std::min(time, 20ms));
-            return !stopped;
+            return !stopped && std::chrono::steady_clock::now() < end;
         }};
     }
     std::string phones(const std::vector<std::string>& arguments) {
@@ -79,18 +82,24 @@ protected:
         return out.str();
     }
     int code = -1;
-    // 后台与中继那一头:有人等二维码就放出来。收到短码后怎么办由用例决定。
-    JoiningThread answer(std::function<void(Database&, LocalPairing&, const std::string& code)> scanned) {
+    // 后台与中继那一头:有人等二维码就放出来。issued 在放出之前、drawn 在终端画出之后调用。
+    // 短码画完就从库里消失,所以由这里记着,不能让「手机」另外去库里读:读晚了就拿不到。
+    using Step = std::function<void(Database&, LocalPairing&, const std::string& code)>;
+    JoiningThread answer(Step issued, Step drawn = {}) {
         { Database db(data, Database::Scope::LocalNetwork); LocalPairing(db).setRemote("wss://relay.test/mobile/v1"); }
-        return JoiningThread([this, scanned](StopToken stop) {
+        return JoiningThread([this, issued, drawn](StopToken stop) {
             Database db(data, Database::Scope::LocalNetwork);
             LocalPairing local(db);
+            std::string code;
             while (!stop.stop_requested()) {
                 local.publishRemote(now());
                 const auto offer = db.get("offer");
                 if (offer.contains("code") && !flag(offer, "placed")) {
-                    scanned(db, local, text(offer, "code"));
+                    code = text(offer, "code");
+                    issued(db, local, code);
                     local.placed(text(offer, "find"));
+                } else if (drawn && !code.empty() && flag(offer, "placed") && !offer.contains("code")) {
+                    drawn(db, local, std::exchange(code, {}));
                 }
                 std::this_thread::sleep_for(5ms);
             }
@@ -107,20 +116,10 @@ protected:
 // 场景:运行 pair,手机扫码成功。
 // 期望:画出二维码,配对后自己结束;手机得到的是「全部内容」的授权,和桌面弹窗一样。
 TEST_F(MobilePhones, PairsAPhoneFromTheTerminal) {
-    std::atomic<bool> shown{false};
-    auto host = answer([&shown](Database&, LocalPairing&, const std::string& code) {
-        EXPECT_EQ(code.substr(0, 4), "ACE2");
-        shown = true;
-    });
-    JoiningThread phone([this, &shown](StopToken stop) {
-        Database db(data, Database::Scope::LocalNetwork);
-        LocalPairing local(db);
-        while (!stop.stop_requested() && !shown) std::this_thread::sleep_for(5ms);
-        // 等二维码真的画出来(短码只给画的人看一次,看完就从库里消失)再扫。
-        std::string code;
-        while (!stop.stop_requested() && db.get("offer").contains("code")) code = text(db.get("offer"), "code");
-        if (!code.empty()) redeem(db, local, code, std::string(64, 'a'));
-    });
+    auto host = answer([](Database&, LocalPairing&, const std::string& code) { EXPECT_EQ(code.substr(0, 4), "ACE2"); },
+                       [](Database& db, LocalPairing& local, const std::string& code) {
+                           redeem(db, local, code, std::string(64, 'a'));
+                       });
     EXPECT_EQ(show_invitation(terminal()), 0);
     EXPECT_NE(out.str().find("\x1b[38;5;16;48;5;231m"), std::string::npos);
     EXPECT_NE(out.str().find(u8"已配对"), std::string::npos);
@@ -152,9 +151,11 @@ TEST_F(MobilePhones, RenewsAnExpiredCodeButNotAReplacedOne) {
     const std::string elsewhere(32, 'e');
     auto host = answer([&](Database& db, LocalPairing& local, const std::string&) {
         if (++codes == 1) {
+            // 两条记录同时到期。各算一次的话,中间跨秒就会差一秒,成了被别处顶掉的样子。
+            const auto soon = now() + 1;
             for (const auto* key : {"invite", "offer"}) {
                 auto record = db.get(key);
-                record["expires"] = now() + 1;
+                record["expires"] = soon;
                 db.put(key, record);
             }
         } else if (codes == 2) {
@@ -179,7 +180,9 @@ TEST_F(MobilePhones, SaysWhyThereIsNoCode) {
         JoiningThread relay([this, why = std::string(why)](StopToken stop) {
             Database db(data, Database::Scope::LocalNetwork);
             while (!stop.stop_requested()) {
-                LocalPairing(db).refuse(why, now());
+                // 和真后台一样,一次等待只拒一次。不停地写会占着库,终端那头等不到锁。
+                const auto opening = db.get("opening");
+                if (!opening.empty() && text(opening, "refused").empty()) LocalPairing(db).refuse(why, now());
                 std::this_thread::sleep_for(5ms);
             }
         });
