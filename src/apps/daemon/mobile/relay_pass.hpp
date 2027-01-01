@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -20,11 +21,17 @@ public:
     // For the first registration: gives the service a moment to answer once.
     void settle(StopToken stop, std::chrono::milliseconds longest) const;
 private:
-    const Ask ask_;
-    mutable std::mutex lock_;
-    std::string host_;
-    web::RelayPass pass_;
-    bool asked_ = true;
-    JoiningThread worker_; // Last: uses everything above.
+    // Shared with the thread, which so needs nothing of the keeper itself.
+    struct State {
+        explicit State(Ask ask) : ask(std::move(ask)) {}
+        const Ask ask;
+        std::mutex lock;
+        std::string host;
+        web::RelayPass pass;
+        bool asked = true;
+    };
+    static void keep(State& state, StopToken stop);
+    const std::shared_ptr<State> state_;
+    JoiningThread worker_;
 };
 } // namespace acecode::daemon
