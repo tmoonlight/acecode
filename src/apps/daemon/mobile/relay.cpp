@@ -1,9 +1,9 @@
 #include "relay.hpp"
 #include "lan_identity.hpp"
 #include "notifications.hpp"
+#include "phone_lease.hpp"
 #include "relay_pass.hpp"
 #include "network/websocket_client.hpp"
-#include "platform/process/unique_resources.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
 #include "utils/logger.hpp"
@@ -11,18 +11,6 @@
 #include <ace_host/local_pairing.hpp>
 #include <ace_host/router.hpp>
 #include <ace_mobile/ticket.hpp>
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#endif
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -31,37 +19,16 @@ namespace acecode::daemon {
 using namespace std::chrono_literals;
 using namespace ace::mobile;
 namespace {
-// Several daemons may share a data directory. The relay knows a computer once,
-// so one of them speaks for it until it goes away.
-#ifdef _WIN32
-using Lease = platform::UniqueHandle;
-Lease remote_lease(const std::string& home) {
-    const auto path = Database::file(home,Database::Scope::LocalNetwork).replace_filename("remote.lock");
-    Lease file(::CreateFileW(path.c_str(),GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    // Locked bytes cannot be read here. This one lies far behind the end, so
-    // the data directory can still be copied to another place.
-    OVERLAPPED position{};
-    position.OffsetHigh = 1;
-    if (file && !::LockFileEx(file.get(),LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,0,1,0,&position)) file.reset();
-    return file;
-}
-#else
-using Lease = platform::UniqueFd;
-Lease remote_lease(const std::string& home) {
-    const auto path = Database::file(home,Database::Scope::LocalNetwork).replace_filename("remote.lock");
-    Lease fd(::open(path.c_str(),O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,0600));
-    if (fd && ::flock(fd.get(),LOCK_EX | LOCK_NB) != 0) fd.reset();
-    return fd;
-}
-#endif
-
 // Test rigs name their own relay, or "off", and never meet the real one.
 std::string standard_relay() {
     const auto* other = std::getenv("ACECODE_MOBILE_RELAY");
     return other ? other : standardRelay;
 }
 } // namespace
+
+std::chrono::milliseconds relay_patience(size_t bytes) {
+    return std::min<std::chrono::milliseconds>(1s + std::chrono::milliseconds(bytes / 32),30s);
+}
 
 bool serve_relay(StopToken stop, const BridgeServices& services, const Json& identity,
                  const RelayRoute& route, const RelayEvents& events) {
@@ -82,15 +49,24 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
     HostRouter router(db,identity,[services](const Json& grant) {
         return std::make_unique<SessionBridge>(services,grant);
     });
+    // A long send must not keep the daemon from closing.
+    JoiningThread guard([&socket,stop](StopToken done) {
+        while (!done.wait_for(250ms)) if (stop.stop_requested()) return socket.abort();
+    });
+    auto heartbeat = std::chrono::steady_clock::now();
+    auto last_input = heartbeat;
     auto send = [&](const Json& packet) {
-        return socket.send_text(packet.dump(),1000ms,nullptr);
+        const auto payload = packet.dump();
+        const auto begun = std::chrono::steady_clock::now();
+        const bool sent = socket.send_text(payload,relay_patience(payload.size()),nullptr);
+        // Nobody was listening meanwhile, so the silence does not count.
+        last_input += std::chrono::steady_clock::now() - begun;
+        return sent;
     };
     std::string pass = events.pass ? events.pass() : "";
     Json hello = {{"type","host"},{"host",text(identity,"host")},{"access",route.access}};
     if (!pass.empty()) hello["pass"] = pass;
     if (!send(hello)) return false;
-    auto heartbeat = std::chrono::steady_clock::now();
-    auto last_input = heartbeat;
     auto next = heartbeat;
     auto check = heartbeat;
     Notifications notifications;
@@ -159,7 +135,7 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
 }
 
 void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSessionClient& client,
-                         web::WebServer& server, const std::string& home) {
+                         web::WebServer& server, const std::string& home, bool desktop) {
     constexpr auto scope = Database::Scope::LocalNetwork;
     MobileJobs jobs; // Outlives every connection below.
     RelayPassKeeper keeper([&server](const std::string& host) { return server.relay_pass(host); });
@@ -175,18 +151,18 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
             if (std::filesystem::is_regular_file(Database::file(home,scope))) {
                 Database db(home,scope);
                 LocalPairing local(db);
-                Lease lease;
+                PhoneLease lease(home,desktop);
                 if (const auto url = standard_relay(); url != "off") local.standard(url);
                 while (!stop.stop_requested()) {
                     const auto remote = local.remote();
                     // Nobody to answer: leave no connection open.
                     if (remote.empty() || !local.needed(now())) {
-                        lease.reset();
+                        lease.release();
                         keeper.want("");
                         if (stop.wait_for(300ms)) return;
                         continue;
                     }
-                    if (!lease && !(lease = remote_lease(home))) {
+                    if (!lease.take()) {
                         if (stop.wait_for(2s)) return;
                         continue;
                     }
@@ -203,13 +179,14 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                         // a matter of the network, as which the panel reports it.
                         if (why == "full" || !keeper.current().signed_in) local.refuse(why,now());
                     };
-                    events.wanted = [&db, &local, &remote, &identity] {
+                    events.wanted = [&db, &local, &lease, &remote, &identity] {
                         const auto config = db.get("config");
-                        return local.needed(now()) && local.remote() == remote &&
+                        return lease.take() && local.needed(now()) && local.remote() == remote &&
                             text(config,"host") == text(identity,"host") && text(config,"seed") == text(identity,"seed");
                     };
-                    events.registered = [&note, &local] {
+                    events.registered = [&note, &local, &lease] {
                         note("registered");
+                        lease.accepted();
                         local.publishRemote(now());
                     };
                     events.offer = [&local] { return local.offer(now()); };
@@ -221,7 +198,7 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                     if (accepted) pause = 2s;
                     if (!events.wanted()) continue;
                     // Another daemon of this computer may be the one that is signed in.
-                    if (state == "refused") lease.reset();
+                    if (state == "refused") lease.step_back();
                     else note(accepted ? "disconnected" : "unavailable");
                     // An open pairing panel does not wait for the next attempt.
                     const auto next = std::chrono::steady_clock::now() + pause;

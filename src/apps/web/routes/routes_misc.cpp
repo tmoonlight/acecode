@@ -718,6 +718,7 @@ void WebServer::Impl::register_health() {
             j["desktop_managed"] = deps.desktop_managed;
             j["desktop_protocol_version"] =
                 deps.desktop_managed ? deps.desktop_protocol_version : 0;
+            if (!deps.phones.empty()) j["phones"] = deps.phones;
             // desktop.notifications 透传给前端,desktopNotify.js 用它判抑制规则
             // (见 openspec/changes/add-windows-wintoast-completion-notifications)。
             // 浏览器直连 daemon 模式没有桌面壳桥,前端会自然 no-op,这里始终输出。

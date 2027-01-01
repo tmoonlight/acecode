@@ -1,6 +1,7 @@
 #pragma once
 #include "sessions.hpp"
 #include "utils/joining_thread.hpp"
+#include <chrono>
 #include <functional>
 #include <string>
 
@@ -26,10 +27,13 @@ struct RelayEvents {
     std::function<void(const std::string& find)> offered;
     bool notify = false;
 };
+// How long a record of this size may take to leave. A piece of a file is a
+// megabyte on the wire, which a home uplink does not send within a second.
+std::chrono::milliseconds relay_patience(size_t bytes);
 // Returns when the connection ended, with whether the relay had accepted it.
 bool serve_relay(StopToken, const BridgeServices&, const Json& identity, const RelayRoute&, const RelayEvents&);
 
 // The user's own computer. Phones reach it through the standard relay unless its
 // owner chose another one or none. Nobody has to configure anything.
-void serve_remote_phones(StopToken, SessionRegistry&, LocalSessionClient&, web::WebServer&, const std::string& home);
+void serve_remote_phones(StopToken, SessionRegistry&, LocalSessionClient&, web::WebServer&, const std::string& home, bool desktop);
 } // namespace acecode::daemon

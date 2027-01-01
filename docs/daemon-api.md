@@ -23,11 +23,82 @@ Run `acecode daemon` to start a detached daemon; `acecode daemon start` remains
 an explicit compatibility alias. Without `--cwd`, the worker uses the directory
 from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
+The detached daemon does not come back after a restart of the computer. Let the
+system start it in the foreground instead. Linux, as the user who owns the data
+directory, in `~/.config/systemd/user/acecode.service`:
+
+```ini
+[Unit]
+Description=ACECode daemon
+
+[Service]
+ExecStart=/absolute/path/to/acecode daemon --foreground --cwd=%h
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now acecode
+loginctl enable-linger "$USER"   # Also without anybody logged in.
+```
+
+macOS, in `~/Library/LaunchAgents/acecode.plist`, then
+`launchctl bootstrap gui/$UID ~/Library/LaunchAgents/acecode.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>acecode</string>
+  <key>ProgramArguments</key><array>
+    <string>/absolute/path/to/acecode</string><string>daemon</string><string>--foreground</string>
+    <string>--cwd=/Users/me</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+</dict></plist>
+```
+
+`acecode daemon status`, `stop` and `pair` find a daemon started this way, as
+long as they run as the same user.
+
+### Phones without the desktop
+
+On a computer without the desktop, `acecode daemon pair` shows the pairing code
+in the terminal, also over SSH. It starts a daemon when none runs, shows the
+current directory as a project on the phone, and ends once a phone scanned the
+code. The code is renewed when it runs out after three minutes and void as soon
+as the command ends. It is never written to a file or a pipe. Codes, grants and
+the switch are those of the desktop panel (see the next section), both may be
+used on one computer. [headless-phone.md](headless-phone.md) tells users how.
+
+| Command | Purpose |
+|---|---|
+| `acecode daemon pair [start options]` | pair a phone |
+| `acecode daemon phones` | list paired phones, numbered in the order they were paired |
+| `acecode daemon phones on` / `off` | what the switch of the desktop panel does |
+| `acecode daemon phones add [folder]` | show a folder as a project on the phone |
+| `acecode daemon phones remove <N>` | forget a phone |
+
+A phone sees the projects of the desktop sidebar. A folder in which a daemon, the
+terminal interface or `acecode -p` merely ran is not one of them until `pair` or
+`phones add` names it. Models that come with a signed-in account need the
+desktop, other computers need a model from `acecode configure`.
+
+When the desktop and another daemon share a data directory, the desktop answers
+the phones: a session belongs to the daemon that runs it. The other one makes
+way within a second (`mobile/desktop.lock`, `phone_lease.cpp`) and takes over
+when the desktop is closed. A daemon with `--dangerous` answers none, and a
+Windows service keeps its data elsewhere and cannot be paired yet.
+
+The commands exist in builds with `ACECODE_ENABLE_MOBILE_REMOTE` only.
+
 ### Optional iPhone session transport
 
 The build option `ACECODE_ENABLE_MOBILE_REMOTE` (macOS, Linux and Windows) is off by default.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
-dependencies. A desktop-managed daemon can serve a local invitation without
+dependencies. A daemon can serve a local invitation without
 a relay. The desktop bridge issues a single-use 180-second invitation for a
 registered workspace, or for the whole sidebar, after the daemon binds a private IPv4 interface. The
 `ace-lan://<address>:<port>/mobile/v1` transport accepts same-subnet peers and
@@ -760,6 +831,7 @@ returned.
   "uptime_seconds": 423,
   "desktop_managed": true,
   "desktop_protocol_version": 1,
+  "phones": "on",
   "notifications": {
     "enabled": true,
     "on_question": true,
@@ -780,6 +852,9 @@ returned.
 native Desktop. `desktop_protocol_version` is the attach/reuse compatibility
 contract; Desktop verifies it together with the runtime identity before
 reusing a process.
+
+`phones` is `on` when this daemon answers paired phones, `off` under
+`--dangerous`, and absent in builds without the phone connection.
 
 `console.backend` is `conpty`, `winpty`, `pipe`, or `posix`.
 

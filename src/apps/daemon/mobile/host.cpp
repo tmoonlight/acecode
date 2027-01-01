@@ -6,7 +6,6 @@
 #include "session_host/session_registry.hpp"
 #include "utils/logger.hpp"
 #include <chrono>
-#include <cstdlib>
 
 namespace acecode::daemon {
 namespace {
@@ -33,17 +32,12 @@ MobileHost::MobileHost(SessionRegistry& registry, LocalSessionClient& client, we
     if (dangerous) return;
     // The injected services are owned by run_worker. Shutdown joins these
     // threads before the registry stops sessions or the web server goes away.
-    // Only the desktop has a pairing screen. The integration rig
-    // (acecode-mobile/tests/integration/lan.sh) pairs with a plain daemon,
-    // which never touches the signed-in desktop account.
-    if (desktop_managed || std::getenv("ACECODE_MOBILE_LAN_RIG")) {
-        local_ = JoiningThread([&registry, &client, &server, home](StopToken stop) {
-            serve_local_phones(stop, registry, client, server, home);
-        });
-        remote_ = JoiningThread([&registry, &client, &server, home](StopToken stop) {
-            serve_remote_phones(stop, registry, client, server, home);
-        });
-    }
+    local_ = JoiningThread([&registry, &client, &server, home](StopToken stop) {
+        serve_local_phones(stop, registry, client, server, home);
+    });
+    remote_ = JoiningThread([&registry, &client, &server, home, desktop_managed](StopToken stop) {
+        serve_remote_phones(stop, registry, client, server, home, desktop_managed);
+    });
     worker_ = JoiningThread([&registry, &client, &server, home = std::move(home)](StopToken stop) {
         MobileJobs jobs; // Outlives every connection below.
         while (!stop.stop_requested()) {

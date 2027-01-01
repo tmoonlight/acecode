@@ -16,6 +16,7 @@
 | Themes | [themes.md](themes.md) | AI 主题创建、图标与标题配色、背景通顶、自定义主题导出与删除、EVA 资源包 |
 | Localization | [localization.md](localization.md) | Web/Desktop 文案来源和本地化流程 |
 | User Manual | [user-manual.md](user-manual.md) | 面向用户的功能说明 |
+| 没有界面的电脑扫码连手机 | [headless-phone.md](headless-phone.md) | 面向用户:`acecode daemon pair` 配对、管理手机、开机自动运行、常见问题 |
 | 定时任务很多时的性能 | [scheduled-tasks-scale.md](scheduled-tasks-scale.md) | 列表分批、旧会话清理的时机、跑完的会话移出内存与复测方法 |
 | Windows 离线开发 | [windows-devkit.md](windows-devkit.md) | 预编译依赖包的制作与使用、一键脚本、与平时构建的差别 |
 

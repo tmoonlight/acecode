@@ -5,6 +5,9 @@
 #include "ipc/runtime_files.hpp"
 #include "startup_diagnostics.hpp"
 #include "worker.hpp"
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+#include "daemon/mobile/phones_cli.hpp"
+#endif
 #include "tool/question_policy.hpp"
 #include "config/config.hpp"
 #include "hooks/hook_manager.hpp"
@@ -36,6 +39,13 @@ void print_help(std::ostream& os) {
        << "  start                  explicit alias for the default detached start\n"
        << "  stop                   terminate running worker, clean runtime files\n"
        << "  status                 print {pid, port, guid, uptime}\n"
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+       << "  pair                   show a QR code that connects a phone, start the daemon if needed\n"
+       << "  phones                 list paired phones\n"
+       << "  phones on | off        let paired phones in, or cut them all\n"
+       << "  phones add [folder]    show a folder as a project on the phone (default: current directory)\n"
+       << "  phones remove <N>      forget the phone with this number\n"
+#endif
        << "  --foreground           run worker in current console (debug mode)\n"
        << "\n"
        << "Options (advanced):\n"
@@ -49,6 +59,13 @@ void print_help(std::ostream& os) {
        << "  --desktop-managed      Desktop-internal managed lifecycle metadata\n"
        << "  --yolo, --dangerous    skip permission checks (loopback bind only)\n"
        << "  --question-policy=<P>  AskUserQuestion policy: ask | deny | timeout[:seconds]\n";
+}
+
+bool valid_phone_arguments(const std::vector<std::string>& given) {
+    if (given.empty()) return true;
+    const auto& action = given.front();
+    if (action == "on" || action == "off") return given.size() == 1;
+    return action == "add" ? given.size() <= 2 : action == "remove" && given.size() == 2;
 }
 
 // 简单 starts_with(C++17 没有 string::starts_with)
@@ -81,7 +98,9 @@ Args parse(const std::vector<std::string>& tokens) {
     Args a;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         const auto& t = tokens[i];
-        if (t == "start" || t == "stop" || t == "status") {
+        if (a.sub == "phones" && !starts_with(t, "-")) {
+            a.phones.push_back(t);
+        } else if (t == "start" || t == "stop" || t == "status" || t == "pair" || t == "phones") {
             if (!a.sub.empty()) {
                 a.error = "multiple subcommands specified: " + a.sub + " and " + t;
                 return a;
@@ -216,6 +235,12 @@ Args parse(const std::vector<std::string>& tokens) {
     }
     if (a.sub.empty()) {
         a.sub = "start";
+    }
+    if (a.sub == "pair" && a.dangerous) {
+        a.error = "a daemon with --yolo does not answer phones; pair without it";
+    }
+    if (!valid_phone_arguments(a.phones)) {
+        a.error = "usage: acecode daemon phones [on | off | add [folder] | remove <N>]";
     }
     if (a.supervised && a.guid.empty()) {
         a.error = "--supervised requires --guid=<G>";
@@ -447,10 +472,10 @@ int run(const std::vector<std::string>& tokens, const std::string& exe_path) {
         print_help(std::cout);
         return 0;
     }
-    if (a.sub == "start" || a.sub == "foreground") {
+    if (a.sub == "start" || a.sub == "foreground" || a.sub == "pair") {
         a.cwd_override = resolve_startup_cwd(a, acecode::current_path_utf8());
     }
-    if ((a.sub == "stop" || a.sub == "status") && !a.run_dir_override.empty()) {
+    if ((a.sub == "stop" || a.sub == "status" || a.sub == "pair") && !a.run_dir_override.empty()) {
         acecode::set_run_dir_override(a.run_dir_override);
     }
 
@@ -477,6 +502,22 @@ int run(const std::vector<std::string>& tokens, const std::string& exe_path) {
     if (a.sub == "start")      return do_start(a, exe);
     if (a.sub == "stop")       return do_stop();
     if (a.sub == "status")     return do_status();
+    if (a.sub == "pair" || a.sub == "phones") {
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+        if (a.sub == "pair") return run_pair(a.cwd_override, [&a, &exe] { return do_start(a, exe); });
+        std::error_code ec;
+        const auto folder = a.phones.size() < 2 || a.phones.front() != "add"
+            ? path_from_utf8(acecode::current_path_utf8()) : fs::absolute(path_from_utf8(a.phones[1]), ec);
+        if (!fs::is_directory(folder, ec)) {
+            std::cerr << "not a folder: " << path_to_utf8(folder) << "\n";
+            return 1;
+        }
+        return run_phones(a.phones, path_to_utf8(folder));
+#else
+        std::cerr << "this build has no phone connection\n";
+        return 13;
+#endif
+    }
 
     std::cerr << "unknown subcommand: " << a.sub << "\n";
     return 10;

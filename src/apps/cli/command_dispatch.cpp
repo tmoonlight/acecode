@@ -135,7 +135,9 @@ std::optional<int> dispatch_non_tui_command(int argc, char* argv[]) {
     }
 
     if (argc >= 2 && std::string(argv[1]) == "daemon") {
-        return acecode::daemon::cli::run(platform::argv_tail(argc, argv, 2), exe_path);
+        // 文件夹参数可能带中文,Windows 的 argv 是 ANSI 代码页。
+        const auto tokens = platform::utf8_command_line_tail(argc, argv);
+        return acecode::daemon::cli::run({tokens.begin() + 1, tokens.end()}, exe_path);
     }
 
     if (argc >= 2 && std::string(argv[1]) == "service") {
@@ -145,7 +147,7 @@ std::optional<int> dispatch_non_tui_command(int argc, char* argv[]) {
 #else
         std::cerr << "acecode: native `service` subcommand is Windows-only;\n"
                      "         on Linux/macOS use `acecode daemon --foreground`\n"
-                     "         under systemd / launchd (see README for sample units).\n";
+                     "         under systemd / launchd (samples in docs/daemon-api.md).\n";
         return 65;
 #endif
     }

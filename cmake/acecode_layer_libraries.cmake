@@ -189,6 +189,7 @@ if(ACECODE_ENABLE_MOBILE_REMOTE)
         target_link_libraries(acecode_daemon PRIVATE iphlpapi ws2_32)
     endif()
     set_source_files_properties(
+        src/apps/daemon/cli.cpp
         src/apps/daemon/worker.cpp
         src/base/network/websocket_client.cpp
         src/engine/agent/turn/active_turn_gate.cpp

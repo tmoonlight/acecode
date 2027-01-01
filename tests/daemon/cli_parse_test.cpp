@@ -293,3 +293,30 @@ TEST(DaemonCliParse, QuestionPolicyInvalidRejected) {
     EXPECT_FALSE(parse({"--foreground", "--question-policy=timeout:abc"}).error.empty());
     EXPECT_FALSE(parse({"--foreground", "--question-policy"}).error.empty());
 }
+
+// 场景: pair 接受和 start 一样的启动参数(后台没开时要用它们启动),但不接受 --yolo:
+// 这样启动的后台不接手机,与其等十几秒再失败,不如当场说清。
+TEST(DaemonCliParse, PairTakesStartOptionsButNotYolo) {
+    Args a = parse({"pair", "--port=12400", "--cwd=/work"});
+    EXPECT_TRUE(a.error.empty());
+    EXPECT_EQ(a.sub, "pair");
+    EXPECT_EQ(a.port_override, 12400);
+    EXPECT_EQ(a.cwd_override, "/work");
+    EXPECT_FALSE(parse({"pair", "--yolo"}).error.empty());
+    EXPECT_FALSE(parse({"pair", "stop"}).error.empty());
+}
+
+// 场景: phones 后面跟动作。期望:只认 on / off / add [文件夹] / remove <编号>;
+// 名叫 stop 的文件夹是参数,不会变成停后台;多了少了都报用法。
+TEST(DaemonCliParse, PhonesTakesItsOwnArguments) {
+    using Tokens = std::vector<std::string>;
+    EXPECT_TRUE(parse({"phones"}).error.empty());
+    EXPECT_EQ(parse({"phones", "remove", "2"}).phones, (Tokens{"remove", "2"}));
+    const Args folder = parse({"phones", "add", "stop"});
+    EXPECT_TRUE(folder.error.empty());
+    EXPECT_EQ(folder.sub, "phones");
+    for (const Tokens& good : {Tokens{"phones", "on"}, {"phones", "off"}, {"phones", "add"}})
+        EXPECT_TRUE(parse(good).error.empty());
+    for (const Tokens& bad : {Tokens{"phones", "remove"}, {"phones", "on", "x"}, {"phones", "list"}, {"phones", "add", "a", "b"}})
+        EXPECT_FALSE(parse(bad).error.empty()) << bad.back();
+}

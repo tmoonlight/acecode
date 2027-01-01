@@ -37,6 +37,18 @@ Copyright (c) 2026 DeepSeek
 Licensed under the MIT License. A copy of the license is included at
 `LICENSES/MIT-DeepSeek-Harness.txt`.
 
+## QR Code generator library
+
+`src/apps/daemon/mobile/qr_code.cpp` and `qr_code.hpp`, which draw the pairing
+code of `acecode daemon pair`, are adapted from the C++ version of:
+
+https://www.nayuki.io/page/qr-code-generator-library
+
+Copyright (c) Project Nayuki
+
+Licensed under the MIT License. A copy of the license is included at
+`LICENSES/MIT-nayuki-qr-code-generator.txt`.
+
 ## BetterOffice presentation engine
 
 The slide editor ships the WebAssembly engine and JavaScript of

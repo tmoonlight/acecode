@@ -102,6 +102,8 @@ struct WebServerDeps {
     std::int64_t               pid = 0;
     std::int64_t               start_time_unix_ms = 0;
     bool                       desktop_managed = false;
+    // 手机连接:"on" 接,"off" 不接(--dangerous)。空 = 程序里没编进这个模块。
+    std::string                phones;
     int                        desktop_protocol_version = 0;
     SessionClient*             session_client = nullptr;
     SessionRegistry*           session_registry = nullptr;

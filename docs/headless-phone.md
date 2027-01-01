@@ -1,0 +1,90 @@
+# 在没有界面的电脑上用手机扫码
+
+适合只有终端的机器，例如 Linux 服务器、通过 SSH 登录的电脑。扫一次码，手机就能在这台电脑上派任务、看进度、批准操作，和连接桌面版一样。
+
+## 准备
+
+- **电脑**：带手机连接的 ACECode，支持 Linux、macOS 和 Windows。运行 `acecode daemon --help`，列表里有 `pair` 就可以用。
+- **手机**：安卓 0.4.0 或 iPhone 0.1.0 第 14 版，以及更新的版本。
+- **网络**：电脑能访问外网。手机在家或在外都可以，电脑不用开放端口。
+
+## 开启
+
+1. 第一次使用先配好模型。
+
+   ```sh
+   acecode configure
+   ```
+
+2. 进入要让手机操作的项目文件夹，显示二维码。
+
+   ```sh
+   cd ~/my-project
+   acecode daemon pair
+   ```
+
+   后台没有运行时会自动启动。
+
+3. 在手机上打开 ACECode，点「扫描配对码」，对准终端里的二维码。
+
+终端显示「已配对」就完成了。可以关掉终端，后台会继续运行。
+
+二维码三分钟换一次，只能用一次。按 Ctrl+C 取消，这张码当场作废。
+
+## 之后的管理
+
+| 要做的事 | 指令 |
+| --- | --- |
+| 再配对一台手机 | `acecode daemon pair` |
+| 查看已配对的手机 | `acecode daemon phones` |
+| 让手机看到另一个项目 | `acecode daemon phones add <文件夹>` |
+| 撤销一台手机 | `acecode daemon phones remove <编号>` |
+| 断开所有手机 | `acecode daemon phones off` |
+| 恢复连接，不用重扫 | `acecode daemon phones on` |
+| 查看后台是否在运行 | `acecode daemon status` |
+| 停止后台 | `acecode daemon stop` |
+
+配对过的手机能在这台电脑上执行命令，手机丢了请马上撤销。
+
+## 开机自动运行
+
+电脑重启后，后台不会自己启动。Linux 上把下面的内容存成 `~/.config/systemd/user/acecode.service`，路径换成 `which acecode` 显示的那个：
+
+```ini
+[Unit]
+Description=ACECode daemon
+
+[Service]
+ExecStart=/usr/local/bin/acecode daemon --foreground --cwd=%h
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+然后运行：
+
+```sh
+acecode daemon stop
+systemctl --user enable --now acecode
+loginctl enable-linger "$USER"
+```
+
+最后一条让后台在没人登录时也运行。已配对的手机会自动连回来。macOS 的写法见 [daemon-api.md](daemon-api.md)「Starting the daemon」。
+
+## 遇到问题
+
+| 终端提示 | 处理 |
+| --- | --- |
+| 连不上手机中继 | 检查电脑能否访问外网。连接中继不走代理，只能靠代理上网的电脑暂时不能用 |
+| 后台是用 --yolo 启动的 | 运行 `acecode daemon stop`，再运行 `acecode daemon pair` |
+| 正在运行的后台不支持手机连接 | 后台是旧版本启动的，处理方法同上 |
+| 后台是以 Windows 服务运行的 | 服务方式还不支持。停掉服务，再运行 `acecode daemon pair` |
+| 手机中继要求先登录 ACECode 账号 | 没有界面的 ACECode 还不能登录账号，要改用桌面版 |
+| 二维码只能显示在终端里 | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |
+
+- **二维码显示不完整**：把终端放大到至少 30 列、20 行。
+- **手机上没有项目**：在项目文件夹里运行 `acecode daemon phones add`。
+- **没有可选的模型**：桌面版账号自带的模型在这里用不了，用 `acecode configure` 添加。
+- **指令找不到后台**：用启动后台的同一个系统账户运行，不要一个用 `sudo`、一个不用。
+- **同一台电脑也开着桌面版**：手机会连到桌面版，桌面版关掉后自动换回来。

@@ -639,6 +639,9 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     web_deps.start_time_unix_ms = now_unix_ms();
     web_deps.desktop_managed = opts.desktop_managed;
     web_deps.desktop_protocol_version = opts.desktop_protocol_version;
+#ifdef ACECODE_ENABLE_MOBILE_REMOTE
+    web_deps.phones = opts.dangerous ? "off" : "on";
+#endif
     web_deps.session_client     = &client;
     web_deps.session_registry   = &registry;
     web_deps.task_suggestions   = task_suggestions;

@@ -13,9 +13,10 @@
 namespace acecode::daemon::cli {
 
 struct Args {
-    // 解析后的子命令: "start" / "stop" / "status" / "foreground" / "help"。
+    // 解析后的子命令: "start" / "stop" / "status" / "pair" / "phones" / "foreground" / "help"。
     // 未显式指定子命令时默认为 "start"。
     std::string sub;
+    std::vector<std::string> phones; // "phones" 后面的参数:on / off / add [文件夹] / remove <编号>,空 = 列出。
     bool dangerous = false;     // 透传给 worker
     bool supervised = false;    // --supervised 标记(launcher 派 worker 用)
     std::string guid;           // --guid=<G>(配合 --supervised)
