@@ -1,9 +1,12 @@
 #include "present.hpp"
+#include "media_shelf.hpp"
 #include "agent/agent_loop.hpp"
 #include "session_host/session_registry.hpp"
 #include "tool/background_tasks.hpp"
+#include "utils/utf8_path.hpp"
 #include "web/server.hpp"
 #include <algorithm>
+#include <filesystem>
 
 // What the menus of the desktop sidebar and its side panels do, for the phone:
 // pin, rename and archive, search, changes against git, background tasks, a copy
@@ -207,6 +210,30 @@ Json SessionBridge::postpone(const std::string& id, std::function<Json()> work, 
     return started ? Json() : replied(id,{{"error","busy"}});
 }
 
+// How a film could be watched on a slow way: what it is, or with level a version
+// made smaller. The phone asks for that one again and again until it is ready,
+// which is also what keeps the work going, and then fetches it like any file.
+Json SessionBridge::video(const Json& request) {
+    const auto id = text(request,"id"), level = text(request,"level"), path = named(text(request,"file"));
+    if (path.empty()) return replied(id,{{"error","missing"}});
+    if (level.empty())
+        return postpone(id,[shelf = std::ref(jobs_.videos), path, foreign = flag(request,"foreign")] { return shelf.get().info(path,foreign); });
+    auto answer = made(jobs_.videos.level(path,level),path,"_" + level + "p.mp4");
+    answer["level"] = level;
+    return replied(id,std::move(answer));
+}
+
+// A version that was made leaves as a file to fetch, without its path.
+Json SessionBridge::made(Json answer, const std::string& path, const std::string& ending) {
+    const auto file = text(answer,"path");
+    if (file.empty()) return answer;
+    answer.erase("path");
+    std::error_code ec;
+    answer["file"] = {{"id",offer(file)},{"name",path_to_utf8(path_from_utf8(path).stem()) + ending},{"path",""},
+                      {"size",std::filesystem::file_size(path_from_utf8(file),ec)}};
+    return answer;
+}
+
 // {topic, id, ...} is answered by {type: reply, id, ...}, at once or later.
 Json SessionBridge::desk(const Json& request) {
     const auto id = text(request,"id"), topic = text(request,"topic");
@@ -228,6 +255,13 @@ Json SessionBridge::desk(const Json& request) {
     }
     const auto entry = open(target->id,text(request,"session"));
     if (!entry) return reply({{"error","denied"}});
+    if (topic == "video") return video(request);
+    if (topic == "picture") {
+        const auto path = named(text(request,"file"));
+        if (path.empty()) return reply({{"error","missing"}});
+        return postpone(id,[path] { return smaller_picture(path); },
+            [path](SessionBridge& bridge, Json answer) { return bridge.made(std::move(answer),path,".jpg"); });
+    }
     if (topic == "locate") return reply(locate({{"link",text(request,"link")},{"root",entry->loop->cwd()}}));
     if (topic == "background") return reply(background(*entry,request));
     if (topic == "changes") {

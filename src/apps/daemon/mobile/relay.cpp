@@ -10,6 +10,7 @@
 #include "web/server.hpp"
 #include <ace_host/local_pairing.hpp>
 #include <ace_host/router.hpp>
+#include <ace_mobile/record.hpp>
 #include <ace_mobile/ticket.hpp>
 #include <algorithm>
 #include <chrono>
@@ -56,9 +57,10 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
     auto heartbeat = std::chrono::steady_clock::now();
     auto last_input = heartbeat;
     auto send = [&](const Json& packet) {
-        const auto payload = packet.dump();
+        const auto payload = writeEnvelope(packet);
+        const auto patience = relay_patience(payload.size());
         const auto begun = std::chrono::steady_clock::now();
-        const bool sent = socket.send_text(payload,relay_patience(payload.size()),nullptr);
+        const bool sent = isRecord(payload) ? socket.send_binary(payload,patience,nullptr) : socket.send_text(payload,patience,nullptr);
         // Nobody was listening meanwhile, so the silence does not count.
         last_input += std::chrono::steady_clock::now() - begun;
         return sent;
@@ -123,10 +125,11 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
             return ready;
         }
         last_input = now;
-        auto envelope = Json::parse(input.data);
+        auto envelope = readEnvelope(input.data);
         if (text(envelope,"type") == "ready") {
             ready = true;
             passes = envelope.contains("account"); // Older relays know none.
+            router.carriesBinary(flag(envelope,"binary"));
         }
         if (text(envelope,"type") == "offered" && events.offered) events.offered(text(envelope,"id"));
         for (auto& item : router.receive(envelope)) if (stop.stop_requested() || !send(item)) return ready;

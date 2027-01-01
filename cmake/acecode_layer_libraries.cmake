@@ -186,7 +186,13 @@ if(ACECODE_ENABLE_MOBILE_REMOTE)
     target_link_libraries(acecode_daemon PRIVATE ace_mobile_host)
     if(WIN32)
         # mobile/lan_identity 用 iphlpapi 列网卡,mobile/lan 直接设套接字选项。
-        target_link_libraries(acecode_daemon PRIVATE iphlpapi ws2_32)
+        # mobile/video_win 用系统自带的 Media Foundation,函数运行时再找(N 版没有),这里只要它的标识。
+        target_link_libraries(acecode_daemon PRIVATE iphlpapi ws2_32 mfuuid)
+    elseif(APPLE)
+        target_sources(acecode_daemon PRIVATE src/apps/daemon/mobile/video_mac.mm)
+        set_source_files_properties(src/apps/daemon/mobile/video_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(acecode_daemon PRIVATE
+            "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework AudioToolbox" "-framework Foundation")
     endif()
     set_source_files_properties(
         src/apps/daemon/cli.cpp

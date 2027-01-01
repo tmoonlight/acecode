@@ -1,6 +1,7 @@
 #pragma once
 #include <ace_mobile/protocol.hpp>
 #include "utils/joining_thread.hpp"
+#include "video_shelf.hpp"
 #include <algorithm>
 #include <atomic>
 #include <functional>
@@ -35,6 +36,7 @@ public:
         })});
         return job;
     }
+    VideoShelf videos; // Before the threads below: they may be reading from it.
 private:
     struct Running {
         std::shared_ptr<MobileJob> job;

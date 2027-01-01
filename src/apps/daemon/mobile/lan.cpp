@@ -5,6 +5,7 @@
 #include "session_host/session_registry.hpp"
 #include "utils/logger.hpp"
 #include <ace_host/local_pairing.hpp>
+#include <ace_mobile/record.hpp>
 #include <asio.hpp>
 #include <array>
 #include <chrono>
@@ -40,7 +41,7 @@ struct Peer {
             closing = true;
             return;
         }
-        const auto body = Json{{"type",frame.at("type")},{"packet",frame.at("packet")}}.dump();
+        const auto body = writeEnvelope({{"type",frame.at("type")},{"packet",frame.at("packet")}});
         if (body.size() > frame_limit || output.size() + body.size() > 2 * frame_limit) {
             closing = true;
             output.clear();
@@ -76,11 +77,11 @@ struct Peer {
                 input.erase(0,4);
                 continue;
             }
-            auto frame = Json::parse(input.begin()+4,input.begin()+4+length);
+            auto frame = readEnvelope({input.data()+4,length});
             input.erase(0,4+length);
             if (text(frame,"type") != (started ? "box" : "phone") ||
                 (!started && text(frame,"host") != host)) return false;
-            Json envelope = {{"type",frame.at("type")},{"packet",text(frame,"packet")},{"route",route}};
+            Json envelope = {{"type",frame.at("type")},{"packet",frame.at("packet")},{"route",route}};
             if (!started) envelope["key"] = text(frame,"key");
             started = true;
             deadline = Clock::now() + 65s;
@@ -132,6 +133,7 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
     HostRouter router(db,config,[services](const Json& grant) {
         return std::make_unique<SessionBridge>(services,grant);
     });
+    router.carriesBinary(true);
     std::map<std::string,Peer> peers;
     const auto deliver = [&router, &peers] {
         for (const auto& frame : router.poll()) {

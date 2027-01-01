@@ -116,6 +116,13 @@ protected:
         return {};
     }
     static Json ask(SessionBridge& bridge, const Json& request) { return bridge.handle(request).at(0); }
+    // 一段文件内容。旧手机看到的 base64 由路由层转换,会话桥只收发原样的字节。
+    static Json bytes(const std::string& data) { return Json::binary({data.begin(), data.end()}); }
+    static std::string contents(const Json& piece) {
+        if (!piece.contains("data") || !piece.at("data").is_binary()) return {};
+        const auto& data = piece.at("data").get_binary();
+        return {data.begin(), data.end()};
+    }
     // 等一帧满足条件的推送;5 秒等不到算失败。
     static Json wait(SessionBridge& bridge, const std::function<bool(const Json&)>& wanted) {
         std::string seen;

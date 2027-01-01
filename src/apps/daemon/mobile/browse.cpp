@@ -40,10 +40,11 @@ int cut_line(std::string& link) {
 
 std::string SessionBridge::offer(const std::string& path) {
     if (media_.size() >= offered_limit) media_.clear();
-    const auto id = digest(grant_ + "/media/" + path).substr(0,32);
+    const auto id = offered_as(path);
     media_[id] = path;
     return id;
 }
+std::string SessionBridge::offered_as(const std::string& path) const { return digest(grant_ + "/media/" + path).substr(0,32); }
 
 // Where the open session works, which may be a worktree, or the project itself.
 std::string SessionBridge::root(const Json& request, const SessionGroup& target) {

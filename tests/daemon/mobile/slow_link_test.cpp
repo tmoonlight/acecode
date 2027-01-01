@@ -3,7 +3,6 @@
 #include "daemon/mobile/relay.hpp"
 #include "test_support/daemon/mobile_local_host.hpp"
 #include "test_support/network/crow_test_server.hpp"
-#include "utils/base64.hpp"
 #include <ace_host/local_pairing.hpp>
 #include <ace_mobile/ticket.hpp>
 #include <ace_mobile/transport.hpp>
@@ -19,23 +18,25 @@ struct FakeRelay {
     crow::SimpleApp app;
     std::mutex mutex;
     std::condition_variable arrived;
-    std::deque<Json> inbox;
+    std::deque<std::string> inbox;
     crow::websocket::connection* computer = nullptr;
     bool dropped = false;
-    FakeRelay() {
+    size_t carried = 0; // 电脑发来的总字节数。
+    explicit FakeRelay(bool binary) {
         app.websocket_max_payload(9 * 1024 * 1024);
         CROW_WEBSOCKET_ROUTE(app, "/mobile/v1")
-            .onmessage([this](crow::websocket::connection& conn, const std::string& data, bool) {
-                auto frame = Json::parse(data);
+            .onmessage([this, binary](crow::websocket::connection& conn, const std::string& data, bool) {
+                const auto frame = isRecord(data) ? Json{{"type", "box"}} : Json::parse(data);
                 std::lock_guard<std::mutex> lock(mutex);
+                carried += data.size();
                 if (text(frame, "type") == "host") {
                     computer = &conn;
-                    conn.send_text(R"({"type":"ready"})");
+                    conn.send_text(Json{{"type", "ready"}, {"binary", binary}}.dump());
                 } else if (text(frame, "type") == "ping") {
                     conn.send_text(R"({"type":"pong"})");
                     return;
                 } else if (text(frame, "type") != "receipt") {
-                    inbox.push_back(std::move(frame));
+                    inbox.push_back(data);
                 }
                 arrived.notify_all();
             })
@@ -50,13 +51,17 @@ struct FakeRelay {
         std::unique_lock<std::mutex> lock(mutex);
         return arrived.wait_for(lock, 5s, [this] { return computer != nullptr; });
     }
-    void send(Json frame) {
-        frame["route"] = std::string(32, 'a');
+    // 手机发来的一条,补上连接编号转给电脑。
+    void send(const std::string& record) {
+        auto envelope = readEnvelope(record);
+        envelope["route"] = std::string(32, 'a');
         std::lock_guard<std::mutex> lock(mutex);
-        if (computer) computer->send_text(frame.dump());
+        if (!computer) return;
+        if (isRecord(record)) computer->send_binary(writeEnvelope(envelope));
+        else computer->send_text(writeEnvelope(envelope));
     }
     // 电脑断线或 20 秒没动静时抛异常。
-    Json receive() {
+    std::string receive() {
         std::unique_lock<std::mutex> lock(mutex);
         if (!arrived.wait_for(lock, 20s, [this] { return !inbox.empty() || dropped; })) throw std::runtime_error("silence");
         if (inbox.empty()) throw std::runtime_error("the computer was cut off");
@@ -138,10 +143,11 @@ protected:
     Json listed;
 };
 
-// 触发场景:家里上行只有约 300 KB/s,手机经中继点开一张 400 KB 的图。
-// 期望行为:连接一直在,取到的内容与磁盘逐字节相同。以前一块编码后约 1 MB,1 秒发不完电脑就自己断开,
-// 手机上永远是「重新下载」。
-TEST_F(MobileSlowLink, FileArrivesOverASlowUplink) {
+// 触发场景:家里上行只有约 300 KB/s,手机经中继点开一张 400 KB 的图。分别是旧中继(只认文本)和新中继。
+// 期望行为:连接一直在,取到的内容与磁盘逐字节相同;新中继上走的字节和文件差不多大。以前一块编码后约 1 MB,
+// 1 秒发不完电脑就自己断开,手机上永远是「重新下载」;而且一路两次转成文本,流量是文件的 2.7 倍。
+class MobileSlowRelay : public MobileSlowLink, public testing::WithParamInterface<bool> {};
+TEST_P(MobileSlowRelay, FileArrivesOverASlowUplink) {
     Produced made;
     {
         SessionBridge bridge(services(), everything());
@@ -159,7 +165,7 @@ TEST_F(MobileSlowLink, FileArrivesOverASlowUplink) {
     const auto code = text(local.status(screen, {}, now()).at("invitation"), "code");
     const auto scanned = Ticket(code).open(text(offer, "packet"), now());
 
-    FakeRelay relay;
+    FakeRelay relay(GetParam());
     test::CrowTestServer server_(relay.app);
     SlowUplink uplink(server_.port());
     const auto identity = database->get("config");
@@ -170,33 +176,41 @@ TEST_F(MobileSlowLink, FileArrivesOverASlowUplink) {
     });
     ASSERT_TRUE(relay.registered());
 
+    // 和手机 App 走同一份核心代码:自己认出对方会不会收发原样的字节。
     PhoneTransport phone(Identity::generate());
-    const auto send = [&](const Json& frame) { relay.send(phone.send(frame)); };
+    const auto send = [&](const Json& frame) { relay.send(phone.sealed(frame.dump())); };
     const auto until = [&](const std::string& type) {
         while (true) {
-            auto frame = phone.receive(text(relay.receive(), "packet"));
+            const auto record = relay.receive();
+            auto frame = unpack(phone.opened(isRecord(record) ? record : text(Json::parse(record), "packet")));
             if (text(frame, "type") == type) return frame;
         }
     };
-    relay.send(phone.connect(text(scanned, "host"), text(scanned, "key")));
-    phone.confirm(text(relay.receive(), "packet"));
+    relay.send(phone.connect(text(scanned, "host"), text(scanned, "key")).dump());
+    phone.confirm(text(Json::parse(relay.receive()), "packet"));
     auto greeting = hello();
     greeting["invite"] = scanned.at("invite");
     send(greeting);
-    until("welcome");
+    EXPECT_EQ(allowed(until("welcome"), "binary"), GetParam());
     send({{"type", "list"}});
     until("catalog");
     send({{"type", "watch"}, {"watch", "w"}, {"workspace", made.workspace}, {"session", made.session}});
     const auto file = text(until("outputs").at("files").at(0), "id");
+    const auto before = relay.carried;
     std::string received;
     while (received.size() < made.body.size()) {
         send({{"type", "fetch"}, {"watch", "w"}, {"file", file}, {"offset", received.size()}});
         const auto piece = until("file");
         ASSERT_TRUE(text(piece, "error").empty()) << text(piece, "error");
-        received += base64_decode(text(piece, "data")).value_or("");
+        received += contents(piece);
     }
     EXPECT_TRUE(received == made.body);
+    const auto cost = static_cast<double>(relay.carried - before) / static_cast<double>(made.body.size());
+    if (GetParam()) EXPECT_LT(cost, 1.1);
+    else EXPECT_GT(cost, 2.5);
 }
+INSTANTIATE_TEST_SUITE_P(Relay, MobileSlowRelay, testing::Bool(),
+                         [](const auto& info) { return info.param ? "Binary" : "TextOnly"; });
 
 // 触发场景:手机隔了 2 秒多才要下一块(路很慢),之后又都是马上就要。
 // 期望行为:先把一块减半,快起来再翻倍,最大不超过协议写的 384 KB。
@@ -206,7 +220,7 @@ TEST_F(MobileSlowLink, PiecesFollowTheSpeedOfTheLink) {
     const auto file = text(listed.at("files").at(0), "id");
     size_t offset = 0;
     const auto next = [&] {
-        const auto size = base64_decode(text(ask(bridge, {{"type", "fetch"}, {"watch", "w"}, {"file", file}, {"offset", offset}}), "data")).value_or("").size();
+        const auto size = contents(ask(bridge, {{"type", "fetch"}, {"watch", "w"}, {"file", file}, {"offset", offset}})).size();
         offset += size;
         return size / 1024;
     };
@@ -214,6 +228,8 @@ TEST_F(MobileSlowLink, PiecesFollowTheSpeedOfTheLink) {
     std::this_thread::sleep_for(2100ms);
     EXPECT_EQ(next(), 32u);
     for (const size_t size : {64u, 128u, 256u, 384u}) EXPECT_EQ(next(), size);
+    // 播放器只差一小段时,手机说要多少就给多少。
+    EXPECT_EQ(contents(ask(bridge, {{"type", "fetch"}, {"watch", "w"}, {"file", file}, {"offset", 5}, {"length", 10}})), made.body.substr(5, 10));
 }
 
 // 触发场景:手机刚重连,会话一打开就接着取文件,这时产物列表还没重新发出去。
@@ -228,7 +244,7 @@ TEST_F(MobileSlowLink, FileIsServedRightAfterReconnecting) {
     ask(again, {{"type", "list"}});
     ask(again, {{"type", "watch"}, {"watch", "w"}, {"workspace", made.workspace}, {"session", made.session}});
     const auto piece = ask(again, {{"type", "fetch"}, {"watch", "w"}, {"file", text(listed.at("files").at(0), "id")}, {"offset", 0}});
-    EXPECT_EQ(base64_decode(text(piece, "data")).value_or(""), made.body) << text(piece, "error");
+    EXPECT_EQ(contents(piece), made.body) << text(piece, "error");
 }
 } // namespace
 } // namespace acecode::daemon

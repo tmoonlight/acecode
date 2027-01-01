@@ -4,7 +4,6 @@
 #include "session/output_attachments.hpp"
 #include "session/session_storage.hpp"
 #include "session_host/session_registry.hpp"
-#include "utils/base64.hpp"
 #include "utils/logger.hpp"
 
 namespace acecode::daemon {
@@ -35,9 +34,10 @@ Json SessionBridge::upload(const Json& request) {
     }
     const auto it = uploads_.find(id);
     if (it == uploads_.end() || it->second.bytes.size() != offset || it->second.size != size) return fail("restart");
-    const auto data = base64_decode(text(request,"data"));
-    if (!data || data->empty() || data->size() > piece_limit || offset + data->size() > size) return fail("bad_request");
-    it->second.bytes += *data;
+    if (!request.contains("data") || !request.at("data").is_binary()) return fail("bad_request");
+    const auto& data = request.at("data").get_binary();
+    if (data.empty() || data.size() > piece_limit || offset + data.size() > size) return fail("bad_request");
+    it->second.bytes.append(reinterpret_cast<const char*>(data.data()),data.size());
     return {{"type","uploaded"},{"id",id},{"offset",it->second.bytes.size()}};
 }
 

@@ -4,7 +4,6 @@
 #include "daemon/mobile/lan.hpp"
 #include "daemon/mobile/lan_identity.hpp"
 #include "test_support/daemon/mobile_local_host.hpp"
-#include "utils/base64.hpp"
 #include "utils/cwd_hash.hpp"
 #include <ace_host/local_pairing.hpp>
 #include <ace_mobile/client.hpp>
@@ -203,7 +202,7 @@ TEST_F(MobileLocalHost, PhotosAndFilesArriveWithTheMessage) {
     const auto workspace = digest(project).substr(0, 32);
     const auto send = [&](const std::string& id, const std::string& name, const std::string& bytes, size_t from, size_t to) {
         return ask(bridge, {{"type", "upload"}, {"id", id}, {"name", name}, {"mime", "text/plain"}, {"offset", from},
-                            {"size", bytes.size()}, {"data", base64_encode(bytes.substr(from, to - from))}});
+                            {"size", bytes.size()}, {"data", MobileLocalHost::bytes(bytes.substr(from, to - from))}});
     };
     const auto create = [&](const Json& ids) {
         return ask(bridge, {{"type", "create"}, {"operation", randomId()}, {"workspace", workspace},
@@ -274,7 +273,7 @@ TEST_F(MobileLocalHost, ProducedFilesAreListedAndFetchedInPieces) {
     while (received.size() < body.size() && pieces < 10) {
         const auto piece = fetch(text(row, "id"), received.size());
         ASSERT_TRUE(text(piece, "error").empty()) << text(piece, "error");
-        received += base64_decode(text(piece, "data")).value_or("");
+        received += contents(piece);
         ++pieces;
     }
     EXPECT_EQ(pieces, 4); // 64 KB 起,路快就翻倍。
@@ -400,39 +399,39 @@ public:
         asio::error_code ec;
         stream_.connect({asio::ip::make_address(ip), static_cast<uint16_t>(port)}, ec);
         if (ec) return false;
-        send(link_.connect(text(invitation, "host"), text(invitation, "key")));
-        link_.confirm(text(receive(), "packet"));
+        send(link_.connect(text(invitation, "host"), text(invitation, "key")).dump());
+        link_.confirm(text(Json::parse(receive()), "packet"));
         auto greeting = hello();
         if (pairing) greeting["invite"] = invitation.at("invite");
-        send(link_.send(greeting));
+        send(link_.sealed(greeting.dump()));
         return true;
     }
     // 收到指定类型的帧为止,期间把核心要求回的请求都发出去。
     Json until(const std::string& type) {
         for (int i = 0; i < 50; ++i) {
-            const auto frame = link_.receive(text(receive(), "packet"));
-            for (const auto& effect : core.receive(frame)) send(link_.send(effect));
+            const auto record = receive();
+            const auto frame = unpack(link_.opened(isRecord(record) ? record : text(Json::parse(record), "packet")));
+            for (const auto& effect : core.receive(frame)) send(link_.sealed(effect.dump()));
             if (text(frame, "type") == type) return frame;
         }
         throw std::runtime_error("missing " + type);
     }
     void perform(const Json& action) {
-        for (const auto& effect : core.action(action)) send(link_.send(effect));
+        for (const auto& effect : core.action(action)) send(link_.sealed(effect.dump()));
     }
     Client core;
 private:
-    void send(const Json& frame) {
-        const auto body = frame.dump();
+    void send(const std::string& body) {
         const auto length = htonl(static_cast<uint32_t>(body.size()));
         asio::write(stream_, asio::buffer(&length, sizeof(length)));
         asio::write(stream_, asio::buffer(body));
     }
-    Json receive() {
+    std::string receive() {
         uint32_t length = 0;
         asio::read(stream_, asio::buffer(&length, sizeof(length)));
         std::string body(ntohl(length), '\0');
         asio::read(stream_, asio::buffer(body));
-        return Json::parse(body);
+        return body;
     }
     PhoneTransport link_;
     asio::io_context context_;

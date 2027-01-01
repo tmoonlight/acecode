@@ -93,6 +93,7 @@ private:
     // Everything else it may read: pictures in the conversation, project files.
     std::map<std::string,std::string> media_;
     std::string offer(const std::string& path);
+    std::string offered_as(const std::string& path) const;
     // What the sidebar menus and the side panels of the desktop do.
     Json desk(const Json&);
     Json browse(const SessionGroup&, const Json&);
@@ -108,10 +109,13 @@ private:
     bool outputs_due_ = false;
     Json outputs(const SessionEntry&);
     Json file(const Json&);
+    std::string named(const std::string& id) const; // Its path, empty when it was not offered.
+    Json video(const Json&);
+    Json made(Json answer, const std::string& path, const std::string& ending);
     // Pieces grow and shrink with the way to the phone, so that each takes
-    // about a second and a message never waits long behind one.
-    struct Reading { uint64_t next = 0; Clock::time_point sent; };
-    std::map<std::string,Reading> reading_;
+    // about a second and a message never waits long behind one. By file, when
+    // its last piece left.
+    std::map<std::string,Clock::time_point> reading_;
     uint64_t piece_ = 64 * 1024;
     // Photos and files on their way from the phone, until a message takes them.
     struct Upload { std::string name, mime, bytes; uint64_t size = 0; };

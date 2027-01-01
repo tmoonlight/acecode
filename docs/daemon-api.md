@@ -235,6 +235,20 @@ photos and files to a message, which become ordinary session attachments. Both
 move in pieces of at most 384 KB, each sent after the previous one is answered.
 Phones name files by an id from the list, never by path.
 
+Phones look at a smaller version of a picture or a film first and fetch the file as it is when
+the user asks for it. `mobile/media_shelf.cpp` makes pictures of at most 300 KB,
+`mobile/video_shelf.cpp` films with a shorter side of 720, 540 or 360. Windows
+(`mobile/video_win.cpp`, Media Foundation) and macOS (`mobile/video_mac.mm`, AVFoundation) use
+the encoder of the system, an installed `ffmpeg` (`mobile/video_ffmpeg.cpp`) serves Linux and
+whatever the system cannot read. Without any the phone plays the file as it is. One film is made
+at a time and only while a phone keeps asking for it. Versions stay in `mobile/media`, up to 1 GB,
+the longest unused go first. Media Foundation is looked up at run time: linked, a Windows N
+edition could not start ACECode.
+
+Between computer, relay and phone the sealed records travel as bytes when all three offer it
+(`binary`, see `protocol/v1/README.md` in `acecode-mobile`). File contents are binary values of
+the frame inside ACECode. `HostRouter` turns them into base64 for an older phone or relay.
+
 The same phones get what the menus and side panels of the desktop offer, as
 questions the host answers once: pin, rename, archive and read state through
 `/api/session-batch` and `/title`, archived sessions, `/api/session-search/*`,
