@@ -18,8 +18,8 @@ struct RelayEvents {
     std::function<void(const std::string& reason)> unreachable;
     // The pass of the account this computer belongs to, empty without one.
     std::function<std::string()> pass;
-    // The relay has no room without an account ("account") or the account of the
-    // pass has no place left ("full").
+    // The relay takes no computer without an account ("account"), the account of
+    // the pass has no place left ("full") or was put out ("blocked:<until>").
     std::function<void(const std::string& why)> refused;
     // The invitation the relay should hold for the phone that scans the code,
     // {find, packet} or empty, and that it does.

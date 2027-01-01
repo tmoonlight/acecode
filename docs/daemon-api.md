@@ -71,7 +71,11 @@ current directory as a project on the phone, and ends once a phone scanned the
 code. The code is renewed when it runs out after three minutes and void as soon
 as the command ends. It is never written to a file or a pipe. Codes, grants and
 the switch are those of the desktop panel (see the next section), both may be
-used on one computer. [headless-phone.md](headless-phone.md) tells users how.
+used on one computer. The computer has to be signed in to ACECode: while the
+desktop runs, in its window, otherwise `pair` names a web page first and asks for
+the code it shows (`terminal_account.cpp`). That sign-in only connects phones. It
+opens neither the wallet nor the models of the account, and is kept in
+`mobile/lan.sqlite`. [headless-phone.md](headless-phone.md) tells users how.
 
 | Command | Purpose |
 |---|---|
@@ -80,6 +84,7 @@ used on one computer. [headless-phone.md](headless-phone.md) tells users how.
 | `acecode daemon phones on` / `off` | what the switch of the desktop panel does |
 | `acecode daemon phones add [folder]` | show a folder as a project on the phone |
 | `acecode daemon phones remove <N>` | forget a phone |
+| `acecode daemon phones logout` | sign out, which cuts the phones |
 
 A phone sees the projects of the desktop sidebar. A folder in which a daemon, the
 terminal interface or `acecode -p` merely ran is not one of them until `pair` or
@@ -144,15 +149,23 @@ error then: `revoked` would make them forget the computer. This is the user's ow
 computer: it is never marked `cloud`, which phones use for the icon of a cloud
 computer.
 
-When the desktop is signed in, the registration carries a relay pass, so that
-the relay knows which account the computer belongs to
+Phones connect to signed-in computers only. The registration carries a relay
+pass, so that the relay knows which account the computer belongs to
 (`src/apps/daemon/mobile/relay_pass.cpp`, `DesktopAccount::relay_pass`). The
 daemon exchanges the access token for it at the account service, the token
-itself never goes to the relay, and only the standard relay gets a pass. A
-computer without one is a guest, which the relay admits unless its operator
-decided otherwise. Refused, `status` of the pairing bridge answers `account`
-(sign in first) or `full` (too many computers of this account) instead of a
-code. Fetching a pass never renews or ends the login.
+itself never goes to the relay, and only the standard relay gets a pass.
+Without one the daemon does not register at all, and the relay takes no such
+computer either. Instead of a code `status` of the pairing bridge then answers
+`account` (sign in first), `full` (too many computers of this account) or
+`blocked` with `until` (the operator put the account out until that time, 0 for
+good). Fetching a pass never renews or ends the login.
+
+Signing out cuts the phones at once, signing in again brings them back without
+a scan. Every phone belongs to the account it was paired under
+(`LocalPairing::belongs`): while the computer is signed in to another one it is
+not let in, and not told `revoked`, so it does not forget the computer. The
+phone itself has no account: whoever scans the code first within its three
+minutes is paired.
 
 A phone on the local network sees what the desktop sidebar shows: the session
 catalog is `WebServer::session_outline` (`src/apps/web/session_outline.cpp`),

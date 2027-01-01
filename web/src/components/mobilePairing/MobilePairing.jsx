@@ -34,6 +34,14 @@ function Invitation({ invitation }) {
   </>;
 }
 
+// 电脑登录了才能连手机。没登录时不去要二维码,后台和中继也都不会给。
+function SignInFirst({ account }) {
+  return <div className="min-h-[164px] flex flex-col gap-3 items-center justify-center text-center">
+    <div className="text-[15px] font-medium">{tr('登录后才能连接手机')}</div>
+    <button type="button" className={primary} onClick={() => account.send('login')}>{tr('登录')}</button>
+  </div>;
+}
+
 function PairingPanel() {
   const { result, act, busy, devices, revoke, revokeError } = useMobilePairing();
   const { state } = result;
@@ -53,7 +61,9 @@ function PairingPanel() {
             <div role="status" className="text-[13px] text-fg-mute">
               {state === 'expired' ? tr('二维码已失效') : state === 'unavailable' ? tr('无法连接，请检查电脑网络')
                 : state === 'account' ? tr('请先登录 ACECode 账号') : state === 'full' ? tr('此账号连接的电脑已达上限')
-                : tr('配对失败，请重试')}
+                : state === 'blocked' ? tr('此账号的手机连接已被停用') : tr('配对失败，请重试')}
+              {state === 'blocked' && result.until > 0
+                && <div className="mt-1">{tr('恢复时间')} {new Date(result.until * 1000).toLocaleString()}</div>}
             </div>
             <button type="button" className={secondary} onClick={refresh}>{tr('重新配对')}</button>
           </>}
@@ -86,7 +96,8 @@ function PairingPanel() {
 export function MobilePairing({ onBeforeOpen }) {
   const anchorRef = useRef(null);
   // 和快捷菜单里的「登录」同一个条件:后台连得上 acecode.cc。不要在这里另外探测。
-  const available = !!useContext(DesktopAccountContext)?.available
+  const account = useContext(DesktopAccountContext);
+  const available = !!account?.available
     && typeof window.aceDesktop_mobilePairing === 'function';
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!available) setOpen(false); }, [available]);
@@ -103,7 +114,7 @@ export function MobilePairing({ onBeforeOpen }) {
     {open && <AnchoredMenu anchorRef={anchorRef} onClose={() => setOpen(false)} preferredPlacement="above"
       role="dialog" aria-label={tr('手机配对')} width={310}
       className="rounded-2xl border border-border bg-surface text-fg p-5 ace-shadow-lg overflow-y-auto">
-      <PairingPanel />
+      {account.account ? <PairingPanel key={account.account.id} /> : <SignInFirst account={account} />}
     </AnchoredMenu>}
   </>;
 }

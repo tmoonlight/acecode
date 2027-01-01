@@ -1,5 +1,6 @@
 #include "phones_cli.hpp"
 #include "qr_code.hpp"
+#include "terminal_account.hpp"
 #include "config/config.hpp"
 #include "ipc/runtime_files.hpp"
 #include "platform/locale.hpp"
@@ -7,6 +8,7 @@
 #include "utils/generated_file_names.hpp"
 #include "utils/paths.hpp"
 #include "utils/scope_exit.hpp"
+#include "utils/text.hpp"
 #include "utils/utf8_path.hpp"
 #include "workspace/workspace_registry.hpp"
 #include <ace_host/local_pairing.hpp>
@@ -41,13 +43,21 @@ struct Words {
     const char* operator()(const char* zh, const char* en) const { return english ? en : zh; }
 };
 
+std::string moment(int64_t seconds);
+
 // Why there is no code to show, by the state the pairing reports.
-std::string trouble(const std::string& state, const Words& say) {
+std::string trouble(const Json& status, const Words& say) {
+    const auto state = text(status,"state");
     if (state == "unavailable")
         return say(u8"连不上手机中继，请检查网络。日志在 ", "The phone relay cannot be reached. Check the network. Logs are in ") + get_logs_dir();
     if (state == "account")
-        return say(u8"手机中继要求先登录 ACECode 账号，请在这台电脑的桌面版里登录。",
-                   "The phone relay asks for an ACECode account. Sign in with the desktop app on this computer.");
+        return say(u8"请先登录 ACECode 账号。桌面版开着时在桌面版里登录，没开就再运行一次 acecode daemon pair。",
+                   "Sign in to ACECode first: in the desktop app while it is open, otherwise by running acecode daemon pair again.");
+    if (state == "blocked") {
+        const auto until = status.value("until",int64_t(0));
+        return until ? say(u8"此账号的手机连接已被停用，恢复时间：", "Phone access of this account is suspended until ") + moment(until)
+                     : std::string(say(u8"此账号的手机连接已被停用。", "Phone access of this account is suspended."));
+    }
     if (state == "full") return say(u8"此账号连接的电脑已达上限。", "This account has reached its limit of connected computers.");
     if (state == "disabled") return say(u8"手机连接刚被关掉。", "Phone access was just switched off.");
     return say(u8"二维码已失效，别处打开了新的二维码。", "This code is void, a newer one was opened elsewhere.");
@@ -135,11 +145,14 @@ int failed(const std::exception& error) {
     return 1;
 }
 
-// An exit code, or 0 when a daemon answers phones.
-int find_host(const PhoneTerminal& terminal, const std::function<int()>& start) {
+// An exit code, or 0 when a daemon answers phones. desktop: it is the one of the window.
+int find_host(const PhoneTerminal& terminal, const std::function<int()>& start, bool& desktop) {
     const Words say{terminal.english};
     const auto run = path_from_utf8(terminal.home) / "run";
-    if (host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared"))) == Host::Answers) return 0;
+    if (host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared"))) == Host::Answers) {
+        desktop = true;
+        return 0;
+    }
     switch (host_at(get_run_dir())) {
     case Host::Answers: return 0;
     case Host::Refuses:
@@ -167,6 +180,22 @@ int find_host(const PhoneTerminal& terminal, const std::function<int()>& start) 
 }
 } // namespace
 
+int sign_in(const PhoneTerminal& terminal, TerminalAccount& account, const std::function<std::optional<std::string>()>& ask) {
+    const Words say{terminal.english};
+    auto& out = terminal.out;
+    out << say(u8"先登录 ACECode 账号。在任意一台设备的浏览器里打开这个网址，登录后把页面上的授权码粘贴回来：",
+               "Sign in to ACECode first. Open this address in a browser on any device, then paste the code it shows:") << "\n\n";
+    for (;;) {
+        out << account.page() << "\n\n" << say(u8"授权码：", "Code: ") << std::flush;
+        const auto line = ask();
+        if (!line) return 1;
+        if (account.redeem(utils::trim_ascii_copy(*line))) break;
+        out << say(u8"授权码不对或已过期。请重新打开网址：", "This code is wrong or too old. Open the address again:") << "\n\n";
+    }
+    out << say(u8"已登录 ", "Signed in as ") << account.name() << std::endl;
+    return 0;
+}
+
 int show_invitation(const PhoneTerminal& terminal) {
     const Words say{terminal.english};
     auto& out = terminal.out;
@@ -179,8 +208,9 @@ int show_invitation(const PhoneTerminal& terminal) {
         local.begin(id,true,now());
         auto expires = INT64_MAX;
         std::string state;
+        Json status;
         for (;;) {
-            const auto status = local.status(id,{},now());
+            status = local.status(id,{},now());
             state = text(status,"state");
             if (state == "paired") {
                 out << say(u8"已配对。后台会继续运行，可以关掉这个终端。",
@@ -209,12 +239,13 @@ int show_invitation(const PhoneTerminal& terminal) {
         // newer code, and the two would go on replacing each other's.
         if (state == "expired" && now() >= expires) continue;
         local.cancel(id);
-        out << trouble(state,say) << std::endl;
+        out << trouble(status,say) << std::endl;
         return 1;
     }
 }
 
-int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>& arguments, const std::string& folder) {
+int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>& arguments, const std::string& folder,
+                  TerminalAccount& account) {
     const Words say{terminal.english};
     auto& out = terminal.out;
     const auto action = arguments.empty() ? std::string() : arguments.front();
@@ -229,6 +260,11 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
     }
     Database db(terminal.home,scope);
     LocalPairing local(db);
+    if (action == "logout") {
+        account.leave();
+        out << say(u8"已退出登录，手机连不上了。", "Signed out, phones are cut.") << '\n';
+        return 0;
+    }
     if (action == "off") Grants(db).disable();
     if (action == "on") {
         // Opening a code is what switches it on. Nobody gets to see this one.
@@ -248,6 +284,7 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
     }
     out << (flag(db.get("config"),"enabled") ? say(u8"手机连接已打开", "Phone access is on")
                                              : say(u8"手机连接已关闭", "Phone access is off")) << '\n';
+    if (const auto name = account.name(); !name.empty()) out << say(u8"账号 ", "Account ") << name << '\n';
     for (size_t i = 0; i < phones.size(); ++i)
         out << "  " << i + 1 << "  " << say(u8"配对于 ", "paired ") << moment(phones[i].since) << '\n';
     if (phones.empty()) out << say(u8"  没有已配对的手机", "  No paired phones") << '\n';
@@ -270,8 +307,17 @@ int run_pair(const std::string& folder, const std::function<int()>& start) try {
     if (known) ::SetConsoleMode(console,before | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     const ScopeExit restore([console,before,known] { if (known) ::SetConsoleMode(console,before); });
 #endif
-    if (const int code = find_host(terminal,start)) return code;
+    bool desktop = false;
+    if (const int code = find_host(terminal,start,desktop)) return code;
     add_project(terminal.home,folder);
+    // The window signs in for itself.
+    if (TerminalAccount account(terminal.home); !desktop && account.name().empty()) {
+        const auto ask = [] {
+            std::string line;
+            return std::getline(std::cin,line) ? std::optional<std::string>(line) : std::nullopt;
+        };
+        if (const int code = sign_in(terminal,account,ask)) return code;
+    }
     platform::TerminationSignal stop;
     stop.install_process_handlers();
     terminal.pause = [&stop](std::chrono::milliseconds time) { return !stop.wait_for(time); };
@@ -281,7 +327,9 @@ int run_pair(const std::string& folder, const std::function<int()>& start) try {
 }
 
 int run_phones(const std::vector<std::string>& arguments, const std::string& folder) try {
-    return manage_phones(terminal_here(),arguments,folder);
+    auto terminal = terminal_here();
+    TerminalAccount account(terminal.home);
+    return manage_phones(terminal,arguments,folder,account);
 } catch (const std::exception& error) {
     return failed(error);
 }

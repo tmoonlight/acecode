@@ -8,6 +8,11 @@
 
 namespace acecode::web {
 
+// 账号服务对一次换凭证请求的答复:200 换上新的、到期一半再换;403 blocked 是被管理员停用。
+// 其它答复一律不动,由调用方按自己定的时间再试。
+void read_relay_pass(long status, const nlohmann::json& data, std::time_t now,
+                     RelayPass& pass, std::time_t& expires, std::time_t& next);
+
 class DesktopAccount : public std::enable_shared_from_this<DesktopAccount> {
 public:
     using Json = nlohmann::json;
@@ -38,9 +43,9 @@ public:
     // 只用现成的登录:不续期、不登出、不读凭据库,这些都留给页面同步和模型请求。
     RelayPass relay_pass(const std::string& host, std::time_t now = std::time(nullptr));
     static std::string challenge(const std::string& verifier);
+    static Reply send(const std::string& path, const Json& body, const std::string& token);
 
 private:
-    static Reply send(const std::string& path, const Json& body, const std::string& token);
     bool install(const Json& data);
     bool renew();
     bool renew_locked();
@@ -74,7 +79,8 @@ private:
     std::uint64_t revision_ = 0;
     // 按系统时间算:合盖睡眠时 steady_clock 在 macOS 上会停。
     struct {
-        std::string host, value;
+        std::string host;
+        RelayPass pass;
         std::int64_t account = 0;
         std::time_t expires = 0, next = 0;
     } pass_;

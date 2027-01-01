@@ -43,10 +43,19 @@ try {
   browser = await chromium.launch({ executablePath: process.env.ACE_CHROMIUM_EXECUTABLE, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   // 图标和「登录」同一个条件:后台在账号接口里回答连不连得上 acecode.cc。由脚本代答,不碰真实登录。
-  const service = { available: false, asked: 0, direct: 0 };
+  const service = { available: false, asked: 0, direct: 0, account: null, pending: false, logins: 0 };
   await page.route(/\/api\/desktop\/account(\/|\?|$)/, (route) => {
     service.asked += 1;
-    return route.fulfill({ json: { available: service.available, pending: false, account: null, persistent: true, error: '', revision: 0 } });
+    if (route.request().url().includes('login')) { service.logins += 1; service.pending = true; }
+    return route.fulfill({ json: { available: service.available, pending: service.pending, account: service.account, persistent: true, error: '', revision: 0 } });
+  });
+  // 登录后页面会等这个账号的模型出现才收起登录框,给它一个。
+  await page.route(/\/api\/models(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const own = { name: '(acecode:7) aurora', provider: 'openai', model: 'aurora', managed: true };
+    if (service.account) (Array.isArray(body) ? body : body.models).push(own);
+    return route.fulfill({ response, json: body });
   });
   await page.route('https://acecode.cc/**', (route) => { service.direct += 1; return route.abort(); });
   await page.addInitScript(() => {
@@ -70,7 +79,7 @@ try {
       }
       // 和真实主机一样:码只给一次,之后是等待,到期后是失效。
       if (args.action === 'status') {
-        if (window.__refused) return { state: window.__refused };
+        if (window.__refused) return { state: window.__refused, until: 1893456000 };
         const now = Math.floor(Date.now() / 1000);
         if (shown?.id === args.id) return { state: shown.expires > now && !window.__taken ? 'waiting' : 'expired' };
         shown = { id: args.id, expires: now + window.__life };
@@ -103,6 +112,20 @@ try {
   await open.locator('xpath=..').screenshot({ path: path.join(artifacts, 'pairing-button.png') });
   await open.click();
   const panel = page.getByRole('dialog', { name: '手机配对' });
+  // 触发场景:电脑没登录就打开弹窗。期望行为:只有「登录」,不出二维码、没有开关,也不去向后台要码;登录完当场出码。
+  const signIn = panel.getByRole('button', { name: '登录', exact: true });
+  await signIn.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(600);
+  check('没登录时只有登录按钮', await panel.getByRole('img').count() === 0 && await panel.getByRole('switch').count() === 0);
+  check('没登录时不要码', await page.evaluate(() => window.__pairing.length) === 0);
+  await panel.screenshot({ path: path.join(artifacts, 'pairing-sign-in.png') });
+  await signIn.click();
+  const waiting = page.locator('dialog[open][aria-labelledby="desktop-login-label"]');
+  await waiting.waitFor({ timeout: 5000 });
+  check('点登录只发起一次登录', service.logins === 1, String(service.logins));
+  service.account = { id: 7, username: 'tester', wallet_balance: 0 };
+  service.pending = false;
+  await waiting.waitFor({ state: 'detached', timeout: 15000 });
   const image = panel.getByRole('img', { name: '手机配对二维码' });
   await image.waitFor({ timeout: 8000 });
   // 触发场景:打开配对弹窗。期望行为:只有二维码、已授权设备和一个开关,没有倒计时和刷新按钮,不选项目,也不提局域网。
@@ -184,11 +207,12 @@ try {
   await image.waitFor({ timeout: 5000 });
   check('重新配对换一张新码', await begins() === held + 1);
   // 触发场景:中继要求登录,或这个账号的电脑满了。期望行为:说清原因、不出二维码、不自动重试;处理完点「重新配对」就好。
-  for (const [state, said] of [['account', '请先登录 ACECode 账号'], ['full', '此账号连接的电脑已达上限']]) {
+  for (const [state, said] of [['account', '请先登录 ACECode 账号'], ['full', '此账号连接的电脑已达上限'],
+    ['blocked', '此账号的手机连接已被停用']]) {
     await page.evaluate((why) => { window.__refused = why; }, state);
     await toggle.click();
     await toggle.click();
-    await panel.getByText(said, { exact: true }).waitFor({ timeout: 5000 });
+    await panel.getByText(said).waitFor({ timeout: 5000 });
     const tries = await begins();
     await page.waitForTimeout(800);
     check(`中继拒绝时说明原因(${state})`, await image.count() === 0 && await begins() === tries);

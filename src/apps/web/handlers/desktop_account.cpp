@@ -438,6 +438,27 @@ bool DesktopAccount::signed_in() const {
     return !refresh_.empty();
 }
 
+void read_relay_pass(long status, const Json& data, std::time_t now,
+                     RelayPass& pass, std::time_t& expires, std::time_t& next) {
+    if (!data.is_object()) return;
+    const auto number = [&data](const char* name) {
+        return data.contains(name) && data[name].is_number_integer() ? data[name].get<std::int64_t>() : -1;
+    };
+    if (status == 403 && data.contains("error") && data["error"] == "blocked" && number("until") >= 0) {
+        pass.value.clear();
+        pass.blocked = number("until");
+        next = now + 60; // 恢复以后不用等太久。
+        return;
+    }
+    const auto seconds = number("expires_in");
+    if (status != 200 || seconds <= 0 || seconds > 30 * 24 * 3600 || !data.contains("pass") ||
+        !data["pass"].is_string() || data["pass"].get_ref<const std::string&>().size() > 2048) return;
+    pass.value = data["pass"].get<std::string>();
+    pass.blocked.reset();
+    expires = now + static_cast<std::time_t>(seconds);
+    next = now + static_cast<std::time_t>(seconds / 2);
+}
+
 RelayPass DesktopAccount::relay_pass(const std::string& host, std::time_t now) {
     std::string access;
     std::int64_t uid = 0;
@@ -445,7 +466,7 @@ RelayPass DesktopAccount::relay_pass(const std::string& host, std::time_t now) {
         return !refresh_.empty() && user_.is_object() ? user_.value("id", std::int64_t{}) : 0;
     };
     const auto current = [this, now] {
-        return RelayPass{true, now < pass_.expires ? pass_.value : std::string{}};
+        return RelayPass{true, now < pass_.expires ? pass_.pass.value : std::string{}, pass_.pass.blocked};
     };
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -463,17 +484,7 @@ RelayPass DesktopAccount::relay_pass(const std::string& host, std::time_t now) {
     const auto reply = request_("relay", {{"host", host}}, access);
     std::lock_guard<std::mutex> lock(mutex_);
     if (owner() != uid) return {};
-    if (pass_.host == host && reply.status == 200 && reply.data.is_object() &&
-        reply.data.contains("pass") && reply.data["pass"].is_string() &&
-        reply.data.contains("expires_in") && reply.data["expires_in"].is_number_integer()) {
-        const auto seconds = reply.data["expires_in"].get<std::int64_t>();
-        const auto value = reply.data["pass"].get<std::string>();
-        if (seconds > 0 && seconds <= 30 * 24 * 3600 && value.size() <= 2048) {
-            pass_.value = value;
-            pass_.expires = now + static_cast<std::time_t>(seconds);
-            pass_.next = now + static_cast<std::time_t>(seconds / 2);
-        }
-    }
+    if (pass_.host == host) read_relay_pass(reply.status, reply.data, now, pass_.pass, pass_.expires, pass_.next);
     return current();
 }
 

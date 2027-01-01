@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace acecode::web {
@@ -9,6 +11,8 @@ namespace acecode::web {
 struct RelayPass {
     bool signed_in = false; // 登录着,但凭证可能暂时拿不到(value 为空)。
     std::string value;
+    // 管理员停用了这个账号的手机连接,到这个时间(unix 秒)为止,0 是永久。
+    std::optional<std::int64_t> blocked;
 };
 
 } // namespace acecode::web

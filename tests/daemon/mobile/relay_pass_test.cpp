@@ -91,9 +91,9 @@ TEST_F(MobileRelayPass, TravelsWithTheRegistrationAndFollowsTheAccount) {
     EXPECT_TRUE(refused.empty());
 }
 
-// 场景:没登录的电脑连新中继;登录着的电脑连还没升级的旧中继(ready 里没有 account)。
-// 期望:没登录时登记帧里没有 pass 字段,与旧版电脑发的一样;旧中继不会收到它不认识的 pass 帧。
-TEST_F(MobileRelayPass, StaysCompatibleWithGuestsAndOlderRelays) {
+// 场景:自己搭的中继没有账号(ready 里没有 account)。
+// 期望:登记帧里没有 pass 字段,之后也不会收到它用不上的 pass 帧。
+TEST_F(MobileRelayPass, TellsARelayWithoutAccountsNothing) {
     relay.refuse_pass = "never";
     relay.ready = {{"type", "ready"}, {"offers", true}};
     acecode::test::CrowTestServer address(relay.app);
@@ -108,11 +108,11 @@ TEST_F(MobileRelayPass, StaysCompatibleWithGuestsAndOlderRelays) {
     connection.join();
 }
 
-// 场景:中继不收没登录的电脑;账号的台数满了;中继因为别的原因断开。
-// 期望:前两种当场知道原因,第三种不当成账号问题;都不算登记成功(重试间隔会拉长)。
+// 场景:中继不收没登录的电脑;账号的台数满了;账号被管理员踢出;中继因为别的原因断开。
+// 期望:前三种当场知道原因,最后一种不当成账号问题;都不算登记成功(重试间隔会拉长)。
 TEST_F(MobileRelayPass, LearnsWhyTheRelayRefuses) {
     acecode::test::CrowTestServer address(relay.app);
-    for (const std::string why : {"account", "full", "disconnected"}) {
+    for (const std::string why : {"account", "full", "blocked:1893456000", "disconnected"}) {
         relay.why = why;
         done = false;
         auto connection = serve(address.ws_base() + "/mobile/v1");
@@ -120,7 +120,33 @@ TEST_F(MobileRelayPass, LearnsWhyTheRelayRefuses) {
         connection.join();
         EXPECT_FALSE(accepted);
     }
-    EXPECT_EQ(refused, (std::vector<std::string>{"account", "full"}));
+    EXPECT_EQ(refused, (std::vector<std::string>{"account", "full", "blocked:1893456000"}));
+}
+
+// 场景:没登录的电脑打开配对(标准中继、没有界面的后台)。
+// 期望:当场说明要先登录,不出二维码,根本不去连中继;授权库里也没有留下邀请。
+TEST_F(MobileRelayPass, ShowsNoCodeBeforeTheComputerIsSignedIn) {
+    LocalPairing local(*database);
+    const auto id = randomId();
+    local.begin(id, true, now());
+    JoiningThread connection([this](StopToken stop) {
+        serve_remote_phones(stop, *registry, *client, *server, data, false);
+    });
+    Json status;
+    for (int i = 0; i < 500 && text(status, "state") != "account"; ++i) {
+        std::this_thread::sleep_for(10ms);
+        status = local.status(id, {}, now());
+        ASSERT_NE(text(status, "state"), "qr");
+    }
+    EXPECT_EQ(text(status, "state"), "account");
+    EXPECT_TRUE(database->get("invite").empty());
+}
+
+// 场景:凭证里写着电脑属于哪个账号;以及各种读不出来的凭证。
+// 期望:只取出账号假名,读不出来就是空的,不抛异常。
+TEST(MobileRelayPassKeeper, ReadsTheAccountOfAPass) {
+    EXPECT_EQ(pass_account("7b226163636f756e74223a226162227d.00"), "ab"); // {"account":"ab"}
+    for (const auto* wrong : {"", ".", "7b.00", "7b2.00", "zz.00", "5b5d.00", "7b7d.00", "7b7d"}) EXPECT_TRUE(pass_account(wrong).empty()) << wrong;
 }
 
 // 场景:撤销最后一台手机。电脑从此没有手机要接,随即断开中继。

@@ -3,6 +3,7 @@
 #include "notifications.hpp"
 #include "phone_lease.hpp"
 #include "relay_pass.hpp"
+#include "terminal_account.hpp"
 #include "network/websocket_client.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
@@ -121,7 +122,7 @@ bool serve_relay(StopToken stop, const BridgeServices& services, const Json& ide
         if (status == network::WebSocketRecv::Timeout) continue;
         if (status != network::WebSocketRecv::Message) {
             const auto why = socket.close_reason();
-            if (events.refused && (why == "account" || why == "full")) events.refused(why);
+            if (events.refused && (why == "account" || why == "full" || why.rfind("blocked:",0) == 0)) events.refused(why);
             return ready;
         }
         last_input = now;
@@ -141,7 +142,11 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                          web::WebServer& server, const std::string& home, bool desktop) {
     constexpr auto scope = Database::Scope::LocalNetwork;
     MobileJobs jobs; // Outlives every connection below.
-    RelayPassKeeper keeper([&server](const std::string& host) { return server.relay_pass(host); });
+    // The desktop is signed in to its window, a daemon without one in the terminal.
+    TerminalAccount terminal(home);
+    RelayPassKeeper keeper([&server, &terminal, desktop](const std::string& host) {
+        return desktop ? server.relay_pass(host) : terminal.pass(host);
+    });
     std::string state;
     // Each distinct state once: a computer may stay offline for days.
     const auto note = [&state](const std::string& now, const std::string& reason = {}) {
@@ -172,15 +177,32 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                     local.announce({{"name",computer_name()}});
                     const auto identity = db.get("config");
                     // Accounts live at the standard relay, others are their owner's.
-                    keeper.want(flag(remote,"standard") ? text(identity,"host") : "");
-                    keeper.settle(stop,4s);
+                    const bool accounts = text(remote,"url") == standardRelay;
+                    keeper.want(accounts ? text(identity,"host") : "");
+                    if (accounts) {
+                        keeper.settle(stop,4s);
+                        const auto pass = keeper.current();
+                        if (pass.value.empty()) {
+                            const auto why = pass.blocked ? "blocked:" + std::to_string(*pass.blocked) : pass.signed_in ? "" : "account";
+                            if (why.empty()) note("unavailable","the account service does not answer");
+                            else {
+                                note("refused",why);
+                                local.refuse(why,now());
+                                lease.step_back(); // Another daemon may be the one that is signed in.
+                            }
+                            keeper.want("");
+                            if (stop.wait_for(1s)) return;
+                            continue;
+                        }
+                        local.belongs(pass_account(pass.value));
+                    }
                     RelayEvents events;
                     events.pass = [&keeper] { return keeper.current().value; };
                     events.refused = [&keeper, &note, &local](const std::string& why) {
                         note("refused",why);
-                        // Signed in, but the account service did not answer: that is
-                        // a matter of the network, as which the panel reports it.
-                        if (why == "full" || !keeper.current().signed_in) local.refuse(why,now());
+                        // Signed in, but the pass ran out and no other came: that is a
+                        // matter of the network, as which the panel reports it.
+                        if (why != "account" || !keeper.current().signed_in) local.refuse(why,now());
                     };
                     events.wanted = [&db, &local, &lease, &remote, &identity] {
                         const auto config = db.get("config");

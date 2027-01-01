@@ -4,6 +4,7 @@
 #include "daemon/mobile/phone_lease.hpp"
 #include "daemon/mobile/phones_cli.hpp"
 #include "daemon/mobile/qr_code.hpp"
+#include "daemon/mobile/terminal_account.hpp"
 #include "test_support/memory/memory_test_home.hpp"
 #include "utils/joining_thread.hpp"
 #include "workspace/workspace_registry.hpp"
@@ -106,6 +107,15 @@ protected:
     std::string data = (home.root() / ".acecode").string();
     std::ostringstream out;
     std::atomic<bool> stopped{false};
+    // 账号服务由脚本代答,不联网。
+    std::vector<std::pair<std::string, Json>> asked;
+    std::vector<std::string> tokens;
+    web::DesktopAccount::Reply service{200, Json::object()};
+    TerminalAccount account{data, [this](const std::string& path, const Json& body, const std::string& token) {
+        asked.push_back({path, body});
+        tokens.push_back(token);
+        return service;
+    }};
     PhoneTerminal terminal() {
         // 没人扫就会一直等。等过头算用例失败,不要挂住整组测试。
         const auto end = std::chrono::steady_clock::now() + 30s;
@@ -116,7 +126,7 @@ protected:
     }
     std::string phones(const std::vector<std::string>& arguments) {
         out.str("");
-        code = manage_phones(terminal(), arguments, home.workspace_cwd("project"));
+        code = manage_phones(terminal(), arguments, home.workspace_cwd("project"), account);
         return out.str();
     }
     int code = -1;
@@ -310,6 +320,82 @@ TEST_F(MobilePhones, ARefusedDesktopStepsAside) {
     EXPECT_FALSE(desktop.take());
     EXPECT_FALSE(plain.take());
     EXPECT_TRUE(desktop.take());
+}
+// 场景:没有界面的电脑第一次配对,先登录:第一次粘错授权码,第二次带着空格和换行粘对。
+// 期望:给出的网址带本次的校验值,错了换一个新网址再来;登录只存下中继用的令牌,屏幕上不出现它;输入结束就放弃。
+TEST_F(MobilePhones, SignsInFromTheTerminal) {
+    const std::string token = "acm_" + std::string(43, 't');
+    std::vector<std::string> lines{"wrong", "  right\r\n"};
+    size_t given = 0;
+    const auto ask = [&]() -> std::optional<std::string> {
+        if (given == lines.size()) return std::nullopt;
+        service = given ? web::DesktopAccount::Reply{200, {{"relay_token", token}, {"account", {{"username", "ace"}}}}}
+                       : web::DesktopAccount::Reply{401, {{"error", "invalid_grant"}}};
+        return lines[given++];
+    };
+    EXPECT_TRUE(account.name().empty());
+    EXPECT_EQ(sign_in(terminal(), account, ask), 0);
+    EXPECT_EQ(account.name(), "ace");
+    ASSERT_EQ(asked.size(), 2u);
+    for (const auto& [path, body] : asked) {
+        EXPECT_EQ(path, "token");
+        EXPECT_EQ(text(body, "redirect_uri"), "urn:acecode:terminal");
+        EXPECT_NE(out.str().find("code_challenge=" + web::DesktopAccount::challenge(text(body, "code_verifier"))), std::string::npos);
+    }
+    EXPECT_EQ(text(asked[1].second, "code"), "right");
+    EXPECT_NE(text(asked[0].second, "code_verifier"), text(asked[1].second, "code_verifier"));
+    EXPECT_EQ(out.str().find(token), std::string::npos);
+    EXPECT_EQ(sign_in(terminal(), account, ask), 1);
+
+    // 列表里看得到账号;退出登录后令牌作废,本机也不留。
+    EXPECT_NE(phones({}).find("ace"), std::string::npos);
+    service = {204, Json()};
+    phones({"logout"});
+    EXPECT_EQ(code, 0);
+    EXPECT_EQ(asked.back().first, "revoke");
+    EXPECT_EQ(text(asked.back().second, "refresh_token"), token);
+    EXPECT_TRUE(account.name().empty());
+}
+
+// 场景:账号服务连不上时粘贴授权码。
+// 期望:报错而不是说授权码不对,也不当成已登录。
+TEST_F(MobilePhones, TellsAnOutageFromAWrongCode) {
+    account.page();
+    service = {0, Json()};
+    EXPECT_THROW(account.redeem("code"), std::runtime_error);
+    EXPECT_TRUE(account.name().empty());
+}
+
+// 场景:后台线程反复来要中继凭证:没登录、正常、到期一半、服务不通、被管理员停用又恢复、在别处被退出登录。
+// 期望:没登录不联网;凭证到一半才换,换不到就用到到期;停用时不给凭证并带上恢复时间,每分钟再问;令牌失效后本机的登录也清掉。
+TEST_F(MobilePhones, KeepsAPassForTheRelay) {
+    EXPECT_FALSE(account.pass("pc", 0).signed_in);
+    EXPECT_TRUE(asked.empty());
+    const std::string token = "acm_" + std::string(43, 't');
+    service = {200, {{"relay_token", token}, {"account", {{"username", "ace"}}}}};
+    account.page();
+    ASSERT_TRUE(account.redeem("code"));
+    asked.clear();
+    service = {200, {{"pass", "one"}, {"expires_in", 1000}}};
+    EXPECT_EQ(account.pass("pc", 1000).value, "one");
+    EXPECT_EQ(tokens.back(), token);
+    EXPECT_EQ(account.pass("pc", 1499).value, "one");
+    EXPECT_EQ(asked.size(), 1u);
+    service = {0, Json()};
+    EXPECT_EQ(account.pass("pc", 1500).value, "one");
+    EXPECT_EQ(account.pass("pc", 1559).value, "one");
+    EXPECT_EQ(asked.size(), 2u);
+    const auto late = account.pass("pc", 2000);
+    EXPECT_TRUE(late.signed_in && late.value.empty() && !late.blocked);
+    service = {403, {{"error", "blocked"}, {"until", 5000}}};
+    EXPECT_EQ(account.pass("pc", 2060).blocked, 5000);
+    service = {200, {{"pass", "two"}, {"expires_in", 1000}}};
+    EXPECT_EQ(account.pass("pc", 2119).blocked, 5000);
+    const auto back = account.pass("pc", 2120);
+    EXPECT_TRUE(back.value == "two" && !back.blocked);
+    service = {401, Json::object()};
+    EXPECT_FALSE(account.pass("pc", 2620).signed_in);
+    EXPECT_TRUE(account.name().empty());
 }
 } // namespace
 } // namespace acecode::daemon

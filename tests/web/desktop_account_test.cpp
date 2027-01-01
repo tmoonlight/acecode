@@ -248,7 +248,7 @@ std::shared_ptr<DesktopAccount> process(const std::shared_ptr<FakeAccountService
 TEST(DesktopAccount, RelayPassUsesTheLoginWithoutTouchingIt) {
     auto service = std::make_shared<FakeAccountService>();
     int asked = 0;
-    bool reachable = true;
+    bool reachable = true, blocked = false;
     std::string sent;
     auto account = std::make_shared<DesktopAccount>(15433,
         [&, service](const std::string& path, const Json& body, const std::string& token) -> DesktopAccount::Reply {
@@ -257,6 +257,7 @@ TEST(DesktopAccount, RelayPassUsesTheLoginWithoutTouchingIt) {
             sent = token;
             if (!reachable) return {0, {}};
             if (token != service->access) return {401, {}};
+            if (blocked) return {403, {{"error", "blocked"}, {"until", 9000}}};
             return {200, {{"pass", body.at("host").get<std::string>() + "#" + std::to_string(asked)}, {"expires_in", 1000}}};
         },
         [service]() -> std::optional<std::string> { return service->vault; },
@@ -308,9 +309,19 @@ TEST(DesktopAccount, RelayPassUsesTheLoginWithoutTouchingIt) {
     service->now += std::chrono::hours(2);
     account->command("sync");
     EXPECT_EQ(account->relay_pass("other", 3402).value, "other#8");
+
+    // 管理员停用了这个账号:不再给凭证,说明到什么时候;恢复后一分钟内换到新的。
+    blocked = true;
+    const auto out = account->relay_pass("other", 3902);
+    EXPECT_TRUE(out.signed_in && out.value.empty());
+    EXPECT_EQ(out.blocked, 9000);
+    blocked = false;
+    EXPECT_EQ(account->relay_pass("other", 3961).blocked, 9000);
+    const auto back = account->relay_pass("other", 3962);
+    EXPECT_TRUE(back.value == "other#10" && !back.blocked);
     account->command("logout");
-    EXPECT_FALSE(account->relay_pass("other", 3403).signed_in);
-    EXPECT_EQ(asked, 8);
+    EXPECT_FALSE(account->relay_pass("other", 3963).signed_in);
+    EXPECT_EQ(asked, 10);
 }
 
 TEST(DesktopAccount, ManagedGptChatDefaultsAreScopedToTheAccountCatalog) {
