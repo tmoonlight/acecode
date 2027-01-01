@@ -4,7 +4,7 @@
 
 ## 准备
 
-- **电脑**：带手机连接的 ACECode，支持 Linux、macOS 和 Windows。运行 `acecode daemon --help`，列表里有 `pair` 就可以用。
+- **电脑**：1.0.70 之后的正式版，支持 Linux、macOS 和 Windows。运行 `acecode daemon --help`，列表里有 `pair` 就可以用。
 - **手机**：安卓 0.4.0 或 iPhone 0.1.0 第 14 版，以及更新的版本。
 - **网络**：电脑能访问外网。手机在家或在外都可以，电脑不用开放端口。
 

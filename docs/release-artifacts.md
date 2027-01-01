@@ -33,11 +33,20 @@ macOS 更新 ZIP 的运行时与资源只保存在 `ACECode.app` 中。根目录
 
 本地可运行 `python tests/scripts/verify_release_assets_test.py` 验证缺包、空包、重复包和错误版本的阻断逻辑；macOS CI 另验证签名、公证、安装器布局与打包脚本。
 
+## 手机连接
+
+每个正式包都带手机连接（桌面版侧栏的手机图标、各平台的 `acecode daemon pair`），`package.yml` 的两个构建任务都打开 `ACECODE_ENABLE_MOBILE_REMOTE`。
+
+- 主机部分在私有仓库 `acecode-mobile`，用只读钥匙取，放在 Actions Secret `ACECODE_MOBILE_DEPLOY_KEY`。缺钥匙时流程第一步就失败，不会打出不带手机连接的包。钥匙由项目负责人在 `acecode-mobile` 里运行 `pwsh scripts/upload-signing.ps1 desktop` 上传或更换。
+- 提交钉在 `package.yml` 的 `ACECODE_MOBILE_REVISION`。改了那边的 `host` 或 `core`，先推到 GitHub，再更新这一行，否则正式包用的还是旧的。
+- 编完由 `scripts/verify_phone_support.sh` 到程序里核对，没编进去就停止。漏编时程序照常能跑，只是少了图标，不查发现不了。
+- 在本机打的包（快速版本）不经过这个流程，配置时要自己加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`，打完用同一个脚本检查。
+
 ## 内部包
 
 给自己人用、不发布的包在配置时加 `-DACECODE_VERSION_LABEL=inner`，程序里显示 `1.0.69+inner`，文件名也带 `inner`。
 版本比较忽略「+」后面的部分，所以它与同号正式版算同一个版本；出了更高的正式版仍会提示更新，更新后就变回正式版。
 正式发布不传这个选项，`package.yml` 与标签检查只看 `CMakeLists.txt` 里的数字版本。
-要带手机连接时再加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`，Mac 和 Windows 都可以。
+要带手机连接时同样加 `-DACECODE_ENABLE_MOBILE_REMOTE=ON`。
 用单独的新构建目录，不要借用正式打包的目录：标识会留在 CMake 缓存里带进下一次正式包。Windows 的旧构建目录还可能没记下头文件依赖，
 改了头文件也不重编，程序会崩溃：`ninja -t deps` 里大片 `#deps 0` 就是这种情况，换新目录全量编译（正常只有几十个生成文件是 0）。

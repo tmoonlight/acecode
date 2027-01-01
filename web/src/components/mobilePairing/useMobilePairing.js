@@ -1,50 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 
-export function useRemoteAvailable() {
-  const [available, setAvailable] = useState(false);
-  useEffect(() => {
-    if (typeof window.aceDesktop_mobilePairing !== 'function') return;
-    let active;
-    const offline = () => {
-      active?.abort();
-      active = null;
-      setAvailable(false);
-    };
-    const probe = async () => {
-      if (!navigator.onLine) return offline();
-      active?.abort();
-      const request = new AbortController();
-      active = request;
-      const timeout = setTimeout(() => request.abort(), 4500);
-      try {
-        const response = await fetch('https://acecode.cc/', {
-          method: 'HEAD', cache: 'no-store', credentials: 'omit',
-          redirect: 'error', referrerPolicy: 'no-referrer', signal: request.signal,
-        });
-        if (active === request) setAvailable(response.ok && !request.signal.aborted);
-      } catch {
-        if (active === request) setAvailable(false);
-      } finally {
-        clearTimeout(timeout);
-      }
-    };
-    void probe();
-    const timer = setInterval(probe, 60000);
-    window.addEventListener('online', probe);
-    window.addEventListener('offline', offline);
-    window.addEventListener('focus', probe);
-    return () => {
-      active?.abort();
-      active = null;
-      clearInterval(timer);
-      window.removeEventListener('online', probe);
-      window.removeEventListener('offline', offline);
-      window.removeEventListener('focus', probe);
-    };
-  }, []);
-  return available;
-}
-
 // Keep bridge mutations ordered even across a close/reopen.
 let pending = Promise.resolve();
 function request(args) {

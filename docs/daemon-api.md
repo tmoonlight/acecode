@@ -92,11 +92,15 @@ way within a second (`mobile/desktop.lock`, `phone_lease.cpp`) and takes over
 when the desktop is closed. A daemon with `--dangerous` answers none, and a
 Windows service keeps its data elsewhere and cannot be paired yet.
 
-The commands exist in builds with `ACECODE_ENABLE_MOBILE_REMOTE` only.
+The commands exist in builds with `ACECODE_ENABLE_MOBILE_REMOTE` only. Every
+official package after 1.0.70 has them.
 
 ### Optional iPhone session transport
 
-The build option `ACECODE_ENABLE_MOBILE_REMOTE` (macOS, Linux and Windows) is off by default.
+The build option `ACECODE_ENABLE_MOBILE_REMOTE` (macOS, Linux and Windows) is off by default
+in the source and on in every official package after 1.0.70, see [release-artifacts.md](release-artifacts.md).
+The desktop sidebar shows the phone button under the same condition as the sign-in entry
+of its menu: `available` of the last account sync, that is, the daemon reached acecode.cc.
 Enabling it requires the sibling `acecode-mobile` checkout and its verified
 dependencies. A daemon can serve a local invitation without
 a relay. The desktop bridge issues a single-use 180-second invitation for a

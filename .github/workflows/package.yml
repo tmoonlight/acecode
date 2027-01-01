@@ -19,6 +19,11 @@ on:
 permissions:
   contents: write
 
+env:
+  # 每个包都带手机连接,主机部分在私有仓库 acecode-mobile。钉住提交,同一个标签重打结果不变;
+  # 改了那边的 host 或 core,推送后要把这里一起更新。
+  ACECODE_MOBILE_REVISION: c02859d508d2a7b9db9a533e21d25f3257f437d6
+
 concurrency:
   group: package-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -28,6 +33,16 @@ jobs:
     name: web-dist
     runs-on: ubuntu-latest
     steps:
+      - name: Check phone module key
+        shell: bash
+        env:
+          ACECODE_MOBILE_DEPLOY_KEY: ${{ secrets.ACECODE_MOBILE_DEPLOY_KEY }}
+        run: |
+          if [ -z "$ACECODE_MOBILE_DEPLOY_KEY" ]; then
+            echo "::error::Every package includes phone support. Secret ACECODE_MOBILE_DEPLOY_KEY is missing: run 'pwsh scripts/upload-signing.ps1 desktop' in acecode-mobile"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -162,6 +177,19 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Checkout phone module
+        uses: actions/checkout@v4
+        with:
+          repository: tmoonlight/acecode-mobile
+          ref: ${{ env.ACECODE_MOBILE_REVISION }}
+          ssh-key: ${{ secrets.ACECODE_MOBILE_DEPLOY_KEY }}
+          persist-credentials: false
+          path: acecode-mobile
+
+      - name: Fetch phone module dependencies
+        shell: bash
+        run: bash acecode-mobile/scripts/dependencies.sh
+
       - name: Resolve package version
         id: package-version
         shell: bash
@@ -291,6 +319,8 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="${{ matrix.triplet }}" \
             -DBUILD_TESTING=OFF \
+            -DACECODE_ENABLE_MOBILE_REMOTE=ON \
+            -DACECODE_MOBILE_ROOT=acecode-mobile \
             ${{ matrix.cmake_extra_args }}
 
       - name: Build
@@ -301,6 +331,10 @@ jobs:
         if: matrix.build_desktop
         shell: bash
         run: cmake --build build --config MinSizeRel --target acecode-desktop
+
+      - name: Verify phone support
+        shell: bash
+        run: bash scripts/verify_phone_support.sh build ${{ matrix.build_desktop }}
 
       - name: Build native Windows installer
         if: runner.os == 'Windows'
@@ -1013,6 +1047,15 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Checkout phone module
+        uses: actions/checkout@v4
+        with:
+          repository: tmoonlight/acecode-mobile
+          ref: ${{ env.ACECODE_MOBILE_REVISION }}
+          ssh-key: ${{ secrets.ACECODE_MOBILE_DEPLOY_KEY }}
+          persist-credentials: false
+          path: acecode-mobile
+
       - name: Install Deepin build dependencies
         shell: bash
         run: |
@@ -1050,6 +1093,10 @@ jobs:
           fi
           apt-get install -y --no-install-recommends "${packages[@]}"
           rm -rf /var/lib/apt/lists/*
+
+      - name: Fetch phone module dependencies
+        shell: bash
+        run: bash acecode-mobile/scripts/dependencies.sh
 
       - name: Set up CMake
         uses: jwlawson/actions-setup-cmake@v2
@@ -1091,6 +1138,8 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="${{ matrix.triplet }}" \
             -DBUILD_TESTING=OFF \
+            -DACECODE_ENABLE_MOBILE_REMOTE=ON \
+            -DACECODE_MOBILE_ROOT=acecode-mobile \
             -DCMAKE_SKIP_BUILD_RPATH=ON \
             ${{ matrix.cmake_extra_args }}
 
@@ -1102,6 +1151,10 @@ jobs:
         if: matrix.build_desktop
         shell: bash
         run: cmake --build build --config MinSizeRel --target acecode-desktop
+
+      - name: Verify phone support
+        shell: bash
+        run: bash scripts/verify_phone_support.sh build ${{ matrix.build_desktop }}
 
       - name: Verify Deepin ABI
         shell: bash

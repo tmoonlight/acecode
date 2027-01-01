@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { tr } from '../../i18n/index.js';
 import { qrSvgModel } from '../../lib/channelsSettings.js';
+import { DesktopAccountContext } from '../../lib/useDesktopAccount.js';
 import { AnchoredMenu } from '../AnchoredMenu.jsx';
 import { VsIcon } from '../Icon.jsx';
-import { useMobilePairing, useRemoteAvailable } from './useMobilePairing.js';
+import { useMobilePairing } from './useMobilePairing.js';
 
 const secondary = 'rounded-lg border border-border px-4 h-8 text-[13px] hover:bg-surface-hi disabled:opacity-50';
 const primary = 'rounded-lg bg-accent px-4 h-8 text-[13px] text-white hover:opacity-90 disabled:opacity-50';
@@ -84,7 +85,9 @@ function PairingPanel() {
 // 手机看到的就是电脑侧栏里的全部项目与任务。开关管所有手机:关掉立刻断开,再打开时配对过的手机不用重扫。
 export function MobilePairing({ onBeforeOpen }) {
   const anchorRef = useRef(null);
-  const available = useRemoteAvailable();
+  // 和快捷菜单里的「登录」同一个条件:后台连得上 acecode.cc。不要在这里另外探测。
+  const available = !!useContext(DesktopAccountContext)?.available
+    && typeof window.aceDesktop_mobilePairing === 'function';
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!available) setOpen(false); }, [available]);
   if (!available) return null;

@@ -9,3 +9,5 @@ assets/seed/hooks/**/hooks.json text eol=lf
 # cmd misses labels in batch files with LF-only line endings; keep CRLF in archives too.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# Run by bash on Windows too, which stops at a CR.
+scripts/verify_phone_support.sh text eol=lf

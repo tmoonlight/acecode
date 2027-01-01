@@ -42,9 +42,15 @@ try {
   }
   browser = await chromium.launch({ executablePath: process.env.ACE_CHROMIUM_EXECUTABLE, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
-  await page.route('https://acecode.cc/**', (route) => route.fulfill({ status: 200, body: '',
-    headers: { 'Access-Control-Allow-Origin': '*' } }));
+  // 图标和「登录」同一个条件:后台在账号接口里回答连不连得上 acecode.cc。由脚本代答,不碰真实登录。
+  const service = { available: false, asked: 0, direct: 0 };
+  await page.route(/\/api\/desktop\/account(\/|\?|$)/, (route) => {
+    service.asked += 1;
+    return route.fulfill({ json: { available: service.available, pending: false, account: null, persistent: true, error: '', revision: 0 } });
+  });
+  await page.route('https://acecode.cc/**', (route) => { service.direct += 1; return route.abort(); });
   await page.addInitScript(() => {
+    window.__ACECODE_DESKTOP_SHELL__ = true; // 只有桌面版才同步账号
     window.__pairing = [];
     const devices = [
       { ref: 'a', since: 1798500000, everything: true, projects: [] },
@@ -75,7 +81,25 @@ try {
   });
   await page.goto(base);
   const open = page.getByRole('button', { name: '手机远程控制' });
-  await open.waitFor({ timeout: 15000 });
+  // 触发场景:连不上 acecode.cc,随后恢复,再断开。期望行为:图标和快捷菜单里的登录一起没有、一起出现,页面不另外探测。
+  const menu = page.getByRole('button', { name: 'ACECode 快捷菜单' });
+  const login = page.getByRole('menuitem', { name: '登陆ACEModel账号' });
+  const visible = async (reachable) => {
+    service.available = reachable;
+    await menu.click(); // 打开菜单会重新同步一次
+    await login.waitFor({ state: reachable ? 'visible' : 'hidden', timeout: 15000 });
+    await open.waitFor({ state: reachable ? 'visible' : 'hidden', timeout: 5000 });
+    const both = [await login.count(), await open.count()];
+    await page.keyboard.press('Escape');
+    return both;
+  };
+  await menu.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  check('连不上时没有登录也没有手机图标', service.asked > 0 && String(await visible(false)) === '0,0');
+  check('连上后两个一起出现', String(await visible(true)) === '1,1');
+  check('又断开时两个一起消失', String(await visible(false)) === '0,0');
+  await visible(true);
+  check('页面不自己探测 acecode.cc', service.direct === 0, String(service.direct));
   await open.locator('xpath=..').screenshot({ path: path.join(artifacts, 'pairing-button.png') });
   await open.click();
   const panel = page.getByRole('dialog', { name: '手机配对' });
