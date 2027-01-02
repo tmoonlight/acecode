@@ -1,6 +1,7 @@
 #include "settings_mutations.hpp"
 #include "config/vocab/permission_mode.hpp"
 #include "model_provider_registry.hpp"
+#include "account_models.hpp"
 #include "saved_models_revision.hpp"
 
 #include <algorithm>
@@ -452,7 +453,7 @@ SettingsMutationResult set_default_model_setting(
                 [&name](const ModelProfile& profile) {
                     return profile.name == name;
                 });
-            if (found == cfg.saved_models.end()) {
+            if (found == cfg.saved_models.end() && !is_account_model_name(name)) {
                 not_found = true;
                 error = "model profile was not found";
                 return false;

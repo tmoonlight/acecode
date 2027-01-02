@@ -24,6 +24,10 @@ void TuiScreenHost::post_task(std::function<void()> task) { screen_.Post(std::mo
 void TuiScreenHost::exit() { screen_.Exit(); }
 std::string TuiScreenHost::get_selection() { return screen_.GetSelection(); }
 void TuiScreenHost::shift_selection(int dx, int dy) { screen_.ShiftSelection(dx, dy); }
+void TuiScreenHost::suspend(std::function<void()> work) {
+    screen_.WithRestoredIO(std::move(work))();
+    post_event(ftxui::Event::Custom);
+}
 int TuiScreenHost::dimx() const { return screen_.dimx(); }
 
 void TuiScreenHost::activate() {

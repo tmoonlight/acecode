@@ -61,11 +61,13 @@ Work directly from a project terminal with streaming responses, tool progress, s
 
 ### Terminal TUI
 
-Configure a model the first time you use ACECode:
+Sign in the first time you use ACECode. The models of your account are then ready to use:
 
 ```bash
-acecode configure
+acecode login
 ```
+
+To use a model of your own instead, run `acecode configure`.
 
 Start ACECode from the repository you want it to work in:
 
@@ -112,6 +114,7 @@ The best requests name the desired outcome, relevant files or constraints, and h
 | Command | Purpose |
 | --- | --- |
 | `/help` | Show the commands available in the installed version. |
+| `/login` | Sign in to ACECode and use the models of your account. |
 | `/model` | Inspect or switch the current model. |
 | `/resume` | Open the session picker. |
 | `/skills` | Open the Skills capability center. |

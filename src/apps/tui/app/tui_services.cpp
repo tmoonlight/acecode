@@ -5,6 +5,8 @@
 #include "hooks/hook_payload.hpp"
 #include "agent/hook_bridge/hook_events.hpp"
 #include "provider/cwd_model_override.hpp"
+#include "provider/auth/desktop_account.hpp"
+#include "config/saved_models_revision.hpp"
 #include "tool/tool_executor.hpp"
 #include "tool/tool_rewrites.hpp"
 #include "tool/mcp_manager.hpp"
@@ -38,6 +40,9 @@ bool TuiServices::initialize(const InteractiveCliOptions& cli, const std::string
         config.agent_loop.question_policy_cli = cli.question_policy;
         config.agent_loop.question_timeout_seconds_cli = cli.question_timeout_seconds;
     }
+    account = DesktopAccount::open();
+    account->restore();
+    publish_desktop_catalog(config, account->catalog());
     cwd_model_override = load_cwd_model_override(cwd);
     initial_model = initialize_tui_provider_runtime(config, cwd, cwd_model_override, model_binding, *hooks);
     tool_rewrites::load_and_apply(get_acecode_dir());

@@ -3,7 +3,6 @@
 #include "notifications.hpp"
 #include "phone_lease.hpp"
 #include "relay_pass.hpp"
-#include "terminal_account.hpp"
 #include "network/websocket_client.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
@@ -142,11 +141,7 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                          web::WebServer& server, const std::string& home, bool desktop) {
     constexpr auto scope = Database::Scope::LocalNetwork;
     MobileJobs jobs; // Outlives every connection below.
-    // The desktop is signed in to its window, a daemon without one in the terminal.
-    TerminalAccount terminal(home);
-    RelayPassKeeper keeper([&server, &terminal, desktop](const std::string& host) {
-        return desktop ? server.relay_pass(host) : terminal.pass(host);
-    });
+    RelayPassKeeper keeper([&server](const std::string& host) { return server.relay_pass(host); });
     std::string state;
     // Each distinct state once: a computer may stay offline for days.
     const auto note = [&state](const std::string& now, const std::string& reason = {}) {

@@ -8,7 +8,7 @@
 namespace acecode {
 struct InteractiveCliOptions;
 class HookManager; class ToolExecutor; class SkillRegistry; class MemoryRuntime;
-class McpManager; class SkillUsageStore; struct WorkspaceToolDeps;
+class McpManager; class DesktopAccount; class SkillUsageStore; struct WorkspaceToolDeps;
 class AgentBrowserStoreLifecycle; class TrajectoryMaintenance;
 namespace desktop { class WorkspaceRegistry; }
 }
@@ -22,6 +22,8 @@ public:
     bool initialize(const InteractiveCliOptions& cli, const std::string& cwd, const std::string& argv0_dir);
     // Declaration order preserves lifetime of dependencies retained by tools.
     std::unique_ptr<HookManager> hooks;
+    // Shared with requests that outlive the window; the catalog in config holds it weakly.
+    std::shared_ptr<DesktopAccount> account;
     AppConfig config;
     SessionModelBinding model_binding;
     std::unique_ptr<ToolExecutor> tools;

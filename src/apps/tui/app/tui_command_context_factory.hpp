@@ -3,6 +3,7 @@
 #include "tui/commands/command_registry.hpp"
 #include "utils/lifetime_token.hpp"
 namespace acecode::tui {
+class TuiAccount;
 class TuiCommandContextFactory final : public ICommandContextFactory {
 public:
     TuiCommandContextFactory(TuiState& state, AgentLoop& agent, SessionModelBinding& binding,
@@ -11,7 +12,7 @@ public:
         SkillRegistry& skills, MemoryRuntime& memory, CommandRegistry& commands,
         const std::string& cwd, ITurnSubmitter& submitter,
         SubagentHost* subagents, const std::unique_ptr<IFullScreenSurfaces>& surfaces,
-        std::function<void()> publish_config = {});
+        std::function<void()> publish_config = {}, TuiAccount* account = nullptr);
     CommandContext make(bool track_command_usage) override;
 private:
     void record_usage(const std::string& name);
@@ -35,6 +36,7 @@ private:
     // The concrete surface is created after the chat/frame components.
     const std::unique_ptr<IFullScreenSurfaces>& surfaces_;
     std::function<void()> publish_config_;
+    TuiAccount* account_;  // Nullable, borrowed.
     LifetimeToken lifetime_;
 };
 }

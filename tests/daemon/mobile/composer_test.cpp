@@ -2,6 +2,7 @@
 // 手机的输入框:模型与思考深度、斜杠命令与技能、@ 文件与会话、蜂群、专家、目标、上下文用量。
 // 这些都走网页用的同一批接口,这里验证手机拿到的选项、改动真的作用到会话上,以及授权范围之外的一律拿不到。
 #include "agent/agent_loop.hpp"
+#include "config/account_models.hpp"
 #include "session/session_manager.hpp"
 #include "session/session_serializer.hpp"
 #include "session/turn_timing.hpp"
@@ -83,6 +84,30 @@ TEST_F(MobileComposer, OffersWhatTheDesktopComposerOffers) {
     EXPECT_EQ(text(options.at("experts").at(0), "name"), "代码审查");
     EXPECT_EQ(options.dump().find("sk-never-leaves"), std::string::npos);
     EXPECT_EQ(options.dump().find("private-address"), std::string::npos);
+}
+
+// 触发场景:没有界面的电脑,config.json 里一个模型也没有,只登录了 ACECode 账号。
+// 期望行为:手机拿到账号的模型并标明来自账号,新会话默认用第一个;不带地址。
+// 回归:只有桌面版托管的后台才给出账号模型,扫码连上后手机提示「这台电脑还没有模型」。
+TEST_F(MobileComposer, OffersTheModelsOfTheAccountWithoutTheDesktop) {
+    std::ofstream(home.root() / "config.json") << Json{{"saved_models", Json::array()}}.dump();
+    auto catalog = std::make_shared<DesktopCatalog>();
+    for (const auto* model : {"aurora", "gpt-6-luna"}) {
+        ModelProfile entry;
+        entry.name = account_model_name(8, model); entry.provider = "openai"; entry.model = model;
+        entry.base_url = DesktopCatalog::endpoint;
+        catalog->profiles.push_back(entry);
+    }
+    config.saved_models.clear();
+    config.default_model_name.clear();
+    config.desktop_catalog = catalog;
+    SessionBridge bridge(services(), everything());
+    const auto options = ask(bridge, {{"type", "options"}, {"workspace", workspace}});
+    ASSERT_EQ(options.at("models").size(), 2u) << options.dump();
+    EXPECT_EQ(text(options.at("models").at(0), "name"), "(acecode:8) aurora");
+    EXPECT_TRUE(flag(options.at("models").at(0), "account"));
+    EXPECT_EQ(text(options, "model"), "(acecode:8) aurora");
+    EXPECT_EQ(options.dump().find("acecode.cc"), std::string::npos);
 }
 
 // 触发场景:在手机上给打开着的会话换模型、调思考深度、绑定和取消专家。

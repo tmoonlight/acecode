@@ -1,5 +1,5 @@
 #include "web/desktop_account_callback.hpp"
-#include "web/handlers/desktop_account.hpp"
+#include "provider/auth/desktop_account.hpp"
 #include "web/handlers/image_generation_handler.hpp"
 #include "web/handlers/models_handler.hpp"
 #include "config/saved_models_revision.hpp"

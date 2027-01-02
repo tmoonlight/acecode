@@ -86,6 +86,7 @@ void cmd_init(CommandContext& ctx, const std::string& /*args*/) {
 // comprehensive auth probe — false positives just reach AgentLoop which
 // surfaces the HTTP error normally. Rationale in design.md D4.
 bool has_usable_init_provider(const AppConfig& cfg) {
+    if (cfg.saved_models.empty() && cfg.desktop_catalog) return !cfg.desktop_catalog->profiles.empty();
     if (cfg.provider == "copilot") {
         // Background token refresh handles validity; treat as usable if chosen.
         return true;

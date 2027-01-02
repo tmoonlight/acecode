@@ -11,26 +11,22 @@
 
 ## 开启
 
-1. 第一次使用先配好模型。
-
-   ```sh
-   acecode configure
-   ```
-
-2. 进入要让手机操作的项目文件夹，显示二维码。
+1. 进入要让手机操作的项目文件夹，显示二维码。
 
    ```sh
    cd ~/my-project
    acecode daemon pair
    ```
 
-   后台没有运行时会自动启动。
+   后台没有运行时会自动启动。只用手机扫码无需开放 Web 端口。
 
-3. 第一次会先要求登录。在任意一台设备的浏览器里打开终端显示的网址，登录并授权，再把页面上的授权码粘贴回终端。以后不用再登录。
+   如果还要从局域网访问 Web，可用 `acecode daemon pair --bind=192.168.1.20 --port=12399`，把示例 IP 换成本机网卡地址。已有后台的监听地址必须与 `--bind` 一致，省略该参数可直接复用。该参数只控制 Web 监听，不改变手机中继或手机直连的地址。
 
-   这个登录只用来连接手机，不会动用账号余额。
+2. 第一次会先要求登录。在任意一台设备的浏览器里打开终端显示的网址，登录并授权，再把页面上的授权码粘贴回终端。以后不用再登录。
 
-4. 在手机上打开 ACECode，点「扫描配对码」，对准终端里的二维码。
+   这和桌面版是同一个登录，账号里的模型直接可用，对话和生图使用账号余额。想用自己的模型，运行 `acecode configure` 添加。
+
+3. 在手机上打开 ACECode，点「扫描配对码」，对准终端里的二维码。
 
 终端显示「已配对」（英文系统显示 Paired）就完成了。可以关掉终端，后台会继续运行。
 
@@ -46,7 +42,8 @@
 | 撤销一台手机 | `acecode daemon phones remove <编号>` |
 | 断开所有手机 | `acecode daemon phones off` |
 | 恢复连接，不用重扫 | `acecode daemon phones on` |
-| 退出登录，手机马上断开 | `acecode daemon phones logout` |
+| 登录，或查看登录的是谁 | `acecode login` |
+| 退出登录，手机马上断开，账号的模型也不能再用 | `acecode logout` |
 | 查看后台是否在运行 | `acecode daemon status` |
 | 停止后台 | `acecode daemon stop` |
 
@@ -86,13 +83,13 @@ loginctl enable-linger "$USER"
 | 后台是用 --yolo 启动的<br>The daemon runs with --yolo | 运行 `acecode daemon stop`，再运行 `acecode daemon pair` |
 | 正在运行的后台不支持手机连接<br>The running daemon knows no phones | 后台是旧版本启动的，处理方法同上 |
 | 后台是以 Windows 服务运行的<br>The daemon runs as a Windows service | 服务方式还不支持。停掉服务，再运行 `acecode daemon pair` |
-| 请先登录 ACECode 账号<br>Sign in to ACECode first | 桌面版开着时在桌面版里登录，没开就再运行一次 `acecode daemon pair` |
+| 请先登录 ACECode 账号<br>Sign in to ACECode first | 运行 `acecode login` |
 | 授权码不对或已过期<br>This code is wrong or too old | 授权码十分钟内有效、只能用一次。用终端里新显示的网址重新授权 |
 | 此账号的手机连接已被停用<br>Phone access of this account is suspended | 被管理员停用，到提示的时间自动恢复，没有时间的要联系管理员 |
 | 二维码只能显示在终端里<br>The code can only be shown in a terminal | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |
 
 - **二维码显示不完整或扫不出来**：把终端放大到至少 60 列、30 行，再运行一次。窗口小于这个尺寸时二维码会缩小一半，有些字体下不好扫。
 - **手机上没有项目**：在项目文件夹里运行 `acecode daemon phones add`。
-- **没有可选的模型**：桌面版账号自带的模型在这里用不了，用 `acecode configure` 添加。
+- **没有可选的模型**：运行 `acecode login`，看有没有登录、账号里有几个模型。1.0.72 的登录只能连手机，升级后要重新登录一次。
 - **指令找不到后台**：用启动后台的同一个系统账户运行，不要一个用 `sudo`、一个不用。
 - **同一台电脑也开着桌面版**：手机会连到桌面版，桌面版关掉后自动换回来。

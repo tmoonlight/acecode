@@ -13,6 +13,8 @@
 #include "headless_name_selection.hpp"
 
 #include "config/config.hpp"
+#include "config/account_models.hpp"
+#include "provider/auth/desktop_account.hpp"
 #include "tool/mcp_runtime.hpp"
 #include "workspace/workspace_registry.hpp"
 #include "hooks/hook_config.hpp"
@@ -393,12 +395,17 @@ int run_print_mode(const HeadlessCliOptions& opts) {
         }
     }
 
+    // 登录着的账号:模型列表用存下来的那份,令牌到发请求时才取。
+    const auto account = DesktopAccount::open();
+    account->restore();
+    cfg.desktop_catalog = account->catalog();
+
     // --model:显式校验命名 profile 存在。registry 内部对未知名是"警告 +
     // 回退默认"的宽松语义,脚本场景下静默换模型是坑,这里收紧成硬错误。
     if (!opts.model_name.empty()) {
         bool found = false;
         std::string names;
-        for (const auto& m : cfg.saved_models) {
+        for (const auto& m : available_models(cfg)) {
             if (m.name == opts.model_name) { found = true; break; }
             if (!names.empty()) names += ", ";
             names += m.name;

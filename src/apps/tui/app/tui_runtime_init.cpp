@@ -3,6 +3,7 @@
 #include "tui/theme_palette.hpp"
 #include "platform/terminal/terminal_theme_detect.hpp"
 #include "environment/bootstrap.hpp"
+#include "config/account_models.hpp"
 #include "config/mcp_config.hpp"
 #include "hooks/hook_config.hpp"
 #include "hooks/hook_manager.hpp"
@@ -158,12 +159,13 @@ ModelProfile initialize_tui_provider_runtime(
         SessionModelResolvedTarget resolved;
         resolved.revision = revision;
         resolved.config = snapshot;
+        const auto models = available_models(*snapshot);
         const auto found = std::find_if(
-            snapshot->saved_models.begin(), snapshot->saved_models.end(),
+            models.begin(), models.end(),
             [&name](const ModelProfile& profile) {
                 return profile.name == name;
             });
-        if (found != snapshot->saved_models.end()) {
+        if (found != models.end()) {
             resolved.profile = *found;
             resolved.state = session_model_state_from_profile(*snapshot, *found);
         }

@@ -1,5 +1,5 @@
 #include "web/server_impl.hpp"
-#include "web/handlers/desktop_account.hpp"
+#include "provider/auth/desktop_account.hpp"
 
 #include "platform/locale.hpp"
 #include "provider/provider_factory.hpp"

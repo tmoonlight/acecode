@@ -32,7 +32,7 @@ void RelayPassKeeper::keep(State& state, StopToken stop) {
             round = state.round;
         }
         if (!host.empty()) {
-            web::RelayPass pass;
+            RelayPass pass;
             try { pass = state.ask(host); } catch (...) {}
             std::lock_guard<std::mutex> lock(state.lock);
             if (round == state.round) {
@@ -54,7 +54,7 @@ void RelayPassKeeper::want(const std::string& host) {
     state_->asked = host.empty();
 }
 
-web::RelayPass RelayPassKeeper::current() const {
+RelayPass RelayPassKeeper::current() const {
     std::lock_guard<std::mutex> lock(state_->lock);
     return state_->pass;
 }

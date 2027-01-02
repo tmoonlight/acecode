@@ -732,6 +732,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     ReapingThreadSet connector_first_start_threads;
     JoiningThread desktop_owner_monitor;
     JoiningThread watcher;
+    JoiningThread account_sync;
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
     MobileHost mobile(registry, client, server, get_acecode_dir(), opts.dangerous, opts.desktop_managed);
 #endif
@@ -744,6 +745,8 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
             mobile.stop();
 #endif
+            account_sync.request_stop();
+            account_sync.join();
             remote_web_proxy.stop();
             break;
         case DaemonShutdownStep::ConnectorWorkers:
@@ -909,6 +912,19 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
             }
         }
     }, opts.native_folder_picker_enabled);
+
+    // 桌面版的账号由页面同步。没有页面的后台自己来,手机、定时任务和消息通道才有账号的模型。
+    if (!opts.desktop_managed) {
+        account_sync = JoiningThread([&server](StopToken stop) {
+            auto pause = std::chrono::seconds(30);
+            constexpr auto longest = std::chrono::seconds(300);
+            do {
+                bool reached = false;
+                try { reached = server.sync_account(); } catch (...) {}
+                pause = reached ? longest : (std::min)(pause * 2, longest);
+            } while (!stop.wait_for(pause));
+        });
+    }
 
     channel_runtime.start();
     im_channels->start();

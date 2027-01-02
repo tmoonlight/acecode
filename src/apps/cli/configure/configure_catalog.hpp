@@ -11,6 +11,7 @@
 namespace acecode {
 
 enum class ConfigureProviderKind {
+    Account,
     CustomOpenAI,
     CustomAnthropic,
     Copilot,
@@ -28,7 +29,7 @@ struct ConfigureProviderChoice {
     const ProviderEntry* catalog_provider = nullptr;
 };
 
-// Build the single provider list shown by `acecode configure`: custom OpenAI,
+// Build the single provider list shown by `acecode configure`: the ACECode account, custom OpenAI,
 // custom Anthropic, built-in ACEModel, managed Copilot, then models.dev
 // presets. Raw acemodel/github-copilot rows are omitted because the built-in
 // and managed presets own those identities.
@@ -36,8 +37,8 @@ std::vector<ConfigureProviderChoice> build_configure_provider_choices(
     const std::vector<const ProviderEntry*>& catalog_providers);
 
 // Resolve the initial highlight from the currently configured runtime
-// provider. Unknown/unconfigured providers fall back to the managed Copilot
-// row, preserving the old wizard default.
+// provider. Unknown/unconfigured providers fall back to the ACECode account,
+// which needs nothing but a browser.
 std::size_t default_configure_provider_index(
     const AppConfig& cfg,
     const std::vector<ConfigureProviderChoice>& choices);

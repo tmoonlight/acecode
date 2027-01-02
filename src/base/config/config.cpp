@@ -1,6 +1,7 @@
 #include "config.hpp"
 
 #include "config/vocab/permission_mode.hpp"
+#include "account_models.hpp"
 #include "config_recovery.hpp"
 #include "config_mutation.hpp"
 #include "mcp_config.hpp"
@@ -655,11 +656,16 @@ static void write_default_config(const std::string& config_path) {
     }
 }
 
+// For a configuration without models. One of the account is none of its business.
+static bool names_missing_default(const AppConfig& cfg) {
+    return !cfg.default_model_name.empty() && !is_account_model_name(cfg.default_model_name);
+}
+
 static void synthesize_legacy_saved_model_if_needed(AppConfig& cfg,
                                                     bool saved_models_key_present) {
     if (!cfg.saved_models.empty()) return;
     if (saved_models_key_present) {
-        if (!cfg.default_model_name.empty()) {
+        if (names_missing_default(cfg)) {
             LOG_WARN("[config] default_model_name ignored because saved_models is empty: " +
                      cfg.default_model_name);
             cfg.default_model_name.clear();
@@ -678,7 +684,7 @@ static void synthesize_legacy_saved_model_if_needed(AppConfig& cfg,
         return;
     }
 
-    if (!cfg.default_model_name.empty()) {
+    if (names_missing_default(cfg)) {
         LOG_WARN("[config] default_model_name ignored because saved_models is empty: " +
                  cfg.default_model_name);
         cfg.default_model_name.clear();
@@ -711,6 +717,10 @@ void sanitize_disabled_model_providers(AppConfig& cfg) {
     }
 
     if (cfg.saved_models.empty()) {
+        if (provider_was_disabled) cfg.provider.clear();
+        return;
+    }
+    if (is_account_model_name(cfg.default_model_name)) {
         if (provider_was_disabled) cfg.provider.clear();
         return;
     }
@@ -1845,7 +1855,7 @@ static AppConfig load_config_from_path_once(
             if (j.contains("default_model_name") && j["default_model_name"].is_string()) {
                 cfg.default_model_name = j["default_model_name"].get<std::string>();
             }
-            if (!cfg.default_model_name.empty() &&
+            if (names_missing_default(cfg) &&
                 !cfg.saved_models.empty() &&
                 find_profile_by_name(cfg.saved_models, cfg.default_model_name) == nullptr) {
                 const std::string stale_default_name = cfg.default_model_name;
@@ -1909,7 +1919,7 @@ static AppConfig load_config_from_path_once(
             fatal_config_value("saved_models validation failure: " + err);
         }
         sanitize_disabled_model_providers(persisted_cfg);
-    } else if (!persisted_cfg.default_model_name.empty()) {
+    } else if (names_missing_default(persisted_cfg)) {
         LOG_WARN("[config] default_model_name ignored because saved_models is empty: " +
                  persisted_cfg.default_model_name);
         persisted_cfg.default_model_name.clear();
@@ -1991,7 +2001,7 @@ static AppConfig load_config_from_path_once(
                 "runtime saved_models validation failure: " + err);
         }
         sanitize_disabled_model_providers(cfg);
-    } else if (!cfg.default_model_name.empty()) {
+    } else if (names_missing_default(cfg)) {
         LOG_WARN("[config] default_model_name ignored because saved_models is empty: " +
                  cfg.default_model_name);
         cfg.default_model_name.clear();

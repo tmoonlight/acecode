@@ -90,8 +90,14 @@ std::string format_provider_row(const ProviderEntry& p) {
 std::vector<ConfigureProviderChoice> build_configure_provider_choices(
     const std::vector<const ProviderEntry*>& catalog_providers) {
     std::vector<ConfigureProviderChoice> choices;
-    choices.reserve(catalog_providers.size() + 4);
+    choices.reserve(catalog_providers.size() + 5);
 
+    choices.push_back({
+        ConfigureProviderKind::Account,
+        "ACECode account",
+        "Sign in with a browser, no key needed",
+        nullptr,
+    });
     choices.push_back({
         ConfigureProviderKind::CustomOpenAI,
         "Custom OpenAI-compatible API",
@@ -166,7 +172,7 @@ std::size_t default_configure_provider_index(
     if (cfg.provider == "copilot") {
         return find_kind(ConfigureProviderKind::Copilot).value_or(0);
     }
-    return find_kind(ConfigureProviderKind::Copilot).value_or(0);
+    return find_kind(ConfigureProviderKind::Account).value_or(0);
 }
 
 std::optional<std::size_t> run_configure_provider_picker(

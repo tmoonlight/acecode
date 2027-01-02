@@ -122,8 +122,12 @@ Json SessionBridge::options(const Json& request) {
                 {"detail",presentation::one_line(profession.empty() ? text(item,"description") : profession,200)}});
         }
     }
+    // What a new session starts with, also when the chosen one is gone or nobody chose.
+    auto model = text(preferred,"last_selected_model",text(preferred,"name"));
+    if (!models.empty() && std::none_of(models.begin(),models.end(),
+            [&model](const Json& row) { return text(row,"name") == model; })) model = text(models.front(),"name");
     return {{"type","options"},{"workspace",workspace},{"models",std::move(models)},{"commands",std::move(commands)},
-            {"experts",std::move(experts)},{"model",text(preferred,"last_selected_model",text(preferred,"name"))}};
+            {"experts",std::move(experts)},{"model",std::move(model)}};
 }
 
 // Files below the session's directory and other sessions, for "@".

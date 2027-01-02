@@ -186,14 +186,14 @@ TEST(ModelsHandler, ModelStateToJsonIncludesDeletedFlag) {
 
 using acecode::SavedModelDraft;
 using acecode::SavedModelEditError;
-using acecode::web::apply_acemodel_context_fallbacks;
+using acecode::apply_acemodel_context_fallbacks;
 using acecode::web::http_status_for_edit_error;
 using acecode::web::model_probe_connection_fingerprint;
 using acecode::web::model_probe_capabilities;
 using acecode::web::ModelProbeRequest;
 using acecode::web::parse_model_probe_request;
-using acecode::web::parse_openai_model_ids;
-using acecode::web::parse_openai_models;
+using acecode::parse_openai_model_ids;
+using acecode::parse_openai_models;
 using acecode::web::parse_model_draft;
 using acecode::web::profile_to_json;
 

@@ -1,42 +1,26 @@
 #include "web/server_impl.hpp"
 #include "web/desktop_account_callback.hpp"
-#include "web/handlers/desktop_account.hpp"
+#include "provider/auth/desktop_account.hpp"
 #include "config/saved_models_revision.hpp"
 
 namespace acecode::web {
 
 RelayPass WebServer::relay_pass(const std::string& host) {
-    return impl_->desktop_account ? impl_->desktop_account->relay_pass(host) : RelayPass{};
+    return impl_->desktop_account->relay_pass(host);
+}
+
+bool WebServer::sync_account() {
+    // The last known models come back before the network is asked.
+    impl_->desktop_account->restore();
+    impl_->publish_desktop_account();
+    const auto state = impl_->desktop_account->command("refresh");
+    impl_->publish_desktop_account();
+    return state.at("error") != "offline";
 }
 
 void WebServer::Impl::register_desktop_account() {
-    desktop_account = std::make_shared<DesktopAccount>(runtime_port);
-    desktop_account->use_catalog_cache(path_to_utf8(
-        path_from_utf8(get_acecode_dir()) / "cache" / "desktop-models.json"));
-    // Serialize snapshot publication across status polls and browser callbacks.
-    // No network operation runs with the app configuration lock held.
-    auto publication = std::make_shared<std::mutex>(); // shared by both route closures
-    const auto publish = [this, publication] {
-        std::lock_guard<std::mutex> serial(*publication);
-        auto catalog = desktop_account->catalog();
-        {
-            std::unique_lock<std::shared_mutex> lock(app_config_mu);
-            if (!deps.app_config || deps.app_config->desktop_catalog == catalog) return;
-            publish_desktop_catalog(*deps.app_config, std::move(catalog));
-            refresh_image_generation_tool_locked();
-        }
-        // The catalog only arrives with the page's first sync. A session resumed
-        // before that resolved its account model as missing; re-resolve it now
-        // rather than at its next message. Idle sessions only, as for any
-        // profile change. Outside the configuration lock: the reload takes it.
-        if (!deps.session_registry || !deps.session_client) return;
-        for (const auto& session : deps.session_client->list_sessions()) {
-            const auto state = deps.session_registry->current_model_state(session.id);
-            if (state && state->name.rfind("(acecode:", 0) == 0) {
-                deps.session_registry->reload_model_profile(session.id, false);
-            }
-        }
-    };
+    desktop_account = DesktopAccount::open(runtime_port);
+    const auto publish = [this] { publish_desktop_account(); };
     CROW_ROUTE(app, "/api/desktop/account/<string>").methods(crow::HTTPMethod::POST)
     ([this, publish](const crow::request& req, const std::string& action) {
         if (auto rejected = require_auth(req)) return std::move(*rejected);
@@ -79,5 +63,29 @@ void WebServer::Impl::register_desktop_account() {
             return crow::response(503);
         }
     });
+}
+
+// Serializes snapshot publication across status polls, browser callbacks and the
+// daemon's own syncs. No network operation runs with the configuration lock held.
+void WebServer::Impl::publish_desktop_account() {
+    std::lock_guard<std::mutex> serial(account_publication);
+    auto catalog = desktop_account->catalog();
+    {
+        std::unique_lock<std::shared_mutex> lock(app_config_mu);
+        if (!deps.app_config || deps.app_config->desktop_catalog == catalog) return;
+        publish_desktop_catalog(*deps.app_config, std::move(catalog));
+        refresh_image_generation_tool_locked();
+    }
+    // The catalog only arrives with the page's first sync. A session resumed
+    // before that resolved its account model as missing; re-resolve it now
+    // rather than at its next message. Idle sessions only, as for any
+    // profile change. Outside the configuration lock: the reload takes it.
+    if (!deps.session_registry || !deps.session_client) return;
+    for (const auto& session : deps.session_client->list_sessions()) {
+        const auto state = deps.session_registry->current_model_state(session.id);
+        if (state && state->name.rfind("(acecode:", 0) == 0) {
+            deps.session_registry->reload_model_profile(session.id, false);
+        }
+    }
 }
 } // namespace acecode::web

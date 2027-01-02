@@ -45,7 +45,6 @@ void print_help(std::ostream& os) {
        << "  phones on | off        let paired phones in, or cut them all\n"
        << "  phones add [folder]    show a folder as a project on the phone (default: current directory)\n"
        << "  phones remove <N>      forget the phone with this number\n"
-       << "  phones logout          sign out of the ACECode account used by pair\n"
 #endif
        << "  --foreground           run worker in current console (debug mode)\n"
        << "\n"
@@ -65,7 +64,7 @@ void print_help(std::ostream& os) {
 bool valid_phone_arguments(const std::vector<std::string>& given) {
     if (given.empty()) return true;
     const auto& action = given.front();
-    if (action == "on" || action == "off" || action == "logout") return given.size() == 1;
+    if (action == "on" || action == "off") return given.size() == 1;
     return action == "add" ? given.size() <= 2 : action == "remove" && given.size() == 2;
 }
 
@@ -241,7 +240,7 @@ Args parse(const std::vector<std::string>& tokens) {
         a.error = "a daemon with --yolo does not answer phones; pair without it";
     }
     if (!valid_phone_arguments(a.phones)) {
-        a.error = "usage: acecode daemon phones [on | off | add [folder] | remove <N> | logout]";
+        a.error = "usage: acecode daemon phones [on | off | add [folder] | remove <N>]";
     }
     if (a.supervised && a.guid.empty()) {
         a.error = "--supervised requires --guid=<G>";

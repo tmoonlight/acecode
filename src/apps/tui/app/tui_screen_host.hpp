@@ -14,6 +14,8 @@ public:
     TuiScreenHost(ScreenRenderMode mode, const TuiConfig& config);
     void activate();
     void deactivate();
+    // Gives the terminal back while work runs. On the thread of the interface.
+    void suspend(std::function<void()> work);
     std::weak_ptr<UiPostTarget> post_target() const { return post_target_; }
     ftxui::ScreenInteractive& screen() { return screen_; }
     bool hover_supported() const { return hover_supported_; }

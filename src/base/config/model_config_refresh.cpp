@@ -1,6 +1,7 @@
 #include "model_config_refresh.hpp"
 
 #include "config/vocab/permission_mode.hpp"
+#include "account_models.hpp"
 #include "image/image_processor.hpp"
 #include "network_config.hpp"
 #include "saved_models_revision.hpp"
@@ -153,7 +154,7 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
     if (!next.saved_models.empty()) {
         // 手改时删了默认模型却没改 default_model_name:与启动加载一样退到第一个,
         // 只改内存不回写(下次正常加载或设置页保存时落盘)。
-        if (!next.default_model_name.empty() &&
+        if (!next.default_model_name.empty() && !is_account_model_name(next.default_model_name) &&
             !has_profile_named(next.saved_models, next.default_model_name)) {
             LOG_WARN("[config] default model '" + next.default_model_name +
                      "' not found after config refresh; using '" +
@@ -166,7 +167,7 @@ bool apply_default_session_preferences_bytes(AppConfig& cfg,
             return false;
         }
         sanitize_disabled_model_providers(next);
-    } else if (!next.default_model_name.empty()) {
+    } else if (!next.default_model_name.empty() && !is_account_model_name(next.default_model_name)) {
         LOG_WARN("[config] default_model_name ignored because saved_models is empty: " +
                  next.default_model_name);
         next.default_model_name.clear();

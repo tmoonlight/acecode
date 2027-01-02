@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.hpp"
+#include "config/account_models.hpp"
 #include "session/session_client.hpp"
 #include "session/session_storage.hpp"
 #include "tui/tui_state.hpp"
@@ -12,7 +12,7 @@ namespace acecode {
 
 inline bool saved_model_name_exists(const AppConfig& config, const std::string& name) {
     if (name.empty()) return false;
-    for (const auto& entry : config.saved_models) {
+    for (const auto& entry : available_models(config)) {
         if (entry.name == name) return true;
     }
     return false;

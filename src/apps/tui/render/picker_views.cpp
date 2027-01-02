@@ -179,7 +179,7 @@ PickerViews render_picker_views(const TuiState& state) {
             const auto& opt = state.model_picker_options[i];
             std::string marker = opt.is_current ? "* " : "  ";
             std::string body =
-                "  " + marker + opt.name + "  (" + opt.provider + "/" + opt.model + ")";
+                "  " + marker + opt.label;
             auto row = text(body);
             if (selected) {
                 row = row | bold | color(tui::theme().ui.selection_fg) | bgcolor(tui::theme().ui.selection_bg);

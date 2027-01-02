@@ -1,4 +1,5 @@
 #include "tui/app/tui_command_context_factory.hpp"
+#include "tui/app/tui_account.hpp"
 #include "tui/slash_command_usage.hpp"
 #include <algorithm>
 #include <limits>
@@ -8,11 +9,13 @@ TuiCommandContextFactory::TuiCommandContextFactory(TuiState& state, AgentLoop& a
     PermissionManager& permissions, IScreenPort& screen, SessionManager& session,
     McpManager& mcp, ToolExecutor& tools, SkillRegistry& skills, MemoryRuntime& memory,
     CommandRegistry& commands, const std::string& cwd, ITurnSubmitter& submitter,
-    SubagentHost* subagents, const std::unique_ptr<IFullScreenSurfaces>& surfaces, std::function<void()> publish_config)
+    SubagentHost* subagents, const std::unique_ptr<IFullScreenSurfaces>& surfaces, std::function<void()> publish_config,
+    TuiAccount* account)
     : state_(state), agent_(agent), binding_(binding), config_(config), tracker_(tracker),
       permissions_(permissions), screen_(screen), session_(session), mcp_(mcp), tools_(tools),
       skills_(skills), memory_(memory), commands_(commands), cwd_(cwd), submitter_(submitter),
-      subagents_(subagents), surfaces_(surfaces), publish_config_(std::move(publish_config)) {}
+      subagents_(subagents), surfaces_(surfaces), publish_config_(std::move(publish_config)),
+      account_(account) {}
 void TuiCommandContextFactory::record_usage(const std::string& name) {
     const auto write_result = record_tui_slash_command_use(name);
     std::lock_guard<std::mutex> usage_lock(state_.mu);
@@ -27,6 +30,10 @@ CommandContext TuiCommandContextFactory::make(bool track_command_usage) {
         ref.with([](TuiCommandContextFactory& owner) { owner.screen_.exit(); });
     };
     context.on_command_completed = publish_config_;
+    if (account_) {
+        context.sign_in = [ref] { ref.with([](TuiCommandContextFactory& owner) { owner.account_->sign_in(); }); };
+        context.sign_out = [ref] { ref.with([](TuiCommandContextFactory& owner) { owner.account_->sign_out(); }); };
+    }
     context.session_manager = &session_;
     context.post_event = [ref] {
         ref.with([](TuiCommandContextFactory& owner) { owner.screen_.post_event(ftxui::Event::Custom); });

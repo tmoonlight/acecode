@@ -32,6 +32,11 @@ void register_slash_commands(CommandRegistry& cmd_registry,
             }
             if (ctx.post_event) ctx.post_event();
         }});
+    const auto account = [](std::function<void()> CommandContext::*action) {
+        return [action](CommandContext& ctx, const std::string&) { if (ctx.*action) (ctx.*action)(); };
+    };
+    cmd_registry.register_command({"login", "Sign in to ACECode and use the models of the account", account(&CommandContext::sign_in)});
+    cmd_registry.register_command({"logout", "Sign out of ACECode on this computer", account(&CommandContext::sign_out)});
     register_plugins_command(cmd_registry);
     auto command_keys = register_opencode_commands_tracked(
         cmd_registry, config, working_dir);

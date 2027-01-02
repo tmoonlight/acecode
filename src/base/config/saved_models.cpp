@@ -2,6 +2,7 @@
 // 对应 openspec/changes/model-profiles 任务 1.2。
 #include "config/saved_models.hpp"
 
+#include "account_models.hpp"
 #include "model_provider_registry.hpp"
 #include "request_headers.hpp"
 #include "config/builtin_model_catalog.hpp"
@@ -608,7 +609,7 @@ bool validate_saved_models(const std::vector<ModelProfile>& entries,
         // copilot/codex:不需要 base_url / api_key,model 已在 parse 阶段检验非空。
     }
 
-    if (!default_name.empty()) {
+    if (!default_name.empty() && !is_account_model_name(default_name)) {
         if (!seen_names.count(default_name)) {
             std::ostringstream oss;
             oss << "default_model_name '" << default_name

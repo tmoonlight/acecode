@@ -23,6 +23,21 @@ Run `acecode daemon` to start a detached daemon; `acecode daemon start` remains
 an explicit compatibility alias. Without `--cwd`, the worker uses the directory
 from which the command was invoked. `--cwd=<PATH>` selects another workspace.
 
+To select the Web listener for one standalone launch, use a numeric address
+assigned to this computer. Both `--bind=IP` and `--bind IP` work.
+
+```sh
+acecode daemon start --bind=192.168.1.20 --port=12399
+acecode daemon status
+acecode daemon stop
+acecode daemon --foreground --bind=::1 --port=12399
+```
+
+`acecode daemon pair --bind=192.168.1.20` forwards the address when it
+starts the daemon. A running host must match the requested bind address.
+Omit the option to reuse a host at any address. The phone relay and optional
+direct phone transport use their own connections.
+
 The detached daemon does not come back after a restart of the computer. Let the
 system start it in the foreground instead. Linux, as the user who owns the data
 directory, in `~/.config/systemd/user/acecode.service`:
@@ -71,11 +86,9 @@ current directory as a project on the phone, and ends once a phone scanned the
 code. The code is renewed when it runs out after three minutes and void as soon
 as the command ends. It is never written to a file or a pipe. Codes, grants and
 the switch are those of the desktop panel (see the next section), both may be
-used on one computer. The computer has to be signed in to ACECode: while the
-desktop runs, in its window, otherwise `pair` names a web page first and asks for
-the code it shows (`terminal_account.cpp`). That sign-in only connects phones. It
-opens neither the wallet nor the models of the account, and is kept in
-`mobile/lan.sqlite`. [headless-phone.md](headless-phone.md) tells users how.
+used on one computer. The computer has to be signed in to ACECode. If it is not,
+`pair` first does what `acecode login` does, see [Desktop account](#desktop-account).
+[headless-phone.md](headless-phone.md) tells users how.
 
 | Command | Purpose |
 |---|---|
@@ -84,12 +97,10 @@ opens neither the wallet nor the models of the account, and is kept in
 | `acecode daemon phones on` / `off` | what the switch of the desktop panel does |
 | `acecode daemon phones add [folder]` | show a folder as a project on the phone |
 | `acecode daemon phones remove <N>` | forget a phone |
-| `acecode daemon phones logout` | sign out, which cuts the phones |
 
 A phone sees the projects of the desktop sidebar. A folder in which a daemon, the
 terminal interface or `acecode -p` merely ran is not one of them until `pair` or
-`phones add` names it. Models that come with a signed-in account need the
-desktop, other computers need a model from `acecode configure`.
+`phones add` names it.
 
 When the desktop and another daemon share a data directory, the desktop answers
 the phones: a session belongs to the daemon that runs it. The other one makes
@@ -291,7 +302,7 @@ After the daemon starts, runtime files are written to `<data_dir>/run/`:
 | `daemon.pid` | numeric pid |
 | `daemon.port` | numeric port |
 | `daemon.guid` | UUID v4 |
-| `heartbeat` | JSON `{pid, guid, timestamp_ms}` refreshed periodically |
+| `heartbeat` | JSON `{pid, guid, timestamp_ms, bind?}` refreshed periodically. Missing `bind` means `127.0.0.1`. |
 | `token` | URL-safe daemon token |
 | `desktop-managed.json` | Desktop-managed identity `{pid, guid, kind, protocol_version, acecode_version}` |
 | `desktop-owner.json` | current Desktop owner `{pid, instance_id, timestamp_ms}` |
@@ -318,13 +329,24 @@ current process.
 
 ### Bind and auth
 
-The daemon always uses the canonical loopback bind `127.0.0.1`. Its fixed,
+The daemon defaults to the loopback bind `127.0.0.1`. Its fixed,
 unconfigured port is `12399`; an explicit `config.web.port` overrides that
 default, and `daemon --port=<N>` overrides both. It is fail-fast on a
 daemon-port collision and never scans for another port. Existing configurations
 that explicitly set `28080` continue to use `28080`.
-Remote Web access uses a distinct supervised proxy process configured by
+Without `--bind`, remote Web access uses a supervised proxy configured by
 `config.web.remote_enabled` / `config.web.remote_port`.
+
+An explicit `--bind` selects the primary listener directly, including for
+WebSockets. `0.0.0.0` listens on every IPv4 interface and `::` is the IPv6
+wildcard. Use an actual interface address to connect. Non-loopback clients
+need the token from the daemon runtime directory. Non-loopback binds are
+incompatible with `--dangerous` and `--yolo`. For an explicit bind the daemon
+publishes a positive runtime port only after successful startup.
+
+An explicit bind disables the separate Web proxy and proxy-backed sharing
+for that run. The saved settings remain intact. Restart without the flag to
+restore normal proxy behavior. Desktop and supervised workers reject the flag.
 
 | Bind | Token required? |
 |---|---|
@@ -4598,7 +4620,10 @@ cannot be disabled and return `409 {"error":"HOOK_MANAGED"}`.
 
 ### Desktop account
 
-Desktop-managed loopback daemons expose `POST /api/desktop/account/<action>`.
+Loopback daemons expose `POST /api/desktop/account/<action>`. The page of the
+desktop drives it there. A daemon without one syncs on its own, at the start and
+every five minutes, so that phones, scheduled tasks and channels have the models
+of the account.
 Send an empty JSON object with normal daemon authentication. The actions are
 `sync` (probe and restore or refresh), `login` (start or switch), `status`
 (poll while the browser is open), `cancel` and `logout`. Responses include
@@ -4612,8 +4637,9 @@ one-time code with PKCE S256. Success returns a self-contained HTML page (200)
 with a close button and a manual close hint when the browser keeps the tab open.
 An incomplete login returns the retry message as plain text (400). Neither
 response is cached or includes the callback parameters.
-Desktop stores the rotating refresh credential
-using the OS vault when available. A failed probe hides new login only.
+The rotating refresh credential is stored in the OS vault, or where there is none
+in `<data_dir>/account-login.json`, readable by the user only. A failed probe hides
+new login only.
 The website wallet key stays on the server. Account credentials do not appear
 in model configuration, settings responses or session records.
 
@@ -4625,6 +4651,11 @@ credential. Renewal stops on a lock or vault read failure. Logout checks ownersh
 when another instance replaces the stored credential. A repeated profile denial
 stops the current model request and keeps the login for a later sync.
 Token and request rules are in [desktop-account.md](desktop-account.md).
+
+Without a page, `acecode login`, `/login` in the terminal interface and
+`acecode daemon pair` lead to the same login: they name a web page, which any
+device may open, and take the code it shows. `acecode logout` and `/logout` end it.
+Afterwards they send `sync` to the running daemons of the data directory.
 
 ### `GET /api/models`
 
@@ -5758,6 +5789,11 @@ stored preference. Invalid values return HTTP `400` with
 in-memory value and returns HTTP `500` with `error:"PERSIST_FAILED"`.
 
 ### `GET /api/config/remote-web`
+
+With `--bind`, the reported address and enabled state reflect the launch
+override. A non-loopback listener reports its own port and matching interface
+addresses. The proxy stays stopped. PUT returns HTTP 409 with
+`DAEMON_BIND_OVERRIDE` while the override is active.
 
 Returns configured intent plus the currently effective daemon/proxy state. Because
 `connections` contains bearer-token URLs, the route uses normal daemon auth

@@ -12,6 +12,7 @@
 #include "config/config.hpp"
 #include "config/saved_models.hpp"
 #include "config/saved_models_editor.hpp"
+#include "provider/openai_model_list.hpp"
 #include "session/session_client.hpp"
 
 #include <nlohmann/json.hpp>
@@ -98,12 +99,6 @@ nlohmann::json model_probe_reasoning_to_json(
     const std::vector<std::string>& model_ids,
     const std::map<std::string, std::optional<ModelReasoningOptions>>& reasoning);
 
-struct ParsedOpenAiModels {
-    std::vector<std::string> ids;
-    std::map<std::string, int> context_windows;
-    std::map<std::string, std::optional<ModelReasoningOptions>> reasoning;
-};
-
 struct OpenAiModelsProbeResult {
     std::optional<ParsedOpenAiModels> models;
     std::string error_code;
@@ -125,12 +120,5 @@ OpenAiModelsProbeResult probe_anthropic_models(
 OpenAiModelsProbeResult probe_connection_models(
     const ModelProbeRequest& request,
     const std::atomic<bool>* cancel = nullptr);
-
-ParsedOpenAiModels parse_openai_models(const nlohmann::json& body);
-std::vector<std::string> parse_openai_model_ids(const nlohmann::json& body);
-
-// Fills missing context metadata for canonical ACEModel ids. Valid upstream
-// values are authoritative and are never clamped to the local fallback.
-void apply_acemodel_context_fallbacks(ParsedOpenAiModels& parsed);
 
 } // namespace acecode::web

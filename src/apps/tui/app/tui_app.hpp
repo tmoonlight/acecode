@@ -22,7 +22,7 @@ namespace acecode::tui {
 class TuiServices; class TuiScreenHost; class TuiSubmitter; class TuiOverlayGate;
 class TuiTurnLifecycle; class TuiAgentBridge; class SubagentHost;
 struct SubagentTaskSnapshot;
-class TuiCommandContextFactory; class ModelPoolMonitorSubscription;
+class TuiCommandContextFactory; class TuiAccount; class ModelPoolMonitorSubscription;
 class SessionFinalizeRegistration; class ConsoleCtrlHandlerRegistration;
 class TuiNotificationBinding; class McpStatusBinding;
 class UpdateCheckTask; class CopilotAuthTask; class AnimationTicker;
@@ -47,6 +47,8 @@ private:
     void create_components();
     std::shared_ptr<LlmProvider> provider_snapshot();
     void publish_configuration();
+    void use_terminal(std::function<void()> work);
+    void run_command(const std::string& command);
     // 记忆摘要调度器的宿主回调(tui_app_memory.cpp);经 bind() 走 LifetimeRef。
     void start_memory_scheduler();
     std::vector<std::string> memory_project_dirs();
@@ -117,6 +119,7 @@ private:
     std::unique_ptr<AgentLoop> agent_loop_;
     std::unique_ptr<SubagentHost> subagent_host_;
     std::unique_ptr<CommandRegistry> commands_;
+    std::unique_ptr<TuiAccount> account_;
     std::unique_ptr<TuiCommandContextFactory> command_contexts_;
 
     // D: emplaced at the original startup steps, never by constructor order.

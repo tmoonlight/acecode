@@ -204,7 +204,7 @@ TEST(MobileRelayPassKeeper, NeverHoldsUpTheConnection) {
     RelayPassKeeper keeper([&](const std::string& host) {
         { std::lock_guard<std::mutex> guard(lock); asked.push_back(host); }
         while (slow) std::this_thread::sleep_for(5ms);
-        return web::RelayPass{true, "pass of " + host};
+        return RelayPass{true, "pass of " + host};
     });
     const auto took = [](const std::function<void()>& run) {
         const auto start = std::chrono::steady_clock::now();

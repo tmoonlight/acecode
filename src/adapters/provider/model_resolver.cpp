@@ -1,6 +1,7 @@
 // model_resolver 实现。见 design.md D2。
 #include "model_resolver.hpp"
 
+#include "config/account_models.hpp"
 #include "config/model_provider_registry.hpp"
 #include "utils/logger.hpp"
 
@@ -73,13 +74,16 @@ ModelProfile build_ad_hoc_entry(const AppConfig& cfg, const SessionMeta& meta) {
 ModelProfile resolve_effective_model(const AppConfig& cfg,
                                    const std::optional<std::string>& cwd_override_name,
                                    const std::optional<SessionMeta>& resumed_meta) {
+    // 登录账号的模型和 config.json 里的一样可以按名字用。
+    const auto models = available_models(cfg);
+
     // 第 1 层:global default
     std::string chosen_name = cfg.default_model_name;
 
     // 第 2 层:cwd override(非空字符串才算设了 override)
     if (cwd_override_name.has_value() && !cwd_override_name->empty()) {
         // 确认 override name 指向的 entry 存在;不存在时记 warning 并走第 1 层。
-        if (find_by_name(cfg.saved_models, *cwd_override_name) != nullptr) {
+        if (find_by_name(models, *cwd_override_name) != nullptr) {
             chosen_name = *cwd_override_name;
         } else {
             LOG_WARN("[model_resolver] cwd override points to missing entry '" +
@@ -100,7 +104,7 @@ ModelProfile resolve_effective_model(const AppConfig& cfg,
         } else {
             if (!resumed_meta->model_preset.empty()) {
                 const ModelProfile* by_meta_name = find_by_name(
-                    cfg.saved_models, resumed_meta->model_preset);
+                    models, resumed_meta->model_preset);
                 if (by_meta_name != nullptr) {
                     return apply_openai_runtime_defaults(cfg, *by_meta_name);
                 }
@@ -108,7 +112,7 @@ ModelProfile resolve_effective_model(const AppConfig& cfg,
                          resumed_meta->model_preset + "'; falling back to provider/model match");
             }
             const ModelProfile* matched = find_by_provider_model(
-                cfg.saved_models, resumed_meta->provider, resumed_meta->model);
+                models, resumed_meta->provider, resumed_meta->model);
             if (matched != nullptr) {
                 return apply_openai_runtime_defaults(cfg, *matched);
             }
@@ -118,9 +122,9 @@ ModelProfile resolve_effective_model(const AppConfig& cfg,
     }
 
     // 第 4 层:按 chosen_name 查 saved_models;没配置 default 时取首个可运行 entry。
-    const ModelProfile* by_name = find_by_name(cfg.saved_models, chosen_name);
+    const ModelProfile* by_name = find_by_name(models, chosen_name);
     if (by_name != nullptr) return apply_openai_runtime_defaults(cfg, *by_name);
-    if (const ModelProfile* fallback = first_enabled_profile(cfg.saved_models)) {
+    if (const ModelProfile* fallback = first_enabled_profile(models)) {
         return apply_openai_runtime_defaults(cfg, *fallback);
     }
 

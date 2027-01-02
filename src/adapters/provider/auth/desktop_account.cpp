@@ -1,24 +1,30 @@
 #include "desktop_account.hpp"
-#include "models_handler.hpp"
+#include "config/account_models.hpp"
 #include "config/builtin_model_catalog.hpp"
 #include "network/proxy_resolver.hpp"
+#include "provider/openai_model_list.hpp"
 #include "utils/logger.hpp"
+#include "utils/paths.hpp"
 #include "utils/sha256.hpp"
 #include "utils/state_file.hpp"
 #include "utils/text.hpp"
 #include "utils/token.hpp"
 #include "utils/url_encoding.hpp"
+#include "utils/utf8_path.hpp"
 
 #include <cpr/cpr.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <stdexcept>
 #include <string_view>
 
-namespace acecode::web {
+namespace acecode {
 using Json = nlohmann::json;
 
 namespace {
+
+constexpr char terminal_redirect[] = "urn:acecode:terminal";
 
 // ACEProxy maps max back to xhigh before GPT 5.6. Daybreak is a 5.6 alias.
 bool supports_gpt_max_effort(std::string_view id) {
@@ -59,6 +65,14 @@ bool has_models(const Json& profile) {
 }
 
 } // namespace
+
+std::shared_ptr<DesktopAccount> DesktopAccount::open(int port) {
+    auto account = std::make_shared<DesktopAccount>(port);
+    account->use_catalog_cache(path_to_utf8(
+        path_from_utf8(get_acecode_dir()) / "cache" / "desktop-models.json"));
+    account->share_access(load_desktop_access, save_desktop_access);
+    return account;
+}
 
 DesktopAccount::DesktopAccount(int port, Request request, Load load,
                                std::function<bool(const std::string&)> save, Exclusive exclusive,
@@ -111,8 +125,45 @@ bool DesktopAccount::install(const Json& data) {
     access_ = std::move(access);
     refresh_ = std::move(refresh);
     expires_ = now_() + std::chrono::seconds(ttl - (std::min)(std::int64_t{30}, ttl / 2));
+    refused_.clear();
     if (persistent_) persistent_ = save_(refresh_);
+    if (persistent_ && save_access_) {
+        const auto issued = static_cast<std::int64_t>(std::time(nullptr));
+        save_access_(Json{{"refresh", sha256_hex(refresh_)}, {"access", access_},
+                          {"issued", issued}, {"expires", issued + ttl}}.dump());
+    }
     return true;
+}
+
+// Takes the access token that belongs to refresh_, if another process or an
+// earlier run of this one left a usable one.
+bool DesktopAccount::adopt_access() {
+    if (!load_access_ || refresh_.empty()) return false;
+    const auto shared = Json::parse(load_access_(), nullptr, false);
+    const auto text = [&shared](const char* name) {
+        return shared.is_object() && shared.contains(name) && shared[name].is_string()
+            ? shared[name].get<std::string>() : std::string{};
+    };
+    const auto number = [&shared](const char* name) {
+        return shared.contains(name) && shared[name].is_number_integer() ? shared[name].get<std::int64_t>() : 0;
+    };
+    const auto access = text("access");
+    if (access.size() != 47 || access == refused_ || text("refresh") != sha256_hex(refresh_)) return false;
+    // By the clock of the system: the process that renewed may be long gone.
+    const auto now = static_cast<std::int64_t>(std::time(nullptr));
+    const auto age = now - number("issued"), left = number("expires") - now;
+    // A login ends 30 days after its last renewal. Renewing once a day keeps a
+    // computer signed in that is used every now and then.
+    constexpr std::int64_t day = 24 * 3600;
+    if (age < 0 || age >= day || left <= 60 || left > 15 * day) return false;
+    access_ = access;
+    expires_ = now_() + std::chrono::seconds(left - 30);
+    return true;
+}
+
+void DesktopAccount::refuse_access() {
+    refused_ = access_;
+    access_.clear();
 }
 
 void DesktopAccount::clear_local() {
@@ -156,6 +207,10 @@ bool DesktopAccount::renew_locked() {
                 refresh_ = std::move(*stored);
                 access_.clear();
                 identity_confirmed_ = false;
+            }
+            if (adopt_access()) {
+                error_.clear();
+                return true;
             }
         }
         const auto sent = refresh_;
@@ -213,7 +268,12 @@ void DesktopAccount::logout() {
         }
         // A login restored from disk has no access token until its first renewal.
         if (access_.empty() && !renew_locked()) return;
-        const auto reply = request_("profile", nullptr, access_);
+        auto reply = request_("profile", nullptr, access_);
+        if (reply.status == 401) {
+            refuse_access();
+            if (!renew_locked()) return;
+            reply = request_("profile", nullptr, access_);
+        }
         if (reply.status != 200 || !reply.data.is_object() ||
             !reply.data.contains("account") || !reply.data["account"].is_object()) {
             error_ = "offline";
@@ -245,7 +305,7 @@ DesktopAccessToken DesktopAccount::token_for(std::int64_t id, const std::string&
     if (!owner()) return {};
     // The service refused exactly the token we would hand back. Renew it; a
     // different current token means another request already did.
-    if (!rejected.empty() && rejected == access_) access_.clear();
+    if (!rejected.empty() && rejected == access_) refuse_access();
     if (profile_denied_) return {{}, false, true};
     const bool ready = renew() && (identity_confirmed_ || update_profile());
     // Signed out meanwhile, or the shared store now holds another account's
@@ -263,7 +323,7 @@ bool DesktopAccount::update_profile() {
         // Only the access token was refused: another process renewed the
         // shared login, or the clock did not advance while the machine slept.
         // The login ends when renewal itself is refused, not here.
-        access_.clear();
+        refuse_access();
         if (!renew()) return false;
         result = request_("profile", nullptr, access_);
     }
@@ -347,7 +407,7 @@ std::shared_ptr<const DesktopCatalog> DesktopAccount::build_catalog(std::int64_t
         auto id = item.value("id", "");
         if (id.empty() || id.size() > 200 || id.find_first_of("\r\n") != std::string::npos) continue;
         ModelProfile m;
-        m.name = "(acecode:" + std::to_string(uid) + ") " + id;
+        m.name = account_model_name(uid, id);
         m.provider = "openai";
         m.api_protocol = "responses";
         m.models_dev_provider_id = "acemodel";
@@ -412,6 +472,7 @@ void DesktopAccount::restore_locked() {
     refresh_ = *stored;
     initialized_ = true;
     if (refresh_.empty()) return;
+    adopt_access();
     // identity_confirmed_ stays false: the shared login may belong to another
     // account by now, and token_for() checks that before handing out a token.
     try {
@@ -472,7 +533,8 @@ RelayPass DesktopAccount::relay_pass(const std::string& host, std::time_t now) {
         std::lock_guard<std::mutex> lock(mutex_);
         uid = owner();
         if (uid <= 0 || pass_.host != host || pass_.account != uid) pass_ = {};
-        if (uid <= 0) return {};
+        // Signed in, but nobody could tell so far to which account.
+        if (uid <= 0) return {!refresh_.empty(), {}, {}};
         pass_.host = host;
         pass_.account = uid;
         // 身份没核对过、令牌过期时先等着,页面下一次同步会处理。
@@ -496,14 +558,20 @@ Json DesktopAccount::command(const std::string& action) {
         verifier_.clear();
         error_ = "timeout";
     }
-    if (action == "sync") {
+    if (action == "sync" || action == "refresh") {
+        // Perhaps another process signed in meanwhile.
+        if (refresh_.empty()) initialized_ = false;
         restore_locked();
-        auto probe = request_("probe", nullptr, {});
-        available_ = probe.status == 200 && probe.data.is_object() && probe.data.value("desktop", 0) == 1;
+        long probed = 0;
+        if (action == "sync") {
+            const auto probe = request_("probe", nullptr, {});
+            probed = probe.status;
+            available_ = probe.status == 200 && probe.data.is_object() && probe.data.value("desktop", 0) == 1;
+        }
         if (refresh_.empty()) {
             if (initialized_ && error_ == "offline") error_.clear();
         } else if (!update_profile()) {
-            LOG_WARN("[desktop-account] sync failed: probe=" + std::to_string(probe.status) +
+            LOG_WARN("[desktop-account] sync failed: probe=" + std::to_string(probed) +
                      " error=" + error_ + " models=" +
                      std::to_string(catalog_ ? catalog_->profiles.size() : 0));
         }
@@ -531,46 +599,66 @@ bool DesktopAccount::callback(const std::string& state, const std::string& code)
     std::lock_guard<std::mutex> lock(mutex_);
     if (state.empty() || state != state_ || Clock::now() >= deadline_) return false;
     state_.clear();
-    auto verifier = std::move(verifier_);
-    if (code.empty()) return false;
-    if (code.size() > 128 || code.find_first_not_of(
-        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_") != std::string::npos) {
-        error_ = "exchange";
-        return false;
-    }
-    {
-        // A renewal in another process must not store its token over this
-        // login. Released before the profile request, which may renew again.
-        const auto exclusive = exclusive_ ? exclusive_() : nullptr;
-        if (exclusive_ && !exclusive) {
-            error_ = "offline";
-            return false;
-        }
-        const auto stored = load_();
-        if (!stored) {
-            error_ = "offline";
-            return false;
-        }
-        // Only retire the login this window was using, never an unrelated one.
-        const auto previous = !persistent_ || *stored == refresh_ ? refresh_ : std::string{};
-        auto reply = request_("token", {{"grant_type", "authorization_code"}, {"code", code},
-            {"code_verifier", verifier}, {"redirect_uri", redirect_}}, {});
-        const bool was_persistent = persistent_;
-        persistent_ = true;
-        if (reply.status != 200 || !install(reply.data)) {
-            persistent_ = was_persistent;
-            error_ = "exchange";
-            return false;
-        }
-        initialized_ = true;
-        profile_denied_ = false;
-        user_ = nullptr;
-        metadata_ = nullptr;
-        catalog_.reset();
-        identity_confirmed_ = false;
-        ++revision_;
-        if (!previous.empty()) request_("revoke", {{"refresh_token", previous}}, {});
-    }
+    const auto verifier = std::move(verifier_);
+    verifier_.clear();
+    if (code.empty() || exchange(code, verifier, redirect_) != Exchange::Done) return false;
     return update_profile();
 }
-} // namespace acecode::web
+
+std::string DesktopAccount::terminal_page() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (terminal_verifier_.empty()) terminal_verifier_ = generate_auth_token();
+    return "https://customers.acecode.cc/customerv2/desktop?client_id=acecode-terminal"
+        "&code_challenge_method=S256&code_challenge=" + challenge(terminal_verifier_) +
+        "&redirect_uri=" + terminal_redirect;
+}
+
+bool DesktopAccount::redeem(const std::string& code) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (terminal_verifier_.empty()) return false;
+    const auto result = exchange(code, terminal_verifier_, terminal_redirect);
+    if (result == Exchange::Refused) return false;
+    if (result == Exchange::Failed) throw std::runtime_error("the account service cannot be reached");
+    terminal_verifier_.clear();
+    update_profile();
+    return true;
+}
+
+// Trades an authorization code for the login of this computer.
+DesktopAccount::Exchange DesktopAccount::exchange(const std::string& code, const std::string& verifier,
+                                                  const std::string& redirect) {
+    error_ = "exchange";
+    if (code.empty() || code.size() > 128 || code.find_first_not_of(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_") != std::string::npos)
+        return Exchange::Refused;
+    // A renewal in another process must not store its token over this login.
+    // Released before the profile request, which may renew again.
+    const auto exclusive = exclusive_ ? exclusive_() : nullptr;
+    const auto stored = exclusive_ && !exclusive ? std::nullopt : load_();
+    if (!stored) {
+        error_ = "offline";
+        return Exchange::Failed;
+    }
+    // Only retire the login this process was using, never an unrelated one.
+    const auto previous = !persistent_ || *stored == refresh_ ? refresh_ : std::string{};
+    const auto reply = request_("token", {{"grant_type", "authorization_code"}, {"code", code},
+        {"code_verifier", verifier}, {"redirect_uri", redirect}}, {});
+    if (reply.status == 400 || reply.status == 401) return Exchange::Refused;
+    const bool was_persistent = persistent_;
+    persistent_ = true;
+    if (reply.status != 200 || !install(reply.data)) {
+        persistent_ = was_persistent;
+        return Exchange::Failed;
+    }
+    error_.clear();
+    initialized_ = true;
+    profile_denied_ = false;
+    user_ = nullptr;
+    metadata_ = nullptr;
+    catalog_.reset();
+    identity_confirmed_ = false;
+    ++revision_;
+    if (!previous.empty()) request_("revoke", {{"refresh_token", previous}}, {});
+    return Exchange::Done;
+}
+} // namespace acecode

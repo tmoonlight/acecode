@@ -74,7 +74,7 @@ void TuiApp::initialize_agent() {
     loop_options.config = services_->config.agent_loop;
     loop_options.task_suggestion_compact_threshold = services_->config.task_suggestion_compact_threshold;
     loop_options.no_model_config_prompt =
-        u8"请先配置大模型服务。TUI 可运行 acecode configure 或使用 /model add 添加模型。";
+        u8"还没有模型。用 /login 登录 ACECode 账号，或用 /model add 添加自己的模型。";
     loop_options.sandbox = services_->config.sandbox;
     loop_options.skill_idle_days = services_->config.skills.idle_days;
     loop_options.tool_policy = mcp_scope_policy(&services_->config, environment_.working_dir,

@@ -1,7 +1,9 @@
 #include "phones_cli.hpp"
 #include "qr_code.hpp"
-#include "terminal_account.hpp"
 #include "config/config.hpp"
+#include "network/proxy_resolver.hpp"
+#include "provider/auth/desktop_account.hpp"
+#include "provider/auth/terminal_sign_in.hpp"
 #include "ipc/runtime_files.hpp"
 #include "platform/locale.hpp"
 #include "platform/termination_signal.hpp"
@@ -51,8 +53,7 @@ std::string trouble(const Json& status, const Words& say) {
     if (state == "unavailable")
         return say(u8"连不上手机中继，请检查网络。日志在 ", "The phone relay cannot be reached. Check the network. Logs are in ") + get_logs_dir();
     if (state == "account")
-        return say(u8"请先登录 ACECode 账号。桌面版开着时在桌面版里登录，没开就再运行一次 acecode daemon pair。",
-                   "Sign in to ACECode first: in the desktop app while it is open, otherwise by running acecode daemon pair again.");
+        return say(u8"请先运行 acecode login 登录账号。", "Run acecode login first to sign in.");
     if (state == "blocked") {
         const auto until = status.value("until",int64_t(0));
         return until ? say(u8"此账号的手机连接已被停用，恢复时间：", "Phone access of this account is suspended until ") + moment(until)
@@ -145,14 +146,11 @@ int failed(const std::exception& error) {
     return 1;
 }
 
-// An exit code, or 0 when a daemon answers phones. desktop: it is the one of the window.
-int find_host(const PhoneTerminal& terminal, const std::function<int()>& start, bool& desktop) {
+// An exit code, or 0 when a daemon answers phones.
+int find_host(const PhoneTerminal& terminal, const std::function<int()>& start) {
     const Words say{terminal.english};
     const auto run = path_from_utf8(terminal.home) / "run";
-    if (host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared"))) == Host::Answers) {
-        desktop = true;
-        return 0;
-    }
+    if (host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared"))) == Host::Answers) return 0;
     switch (host_at(get_run_dir())) {
     case Host::Answers: return 0;
     case Host::Refuses:
@@ -179,22 +177,6 @@ int find_host(const PhoneTerminal& terminal, const std::function<int()>& start, 
     return 1;
 }
 } // namespace
-
-int sign_in(const PhoneTerminal& terminal, TerminalAccount& account, const std::function<std::optional<std::string>()>& ask) {
-    const Words say{terminal.english};
-    auto& out = terminal.out;
-    out << say(u8"先登录 ACECode 账号。在任意一台设备的浏览器里打开这个网址，登录后把页面上的授权码粘贴回来：",
-               "Sign in to ACECode first. Open this address in a browser on any device, then paste the code it shows:") << "\n\n";
-    for (;;) {
-        out << account.page() << "\n\n" << say(u8"授权码：", "Code: ") << std::flush;
-        const auto line = ask();
-        if (!line) return 1;
-        if (account.redeem(utils::trim_ascii_copy(*line))) break;
-        out << say(u8"授权码不对或已过期。请重新打开网址：", "This code is wrong or too old. Open the address again:") << "\n\n";
-    }
-    out << say(u8"已登录 ", "Signed in as ") << account.name() << std::endl;
-    return 0;
-}
 
 int show_invitation(const PhoneTerminal& terminal) {
     const Words say{terminal.english};
@@ -245,7 +227,7 @@ int show_invitation(const PhoneTerminal& terminal) {
 }
 
 int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>& arguments, const std::string& folder,
-                  TerminalAccount& account) {
+                  const std::string& account) {
     const Words say{terminal.english};
     auto& out = terminal.out;
     const auto action = arguments.empty() ? std::string() : arguments.front();
@@ -260,11 +242,6 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
     }
     Database db(terminal.home,scope);
     LocalPairing local(db);
-    if (action == "logout") {
-        account.leave();
-        out << say(u8"已退出登录，手机连不上了。", "Signed out, phones are cut.") << '\n';
-        return 0;
-    }
     if (action == "off") Grants(db).disable();
     if (action == "on") {
         // Opening a code is what switches it on. Nobody gets to see this one.
@@ -284,7 +261,7 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
     }
     out << (flag(db.get("config"),"enabled") ? say(u8"手机连接已打开", "Phone access is on")
                                              : say(u8"手机连接已关闭", "Phone access is off")) << '\n';
-    if (const auto name = account.name(); !name.empty()) out << say(u8"账号 ", "Account ") << name << '\n';
+    if (!account.empty()) out << say(u8"账号 ", "Account ") << account << '\n';
     for (size_t i = 0; i < phones.size(); ++i)
         out << "  " << i + 1 << "  " << say(u8"配对于 ", "paired ") << moment(phones[i].since) << '\n';
     if (phones.empty()) out << say(u8"  没有已配对的手机", "  No paired phones") << '\n';
@@ -307,17 +284,13 @@ int run_pair(const std::string& folder, const std::function<int()>& start) try {
     if (known) ::SetConsoleMode(console,before | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     const ScopeExit restore([console,before,known] { if (known) ::SetConsoleMode(console,before); });
 #endif
-    bool desktop = false;
-    if (const int code = find_host(terminal,start,desktop)) return code;
+    // First, as the daemon then finds the models when it starts.
+    const auto config = load_config();
+    network::proxy_resolver().init(config.network);
+    if (!acecode::sign_in(*DesktopAccount::open(),standard_terminal(config.ui.locale))) return 1;
+    if (const int code = find_host(terminal,start)) return code;
     add_project(terminal.home,folder);
-    // The window signs in for itself.
-    if (TerminalAccount account(terminal.home); !desktop && account.name().empty()) {
-        const auto ask = [] {
-            std::string line;
-            return std::getline(std::cin,line) ? std::optional<std::string>(line) : std::nullopt;
-        };
-        if (const int code = sign_in(terminal,account,ask)) return code;
-    }
+    announce_login();
     platform::TerminationSignal stop;
     stop.install_process_handlers();
     terminal.pause = [&stop](std::chrono::milliseconds time) { return !stop.wait_for(time); };
@@ -328,8 +301,11 @@ int run_pair(const std::string& folder, const std::function<int()>& start) try {
 
 int run_phones(const std::vector<std::string>& arguments, const std::string& folder) try {
     auto terminal = terminal_here();
-    TerminalAccount account(terminal.home);
-    return manage_phones(terminal,arguments,folder,account);
+    const auto login = DesktopAccount::open();
+    login->restore();
+    const auto state = login->command("status");
+    const auto& account = state.at("account");
+    return manage_phones(terminal,arguments,folder,account.is_object() ? text(account,"username") : std::string());
 } catch (const std::exception& error) {
     return failed(error);
 }

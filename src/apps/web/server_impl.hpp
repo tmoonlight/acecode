@@ -136,6 +136,8 @@
 #undef PUT
 #endif
 
+namespace acecode { class DesktopAccount; }
+
 namespace acecode::web {
 
 // =====================================================================
@@ -312,11 +314,12 @@ struct ResponseCorsMiddleware {
 // =====================================================================
 // WebServer::Impl — hidden pimpl implementation
 // =====================================================================
-class DesktopAccount;
 struct WebServer::Impl {
     // Owned by this server. Provider and tool callbacks acquire weak leases.
     std::shared_ptr<DesktopAccount> desktop_account;
+    std::mutex account_publication;
     void register_desktop_account();
+    void publish_desktop_account();
     WebServerDeps              deps;
     // Captured after CLI/Desktop overrides are applied. Settings mutations
     // persist config-file values, but a live bind change must never move the
@@ -508,6 +511,7 @@ struct WebServer::Impl {
     ~Impl();
 
     nlohmann::json remote_web_state_json(const crow::request& req) const;
+    bool allows_remote_web() const;
 
     // -----------------------------------------------------------------
     // 鉴权 helper  (defined in server_helpers.cpp)

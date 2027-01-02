@@ -58,11 +58,13 @@ ACECode 是一个能够理解项目上下文的 AI 编程智能体，提供可�
 
 ### 终端 TUI
 
-首次使用时先配置模型：
+首次使用时先登录，账号里的模型直接可用：
 
 ```bash
-acecode configure
+acecode login
 ```
+
+想用自己的模型，运行 `acecode configure`。
 
 进入希望 ACECode 操作的项目目录并启动：
 
@@ -109,6 +111,7 @@ acecode --resume
 | 命令 | 用途 |
 | --- | --- |
 | `/help` | 查看当前安装版本支持的命令。 |
+| `/login` | 登录 ACECode，使用账号里的模型。 |
 | `/model` | 查看或切换当前模型。 |
 | `/resume` | 打开会话选择器。 |
 | `/skills` | 打开 Skills 能力中心。 |

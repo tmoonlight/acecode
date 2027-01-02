@@ -31,7 +31,10 @@ ACECode 是一个运行在终端里的 AI 编程助手，基于 FTXUI 提供交�
 # 直接启动，进入交互界面
 ./acecode
 
-# 首次使用，先运行配置向导
+# 首次使用，先登录，账号里的模型直接可用
+./acecode login
+
+# 想用自己的模型，运行配置向导
 ./acecode configure
 ```
 
@@ -44,6 +47,7 @@ ACECode 是一个运行在终端里的 AI 编程助手，基于 FTXUI 提供交�
 | 参数 | 说明 |
 |------|------|
 | _(无参数)_ | 启动新会话 |
+| `login` / `logout` | 登录、退出 ACECode 账号 |
 | `configure` | 运行配置向导（交互式设置 provider、model、API key 等） |
 | `-r` | 启动 TUI 后立即打开历史会话选择器 |
 | `--resume` | 恢复最近一次会话 |
@@ -63,7 +67,9 @@ ACECode 是一个运行在终端里的 AI 编程助手，基于 FTXUI 提供交�
 
 ## 3. 首次配置
 
-运行 `./acecode configure` 启动配置向导，按提示选择：
+最省事的是登录 ACECode 账号：运行 `./acecode login`，或在界面里输入 `/login`。在浏览器里打开显示的网址（换一台设备打开也可以），登录后把页面上的授权码粘贴回来。账号里的模型会出现在 `/model` 里，对话和生图使用账号余额。
+
+想用自己的模型，运行 `./acecode configure` 启动配置向导，按提示选择：
 
 1. **Provider（服务商）**
    - `copilot` — 使用 GitHub Copilot（需要有效的 Copilot 订阅）
@@ -257,7 +263,8 @@ Desktop 文件树中也可以右键文件或文件夹并选择“引用”。该
 | `/help` | 显示所有可用命令列表 |
 | `/clear` | 清空当前对话历史（开始全新对话） |
 | `/compact` | 压缩对话历史（保留摘要，减少 token 占用） |
-| `/model` | 列出 `saved_models`,当前生效的条目用 `*` 标记 |
+| `/login` / `/logout` | 登录、退出 ACECode 账号 |
+| `/model` | 列出 `saved_models` 和登录账号的模型,当前生效的条目用 `*` 标记 |
 | `/model <name>` | 切换到指定 `saved_models` 条目,仅本会话生效(不写盘) |
 | `/model --cwd <name>` | 切换 + 持久化到当前工作目录(`<cwd_hash>/model_override.json`) |
 | `/model --default <name>` | 切换 + 写回 `config.json` 的 `default_model_name` 字段 |

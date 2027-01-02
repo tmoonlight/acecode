@@ -1,5 +1,6 @@
 #include "model_command.hpp"
 
+#include "config/account_models.hpp"
 #include "config/config.hpp"
 #include "config/model_provider_registry.hpp"
 #include "config/saved_models.hpp"
@@ -22,10 +23,12 @@ namespace acecode {
 
 namespace {
 
-// 在 saved_models 中按 name 找;失败时返回 nullopt。调用方负责报"未知 name"错误。
+constexpr char kNoModels[] = u8"还没有模型。用 /login 登录 ACECode 账号，或用 /model add 添加自己的模型。";
+
+// 在可用模型(saved_models 和登录账号的)中按 name 找;失败时返回 nullopt。调用方负责报"未知 name"错误。
 std::optional<ModelProfile> lookup_entry_by_name(const AppConfig& cfg,
                                                  const std::string& name) {
-    for (const auto& e : cfg.saved_models) {
+    for (const auto& e : available_models(cfg)) {
         if (e.name == name && is_runtime_model_provider_enabled(e.provider)) return e;
     }
     return std::nullopt;
@@ -51,8 +54,7 @@ void announce_switch(CommandContext& ctx, const ModelProfile& entry,
     ctx.state.token_status = ctx.token_tracker.format_status(ctx.config.context_window);
     ctx.state.token_percent = ctx.token_tracker.context_percent(ctx.config.context_window);
     std::ostringstream oss;
-    oss << "Switched to " << entry.name
-        << " (" << entry.provider << "/" << entry.model << ")";
+    oss << "Switched to " << model_label(entry);
     if (!scope_note.empty()) oss << " " << scope_note;
     std::string info = oss.str();
     ctx.state.status_line = info;
@@ -131,7 +133,7 @@ void render_model_picker(CommandContext& ctx) {
             std::lock_guard<std::mutex> lk(ctx.state.mu);
             ctx.state.conversation.push_back({
                 "system",
-                u8"没有已配置的模型。请先运行 acecode configure，或使用 /model add 添加模型。",
+                kNoModels,
                 false
             });
             ctx.state.chat_follow_tail = true;
@@ -156,13 +158,7 @@ void render_model_picker(CommandContext& ctx) {
     auto callback = [state_ptr, config_ptr, model_binding, sm, al, &token_tracker](
                         const std::string& name) {
         // 找 entry。
-        std::optional<ModelProfile> entry;
-        for (const auto& e : config_ptr->saved_models) {
-            if (e.name == name && is_runtime_model_provider_enabled(e.provider)) {
-                entry = e;
-                break;
-            }
-        }
+        const auto entry = lookup_entry_by_name(*config_ptr, name);
         if (!entry.has_value()) {
             state_ptr->conversation.push_back(
                 {"system", "Unknown model name: " + name, false});
@@ -203,8 +199,7 @@ void render_model_picker(CommandContext& ctx) {
         state_ptr->token_status = token_tracker.format_status(config_ptr->context_window);
         state_ptr->token_percent = token_tracker.context_percent(config_ptr->context_window);
         std::ostringstream oss;
-        oss << "Switched to " << entry->name
-            << " (" << entry->provider << "/" << entry->model << ")";
+        oss << "Switched to " << model_label(*entry);
         std::string info = oss.str();
         state_ptr->status_line = info;
         state_ptr->conversation.push_back({"system", info, false});
@@ -236,7 +231,7 @@ void render_default_model_picker(CommandContext& ctx) {
             std::lock_guard<std::mutex> lk(ctx.state.mu);
             ctx.state.conversation.push_back({
                 "system",
-                u8"没有已配置的模型。请先运行 acecode configure，或使用 /model add 添加模型。",
+                kNoModels,
                 false
             });
             ctx.state.chat_follow_tail = true;
@@ -251,14 +246,7 @@ void render_default_model_picker(CommandContext& ctx) {
     auto* config_ptr = &ctx.config;
 
     auto callback = [state_ptr, config_ptr](const std::string& name) {
-        bool found = false;
-        for (const auto& e : config_ptr->saved_models) {
-            if (e.name == name && is_runtime_model_provider_enabled(e.provider)) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
+        if (!lookup_entry_by_name(*config_ptr, name)) {
             state_ptr->conversation.push_back(
                 {"system", "Unknown model name: " + name, false});
             state_ptr->chat_follow_tail = true;
@@ -412,14 +400,7 @@ void cmd_model_set_default(CommandContext& ctx, const ParsedModelSub& p) {
         render_default_model_picker(ctx);
         return;
     }
-    bool found = false;
-    for (const auto& e : ctx.config.saved_models) {
-        if (e.name == p.name && is_runtime_model_provider_enabled(e.provider)) {
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
+    if (!lookup_entry_by_name(ctx.config, p.name)) {
         announce_editor_result(ctx, SavedModelEditError::NOT_FOUND, "");
         return;
     }

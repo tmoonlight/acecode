@@ -5,6 +5,7 @@
 #include "tool/mcp_startup_coordination.hpp"
 #include "session/session_manager.hpp"
 #include "utils/logger.hpp"
+#include "config/account_models.hpp"
 #include <algorithm>
 
 namespace acecode::tui {
@@ -37,9 +38,10 @@ SessionModelResolvedTarget TuiSubmitter::resolve_model(const std::string& name) 
     SessionModelResolvedTarget target;
     target.revision = current_saved_models_revision();
     target.config = snapshot;
-    const auto found = std::find_if(snapshot->saved_models.begin(), snapshot->saved_models.end(),
+    const auto models = available_models(*snapshot);
+    const auto found = std::find_if(models.begin(), models.end(),
         [&name](const ModelProfile& profile) { return profile.name == name; });
-    if (found != snapshot->saved_models.end()) {
+    if (found != models.end()) {
         target.profile = *found;
         target.state = session_model_state_from_profile(*snapshot, *found);
     }

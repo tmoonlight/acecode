@@ -1,6 +1,6 @@
 #pragma once
 #include "utils/joining_thread.hpp"
-#include "web/relay_pass.hpp"
+#include "provider/auth/relay_pass.hpp"
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -16,12 +16,12 @@ std::string pass_account(const std::string& pass);
 // may not answer at all, the connection that serves phones never waits for it.
 class RelayPassKeeper {
 public:
-    using Ask = std::function<web::RelayPass(const std::string& host)>;
+    using Ask = std::function<RelayPass(const std::string& host)>;
     explicit RelayPassKeeper(Ask ask);
     // The number of this computer, empty where no pass belongs. After that the
     // next answer is one that was asked for later.
     void want(const std::string& host);
-    web::RelayPass current() const;
+    RelayPass current() const;
     // For the first registration: gives the service a moment to answer once.
     void settle(StopToken stop, std::chrono::milliseconds longest) const;
 private:
@@ -31,7 +31,7 @@ private:
         const Ask ask;
         std::mutex lock;
         std::string host;
-        web::RelayPass pass;
+        RelayPass pass;
         bool asked = true;
         unsigned round = 0;
     };

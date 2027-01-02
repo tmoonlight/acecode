@@ -1,4 +1,5 @@
 #include "command_dispatch.hpp"
+#include "account_cli.hpp"
 #include "diagnose_sessions.hpp"
 #include "platform/utf8_command_line.hpp"
 #include "upgrade/upgrade_cli_args.hpp"
@@ -46,6 +47,8 @@ static void print_top_level_help() {
         "Usage:\n"
         "  acecode [options]                  Start the interactive TUI\n"
         "  acecode -p [options] \"<prompt>\"    Headless print mode (acecode -p --help)\n"
+        "  acecode login                      Sign in to ACECode: models, images and phones\n"
+        "  acecode logout                     Sign out on this computer\n"
         "  acecode configure                  Interactive provider/model setup\n"
         "  acecode diagnose sessions          Read-only session size/composition report\n"
         "  acecode daemon <subcommand>        Background daemon + Web UI (acecode daemon help)\n"
@@ -79,6 +82,12 @@ std::optional<int> dispatch_non_tui_command(int argc, char* argv[]) {
     if (argc >= 2 && std::string(argv[1]) == "diagnose") {
         if (argc == 3 && std::string(argv[2]) == "sessions") return diagnose_sessions(std::cout);
         std::cerr << "usage: acecode diagnose sessions\n";
+        return 64;
+    }
+
+    if (argc >= 2 && (std::string(argv[1]) == "login" || std::string(argv[1]) == "logout")) {
+        if (argc == 2) return std::string(argv[1]) == "login" ? run_login() : run_logout();
+        std::cerr << "usage: acecode " << argv[1] << "\n";
         return 64;
     }
 

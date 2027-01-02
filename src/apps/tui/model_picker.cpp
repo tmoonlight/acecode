@@ -4,6 +4,7 @@
 // main.cpp 的 inline overlay 渲染层 + 事件层用。
 #include "model_picker.hpp"
 
+#include "config/account_models.hpp"
 #include "config/model_provider_registry.hpp"
 
 #include <utility>
@@ -14,13 +15,13 @@ std::vector<ModelPickerOption> build_model_picker_options(
     const AppConfig& cfg, const std::string& current_name) {
     std::vector<ModelPickerOption> out;
 
-    out.reserve(cfg.saved_models.size());
-    for (const auto& e : cfg.saved_models) {
+    for (const auto& e : available_models(cfg)) {
         if (!is_runtime_model_provider_enabled(e.provider)) continue;
         ModelPickerOption o;
         o.name = e.name;
         o.provider = e.provider;
         o.model = e.model;
+        o.label = model_label(e);
         o.is_current = (e.name == current_name);
         out.push_back(std::move(o));
     }

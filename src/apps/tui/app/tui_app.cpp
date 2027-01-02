@@ -7,6 +7,7 @@
 #include "tui/app/tui_turn_lifecycle.hpp"
 #include "tui/app/tui_agent_bridge.hpp"
 #include "tui/app/tui_command_context_factory.hpp"
+#include "tui/app/tui_account.hpp"
 #include "tui/app/model_pool_monitor_subscription.hpp"
 #include "tui/app/process_guards.hpp"
 #include "tui/app/tui_notification_binding.hpp"
@@ -32,6 +33,7 @@
 #include "skills/skill_registry.hpp"
 #include "platform/terminal/terminal_capability.hpp"
 #include "version.hpp"
+#include "config/account_models.hpp"
 namespace acecode::tui {
 TuiApp::TuiApp(TuiLaunchOptions options) : options_(std::move(options)) {}
 TuiApp::~TuiApp() {
@@ -43,7 +45,8 @@ std::shared_ptr<LlmProvider> TuiApp::provider_snapshot() {
     return services_->model_binding.provider_snapshot();
 }
 void TuiApp::publish_configuration() {
-    auto config = std::make_shared<const AppConfig>(services_->config);
+    // 标题、记忆、裁决这些后台功能按名字找模型,要看得到登录账号的。
+    auto config = std::make_shared<const AppConfig>(with_account_models(services_->config));
     std::atomic_store(&published_config_, std::move(config));
     if (services_->memory) {
         // 设置中心改了记忆开关 / 记忆摘要:立即对本进程的新请求与调度生效。
@@ -62,6 +65,11 @@ void TuiApp::publish_configuration() {
             return applied;
         });
     }
+}
+void TuiApp::use_terminal(std::function<void()> work) { screen_host_->suspend(std::move(work)); }
+void TuiApp::run_command(const std::string& command) {
+    auto context = command_contexts_->make(false);
+    commands_->dispatch(command, context);
 }
 AppConfig TuiApp::config_snapshot() {
     auto snapshot = std::atomic_load(&published_config_);
@@ -166,11 +174,15 @@ bool TuiApp::init_stage(TuiInitStage stage) {
     case TuiInitStage::Commands:
         commands_ = std::make_unique<CommandRegistry>();
         register_slash_commands(*commands_, *services_->skills, services_->config, environment_.working_dir);
+        account_ = std::make_unique<TuiAccount>(TuiAccount::Deps{services_->account, services_->config,
+            services_->model_binding, state_, screen_host_->post_target(), bind(&TuiApp::use_terminal),
+            bind(&TuiApp::run_command), bind(&TuiApp::publish_configuration)});
         command_contexts_ = std::make_unique<TuiCommandContextFactory>(state_, *agent_loop_,
             services_->model_binding, services_->config, *token_tracker_, *permissions_, *screen_host_,
             session_manager_, *services_->mcp, *services_->tools, *services_->skills, *services_->memory,
             *commands_, environment_.working_dir, *submitter_, subagent_host_.get(), surfaces_,
-            bind(&TuiApp::publish_configuration));
+            bind(&TuiApp::publish_configuration), account_.get());
+        account_->refresh();
         break;
     case TuiInitStage::Notifications:
         notifications_ = std::make_unique<TuiNotificationBinding>(services_->config, state_,

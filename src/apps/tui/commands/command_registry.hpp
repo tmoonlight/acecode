@@ -56,6 +56,8 @@ struct CommandContext {
     std::function<bool(const std::string& tab, std::string& error)>
         open_management_surface;
     std::function<void()> on_command_completed;
+    // The ACECode account, only in the window of a terminal.
+    std::function<void()> sign_in, sign_out;
     // dispatch() 在执行期间填入用户实际敲的命令名(可能是别名,如 "side"),
     // 供需要回显原样命令的处理函数使用;直接调用 execute 时为空。
     std::string invoked_command_name;

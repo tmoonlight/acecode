@@ -91,64 +91,65 @@ TEST(ConfigureCatalog, UnifiedProviderChoicesOrderAndDeduplicateBuiltins) {
         &openrouter, &catalog_acemodel, &catalog_copilot, nullptr, &deepseek};
 
     const auto choices = build_configure_provider_choices(providers);
-    ASSERT_EQ(choices.size(), 6u);
-    EXPECT_EQ(choices[0].kind, ConfigureProviderKind::CustomOpenAI);
-    EXPECT_EQ(choices[0].label, "Custom OpenAI-compatible API");
-    EXPECT_EQ(choices[1].kind, ConfigureProviderKind::CustomAnthropic);
-    EXPECT_EQ(choices[1].label, "Custom Anthropic-compatible API");
-    EXPECT_EQ(choices[2].kind, ConfigureProviderKind::Catalog);
-    EXPECT_EQ(choices[2].label, "acemodel");
-    EXPECT_EQ(choices[2].catalog_provider, &acemodel_catalog_provider());
-    EXPECT_NE(choices[2].secondary.find("ACEModel"), std::string::npos);
-    EXPECT_EQ(choices[3].kind, ConfigureProviderKind::Copilot);
-    EXPECT_EQ(choices[3].label, "GitHub Copilot");
-    EXPECT_EQ(choices[4].kind, ConfigureProviderKind::Catalog);
-    ASSERT_NE(choices[4].catalog_provider, nullptr);
-    EXPECT_EQ(choices[4].catalog_provider->id, "openrouter");
+    ASSERT_EQ(choices.size(), 7u);
+    EXPECT_EQ(choices[0].kind, ConfigureProviderKind::Account);
+    EXPECT_EQ(choices[1].kind, ConfigureProviderKind::CustomOpenAI);
+    EXPECT_EQ(choices[1].label, "Custom OpenAI-compatible API");
+    EXPECT_EQ(choices[2].kind, ConfigureProviderKind::CustomAnthropic);
+    EXPECT_EQ(choices[2].label, "Custom Anthropic-compatible API");
+    EXPECT_EQ(choices[3].kind, ConfigureProviderKind::Catalog);
+    EXPECT_EQ(choices[3].label, "acemodel");
+    EXPECT_EQ(choices[3].catalog_provider, &acemodel_catalog_provider());
+    EXPECT_NE(choices[3].secondary.find("ACEModel"), std::string::npos);
+    EXPECT_EQ(choices[4].kind, ConfigureProviderKind::Copilot);
+    EXPECT_EQ(choices[4].label, "GitHub Copilot");
     EXPECT_EQ(choices[5].kind, ConfigureProviderKind::Catalog);
     ASSERT_NE(choices[5].catalog_provider, nullptr);
-    EXPECT_EQ(choices[5].catalog_provider->id, "deepseek");
+    EXPECT_EQ(choices[5].catalog_provider->id, "openrouter");
+    EXPECT_EQ(choices[6].kind, ConfigureProviderKind::Catalog);
+    ASSERT_NE(choices[6].catalog_provider, nullptr);
+    EXPECT_EQ(choices[6].catalog_provider->id, "deepseek");
 
     const auto without_catalog = build_configure_provider_choices({});
-    ASSERT_EQ(without_catalog.size(), 4u);
-    EXPECT_EQ(without_catalog[2].catalog_provider, &acemodel_catalog_provider());
-    EXPECT_EQ(without_catalog[3].kind, ConfigureProviderKind::Copilot);
+    ASSERT_EQ(without_catalog.size(), 5u);
+    EXPECT_EQ(without_catalog[3].catalog_provider, &acemodel_catalog_provider());
+    EXPECT_EQ(without_catalog[4].kind, ConfigureProviderKind::Copilot);
 }
 
-// 场景:当前运行时 Provider 决定初始高亮;未知状态保留旧向导的
-// Copilot 默认项,目录 id 匹配大小写不敏感。
+// 场景:当前运行时 Provider 决定初始高亮;没配置过或不认识时停在
+// 「ACECode account」,目录 id 匹配大小写不敏感。
 TEST(ConfigureCatalog, UnifiedProviderDefaultIndex) {
     ProviderEntry openrouter = make_provider("openrouter", "OpenRouter");
     ProviderEntry deepseek = make_provider("deepseek", "DeepSeek");
     const auto choices = build_configure_provider_choices(
         {&openrouter, &deepseek});
-    ASSERT_EQ(choices.size(), 6u);
+    ASSERT_EQ(choices.size(), 7u);
 
     AppConfig cfg;
     cfg.provider.clear();
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 3u);
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 0u);
 
     cfg.provider = "openai";
     cfg.openai.models_dev_provider_id.reset();
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 0u);
-
-    cfg.openai.models_dev_provider_id = "ACEMODEL";
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 2u);
-
-    cfg.openai.models_dev_provider_id = "OPENROUTER";
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 4u);
-
-    cfg.openai.models_dev_provider_id = "missing-provider";
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 0u);
-
-    cfg.provider = "anthropic";
     EXPECT_EQ(default_configure_provider_index(cfg, choices), 1u);
 
-    cfg.provider = "copilot";
+    cfg.openai.models_dev_provider_id = "ACEMODEL";
     EXPECT_EQ(default_configure_provider_index(cfg, choices), 3u);
 
+    cfg.openai.models_dev_provider_id = "OPENROUTER";
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 5u);
+
+    cfg.openai.models_dev_provider_id = "missing-provider";
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 1u);
+
+    cfg.provider = "anthropic";
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 2u);
+
+    cfg.provider = "copilot";
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 4u);
+
     cfg.provider = "unknown";
-    EXPECT_EQ(default_configure_provider_index(cfg, choices), 3u);
+    EXPECT_EQ(default_configure_provider_index(cfg, choices), 0u);
     EXPECT_EQ(default_configure_provider_index(cfg, {}), 0u);
 }
 

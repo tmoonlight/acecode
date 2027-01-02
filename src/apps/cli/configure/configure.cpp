@@ -4,7 +4,9 @@
 #include "provider/codex/codex_app_server_client.hpp"
 #include "provider/codex/codex_model_catalog.hpp"
 #include "config/config.hpp"
+#include "provider/auth/desktop_account.hpp"
 #include "provider/auth/github_auth.hpp"
+#include "provider/auth/terminal_sign_in.hpp"
 #include "network/proxy_resolver.hpp"
 #include "provider/anthropic_provider.hpp"
 #include "config/builtin_model_catalog.hpp"
@@ -566,6 +568,11 @@ int run_configure(const AppConfig& current_config) {
     const ConfigureProviderChoice& selected = provider_choices[*selected_index];
     std::optional<ModelProfile> configured_profile_override;
     switch (selected.kind) {
+        case ConfigureProviderKind::Account:
+            network::proxy_resolver().init(cfg.network);
+            if (!sign_in(*DesktopAccount::open(), standard_terminal(cfg.ui.locale))) return 1;
+            announce_login();
+            return 0; // The models come with the login, nothing to write down.
         case ConfigureProviderKind::Copilot:
             cfg.provider = "copilot";
             // Switching to Copilot wipes the openai-side provider hint to avoid

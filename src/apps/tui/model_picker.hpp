@@ -23,10 +23,11 @@ struct ModelPickerOption {
     std::string name;        // saved_models name
     std::string provider;
     std::string model;
+    std::string label;       // 列表里显示的文字
     bool        is_current = false;
 };
 
-// 构造选项列表:cfg.saved_models 顺序保留,current_name 命中的行 is_current=true。
+// 构造选项列表:cfg.saved_models 在前,登录账号的模型在后,顺序保留,current_name 命中的行 is_current=true。
 std::vector<ModelPickerOption> build_model_picker_options(
     const AppConfig& cfg, const std::string& current_name);
 
