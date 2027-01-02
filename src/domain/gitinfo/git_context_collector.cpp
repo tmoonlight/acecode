@@ -219,7 +219,12 @@ bool comparison(const std::string& cwd, const std::string& base, const std::stri
         } else {
             // Before the first commit an unborn branch has an index but no HEAD.
             // Ask Git for its empty tree id without writing an object.
-            if (base != "HEAD" || !run({"symbolic-ref", "-q", "HEAD"}, cwd, timeout_ms).ok()) return false;
+            // HEAD also names its branch when the check timed out or the commit
+            // cannot be read. Against the empty tree every file would then look
+            // new, so the branch itself has to be missing (exit code 1).
+            if (base != "HEAD") return false;
+            const auto head = run({"symbolic-ref", "-q", "HEAD"}, cwd, timeout_ms);
+            if (!head.ok() || run({"show-ref", "--verify", "--quiet", trim(head.out)}, cwd, timeout_ms).exit_code != 1) return false;
             const auto empty = run({"hash-object", "-t", "tree", "--stdin"}, cwd, timeout_ms);
             if (!empty.ok() || trim(empty.out).empty()) return false;
             args.push_back(trim(empty.out));
@@ -254,7 +259,7 @@ bool includes_untracked(const std::string& scope) {
 } // namespace
 
 GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
-                                int timeout_ms, const std::string& scope) {
+                                int timeout_ms, const std::string& scope, bool below_cwd) {
     GitChangesList result;
     if (!is_inside_git_repo(cwd)) {
         result.error_kind = "git_error";
@@ -275,6 +280,7 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
         std::vector<std::string> args{"--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", format, "-z"};
         args.insert(args.end(), operands.begin(), operands.end());
         args.push_back("--");
+        if (below_cwd) args.push_back(".");
         return run_nul(args, cwd, timeout_ms);
     };
     auto numstat = summary("--numstat");
@@ -401,15 +407,23 @@ GitFileDiff get_file_diff(const std::string& cwd, const std::string& base,
     }
 
     std::string patch = diff.out;
-    if (patch.empty() && includes_untracked(scope) &&
-        !run_nul({"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", path},
-                 cwd, timeout_ms).out.empty()) {
-        // 相对 base 无差异且是 untracked 文件时,用 --no-index 合成"新增
-        // 文件" patch。--no-index 有差异时退出码为 1 —— 是正常结果不是错误。
-        auto no_index = worktree::run_git(
-            {"--no-optional-locks", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", path},
-            cwd, timeout_ms, /*no_prompt=*/true);
-        if (no_index.started && !no_index.out.empty()) {
+    if (patch.empty() && includes_untracked(scope)) {
+        // 没查成不等于没有差异:照列表那样报错,别回一份空的。
+        const auto untracked = run_nul({"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", path},
+                                       cwd, timeout_ms);
+        if (!untracked.ok()) {
+            result.error_kind = untracked.exit_code == -1 ? "timeout" : "git_error";
+            return result;
+        }
+        if (!untracked.out.empty()) {
+            // 相对 base 无差异且是 untracked 文件时,用 --no-index 合成"新增
+            // 文件" patch。--no-index 有差异时退出码为 1 —— 是正常结果不是错误。
+            auto no_index = run({"--no-optional-locks", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", path},
+                                cwd, timeout_ms);
+            if (!no_index.started || no_index.exit_code < 0 || no_index.exit_code > 1) {
+                result.error_kind = no_index.exit_code == -1 ? "timeout" : "git_error";
+                return result;
+            }
             patch = no_index.out;
         }
     }

@@ -165,6 +165,38 @@ TEST_F(GitOpsTest, UnbornBranchSeparatesIndexAndWorkingTree) {
     EXPECT_EQ(staged.patch.find("first draft"), std::string::npos);
 }
 
+// 场景:分支在,但它指的提交读不出来(对象坏了,或者检查超时)。
+// 期望:报错。不能当成「还没有提交」拿空树来比,那样每个文件都成了新增。
+TEST_F(GitOpsTest, UnreadableHeadIsNotAnUnbornBranch) {
+    write_file(repo_ / ".git" / "refs" / "heads" / "main", std::string(40, '1') + "\n");
+    const auto list = list_git_changes(repo_utf8_, "HEAD");
+    EXPECT_FALSE(list.ok);
+    EXPECT_EQ(list.error_kind, "invalid_base");
+    EXPECT_FALSE(get_file_diff(repo_utf8_, "HEAD", "README.md").ok);
+}
+
+// 场景:会话开在仓库的子目录,外面改了很多文件,多到把列表占满。
+// 期望:只看子目录时,里面那几个一个不少,也不算没列全;路径相对子目录。
+TEST_F(GitOpsTest, ChangesBelowTheFolderAreNotCrowdedOut) {
+    fs::create_directories(repo_ / "app");
+    fs::create_directories(repo_ / "aaa");
+    for (int i = 0; i < 210; ++i) write_file(repo_ / "aaa" / (std::to_string(i) + ".txt"), "old\n");
+    write_file(repo_ / "app" / "main.txt", "old\n");
+    ASSERT_TRUE(worktree::run_git({"add", "."}, repo_utf8_).ok());
+    ASSERT_TRUE(worktree::run_git({"commit", "-m", "many"}, repo_utf8_).ok());
+    for (int i = 0; i < 210; ++i) write_file(repo_ / "aaa" / (std::to_string(i) + ".txt"), "new\n");
+    write_file(repo_ / "app" / "main.txt", "new\n");
+    write_file(repo_ / "app" / "fresh.txt", "fresh\n");
+    const auto folder = path_to_utf8(repo_ / "app");
+    EXPECT_TRUE(list_git_changes(folder, "HEAD").truncated);
+    const auto inside = list_git_changes(folder, "HEAD", 3000, "uncommitted", /*below_cwd=*/true);
+    ASSERT_TRUE(inside.ok);
+    EXPECT_FALSE(inside.truncated);
+    ASSERT_EQ(inside.files.size(), 2u);
+    EXPECT_EQ(inside.files[0].path, "main.txt");
+    EXPECT_EQ(inside.files[1].path, "fresh.txt");
+}
+
 // 场景:工作区有 tracked 修改 + untracked 新文件,相对 HEAD 列变更。
 // 期望:两者都出现;tracked 带 ±行数,untracked 标 A 无行数;汇总正确。
 TEST_F(GitOpsTest, ChangesListAgainstHead) {

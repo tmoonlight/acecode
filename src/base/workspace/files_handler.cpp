@@ -245,7 +245,8 @@ std::variant<std::vector<FileEntry>, FileError>
 list_directory(const fs::path& abs_dir,
                const fs::path& abs_cwd,
                bool show_hidden,
-               bool show_noise) {
+               bool show_noise,
+               std::size_t limit) {
     const fs::path dir_io = io_path(abs_dir);
     std::error_code ec;
     if (!fs::exists(dir_io, ec) || ec) {
@@ -271,7 +272,7 @@ list_directory(const fs::path& abs_dir,
     fs::directory_iterator it(dir_io, ec);
     if (ec) return FileError{FileErrorKind::IoError, 0, ec.message()};
     fs::directory_iterator end;
-    for (; it != end; it.increment(ec)) {
+    for (; it != end && out.size() < limit; it.increment(ec)) {
         if (ec) break; // 单项错误不致命,跳出循环返回已收集
         const fs::path filename = it->path().filename();
         std::string name = path_to_utf8_generic(filename);

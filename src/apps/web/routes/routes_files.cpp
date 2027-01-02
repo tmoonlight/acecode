@@ -116,6 +116,13 @@ void WebServer::Impl::register_files() {
                 std::string v = s;
                 show_noise = (v == "1" || v == "true");
             }
+            // 没给、不是正整数或长得离谱就当没有上限。
+            auto limit = static_cast<std::size_t>(-1);
+            if (auto l = req.url_params.get("limit")) {
+                const std::string v = l;
+                if (!v.empty() && v.size() < 10 && v.find_first_not_of("0123456789") == std::string::npos && std::stoul(v) > 0)
+                    limit = std::stoul(v);
+            }
             if (cwd_q.empty()) {
                 crow::response r(400);
                 r.body = R"({"error":"cwd parameter required"})";
@@ -136,7 +143,7 @@ void WebServer::Impl::register_files() {
                     ? std::get<std::filesystem::path>(abs_cwd_v)
                     : path_from_utf8(cwd_q);
 
-            auto listed = list_directory(abs_target, abs_cwd, show_hidden, show_noise);
+            auto listed = list_directory(abs_target, abs_cwd, show_hidden, show_noise, limit);
             if (std::holds_alternative<FileError>(listed)) {
                 return error_response(req, std::get<FileError>(listed));
             }

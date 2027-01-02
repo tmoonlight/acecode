@@ -95,11 +95,13 @@ resolve_editable_path(const std::string& cwd,
 //   - 始终过滤符号链接 / Windows reparse point 目录,不递归跟随软连接
 //   - 排序:kind=dir 优先,然后按 name 字典序(case-sensitive)
 //   - FileEntry::path 用 cwd 的相对路径(forward-slash 归一,跨平台)
+//   - 收够 limit 项就停,不再查后面的;得到恰好 limit 项说明可能没列全
 std::variant<std::vector<FileEntry>, FileError>
 list_directory(const std::filesystem::path& abs_dir,
                const std::filesystem::path& abs_cwd,
                bool show_hidden,
-               bool show_noise = false);
+               bool show_noise = false,
+               std::size_t limit = static_cast<std::size_t>(-1));
 
 // 读 abs_file 原文。调用方先解析预览目标。check_only 在嗅探通过后返回空串。
 //

@@ -101,8 +101,10 @@ struct GitChangesList {
 // worktree vs index (unstaged), or committed branch changes (branch).
 // base 必须是 "HEAD" 或已过 is_safe_ref_name 的 ref 名;这里再做
 // rev-parse --verify 存在性校验,不存在 → error_kind="invalid_base"。
+// below_cwd:只看 cwd 以内的改动。先限定再截断到上限,外面的改动再多也挤不掉里面的。
 GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
-                                int timeout_ms = kDefaultGitTimeoutMs, const std::string& scope = "uncommitted");
+                                int timeout_ms = kDefaultGitTimeoutMs, const std::string& scope = "uncommitted",
+                                bool below_cwd = false);
 
 struct GitFileDiff {
     bool ok = false;

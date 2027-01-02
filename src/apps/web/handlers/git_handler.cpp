@@ -148,7 +148,7 @@ GitApiResponse build_git_changes_payload(
     const std::string& base,
     const std::vector<std::string>& allowed_cwds,
     bool enabled,
-    int timeout_ms, const std::string& scope) {
+    int timeout_ms, const std::string& scope, bool below_cwd) {
     GitApiResponse resp;
 
     auto validated = validate_path_within(cwd, "", allowed_cwds);
@@ -169,7 +169,7 @@ GitApiResponse build_git_changes_payload(
     }
 
     gitinfo::GitChangesList list =
-        gitinfo::list_git_changes(cwd, base, timeout_ms, scope);
+        gitinfo::list_git_changes(cwd, base, timeout_ms, scope, below_cwd);
     if (!list.ok) return changes_error_response(list.error_kind);
 
     nlohmann::json files = nlohmann::json::array();

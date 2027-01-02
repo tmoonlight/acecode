@@ -311,6 +311,20 @@ TEST(FilesHandler, ListDirectoryFiltersHiddenByDefault) {
     EXPECT_TRUE(saw_readme);
 }
 
+// 场景:给了上限(手机搜索时一个文件夹里可能有几万个文件)。
+// 期望:收够就停;被过滤掉的不占名额;不给上限时照旧全列。
+TEST(FilesHandler, ListDirectoryStopsAtTheLimit) {
+    TempDir tmp;
+    for (int i = 0; i < 8; ++i) write_file(tmp.path / ("f" + std::to_string(i)), "x");
+    for (int i = 0; i < 8; ++i) write_file(tmp.path / (".h" + std::to_string(i)), "x");
+    const auto count = [&](std::size_t limit) {
+        return std::get<std::vector<FileEntry>>(list_directory(tmp.path, tmp.path, false, false, limit)).size();
+    };
+    EXPECT_EQ(count(5), 5u);
+    EXPECT_EQ(count(20), 8u);
+    EXPECT_EQ(std::get<std::vector<FileEntry>>(list_directory(tmp.path, tmp.path, false)).size(), 8u);
+}
+
 // 场景:show_hidden=true 透出 dot 文件,但仍过滤 noise 黑名单(.git)。
 TEST(FilesHandler, ListDirectoryRespectsShowHidden) {
     TempDir tmp;

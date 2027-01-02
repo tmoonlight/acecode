@@ -125,7 +125,7 @@ std::function<Json()> SessionBridge::changes(const std::string& cwd, const std::
                                               const std::string& scope) const {
     return [web = std::ref(server_), cwd, path, scope] {
         const auto reply = web.get().local_request("GET", path.empty() ? "/api/git/changes" : "/api/git/diff",
-            {{"cwd",cwd},{"path",path},{"base","HEAD"},{"scope",scope}});
+            {{"cwd",cwd},{"path",path},{"base","HEAD"},{"scope",scope},{"below_cwd","1"}});
         if (!reply.ok()) return Json{{"error","unavailable"}};
         if (path.empty()) return reply.body;
         const auto patch = text(reply.body,"patch");

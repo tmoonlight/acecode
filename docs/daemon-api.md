@@ -3617,7 +3617,9 @@ includes directories normally hidden from the SidePanel tree such as `.git`,
 `node_modules`, `build`, and `target`; the TUI/Desktop `@` path-reference picker
 uses both flags so a bare `@` reflects the complete direct contents of the
 current cwd. Enumeration remains non-recursive and all returned paths are still
-canonicalized within the allowed cwd.
+canonicalized within the allowed cwd. `limit=<n>` stops after that many entries,
+in the order the file system gives them; exactly `n` entries mean that there may
+be more.
 
 ### Preview availability checks
 
@@ -4172,6 +4174,10 @@ compares the working tree against the index and includes untracked files,
 HEAD against the merge base with the default remote branch (falling back to
 local main or master). Before the first commit, uncommitted and staged
 comparisons use the empty tree. Other missing refs and unknown scopes fail.
+
+`below_cwd=1` leaves out what changed elsewhere in the repository before the
+list is cut to its limit. A phone asks for that, it only reads files below the
+session cwd.
 
 Working tree (including uncommitted changes) vs `base`
 (openspec `redesign-sidepanel-git-changes`). `base` must be `HEAD` or an

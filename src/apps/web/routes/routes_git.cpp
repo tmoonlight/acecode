@@ -136,6 +136,8 @@ void WebServer::Impl::register_git() {
             std::string base_q;
             std::string scope = "uncommitted";
             if (auto s = req.url_params.get("scope")) scope = s;
+            bool below_cwd = false;
+            if (auto b = req.url_params.get("below_cwd")) below_cwd = std::string(b) == "1";
             if (auto c = req.url_params.get("cwd"))  cwd_q = c;
             if (auto b = req.url_params.get("base")) base_q = b;
             if (cwd_q.empty()) {
@@ -148,7 +150,7 @@ void WebServer::Impl::register_git() {
             auto [enabled, timeout_ms] = git_cfg();
             // numstat 对大 diff 比 status 重,超时放宽 2×(design 决策)。
             GitApiResponse payload = build_git_changes_payload(
-                cwd_q, base_q, allowed_file_cwds(), enabled, timeout_ms * 2, scope);
+                cwd_q, base_q, allowed_file_cwds(), enabled, timeout_ms * 2, scope, below_cwd);
             crow::response r(payload.status, payload.body.dump());
             r.add_header("Content-Type", "application/json");
             return with_cors(req, std::move(r));

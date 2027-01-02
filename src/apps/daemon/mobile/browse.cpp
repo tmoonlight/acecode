@@ -101,17 +101,20 @@ Json SessionBridge::search_files(const std::string& id, const std::string& cwd, 
         std::deque<std::string> pending{""};
         const auto until = Clock::now() + std::chrono::seconds(3);
         size_t budget = 50000;
+        constexpr size_t widest = 10000; // Of one folder, which is read in one go.
         bool complete = true;
         std::vector<Json> hits[3]; // name prefix, name substring, directory
         while (!pending.empty() && budget && Clock::now() < until) {
             auto path = std::move(pending.front());
             pending.pop_front();
-            const auto reply = web.get().local_request("GET","/api/files",{{"cwd",cwd},{"path",path}});
+            const auto most = std::min(budget,widest);
+            const auto reply = web.get().local_request("GET","/api/files",{{"cwd",cwd},{"path",path},{"limit",std::to_string(most)}});
             if (!reply.ok() || !reply.body.is_array()) {
                 if (path.empty()) return Json{{"error","missing"}};
                 complete = false;
                 continue;
             }
+            if (reply.body.size() >= most) complete = false;
             for (const auto& item : reply.body) {
                 if (!budget) break;
                 --budget;
