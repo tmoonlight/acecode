@@ -22,7 +22,7 @@ permissions:
 env:
   # 每个包都带手机连接,主机部分在私有仓库 acecode-mobile。钉住提交,同一个标签重打结果不变;
   # 改了那边的 host 或 core,推送后要把这里一起更新。
-  ACECODE_MOBILE_REVISION: b5f42d7ba5a47b13cce8f073d5fa6522c36b475a
+  ACECODE_MOBILE_REVISION: 9cb334274d66e1174d97c6723cbff0d1d0cf905b
 
 concurrency:
   group: package-${{ github.ref }}
