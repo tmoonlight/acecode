@@ -97,11 +97,12 @@ struct GitChangesList {
     bool truncated = false;
 };
 
-// 工作区(含未提交改动)相对 base 的差异 + untracked 文件。
+// scope selects working tree vs base (uncommitted), index vs HEAD (staged),
+// worktree vs index (unstaged), or committed branch changes (branch).
 // base 必须是 "HEAD" 或已过 is_safe_ref_name 的 ref 名;这里再做
 // rev-parse --verify 存在性校验,不存在 → error_kind="invalid_base"。
 GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
-                                int timeout_ms = kDefaultGitTimeoutMs);
+                                int timeout_ms = kDefaultGitTimeoutMs, const std::string& scope = "uncommitted");
 
 struct GitFileDiff {
     bool ok = false;
@@ -114,6 +115,6 @@ struct GitFileDiff {
 // untracked 文件走 --no-index 与空文件比对合成新增 patch。
 GitFileDiff get_file_diff(const std::string& cwd, const std::string& base,
                           const std::string& path,
-                          int timeout_ms = kDefaultGitTimeoutMs);
+                          int timeout_ms = kDefaultGitTimeoutMs, const std::string& scope = "uncommitted");
 
 } // namespace acecode::gitinfo

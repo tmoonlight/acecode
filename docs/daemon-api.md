@@ -190,6 +190,13 @@ key from or to the phone. Model addresses and API keys are left out of what it
 sends. A narrow relay grant is offered none of it, and text such as
 `/sandbox off` from it stays an ordinary message.
 
+A trusted phone can ask `files` for a folder by id, or provide a nonempty
+`query` for a bounded filename and relative path search under the session cwd.
+Search replies echo `query`. A `changes` request and its per-file follow-up
+use the same `scope` (see the Git routes below). Missing scope means
+`uncommitted`. Replies echo the scope and report incomplete results with
+`complete: false`. File contents still use opaque handles and the active watch.
+
 Launching with `--dangerous`
 disables the mobile host. Phones paired through `ace-mobile-admin enable` and
 `invite`, the first kind of relay pairing, keep the narrower first-release
@@ -4157,6 +4164,14 @@ Body `{"cwd": "<abs>", "branch": "<local branch>", "stash": false}`
   snapshots of that workspace's sessions are invalidated
 
 ### `GET /api/git/changes?cwd=<abs>&base=<ref>`
+
+Both this endpoint and `/api/git/diff` accept an optional `scope`. The default
+`uncommitted` compares against the supplied base. With `base=HEAD`, `unstaged`
+compares the working tree against the index and includes untracked files,
+`staged` compares the index against HEAD, and `branch` compares committed
+HEAD against the merge base with the default remote branch (falling back to
+local main or master). Before the first commit, uncommitted and staged
+comparisons use the empty tree. Other missing refs and unknown scopes fail.
 
 Working tree (including uncommitted changes) vs `base`
 (openspec `redesign-sidepanel-git-changes`). `base` must be `HEAD` or an

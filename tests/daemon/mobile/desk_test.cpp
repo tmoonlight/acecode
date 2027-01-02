@@ -155,6 +155,31 @@ TEST_F(MobileDesk, BrowsesTheProjectById) {
     EXPECT_EQ(text(link("src/none.cpp"), "error"), "missing");
 }
 
+TEST_F(MobileDesk, SearchesUnopenedFoldersAndRechecksLinksBeforeFetch) {
+    write("src/deep/QuickStart.html", "hello");
+    write(".hidden/QuickStart.html", "hidden");
+    write("../outside.txt", "secret");
+    std::error_code ec;
+    std::filesystem::create_symlink(place("../outside.txt"), place("quick-link"), ec);
+    store(project, "chat");
+    SessionBridge bridge(services(), everything());
+    open(bridge, "chat");
+    const auto results = inquire(bridge, about("files", "chat", {{"query","quick"}}));
+    EXPECT_TRUE(flag(results,"complete"));
+    EXPECT_EQ(text(results,"query"),"quick");
+    ASSERT_EQ(results.at("files").size(), 1u) << results.dump();
+    const auto& file = results.at("files").at(0);
+    EXPECT_EQ(text(file,"path"), "src/deep/QuickStart.html");
+    const Json fetch = {{"type","fetch"},{"watch","w"},{"file",text(file,"id")},{"offset",0}};
+    EXPECT_EQ(ask(bridge,fetch).value("size",0),5);
+    if (!ec) {
+        std::filesystem::remove(place("src/deep/QuickStart.html"));
+        std::filesystem::create_symlink(place("../outside.txt"),place("src/deep/QuickStart.html"));
+        EXPECT_EQ(text(ask(bridge,fetch),"error"),"denied");
+    }
+    EXPECT_EQ(text(inquire(bridge,about("files","chat",{{"query",std::string(513,'x')}})),"error"),"bad_request");
+}
+
 // 触发场景:项目在 git 里,手机打开「改动」,再点一个文件看差异。
 // 期望行为:列出改过的和新建的文件;差异从 @@ 开始,不带 git 的头几行;改动的编号不能当文件下载。
 TEST_F(MobileDesk, ShowsTheWorkingTreeAgainstTheLastCommit) {
@@ -183,6 +208,29 @@ TEST_F(MobileDesk, ShowsTheWorkingTreeAgainstTheLastCommit) {
     EXPECT_NE(shown.dump().find("+2"), std::string::npos);
     EXPECT_EQ(text(ask(bridge, {{"type", "fetch"}, {"watch", "w"}, {"file", text(file, "id")}, {"offset", 0}}), "error"), "denied");
     EXPECT_FALSE(text(inquire(bridge, {{"topic", "branches"}, {"workspace", workspace}}), "branch").empty());
+
+    ASSERT_EQ(git("branch -M main"),0);
+    ASSERT_EQ(git("checkout -b feature"),0);
+    ASSERT_EQ(git("add b.txt"),0);
+    ASSERT_EQ(git("commit -m feature"),0);
+    ASSERT_EQ(git("add a.txt"),0);
+    write("a.txt","one\nthree\n");
+    write("untracked.txt","untracked\n");
+    const auto check = [&](const char* scope, const char* path, size_t count, const char* line) {
+        const auto list = inquire(bridge,about("changes","chat",{{"scope",scope}}));
+        ASSERT_EQ(text(list,"scope"),scope) << list.dump();
+        ASSERT_EQ(list.at("files").size(),count) << list.dump();
+        const auto& first = list.at("files").at(0);
+        EXPECT_EQ(text(first,"path"),path);
+        const auto patch = inquire(bridge,about("changes","chat",{{"scope",scope},{"file",text(first,"id")}}));
+        EXPECT_EQ(text(patch,"scope"),scope);
+        EXPECT_NE(patch.dump().find(line),std::string::npos) << patch.dump();
+    };
+    check("unstaged","a.txt",2,"-2");
+    check("staged","a.txt",1,"+2");
+    check("branch","b.txt",1,"+new");
+    check("uncommitted","a.txt",2,"-two");
+    EXPECT_EQ(text(inquire(bridge,about("changes","chat",{{"scope","unknown"}})),"error"),"bad_request");
 }
 
 // 触发场景:手机打开一个跑过一轮的会话。

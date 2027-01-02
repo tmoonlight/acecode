@@ -58,6 +58,7 @@ void SessionBridge::leave() {
     mode_.clear();
     files_.clear();
     media_.clear();
+    project_roots_.clear();
     reading_.clear();
     began_ = 0;
     last_outputs_ = Json();

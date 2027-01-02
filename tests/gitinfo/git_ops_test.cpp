@@ -148,6 +148,23 @@ TEST_F(GitOpsTest, CheckoutHandlerWhitelist) {
 
 // ---- list_git_changes / get_file_diff ----------------------------------------
 
+TEST_F(GitOpsTest, UnbornBranchSeparatesIndexAndWorkingTree) {
+    ASSERT_TRUE(worktree::run_git({"checkout", "--orphan", "fresh"}, repo_utf8_).ok());
+    write_file(repo_ / "README.md", "first draft\n");
+    const auto all = list_git_changes(repo_utf8_, "HEAD");
+    ASSERT_TRUE(all.ok);
+    ASSERT_EQ(all.files.size(), 1u);
+    EXPECT_EQ(all.files[0].status, "A");
+    const auto patch = get_file_diff(repo_utf8_, "HEAD", "README.md");
+    EXPECT_TRUE(patch.ok);
+    EXPECT_NE(patch.patch.find("+first draft"), std::string::npos);
+    EXPECT_EQ(patch.patch.find("-line1"), std::string::npos);
+    const auto staged = get_file_diff(repo_utf8_, "HEAD", "README.md", 3000, "staged");
+    EXPECT_TRUE(staged.ok);
+    EXPECT_NE(staged.patch.find("+line1"), std::string::npos);
+    EXPECT_EQ(staged.patch.find("first draft"), std::string::npos);
+}
+
 // 场景:工作区有 tracked 修改 + untracked 新文件,相对 HEAD 列变更。
 // 期望:两者都出现;tracked 带 ±行数,untracked 标 A 无行数;汇总正确。
 TEST_F(GitOpsTest, ChangesListAgainstHead) {

@@ -55,7 +55,7 @@ GitApiResponse build_git_changes_payload(
     const std::string& base,
     const std::vector<std::string>& allowed_cwds,
     bool enabled,
-    int timeout_ms);
+    int timeout_ms, const std::string& scope = "uncommitted");
 
 // GET /api/git/diff?cwd=<abs>&path=<rel>&base=<ref>
 // 200: {patch};400: 越权/invalid base;413: patch > 1MB;504: 超时。
@@ -65,6 +65,6 @@ GitApiResponse build_git_file_diff_payload(
     const std::string& path,
     const std::vector<std::string>& allowed_cwds,
     bool enabled,
-    int timeout_ms);
+    int timeout_ms, const std::string& scope = "uncommitted");
 
 } // namespace acecode::web
