@@ -148,6 +148,9 @@ if(UNIX AND NOT APPLE)
         SOURCE_SUBDIR  unused-headers-only
     )
     FetchContent_MakeAvailable(webview_chromium)
+    include("${CMAKE_CURRENT_LIST_DIR}/acecode_webview_chromium_patch.cmake")
+    set(_chromium_include "${CMAKE_CURRENT_BINARY_DIR}/generated/webview_chromium/include")
+    acecode_prepare_chromium_headers("${webview_chromium_SOURCE_DIR}/core/include" "${_chromium_include}")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(ACECODE_LINUX_CHROMIUM REQUIRED IMPORTED_TARGET
         glib-2.0 gtk+-3.0 x11 xcb)
@@ -160,7 +163,7 @@ if(UNIX AND NOT APPLE)
     find_library(ACECODE_XCB_SHAPE_LIBRARY NAMES libxcb-shape.a xcb-shape
         HINTS ${ACECODE_XCB_SHAPE_LIBRARY_DIRS} REQUIRED)
     set_source_files_properties(${ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE} PROPERTIES
-        INCLUDE_DIRECTORIES "${webview_chromium_SOURCE_DIR}/core/include"
+        INCLUDE_DIRECTORIES "${_chromium_include}"
         COMPILE_DEFINITIONS WEBVIEW_CHROMIUM)
     target_link_libraries(acecode-desktop PRIVATE
         ${ACECODE_XCB_SHAPE_LIBRARY} PkgConfig::ACECODE_LINUX_CHROMIUM)
