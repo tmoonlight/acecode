@@ -45,7 +45,7 @@ function compile(overrides = {}) {
     ...pageAnnotationMessage,
     useTranslation() {}, useSlashCommands: () => ({ commands }), resolveLeadingSlashCommand, extractSessionReferences,
     VsIcon: () => null, CommandGlyph: () => null, FileTypeIcon: () => null,
-    ImageLightbox: () => null,
+    useImageViewer: () => [() => {}, null],
     PageAnnotationMessageCard: () => null,
     AttachmentTextLoaderContext: LoaderContext,
     MessageEditContext: EditContext,

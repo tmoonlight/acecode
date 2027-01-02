@@ -22,7 +22,7 @@ import { ComposerActionButton } from './ComposerActionButton.jsx';
 import { ComposerCornerWeather, ComposerWeatherEffect } from './ComposerWeatherEffect.jsx';
 import { ExpertAvatar, compactExpertSummary } from './ExpertCatalog.jsx';
 import { GoalStatusBar } from './GoalStatusBar.jsx';
-import { ImageLightbox } from './ImageLightbox.jsx';
+import { GalleryLightbox } from './ImageGallery.jsx';
 import { SwarmModeIcon } from './SwarmModeIcon.jsx';
 import { normalizeSwarmMode, pickSwarmMode, swarmModeLabel } from '../lib/swarmMode.js';
 import { RichComposer } from './RichComposer.jsx';
@@ -356,6 +356,10 @@ export const InputBar = forwardRef(function InputBar({
       : attachmentItems
   ), [composerContent, attachmentItems]);
   const imageAttachments = useMemo(() => activeAttachmentItems.filter(isComposerThumbnailAttachment), [activeAttachmentItems]);
+  const previewableImages = useMemo(() => imageAttachments
+    .map((item, index) => composerAttachmentContext(item, index))
+    .filter((context) => context.url)
+    .map((context) => ({ key: context.key, src: context.url, alt: context.name })), [imageAttachments]);
   const contextItems = Array.isArray(contexts) ? contexts : [];
   const recentExpertItems = Array.isArray(expertOptions) ? expertOptions.slice(0, 5) : [];
   const selectionContextItems = contextItems.filter((item) => item?.type === SELECTION_CONTEXT_TYPE);
@@ -1968,7 +1972,14 @@ export const InputBar = forwardRef(function InputBar({
         </div>}
         </div>
       </div>
-      <ImageLightbox preview={attachmentPreview} onClose={() => setAttachmentPreview(null)} />
+      {attachmentPreview ? (
+        <GalleryLightbox
+          images={previewableImages}
+          current={attachmentPreview}
+          onChange={setAttachmentPreview}
+          onClose={() => setAttachmentPreview(null)}
+        />
+      ) : null}
       {openPasteCard ? (
         <PastedTextDialog
           key={openPasteCard.block.id}

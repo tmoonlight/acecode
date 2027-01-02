@@ -33,6 +33,7 @@ import {
 } from '../lib/transcriptItemPresentation.js';
 import { ActivityLine } from './ActivityLine.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
+import { ImageRowContext } from './ImageGallery.jsx';
 import { VsIcon } from './Icon.jsx';
 import { Message, MessageActions } from './Message.jsx';
 import { TurnUsage } from './TurnUsage.jsx';
@@ -585,6 +586,7 @@ export function TranscriptItems({
     return (
       <Fragment key={itemKey}>
         {before}
+        <ImageRowContext.Provider value={String((item?.kind === 'media_group' ? item.collapsedItems?.[0]?.id : item?.id) ?? '')}>
         <TranscriptItem
           item={item}
           nested={nested}
@@ -612,6 +614,7 @@ export function TranscriptItems({
           activeNextStepItemId={activeNextStepItemId}
           turnUsage={turnUsages.get(item?.id)}
         />
+        </ImageRowContext.Provider>
       </Fragment>
     );
   });

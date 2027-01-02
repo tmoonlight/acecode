@@ -53,6 +53,7 @@ const RemoteSessionView = await component('RemoteSessionView', {
   useStableCallback: (fn) => fn,
   useLayoutEffect() {},
   ExternalContentContext,
+  SessionImageGallery: ({ children }) => children,
   TranscriptItems: () => {
     externalFlags.push(React.useContext(ExternalContentContext));
     return null;

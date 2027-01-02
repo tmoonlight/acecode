@@ -25,7 +25,7 @@ import { toast } from './Toast.jsx';
 import { resolveLeadingSlashCommand } from '../lib/slashCommands.js';
 import { useSlashCommands } from './SlashCommandsContext.jsx';
 import { AttachmentStrip } from './AttachmentStrip.jsx';
-import { ImageLightbox } from './ImageLightbox.jsx';
+import { useImageViewer } from './ImageGallery.jsx';
 import { MessageEditContext, MessageEditor } from './MessageEditor.jsx';
 import { PageAnnotationMessageCard } from './PageAnnotationMessageCard.jsx';
 import { attachmentsFromContentParts, isImageAttachment } from '../lib/messageAttachments.js';
@@ -214,7 +214,7 @@ function isThumbnailPart(part) {
 function OrderedUserMessageBody({ composerContent, contentParts, onOpenFilePreview, onLocateInFileTree }) {
   const { commands } = useSlashCommands();
   const loadAttachmentText = useContext(AttachmentTextLoaderContext);
-  const [preview, setPreview] = useState(null);
+  const [showImage, imageViewer] = useImageViewer();
   const [openPasteId, setOpenPasteId] = useState('');
   // 缩略图由 AttachmentStrip 渲染并处理预览;这里只留正文内联的附件,避免桌面右键
   // 「预览」被两处同时接住。
@@ -232,9 +232,9 @@ function OrderedUserMessageBody({ composerContent, contentParts, onOpenFilePrevi
   const previewAttachment = useCallback((attachment) => {
     const url = attachment.blob_url || attachment.preview_url || attachment.url || '';
     if (isImageAttachment(attachment) && url) {
-      setPreview({ src: url, alt: attachment.name || 'attachment' });
+      showImage([{ src: url, alt: attachment.name || 'attachment' }], 0);
     } else if (attachment.path) onOpenFilePreview?.(attachment.path);
-  }, [onOpenFilePreview]);
+  }, [onOpenFilePreview, showImage]);
   useEffect(() => {
     const handler = (event) => {
       const detail = event.detail || {};
@@ -307,7 +307,7 @@ function OrderedUserMessageBody({ composerContent, contentParts, onOpenFilePrevi
           </button>
         );
       })}
-      <ImageLightbox preview={preview} onClose={() => setPreview(null)} />
+      {imageViewer}
       {openPaste ? (
         <PastedTextDialog
           title={openPaste.title}

@@ -1,6 +1,7 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { attachmentsFromContentParts, contextsFromContentParts, isImageAttachment, normalizeAttachmentList } from '../lib/messageAttachments.js';
+import { attachmentImageSource, previewImages } from '../lib/sessionImages.js';
 import {
   DESKTOP_CONTEXT_ACTION_EVENT,
   DESKTOP_CONTEXT_ACTIONS,
@@ -9,7 +10,7 @@ import { basenameForPath, contextPresentation } from '../lib/selectionChatContex
 import { uniqueListKeys } from '../lib/transcriptItemPresentation.js';
 import { clsx } from '../lib/format.js';
 import { FileTypeIcon, VsIcon } from './Icon.jsx';
-import { ImageLightbox } from './ImageLightbox.jsx';
+import { useImageViewer } from './ImageGallery.jsx';
 import { SelectionAnnotationBadge } from './SelectionAnnotationBadge.jsx';
 
 function attachmentContextKey(att, index) {
@@ -25,13 +26,17 @@ export const AttachmentStrip = memo(function AttachmentStrip({
   compact = false,
 }) {
   useTranslation();
-  const [preview, setPreview] = useState(null);
+  const [showImage, imageViewer] = useImageViewer();
   const attachmentItems = attachments !== undefined
     ? normalizeAttachmentList(attachments)
     : attachmentsFromContentParts(contentParts);
   const contextItems = contexts !== undefined
     ? (Array.isArray(contexts) ? contexts : [])
     : contextsFromContentParts(contentParts);
+  // 第 index 个附件是这一条里的第几张图。
+  const previewAttachment = (index) => {
+    showImage(previewImages(attachmentItems), previewImages(attachmentItems.slice(0, index)).length);
+  };
 
   useEffect(() => {
     const handler = (event) => {
@@ -39,13 +44,11 @@ export const AttachmentStrip = memo(function AttachmentStrip({
       const { action, target } = detail;
       if (action !== DESKTOP_CONTEXT_ACTIONS.PREVIEW_ATTACHMENT) return;
       if (target?.type !== 'attachment' || !target.id) return;
-      const match = attachmentItems.find((att, index) => attachmentContextKey(att, index) === target.id);
-      if (!match) return;
-      const label = match.name || 'attachment';
-      const previewUrl = match.blob_url || match.preview_url || match.url || '';
-      if (!isImageAttachment(match) || !previewUrl) return;
+      const index = attachmentItems.findIndex((att, position) => attachmentContextKey(att, position) === target.id);
+      const match = attachmentItems[index];
+      if (!match || !isImageAttachment(match) || !attachmentImageSource(match)) return;
       detail.handled = true;
-      setPreview({ src: previewUrl, alt: label });
+      previewAttachment(index);
     };
     window.addEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
     return () => window.removeEventListener(DESKTOP_CONTEXT_ACTION_EVENT, handler);
@@ -64,7 +67,7 @@ export const AttachmentStrip = memo(function AttachmentStrip({
           const key = attachmentContextKey(att, index);
           const isImage = isImageAttachment(att);
           const label = att.name || 'attachment';
-          const attachmentUrl = att.blob_url || att.preview_url || att.url || '';
+          const attachmentUrl = attachmentImageSource(att);
           const canPreview = isImage && attachmentUrl;
           const mimeType = att.mime_type || att.mimeType || '';
           const sourcePath = att.source_path || att.metadata?.source_path || '';
@@ -89,7 +92,7 @@ export const AttachmentStrip = memo(function AttachmentStrip({
               )}
               title={sourcePath || label}
               onClick={() => {
-                if (canPreview) setPreview({ src: attachmentUrl, alt: label });
+                if (canPreview) previewAttachment(index);
               }}
             >
               {isImage && attachmentUrl ? (
@@ -136,7 +139,7 @@ export const AttachmentStrip = memo(function AttachmentStrip({
           );
         })}
       </div>
-      <ImageLightbox preview={preview} onClose={() => setPreview(null)} />
+      {imageViewer}
     </>
   );
 });

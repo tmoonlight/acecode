@@ -25,6 +25,7 @@ import { useStableCallback } from '../lib/useStableCallback.js';
 import { ExternalContentContext } from './ExternalContentContext.jsx';
 import { VsIcon } from './Icon.jsx';
 import { GuestDiscussion, GuestQuestionComposer } from './SharedSessionQuestions.jsx';
+import { SessionImageGallery } from './ImageGallery.jsx';
 import { TranscriptItems } from './TranscriptItems.jsx';
 
 function noticeText(notice) {
@@ -145,7 +146,7 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
     const el = scrollRef.current;
     if (el) prependAnchorRef.current = { top: el.scrollTop, height: el.scrollHeight };
     pauseTailFollow();
-    void session.loadEarlier();
+    return session.loadEarlier();
   };
 
   const alert = quotaText(quota) || noticeText(notice);
@@ -159,6 +160,12 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
         data-session-content-loading-anchor="true"
       >
         <div className="relative flex-1 min-h-0 pr-1.5">
+          <SessionImageGallery
+            sessionId={`shared:${peer.id}`}
+            items={historyItems}
+            hasEarlier={history.hasMore === true}
+            loadEarlier={loadEarlier}
+          >
           <div
             ref={scrollRef}
             onScroll={() => {
@@ -222,6 +229,7 @@ export function RemoteSessionView({ api, peer, messageAutoCollapse = true }) {
               <GuestDiscussion discussion={discussion} activeQuestion={activeQuestion} answer={answer} asking={asking} />
             </div>
           </div>
+          </SessionImageGallery>
           {awayFromTail && (
             <button
               type="button"

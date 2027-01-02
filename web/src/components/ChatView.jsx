@@ -116,6 +116,7 @@ import { SidePanel } from './SidePanel.jsx';
 import { BackgroundTasksView } from './SubagentPanel.jsx';
 import { SummaryPanel } from './SummaryPanel.jsx';
 import { mergeWithdrawnContexts, withdrawnSteerComposerState } from '../lib/steerWithdrawal.js';
+import { SessionImageGallery } from './ImageGallery.jsx';
 import { TranscriptItems } from './TranscriptItems.jsx';
 import { TranscriptHistoryBoundary } from './TranscriptHistoryBoundary.jsx';
 import { useConversationTurns } from '../lib/useConversationTurns.js';
@@ -1348,6 +1349,10 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
   });
   const historyController = historyPaging.controller;
   const revealEarlierTranscript = historyController.reveal;
+  // 图片大图层翻到已加载的第一张还要往前:取一页更早的记录,对话停在原处。
+  const loadEarlierForImages = useStableCallback(() => historyController.loadPage({
+    keepPosition: !shouldAutoFollowChatTail(tailFollowStateRef.current),
+  }));
   const expandTranscriptWindow = historyController.expand;
   // 会话内查找(Ctrl+F)在 DOM 文本上搜索,窗口外的行搜不到 —— find 打开
   // 时直接全量展开(GlobalFindOverlay 广播的事件)。长会话要逐页拉历史,
@@ -7790,6 +7795,12 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
         aria-hidden={trajectoryOpen ? 'true' : undefined}
       >
         <div className="relative flex-1 min-w-0 h-full pr-1.5">
+        <SessionImageGallery
+          sessionId={sid}
+          items={rawItems}
+          hasEarlier={transcript.historyHasMore === true && rawItems.length < FIND_HISTORY_ITEM_LIMIT}
+          loadEarlier={loadEarlierForImages}
+        >
         <div
           ref={scrollRef}
           data-conversation-find-root="true"
@@ -7891,6 +7902,7 @@ export function ChatView({ titleTarget, actionsTarget, children, auxiliaryTitle 
           <SteeredMessages items={steeredItems} onSendNow={sendSteeredNow} onWithdraw={withdrawSteered} />
           </div>
         </div>
+        </SessionImageGallery>
         {showConversationTurnScrubber && (
           <ConversationTurnScrubberBoundary key={sid}>
             <Suspense fallback={null}>

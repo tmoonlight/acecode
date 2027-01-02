@@ -1326,7 +1326,7 @@ function attachmentPreviewUrl(attachment) {
 
 // 只有真能画出来的图才值得从折叠里提出来 —— 没有 URL 的附件提出来只会
 // 是一条空行,那种情况继续留在折叠摘要里。
-function renderableImageAttachments(item) {
+export function renderableImageAttachments(item) {
   if (!isToolItem(item)) return [];
   if (isTaskCompleteTool(item) || isAskUserQuestionTool(item)) return [];
   return normalizeAttachmentList(item.tool?.attachments)

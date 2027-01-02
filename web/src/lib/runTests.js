@@ -105,6 +105,8 @@ import './mermaidPreview.test.js';
 import './mermaidExport.test.js';
 import './imageLightboxTransform.test.js';
 import './imageLightboxArchitecture.test.js';
+import './imageLightboxSwipe.test.js';
+import './sessionImages.test.js';
 import './framelessResize.test.js';
 import './sessionStatus.test.js';
 import './sessionTitleAnimation.test.js';

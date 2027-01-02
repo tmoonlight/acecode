@@ -43,12 +43,12 @@ export function createTranscriptHistoryController(options) {
     previousTop = el.scrollTop;
     return true;
   };
-  const run = ({ all = false, compensate = true, maxItems = 0 } = {}) => {
+  const run = ({ all = false, compensate = true, maxItems = 0, pageOnly = false } = {}) => {
     if (!active) return Promise.resolve();
     if (pending) return pending;
     const snapshot = options.getSnapshot();
     if (snapshot.loadState !== 'loaded') return Promise.resolve();
-    if (!snapshot.hiddenCount && !snapshot.historyHasMore) {
+    if ((pageOnly || !snapshot.hiddenCount) && !snapshot.historyHasMore) {
       if (phase !== 'idle') publish('idle');
       return Promise.resolve();
     }
@@ -70,7 +70,7 @@ export function createTranscriptHistoryController(options) {
       if (!current()) return;
       let outcome = 'idle';
       try {
-        if (!all && options.getSnapshot().hiddenCount > 0) {
+        if (!all && !pageOnly && options.getSnapshot().hiddenCount > 0) {
           options.revealLocal();
         } else {
           while (current() && options.getSnapshot().historyHasMore) {
@@ -85,7 +85,7 @@ export function createTranscriptHistoryController(options) {
             if (next.historyHasMore && next.historyBefore === before) { outcome = 'error'; break; }
             if (!all) break;
           }
-          if (current() && outcome === 'idle') options.showAll();
+          if (current() && outcome === 'idle' && !pageOnly) options.showAll();
         }
         await options.afterPaint();
         if (!current()) return;
@@ -122,6 +122,9 @@ export function createTranscriptHistoryController(options) {
   };
   return {
     reveal: () => run(),
+    // 只取一页更早的记录,不改变对话里显示到哪一行(图片大图层往前翻时用)。停在底部跟随时
+    // 不要记阅读位置,否则会和自动跟随抢。
+    loadPage: ({ keepPosition = true } = {}) => run({ pageOnly: true, compensate: keepPosition }),
     async expand({ loadAll = false, compensateScroll = false, maxItems = 0 } = {}) {
       if (pending) await pending;
       if (!active) return;

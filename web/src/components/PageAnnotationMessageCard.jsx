@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { VsIcon } from './Icon.jsx';
 import { SelectionAnnotationBadge } from './SelectionAnnotationBadge.jsx';
-import { ImageLightbox } from './ImageLightbox.jsx';
+import { useImageViewer } from './ImageGallery.jsx';
 import { annotationScreenshotUrl } from '../lib/pageAnnotationMessage.js';
 
 const VISIBLE_ROWS = 5;
@@ -9,7 +9,7 @@ const VISIBLE_ROWS = 5;
 // 已发消息卡片：整屏截屏 + `X 条注释` 标签，明细在悬停浮层里。
 // 卡片内没有任何操作按钮——消息是 transcript，能改就等于改历史（PRD §6.7）。
 export function PageAnnotationMessageCard({ pages = [], shots = null }) {
-  const [preview, setPreview] = useState(null);
+  const [showImage, imageViewer] = useImageViewer();
   const [hovering, setHovering] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -17,6 +17,11 @@ export function PageAnnotationMessageCard({ pages = [], shots = null }) {
     const attachment = page.shot && shots ? shots.get(page.shot) : null;
     return attachment ? annotationScreenshotUrl(attachment) : '';
   }), [pages, shots]);
+
+  // 有截图的那几页。
+  const pageImages = useMemo(() => shotsByPage
+    .map((src, page) => ({ src, page, alt: pages[page].title || '' }))
+    .filter((image) => image.src), [pages, shotsByPage]);
 
   const total = pages.reduce((sum, page) => sum + page.comments.length, 0);
   if (!total) return null;
@@ -32,7 +37,7 @@ export function PageAnnotationMessageCard({ pages = [], shots = null }) {
           <button key={`${page.shot || index}`} type="button"
             className="ace-page-annotation-message-shot"
             aria-label={`查看${page.title || '页面'}截屏`}
-            onClick={() => setPreview({ src: url, alt: page.title || '' })}>
+            onClick={() => showImage(pageImages, pageImages.findIndex((image) => image.page === index))}>
             <img src={url} alt="" />
           </button>
         );
@@ -85,7 +90,7 @@ export function PageAnnotationMessageCard({ pages = [], shots = null }) {
           </div>
         ) : null}
       </div>
-      <ImageLightbox preview={preview} onClose={() => setPreview(null)} />
+      {imageViewer}
     </article>
   );
 }

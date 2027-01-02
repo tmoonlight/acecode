@@ -83,6 +83,28 @@ function fixture() {
   assert.equal(f.el.scrollTop, 1200, 'explicit navigation is never undone');
   console.log('[pass] scrolling and explicit navigation win over an old reading anchor');
 }
+// 触发场景:图片大图层翻到已加载的第一张还要往前,对话里还有没露出来的行。
+// 期望行为:只取一页更早的记录,不露出隐藏的行、也不改成显示全部;阅读位置不动。没有更早的就不请求。
+{
+  const f = fixture();
+  f.state.hiddenCount = 300;
+  f.controller.loadPage(); await flush();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.localCount, 0, '不露出本地隐藏的行');
+  f.prepend(300); f.requests[0]({ status: 'loaded' }); await flush();
+  assert.equal(f.shown, 0, '不改成显示全部');
+  assert.equal(f.row.getBoundingClientRect().top, 50);
+  // 停在底部跟随时不记阅读位置,交给自动跟随。
+  f.controller.loadPage({ keepPosition: false }); await flush();
+  const top = f.el.scrollTop;
+  f.prepend(300); f.controller.preserveAnchor();
+  assert.equal(f.el.scrollTop, top);
+  f.requests[1]({ status: 'loaded' }); await flush();
+  f.state.historyHasMore = false;
+  await f.controller.loadPage();
+  assert.equal(f.requests.length, 2, '到头以后不再请求');
+  console.log('[pass] image viewer pages older history without changing what the chat shows');
+}
 {
   const f = fixture();
   f.state.hiddenCount = 300;
