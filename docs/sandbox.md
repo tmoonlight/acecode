@@ -11,14 +11,15 @@ Auto 自动接受文件编辑，并让普通模型命令在工作区写入沙盒
 | 任意模式匹配 forbidden 规则 | 直接拒绝，包括 yolo / dangerous |
 | Yolo / dangerous | 完整访问；其它既有文件路径规则仍按原流程处理 |
 | 无人值守（active goal）下申请沙盒外执行或额外权限 | 直接拒绝，工具结果引导模型去掉参数留在沙盒里重试；Auto 的普通确认由 AI 审批 |
-| 显式申请沙盒外执行（`require_escalated`） | 展示理由，批准后完整访问 |
-| 申请额外权限（`with_additional_permissions`） | 展示申请的路径 / 网络，批准后仍在 workspace-write 沙盒内执行，额外条目并入策略 |
+| 显式申请沙盒外执行（`require_escalated`） | 展示理由，批准后完整访问；命中全局 allow 的命令本来就在沙盒外，不再重复确认 |
+| 申请额外权限（`with_additional_permissions`） | 展示申请的路径 / 网络，批准后仍在 workspace-write 沙盒内执行，额外条目并入策略。没有沙盒时按普通命令处理 |
 | Auto：已知安全或普通未知命令，沙盒可用 | 工作区写入沙盒，免确认 |
 | Auto：未知命令，沙盒不可用或会话关闭 | 确认（先由 AI 审批）后完整访问 |
 | Default / Plan：已知安全命令 | 优先只读沙盒；不可用时直接运行 |
 | Default / Plan：未知命令 | 确认后完整访问 |
 | 危险命令 | 确认；Auto 沙盒可用时仍在沙盒内，显式升级批准后才完整访问 |
-| 项目 allow 规则 / `default.sandboxed.rules` | 仅允许沙盒内运行；不越过危险命令确认 |
+| 项目 allow 规则 | 仅允许沙盒内运行，没有沙盒时仍需确认；不越过危险命令确认 |
+| `default.sandboxed.rules` | 免确认，有沙盒就在沙盒内运行；用户关掉沙盒后直接运行。不越过危险命令确认 |
 | 全局 allow 规则 / `default.rules` | 完整访问；Plan 优先只读沙盒，不可用时确认 |
 
 已知安全名单只覆盖可静态判断的命令和参数，如 `git status`。
@@ -35,7 +36,8 @@ Auto 自动接受文件编辑，并让普通模型命令在工作区写入沙盒
 | 以后都允许 `<前缀>` | `allow_remember` | 把前缀写进全局规则文件；解释器、`rm`、`sudo`、`git` 单独等禁用前缀不提供此项 |
 | 拒绝 | `deny` | 不执行 |
 
-升级批准所记住的前缀可在沙盒外执行；普通沙盒内批准不会在沙盒失效后自动升级。
+升级批准所记住的前缀可在沙盒外执行。没有沙盒时批准的命令本来就是完整访问，「本次会话允许」
+按同样的边界记住。在沙盒内批准的，不会在沙盒失效（后端不可用、准备失败）后自动升级。
 新出现的危险参数仍需确认。切换权限模式、工作目录或沙盒开关会清除会话记忆与会话授权。
 
 旧模式名称 `auto-review`、`accept-edits`、`acceptEdits` 接受为 `auto`；写盘与 API 使用 `auto`。
@@ -168,8 +170,13 @@ Seatbelt 策略按 Codex `create_seatbelt_command_args_with_profile` 组装：�
 项目位置为 `<cwd>/.acecode/rules/*.rules`。会话创建或切换 cwd 时加载。
 全局规则由用户维护；项目 allow 只能给予沙盒内免确认权限。
 
-「以后都允许」写回：沙盒外批准追加到 `default.rules`（全局 allow），沙盒内批准追加到
-`default.sandboxed.rules`（加载后 allow 降级为免确认仍沙盒）。追加前去重，写后立即重载。
+「以后都允许」写回：批准越权申请时追加到 `default.rules`（全局 allow，始终在沙盒外），其余
+追加到 `default.sandboxed.rules`（免确认，有沙盒就在沙盒内）。追加前去重，写后立即重载。
+
+用户自己关掉沙盒（设置里关，或本会话 `/sandbox off`）之后，`default.sandboxed.rules` 里的规则
+继续免确认，命令和其它命令一样以完整访问执行；重新打开沙盒后自动回到沙盒内。这几种情况仍需确认：
+危险写法（记住 `git push` 不会放行 `git push --force`）、只有项目规则放行的命令、沙盒开着但后端
+不可用、计划模式。没有沙盒时的批准也写这个文件而不写 `default.rules`，就是为了保住前两条边界。
 两个文件都是标准 `prefix_rule(pattern=[...], decision="allow")`，与 Codex 互通。
 
 ```python

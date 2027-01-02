@@ -7565,23 +7565,29 @@ adds a server-generated `permission` object:
 `require_escalated`). `sandbox` describes the approved execution boundary:
 `full-access`, `workspace-write`, or `read-only`. An empty `always_allow_prefix`
 means no session approval can be remembered. Shell interpreters and opaque
-scripts do not acquire broad session approval. Remembered sandbox approvals
-never become full access when a backend becomes unavailable.
+scripts do not acquire broad session approval. Approvals given inside the
+sandbox never become full access when a backend becomes unavailable. An approval
+given while there is no sandbox (`sandbox` is `full-access`) is remembered for
+the session with that same boundary; turning the sandbox on or off clears it.
 
 Optional fields only appear when the corresponding choice is available:
 
 - `additional_permissions` (`{read:[],write:[],network:bool}`) lists what a
   `with_additional_permissions` request asks for; `allow_session` then keeps
-  those grants for the session instead of remembering a command prefix.
+  those grants for the session instead of remembering a command prefix. Without
+  a sandbox there is nothing to widen: the request is shown and remembered as an
+  ordinary command (`request` is `use_default`).
 - `scoped_write_root` is offered on escalation requests when the previous
   sandboxed run was denied on a known path outside the deny list; `allow_scoped`
   grants write access to only that directory for the session and runs the
   command inside the `workspace-write` sandbox.
 - `denied_path` is the path extracted from that previous denial, for display.
 - `proposed_prefix_rule` is the prefix `allow_remember` appends to the global
-  rules file (`<data_dir>/rules/default.rules` for approvals that leave the
-  sandbox, `default.sandboxed.rules` otherwise). It is absent for interpreters,
-  `rm`, `sudo`, and other banned prefixes.
+  rules file (`<data_dir>/rules/default.rules` for approved escalation requests,
+  `default.sandboxed.rules` otherwise, including approvals given without a
+  sandbox). Rules in the second file keep skipping the prompt after the user
+  turns the sandbox off, except for dangerous commands. It is absent for
+  interpreters, `rm`, `sudo`, and other banned prefixes.
 
 - `auto_review` (`{why, reason}`) appears when Auto mode falls
   back to a prompt. `why` is `denial_limit` (the reviewer blocked this call after

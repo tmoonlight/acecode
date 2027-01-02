@@ -32,6 +32,8 @@ public:
     sandbox::SandboxRuntime& runtime() const { return runtime_; }
     bool session_disabled() const { return session_disabled_.load(); }
     bool sandbox_available() const { return !session_disabled() && runtime_.available(); }
+    // 用户自己关掉了沙盒;后端不可用不算。
+    bool sandbox_turned_off() const { return session_disabled() || !runtime_.config().enabled; }
     // 自动模式下需要确认的调用先交给裁决模型。与沙盒开关、后端是否可用无关。
     bool auto_review_enabled() const;
     void set_rules(sandbox::ExecRules rules);

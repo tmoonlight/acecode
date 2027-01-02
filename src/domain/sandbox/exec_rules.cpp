@@ -393,6 +393,7 @@ RuleEvaluation ExecRules::evaluate_segment(const CommandSegment& segment) const 
             out.decision = m.decision;
             out.justification = rule.justification;
         }
+        if (rule.decision == RuleDecision::Allow && rule.scope != RuleScope::Project) out.user_allow = true;
         out.matches.push_back(m);
     }
     return out;
@@ -403,8 +404,10 @@ RuleEvaluation ExecRules::evaluate(const std::vector<CommandSegment>& segments) 
     if (segments.empty()) return out;
     bool all_allow = true;
     bool any_sandboxed = false;
+    bool all_user_allow = true;
     for (const auto& seg : segments) {
         RuleEvaluation e = evaluate_segment(seg);
+        if (!e.user_allow) all_user_allow = false;
         for (const auto& m : e.matches) out.matches.push_back(m);
         if (e.decision == RuleDecision::Prompt || e.decision == RuleDecision::Forbidden) {
             if (severity(e.decision) > severity(out.decision)) {
@@ -422,7 +425,10 @@ RuleEvaluation ExecRules::evaluate(const std::vector<CommandSegment>& segments) 
         }
     }
     if (out.decision == RuleDecision::Prompt || out.decision == RuleDecision::Forbidden) return out;
-    if (all_allow) out.decision = any_sandboxed ? RuleDecision::AllowSandboxed : RuleDecision::Allow;
+    if (all_allow) {
+        out.decision = any_sandboxed ? RuleDecision::AllowSandboxed : RuleDecision::Allow;
+        out.user_allow = all_user_allow;
+    }
     return out;
 }
 
@@ -432,6 +438,7 @@ RuleEvaluation ExecRules::evaluate(const CommandClassification& command) const {
         (result.decision == RuleDecision::Allow || result.decision == RuleDecision::AllowSandboxed)) {
         result.decision = RuleDecision::NoMatch;
         result.justification.clear();
+        result.user_allow = false;
     }
     // 包装器不会让内层的 forbidden/prompt 规则失效,内层 allow 则不能自动授权包装器。
     for (const auto& segment : command.nested_segments) {

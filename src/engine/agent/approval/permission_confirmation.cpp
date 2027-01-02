@@ -159,7 +159,8 @@ std::optional<ToolResult> PermissionConfirmation::confirm(
         effective_tc.function_name != "EnterPlanMode" &&
         effective_tc.function_name != "ExitPlanMode") {
         if (exec_permission) {
-            if (exec_permission->input.additional_requested && !exec_permission->additional.empty()) {
+            if (exec_permission->input.additional_requested && exec_permission->input.sandbox_available &&
+                !exec_permission->additional.empty()) {
                 // 额外权限申请的「本次会话允许」记的是权限,不是命令前缀。
                 security_.runtime().grant_for_session(exec_permission->additional);
                 nlohmann::json grant_detail{{"command", ctx_command}};
@@ -174,10 +175,14 @@ std::optional<ToolResult> PermissionConfirmation::confirm(
                              security::kAuditDecisionAllowSession, security::kAuditSourceUser,
                              "session_grant", audit.sandbox(), std::move(grant_detail));
             } else {
+                // 批准时就没有沙盒,等于批准了在沙盒外执行;不记成 bypass 的话,同一条命令
+                // 下次还会再问。开关沙盒会清空这份记忆,不会带进重新打开的沙盒。
+                const bool outside_sandbox =
+                    exec_permission->decision.sandbox == sandbox::SandboxMode::FullAccess &&
+                    (exec_permission->input.escalation_requested ||
+                     !exec_permission->input.sandbox_available);
                 for (const auto& prefix : exec_permission->prefixes) {
-                    permissions_.add_session_command_allow(prefix,
-                        exec_permission->decision.sandbox == sandbox::SandboxMode::FullAccess &&
-                        exec_permission->input.escalation_requested);
+                    permissions_.add_session_command_allow(prefix, outside_sandbox);
                 }
             }
         } else {

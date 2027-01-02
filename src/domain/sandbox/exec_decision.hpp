@@ -29,6 +29,11 @@ struct ExecDecisionInput {
     CommandKind kind = CommandKind::Unknown;
     RuleDecision rule = RuleDecision::NoMatch;
     bool sandbox_available = false;
+    // 用户自己关掉了沙盒(设置里关,或本会话 /sandbox off)。沙盒开着但后端不可用、
+    // 准备失败时为 false:那不是用户的选择,沙盒内的放行不能因此变成完整访问。
+    bool sandbox_disabled = false;
+    // rule == AllowSandboxed 时:放行全部来自用户自己的规则文件,没有靠项目目录里的规则。
+    bool rule_from_user = false;
     bool escalation_requested = false;    // sandbox_permissions=require_escalated(旧 with_escalated_permissions)
     // sandbox_permissions=with_additional_permissions:留在沙盒里但临时加宽。
     bool additional_requested = false;

@@ -264,7 +264,7 @@ public:
 
     // bash 的「总是允许」按命令前缀记(`git commit` / `pnpm test`),而不是整个
     // 工具:点一次"总是允许"不该等于本会话所有 shell 命令全放行。bypass=true
-    // 表示当时批准的是越权申请,同前缀后续命令在沙盒外执行。
+    // 表示批准时命令就在沙盒外执行(越权申请,或当时没有沙盒),同前缀后续命令照此执行。
     void add_session_command_allow(const std::string& prefix, bool bypass_sandbox) {
         if (prefix.empty()) return;
         std::lock_guard<std::mutex> lk(mu_);
