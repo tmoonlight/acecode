@@ -1,8 +1,8 @@
 {
   "source": "https://models.dev/logos/{provider}.svg",
-  "catalog_content_sha256": "fcf85ccf73c0b251e02d723b21c7e4dd8ff975fc6039ba1fbad694a2e352f9f0",
-  "provider_count": 326,
-  "unique_asset_count": 288,
-  "bundled_svg_bytes": 464386,
+  "catalog_content_sha256": "b37c1a46c1e56229fba446187f702fc12dd0103bde76770baffcf1f9d2509323",
+  "provider_count": 330,
+  "unique_asset_count": 301,
+  "bundled_svg_bytes": 481141,
   "max_bundled_svg_bytes": 589824
 }
