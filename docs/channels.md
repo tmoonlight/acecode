@@ -232,7 +232,7 @@ skill command exactly like Web input. Plain text sent while a question is pendin
 an interjection.
 
 Send `/pm` for the three choices. Use `/pm auto` for automatic mode.
-When the session sandbox is active and available, AI reviews eligible pending approvals.
+In automatic mode AI reviews eligible pending approvals, whether or not the sandbox is on.
 
 `/mode`, `/yolo`, and `/effort` apply only to the bound session and work while
 it is busy. Permission changes follow the same rules as Desktop. Effort changes

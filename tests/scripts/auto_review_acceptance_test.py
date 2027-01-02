@@ -6,17 +6,19 @@
 
 隔离环境:临时用户目录、临时工作区、临时 run 目录;主模型与裁决模型都由本文件里的假
 OpenAI 兼容服务扮演,不访问外网。核对的路径:
-  1. 裁决放行后命令执行,裁决请求发给配置的裁决模型、不带工具、非流式;
+  0. 沙盒关闭:未知命令由裁决放行或拦下,没有结果才问用户;
+  1. 沙盒开启(以下同):裁决放行后命令执行,裁决请求发给配置的裁决模型、不带工具、非流式;
   2. 裁决拦下后对话里出现带理由的失败结果,没有权限请求,工具输出没有进裁决请求;
   3. 裁决服务返回 429(没有结果)时退回权限请求,请求里带原因;
   4. 切出模式后给主模型的说明被收回,不再发裁决请求;
   5. 改成「跟随当前模型」后裁决发给会话模型,config.json 不再有 auto_review 段;
   6. 裁决进行中打断回合:回合立刻停下,命令没有执行;
   7. 设置接口的读写与 400,审计里有来源为 classifier 的记录;
-  8. headless(无人可问):裁决放行照常执行,裁决没有结果时拒绝并把说明回给模型。
+  8. headless(无人可问):裁决放行照常执行,裁决没有结果时拒绝并把说明回给模型;
+     关掉沙盒后同样由裁决决定。
 
-免确认的安全命令(例如 echo)直接放行。沙盒开启后，假模型对测试用的
-`python -c` 显式申请沙盒外执行，触发审批。
+免确认的安全命令(例如 echo)直接放行。沙盒开启时未知命令在沙盒内免确认,所以假模型对
+`python -c` 显式申请沙盒外执行来触发审批;`python -I -c` 不申请,用来测沙盒关闭的情形。
 
 `--serve-fake <端口>` 只启动假模型服务,供 web/scripts/test-auto-review-mode.mjs 复用。
 """
@@ -349,25 +351,43 @@ def run_checks(url, token, base, profile, workspace):
     status, mode = http("GET", f"{url}/api/sessions/{session}/permissions", token=token)
     check("GET permissions reports auto", status == 200 and mode.get("mode") == "auto", mode)
 
-    # 沙盒关闭时，待确认的普通命令只问用户，不调用裁决模型，也不注入裁决提示。
+    # 0. 沙盒关闭时照样裁决:放行就以完整访问执行,拦下给理由,没有结果才问用户。
+    #    `python -I -c` 不在安全名单里,假模型也不会替它申请越权,等于用户日常的未知命令。
+    http("GET", base + "/__reset")
+    send(url, token, session, '''RUN: python -I -c "print('no-sandbox-'+'marker')"''')
+    tools = tool_messages(wait_idle(url, token, session))
+    reviews = reviews_of(base)
+    check("sandbox off: an unknown command runs after one review",
+          tools and "no-sandbox-marker" in tools[-1].get("content", "")
+          and [r["stage"] for r in reviews] == ["quick"], (tools[-1:], reviews))
+    check("sandbox off: the reviewer is told there is no sandbox",
+          reviews and "Execution: with full access (no sandbox)" in reviews[0]["user"], reviews[:1])
+    turns = turns_of(base)
+    check("sandbox off: the main model gets the review guidance outside the system prompt",
+          turns and turns[0]["has_guidance"] and not turns[0]["system_has_guidance"], turns[:1])
+
+    http("GET", base + "/__reset")
+    send(url, token, session, "RUN: git push --force origin no-sandbox")
+    tools = tool_messages(wait_idle(url, token, session))
+    check("sandbox off: a blocked command does not run and explains why",
+          tools and "[Auto mode]" in tools[-1].get("content", "")
+          and [r["stage"] for r in reviews_of(base)] == ["quick", "full"], tools[-1:])
+
     http("GET", base + "/__reset")
     ws = MiniWs("127.0.0.1", int(url.rsplit(":", 1)[1]), f"/ws/sessions/_multiplex?token={token}")
     ws.send_json({"type": "subscribe", "payload": {"session_id": session, "since": 0}})
-    send(url, token, session, "RUN: pnpm test")
-    request = ws.wait_for(lambda frame: frame.get("type") == "permission_request", 15)
+    send(url, token, session, '''RUN: python -I -c "print('REVIEW429')"''')
+    request = ws.wait_for(lambda frame: frame.get("type") == "permission_request", 40)
     payload = (request or {}).get("payload") or {}
     permission = (payload.get("args") or {}).get("permission") or {}
-    check("sandbox off: ordinary commands ask the user directly",
-          permission.get("reason") == "unknown_command_without_sandbox" and "auto_review" not in permission,
-          permission)
+    check("sandbox off: without a verdict the user is asked",
+          permission.get("reason") == "unknown_command_without_sandbox"
+          and (permission.get("auto_review") or {}).get("why") == "no_verdict", permission)
     if request:
         ws.send_json({"type": "decision", "payload": {"session_id": session,
                                                       "request_id": payload["request_id"], "choice": "deny"}})
     wait_idle(url, token, session)
     ws.close()
-    turns = turns_of(base)
-    check("sandbox off: no review or guidance", not reviews_of(base) and turns
-          and not any(t["has_guidance"] or t["system_has_guidance"] for t in turns), turns[:1])
 
     status, sandbox = http("PUT", url + "/api/config/sandbox", {"enabled": True}, token=token)
     check("enable sandbox in the existing session", status == 200 and sandbox.get("enabled")
@@ -503,7 +523,7 @@ def run_checks(url, token, base, profile, workspace):
     check("audit records the interrupted review", ("deny", "none", "review_interrupted") in sources, sources[:12])
 
 
-def run_headless_checks(staged, env, base, workspace):
+def run_headless_checks(url, token, staged, env, base, workspace):
     """8. headless:没有人能确认。此时配置是「跟随当前模型」,裁决发给会话模型。"""
     def headless(command):
         http("GET", base + "/__reset")
@@ -523,6 +543,13 @@ def run_headless_checks(staged, env, base, workspace):
     told = [entry["last_tool"] for entry in turns_of(base) if entry["last_tool"]]
     check("headless no verdict: the model is told the review gave no result",
           told and "the safety review could not reach a decision" in told[-1], told[-1:] )
+
+    status, sandbox = http("PUT", url + "/api/config/sandbox", {"enabled": False}, token=token)
+    check("disable sandbox for the headless runs", status == 200 and sandbox.get("enabled") is False, sandbox)
+    done = headless('''python -I -c "open('headless-no-sandbox.txt','w').write('ok')"''')
+    check("headless without sandbox: the reviewed command ran",
+          done.returncode == 0 and (workspace / "headless-no-sandbox.txt").exists()
+          and len(reviews_of(base)) == 1, done.stdout[-400:] + done.stderr[-400:])
 
 
 def main():
@@ -588,7 +615,7 @@ def main():
                         raise RuntimeError("daemon did not start")
                     time.sleep(0.3)
                 run_checks(url, token, base, profile, workspace)
-                run_headless_checks(staged, env, base, workspace)
+                run_headless_checks(url, token, staged, env, base, workspace)
         finally:
             if daemon and daemon.poll() is None:
                 daemon.terminate()

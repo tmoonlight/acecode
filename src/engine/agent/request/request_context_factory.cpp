@@ -76,7 +76,7 @@ RequestContextOptions RequestContextFactory::options(
             session_manager_, tools_.is_allowed("AskUserQuestion", &source_.tool_policy),
             tools_.is_allowed("ExitPlanMode", &source_.tool_policy), source_.runtime.mtime_tracker());
     }
-    // 只在沙盒有效且启用自动裁决时给主模型说明;切走后这个分节变空,请求构造器
+    // 只在自动模式下给主模型说明(与沙盒开关无关);切走后这个分节变空,请求构造器
     // 追加一条「不再生效」把它收回。静态 system prompt 不受影响。
     if (security_.auto_review_enabled()) {
         options.auto_review_context = auto_review::main_model_guidance();

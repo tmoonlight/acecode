@@ -225,15 +225,15 @@ PermissionVerdict ToolPermissionGate::decide(
         }
     }
 
-    // 未启用 AI 裁决的无人值守 goal 沿用原有的自动放行。
+    // 自动模式以外的无人值守 goal 沿用原有的自动放行;自动模式由下面的裁决把关。
     // 放在 dangerous path 等 auto_allow 降级之后,保证 goal 运行
     // 期间绝不出现确认弹窗。Plan mode 在 goal_unattended_active
     // 内部被排除,只读约束不受影响。
     //
     // bash 也走这里:exec 决策为 Prompt 时按「用户已批准」执行,
     // 但 execution_context.exec_sandbox 仍是决策表给出的批准后
-    // 沙盒(auto 下危险命令留在 workspace-write 里),不会因为
-    // 无人值守就升级成完整访问;Forbidden 在上面已经返回,不受影响。
+    // 沙盒,不会因为无人值守就升级成完整访问;Forbidden 在上面
+    // 已经返回,不受影响。
     // 曾经把 bash 排除在外:daemon 里 AsyncPrompter 会空等 5 分钟
     // 再 Deny,goal「绝不弹确认」的承诺被打破。
     if (auto_allow) {
@@ -254,10 +254,10 @@ PermissionVerdict ToolPermissionGate::decide(
                        : std::string("mode_") + PermissionManager::mode_name(permissions_.mode()));
         }
     }
-    // 命令还要核对 prepare 后的决策快照，沙盒准备失败的命令不能由 AI 代批。
-    // 有效沙盒下的自动模式也审核无人值守的 goal，仍然不弹窗。
-    const bool review_mode = !auto_allow && security_.auto_review_enabled() &&
-        (!exec_permission || exec_permission->input.sandbox_available);
+    // 自动模式不看沙盒状态:沙盒关闭、后端不可用或本次准备失败时,命令的执行边界是
+    // 完整访问,裁决模型会被告知这一点(review_pending_call 里的 execution)。
+    // 无人值守的 goal 同样由裁决把关,仍然不弹窗。
+    const bool review_mode = !auto_allow && security_.auto_review_enabled();
     if (!auto_allow && !review_mode && goal_.unattended_active(session_manager_)) {
         auto_allow = true;
         audit.record(security::kAuditDecisionAllow, security::kAuditSourceGoal, "unattended_goal");

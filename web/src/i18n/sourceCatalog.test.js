@@ -152,7 +152,7 @@ const moduleScopeFixtures = [
   },
   {
     file: 'lib/permissionMode.js',
-    copy: ['默认权限', '写/执行操作前确认', '自动模式', '自动编辑并运行沙盒内命令，沙盒可用时由 AI 审批', '完全访问权限', '跳过所有工具权限确认'],
+    copy: ['默认权限', '写/执行操作前确认', '自动模式', '自动编辑并运行沙盒内命令，需要确认的操作由 AI 审批', '完全访问权限', '跳过所有工具权限确认'],
   },
   {
     file: 'lib/settingsNavigation.js',

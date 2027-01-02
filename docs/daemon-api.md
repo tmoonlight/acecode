@@ -3094,9 +3094,9 @@ Body:
 ```
 
 Canonical modes are `default`, `auto`, `plan`, and `yolo`.
-With an active and available session sandbox, `auto` adds [AI review](auto-review-mode.md)
-for eligible requests that would otherwise require approval. With the sandbox
-disabled or unavailable, `auto` keeps its original policy without AI review.
+`auto` adds [AI review](auto-review-mode.md) for eligible requests that would
+otherwise require approval. This does not depend on the session sandbox; the
+sandbox only changes the boundary in which an approved command runs.
 Legacy inputs `auto-review`, `accept-edits` and `acceptEdits` normalize to `auto` in configuration, persisted
 session metadata, and responses. Switching to
 `yolo` also resolves any open permission prompt with allow. Returns the same
@@ -6529,7 +6529,7 @@ a settings toggle nor an HTTP 400/401 model response executes them.
 Returns the permission mode used by newly-created sessions:
 
 ```json
-{"mode":"auto","description":"Auto-run edits and sandboxed commands. AI reviews pending actions when the sandbox is active."}
+{"mode":"auto","description":"Auto-run edits and sandboxed commands. AI reviews actions that would otherwise ask you."}
 ```
 
 ### `PUT /api/config/default-permission-mode`

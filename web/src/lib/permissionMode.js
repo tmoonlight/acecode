@@ -1,6 +1,6 @@
 export const PERMISSION_MODES = [
   { id: 'default', label: '默认权限', hint: '写/执行操作前确认', color: 'ok' },
-  { id: 'auto', label: '自动模式', hint: '自动编辑并运行沙盒内命令，沙盒可用时由 AI 审批', color: 'warn' },
+  { id: 'auto', label: '自动模式', hint: '自动编辑并运行沙盒内命令，需要确认的操作由 AI 审批', color: 'warn' },
   { id: 'yolo', label: '完全访问权限', hint: '跳过所有工具权限确认', color: 'danger' },
 ];
 

@@ -74,7 +74,7 @@ run('permission mode option returns display metadata', () => {
   const review = permissionModeOption('auto-review');
   assert.equal(review, permissionModeOption('auto'));
   assert.equal(review.label, '自动模式');
-  assert.match(review.hint, /沙盒可用时由 AI 审批/);
+  assert.match(review.hint, /需要确认的操作由 AI 审批/);
   assert.equal(review.color, 'warn');
 
   const option = permissionModeOption('yolo');

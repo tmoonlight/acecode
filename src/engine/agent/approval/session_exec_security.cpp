@@ -42,8 +42,7 @@ void SessionExecSecurity::reset_prompt_snapshot() {
 }
 
 bool SessionExecSecurity::auto_review_enabled() const {
-    return permissions_.mode() == PermissionMode::Auto && !permissions_.is_dangerous() &&
-           sandbox_available();
+    return permissions_.mode() == PermissionMode::Auto && !permissions_.is_dangerous();
 }
 
 sandbox::ExecPermission SessionExecSecurity::evaluate_exec(

@@ -107,15 +107,16 @@ TEST(AgentLoopAutoMode, DangerousCommandFallsBackToConfirmationWithoutVerdict) {
     EXPECT_EQ(h.prompts[0]["permission"]["auto_review"]["why"], "no_verdict");
 }
 
-// 场景:auto 模式但沙盒不可用(Codex 的 Windows-disabled 分支)。期望:已知
-// 安全命令仍免确认;未知命令弹确认(reason=unknown_command_without_sandbox),
-// 批准后以 full-access 执行。
+// 场景:auto 模式但沙盒不可用(Codex 的 Windows-disabled 分支),裁决模型没给出可读的
+// 结论(脚本桩没有准备裁决回答)。期望:已知安全命令仍免确认;未知命令退回弹确认
+// (reason=unknown_command_without_sandbox,并注明裁决没有结果),批准后以 full-access 执行。
 TEST(AgentLoopAutoMode, UnavailableSandboxPromptsForUnknownButAllowsKnownSafe) {
     AutoHarness h(false);
     ASSERT_TRUE(h.run({{"command", "git status"}}));
     ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
     ASSERT_EQ(h.prompts.size(), 1u);
     EXPECT_EQ(h.prompts[0]["permission"]["reason"], "unknown_command_without_sandbox");
+    EXPECT_EQ(h.prompts[0]["permission"]["auto_review"]["why"], "no_verdict");
     ASSERT_EQ(h.executions.size(), 2u);
     EXPECT_EQ(h.executions.back(), SandboxMode::FullAccess);
 }
@@ -170,8 +171,8 @@ TEST(AgentLoopAutoMode, InvalidEscalationAndMissingPrompterNeverExecute) {
 }
 
 // 场景:会话里已记住 `pnpm test`(bypass),用户 `/sandbox off` 再 `/sandbox on`。
-// 期望:开关翻转即清空前缀记忆;off 期间未知命令按沙盒不可用弹确认;on 之后
-// 恢复进 workspace-write 沙盒且不再确认。
+// 期望:开关翻转即清空前缀记忆;off 期间未知命令要过裁决,这里裁决没有结果所以弹
+// 确认;on 之后恢复进 workspace-write 沙盒且不再确认。
 TEST(AgentLoopAutoMode, SessionSandboxSwitchClearsRememberedPrefixes) {
     AutoHarness h;
     h.permissions.add_session_command_allow("pnpm test", true);

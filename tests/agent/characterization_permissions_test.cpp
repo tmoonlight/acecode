@@ -293,13 +293,14 @@ TEST(AgentLoopPermissionGrantGolden, EscalatedCommandGrantKeepsPrefixAndSandboxS
         "audit:allow:session", "execute"}));
 }
 
-// 场景:无交互通道的 bash 需要审批,hook 没有给出决定。期望:拒绝而不执行;
+// 场景:默认模式、无交互通道的 bash 需要审批,hook 没有给出决定。期望:拒绝而不执行;
 // 当前该出口只发 PermissionRequest、不发 Resolved,明确锁定这一现状,不静默补事件。
+// 自动模式不走这个出口:需要审批的命令先交给裁决模型(见下一个用例)。
 TEST(AgentLoopPermissionGrantGolden, ExecWithoutConfirmationChannelCurrentlyLeavesRequestUnresolved) {
     Isolation isolation;
     Harness h(isolation, "no-exec-channel", {}, false);
     h.loop->set_sandbox_availability_for_tests(false);
-    h.permissions.set_mode(PermissionMode::Auto);
+    h.permissions.set_mode(PermissionMode::Default);
     auto shell = create_bash_tool();
     shell.execute = h.probe("bash", false).execute;
     h.tools.register_tool(std::move(shell));
@@ -317,5 +318,27 @@ TEST(AgentLoopPermissionGrantGolden, ExecWithoutConfirmationChannelCurrentlyLeav
         (std::vector<std::string>{"PermissionRequest", "audit:deny:none"}));
     ASSERT_EQ(h.observed->audits.size(), 1u);
     EXPECT_EQ(h.observed->audits[0].reason, "no_confirmation_channel");
+}
+
+// 场景:同样没有交互通道、沙盒不可用,但处在自动模式,而裁决模型没有给出可读的结论
+// (脚本桩没有准备裁决回答)。期望:同样拒绝而不执行,审计记 review_no_verdict;
+// 这条路会给 hook 补上 Resolved(deny / classifier),与裁决的其它结局一致。
+TEST(AgentLoopPermissionGrantGolden, AutoExecWithoutConfirmationChannelIsDeniedWhenTheReviewHasNoVerdict) {
+    Isolation isolation;
+    Harness h(isolation, "no-exec-channel-auto", {}, false);
+    h.loop->set_sandbox_availability_for_tests(false);
+    h.permissions.set_mode(PermissionMode::Auto);
+    auto shell = create_bash_tool();
+    shell.execute = h.probe("bash", false).execute;
+    h.tools.register_tool(std::move(shell));
+    h.install_hooks({"PermissionRequest", "PermissionResolved"});
+    ASSERT_TRUE(h.run_calls({{"no-channel", "bash", R"({"command":"rm -rf output"})"}}));
+    std::lock_guard<std::mutex> lock(h.observed->mutex);
+    EXPECT_TRUE(h.observed->executions.empty());
+    EXPECT_EQ(h.observed->confirmations, 0);
+    EXPECT_EQ(h.observed->decisions, (std::vector<std::string>{
+        "PermissionRequest", "PermissionResolved:deny:classifier", "audit:deny:none"}));
+    ASSERT_EQ(h.observed->audits.size(), 1u);
+    EXPECT_EQ(h.observed->audits[0].reason, "review_no_verdict");
 }
 } // namespace

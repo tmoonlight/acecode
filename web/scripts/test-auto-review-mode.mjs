@@ -59,7 +59,8 @@ for (const name of ['seed', 'models_dev']) {
 }
 const profile = path.join(root, 'profile');
 const workspace = path.join(root, 'workspace');
-fs.mkdirSync(path.join(profile, '.acecode'), { recursive: true });
+// 元旦那几天第一次打开会自动换成元旦主题(lib/seasonalTheme.js):放上「已领取」标记,按默认外观测。
+fs.mkdirSync(path.join(profile, '.acecode', 'themes', '.new-year-2027-attempted'), { recursive: true });
 fs.mkdirSync(path.join(profile, 'AppData'));
 fs.mkdirSync(workspace);
 
@@ -68,9 +69,9 @@ const base = `http://127.0.0.1:${modelPort}`;
 const saved = ['main', 'reviewer'].map((name) => ({ name, provider: 'openai', base_url: base + '/v1',
   api_key: 'fixture', model: name + '-model' }));
 const configPath = path.join(profile, '.acecode', 'config.json');
-// 使用真实沙盒，显式越权请求和危险命令触发 AI 审批。
+// 沙盒关着:这是升级后的默认状态,AI 审批不依赖沙盒。沙盒开着的情形由上面那个 Python 脚本核对。
 fs.writeFileSync(configPath, JSON.stringify({ saved_models: saved, default_model_name: 'main',
-  sandbox: { enabled: true }, migrations: { disable_sandbox_once: true }, network: { proxy_mode: 'off' },
+  sandbox: { enabled: false }, migrations: { disable_sandbox_once: true }, network: { proxy_mode: 'off' },
   auto_review: { model_name: 'reviewer' } }, null, 2));
 const env = { ...process.env, HOME: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'AppData'),
   LOCALAPPDATA: path.join(profile, 'AppData'), NO_PROXY: '127.0.0.1,localhost', HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '' };
@@ -131,9 +132,9 @@ try {
   await picker.click();
   const menu = page.locator('.ace-composer-permission-menu');
   const choices = await menu.getByRole('menuitemradio').allInnerTexts();
-  check('composer offers a single Auto option with sandbox review',
+  check('composer offers a single Auto option with AI review',
     choices.length === 3 && choices.filter((text) => text.includes('自动模式')).length === 1
-    && choices[1].includes('沙盒可用时由 AI 审批')
+    && choices[1].includes('需要确认的操作由 AI 审批')
     && await menu.getByRole('menuitemradio').nth(1).getAttribute('aria-checked') === 'true', choices);
   await shot(page, 'permission_menu.png');
   await picker.click();

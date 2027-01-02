@@ -328,7 +328,7 @@ public:
     static const char* mode_description(PermissionMode m) {
         switch (m) {
             case PermissionMode::Default: return "Prompt for write/exec tools";
-            case PermissionMode::Auto:    return "Auto-run edits and sandboxed commands. AI reviews pending actions when the sandbox is active.";
+            case PermissionMode::Auto:    return "Auto-run edits and sandboxed commands. AI reviews actions that would otherwise ask you.";
             case PermissionMode::Yolo:    return "Auto-allow every tool without prompting (no sandbox)";
             case PermissionMode::Plan:    return "Plan first, approve before coding";
         }

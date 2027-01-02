@@ -249,7 +249,7 @@ std::string headers_to_json(
 std::string permission_description(int index) {
     static const std::array<const char*, 4> descriptions = {
         "Ask before tools that can change files or run commands.",
-        "When the sandbox is active, AI reviews eligible actions that need approval.",
+        "Approve edits; AI reviews eligible actions that would otherwise ask you.",
         "Restrict the next session to planning and read-only exploration.",
         "Allow all tools without confirmation. Use only in trusted workspaces.",
     };

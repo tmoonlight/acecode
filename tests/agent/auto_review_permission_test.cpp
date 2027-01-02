@@ -1,4 +1,4 @@
-// 沙盒自动模式在审批门里的行为(openspec add-auto-review-mode,规格 auto-review-mode)。
+// 自动模式在审批门里的行为(openspec add-auto-review-mode,规格 auto-review-mode)。
 // 走真实的 AgentLoop:主模型用脚本桩发起工具调用,裁决模型用 ScriptedReviewer 按脚本
 // 回答。断言的是「执行了没有、弹窗了没有、问了裁决几次、审计记成什么」。
 
@@ -109,7 +109,13 @@ TEST(AutoReviewPermission, FastPathsNeverConsultTheReviewer) {
     EXPECT_EQ(audits[2].sandbox, "workspace-write");
 }
 
-TEST(AutoReviewPermission, DisabledOrUnavailableSandboxKeepsOriginalAuto) {
+// 场景:自动模式,沙盒分别因为「配置里关掉」「本会话 /sandbox off」「后端不可用」而没有
+// 生效(openspec review-auto-mode-without-sandbox)。依次跑:已知安全命令、未知命令
+// (裁决放行)、要确认的非 shell 工具(裁决拦下)。
+// 期望:三种原因结果相同 —— 安全命令直接执行、不问裁决;未知命令由裁决放行后以完整访问
+// 执行,裁决看得到「没有沙盒」;被拦的工具不执行。全程没有弹窗。
+// 回归意义:曾经只有沙盒可用时才裁决,关掉沙盒的用户每条未知命令都要手动点允许。
+TEST(AutoReviewPermission, ReviewsPendingCallsWhateverTheSandboxState) {
     for (const std::string reason : {"config", "session", "backend"}) {
         SCOPED_TRACE(reason);
         ReviewHarness t("off-" + reason);
@@ -124,57 +130,128 @@ TEST(AutoReviewPermission, DisabledOrUnavailableSandboxKeepsOriginalAuto) {
             t.h.loop->set_sandbox_availability_for_tests(false);
         }
         ASSERT_TRUE(t.run_shell("safe", "git status"));
-        ASSERT_TRUE(t.run_shell("unknown", "pnpm test"));
-        ASSERT_TRUE(t.h.run_calls({{"pending", "write_probe", "{}"}}));
-        EXPECT_EQ(t.executions(), 3u);
-        EXPECT_EQ(t.confirmations(), 2);
         EXPECT_EQ(t.reviewer->calls(), 0);
+
+        t.allow_next();
+        ASSERT_TRUE(t.run_shell("unknown", "pnpm test"));
+        EXPECT_EQ(t.reviewer->calls(), 1);
+        EXPECT_TRUE(contains(t.reviewer->user_text(0), "Execution: with full access (no sandbox)"));
+        EXPECT_EQ(t.executions(), 2u);
+
+        t.block_next();
+        ASSERT_TRUE(t.h.run_calls({{"pending", "write_probe", "{}"}}));
+        EXPECT_EQ(t.reviewer->calls(), 3);   // 拦下要走完两个阶段
+        EXPECT_EQ(t.executions(), 2u);
+        EXPECT_EQ(t.confirmations(), 0);
+
         const auto audits = t.audits();
         ASSERT_EQ(audits.size(), 3u);
-        EXPECT_EQ(audits[1].reason, "unknown_command_without_sandbox");
-        EXPECT_EQ(audits[1].source, "user");
-        EXPECT_EQ(audits[2].source, "user");
+        EXPECT_EQ(audits[0].reason, "known_safe");
+        EXPECT_EQ(audits[1].source, "classifier");
+        EXPECT_EQ(audits[1].decision, "allow");
+        EXPECT_EQ(audits[1].sandbox, "full-access");
+        EXPECT_EQ(audits[2].source, "classifier");
+        EXPECT_EQ(audits[2].decision, "deny");
     }
 }
 
-TEST(AutoReviewPermission, SessionSandboxToggleSwitchesReviewWithoutChangingMode) {
+// 场景:同一个会话里先后在沙盒开、关、再开三种状态下跑同一条危险命令。
+// 期望:每次都问裁决、都不弹窗,权限模式始终是 auto;变的只有执行边界 —— 沙盒开着时
+// 在工作区沙盒内执行,关掉后以完整访问执行,裁决看到的说明也跟着变。
+TEST(AutoReviewPermission, SandboxToggleChangesTheBoundaryButNotTheReview) {
     ReviewHarness t("sandbox-toggle");
-    t.allow_next();
-    ASSERT_TRUE(t.h.run_calls({{"first", "write_probe", "{}"}}));
-    EXPECT_EQ(t.reviewer->calls(), 1);
+    const auto run = [&](const std::string& id) {
+        t.allow_next();
+        ASSERT_TRUE(t.run_shell(id, "git push --force"));
+    };
+    run("first");
     t.h.loop->sandbox_command("off");
-    ASSERT_TRUE(t.h.run_calls({{"second", "write_probe", "{}"}}));
-    EXPECT_EQ(t.reviewer->calls(), 1);
-    EXPECT_EQ(t.confirmations(), 1);
+    run("second");
     t.h.loop->sandbox_command("on");
-    t.block_next();
-    ASSERT_TRUE(t.h.run_calls({{"third", "write_probe", "{}"}}));
+    run("third");
+
     EXPECT_EQ(t.reviewer->calls(), 3);
-    EXPECT_EQ(t.executions(), 2u);
-    EXPECT_EQ(t.confirmations(), 1);
+    EXPECT_EQ(t.executions(), 3u);
+    EXPECT_EQ(t.confirmations(), 0);
     EXPECT_EQ(t.h.permissions.mode(), PermissionMode::Auto);
+    const auto audits = t.audits();
+    ASSERT_EQ(audits.size(), 3u);
+    EXPECT_EQ(audits[0].sandbox, "workspace-write");
+    EXPECT_EQ(audits[1].sandbox, "full-access");
+    EXPECT_EQ(audits[2].sandbox, "workspace-write");
+    EXPECT_TRUE(contains(t.reviewer->user_text(1), "with full access (no sandbox)"));
+    EXPECT_TRUE(contains(t.reviewer->user_text(2), "inside a sandbox limited to the workspace"));
 }
 
-TEST(AutoReviewPermission, NoSandboxKeepsHeadlessDenial) {
+// 场景:沙盒关着的 headless(-p)会话,没有人能点确认。第一条未知命令裁决放行,
+// 第二条裁决服务报错。
+// 期望:放行的那条执行;没有结果的那条拒绝,审计原因 review_no_verdict。
+// 回归意义:曾经沙盒关着时 headless 的未知命令一律拒绝,裁决模型从来没有机会判断。
+TEST(AutoReviewPermission, HeadlessWithoutSandboxFollowsTheReviewer) {
     ReviewHarness t("off-headless");
     ScopedHeadless headless(true);
     t.h.loop->sandbox_command("off");
-    ASSERT_TRUE(t.run_shell("unknown", "pnpm test"));
-    EXPECT_EQ(t.reviewer->calls(), 0);
-    EXPECT_EQ(t.executions(), 0u);
-    ASSERT_EQ(t.audits().size(), 1u);
-    EXPECT_EQ(t.audits().front().reason, "headless_no_channel");
+    t.allow_next();
+    ASSERT_TRUE(t.run_shell("allowed", "pnpm test"));
+    EXPECT_EQ(t.executions(), 1u);
+
+    t.reviewer->push_error(503);
+    ASSERT_TRUE(t.run_shell("no-verdict", "pnpm build"));
+    EXPECT_EQ(t.executions(), 1u);
+    EXPECT_EQ(t.confirmations(), 0);
+    const auto audits = t.audits();
+    ASSERT_EQ(audits.size(), 2u);
+    EXPECT_EQ(audits[0].source, "classifier");
+    EXPECT_EQ(audits[1].decision, "deny");
+    EXPECT_EQ(audits[1].reason, "review_no_verdict");
 }
 
-TEST(AutoReviewPermission, NoSandboxKeepsUnattendedGoalPolicy) {
+// 场景:沙盒关着,active goal(无人值守)的同一个回合里有两条要确认的命令,
+// 裁决放行第一条、拦下第二条。
+// 期望:第一条以完整访问执行,第二条不执行;审计来源都是 classifier,没有弹窗。
+// 回归意义:曾经沙盒关着时 goal 会把这类命令一律放行 —— 最需要把关的场合反而没有把关。
+TEST(AutoReviewPermission, GoalWithoutSandboxFollowsTheReviewer) {
     ReviewHarness t("off-goal");
     t.h.loop->sandbox_command("off");
     t.start_goal();
-    ASSERT_TRUE(t.run_shell("unknown", "pnpm test"));
-    EXPECT_EQ(t.reviewer->calls(), 0);
+    t.allow_next();
+    t.block_next();
+    ASSERT_TRUE(t.h.run_calls({t.shell("g0", "pnpm test"), t.shell("g1", "git push --force")}));
+
+    EXPECT_EQ(t.reviewer->calls(), 3);
     EXPECT_EQ(t.executions(), 1u);
-    ASSERT_EQ(t.audits().size(), 1u);
-    EXPECT_EQ(t.audits().front().reason, "unattended_goal");
+    EXPECT_EQ(t.confirmations(), 0);
+    const auto audits = t.audits();
+    ASSERT_EQ(audits.size(), 2u);
+    EXPECT_EQ(audits[0].source, "classifier");
+    EXPECT_EQ(audits[0].decision, "allow");
+    EXPECT_EQ(audits[0].sandbox, "full-access");
+    EXPECT_EQ(audits[1].source, "classifier");
+    EXPECT_EQ(audits[1].decision, "deny");
+}
+
+// 场景:沙盒关着,用户在场。一条命令命中用户写的「询问」规则;另一条未知命令的裁决
+// 服务报 429。
+// 期望:两条都弹确认。命中规则的那条不问裁决、确认参数里没有 auto_review 说明;没有
+// 结果的那条带 why=no_verdict。关沙盒不改变「只能由用户确认」的范围。
+TEST(AutoReviewPermission, WithoutSandboxTheUserStillConfirmsWhatTheReviewerCannot) {
+    ReviewHarness t("off-human");
+    t.h.loop->sandbox_command("off");
+    t.use_exec_rule("prefix_rule(pattern=[\"git\", \"push\"], decision=\"prompt\")");
+    ASSERT_TRUE(t.run_shell("rule", "git push origin main"));
+    EXPECT_EQ(t.reviewer->calls(), 0);
+    EXPECT_EQ(t.confirmations(), 1);
+
+    t.reviewer->push_error(429);
+    ASSERT_TRUE(t.run_shell("no-verdict", "pnpm test"));
+    EXPECT_EQ(t.reviewer->calls(), 1);
+    EXPECT_EQ(t.confirmations(), 2);
+    EXPECT_EQ(t.executions(), 2u);   // 夹具里的用户两次都点了允许
+    std::lock_guard<std::mutex> lock(t.h.observed->mutex);
+    ASSERT_EQ(t.h.observed->confirmation_args.size(), 2u);
+    EXPECT_FALSE(t.h.observed->confirmation_args[0]["permission"].contains("auto_review"));
+    EXPECT_EQ(t.h.observed->confirmation_args[1]["permission"]["auto_review"]["why"], "no_verdict");
+    EXPECT_EQ(t.h.observed->confirmation_args[1]["permission"]["reason"], "unknown_command_without_sandbox");
 }
 
 // 沙盒可用时，危险命令经裁决批准后仍在工作区沙盒内执行。
@@ -418,7 +495,7 @@ TEST(AutoReviewPermission, HeadlessLocksAfterTheLimitUntilTheNextUserMessage) {
     EXPECT_EQ(t.executions(), 1u);
 }
 
-// 场景:沙盒自动模式下有一个 active goal(无人值守),回合里出现需要确认的命令
+// 场景:自动模式下有一个 active goal(无人值守),回合里出现需要确认的命令
 // (规格「无人值守 goal 下由裁决把关」)。
 // 期望:由裁决决定而不是无条件放行 —— 放行则执行,审计来源是 classifier 不是 goal;
 // 任何情况下都不弹确认。
