@@ -63,6 +63,15 @@ if(UNIX)
 endif()
 
 if(UNIX AND NOT APPLE)
+    if(Python3_Interpreter_FOUND)
+        add_test(
+            NAME linux_chromium_headers
+            COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/linux_chromium_headers_test.py
+        )
+        set_tests_properties(linux_chromium_headers PROPERTIES LABELS "unit")
+    endif()
+
     add_test(
         NAME linux_update_zip_contract
         COMMAND /bin/bash

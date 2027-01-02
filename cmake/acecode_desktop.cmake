@@ -148,19 +148,9 @@ if(UNIX AND NOT APPLE)
         SOURCE_SUBDIR  unused-headers-only
     )
     FetchContent_MakeAvailable(webview_chromium)
-    # 容器窗口的被动按钮抓取只应覆盖 1-3 键。AnyButton 会把 Xwayland 滚轮
-    # 模拟出的 ButtonPress 4/5 也抓走:同步抓取冻结指针,Chromium 随后丢弃回放
-    # 的核心滚轮事件,鼠标滚轮就不再滚动(触摸板的小数滚动大部分不受影响)。
-    set(ACECODE_WEBVIEW_X11_HEADER
-        "${webview_chromium_SOURCE_DIR}/core/include/webview/detail/platform/linux/chromium/x11.hh")
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}"
-            "-DACECODE_WEBVIEW_X11_HEADER=${ACECODE_WEBVIEW_X11_HEADER}"
-            -P "${CMAKE_SOURCE_DIR}/cmake/acecode_webview_chromium_patch.cmake"
-        RESULT_VARIABLE _acecode_webview_patch_result)
-    if(NOT _acecode_webview_patch_result EQUAL 0)
-        message(FATAL_ERROR "Failed to patch the webview_chromium X11 source")
-    endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/acecode_webview_chromium_patch.cmake")
+    set(_chromium_include "${CMAKE_CURRENT_BINARY_DIR}/generated/webview_chromium/include")
+    acecode_prepare_chromium_headers("${webview_chromium_SOURCE_DIR}/core/include" "${_chromium_include}")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(ACECODE_LINUX_CHROMIUM REQUIRED IMPORTED_TARGET
         glib-2.0 gtk+-3.0 x11 xcb)
@@ -173,7 +163,7 @@ if(UNIX AND NOT APPLE)
     find_library(ACECODE_XCB_SHAPE_LIBRARY NAMES libxcb-shape.a xcb-shape
         HINTS ${ACECODE_XCB_SHAPE_LIBRARY_DIRS} REQUIRED)
     set_source_files_properties(${ACECODE_DESKTOP_LINUX_CHROMIUM_SOURCE} PROPERTIES
-        INCLUDE_DIRECTORIES "${webview_chromium_SOURCE_DIR}/core/include"
+        INCLUDE_DIRECTORIES "${_chromium_include}"
         COMPILE_DEFINITIONS WEBVIEW_CHROMIUM)
     target_link_libraries(acecode-desktop PRIVATE
         ${ACECODE_XCB_SHAPE_LIBRARY} PkgConfig::ACECODE_LINUX_CHROMIUM)
