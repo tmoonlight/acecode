@@ -19,7 +19,8 @@ namespace acecode::daemon {
 
 class HeartbeatWriter {
 public:
-    HeartbeatWriter(std::int64_t pid, std::string guid, int interval_ms);
+    HeartbeatWriter(std::int64_t pid, std::string guid, int interval_ms,
+                    std::string bind = "127.0.0.1");
     ~HeartbeatWriter();
 
     HeartbeatWriter(const HeartbeatWriter&) = delete;
@@ -37,6 +38,7 @@ private:
     std::int64_t pid_;
     std::string  guid_;
     int          interval_ms_;
+    std::string  bind_;
 
     acecode::JoiningThread             thread_;
     std::mutex              mu_;

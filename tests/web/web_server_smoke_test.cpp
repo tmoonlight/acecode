@@ -566,7 +566,8 @@ struct WebServerFixture {
         bool enable_task_suggestions = false,
         bool enable_pty = false,
         std::function<void(acecode::AppConfig&)> initialize_reasoning_models = {},
-        acecode::web::WebServerDeps::OpencodeImportRunner run_opencode_import = {}) {
+        acecode::web::WebServerDeps::OpencodeImportRunner run_opencode_import = {},
+        std::string bind_override = {}) {
         port = pick_test_port();
         web_cfg.bind = "127.0.0.1";
         web_cfg.port = port;
@@ -697,7 +698,12 @@ struct WebServerFixture {
         };
         remote_web_proxy =
             std::make_unique<FakeRemoteWebProxyController>();
-        wdeps.remote_web_proxy = remote_web_proxy.get();
+        if (bind_override.empty()) {
+            wdeps.remote_web_proxy = remote_web_proxy.get();
+        } else {
+            wdeps.bind_override = std::move(bind_override);
+            wdeps.publish_listener = [expected = port](int actual) { return actual == expected; };
+        }
         if (run_update_command) {
             // 测试里的升级替身沿用四参数写法;回滚目标版本记进 update_rollback_targets。
             wdeps.run_update_command =
@@ -1542,6 +1548,29 @@ TEST(WebServerHttp, DesktopNotificationSettingRejectsInvalidPayload) {
     ASSERT_EQ(put.status_code, 400) << put.text;
     EXPECT_EQ(json::parse(put.text)["error"], "BAD_REQUEST");
     EXPECT_TRUE(fx.cfg.desktop.notifications.enabled);
+}
+
+TEST(WebServerHttp, ExplicitLoopbackBindPreventsWildcardProxyChanges) {
+    WebServerFixture fx(true, false, {}, true, {}, {}, false, {}, {}, false, {},
+                        {}, true, false, false, {}, {}, "127.0.0.1");
+    {
+        std::lock_guard<std::shared_mutex> lock(fx.app_config_mu);
+        fx.cfg.web.remote_enabled = true;
+    }
+    const cpr::Url endpoint{fx.url("/api/config/remote-web")};
+    const auto state = cpr::Get(endpoint);
+    ASSERT_EQ(state.status_code, 200);
+    const auto body = json::parse(state.text);
+    EXPECT_EQ(body["daemon_bind"], "127.0.0.1");
+    EXPECT_EQ(body["daemon_port"], fx.port);
+    EXPECT_FALSE(body["effective_enabled"].get<bool>());
+    EXPECT_EQ(body["proxy_state"], "stopped");
+    EXPECT_TRUE(body["connections"].empty());
+    const auto change = cpr::Put(endpoint, cpr::Header{{"Content-Type", "application/json"}},
+                                 cpr::Body{R"({"enabled":true})"});
+    EXPECT_EQ(change.status_code, 409);
+    EXPECT_EQ(json::parse(change.text)["error"], "DAEMON_BIND_OVERRIDE");
+    EXPECT_EQ(fx.remote_web_proxy->start_calls, 0);
 }
 
 TEST(WebServerHttp, RemoteWebModeControlsProxyAndKeepsDaemonListenerAlive) {

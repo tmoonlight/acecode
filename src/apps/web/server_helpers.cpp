@@ -928,15 +928,22 @@ AuthResult check_explicit_token(std::string_view server_token,
 // Impl member helpers — Auth
 // =====================================================================
 
+bool WebServer::Impl::allows_remote_web() const {
+    if (!deps.bind_override.empty()) return !is_loopback_address(deps.bind_override);
+    std::shared_lock<std::shared_mutex> lock(app_config_mu);
+    return deps.app_config ? deps.app_config->web.remote_enabled
+        : (deps.web_cfg && deps.web_cfg->remote_enabled);
+}
+
 AuthResult WebServer::Impl::auth_result_for_request(const crow::request& req,
                                                       const std::string& header_token,
                                                       const std::string& query_token) const {
-    if (!is_trusted_local_client_address(req.remote_ip_address)) {
-        std::shared_lock<std::shared_mutex> lock(app_config_mu);
-        const bool remote_enabled = deps.app_config ? deps.app_config->web.remote_enabled
-            : (deps.web_cfg && deps.web_cfg->remote_enabled);
-        if (!remote_enabled) return AuthResult::BadToken;
-    }
+    // A direct loopback alias can also be the local source selected by the OS.
+    // It still needs a token, just like every other non-canonical address.
+    const bool local_alias = !deps.bind_override.empty() &&
+        is_loopback_address(req.remote_ip_address);
+    if (!is_trusted_local_client_address(req.remote_ip_address) && !local_alias && !allows_remote_web())
+        return AuthResult::BadToken;
     auto origin = req.get_header_value("Origin");
     if (!origin.empty() && !is_same_request_origin(req, origin)) {
         if (!is_loopback_origin(origin)) return AuthResult::BadToken;

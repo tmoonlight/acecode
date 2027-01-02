@@ -25,6 +25,7 @@ struct WorkerOptions {
     std::string guid;               // supervised 时必填,standalone 时留空(自动生成)
     bool        foreground = false; // 仅影响日志(stderr 同时输出)。spec 12.3
     bool        dangerous  = false; // 透传 -dangerous,worker 启动期校验
+    std::string bind_override;
     int         port_override = 0;  // > 0 时覆盖 cfg.web.port(desktop 父进程预选空闲端口后传入)
     std::string token_override;     // 非空时覆盖自动生成 token(desktop 预生成,前端无需 poll token 文件)
     bool        require_local_token = false; // 本机请求也要 token(安卓 App:所有 App 共用回环地址)

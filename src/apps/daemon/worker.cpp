@@ -286,9 +286,9 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     // desktop 父进程注入的 port_override 也要写。原本只服务前者,现在两用合一,
     // 后续所有引用都从 cfg_mut 取(原代码部分位置仍引用 const cfg,见底部 web_deps)。
     AppConfig cfg_mut = cfg;
-    // Remote access is owned by a separate proxy process. The daemon itself
-    // never inherits a legacy or manually supplied wildcard bind.
-    cfg_mut.web.bind = acecode::web::kRemoteWebLoopbackBind;
+    // Only an explicit standalone command can change the primary listener.
+    cfg_mut.web.bind = opts.bind_override.empty()
+        ? acecode::web::kRemoteWebLoopbackBind : opts.bind_override;
     if (opts.port_override > 0) {
         cfg_mut.web.port = opts.port_override;
     }
@@ -301,7 +301,11 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     // 写运行时产物。顺序: guid → pid → port → token,失败立刻退出。
     if (!write_guid_file(guid))                 { std::cerr << "write guid failed\n"; return 4; }
     if (!write_pid_file(pid))                   { std::cerr << "write pid failed\n"; return 4; }
-    if (!write_port_file(cfg_mut.web.port))     { std::cerr << "write port failed\n"; return 4; }
+    // Invalidate a stale port until Crow confirms the requested IP is bound.
+    if (!write_port_file(opts.bind_override.empty() ? cfg_mut.web.port : 0)) {
+        std::cerr << "write port failed\n";
+        return 4;
+    }
 
     std::string token = !opts.token_override.empty()
         ? opts.token_override
@@ -351,7 +355,7 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
     }
 
     // 心跳
-    HeartbeatWriter heartbeat(pid, guid, cfg.daemon.heartbeat_interval_ms);
+    HeartbeatWriter heartbeat(pid, guid, cfg.daemon.heartbeat_interval_ms, cfg_mut.web.bind);
     heartbeat.start();
 
     platform::TerminationSignal termination;
@@ -692,7 +696,10 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
 
     acecode::web::ManagedRemoteWebProxyController remote_web_proxy(
         current_executable_path(), runtime_dir, pid);
-    if (cfg_mut.web.remote_enabled) {
+    if (!opts.bind_override.empty()) {
+        web_deps.bind_override = opts.bind_override;
+        web_deps.publish_listener = write_port_file;
+    } else if (cfg_mut.web.remote_enabled) {
         if (opts.dangerous) {
             LOG_WARN(
                 "[remote-web] configured proxy was not started because "
@@ -714,7 +721,9 @@ int run_worker(const WorkerOptions& opts, const AppConfig& cfg) {
             }
         }
     }
-    web_deps.remote_web_proxy = &remote_web_proxy;
+    // Sharing also starts this proxy. An explicit bind must never expand to
+    // additional interfaces through a settings change or a restored share.
+    if (opts.bind_override.empty()) web_deps.remote_web_proxy = &remote_web_proxy;
     web_deps.channel_host = im_channels.get();
     web_deps.watch_plugin_catalog = true;
     web_deps.sync_channel_platforms = [&im_platform_sync] { im_platform_sync.sync_now(); };

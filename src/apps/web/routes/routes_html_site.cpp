@@ -80,12 +80,8 @@ void WebServer::Impl::register_html_site() {
 
 crow::response WebServer::Impl::serve_html_site(const crow::request& req) {
     // 与 auth_result_for_request 同一道门:远程访问没开时,非本机来源一律拒绝。
-    if (!is_trusted_local_client_address(req.remote_ip_address)) {
-        std::shared_lock<std::shared_mutex> lock(app_config_mu);
-        const bool remote_enabled = deps.app_config ? deps.app_config->web.remote_enabled
-            : (deps.web_cfg && deps.web_cfg->remote_enabled);
-        if (!remote_enabled) return html_site_plain(403);
-    }
+    if (!is_trusted_local_client_address(req.remote_ip_address) && !allows_remote_web())
+        return html_site_plain(403);
     const auto parts = split_html_site_url(req.url);
     if (!parts || !is_html_site_id(parts->id)) return html_site_plain(404);
     const auto root = html_sites.lookup(parts->id);

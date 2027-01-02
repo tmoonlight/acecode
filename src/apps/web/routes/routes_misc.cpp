@@ -1009,23 +1009,28 @@ json WebServer::Impl::remote_web_state_json(
         proxy.error =
             "remote Web proxy is disabled while dangerous mode is active";
     }
-    const bool effective_enabled = proxy.running && proxy.port > 0;
+    const bool direct = !deps.bind_override.empty();
+    const bool proxy_running = proxy.running && proxy.port > 0;
+    const bool effective_enabled = direct ? allows_remote_web() : proxy_running;
+    const int access_port = direct ? daemon_port : proxy.port;
+    if (direct) {
+        daemon_bind = listener_bind = deps.bind_override;
+        configured_enabled = effective_enabled;
+    }
     json connections = json::array();
     if (effective_enabled && !deps.token.empty()) {
         const auto discovered = deps.remote_web_hosts
             ? deps.remote_web_hosts()
             : discover_remote_web_hosts();
-        const auto computer_name = deps.remote_web_computer_name
+        const auto computer_name = direct ? std::nullopt : deps.remote_web_computer_name
             ? deps.remote_web_computer_name()
             : discover_remote_web_computer_name();
-        const auto preferred = remote_web_host_from_header(
+        const auto preferred = direct ? std::nullopt : remote_web_host_from_header(
             req.get_header_value("Host"));
+        const std::string_view filter = direct ? std::string_view{listener_bind}
+            : proxy.ipv6 ? std::string_view{} : std::string_view{kRemoteWebProxyBind};
         for (const auto& host : rank_remote_web_hosts(
-                 discovered,
-                 preferred,
-                 proxy.ipv6 ? std::string_view{} :
-                     std::string_view{kRemoteWebProxyBind},
-                 computer_name)) {
+                 discovered, preferred, filter, computer_name)) {
             connections.push_back({
                 {"host", host},
                 {"kind", computer_name && host == *computer_name
@@ -1033,7 +1038,7 @@ json WebServer::Impl::remote_web_state_json(
                     : "network_address"},
                 {"url", build_remote_web_url(
                     host,
-                    proxy.port,
+                    access_port,
                     deps.token)},
             });
         }
@@ -1044,24 +1049,24 @@ json WebServer::Impl::remote_web_state_json(
         {"configured_enabled", configured_enabled},
         {"effective_enabled", effective_enabled},
         {"configured_bind", daemon_bind},
-        {"effective_bind", effective_enabled
+        {"effective_bind", proxy_running
             ? std::string(kRemoteWebProxyBind)
             : listener_bind},
         {"daemon_bind", listener_bind},
         {"daemon_port", daemon_port},
-        {"proxy_bind", effective_enabled
+        {"proxy_bind", proxy_running
             ? std::string(kRemoteWebProxyBind)
             : std::string{}},
         {"proxy_pid", proxy.pid},
         {"proxy_state", proxy.starting
             ? "starting"
-            : (effective_enabled
+            : (proxy_running
                 ? "running"
                 : (!proxy.error.empty() ? "failed" : "stopped"))},
         {"proxy_ipv6", proxy.ipv6},
         {"error", proxy.error},
         {"applying", proxy.starting},
-        {"port", effective_enabled ? proxy.port : 0},
+        {"port", effective_enabled ? access_port : 0},
         {"connections", std::move(connections)},
     };
 }
@@ -2124,6 +2129,10 @@ void WebServer::Impl::register_ui_preferences() {
                     409,
                     "DANGEROUS_MODE_REMOTE_WEB_FORBIDDEN",
                     "remote Web mode is unavailable while dangerous mode is active");
+            }
+            if (!deps.bind_override.empty()) {
+                return json_err(409, "DAEMON_BIND_OVERRIDE",
+                    "Restart the daemon without --bind to change remote Web mode");
             }
             if (!deps.remote_web_proxy) {
                 return json_err(

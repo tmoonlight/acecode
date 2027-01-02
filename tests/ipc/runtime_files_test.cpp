@@ -177,8 +177,29 @@ TEST(DaemonRuntimeFiles, ReadsSnapshotFromExplicitRunDir) {
     ASSERT_TRUE(snapshot.token.has_value());
     EXPECT_EQ(*snapshot.guid, "guid-from-file");
     EXPECT_EQ(*snapshot.token, "token-from-file");
+    EXPECT_EQ(snapshot.listener_bind(), "127.0.0.1");
+    EXPECT_EQ(snapshot.local_http_origin(), "http://127.0.0.1:43210");
+
+    write_text(dir / "heartbeat", R"({"bind":"2001:db8::1","timestamp_ms":100000})");
+    snapshot = acecode::daemon::read_runtime_snapshot(dir.string());
+    EXPECT_EQ(snapshot.local_http_origin(), "http://[2001:db8::1]:43210");
 
     fs::remove_all(dir);
+}
+
+TEST(DaemonRuntimeFiles, WildcardsConnectLocallyAndUntrustedHostsFailValidation) {
+    auto snapshot = fresh_snapshot();
+    snapshot.heartbeat->bind = "::";
+    EXPECT_EQ(snapshot.listener_bind(), "::");
+    EXPECT_EQ(snapshot.local_http_origin(), "http://[::1]:43210");
+    snapshot.heartbeat->bind = "0.0.0.0";
+    EXPECT_EQ(snapshot.local_http_origin(), "http://127.0.0.1:43210");
+    snapshot.heartbeat->bind = "192.168.3.10";
+    EXPECT_EQ(snapshot.local_http_origin(), "http://192.168.3.10:43210");
+    auto options = test_options();
+    options.require_port_probe = true;
+    snapshot.heartbeat->bind = "127.0.0.1@example.invalid";
+    EXPECT_FALSE(acecode::daemon::validate_runtime_snapshot_for_reuse(snapshot, options).reusable);
 }
 
 TEST(DaemonRuntimeFiles, ReadsDesktopManagedManifestAndOwnerRecord) {

@@ -17,8 +17,10 @@
 #include "utils/paths.hpp"
 #include "utils/utf8_path.hpp"
 #include "web/http_address.hpp"
+#include "web/auth.hpp"
 #include "web/remote_web.hpp"
 
+#include <asio/ip/address.hpp>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -38,7 +40,7 @@ void print_help(std::ostream& os) {
        << "  (none)                 start detached daemon (default)\n"
        << "  start                  explicit alias for the default detached start\n"
        << "  stop                   terminate running worker, clean runtime files\n"
-       << "  status                 print {pid, port, guid, uptime}\n"
+       << "  status                 print {pid, bind, port, guid, uptime}\n"
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
        << "  pair                   show a QR code that connects a phone, start the daemon if needed\n"
        << "  phones                 list paired phones\n"
@@ -50,6 +52,9 @@ void print_help(std::ostream& os) {
        << "\n"
        << "Options (advanced):\n"
        << "  --cwd=<PATH>           worker directory (default: current directory)\n"
+       << "  --bind=<IP>            standalone Web listener for start, --foreground or pair\n"
+       << "                         IPv4/IPv6, default 127.0.0.1. Overrides the Web proxy.\n"
+       << "                         0.0.0.0 listens on all IPv4 interfaces. Remote access needs a token.\n"
        << "  --port=<N>             override web.port (unconfigured default: 12399)\n"
        << "  --static-dir=<PATH>    serve front-end assets from PATH\n"
        << "  --run-dir=<PATH>       isolate runtime files (heartbeat/pid/port/token) to PATH\n"
@@ -116,6 +121,25 @@ Args parse(const std::vector<std::string>& tokens) {
             a.supervised = true;
         } else if (starts_with(t, "--guid=")) {
             a.guid = t.substr(7);
+        } else if (t == "--bind" || starts_with(t, "--bind=")) {
+            if (!a.bind_override.empty()) {
+                a.error = "--bind may only be specified once";
+                return a;
+            }
+            const auto value = t == "--bind"
+                ? (i + 1 < tokens.size() ? tokens[++i] : std::string{})
+                : t.substr(7);
+            asio::error_code ec;
+            const auto address = asio::ip::make_address(value, ec);
+            // On Windows Asio can accept IPv4:port and silently drop the
+            // port. Require dotted decimal IPv4 exactly as it will be bound.
+            if (ec || value.find_first_not_of("0123456789abcdefABCDEF:.") != std::string::npos ||
+                (address.is_v4() && value != address.to_string()) ||
+                address.is_multicast() || (address.is_v6() && address.to_v6().is_v4_mapped())) {
+                a.error = "--bind requires a numeric IPv4 or IPv6 address without a port";
+                return a;
+            }
+            a.bind_override = address.to_string();
         } else if (starts_with(t, "--port=")) {
             // desktop 父进程预选空闲端口后通过 --port=N 注入。0 视为非法(直接走配置文件)。
             std::string v = t.substr(7);
@@ -236,6 +260,14 @@ Args parse(const std::vector<std::string>& tokens) {
     if (a.sub.empty()) {
         a.sub = "start";
     }
+    if (!a.bind_override.empty()) {
+        if (a.supervised || a.desktop_managed ||
+            (a.sub != "start" && a.sub != "foreground" && a.sub != "pair" && a.sub != "help")) {
+            a.error = "--bind is only available for standalone start, --foreground and pair";
+        } else if (a.dangerous && !web::is_loopback_address(a.bind_override)) {
+            a.error = "--dangerous/--yolo requires a loopback --bind address";
+        }
+    }
     if (a.sub == "pair" && a.dangerous) {
         a.error = "a daemon with --yolo does not answer phones; pair without it";
     }
@@ -321,6 +353,7 @@ static int do_foreground(const Args& a, const std::string& exe_path) {
     opts.guid                = a.guid;
     opts.dangerous           = a.dangerous;
     opts.port_override       = a.port_override;
+    opts.bind_override       = a.bind_override;
     opts.token_override      = a.token_override;
     opts.require_local_token = a.require_local_token;
     opts.static_dir_override = a.static_dir_override;
@@ -353,6 +386,7 @@ static int do_start(const Args& a, const std::string& exe_path) {
 
     // 派生自身的 detached 副本: <exe> daemon --foreground
     std::vector<std::string> argv = {path_to_utf8(fs::path(exe_path)), "daemon", "--foreground"};
+    if (!a.bind_override.empty()) argv.push_back("--bind=" + a.bind_override);
     if (a.port_override > 0) {
         argv.push_back("--port=" + std::to_string(a.port_override));
     }
@@ -399,10 +433,23 @@ static int do_start(const Args& a, const std::string& exe_path) {
         return 7;
     }
     // POSIX double-fork 时返回 -1 哨兵(中间进程已 reap),真正 worker pid 由
-    // worker 自己写到 daemon.pid。这里轮询 daemon.pid 出现 + 进程存活,5s 超时。
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    // worker 自己写到 daemon.pid。指定 IP 时还需等待监听成功后发布的端口。
+    const auto timeout = std::chrono::seconds(a.bind_override.empty() ? 5 : 30);
+    auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        if (!a.bind_override.empty()) {
+            const auto current = read_runtime_snapshot();
+            if (child > 0 && !is_pid_alive(child)) break;
+            if (!current.pid || (child > 0 && *current.pid != child) ||
+                !current.guid || current.guid == snapshot.guid ||
+                !current.heartbeat || current.heartbeat->guid != *current.guid ||
+                current.listener_bind() != a.bind_override ||
+                !validate_runtime_snapshot_for_reuse(current).reusable) continue;
+            std::cout << "daemon started pid=" << *current.pid << " bind=" << current.listener_bind()
+                      << "\nWeb UI: " << current.local_http_origin() << "/\n";
+            return 0;
+        }
         auto p = read_pid_file();
         auto port = read_port_file();
         if (p.has_value() && port.has_value() && is_pid_alive(*p)) {
@@ -414,7 +461,9 @@ static int do_start(const Args& a, const std::string& exe_path) {
             return 0;
         }
     }
-    std::cerr << "daemon failed to start within 5s; check ~/.acecode/logs/\n";
+    std::cerr << "daemon failed to start";
+    if (!a.bind_override.empty()) std::cerr << " with --bind=" << a.bind_override;
+    std::cerr << "; check " << get_logs_dir() << "\n";
     return 8;
 }
 
@@ -452,6 +501,7 @@ static int do_status() {
 
     std::cout << "daemon running\n"
               << "  pid:  " << *snapshot.pid << "\n";
+    std::cout << "  bind: " << snapshot.listener_bind() << "\n";
     if (snapshot.port.has_value()) std::cout << "  port: " << *snapshot.port << "\n";
     if (snapshot.guid.has_value()) std::cout << "  guid: " << *snapshot.guid << "\n";
     if (snapshot.heartbeat.has_value()) {
@@ -504,7 +554,10 @@ int run(const std::vector<std::string>& tokens, const std::string& exe_path) {
     if (a.sub == "status")     return do_status();
     if (a.sub == "pair" || a.sub == "phones") {
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
-        if (a.sub == "pair") return run_pair(a.cwd_override, [&a, &exe] { return do_start(a, exe); });
+        if (a.sub == "pair") {
+            return run_pair(a.cwd_override, [&a, &exe] { return do_start(a, exe); },
+                            a.bind_override);
+        }
         std::error_code ec;
         const auto folder = a.phones.size() < 2 || a.phones.front() != "add"
             ? path_from_utf8(acecode::current_path_utf8()) : fs::absolute(path_from_utf8(a.phones[1]), ec);

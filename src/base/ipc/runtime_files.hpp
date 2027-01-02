@@ -16,6 +16,7 @@ struct Heartbeat {
     std::int64_t pid = 0;
     std::string guid;
     std::int64_t timestamp_ms = 0; // unix epoch ms,UTC
+    std::string bind = "127.0.0.1";
 };
 
 struct DesktopManagedRuntime {
@@ -39,6 +40,11 @@ struct RuntimeSnapshot {
     std::optional<Heartbeat> heartbeat;
     std::optional<std::string> token;
     std::optional<DesktopManagedRuntime> desktop_managed;
+
+    std::string listener_bind() const;
+    // Wildcards resolve to loopback in the listener's address family.
+    std::string connection_host() const;
+    std::string local_http_origin() const;
 };
 
 struct RuntimeValidationOptions {

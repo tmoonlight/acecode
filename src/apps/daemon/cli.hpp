@@ -20,6 +20,7 @@ struct Args {
     bool dangerous = false;     // 透传给 worker
     bool supervised = false;    // --supervised 标记(launcher 派 worker 用)
     std::string guid;           // --guid=<G>(配合 --supervised)
+    std::string bind_override;  // Empty keeps the default loopback + optional proxy.
     int port_override = 0;      // --port=<N> 覆盖 cfg.web.port,0 = 不覆盖。desktop 子进程用。
     std::string token_override; // --token=<T> 覆盖自动生成的 token。desktop 子进程用,让父进程预知 token。
     bool require_local_token = false; // --require-local-token:本机请求也要 token(安卓所有 App 共用回环地址)。

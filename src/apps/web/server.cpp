@@ -232,6 +232,7 @@ int WebServer::run() {
         cfg = *impl_->deps.web_cfg;
     }
     cfg.port = impl_->runtime_port;
+    if (!impl_->deps.bind_override.empty()) cfg.bind = impl_->deps.bind_override;
 
     auto preflight = preflight_bind_check(
         cfg.bind,
@@ -260,8 +261,22 @@ int WebServer::run() {
         impl_->app
             .bindaddr(cfg.bind)
             .port(static_cast<std::uint16_t>(cfg.port))
-            .multithreaded()
-            .run();
+            .multithreaded();
+        if (impl_->deps.publish_listener) {
+            auto running = impl_->app.run_async();
+            // Crow can return normally even on bind failure. Its startup
+            // condition also wakes on failure, so check is_bound explicitly.
+            if (impl_->app.wait_for_server_start() != std::cv_status::no_timeout ||
+                !impl_->app.is_bound() || !impl_->deps.publish_listener(cfg.port)) {
+                LOG_ERROR("[web] cannot start listener at " + format_http_address(cfg.bind, cfg.port));
+                impl_->app.stop();
+                running.get();
+                return 3;
+            }
+            running.get();
+        } else {
+            impl_->app.run();
+        }
     } catch (const std::exception& e) {
         LOG_ERROR(std::string("[web] server crashed: ") + e.what());
         LOG_ERROR("[web] port " + std::to_string(cfg.port) +

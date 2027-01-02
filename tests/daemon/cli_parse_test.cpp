@@ -18,9 +18,41 @@ using acecode::daemon::cli::resolve_startup_cwd;
 TEST(DaemonCliParse, BareStart) {
     Args a = parse({"start"});
     EXPECT_EQ(a.sub, "start");
+    EXPECT_TRUE(a.bind_override.empty());
     EXPECT_FALSE(a.dangerous);
     EXPECT_FALSE(a.supervised);
     EXPECT_TRUE(a.error.empty());
+}
+
+TEST(DaemonCliParse, BindsStandaloneAndPairWithTheRequestedPort) {
+    const auto detached = parse({"--bind=0.0.0.0", "--port=12401"});
+    EXPECT_TRUE(detached.error.empty()) << detached.error;
+    EXPECT_EQ(detached.sub, "start");
+    EXPECT_EQ(detached.bind_override, "0.0.0.0");
+    EXPECT_EQ(detached.port_override, 12401);
+    for (const auto* command : {"start", "--foreground", "pair"}) {
+        const auto args = parse({command, "--bind", "192.168.50.12", "--port=12402"});
+        EXPECT_TRUE(args.error.empty()) << args.error;
+        EXPECT_EQ(args.bind_override, "192.168.50.12");
+        EXPECT_EQ(args.port_override, 12402);
+    }
+    EXPECT_EQ(parse({"pair", "--bind=2001:db8::1"}).bind_override, "2001:db8::1");
+    EXPECT_EQ(parse({"--bind=0:0:0:0:0:0:0:1", "--yolo"}).bind_override, "::1");
+}
+
+TEST(DaemonCliParse, RejectsInvalidBindAndUnsafeCombinations) {
+    for (const auto* value : {"", "localhost", "127.invalid", "127.1", "127.0.0.1:55", "[::1]",
+                              "999.1.2.3", " 0.0.0.0", "224.0.0.1", "::ffff:127.0.0.1"}) {
+        EXPECT_FALSE(parse({"--bind=" + std::string(value)}).error.empty()) << value;
+    }
+    EXPECT_FALSE(parse({"--bind"}).error.empty());
+    EXPECT_FALSE(parse({"--bind=::1", "--bind=0.0.0.0"}).error.empty());
+    EXPECT_FALSE(parse({"--yolo", "--bind=0.0.0.0"}).error.empty());
+    EXPECT_FALSE(parse({"--bind=::", "--dangerous"}).error.empty());
+    EXPECT_FALSE(parse({"pair", "--bind=127.0.0.1", "--dangerous"}).error.empty());
+    EXPECT_FALSE(parse({"--foreground", "--supervised", "--guid=x", "--bind=::1"}).error.empty());
+    for (const auto* command : {"stop", "status", "phones"})
+        EXPECT_FALSE(parse({command, "--bind=192.168.1.2"}).error.empty());
 }
 
 // 场景: --foreground 单独使用 → sub=foreground(连字符前缀也接受 -foreground)

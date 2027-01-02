@@ -111,7 +111,12 @@ void announce_login() {
     for (const auto& folder : {run, compatible_generated_path(run, "desktop-shared")}) {
         const auto snapshot = daemon::read_runtime_snapshot(path_to_utf8(folder));
         if (!daemon::validate_runtime_snapshot_for_reuse(snapshot).reusable) continue;
-        cpr::Post(cpr::Url{"http://127.0.0.1:" + std::to_string(*snapshot.port) + "/api/desktop/account/sync"},
+        // Account sync is loopback-only. A specific LAN listener refreshes
+        // credentials itself. Never send its token to another local listener.
+        const auto host = snapshot.connection_host();
+        if (host != "::1" && host.rfind("127.", 0) != 0) continue;
+        cpr::Post(cpr::Url{snapshot.local_http_origin() + "/api/desktop/account/sync"},
+                  cpr::Redirect{false},
                   cpr::Header{{"X-ACECode-Token", *snapshot.token}, {"Content-Type", "application/json"}},
                   cpr::Body{"{}"}, cpr::Proxies{{"http", ""}, {"https", ""}}, cpr::Timeout{15000});
     }

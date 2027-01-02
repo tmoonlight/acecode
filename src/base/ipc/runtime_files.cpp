@@ -5,6 +5,7 @@
 #include "utils/generated_file_names.hpp"
 #include "utils/logger.hpp"
 #include "utils/paths.hpp"
+#include "utils/scope_exit.hpp"
 #include "utils/utf8_path.hpp"
 #include "platform/process/os_process.hpp"
 
@@ -98,6 +99,7 @@ std::optional<Heartbeat> read_heartbeat_path(const std::string& path) {
         hb.pid          = j.value("pid", static_cast<std::int64_t>(0));
         hb.guid         = j.value("guid", std::string{});
         hb.timestamp_ms = j.value("timestamp_ms", static_cast<std::int64_t>(0));
+        hb.bind = j.value("bind", hb.bind);
         return hb;
     } catch (...) {
         return std::nullopt;
@@ -380,6 +382,7 @@ bool write_heartbeat(const Heartbeat& hb) {
     j["pid"]          = hb.pid;
     j["guid"]         = hb.guid;
     j["timestamp_ms"] = hb.timestamp_ms;
+    if (hb.bind != "127.0.0.1") j["bind"] = hb.bind;
     return atomic_write_file(run_path(constants::RUN_FILE_HEARTBEAT), j.dump());
 }
 
@@ -451,6 +454,25 @@ RuntimeSnapshot read_runtime_snapshot(const std::string& run_dir) {
     return snapshot;
 }
 
+std::string RuntimeSnapshot::listener_bind() const {
+    return heartbeat ? heartbeat->bind : "127.0.0.1";
+}
+
+std::string RuntimeSnapshot::connection_host() const {
+    const auto address = listener_bind();
+    if (address == "0.0.0.0") return "127.0.0.1";
+    if (address == "::") return "::1";
+    return address;
+}
+
+std::string RuntimeSnapshot::local_http_origin() const {
+    auto host = connection_host();
+    if (host.find(':') != std::string::npos) host = "[" + host + "]";
+    return "http://" + host + ":" + std::to_string(port.value_or(0));
+}
+
+static bool probe_local_port(const std::string& host, int port);
+
 RuntimeReuseCheck validate_runtime_snapshot_for_reuse(
     const RuntimeSnapshot& snapshot,
     const RuntimeValidationOptions& options) {
@@ -495,7 +517,7 @@ RuntimeReuseCheck validate_runtime_snapshot_for_reuse(
         check.reason = oss.str();
         return check;
     }
-    if (options.require_port_probe && !probe_loopback_port(*snapshot.port)) {
+    if (options.require_port_probe && !probe_local_port(snapshot.connection_host(), *snapshot.port)) {
         check.reason = "recorded " + port_desc(*snapshot.port) + " is not reachable";
         return check;
     }
@@ -524,58 +546,61 @@ RuntimeReuseCheck validate_runtime_files_for_reuse(
 }
 
 bool probe_loopback_port(int port) {
+    return probe_local_port("127.0.0.1", port);
+}
+
+static bool probe_local_port(const std::string& host, int port) {
     if (port <= 0 || port > 65535) return false;
+    if (host.find_first_not_of("0123456789abcdefABCDEF:.") != std::string::npos) return false;
+    sockaddr_in v4{};
+    sockaddr_in6 v6{};
+    const bool ipv6 = host.find(':') != std::string::npos;
+    const int family = ipv6 ? AF_INET6 : AF_INET;
+    v4.sin_family = AF_INET;
+    v6.sin6_family = AF_INET6;
+    auto* addr = ipv6 ? reinterpret_cast<sockaddr*>(&v6) : reinterpret_cast<sockaddr*>(&v4);
+    const int length = ipv6 ? sizeof(v6) : sizeof(v4);
+    void* ip = ipv6 ? static_cast<void*>(&v6.sin6_addr) : static_cast<void*>(&v4.sin_addr);
+    if (::inet_pton(family, host.c_str(), ip) != 1) return false;
 #ifdef _WIN32
-    SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET s = ::socket(family, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return false;
-    DWORD tv = 500;
-    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-    ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(port));
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int rc = ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    ::closesocket(s);
-    return rc == 0;
+    const ScopeExit cleanup([s] { ::closesocket(s); });
+    u_long nonblocking = 1;
+    if (::ioctlsocket(s, FIONBIO, &nonblocking) != 0) return false;
+    const int nfds = 0;
 #else
-    int s = ::socket(AF_INET, SOCK_STREAM, 0);
+    int s = ::socket(family, SOCK_STREAM, 0);
     if (s < 0) return false;
-
+    const ScopeExit cleanup([s] { ::close(s); });
+    if (s >= FD_SETSIZE) return false;
     int flags = ::fcntl(s, F_GETFL, 0);
-    if (flags >= 0) ::fcntl(s, F_SETFL, flags | O_NONBLOCK);
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<unsigned short>(port));
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int rc = ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    if (rc == 0) {
-        ::close(s);
-        return true;
-    }
-    if (errno != EINPROGRESS) {
-        ::close(s);
-        return false;
-    }
-
+    if (flags < 0 || ::fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0) return false;
+    const int nfds = s + 1;
+#endif
+    // Runtime files must never redirect an authenticated local client to
+    // another machine. Require the address as the local source as well.
+    if (::bind(s, addr, length) != 0) return false;
+    v4.sin_port = v6.sin6_port = htons(static_cast<unsigned short>(port));
+    if (::connect(s, addr, length) == 0) return true;
+#ifdef _WIN32
+    if (::WSAGetLastError() != WSAEWOULDBLOCK) return false;
+#else
+    if (errno != EINPROGRESS) return false;
+#endif
     fd_set wfds;
     FD_ZERO(&wfds);
     FD_SET(s, &wfds);
-    timeval tv{};
-    tv.tv_sec = 0;
-    tv.tv_usec = 500 * 1000;
-    rc = ::select(s + 1, nullptr, &wfds, nullptr, &tv);
-    bool ok = false;
-    if (rc > 0 && FD_ISSET(s, &wfds)) {
-        int err = 0;
-        socklen_t len = sizeof(err);
-        ok = (::getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0);
-    }
-    ::close(s);
-    return ok;
+    fd_set errors = wfds;
+    timeval tv{0, 500000};
+    if (::select(nfds, nullptr, &wfds, &errors, &tv) <= 0 || !FD_ISSET(s, &wfds)) return false;
+    int err = 0;
+#ifdef _WIN32
+    int len = sizeof(err);
+#else
+    socklen_t len = sizeof(err);
 #endif
+    return ::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0;
 }
 
 bool process_is_acecode_daemon(std::int64_t pid) {

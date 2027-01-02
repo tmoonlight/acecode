@@ -94,12 +94,14 @@ std::string add_project(const std::string& home, const std::string& folder) {
     return registry.register_new(path_to_utf8(path_from_utf8(home) / "projects"),folder).name;
 }
 
-enum class Host { None, Answers, Refuses, Unaware };
+enum class Host { None, Answers, Refuses, Unaware, BindMismatch };
 // What the daemon that keeps its runtime files in run_dir does with phones.
-Host host_at(const std::string& run_dir) {
+Host host_at(const std::string& run_dir, const std::string& requested_bind) {
     const auto snapshot = read_runtime_snapshot(run_dir);
     if (!validate_runtime_snapshot_for_reuse(snapshot).reusable) return Host::None;
-    const auto reply = cpr::Get(cpr::Url{"http://127.0.0.1:" + std::to_string(*snapshot.port) + "/api/health"},
+    if (!requested_bind.empty() && requested_bind != snapshot.listener_bind()) return Host::BindMismatch;
+    const auto reply = cpr::Get(cpr::Url{snapshot.local_http_origin() + "/api/health"},
+                                cpr::Redirect{false},
                                 cpr::Header{{"X-ACECode-Token",*snapshot.token}},
                                 cpr::Proxies{{"http",""},{"https",""}},cpr::Timeout{3000});
     const auto health = Json::parse(reply.text,nullptr,false);
@@ -150,11 +152,18 @@ int failed(const std::exception& error) {
 }
 
 // An exit code, or 0 when a daemon answers phones.
-int find_host(const PhoneTerminal& terminal, const std::function<int()>& start) {
+int find_host(const PhoneTerminal& terminal, const std::function<int()>& start,
+              const std::string& requested_bind) {
     const Words say{terminal.english};
     const auto run = path_from_utf8(terminal.home) / "run";
-    if (host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared"))) == Host::Answers) return 0;
-    switch (host_at(get_run_dir())) {
+    const auto desktop = host_at(path_to_utf8(compatible_generated_path(run,"desktop-shared")), requested_bind);
+    if (desktop == Host::Answers) return 0;
+    const auto standalone = host_at(get_run_dir(), requested_bind);
+    switch (standalone == Host::None && desktop == Host::BindMismatch ? desktop : standalone) {
+    case Host::BindMismatch:
+        terminal.out << say(u8"正在运行的后台监听地址不同，请先关闭该实例或省略 --bind。",
+                            "Daemon address differs. Stop that instance or omit --bind.") << '\n';
+        return 1;
     case Host::Answers: return 0;
     case Host::Refuses:
         terminal.out << say(u8"后台是用 --yolo 启动的，不接手机。先运行 acecode daemon stop，再重试。",
@@ -173,7 +182,7 @@ int find_host(const PhoneTerminal& terminal, const std::function<int()>& start) 
     }
     if (const int code = start()) return code;
     for (int i = 0; i < 100; ++i) {
-        if (host_at(get_run_dir()) == Host::Answers) return 0;
+        if (host_at(get_run_dir(), requested_bind) == Host::Answers) return 0;
         std::this_thread::sleep_for(200ms);
     }
     terminal.out << say(u8"后台没有就绪。日志在 ", "The daemon did not get ready. Logs are in ") << get_logs_dir() << '\n';
@@ -271,7 +280,8 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
     return 0;
 }
 
-int run_pair(const std::string& folder, const std::function<int()>& start) try {
+int run_pair(const std::string& folder, const std::function<int()>& start,
+             const std::string& requested_bind) try {
     auto terminal = terminal_here();
     const Words say{terminal.english};
     // Whoever reads the code may control this computer. It belongs on a screen,
@@ -291,7 +301,7 @@ int run_pair(const std::string& folder, const std::function<int()>& start) try {
     const auto config = load_config();
     network::proxy_resolver().init(config.network);
     if (!acecode::sign_in(*DesktopAccount::open(),standard_terminal(config.ui.locale))) return 1;
-    if (const int code = find_host(terminal,start)) return code;
+    if (const int code = find_host(terminal,start,requested_bind)) return code;
     add_project(terminal.home,folder);
     announce_login();
     platform::TerminationSignal stop;

@@ -149,6 +149,10 @@ struct WebServerDeps {
     // Daemon-owned reverse proxy lifecycle. Null means proxy-backed remote Web
     // mode is unavailable (primarily legacy/test embeddings).
     RemoteWebProxyController* remote_web_proxy = nullptr;
+    // A standalone --bind owns the Web listener for this run, independently
+    // of any settings reload. Publish its port only after a successful bind.
+    std::string bind_override;
+    std::function<bool(int)> publish_listener;
     // 最后一个参数是回滚目标版本(清单里的原文),普通升级为空。
     std::function<int(const AppConfig&,
                       acecode::upgrade::UpgradeProgressCallback,

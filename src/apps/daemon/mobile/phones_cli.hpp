@@ -25,7 +25,8 @@ int manage_phones(const PhoneTerminal& terminal, const std::vector<std::string>&
 
 // acecode daemon pair: folder becomes a project on the phone. start runs a
 // daemon when none answers phones, and returns an exit code.
-int run_pair(const std::string& folder, const std::function<int()>& start);
+int run_pair(const std::string& folder, const std::function<int()>& start,
+             const std::string& requested_bind = {});
 // acecode daemon phones ...
 int run_phones(const std::vector<std::string>& arguments, const std::string& folder);
 } // namespace acecode::daemon
