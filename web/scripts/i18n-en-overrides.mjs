@@ -3489,6 +3489,7 @@ export const ENGLISH_SOURCE_OVERRIDES = Object.freeze({
   '此账号的手机连接已被停用': 'Phone access of this account is suspended',
   '恢复时间': 'Until',
   '此账号连接的电脑已达上限': 'Too many computers of this account are connected',
+  '这台电脑上另一个 ACECode 正连着手机，关掉它再重试': 'Another ACECode on this computer is connected to phones. Close it, then try again',
   '配对失败，请重试': 'Pairing failed. Try again',
   '重新配对': 'Pair again',
   '已授权设备': 'Authorized devices',

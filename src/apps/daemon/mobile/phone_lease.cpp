@@ -16,8 +16,10 @@
 namespace acecode::daemon {
 using ace::mobile::Database;
 
+// Without a name the one of the whole computer.
 PhoneLease::Lock PhoneLease::lock(const char* name) const {
-    const auto path = Database::file(home_,Database::Scope::LocalNetwork).replace_filename(name);
+    const auto path = name ? Database::file(home_,Database::Scope::LocalNetwork).replace_filename(name)
+                           : std::filesystem::u8path(seat_) / "phone.lock";
 #ifdef _WIN32
     Lock file(::CreateFileW(path.c_str(),GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
@@ -39,16 +41,18 @@ bool PhoneLease::take() {
         // A second window with a daemon of its own finds it taken, and waits in line.
         if (!claim_ && !refused_) claim_ = lock("desktop.lock");
     } else if (!lock("desktop.lock")) {
-        lease_.reset();
+        release();
         return false;
     }
     if (!lease_) lease_ = lock("remote.lock");
-    return static_cast<bool>(lease_);
+    if (!lease_ || seat_.empty()) return static_cast<bool>(lease_);
+    if (!only_) only_ = lock(nullptr);
+    return static_cast<bool>(only_);
 }
 
 void PhoneLease::step_back() {
     refused_ = true;
     claim_.reset();
-    lease_.reset();
+    release();
 }
 } // namespace acecode::daemon

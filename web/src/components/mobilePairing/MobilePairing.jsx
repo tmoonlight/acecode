@@ -61,6 +61,7 @@ function PairingPanel() {
             <div role="status" className="text-[13px] text-fg-mute">
               {state === 'expired' ? tr('二维码已失效') : state === 'unavailable' ? tr('无法连接，请检查电脑网络')
                 : state === 'account' ? tr('请先登录 ACECode 账号') : state === 'full' ? tr('此账号连接的电脑已达上限')
+                : state === 'elsewhere' ? tr('这台电脑上另一个 ACECode 正连着手机，关掉它再重试')
                 : state === 'blocked' ? tr('此账号的手机连接已被停用') : tr('配对失败，请重试')}
               {state === 'blocked' && result.until > 0
                 && <div className="mt-1">{tr('恢复时间')} {new Date(result.until * 1000).toLocaleString()}</div>}

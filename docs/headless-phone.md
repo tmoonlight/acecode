@@ -84,6 +84,7 @@ loginctl enable-linger "$USER"
 | 正在运行的后台不支持手机连接<br>The running daemon knows no phones | 后台是旧版本启动的，处理方法同上 |
 | 后台是以 Windows 服务运行的<br>The daemon runs as a Windows service | 服务方式还不支持。停掉服务，再运行 `acecode daemon pair` |
 | 请先登录 ACECode 账号<br>Sign in to ACECode first | 运行 `acecode login` |
+| 这台电脑上另一个 ACECode 正连着手机<br>Another ACECode on this computer is connected to phones | 一台电脑同时只有一个 ACECode 接手机。关掉用另一个数据目录运行的那个，再运行一次 |
 | 授权码不对或已过期<br>This code is wrong or too old | 授权码十分钟内有效、只能用一次。用终端里新显示的网址重新授权 |
 | 此账号的手机连接已被停用<br>Phone access of this account is suspended | 被管理员停用，到提示的时间自动恢复，没有时间的要联系管理员 |
 | 二维码只能显示在终端里<br>The code can only be shown in a terminal | 直接在终端里运行，不要接管道或写进文件。Docker 里加 `-it` |

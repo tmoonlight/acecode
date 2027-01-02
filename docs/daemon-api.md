@@ -108,6 +108,15 @@ way within a second (`mobile/desktop.lock`, `phone_lease.cpp`) and takes over
 when the desktop is closed. A daemon with `--dangerous` answers none, and a
 Windows service keeps its data elsewhere and cannot be paired yet.
 
+One computer is one entry on the phone. Of several ACECode with data
+directories of their own only the first one answers phones, the others report
+`elsewhere` instead of a code (`phone.lock` in the user's own folder, see
+`machine_folder`). Every `welcome` carries `machine`, a digest of the
+installation of the system and the user (`machine.cpp`), with which a phone
+replaces the entry it had of the same computer, and `system`. A container has
+no `machine`, because many may share what it is made of. A relay of one's own in
+`ACECODE_MOBILE_RELAY`, which test rigs use, does not take the lock.
+
 The commands exist in builds with `ACECODE_ENABLE_MOBILE_REMOTE` only. Every
 official package after 1.0.70 has them.
 
@@ -167,8 +176,8 @@ daemon exchanges the access token for it at the account service, the token
 itself never goes to the relay, and only the standard relay gets a pass.
 Without one the daemon does not register at all, and the relay takes no such
 computer either. Instead of a code `status` of the pairing bridge then answers
-`account` (sign in first), `full` (too many computers of this account) or
-`blocked` with `until` (the operator put the account out until that time, 0 for
+`account` (sign in first), `full` (too many computers of this account),
+`elsewhere` (another ACECode on this computer answers phones) or `blocked` with `until` (the operator put the account out until that time, 0 for
 good). Fetching a pass never renews or ends the login.
 
 Signing out cuts the phones at once, signing in again brings them back without

@@ -1,6 +1,7 @@
 #ifdef ACECODE_ENABLE_MOBILE_REMOTE
 // 没有界面的电脑用 acecode daemon pair / phones 配对和管理手机:二维码、多个后台谁接手机、终端里的整个流程。
 // 授权库是真的,放在临时数据目录里;中继那一头由 Answering 扮演,不联网。
+#include "daemon/mobile/machine.hpp"
 #include "daemon/mobile/phone_lease.hpp"
 #include "daemon/mobile/phones_cli.hpp"
 #include "daemon/mobile/qr_code.hpp"
@@ -310,6 +311,44 @@ TEST_F(MobilePhones, ARefusedDesktopStepsAside) {
     EXPECT_FALSE(desktop.take());
     EXPECT_FALSE(plain.take());
     EXPECT_TRUE(desktop.take());
+}
+
+// 场景:同一台电脑上用另一个数据目录又开了一个 ACECode(比如临时试用),两边都配过手机。
+// 期望:只有先来的那个接手机,后来的知道是被另一个占着;先来的退出后它接上。两个各在自己的电脑上时互不影响。
+// 回归:以前两个都登记,手机上同一台电脑出现两次。
+TEST_F(MobilePhones, OneOfThisComputerAnswers) {
+    const auto other = data + "-other";
+    std::filesystem::create_directories(std::filesystem::u8path(other));
+    for (const auto& home : {data, other}) Database db(home, Database::Scope::LocalNetwork);
+    PhoneLease later(other, true, data);
+    {
+        PhoneLease first(data, false, data), apart(other, true, other);
+        EXPECT_TRUE(first.take());
+        EXPECT_FALSE(later.take());
+        EXPECT_TRUE(later.elsewhere());
+        EXPECT_TRUE(first.take());
+        EXPECT_FALSE(first.elsewhere());
+        later.release();
+        EXPECT_TRUE(apart.take());
+    }
+    EXPECT_TRUE(later.take());
+    EXPECT_FALSE(later.elsewhere());
+    // 中继不收它时位置也要让出来。
+    later.step_back();
+    PhoneLease third(data, false, data);
+    EXPECT_TRUE(third.take());
+}
+
+// 场景:问这台电脑是哪一台。测试里的用户目录是临时的,和临时试用时一样。
+// 期望:每次都一样,看不出原来的编号;和用户目录无关,所以两份数据目录得到同一个。
+TEST_F(MobilePhones, KnowsTheComputerWhateverItsHome) {
+    const auto id = machine_id();
+    if (id.empty()) GTEST_SKIP() << "容器里没有";
+    EXPECT_EQ(id.size(), 32u);
+    EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string::npos);
+    EXPECT_EQ(id, machine_id());
+    EXPECT_FALSE(system_name().empty());
+    EXPECT_EQ(machine_folder().find(data), std::string::npos);
 }
 } // namespace
 } // namespace acecode::daemon

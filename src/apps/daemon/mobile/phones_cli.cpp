@@ -60,6 +60,9 @@ std::string trouble(const Json& status, const Words& say) {
                      : std::string(say(u8"此账号的手机连接已被停用。", "Phone access of this account is suspended."));
     }
     if (state == "full") return say(u8"此账号连接的电脑已达上限。", "This account has reached its limit of connected computers.");
+    if (state == "elsewhere")
+        return say(u8"这台电脑上另一个 ACECode 正连着手机。关掉它，再重试。",
+                   "Another ACECode on this computer is connected to phones. Close it, then try again.");
     if (state == "disabled") return say(u8"手机连接刚被关掉。", "Phone access was just switched off.");
     return say(u8"二维码已失效，别处打开了新的二维码。", "This code is void, a newer one was opened elsewhere.");
 }

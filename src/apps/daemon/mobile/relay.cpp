@@ -1,5 +1,6 @@
 #include "relay.hpp"
 #include "lan_identity.hpp"
+#include "machine.hpp"
 #include "notifications.hpp"
 #include "phone_lease.hpp"
 #include "relay_pass.hpp"
@@ -154,8 +155,10 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
             if (std::filesystem::is_regular_file(Database::file(home,scope))) {
                 Database db(home,scope);
                 LocalPairing local(db);
-                PhoneLease lease(home,desktop);
-                if (const auto url = standard_relay(); url != "off") local.standard(url);
+                const auto url = standard_relay();
+                if (url != "off") local.standard(url);
+                // Test rigs have a relay of their own and may run beside the real one.
+                PhoneLease lease(home,desktop,url == standardRelay ? machine_folder() : std::string());
                 while (!stop.stop_requested()) {
                     const auto remote = local.remote();
                     // Nobody to answer: leave no connection open.
@@ -166,10 +169,14 @@ void serve_remote_phones(StopToken stop, SessionRegistry& registry, LocalSession
                         continue;
                     }
                     if (!lease.take()) {
-                        if (stop.wait_for(2s)) return;
+                        if (lease.elsewhere()) {
+                            note("taken","another ACECode on this computer answers phones");
+                            local.refuse("elsewhere",now());
+                        }
+                        if (stop.wait_for(1s)) return;
                         continue;
                     }
-                    local.announce({{"name",computer_name()}});
+                    local.announce({{"name",computer_name()},{"machine",machine_id()},{"system",system_name()}});
                     const auto identity = db.get("config");
                     // Accounts live at the standard relay, others are their owner's.
                     const bool accounts = text(remote,"url") == standardRelay;

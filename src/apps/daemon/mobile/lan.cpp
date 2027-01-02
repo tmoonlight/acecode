@@ -1,5 +1,6 @@
 #include "lan.hpp"
 #include "lan_identity.hpp"
+#include "machine.hpp"
 #include "sessions.hpp"
 #include "session_host/local_session_client.hpp"
 #include "session_host/session_registry.hpp"
@@ -128,7 +129,7 @@ void listen_local(StopToken stop, const BridgeServices& services, const LanNetwo
         return address.empty() ? address : "ace-lan://" + address + ":" + std::to_string(port) + "/mobile/v1";
     };
     local.announce({{"relay",url(network.ip.to_string())},{"alias",url(lan_host_name())},
-                    {"port",port},{"name",computer_name()}});
+                    {"port",port},{"name",computer_name()},{"machine",machine_id()},{"system",system_name()}});
     LOG_INFO("[mobile] listening on the local network port=" + std::to_string(port));
     HostRouter router(db,config,[services](const Json& grant) {
         return std::make_unique<SessionBridge>(services,grant);
