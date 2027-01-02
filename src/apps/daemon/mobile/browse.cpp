@@ -7,6 +7,7 @@
 #include "web/server.hpp"
 #include <algorithm>
 #include <filesystem>
+#include <deque>
 
 // The files of a project, one folder at a time. A folder or file is named by the
 // id its row had, never by a path. Links in a reply are the one exception: the
@@ -38,10 +39,14 @@ int cut_line(std::string& link) {
 }
 } // namespace
 
-std::string SessionBridge::offer(const std::string& path) {
-    if (media_.size() >= offered_limit) media_.clear();
+std::string SessionBridge::offer(const std::string& path, const std::string& root) {
+    if (media_.size() >= offered_limit) {
+        media_.clear();
+        project_roots_.clear();
+    }
     const auto id = offered_as(path);
     media_[id] = path;
+    if (!root.empty()) project_roots_[id] = root;
     return id;
 }
 std::string SessionBridge::offered_as(const std::string& path) const { return digest(grant_ + "/media/" + path).substr(0,32); }
@@ -72,13 +77,72 @@ Json SessionBridge::browse(const SessionGroup& target, const Json& request) {
         const auto name = text(item,"name");
         const auto path = text(item,"path",below.empty() ? name : below + "/" + name);
         const bool inside = text(item,"kind").rfind("dir",0) == 0;
-        rows.push_back({{"id",offer(inside ? base + "\n" + path : base + "/" + path)},{"name",name},{"path",path},{"folder",inside},
+        if (!inside && !is_within_directory(path_from_utf8(base) / path_from_utf8(path),path_from_utf8(base))) continue;
+        if (rows.size() > folder_limit) break;
+        rows.push_back({{"id",inside ? offer(base + "\n" + path) : offer(base + "/" + path,base)},{"name",name},{"path",path},{"folder",inside},
                         {"size",item.value("size",uint64_t(0))},{"modified",item.value("modified_ms",int64_t(0))}});
     }
     std::stable_sort(rows.begin(),rows.end(),[](const Json& a, const Json& b) { return flag(a,"folder") && !flag(b,"folder"); });
     const bool complete = rows.size() <= folder_limit;
     if (!complete) rows.resize(folder_limit);
     return {{"files",rows},{"path",below},{"complete",complete}};
+}
+
+// Walk only directories the normal Files route exposes. Run off the connection
+// loop and issue handles only for the best matches, back on the owning thread.
+Json SessionBridge::search_files(const std::string& id, const std::string& cwd, const std::string& query) {
+    return postpone(id,[web = std::ref(server_), cwd, query] {
+        constexpr size_t limit = 100;
+        const auto fold = [](std::string s) {
+            for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            return s;
+        };
+        const auto needle = fold(query);
+        std::deque<std::string> pending{""};
+        const auto until = Clock::now() + std::chrono::seconds(3);
+        size_t budget = 50000;
+        bool complete = true;
+        std::vector<Json> hits[3]; // name prefix, name substring, directory
+        while (!pending.empty() && budget && Clock::now() < until) {
+            auto path = std::move(pending.front());
+            pending.pop_front();
+            const auto reply = web.get().local_request("GET","/api/files",{{"cwd",cwd},{"path",path}});
+            if (!reply.ok() || !reply.body.is_array()) {
+                if (path.empty()) return Json{{"error","missing"}};
+                complete = false;
+                continue;
+            }
+            for (const auto& item : reply.body) {
+                if (!budget) break;
+                --budget;
+                const auto relative = text(item,"path");
+                if (relative.empty()) continue;
+                if (text(item,"kind") == "dir") {
+                    pending.push_back(relative);
+                    continue;
+                }
+                const auto name = text(item,"name");
+                const auto pos = fold(name).find(needle);
+                if (pos == std::string::npos && fold(relative).find(needle) == std::string::npos) continue;
+                auto& group = hits[pos == 0 ? 0 : pos == std::string::npos ? 2 : 1];
+                if (group.size() == limit) { complete = false; continue; }
+                if (!is_within_directory(path_from_utf8(cwd) / path_from_utf8(relative),path_from_utf8(cwd))) continue;
+                group.push_back({{"name",name},{"path",relative},{"folder",false},
+                    {"size",item.value("size",uint64_t(0))},{"modified",item.value("modified_ms",int64_t(0))}});
+            }
+        }
+        auto rows = Json::array();
+        for (auto& group : hits) for (auto& item : group) {
+            if (rows.size() == limit) { complete = false; break; }
+            rows.push_back(std::move(item));
+        }
+        return Json{{"query",query},{"files",std::move(rows)},{"complete",complete && pending.empty() && budget > 0}};
+    },[cwd, watch = watch_](SessionBridge& bridge, Json body) {
+        if (bridge.watch_ != watch) return Json{{"error","missing"}};
+        if (body.contains("files")) for (auto& file : body["files"])
+            file["id"] = bridge.offer(cwd + "/" + text(file,"path"),cwd);
+        return body;
+    });
 }
 
 Json SessionBridge::locate(const Json& request) {
@@ -95,6 +159,6 @@ Json SessionBridge::locate(const Json& request) {
     const auto size = std::filesystem::file_size(path,ec);
     const auto shown = ensure_utf8(path_to_utf8(path));
     if (ec) return {{"error","missing"}};
-    return {{"file",{{"id",offer(path_to_utf8(path))},{"name",file_name(shown)},{"path",link},{"size",size}}},{"line",line}};
+    return {{"file",{{"id",offer(path_to_utf8(path),base)},{"name",file_name(shown)},{"path",link},{"size",size}}},{"line",line}};
 }
 } // namespace acecode::daemon

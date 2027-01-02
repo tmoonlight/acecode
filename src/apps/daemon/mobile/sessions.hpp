@@ -92,17 +92,19 @@ private:
     std::map<std::string,std::string> files_;
     // Everything else it may read: pictures in the conversation, project files.
     std::map<std::string,std::string> media_;
-    std::string offer(const std::string& path);
+    std::map<std::string,std::string> project_roots_;
+    std::string offer(const std::string& path, const std::string& root = {});
     std::string offered_as(const std::string& path) const;
     // What the sidebar menus and the side panels of the desktop do.
     Json desk(const Json&);
+    Json search_files(const std::string& id, const std::string& cwd, const std::string& query);
     Json browse(const SessionGroup&, const Json&);
     Json locate(const Json&);
     Json manage(const SessionGroup&, const Json&);
     Json background(SessionEntry&, const Json&);
     std::function<Json()> archive() const;
     std::function<Json()> found(const std::string& query) const;
-    std::function<Json()> changes(const std::string& cwd, const std::string& path) const;
+    std::function<Json()> changes(const std::string& cwd, const std::string& path, const std::string& scope) const;
     std::function<Json()> copied(SessionEntry&, const Json&);
     std::string root(const Json&, const SessionGroup&);
     Json last_outputs_;

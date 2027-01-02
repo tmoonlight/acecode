@@ -1,5 +1,6 @@
 #include "sessions.hpp"
 #include "media_shelf.hpp"
+#include "memory/memory_paths.hpp"
 #include "session/session_outputs_index.hpp"
 #include "session_host/session_registry.hpp"
 #include "utils/encoding.hpp"
@@ -37,6 +38,8 @@ Json SessionBridge::outputs(const SessionEntry& entry) {
 std::string SessionBridge::named(const std::string& id) const {
     const auto produced = files_.find(id), other = media_.find(id);
     if (produced != files_.end()) return produced->second;
+    if (const auto root = project_roots_.find(id); root != project_roots_.end() &&
+        (other == media_.end() || !is_within_directory(path_from_utf8(other->second),path_from_utf8(root->second)))) return {};
     // Ids with a line break name folders and diffs.
     if (other != media_.end()) return other->second.find('\n') == std::string::npos ? other->second : std::string();
     // A phone goes on with a smaller version where the last connection ended.

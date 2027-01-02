@@ -148,7 +148,7 @@ GitApiResponse build_git_changes_payload(
     const std::string& base,
     const std::vector<std::string>& allowed_cwds,
     bool enabled,
-    int timeout_ms) {
+    int timeout_ms, const std::string& scope) {
     GitApiResponse resp;
 
     auto validated = validate_path_within(cwd, "", allowed_cwds);
@@ -169,7 +169,7 @@ GitApiResponse build_git_changes_payload(
     }
 
     gitinfo::GitChangesList list =
-        gitinfo::list_git_changes(cwd, base, timeout_ms);
+        gitinfo::list_git_changes(cwd, base, timeout_ms, scope);
     if (!list.ok) return changes_error_response(list.error_kind);
 
     nlohmann::json files = nlohmann::json::array();
@@ -198,7 +198,7 @@ GitApiResponse build_git_file_diff_payload(
     const std::string& path,
     const std::vector<std::string>& allowed_cwds,
     bool enabled,
-    int timeout_ms) {
+    int timeout_ms, const std::string& scope) {
     GitApiResponse resp;
 
     // path 走与 /api/files 相同的 canonical + 前缀校验,拒绝仓库外路径。
@@ -220,7 +220,7 @@ GitApiResponse build_git_file_diff_payload(
     }
 
     gitinfo::GitFileDiff diff =
-        gitinfo::get_file_diff(cwd, base, path, timeout_ms);
+        gitinfo::get_file_diff(cwd, base, path, timeout_ms, scope);
     if (!diff.ok) return changes_error_response(diff.error_kind);
 
     resp.body = {{"patch", diff.patch}};

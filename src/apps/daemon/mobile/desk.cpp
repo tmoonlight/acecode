@@ -30,7 +30,7 @@ std::string title_of(const Json& item) {
 }
 
 // The hunks of one file, without the header git puts above them.
-Json patch_lines(const std::string& patch) {
+Json patch_lines(const std::string& patch, bool& complete) {
     auto lines = Json::array();
     size_t budget = diff_limit;
     bool started = false;
@@ -41,7 +41,10 @@ Json patch_lines(const std::string& patch) {
         started = started || line.rfind("@@",0) == 0;
         if (!started || line.rfind("\\ No newline",0) == 0) continue;
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() + 8 > budget) break;
+        if (line.size() + 8 > budget) {
+            complete = false;
+            break;
+        }
         budget -= line.size() + 8;
         lines.push_back(std::move(line));
     }
@@ -118,15 +121,17 @@ std::function<Json()> SessionBridge::found(const std::string& query) const {
     };
 }
 
-// The working tree against the last commit, or one file of it.
-std::function<Json()> SessionBridge::changes(const std::string& cwd, const std::string& path) const {
-    if (path.empty()) return [web = std::ref(server_), cwd] {
-        const auto reply = web.get().local_request("GET","/api/git/changes",{{"cwd",cwd},{"base","HEAD"}});
-        return reply.ok() ? reply.body : Json::object();
-    };
-    return [web = std::ref(server_), cwd, path] {
-        const auto reply = web.get().local_request("GET","/api/git/diff",{{"cwd",cwd},{"path",path},{"base","HEAD"}});
-        return Json{{"lines",patch_lines(text(reply.body,"patch"))},{"complete",reply.ok() && text(reply.body,"patch").size() < diff_limit}};
+std::function<Json()> SessionBridge::changes(const std::string& cwd, const std::string& path,
+                                              const std::string& scope) const {
+    return [web = std::ref(server_), cwd, path, scope] {
+        const auto reply = web.get().local_request("GET", path.empty() ? "/api/git/changes" : "/api/git/diff",
+            {{"cwd",cwd},{"path",path},{"base","HEAD"},{"scope",scope}});
+        if (!reply.ok()) return Json{{"error","unavailable"}};
+        if (path.empty()) return reply.body;
+        const auto patch = text(reply.body,"patch");
+        bool complete = true;
+        auto lines = patch_lines(patch,complete);
+        return Json{{"scope",scope},{"lines",std::move(lines)},{"complete",complete}};
     };
 }
 
@@ -247,7 +252,13 @@ Json SessionBridge::desk(const Json& request) {
     const auto target = group(text(request,"workspace"));
     if (!target) return reply({{"error","denied"}});
     if (topic == "manage") return reply(manage(*target,request));
-    if (topic == "files") return reply(browse(*target,request));
+    if (topic == "files") {
+        const auto query = text(request,"query");
+        if (query.empty()) return reply(browse(*target,request));
+        const auto cwd = root(request,*target);
+        if (cwd.empty() || query.size() > 512) return reply({{"error","bad_request"}});
+        return search_files(id,cwd,query);
+    }
     if (topic == "branches") {
         if (target->cwd.empty()) return reply(Json::object());
         return postpone(id,[web = std::ref(server_), cwd = target->cwd] { return web.get().local_request("GET","/api/git/info",{{"cwd",cwd}}).body; },
@@ -265,20 +276,26 @@ Json SessionBridge::desk(const Json& request) {
     if (topic == "locate") return reply(locate({{"link",text(request,"link")},{"root",entry->loop->cwd()}}));
     if (topic == "background") return reply(background(*entry,request));
     if (topic == "changes") {
+        const auto scope = text(request,"scope","uncommitted");
+        if (scope != "uncommitted" && scope != "staged" && scope != "unstaged" && scope != "branch")
+            return reply({{"error","bad_request"}});
         const auto file = text(request,"file");
         const auto known = media_.find(file);
         const auto cwd = entry->loop->cwd();
         if (!file.empty() && (known == media_.end() || known->second.rfind(cwd + "\n",0) != 0)) return reply({{"error","missing"}});
-        if (!file.empty()) return postpone(id,changes(cwd,known->second.substr(cwd.size() + 1)));
-        return postpone(id,changes(cwd,{}),[cwd](SessionBridge& bridge, Json body) {
+        if (!file.empty()) return postpone(id,changes(cwd,known->second.substr(cwd.size() + 1),scope));
+        return postpone(id,changes(cwd,{},scope),[cwd,scope,watch = watch_](SessionBridge& bridge, Json body) {
+            if (bridge.watch_ != watch) return Json{{"error","missing"}};
+            if (!body.contains("files")) return Json{{"error","unavailable"}};
             auto files = Json::array();
             for (const auto& item : list(body,"files")) {
                 const auto path = text(item,"path");
+                if (path.empty() || path.rfind("../",0) == 0) continue;
                 // Kept with its directory: this id names a diff, not a download.
                 files.push_back({{"id",bridge.offer(cwd + "\n" + path)},{"path",path},{"status",text(item,"status")},{"binary",flag(item,"binary")},
                     {"additions",item.value("additions",0)},{"deletions",item.value("deletions",0)}});
             }
-            return Json{{"branch",text(body,"branch")},{"files",std::move(files)},{"complete",!flag(body,"truncated")}};
+            return Json{{"scope",scope},{"branch",text(body,"branch")},{"files",std::move(files)},{"complete",!flag(body,"truncated")}};
         });
     }
     if (topic == "copy") return postpone(id,copied(*entry,request),[workspace = target->id](SessionBridge& bridge, Json body) {

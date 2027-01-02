@@ -209,16 +209,59 @@ std::string relative_to_cwd(const std::string& prefix, const std::string& path) 
     return out + path.substr(shared);
 }
 
+// Use exactly the same comparison for counts, status and patch. Never pass a
+// client-provided scope as an argument to Git.
+bool comparison(const std::string& cwd, const std::string& base, const std::string& scope,
+                int timeout_ms, std::vector<std::string>& args) {
+    if (scope == "uncommitted") {
+        if (verify_base_ref(cwd, base, timeout_ms)) {
+            args.push_back(base);
+        } else {
+            // Before the first commit an unborn branch has an index but no HEAD.
+            // Ask Git for its empty tree id without writing an object.
+            if (base != "HEAD" || !run({"symbolic-ref", "-q", "HEAD"}, cwd, timeout_ms).ok()) return false;
+            const auto empty = run({"hash-object", "-t", "tree", "--stdin"}, cwd, timeout_ms);
+            if (!empty.ok() || trim(empty.out).empty()) return false;
+            args.push_back(trim(empty.out));
+        }
+    } else if (base != "HEAD") {
+        return false;
+    } else if (scope == "staged") {
+        args.push_back("--cached");
+    } else if (scope == "branch") {
+        const auto main = resolve_default_branch(cwd, timeout_ms);
+        auto ref = resolve_verified_default_base(cwd, main, timeout_ms);
+        if (ref.empty()) {
+            for (const auto* local : {"refs/heads/main", "refs/heads/master"}) {
+                if (run({"show-ref", "--verify", "--quiet", local}, cwd, timeout_ms).ok()) {
+                    ref = local;
+                    break;
+                }
+            }
+        }
+        if (ref.empty()) return false;
+        args.push_back(ref + "...HEAD");
+    } else if (scope != "unstaged") {
+        return false;
+    }
+    return true;
+}
+
+bool includes_untracked(const std::string& scope) {
+    return scope == "uncommitted" || scope == "unstaged";
+}
+
 } // namespace
 
 GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
-                                int timeout_ms) {
+                                int timeout_ms, const std::string& scope) {
     GitChangesList result;
     if (!is_inside_git_repo(cwd)) {
         result.error_kind = "git_error";
         return result;
     }
-    if (!verify_base_ref(cwd, base, timeout_ms)) {
+    std::vector<std::string> operands;
+    if (!comparison(cwd, base, scope, timeout_ms, operands)) {
         result.error_kind = "invalid_base";
         return result;
     }
@@ -228,16 +271,18 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
 
     // numstat(行数)与 name-status(状态字母)各一条命令,按路径 join。
     // 都是只读索引/树比较,大仓库下也轻;diff 正文由 get_file_diff 按需拉。
-    auto numstat = run_nul(
-        {"--no-optional-locks", "diff", "--numstat", "-z", base},
-        cwd, timeout_ms);
+    const auto summary = [&](const char* format) {
+        std::vector<std::string> args{"--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", format, "-z"};
+        args.insert(args.end(), operands.begin(), operands.end());
+        args.push_back("--");
+        return run_nul(args, cwd, timeout_ms);
+    };
+    auto numstat = summary("--numstat");
     if (!numstat.ok()) {
         result.error_kind = numstat.exit_code == -1 ? "timeout" : "git_error";
         return result;
     }
-    auto name_status = run_nul(
-        {"--no-optional-locks", "diff", "--name-status", "-z", base},
-        cwd, timeout_ms);
+    auto name_status = summary("--name-status");
     if (!name_status.ok()) {
         result.error_kind = name_status.exit_code == -1 ? "timeout" : "git_error";
         return result;
@@ -310,10 +355,12 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
     }
 
     // untracked 文件(diff 天然不含),status=A,行数未知。
-    auto untracked = run_nul(
-        {"ls-files", "--others", "--exclude-standard", "-z"},
-        cwd, timeout_ms);
-    if (untracked.ok()) {
+    if (includes_untracked(scope)) {
+        const auto untracked = run_nul({"ls-files", "--others", "--exclude-standard", "-z"}, cwd, timeout_ms);
+        if (!untracked.ok()) {
+            result.error_kind = untracked.exit_code == -1 ? "timeout" : "git_error";
+            return result;
+        }
         for (const auto& upath : split_nul_fields(untracked.out)) {
             if (upath.empty()) continue;
             ++result.total_count;
@@ -332,30 +379,35 @@ GitChangesList list_git_changes(const std::string& cwd, const std::string& base,
 }
 
 GitFileDiff get_file_diff(const std::string& cwd, const std::string& base,
-                          const std::string& path, int timeout_ms) {
+                          const std::string& path, int timeout_ms, const std::string& scope) {
     GitFileDiff result;
     if (!is_inside_git_repo(cwd)) {
         result.error_kind = "git_error";
         return result;
     }
-    if (!verify_base_ref(cwd, base, timeout_ms)) {
+    std::vector<std::string> operands;
+    if (!comparison(cwd, base, scope, timeout_ms, operands)) {
         result.error_kind = "invalid_base";
         return result;
     }
 
-    auto diff = run({"--no-optional-locks", "diff", base, "--", path},
-                    cwd, timeout_ms);
+    std::vector<std::string> args{"--no-optional-locks", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv"};
+    args.insert(args.end(), operands.begin(), operands.end());
+    args.insert(args.end(), {"--", path});
+    auto diff = run(args, cwd, timeout_ms);
     if (!diff.ok()) {
         result.error_kind = diff.exit_code == -1 ? "timeout" : "git_error";
         return result;
     }
 
     std::string patch = diff.out;
-    if (patch.empty()) {
+    if (patch.empty() && includes_untracked(scope) &&
+        !run_nul({"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", path},
+                 cwd, timeout_ms).out.empty()) {
         // 相对 base 无差异且是 untracked 文件时,用 --no-index 合成"新增
         // 文件" patch。--no-index 有差异时退出码为 1 —— 是正常结果不是错误。
         auto no_index = worktree::run_git(
-            {"--no-optional-locks", "diff", "--no-index", "--", "/dev/null", path},
+            {"--no-optional-locks", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", path},
             cwd, timeout_ms, /*no_prompt=*/true);
         if (no_index.started && !no_index.out.empty()) {
             patch = no_index.out;
