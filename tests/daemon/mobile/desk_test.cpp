@@ -102,19 +102,23 @@ TEST_F(MobileDesk, ManagesSessionsLikeTheSidebar) {
 }
 
 // 触发场景:手机搜索一个只在标题里、另一个只在用户说过的话里出现的词。
-// 期望行为:两种都能找到,内容命中带一段原文;读取还没完成时会说 partial,继续问直到完成。
+// 期望行为:两种都能找到,内容命中带一段原文,标题同时命中也带;读取还没完成时会说 partial,继续问直到完成。
 TEST_F(MobileDesk, SearchCoversTitlesAndWhatTheUserWrote) {
     record("chat", {said("user", "请把 zebra 检查一遍", "u1"), said("assistant", "好", "")});
     store(project, "titled", [](SessionMeta& meta) { meta.title = "zebra 报告"; });
+    record("both", {said("user", "把 zebra 的数据补进报告", "u2"), said("assistant", "好", "")});
+    store(project, "both", [](SessionMeta& meta) { meta.title = "zebra 数据"; });
     SessionBridge bridge(services(), everything());
     ask(bridge, {{"type", "list"}});
     Json reply;
     for (int i = 0; i < 100; ++i) {
         reply = inquire(bridge, {{"topic", "search"}, {"query", "zebra"}});
-        if (!flag(reply, "partial") && reply.at("sessions").size() == 2) break;
+        if (!flag(reply, "partial") && reply.at("sessions").size() == 3) break;
         std::this_thread::sleep_for(50ms);
     }
-    ASSERT_EQ(reply.at("sessions").size(), 2u) << reply.dump();
+    ASSERT_EQ(reply.at("sessions").size(), 3u) << reply.dump();
+    // 标题和正文都命中的只列一行,也带上原文。
+    EXPECT_NE(text(find(reply.at("sessions"), "both"), "snippet").find("补进报告"), std::string::npos) << reply.dump();
     EXPECT_EQ(text(find(reply.at("sessions"), "titled"), "workspace"), workspace);
     EXPECT_NE(text(find(reply.at("sessions"), "chat"), "snippet").find("zebra"), std::string::npos);
     EXPECT_TRUE(inquire(bridge, {{"topic", "search"}, {"query", ""}}).at("sessions").empty());

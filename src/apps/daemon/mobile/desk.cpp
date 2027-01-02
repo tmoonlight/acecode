@@ -102,14 +102,22 @@ std::function<Json()> SessionBridge::found(const std::string& query) const {
     for (const auto& [id, group] : groups_) places[group.tasks ? std::string() : group.hash] = id;
     return [web = std::ref(server_), places = std::move(places), query] {
         auto rows = Json::array();
-        std::set<std::string> seen;
+        std::map<std::string,size_t> seen;
         bool partial = false;
         const auto add = [&rows, &seen, &places](const Json& item) {
             const auto place = places.find(flag(item,"no_workspace") ? std::string() : text(item,"workspace_hash"));
             const auto id = text(item,"id");
-            if (place == places.end() || id.empty() || rows.size() >= row_limit || !seen.insert(id).second) return;
+            if (place == places.end() || id.empty()) return;
+            const auto snippet = presentation::one_line(text(item.value("search_match",Json::object()),"snippet"),300);
+            // Found by its name before. What was written in it says more.
+            if (const auto known = seen.find(id); known != seen.end()) {
+                if (!snippet.empty()) rows[known->second]["snippet"] = snippet;
+                return;
+            }
+            if (rows.size() >= row_limit) return;
+            seen.emplace(id,rows.size());
             rows.push_back({{"id",id},{"workspace",place->second},{"title",title_of(item)},{"updated",text(item,"updated_at")},
-                {"busy",flag(item,"busy")},{"snippet",presentation::one_line(text(item.value("search_match",Json::object()),"snippet"),300)}});
+                {"busy",flag(item,"busy")},{"snippet",snippet}});
         };
         for (const auto& [route, key] : {std::pair{"/api/session-search/sessions","sessions"},{"/api/session-search/user-messages","matches"}}) {
             const auto body = web.get().local_request("GET",route,{{"q",query},{"limit","40"},{"request_id","phone"}}).body;
