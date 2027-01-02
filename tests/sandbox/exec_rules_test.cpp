@@ -50,6 +50,30 @@ TEST(ExecRules, RejectsWholeFileOnInvalidSyntaxOrExamples) {
     }
 }
 
+// 场景:用户的 default.sandboxed.rules 放行 git push,项目规则放行 pnpm,两边都放行 cargo。
+// 期望:user_allow 只在每一段都有用户自己的放行规则时为 true —— 项目规则单独放行的不算,
+// 混在多段命令里的也不算,拆不开的命令不算;用户和项目都放行时算用户的。
+// 这个标记决定用户关掉沙盒后规则是否继续免确认,算错就等于让仓库里的文件免确认执行。
+TEST(ExecRules, TellsUserAllowsFromProjectAllows) {
+    ExecRules rules;
+    rules.add_rule({{{"git"}, {"push"}}, RuleDecision::Allow, "", RuleScope::Sandboxed, ""});
+    rules.add_rule({{{"pnpm"}}, RuleDecision::Allow, "", RuleScope::Project, ""});
+    rules.add_rule({{{"cargo"}}, RuleDecision::Allow, "", RuleScope::Global, ""});
+    rules.add_rule({{{"cargo"}}, RuleDecision::Allow, "", RuleScope::Project, ""});
+    const auto evaluate = [&](const char* command) {
+        return rules.evaluate(classify_command(command, CommandPlatform::Posix));
+    };
+    EXPECT_EQ(evaluate("git push origin main").decision, RuleDecision::AllowSandboxed);
+    EXPECT_TRUE(evaluate("git push origin main").user_allow);
+    EXPECT_EQ(evaluate("pnpm test").decision, RuleDecision::AllowSandboxed);
+    EXPECT_FALSE(evaluate("pnpm test").user_allow);
+    EXPECT_EQ(evaluate("git push && pnpm test").decision, RuleDecision::AllowSandboxed);
+    EXPECT_FALSE(evaluate("git push && pnpm test").user_allow);
+    EXPECT_TRUE(evaluate("git push && cargo test").user_allow);
+    EXPECT_FALSE(evaluate("git push && unknown-tool").user_allow);
+    EXPECT_FALSE(evaluate("git push > out.txt").user_allow);
+}
+
 // 场景:全局 allow git、项目 forbidden git push、项目 allow pnpm。期望:多规则
 // 取最严格;多段命令须每段都 allow,含项目 allow 的整体降级为 AllowSandboxed,
 // 有一段没命中就是 NoMatch;forbidden 穿透 `bash -c` 包装。

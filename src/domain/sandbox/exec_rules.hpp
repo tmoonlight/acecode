@@ -59,6 +59,9 @@ struct RuleEvaluation {
     RuleDecision decision = RuleDecision::NoMatch;   // 整体决策(逐段取最严格)
     std::vector<RuleMatch> matches;                  // 命中的规则(所有段)
     std::string justification;                       // 第一条决定性规则的说明
+    // 每一段都命中用户自己维护的 allow 规则(全局目录,不分是否 `.sandboxed.rules`)。
+    // 只靠项目目录里的规则放行时为 false:项目文件不可信,不能凭它在没有沙盒时免确认。
+    bool user_allow = false;
 };
 
 struct ParsedRulesFile {

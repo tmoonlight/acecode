@@ -50,8 +50,10 @@ sandbox::ExecPermission SessionExecSecurity::evaluate_exec(
     const sandbox::ExecPermissionOptions& options) {
     sandbox::ExecRules rules;
     { std::lock_guard<std::mutex> lock(state_mu_); rules = rules_; }
+    auto effective = options;
+    effective.sandbox_disabled = sandbox_turned_off();
     return sandbox::evaluate_exec_permission(args, permissions_, rules,
-        sandbox_available(), platform, options);
+        sandbox_available(), platform, effective);
 }
 
 std::string SessionExecSecurity::global_exec_rules_dir() const {
@@ -67,8 +69,10 @@ void SessionExecSecurity::reload_exec_rules() {
 
 std::string SessionExecSecurity::remember_exec_rule(const sandbox::ExecPermission& permission) {
     if (permission.remember_patterns.empty()) return "no command prefix to remember";
-    // 沙盒外批准 → default.rules(全局 allow = 沙盒外);其余 → default.sandboxed.rules
-    // (免确认但仍沙盒)。与会话前缀记忆的 bypass 判定同一条件。
+    // 批准越权申请 → default.rules(全局 allow = 始终在沙盒外);其余 → default.sandboxed.rules
+    // (免确认:有沙盒就在沙盒内,用户关掉沙盒时直接执行,见 decide_exec 第 7 条)。没有沙盒时
+    // 的批准也写后者:写进 default.rules 会连同前缀的危险写法一起放行,重新打开沙盒后也
+    // 一直在沙盒外。
     const bool bypass = permission.decision.sandbox == sandbox::SandboxMode::FullAccess &&
                         permission.input.escalation_requested;
     const auto file = path_from_utf8(global_exec_rules_dir()) /

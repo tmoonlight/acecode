@@ -6,7 +6,8 @@
 
 隔离环境:临时用户目录、临时工作区、临时 run 目录;主模型与裁决模型都由本文件里的假
 OpenAI 兼容服务扮演,不访问外网。核对的路径:
-  0. 沙盒关闭:未知命令由裁决放行或拦下,没有结果才问用户;
+  0. 沙盒关闭:未知命令由裁决放行或拦下,没有结果才问用户;默认权限下「本次会话允许」和
+     「以后都允许」之后同一条命令不再问,危险写法仍然问;
   1. 沙盒开启(以下同):裁决放行后命令执行,裁决请求发给配置的裁决模型、不带工具、非流式;
   2. 裁决拦下后对话里出现带理由的失败结果,没有权限请求,工具输出没有进裁决请求;
   3. 裁决服务返回 429(没有结果)时退回权限请求,请求里带原因;
@@ -218,11 +219,13 @@ class MiniWs:
                 raise RuntimeError("websocket closed")
             self.buffer += chunk
         out, self.buffer = self.buffer[:count], self.buffer[count:]
+        self.partial += out
         return out
 
     def recv_json(self, timeout):
         """读下一条文本帧并解析成 JSON;超时返回 None。"""
         self.sock.settimeout(timeout)
+        self.partial = b""
         try:
             text = b""
             while True:
@@ -246,6 +249,8 @@ class MiniWs:
                     break
             return json.loads(text.decode("utf-8", "replace"))
         except socket.timeout:
+            # 读到一半超时:放回去,下次从这一帧的开头接着读。
+            self.buffer = self.partial + self.buffer
             return None
 
     def wait_for(self, predicate, timeout):
@@ -523,6 +528,66 @@ def run_checks(url, token, base, profile, workspace):
     check("audit records the interrupted review", ("deny", "none", "review_interrupted") in sources, sources[:12])
 
 
+def run_remember_checks(url, token, profile):
+    """0b. 沙盒关闭 + 默认权限:确认框里的两种「允许」之后不再问同一条命令。"""
+    port = int(url.rsplit(":", 1)[1])
+
+    def new_session():
+        status, created = http("POST", url + "/api/sessions", {"permission_mode": "default", "model": "main"},
+                               token=token)
+        return (created or {}).get("session_id") or ""
+
+    def ask(session, command, choice):
+        """发一条命令,等到确认请求或回合结束。返回(有没有问, 命令有没有执行)。"""
+        ws = MiniWs("127.0.0.1", port, f"/ws/sessions/_multiplex?token={token}")
+        ws.send_json({"type": "subscribe", "payload": {"session_id": session, "since": 0}})
+        seen = []
+
+        def is_new_request(frame):
+            # 订阅时会重放旧帧,答过的请求不算。
+            request_id = (frame.get("payload") or {}).get("request_id")
+            if frame.get("type") != "permission_request" or request_id in answered:
+                return False
+            seen.append(request_id)
+            return True
+
+        before = len(tool_messages(wait_idle(url, token, session)))
+        send(url, token, session, "RUN: " + command)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not ws.wait_for(is_new_request, 0.4):
+            _, snapshot = http("GET", f"{url}/api/sessions/{session}/messages", token=token)
+            if snapshot and not snapshot.get("busy") and len(tool_messages(snapshot)) > before:
+                break
+        if seen:
+            answered.add(seen[0])
+            ws.send_json({"type": "decision", "payload": {"session_id": session, "request_id": seen[0],
+                                                          "choice": choice}})
+        tools = tool_messages(wait_idle(url, token, session))
+        ws.close()
+        ran = len(tools) == before + 1 and "[User denied" not in tools[-1].get("content", "")
+        return bool(seen), ran
+
+    answered = set()
+    first = new_session()
+    check("sandbox off: the first run of a command asks", ask(first, "pnpm test", "allow_session") == (True, True))
+    check("sandbox off: allow for this session is remembered", ask(first, "pnpm test", "deny") == (False, True))
+    check("sandbox off: session approval does not reach other sessions",
+          ask(new_session(), "pnpm test", "deny") == (True, False))
+
+    check("sandbox off: remembering a rule starts with a prompt",
+          ask(first, "git push origin main", "allow_remember") == (True, True))
+    rules = profile / ".acecode" / "rules"
+    check("sandbox off: the rule goes to default.sandboxed.rules only",
+          (rules / "default.sandboxed.rules").exists() and not (rules / "default.rules").exists(),
+          [p.name for p in rules.glob("*")] if rules.exists() else "no rules directory")
+    second = new_session()
+    check("sandbox off: a remembered rule holds in a new session",
+          ask(second, "git push origin main", "deny") == (False, True))
+    check("sandbox off: the dangerous form still asks",
+          ask(second, "git push --force origin main", "deny") == (True, False))
+    (rules / "default.sandboxed.rules").unlink(missing_ok=True)
+
+
 def run_headless_checks(url, token, staged, env, base, workspace):
     """8. headless:没有人能确认。此时配置是「跟随当前模型」,裁决发给会话模型。"""
     def headless(command):
@@ -614,6 +679,7 @@ def main():
                     if daemon.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError("daemon did not start")
                     time.sleep(0.3)
+                run_remember_checks(url, token, profile)
                 run_checks(url, token, base, profile, workspace)
                 run_headless_checks(url, token, staged, env, base, workspace)
         finally:

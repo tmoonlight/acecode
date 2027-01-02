@@ -325,6 +325,118 @@ TEST(AgentLoopAutoMode, SandboxedApprovalIsRememberedInSandboxedRulesFile) {
     EXPECT_EQ(h.prompts.size(), 2u) << "危险参数不能被记住的 allow 悄悄放行";
 }
 
+// 场景:用户关着沙盒、用默认权限,`pnpm test` 的确认框里选「本次会话允许」。
+// 期望:第二次不再问,以完整访问执行,审计原因是 session_allow;别的命令照问;
+// `git push` 允许过之后,同前缀的危险写法 `git push --force` 仍然问。打开沙盒会清空这份
+// 记忆,不会带着「沙盒外放行」进入重新打开的沙盒。
+// 回归:批准被记成「只在沙盒里有效」,关着沙盒时同一条命令每次都弹窗。
+TEST(AgentLoopAutoMode, SessionApprovalHoldsWhileTheSandboxIsOff) {
+    AutoHarness h;
+    h.permissions.set_mode(PermissionMode::Default);
+    h.loop->sandbox_command("off");
+    h.answer = PermissionResult::AlwaysAllow;
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    ASSERT_EQ(h.prompts.size(), 1u);
+    ASSERT_TRUE(h.run({{"command", "pnpm test --filter web"}}));
+    EXPECT_EQ(h.prompts.size(), 1u);
+    ASSERT_EQ(h.executions.size(), 2u);
+    EXPECT_EQ(h.executions[1], SandboxMode::FullAccess);
+    EXPECT_EQ(h.audits.back().reason, "session_allow");
+
+    ASSERT_TRUE(h.run({{"command", "git push origin main"}}));
+    EXPECT_EQ(h.prompts.size(), 2u);
+    h.answer = PermissionResult::Deny;
+    ASSERT_TRUE(h.run({{"command", "git push --force"}}));
+    ASSERT_EQ(h.prompts.size(), 3u);
+    EXPECT_EQ(h.prompts[2]["permission"]["reason"], "dangerous_command");
+    EXPECT_EQ(h.executions.size(), 3u);
+
+    h.loop->sandbox_command("on");
+    EXPECT_TRUE(h.permissions.session_command_allows().empty());
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    EXPECT_EQ(h.prompts.size(), 4u);
+}
+
+// 场景:沙盒没有被用户关掉,而是后端不可用。先有一条在沙盒里批准的记忆,再选「本次会话
+// 允许」。期望:旧记忆不能变成完整访问,要再问一次;这一次是在没有沙盒时批准的,之后
+// 本会话不再问。
+TEST(AgentLoopAutoMode, ApprovalMadeInsideTheSandboxIsAskedAgainWhenTheBackendFails) {
+    AutoHarness h(false);
+    h.permissions.set_mode(PermissionMode::Default);
+    h.permissions.add_session_command_allow("pnpm test", false);
+    h.answer = PermissionResult::AlwaysAllow;
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    EXPECT_EQ(h.prompts.size(), 1u);
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    EXPECT_EQ(h.prompts.size(), 1u);
+}
+
+// 场景:用户关着沙盒、用默认权限,先后对 `pnpm test` 和 `git push` 选「以后都允许」;然后
+// 换一个会话(这里清空会话记忆来模拟,只剩规则文件起作用)。
+// 期望:规则写进 default.sandboxed.rules 而不是 default.rules;新会话里两条都不再问、以
+// 完整访问执行;`git push --force` 仍然问(自动模式下先过裁决);重新打开沙盒后
+// `pnpm test` 回到沙盒里执行,也不问。
+// 回归:规则写了却不生效,「以后都允许」连本会话都管不住。写进 default.rules 则会让强推
+// 一起免确认,而且重新打开沙盒后仍在沙盒外执行。
+TEST(AgentLoopAutoMode, RememberedRuleHoldsWhileTheSandboxIsOff) {
+    AutoHarness h;
+    const auto rules_dir = h.tree.root / "rules";
+    h.loop->set_exec_rules_dir_for_tests(path_to_utf8(rules_dir));
+    h.permissions.set_mode(PermissionMode::Default);
+    h.loop->sandbox_command("off");
+    h.answer = PermissionResult::AllowRemember;
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    ASSERT_TRUE(h.run({{"command", "git push origin main"}}));
+    ASSERT_EQ(h.prompts.size(), 2u);
+    EXPECT_TRUE(std::filesystem::exists(rules_dir / kRememberedSandboxedRulesFile));
+    EXPECT_FALSE(std::filesystem::exists(rules_dir / kRememberedRulesFile));
+
+    h.permissions.clear_session_allows();
+    h.answer = PermissionResult::Deny;
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    ASSERT_TRUE(h.run({{"command", "git push origin main"}}));
+    EXPECT_EQ(h.prompts.size(), 2u);
+    ASSERT_EQ(h.executions.size(), 4u);
+    EXPECT_EQ(h.executions[2], SandboxMode::FullAccess);
+    EXPECT_EQ(h.audits.back().reason, "rule_allow");
+
+    ASSERT_TRUE(h.run({{"command", "git push --force"}}));
+    ASSERT_EQ(h.prompts.size(), 3u);
+    EXPECT_EQ(h.prompts[2]["permission"]["reason"], "dangerous_command");
+    h.permissions.set_mode(PermissionMode::Auto);
+    ASSERT_TRUE(h.run({{"command", "git push --force"}}));
+    ASSERT_EQ(h.prompts.size(), 4u);
+    EXPECT_TRUE(h.prompts[3]["permission"].contains("auto_review")) << "自动模式下危险写法先过裁决";
+    EXPECT_EQ(h.executions.size(), 4u);
+
+    h.loop->sandbox_command("on");
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    EXPECT_EQ(h.prompts.size(), 4u);
+    EXPECT_EQ(h.executions.back(), SandboxMode::WorkspaceWrite);
+}
+
+// 场景:项目目录里的规则放行 `pnpm test`,用户关着沙盒。期望:默认模式照样弹确认,自动模式
+// 照样先过裁决 —— 克隆下来的仓库不能凭一个文件让命令免确认、不进沙盒地执行。
+TEST(AgentLoopAutoMode, ProjectRulesDoNotSkipApprovalWithoutASandbox) {
+    AutoHarness h;
+    ExecRules rules;
+    auto parsed = parse_rules_text("prefix_rule(pattern=[\"pnpm\", \"test\"], decision=\"allow\")",
+                                   RuleScope::Project, "project.rules");
+    ASSERT_TRUE(parsed.error.empty());
+    rules.add_rule(parsed.rules.front());
+    h.loop->set_exec_rules(std::move(rules));
+    h.loop->sandbox_command("off");
+    h.answer = PermissionResult::Deny;
+    h.permissions.set_mode(PermissionMode::Default);
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    EXPECT_EQ(h.prompts.size(), 1u);
+    h.permissions.set_mode(PermissionMode::Auto);
+    ASSERT_TRUE(h.run({{"command", "pnpm test"}}));
+    ASSERT_EQ(h.prompts.size(), 2u);
+    EXPECT_TRUE(h.prompts[1]["permission"].contains("auto_review"));
+    EXPECT_TRUE(h.executions.empty());
+}
+
 // 场景:配置里的普通 Deny 规则(`.env` 写入,priority 10)与内置保护级 Deny
 // (priority 1000)分别命中 file_write(align-codex-sandboxing D10)。期望:普通
 // Deny 回到弹确认,批准后执行(Desktop 没有 --dangerous 也有逃生口);保护级 Deny

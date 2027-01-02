@@ -63,6 +63,92 @@ TEST(ExecDecision, SandboxedApprovalDoesNotEscalateWhenBackendFails) {
     EXPECT_EQ(decide_exec(input).verdict, ExecVerdict::Prompt);
 }
 
+// 场景:命令命中「沙盒内放行」规则,而沙盒没有在用。分别看:规则是用户自己的还是项目
+// 目录带来的、沙盒是用户关掉的还是后端坏了、是不是危险命令、是不是 plan 模式。
+// 期望:只有「用户自己的规则 + 用户自己关掉沙盒 + 不是危险命令 + 不是 plan」才免确认,
+// 以完整访问执行;沙盒重新可用时同一条规则回到 workspace-write。
+// 回归:曾经一律确认,关着沙盒的用户点了「以后都允许」,同一条命令下次照样弹窗。
+TEST(ExecDecision, UserRulesKeepWorkingWhenTheUserTurnsTheSandboxOff) {
+    for (const auto mode : {PermissionMode::Default, PermissionMode::Auto}) {
+        ExecDecisionInput input;
+        input.mode = mode;
+        input.rule = RuleDecision::AllowSandboxed;
+        input.rule_from_user = true;
+        input.sandbox_disabled = true;
+        EXPECT_EQ(decide_exec(input).verdict, ExecVerdict::Allow);
+        EXPECT_EQ(decide_exec(input).sandbox, SandboxMode::FullAccess);
+        EXPECT_EQ(decide_exec(input).reason, "rule_allow");
+
+        auto dangerous = input;
+        dangerous.kind = CommandKind::Dangerous;
+        EXPECT_EQ(decide_exec(dangerous).verdict, ExecVerdict::Prompt);
+        EXPECT_EQ(decide_exec(dangerous).reason, "dangerous_command");
+        dangerous.escalation_requested = true;
+        EXPECT_EQ(decide_exec(dangerous).verdict, ExecVerdict::Prompt) << "越权参数不能绕过危险命令确认";
+
+        auto project = input;
+        project.rule_from_user = false;
+        EXPECT_EQ(decide_exec(project).verdict, ExecVerdict::Prompt) << "项目规则不可信";
+
+        auto broken = input;
+        broken.sandbox_disabled = false;
+        EXPECT_EQ(decide_exec(broken).verdict, ExecVerdict::Prompt) << "后端不可用不是用户的选择";
+
+        auto sandboxed = input;
+        sandboxed.sandbox_disabled = false;
+        sandboxed.sandbox_available = true;
+        EXPECT_EQ(decide_exec(sandboxed).sandbox, SandboxMode::WorkspaceWrite);
+    }
+    ExecDecisionInput plan;
+    plan.mode = PermissionMode::Plan;
+    plan.rule = RuleDecision::AllowSandboxed;
+    plan.rule_from_user = true;
+    plan.sandbox_disabled = true;
+    EXPECT_EQ(decide_exec(plan).verdict, ExecVerdict::Prompt) << "plan 的只读约束优先";
+}
+
+// 场景:命令已经命中全局 allow(不带越权参数也在沙盒外执行),模型又带上越权参数再跑。
+// 期望:不再重复确认,执行边界与不带参数时相同;plan 模式仍确认;无人值守仍是 Forbidden。
+// 回归:点过「以后都允许」的越权命令,换一个会话后只要模型带着同样的参数就会再问。
+TEST(ExecDecision, EscalationIsNotAskedAgainWhenARuleAlreadyGrantsFullAccess) {
+    ExecDecisionInput input;
+    input.mode = PermissionMode::Auto;
+    input.rule = RuleDecision::Allow;
+    input.escalation_requested = true;
+    for (const bool available : {true, false}) {
+        input.sandbox_available = available;
+        EXPECT_EQ(decide_exec(input).verdict, ExecVerdict::Allow);
+        EXPECT_EQ(decide_exec(input).sandbox, SandboxMode::FullAccess);
+    }
+    input.unattended = true;
+    EXPECT_EQ(decide_exec(input).verdict, ExecVerdict::Forbidden);
+    input.unattended = false;
+    input.mode = PermissionMode::Plan;
+    EXPECT_EQ(decide_exec(input).verdict, ExecVerdict::Prompt);
+}
+
+// 场景:没有沙盒时,模型申请「留在沙盒里但加宽」的额外权限。期望:没有边界可以加宽,
+// 按普通命令判断(未知命令确认、确认框按普通命令展示);无人值守下仍是 Forbidden。
+// 回归:曾经按额外权限确认,「本次会话保留这些权限」记下的是对没有沙盒的命令无用的授权。
+TEST(ExecDecision, AdditionalPermissionsAreAnOrdinaryCommandWithoutASandbox) {
+    PermissionManager permissions;
+    permissions.set_mode(PermissionMode::Default);
+    ExecPermissionOptions options;
+    options.home = "/home/u";
+    options.sandbox_disabled = true;
+    const std::string args = R"({"command":"pnpm install","sandbox_permissions":"with_additional_permissions",
+        "justification":"cache","additional_permissions":{"file_system":{"write":["/home/u/.cache/pnpm"]}}})";
+    const auto asked = evaluate_exec_permission(args, permissions, {}, false, CommandPlatform::Posix, options);
+    ASSERT_TRUE(asked.error.empty()) << asked.error;
+    EXPECT_EQ(asked.decision.verdict, ExecVerdict::Prompt);
+    EXPECT_EQ(asked.decision.reason, "default_mode");
+    EXPECT_EQ(asked.arguments["permission"]["request"], "use_default");
+    EXPECT_FALSE(asked.arguments["permission"].contains("additional_permissions"));
+    options.unattended = true;
+    EXPECT_EQ(evaluate_exec_permission(args, permissions, {}, false, CommandPlatform::Posix, options).decision.verdict,
+              ExecVerdict::Forbidden);
+}
+
 // 场景:prompt 规则命中且模型同时显式申请越权。期望:确认一次,批准后按
 // 申请给 full-access,而不是把模型的越权申请悄悄降级回沙盒内执行。
 TEST(ExecDecision, RulePromptCanApproveExplicitEscalation) {

@@ -254,6 +254,30 @@ TEST(AutoReviewPermission, WithoutSandboxTheUserStillConfirmsWhatTheReviewerCann
     EXPECT_EQ(t.h.observed->confirmation_args[1]["permission"]["reason"], "unknown_command_without_sandbox");
 }
 
+// 场景:自动模式、沙盒关着,裁决没有结果而退回弹窗,用户选「本次会话允许」。随后再跑同前缀
+// 的普通命令和危险写法。
+// 期望:同前缀的普通命令直接执行,不再问用户也不再问裁决;危险写法仍交给裁决。
+// 回归:会话允许记不住时,每次都要先等裁决再弹窗。
+TEST(AutoReviewPermission, SessionApprovalWithoutSandboxSkipsLaterReviews) {
+    ReviewHarness t("off-session-allow");
+    t.h.loop->sandbox_command("off");
+    t.h.observed->answer = PermissionResult::AlwaysAllow;
+    t.reviewer->push_error(429);
+    ASSERT_TRUE(t.run_shell("first", "git push origin main"));
+    EXPECT_EQ(t.reviewer->calls(), 1);
+    EXPECT_EQ(t.confirmations(), 1);
+
+    ASSERT_TRUE(t.run_shell("again", "git push origin dev"));
+    EXPECT_EQ(t.reviewer->calls(), 1);
+    EXPECT_EQ(t.confirmations(), 1);
+    EXPECT_EQ(t.executions(), 2u);
+
+    t.block_next();
+    ASSERT_TRUE(t.run_shell("force", "git push --force"));
+    EXPECT_EQ(t.reviewer->calls(), 3);
+    EXPECT_EQ(t.executions(), 2u);
+}
+
 // 沙盒可用时，危险命令经裁决批准后仍在工作区沙盒内执行。
 // 期望:命令执行、没有弹窗;审计一条 allow / classifier / review_stage1,详情里有裁决
 // 模型名;确认类 hook 先收到请求,再收到来源为 classifier 的结果。

@@ -167,6 +167,8 @@ std::string ExecPermission::remember_display() const {
 void ExecPermission::set_availability(bool available) {
     input.sandbox_available = available;
     decision = decide_exec(input);
+    // 没有沙盒时额外权限申请没有意义,确认框按普通命令展示(见 decide_exec)。
+    const bool show_additional = input.additional_requested && available;
     std::string display;
     for (const auto& prefix : prefixes) {
         if (!display.empty()) display += "; ";
@@ -176,9 +178,9 @@ void ExecPermission::set_availability(bool available) {
         {"reason", decision.reason}, {"sandbox", sandbox_mode_name(decision.sandbox)},
         {"always_allow_prefix", display}, {"classification", command_kind_name(classification.kind)},
         {"request", sandbox_permissions_name(input.escalation_requested ? SandboxPermissionsRequest::RequireEscalated
-                                             : input.additional_requested ? SandboxPermissionsRequest::WithAdditional
+                                             : show_additional ? SandboxPermissionsRequest::WithAdditional
                                                                           : SandboxPermissionsRequest::UseDefault)}};
-    if (!additional.empty()) {
+    if (show_additional && !additional.empty()) {
         permission["additional_permissions"] = {
             {"read", additional.read}, {"write", additional.write}, {"network", additional.network}};
     }
@@ -226,6 +228,8 @@ ExecPermission evaluate_exec_permission(const std::string& arguments,
     result.input.dangerous_mode = permissions.is_dangerous();
     result.input.kind = result.classification.kind;
     result.input.rule = rule.decision;
+    result.input.rule_from_user = rule.user_allow;
+    result.input.sandbox_disabled = options.sandbox_disabled;
     result.input.escalation_requested = request == SandboxPermissionsRequest::RequireEscalated;
     result.input.additional_requested = request == SandboxPermissionsRequest::WithAdditional;
     result.input.additional_covered = result.input.additional_requested &&

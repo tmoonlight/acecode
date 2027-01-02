@@ -24,6 +24,7 @@ std::vector<std::string> requested_prefix_rule(const nlohmann::json& args);
 
 struct ExecPermissionOptions {
     bool unattended = false;                 // active goal 无人值守
+    bool sandbox_disabled = false;           // 用户自己关掉了沙盒(不是后端不可用)
     AdditionalPermissions session_grants;    // 已批准的会话授权
     std::string home;                        // 测试用家目录;空 = 当前用户
 };
