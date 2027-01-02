@@ -14470,6 +14470,46 @@ TEST(WebServerHttp, ModelListRefreshShowsProfilesRecreatedFromSettings) {
     EXPECT_EQ(upstream.requests_with_key("sk-new-b"), 1u);
 }
 
+// 触发场景:登录着账号,用户在首页把模型换成自己配置的那个(POST /api/config/default-model),
+// 接着改了默认权限,每次之后页面都重新读一遍模型列表(GET /api/models?session_models=1)。
+// 期望:账号里的模型一直在列表里,也还能用它建会话,不用等下一次账号同步。
+// 回归:保存设置会把内存里的账号目录冲掉,列表只剩自定义模型,手点刷新才回来。
+TEST(WebServerHttp, AccountModelsStayListedAfterSavingASetting) {
+    WebServerFixture fx;
+    install_models_and_write_config(
+        fx, {key_check_profile("own", "http://127.0.0.1:9/", "sk-own", "own-model")}, "");
+    auto catalog = std::make_shared<acecode::DesktopCatalog>();
+    acecode::ModelProfile aurora;
+    aurora.name = "(acecode:42) aurora";
+    aurora.provider = "openai";
+    aurora.model = "aurora";
+    catalog->profiles.push_back(aurora);
+    {
+        std::unique_lock<std::shared_mutex> lock(fx.app_config_mu);
+        fx.cfg.desktop_catalog = catalog;
+    }
+    const auto listed = [&fx] {
+        std::vector<std::string> names;
+        const auto reply = cpr::Get(cpr::Url{fx.url("/api/models?session_models=1")}, cpr::Timeout{5000});
+        EXPECT_EQ(reply.status_code, 200) << reply.text;
+        for (const auto& item : json::parse(reply.text)) names.push_back(item.value("name", std::string{}));
+        return names;
+    };
+    const std::vector<std::string> expected{"own", aurora.name};
+    ASSERT_EQ(listed(), expected);
+
+    const cpr::Header headers{{"Content-Type", "application/json"}};
+    const auto made_default = cpr::Post(cpr::Url{fx.url("/api/config/default-model")}, headers,
+                                        cpr::Body{R"({"name":"own"})"}, cpr::Timeout{5000});
+    ASSERT_EQ(made_default.status_code, 200) << made_default.text;
+    EXPECT_EQ(listed(), expected);
+
+    const auto permission = cpr::Put(cpr::Url{fx.url("/api/config/default-permission-mode")}, headers,
+                                     cpr::Body{R"({"mode":"plan"})"}, cpr::Timeout{5000});
+    ASSERT_EQ(permission.status_code, 200) << permission.text;
+    EXPECT_EQ(listed(), expected);
+}
+
 // 触发场景:「新会话沿用上次选择的模型」(web_ui.new_session_last_model)默认开着。用户在会话 A
 // 里把模型从默认的 first 换成 second,然后回首页(GET /api/config/default-model),再按 Alt+N
 // (POST /api/sessions 不带模型名)。之后在设置里关掉开关;最后再打开,但上次选的模型已被删除。

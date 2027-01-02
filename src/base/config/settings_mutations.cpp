@@ -31,7 +31,7 @@ SettingsMutationResult finish_mutation(
     result.ok = true;
     result.persisted = mutation.changed;
     if (options.live_config && !publish_saved_models_revision) {
-        *options.live_config = mutation.config;
+        publish_live_config(*options.live_config, mutation.config, false);
         if (options.on_live_config_published) options.on_live_config_published();
     }
     if (!mutation.changed) {

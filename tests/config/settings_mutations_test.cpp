@@ -5,7 +5,11 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -478,6 +482,51 @@ TEST(SettingsMutations, DiskOnlyConfigureMutationDoesNotAdvanceProcessRevision) 
 
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_TRUE(result.persisted);
+    EXPECT_EQ(acecode::current_saved_models_revision(), before);
+}
+
+// 触发场景:登录了 ACECode 账号(账号模型目录只在内存里,不写进 config.json),用户在首页
+// 选了一个自己配置的模型(= 设默认模型),或保存任何一个普通设置,包括值没有变的那种。
+// 期望:账号模型目录原样留在 live config 里,saved_models revision 也不因此推进。
+// 回归:保存时用磁盘上的配置整份覆盖内存,目录被冲掉,模型菜单里 ACEModel 整组消失,
+// 要等下一次账号同步(最长 5 分钟)或手点刷新才回来。
+TEST(SettingsMutations, SavingAnySettingKeepsTheAccountModelCatalog) {
+    SettingsMutationTempDir temp;
+    acecode::AppConfig initial;
+    initial.saved_models.push_back({
+        "primary", "openai", "https://example.invalid/v1", "secret", "test-model",
+    });
+    acecode::save_config(initial, temp.config_path());
+    acecode::AppConfig live = initial;
+    const auto catalog = std::make_shared<const acecode::DesktopCatalog>();
+    live.desktop_catalog = catalog;
+    // --question-policy 同样只在内存里,以前也会一起被冲掉。
+    live.agent_loop.question_policy_cli = "timeout";
+    live.agent_loop.question_timeout_seconds_cli = 90;
+    const auto options = options_for(temp, &live);
+    const auto before = acecode::current_saved_models_revision();
+
+    const std::vector<std::pair<const char*, std::function<acecode::SettingsMutationResult()>>> saves = {
+        {"default model", [&] { return acecode::set_default_model_setting("primary", options); }},
+        {"default model again", [&] { return acecode::set_default_model_setting("primary", options); }},
+        {"permission mode", [&] { return acecode::set_default_permission_mode("plan", options); }},
+        {"notifications", [&] { return acecode::set_native_notifications_enabled(false, options); }},
+        {"invite links", [&] { return acecode::set_invite_clipboard_detection(false, options); }},
+        {"remote web", [&] { return acecode::set_remote_web_enabled(true, options); }},
+        {"theme", [&] { return acecode::set_tui_theme("light", options); }},
+        {"updates", [&] { return acecode::set_upgrade_settings(std::nullopt, true, options); }},
+        {"instructions", [&] { return acecode::set_custom_instructions("short answers", options); }},
+        {"memory", [&] { return acecode::set_memory_settings(live.memory, options); }},
+    };
+    for (const auto& [name, save] : saves) {
+        const auto result = save();
+        ASSERT_TRUE(result.ok) << name << ": " << result.error;
+        EXPECT_EQ(live.desktop_catalog, catalog) << name;
+        EXPECT_EQ(live.agent_loop.question_policy_cli, "timeout") << name;
+        EXPECT_EQ(live.agent_loop.question_timeout_seconds_cli, 90) << name;
+        live.desktop_catalog = catalog;
+    }
+    EXPECT_EQ(live.default_model_name, "primary");
     EXPECT_EQ(acecode::current_saved_models_revision(), before);
 }
 

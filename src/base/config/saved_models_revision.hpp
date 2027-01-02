@@ -12,9 +12,11 @@ using SavedModelsRevision = std::uint64_t;
 // O(1) process-wide read used by the ordinary input fast path.
 SavedModelsRevision current_saved_models_revision() noexcept;
 
-// Publish a persisted AppConfig into the live process. The revision advances
-// exactly once when the saved-model list changes structurally, and only after
-// the new list is visible in live_config.
+// Publish a persisted AppConfig into the live process. The only way to replace
+// a whole live config: a plain assignment drops what config.json does not hold,
+// such as the models of the signed-in account. The revision advances exactly
+// once when the saved-model list changes structurally, and only after the new
+// list is visible in live_config.
 bool publish_live_config(AppConfig& live_config,
                          const AppConfig& persisted_config,
                          bool publish_saved_models_revision);

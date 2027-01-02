@@ -28,9 +28,14 @@ bool publish_live_config(AppConfig& live_config,
                                  persisted_config.saved_models);
     const bool routing_changed =
         live_config.vision_subagent_enabled != persisted_config.vision_subagent_enabled;
+    // What only this process knows. config.json has neither.
     auto catalog = live_config.desktop_catalog;
+    auto policy = live_config.agent_loop.question_policy_cli;
+    const int timeout_seconds = live_config.agent_loop.question_timeout_seconds_cli;
     live_config = persisted_config;
     live_config.desktop_catalog = std::move(catalog);
+    live_config.agent_loop.question_policy_cli = std::move(policy);
+    live_config.agent_loop.question_timeout_seconds_cli = timeout_seconds;
     if (saved_models_changed || routing_changed) advance_saved_models_revision();
     return saved_models_changed;
 }

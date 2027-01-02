@@ -35,6 +35,7 @@
 - 非空的列表一律整份替换,少了的模型不补回来,日志写一行 `[desktop-account] models N -> M, no longer listed: …`。
 - 从文件恢复的账号**不算确认过身份**(`identity_confirmed_` 为假):凭据库里可能已经是别的账号,发令牌前先用资料接口核对。
 - 没有登录凭据就不恢复,退出登录时清空文件。登录过期只清内存,文件留着(没有凭据时不会用到),重新登录后被新列表替换。只在收到页面的同步请求后读,**不要**挪到 daemon 启动时(见「测试」一节最后一条)。
+- 页面和建会话读的不是 `DesktopAccount` 里那份,而是内存配置上的 `AppConfig::desktop_catalog`。它不写进 `config.json`,所以**用磁盘上的配置换掉内存配置时一律经 `publish_live_config`**(它会留下账号目录和命令行给的提问策略),**不要**直接整份赋值。2027-01-03 之前,在首页选一个自己配置的模型(= 设默认模型),或保存默认权限、自定义指令、通知、更新等设置,都会把目录冲掉:模型菜单里 ACEModel 整组消失,用账号模型建会话也找不到,要等下一次同步(最长 5 分钟)或手点刷新才回来。这种情况没有任何 `[desktop-account]` 日志。
 - 页面读模型列表失败时保留屏幕上的列表,只去掉不属于当前账号的模型(`sessionModel.js::retainedModelOptions`)。
 - 同步失败会写一行 `[desktop-account] sync failed`,带探测状态码和当前可用的模型个数;沿用旧列表时写 `service returned no models`。
 

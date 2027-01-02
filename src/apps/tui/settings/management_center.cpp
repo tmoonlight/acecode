@@ -2,6 +2,7 @@
 #include "management_center.hpp"
 #include "tui/commands/command_registry.hpp"
 #include "config/config_mutation.hpp"
+#include "config/saved_models_revision.hpp"
 #include "hooks/hook_manager.hpp"
 #include "hooks/hook_registry.hpp"
 #include "platform/native_ui/open_in_explorer.hpp"
@@ -537,7 +538,7 @@ struct ManagementCenter::Impl {
     ConfigMutationResult mutate(const ConfigMutator& mutator) {
         auto result = mutate_config(mutator, {}, deps.config);
         if (result.ok && deps.config) {
-            *deps.config = result.config;
+            publish_live_config(*deps.config, result.config, false);
             if (deps.config_published) deps.config_published();
         }
         return result;
